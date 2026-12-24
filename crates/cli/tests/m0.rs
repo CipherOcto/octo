@@ -1,0 +1,243 @@
+//! M0 end-to-end test harness.
+//!
+//! Conventions (see docs/plan.md "Cross-cutting testing rules"):
+//! - `tests/run/<name>/input.snake` + `expected.stdout`, `expected.exit`,
+//!   optional `expected.stderr`: run via `snake run`.
+//! - `tests/ui/<name>/input.snake` + `expected.stderr`: run via `snake check`
+//!   and expect exit code 1.
+//! - `tests/ui/<name>/input.snake` + `expected.ll`: run via
+//!   `snake emit <file> --emit=ll` and compare stdout exactly.
+
+use std::fs;
+use std::path::PathBuf;
+use std::process::Command;
+
+fn repo_root() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .canonicalize()
+        .expect("repo root exists")
+}
+
+fn snake() -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_snake"));
+    command.current_dir(repo_root());
+    // Keep the default toolchain resolution deterministic regardless of the
+    // host environment; individual tests opt into overrides explicitly.
+    command.env_remove("SNAKE_CLANG");
+    command.env_remove("SNAKE_RUNTIME");
+    command
+}
+
+fn case_names(parent: &str) -> Vec<String> {
+    let root = repo_root().join(parent);
+    let mut names: Vec<String> = fs::read_dir(&root)
+        .unwrap_or_else(|error| panic!("cannot read `{}`: {error}", root.display()))
+        .filter_map(|entry| {
+            let entry = entry.ok()?;
+            if entry.path().is_dir() {
+                Some(entry.file_name().to_string_lossy().into_owned())
+            } else {
+                None
+            }
+        })
+        .collect();
+    names.sort();
+    assert!(!names.is_empty(), "no test cases found in `{parent}`");
+    names
+}
+
+#[test]
+fn run_suite_compiles_natively_and_matches_expected_output() {
+    let root = repo_root();
+    for name in case_names("tests/run") {
+        let dir = root.join("tests/run").join(&name);
+        let input = format!("tests/run/{name}/input.snake");
+        let output = snake()
+            .args(["run", &input])
+            .output()
+            .expect("snake run starts");
+
+        let expected_stdout = fs::read_to_string(dir.join("expected.stdout")).unwrap_or_default();
+        let expected_stderr = fs::read_to_string(dir.join("expected.stderr")).unwrap_or_default();
+        let expected_exit: i32 = fs::read_to_string(dir.join("expected.exit"))
+            .unwrap_or_else(|_| panic!("missing expected.exit for `{name}`"))
+            .trim()
+            .parse()
+            .expect("expected.exit is an integer");
+
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout),
+            expected_stdout,
+            "stdout mismatch for run case `{name}`"
+        );
+        assert_eq!(
+            String::from_utf8_lossy(&output.stderr),
+            expected_stderr,
+            "stderr mismatch for run case `{name}`"
+        );
+        assert_eq!(
+            output.status.code(),
+            Some(expected_exit),
+            "exit code mismatch for run case `{name}`"
+        );
+    }
+}
+
+#[test]
+fn ui_suite_matches_expected_diagnostics_and_ir() {
+    let root = repo_root();
+    for name in case_names("tests/ui") {
+        let dir = root.join("tests/ui").join(&name);
+        let input = format!("tests/ui/{name}/input.snake");
+
+        if dir.join("expected.ll").is_file() {
+            let output = snake()
+                .args(["emit", &input, "--emit=ll"])
+                .output()
+                .expect("snake emit starts");
+            let expected_ll = fs::read_to_string(dir.join("expected.ll")).unwrap();
+            assert_eq!(
+                output.status.code(),
+                Some(0),
+                "emit failed for `{name}`: {}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            assert_eq!(
+                String::from_utf8_lossy(&output.stdout),
+                expected_ll,
+                "IR snapshot mismatch for `{name}`"
+            );
+            assert!(
+                output.stderr.is_empty(),
+                "emit wrote to stderr for `{name}`: {}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+        } else {
+            let expected_stderr = fs::read_to_string(dir.join("expected.stderr"))
+                .unwrap_or_else(|_| panic!("missing expected.stderr for `{name}`"));
+            let output = snake()
+                .args(["check", &input])
+                .output()
+                .expect("snake check starts");
+            assert_eq!(
+                output.status.code(),
+                Some(1),
+                "expected failure for ui case `{name}`"
+            );
+            assert!(output.stdout.is_empty(), "ui case `{name}` wrote to stdout");
+            assert_eq!(
+                String::from_utf8_lossy(&output.stderr),
+                expected_stderr,
+                "diagnostic mismatch for ui case `{name}`"
+            );
+        }
+    }
+}
+
+#[test]
+fn build_produces_a_native_executable() {
+    let root = repo_root();
+    let output_path =
+        std::env::temp_dir().join(format!("snake-m0-build-{}.exe", std::process::id()));
+    let _ = fs::remove_file(&output_path);
+
+    let build = snake()
+        .args([
+            "build",
+            "tests/run/hello/input.snake",
+            "-o",
+            output_path.to_str().unwrap(),
+        ])
+        .output()
+        .expect("snake build starts");
+    assert!(
+        build.status.success(),
+        "build failed: {}",
+        String::from_utf8_lossy(&build.stderr)
+    );
+    assert!(build.stdout.is_empty(), "build should be silent on success");
+    assert!(output_path.is_file(), "build did not create the executable");
+
+    let run = Command::new(&output_path)
+        .output()
+        .expect("built executable starts");
+    let _ = fs::remove_file(&output_path);
+    assert_eq!(String::from_utf8_lossy(&run.stdout), "hello\n");
+    assert_eq!(String::from_utf8_lossy(&run.stderr), "");
+    assert_eq!(run.status.code(), Some(0));
+    let _ = root;
+}
+
+#[test]
+fn check_is_silent_on_success() {
+    let output = snake()
+        .args(["check", "examples/hello.snake"])
+        .output()
+        .expect("snake check starts");
+    assert_eq!(output.status.code(), Some(0));
+    assert!(
+        output.stdout.is_empty(),
+        "check should be silent on success"
+    );
+    assert!(
+        output.stderr.is_empty(),
+        "check should be silent on success"
+    );
+}
+
+#[test]
+fn missing_clang_override_is_reported_clearly() {
+    let output_path =
+        std::env::temp_dir().join(format!("snake-m0-missing-clang-{}.exe", std::process::id()));
+    let _ = fs::remove_file(&output_path);
+    let output = snake()
+        .env("SNAKE_CLANG", "/nonexistent/snake-clang-19")
+        .args([
+            "build",
+            "tests/run/hello/input.snake",
+            "-o",
+            output_path.to_str().unwrap(),
+        ])
+        .output()
+        .expect("snake build starts");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(1), "stderr: {stderr}");
+    assert!(stderr.contains("SNAKE_CLANG"), "stderr: {stderr}");
+    assert!(stderr.contains("clang"), "stderr: {stderr}");
+    assert!(!output_path.exists(), "failed build must not leave output");
+}
+
+#[test]
+fn help_lists_only_implemented_m0_options() {
+    let output = snake().arg("--help").output().expect("snake --help starts");
+    assert_eq!(output.status.code(), Some(0));
+    let help = String::from_utf8_lossy(&output.stdout);
+    for expected in ["check", "build", "run", "emit", "--emit=ll", "-o"] {
+        assert!(
+            help.contains(expected),
+            "help missing `{expected}`:\n{help}"
+        );
+    }
+    for unimplemented in ["--trace", "--emit=ast", "--emit=hir", "fmt"] {
+        assert!(
+            !help.contains(unimplemented),
+            "help advertises unimplemented `{unimplemented}`:\n{help}"
+        );
+    }
+}
+
+#[test]
+fn unsupported_emit_stage_is_a_usage_error() {
+    let output = snake()
+        .args(["emit", "examples/hello.snake", "--emit=ast"])
+        .output()
+        .expect("snake emit starts");
+    assert_eq!(output.status.code(), Some(2));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("unsupported --emit stage `ast`"),
+        "stderr: {stderr}"
+    );
+    assert!(output.stdout.is_empty());
+}

@@ -1,0 +1,3 @@
+# M0 walking skeleton: compile and run with `snake run examples/hello.snake`.
+def main():
+    print("hello")

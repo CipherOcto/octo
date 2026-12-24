@@ -1,0 +1,11 @@
+[package]
+name = "snake-cli"
+version.workspace = true
+edition.workspace = true
+
+[[bin]]
+name = "snake"
+path = "src/main.rs"
+
+[dependencies]
+snake-compiler.workspace = true

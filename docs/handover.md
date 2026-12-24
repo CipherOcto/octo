@@ -2,88 +2,115 @@
 
 Date: 2026-12-24
 Repo: `/mnt/kingston/projects/tools/snake`
-State: docs-only repository, no source code or Cargo workspace yet.
+State: **M0 walking skeleton complete and green.** Rust workspace with
+`crates/cli`, `crates/compiler`, `crates/runtime`; all M0 exit commands pass.
+See `docs/decisions.md` for the M0 decision audit trail (D001–D006).
 
 ## Where we left off
 
-The previous session explored three reference projects and then produced a
-design answer for a fresh Python-ish systems language prototype. This session
-created this sibling repository and wrote the handover docs. Nothing has been
-implemented yet.
+M0 was implemented in this session. What exists now:
 
-Locked design decisions:
+- Workspace: `Cargo.toml` (resolver 3, edition 2024, `panic = "abort"` for
+  dev and release), `rust-toolchain.toml` pinned to 1.96.0, `.gitignore`
+  covering `/target/` and `/scratch/`.
+- `crates/compiler`:
+  - `build.rs` compiles `crates/runtime/src/lib.rs` with `rustc` into an
+    embedded staticlib (`libsnake_runtime.a`).
+  - `lexer.rs` — line-oriented lexer with INDENT/DEDENT, comments, string
+    escapes, integer literals, mixed-tab/space rejection (`E0002`).
+  - `ast.rs`, `parser.rs` — `def name():`, call statements, string/int/id
+    expressions, bare `return`; syntax errors `E0001`.
+  - `hir.rs`, `resolve.rs` — name resolution, minimal types (`Int`, `Str`,
+    `None`), builtin `print`, typed HIR lowering; diagnostics `E0003`/`E0004`.
+  - `llvm_ir.rs` — deterministic textual LLVM IR with opaque pointers and
+    string constants; `@main -> i32`, user functions -> `@snake_fn_<name>`
+    `void`, calls to `snake_print`.
+  - `driver.rs` — Clang resolution (`SNAKE_CLANG`, then `clang-19`, clear
+    error), temporary `.ll` + materialized embedded runtime, link via
+    `clang-19 -O0 -g <ll> <archive> -o <out>`, cleanup.
+  - `diag.rs` — stable codes `E0001`–`E0004`, spans, rendering.
+- `crates/runtime` — `#![no_std]` staticlib (`panic = "abort"`, C ABI):
+  `snake_print(ptr, len)` writes bytes + newline to stdout;
+  `snake_abort(msg, len)` writes stderr + exits 1; no-op
+  `rust_eh_personality` link shim. `test = false`, `doctest = false`.
+- `crates/cli` — binary `snake` with `check`, `build`, `run`, `emit --emit=ll`;
+  usage exit code 2; diagnostics/toolchain failures exit 1; silent success for
+  `check`/`build`.
+- Fixtures/tests:
+  - `examples/hello.snake`.
+  - `tests/run/hello`, `tests/run/helper` (helper call, bare return, escaped
+    string).
+  - `tests/ui/syntax_error`, `tests/ui/mixed_indentation`,
+    `tests/ui/ir_hello` (exact `expected.ll` snapshot).
+  - `crates/cli/tests/m0.rs` harness + CLI behavior tests; unit tests in
+    compiler modules.
+  - Measured at this session: `cargo test` → 24 compiler unit tests + 7 CLI
+    integration tests pass (the run suite covers 2 run cases; the ui suite
+    covers 3 UI/IR cases); 0 runtime/doc tests (none exist).
+- Docs: `README.md` updated; `docs/design.md` updated for resolved decisions
+  and actual M0 layout; `docs/plan.md` first-session checklist checked;
+  `docs/decisions.md` added.
 
-- **Working name:** `snake`, file extension `.snake`, CLI binary `snake`
-  (placeholder; renaming is cheap before M0 completes).
-- **Language:** Python-ish when it helps ergonomics; not Python-compatible.
-  Indentation syntax, static types with local inference, `requires`/`ensures`,
-  no exceptions/unwinding, no GC.
-- **Memory:** scalars copy, heap owners move, `.clone()` explicit,
-  `ref T`/`mut ref T` parameter-only in borrow checker v0, no surface
-  lifetime syntax, deterministic drops.
-- **Compiler:** Rust 1.96 bootstrap, Cargo workspace, no Bazel.
-- **Backend:** one LLVM native path via **textual LLVM IR**; compile/link with
-  `/usr/bin/clang-19` (override with `SNAKE_CLANG`). Do not use `inkwell`/
-  `llvm-sys`, Cranelift, a JIT, a C99 fallback, or WASM in the first
-  prototype.
-- **Interpreter:** one trace/oracle interpreter over the same typed HIR as
-  native code; native is authoritative.
-- **Contracts:** runtime checks first (with `file:line` constants); later a
-  proof-lite checker for a bounded linear `Int`/`Bool` fragment that reports
-  `proved` / `unknown` / `failed` honestly.
-- **Explicit non-goals:** Python compatibility, proof assistant/dependent
-  types, verified backend, self-hosting, multiple backends, lifetimes in
-  surface syntax.
-- **Runtime:** `#![no_std]` Rust staticlib, `panic = "abort"`, C ABI, linked
-  by Clang; port to the new language only after the language stabilizes.
-
-## Next task: M0 walking skeleton
-
-The next session should implement `docs/plan.md` §M0. Order of work:
-
-1. Read `docs/design.md` and `docs/plan.md` (this file is the current state).
-2. Verify the host toolchain:
-   - `rustc --version` → 1.96.0
-   - `clang-19 --version` → 19.1.7
-   - `/usr/lib/llvm-19/bin/` contains `clang`, `llc`, `opt`, `wasm-ld`.
-3. Probe linking before writing the driver: emit a minimal `.ll` with a
-   `main` calling an `extern "C"` function, compile a tiny `no_std` Rust
-   staticlib (or a temporary C object if needed to validate flags), and link
-   with `clang-19` on this host. Record the working flags in code comments or
-   `docs/handover.md`.
-4. Create the Cargo workspace and the three crates:
-   `crates/cli` (binary `snake`), `crates/compiler`, `crates/runtime`.
-5. Implement lexer → parser → minimal check → LLVM IR text → Clang driver →
-   native executable for:
-   ```python
-   def main():
-       print("hello")
-   ```
-   with `run`, `build`, `check`, `emit --emit=ll`.
-6. Add `examples/hello.snake` and the M0 tests (`tests/run/hello`,
-   a syntax-error UI test, an IR snapshot test).
-7. Run the M0 exit commands from `docs/plan.md` and commit the result.
-
-Acceptance:
+## M0 exit verification (measured on this host)
 
 ```sh
-cargo test
-cargo run -p snake-cli -- check examples/hello.snake
-cargo run -p snake-cli -- run examples/hello.snake        # prints hello
+cargo test                                          # all tests pass
+cargo run -p snake-cli -- check examples/hello.snake   # silent, exit 0
+cargo run -p snake-cli -- run examples/hello.snake     # prints `hello`, exit 0
 cargo run -p snake-cli -- emit examples/hello.snake --emit=ll
 ```
 
-## Open decisions for M0
+`run` compiles a native binary through LLVM IR + Clang; it does not use an
+interpreter. `run` and `build` resolve Clang via `SNAKE_CLANG` then
+`clang-19`; do not add a silent `clang` fallback.
 
-Resolve these during implementation and record the outcome here or in
-`docs/design.md`:
+## Resolved M0 open decisions
 
-- Final repo/language name and extension (currently `snake`/`.snake`).
-- Whether `print` is a builtin intrinsic or a prelude function.
-- Exact Clang link flags for the runtime staticlib on Ubuntu 20.04/Clang 19
-  (test; do not assume).
-- Diagnostic formatting and the golden-test directive syntax.
-- Whether the IR snapshot test normalizes version-specific target lines.
+Full rationale and evidence are in `docs/decisions.md`:
+
+- D001: name/extension/CLI kept as `snake` / `.snake` / `snake` (provisional).
+- D002: `print` is a builtin intrinsic in M0, one `Str` argument, outputs the
+  bytes plus `\n`, lowered to `snake_print(ptr, i64)`.
+- D003: Clang command `clang-19 -O0 -g <ll> <archive> -o <out>`; IR triple
+  `x86_64-pc-linux-gnu`; runtime defines `rust_eh_personality` no-op shim;
+  runtime archive is compiled by `crates/compiler/build.rs` and embedded in
+  the compiler binary, with `SNAKE_RUNTIME` override.
+- D004: diagnostic format `error[E0001]: ...\n  --> path:line:col\n  help: ...`
+  and stable codes `E0001`–`E0004`.
+- D005: file-based golden tests under `tests/run/<name>` and `tests/ui/<name>`;
+  IR snapshot is exact with no normalization.
+- D006: M0 language/CLI scope details (bare return, parameterless functions,
+  indentation rules, CLI exit codes, environment overrides).
+
+## Next task: M1 — core typed language
+
+Read `docs/design.md`, `docs/plan.md`, and `docs/decisions.md` first, then
+implement M1 in the order of `docs/plan.md` §M1. Work items:
+
+1. Add expression grammar and types: local variables with inference
+   (`x = expr`), mutable reassignment, `Int`/`Bool`/`Str`, operators and
+   comparisons; pick one of string concatenation or interpolation and record
+   the decision in `docs/decisions.md`.
+2. Typed functions with parameters and return annotations, recursion, `return
+   <expr>`; `if`/`elif`/`else`, `while`, `for` over integer ranges or lists.
+3. Trapping `Int` overflow in native code with source-located abort via the
+   runtime (`snake_abort`), plus the same checks in a typed-HIR interpreter.
+4. Introduce the HIR trace interpreter (`snake trace` or `--trace` — decide and
+   document; do not advertise until implemented) and `--emit=hir`/`ast` only
+   when implemented and tested.
+5. Oracle tests in `tests/oracle` comparing interpreter and native stdout,
+   stderr failure kind, and source location.
+6. Keep the M0 conventions: all tests at the stage they change; no
+   unimplemented flags in `--help`; update docs in the same change.
+
+## Open items for M1+ (deferred, do not assume settled)
+
+- Struct method syntax and closures (M2).
+- Whether proof-lite uses an in-tree linear solver or an optional external SMT
+  process (M3; prefer in-tree for the bounded fragment).
+- `--trace` / interpreter CLI spelling and event format (M1).
+- Whether IR snapshot normalization is needed if the host triple or Clang
+  version changes; currently snapshots are exact.
 
 ## Host and environment
 
@@ -120,8 +147,14 @@ working in this repo. Details and lessons are summarized in
 
 - Do not add execution paths or semantics beyond the HIR interpreter and the
   LLVM native path.
-- Do not start with a borrow checker or proof engine before M0/M1 are green.
+- Do not start a borrow checker or proof engine before M0/M1 are green.
 - Do not let the interpreter diverge from native checks; oracle tests must
   compare failure kinds and locations too.
 - Do not use `/usr/bin/clang` (10) by accident; resolve explicitly.
 - Do not promise or assert unmeasured performance/size results.
+- Do not remove the `rust_eh_personality` shim from the runtime without
+  re-testing the Clang link; the toolchain `core` is built for unwinding.
+- `snake` embeds the runtime archive at compile time; if you edit
+  `crates/runtime/src/lib.rs`, `crates/compiler/build.rs` reruns via
+  `rerun-if-changed` (Cargo watches the runtime source). Rebuild after runtime
+  edits.

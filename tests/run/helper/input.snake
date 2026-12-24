@@ -1,0 +1,9 @@
+# Helper function call, bare return, and escaped string output.
+def greet():
+    print("hello\tworld")
+
+def main():
+    greet()
+    print("bye")
+    return
+    greet()

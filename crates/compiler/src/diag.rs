@@ -1,0 +1,89 @@
+//! Diagnostics: stable codes, source spans, messages, and optional fix hints.
+
+/// A 1-based source location. Columns count Unicode scalar values.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Span {
+    pub line: u32,
+    pub col: u32,
+}
+
+impl Span {
+    pub const fn new(line: u32, col: u32) -> Self {
+        Self { line, col }
+    }
+}
+
+/// Stable diagnostic codes. Record new codes here; do not renumber existing
+/// ones.
+///
+/// - `E0001`: syntax error (lexer or parser)
+/// - `E0002`: indentation error (tabs/spaces mixing, inconsistent dedent)
+/// - `E0003`: name resolution error (missing `main`, duplicate or unknown name)
+/// - `E0004`: type error (argument count or argument type)
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Code {
+    Syntax,
+    Indentation,
+    Name,
+    Type,
+}
+
+impl Code {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Code::Syntax => "E0001",
+            Code::Indentation => "E0002",
+            Code::Name => "E0003",
+            Code::Type => "E0004",
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Diagnostic {
+    pub code: Code,
+    pub span: Span,
+    pub message: String,
+    pub hint: Option<String>,
+}
+
+impl Diagnostic {
+    pub fn new(code: Code, span: Span, message: impl Into<String>) -> Self {
+        Self {
+            code,
+            span,
+            message: message.into(),
+            hint: None,
+        }
+    }
+
+    pub fn with_hint(mut self, hint: impl Into<String>) -> Self {
+        self.hint = Some(hint.into());
+        self
+    }
+
+    /// Render in the documented stderr format:
+    ///
+    /// ```text
+    /// error[E0001]: <message>
+    ///   --> <path>:<line>:<col>
+    ///   help: <hint>
+    /// ```
+    ///
+    /// The `help:` line is omitted when there is no hint.
+    pub fn render(&self, path: &str) -> String {
+        let mut out = String::new();
+        out.push_str(&format!(
+            "error[{}]: {}\n  --> {}:{}:{}\n",
+            self.code.as_str(),
+            self.message,
+            path,
+            self.span.line,
+            self.span.col
+        ));
+        if let Some(hint) = &self.hint {
+            out.push_str(&format!("  help: {hint}\n"));
+        }
+        out
+    }
+}

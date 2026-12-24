@@ -4,7 +4,7 @@ Milestones are ordered by risk and by how quickly they produce an end-to-end
 verdict. Each milestone has an exit criterion; do not start the next one until
 the current exit criterion passes.
 
-## M0 — Walking skeleton
+## M0 — Walking skeleton (complete, 2026-12-24)
 
 Goal: one real program travels through every layer and runs.
 
@@ -129,9 +129,9 @@ output via the compiled native binary, not an interpreter.
 
 ## First session checklist
 
-- [ ] Read `docs/handover.md`, `docs/design.md`, `docs/plan.md`.
-- [ ] Confirm `clang-19 --version` and `rustc --version` on the host.
-- [ ] Probe the staticlib link command with a tiny generated `.ll` before
+- [x] Read `docs/handover.md`, `docs/design.md`, `docs/plan.md`.
+- [x] Confirm `clang-19 --version` and `rustc --version` on the host.
+- [x] Probe the staticlib link command with a tiny generated `.ll` before
       building the full driver.
-- [ ] Implement M0 in the order in the checklist.
-- [ ] Run the M0 exit commands and commit.
+- [x] Implement M0 in the order in the checklist.
+- [x] Run the M0 exit commands and commit.

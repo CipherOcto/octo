@@ -75,8 +75,10 @@ def main():
 - User-defined `struct`s and `enum`s with `match` in M2.
 - Generics: deferred to M2/M3; monomorphization is the intended approach, with
   prelude generic types first.
-- `print` is a builtin in M0, lowered to runtime calls; it may move into a
-  prelude layer later.
+- `print` is a builtin in M0, resolved by the checker and lowered to a
+  runtime call (`snake_print(ptr, i64)`). In M0 it takes exactly one `Str`
+  and writes the bytes plus a trailing newline. It may move into a prelude
+  layer later (D002).
 
 ### 3.3 Memory model
 
@@ -130,7 +132,8 @@ source
 - `--emit=ast|hir|mir|ll` exposes each stage as text for debugging and
   snapshot tests. Emitting an intermediate stage never runs later stages.
 - Diagnostics carry a stable code (for example `E0001`), a source span, a
-  primary message, and a short fix hint where the compiler knows one.
+  primary message, and a short fix hint where the compiler knows one. The
+  exact M0 format and codes (`E0001`–`E0004`) are recorded in D004.
 - The trace interpreter consumes the same typed HIR and performs the same
   runtime checks as native code. Native execution is authoritative.
   Differential tests compare observable behavior: stdout, exit status, and
@@ -154,8 +157,11 @@ source
   pass the IR test suite. Do not chase newer LLVM versions before M1 is green.
 - Default compile modes: development uses `-O0 -g`; release uses `-O2` (or
   `-O3` once measured). Linking flags are hidden behind the driver.
-- First targets: `x86_64-unknown-linux-gnu` only. WASM (`wasm32` via
-  `wasm-ld-19`) is a deferred M4+ option, not an M0 requirement.
+- First target: Linux x86-64 GNU only. M0 emits the host Clang triple
+  `x86_64-pc-linux-gnu` (conceptually the same target as
+  `x86_64-unknown-linux-gnu`) to avoid `-Woverride-module`; see D003. WASM
+  (`wasm32` via `wasm-ld-19`) is a deferred M4+ option, not an M0
+  requirement.
 - Debugging in M0–M2: source locations for runtime failures are passed as
   constants by the compiler, so useful errors do not depend on DWARF. Rich
   DWARF line tables are a later milestone; the trace interpreter covers
@@ -175,8 +181,14 @@ source
   - abort paths for bounds/overflow/contract failures with a source-location
     string;
   - process exit codes (0 success, nonzero failure).
-- The runtime is linked by Clang as a static archive. The exact flags are
-  verified during M0 on this host.
+- The runtime is linked by Clang as a static archive. M0 measured link
+  command: `clang-19 -O0 -g <module.ll> <libsnake_runtime.a> -o <out>`
+  (D003). The runtime archive is compiled from `crates/runtime/src/lib.rs`
+  by `crates/compiler/build.rs` and embedded in the compiler binary; the
+  driver materializes it to a temporary file for the link, and
+  `SNAKE_RUNTIME` overrides the embedded archive. The runtime defines a
+  no-op `rust_eh_personality` shim so the toolchain's unwinding-built
+  `core` objects link under `panic = "abort"`.
 - Self-hosting is explicitly out of scope for the prototype. Port the runtime
   to the new language later only after the surface language is stable.
 - Do not implement a Cranelift/JIT path. LLVM native compilation is fast
@@ -190,24 +202,30 @@ source
   Cargo.toml                    # workspace
   rust-toolchain.toml           # 1.96.0
   crates/
-    cli/                        # snake binary: run|check|build|emit|trace
-    compiler/src/
-      lexer.rs  parser.rs  ast.rs  diag.rs
-      resolve.rs  types.rs  hir.rs
-      borrow.rs  contracts.rs
-      mir.rs  llvm_ir.rs  driver.rs
-    runtime/                    # no_std Rust staticlib
-  lib/                          # prelude/std written in snake, once possible
-  examples/
+    cli/
+      src/main.rs               # snake binary: check|build|run|emit
+      tests/m0.rs               # file-based run/ui/IR harness + CLI checks
+    compiler/
+      build.rs                  # compiles + embeds the runtime staticlib
+      src/
+        lexer.rs  parser.rs  ast.rs  diag.rs
+        resolve.rs  hir.rs
+        llvm_ir.rs  driver.rs  lib.rs
+    runtime/
+      src/lib.rs                # no_std Rust staticlib (test = false)
+  examples/hello.snake
   tests/
-    ui/                         # diagnostics and IR snapshots
-    run/                        # native end-to-end stdout/stderr/exit
-    oracle/                     # interpreter vs native differential tests
-    budget/                     # recorded timings; no aspirational asserts
+    run/<name>/                 # input.snake, expected.stdout/exit[/stderr]
+    ui/<name>/                  # input.snake, expected.stderr or expected.ll
   docs/
+    decisions.md                # decision audit trail
 ```
 
-The initial M0 tree may be smaller; this is the intended shape.
+M0 is a subset of the intended shape. Still to arrive in later milestones:
+`types.rs`, `borrow.rs`, `contracts.rs`, `mir.rs`, `lib/`, `tests/oracle/`,
+`tests/budget/`. M0 uses `resolve.rs` for resolution, minimal types, and HIR
+lowering; the generated IR is deterministic (fixed `source_filename`,
+`x86_64-pc-linux-gnu` triple) and snapshotted exactly.
 
 ## 8. Non-goals for the prototype
 
@@ -223,13 +241,19 @@ The initial M0 tree may be smaller; this is the intended shape.
 
 ## 9. Open decisions
 
-These are intentionally left for implementation and should be recorded when
-settled:
+Resolved during M0 (rationale in `docs/decisions.md`):
 
-- Final language/repo name and file extension.
-- Exact CLI name (`snake` for now) and output/diagnostic format.
-- Whether `print` is a pure builtin or part of a minimal prelude.
+- Language/repo name, `.snake` extension, and `snake` CLI name: kept
+  provisionally (D001).
+- `print` is a builtin intrinsic in M0 (D002).
+- Diagnostic format and stable codes `E0001`–`E0004` (D004).
+- Golden-test conventions and exact IR snapshots (D005).
+- Target triple, Clang link command, and runtime embedding (D003).
+
+Still open for later milestones:
+
 - Exact syntax for struct methods and closures (deferred until M2).
 - Whether proof-lite uses an in-tree linear solver or an optional external
-  SMT process (prefer in-tree for the bounded fragment; no unverified
+  SMT process (M3; prefer in-tree for the bounded fragment; no unverified
   dependency).
+- `--trace`/interpreter CLI spelling and trace event format (M1).

@@ -1,0 +1,11 @@
+[package]
+name = "snake-runtime"
+version.workspace = true
+edition.workspace = true
+
+[lib]
+crate-type = ["staticlib"]
+# The runtime is a no_std staticlib with its own panic handler; it has no
+# Rust test harness. It is exercised through native run/build tests.
+test = false
+doctest = false

@@ -1,0 +1,16 @@
+[workspace]
+resolver = "3"
+members = ["crates/cli", "crates/compiler", "crates/runtime"]
+
+[workspace.package]
+version = "0.0.1"
+edition = "2024"
+
+[workspace.dependencies]
+snake-compiler = { path = "crates/compiler" }
+
+[profile.dev]
+panic = "abort"
+
+[profile.release]
+panic = "abort"

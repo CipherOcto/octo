@@ -1,0 +1,137 @@
+# Plan
+
+Milestones are ordered by risk and by how quickly they produce an end-to-end
+verdict. Each milestone has an exit criterion; do not start the next one until
+the current exit criterion passes.
+
+## M0 — Walking skeleton
+
+Goal: one real program travels through every layer and runs.
+
+Checklist:
+
+1. Create the Cargo workspace with:
+   - `rust-toolchain.toml` pinning 1.96.0;
+   - `crates/cli` (binary `snake`);
+   - `crates/compiler` (library);
+   - `crates/runtime` (`#![no_std]` staticlib, `panic = "abort"`, C ABI);
+   - `.gitignore` for `target/` and `scratch/`.
+2. Lexer:
+   - identifiers, integer and string literals, `#` comments, newlines;
+   - `INDENT`/`DEDENT` for indentation-based blocks;
+   - reject mixed tabs/spaces with a span diagnostic.
+3. Parser and AST for:
+   - `def main():` and parameterless function definitions;
+   - calls (`print("hello")`), string literals, and a minimal statement list.
+4. Driver:
+   - parse → a small check that `main` exists and `print` is known;
+   - emit LLVM IR text (declare and call a runtime print function; define
+     `main` returning `i32`);
+   - resolve Clang via `SNAKE_CLANG` then `clang-19`, failing clearly if
+     neither exists;
+   - compile and link the `.ll` file with the runtime staticlib;
+   - support `--emit=ll` (print IR and stop) and `check` (no codegen).
+5. Runtime:
+   - expose a C-ABI string print function that writes bytes to stdout;
+   - expose an abort/exit path (source-located runtime errors can use the same
+     path);
+   - verify the staticlib links on this host with Clang 19.
+6. CLI (minimal):
+   - `snake run <file>`
+   - `snake build <file> -o <path>`
+   - `snake check <file>`
+   - `snake emit <file> --emit=ll`
+   - Syntax errors print `E0001`-style code, line/column, and message.
+7. Tests:
+   - `tests/run/hello` compiles and prints exactly `hello` with exit 0;
+   - `tests/ui` has one syntax-error case with expected stderr;
+   - at least one IR snapshot test (`tests/ui/.../expected.ll` or a normalized
+     snapshot);
+   - `cargo test` runs all of the above.
+8. An `examples/hello.snake` used by the README/quick-start.
+
+Exit criterion (run from repo root):
+
+```sh
+cargo test
+cargo run -p snake-cli -- check examples/hello.snake
+cargo run -p snake-cli -- run examples/hello.snake        # prints hello
+cargo run -p snake-cli -- emit examples/hello.snake --emit=ll
+```
+
+All succeed, and `cargo run -p snake-cli -- run ...` produces the expected
+output via the compiled native binary, not an interpreter.
+
+## M1 — Core typed language
+
+- Local variables with type inference; immutable literals and mutable
+  reassignment.
+- `Int` (i64, trapping overflow), `Bool`, `Str`; operators and comparisons;
+  string concatenation or interpolation (pick one, document it).
+- Typed functions with recursion; `return`; `if`/`elif`/`else`; `while`;
+  `for` over integer ranges or lists.
+- Overflow traps and their source locations.
+- Typed-HIR interpreter with `--trace` (events + locals); it performs the
+  same runtime checks as native code.
+- Differential tests (`tests/oracle`) compare interpreter and native output
+  and failure kind. Examples: `fib`, `fizzbuzz`, integer edge cases.
+- Exit: all core constructs compile natively, interpreter agrees on the oracle
+  suite, and diagnostics for type errors are span-based.
+
+## M2 — Data and ownership
+
+- `struct`, `enum`, `match`; `Option[T]` and `Result[T, E]`.
+- `Str` and `List[T]` as owned heap values with runtime allocation/free.
+- Move-by-default for owners, copy for scalars, explicit `.clone()`.
+- `ref T` / `mut ref T` on function parameters with a borrow checker v0:
+  aliasing, use-after-move, mutable-while-borrowed; no escaping references,
+  no lifetime syntax.
+- Deterministic drop of owned values at scope exit, including early returns.
+- Bounds checks and source-located abort messages.
+- Exit: a moved-value error and a borrow conflict each produce precise
+  diagnostics with a suggested fix; heap-backed programs run without leaks in
+  the test suite (valgrind/ASan where available or runtime counters).
+
+## M3 — Contracts and proof-lite
+
+- `requires` / `ensures` parsed, lowered into runtime checks, and reported
+  with file:line and clause text.
+- `test` blocks or a test declaration form; deterministic test runner blocks.
+- Static proof-lite for the bounded linear `Int`/`Bool` fragment:
+  - path-sensitive verification condition generation for acyclic code;
+  - loop invariants required for loops;
+  - verdicts are visibly `proved`, `unknown`, or `failed`;
+  - no overclaiming; unknown contracts still run at runtime.
+- Modules/imports and a minimal prelude in the new language.
+- Exit: a function with a true linear postcondition is `proved`, a false one
+  `failed`, and an out-of-fragment/loop-without-invariant one `unknown`; each
+  has a golden test.
+
+## M4 — Packaging and polish
+
+- Package manifest and module/object caching (keep it simple; measure first).
+- `fmt` (canonical formatter) once the grammar is stable.
+- Explicit switch for stripping proven/runtime checks; never silent.
+- Optional WASM target through the same textual IR and `wasm-ld-19`.
+- CI matrix over Clang 19 and any newer packaged LLVM; IR tests are the gate.
+- Performance baseline harness for check/compile/run latency (recorded
+  numbers, not arbitrary assertions).
+
+## Cross-cutting testing rules
+
+- **UI tests:** each case directory has one source file plus expected
+  diagnostics/IR snapshot; expected records carry a stable diagnostic code.
+- **Run tests:** compile natively, execute, compare stdout, stderr, exit code.
+- **Oracle tests:** run interpreter and native, compare observable behavior
+  including error kind and source line.
+- **Fuzz/no-panic:** parser/checker takes arbitrary bytes without panicking.
+- **Budget:** record timings against a saved baseline before setting budgets.
+
+## First session checklist
+
+- [ ] Read `docs/handover.md`, `docs/design.md`, `docs/plan.md`.
+- [ ] Confirm `clang-19 --version` and `rustc --version` on the host.
+- [ ] Probe the staticlib link command with a tiny generated `.ll` before
+      building the full driver.
+- [ ] Implement M0 in the order in the checklist.
+- [ ] Run the M0 exit commands and commit.

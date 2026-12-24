@@ -1,0 +1,86 @@
+# Agent instructions
+
+Read in this order before changing anything:
+
+1. `docs/handover.md`
+2. `docs/design.md`
+3. `docs/plan.md`
+4. `AGENTS.md` (this file)
+
+`docs/design.md` is the current design authority. If code and docs disagree,
+fix the docs in the same change or raise the conflict explicitly; do not
+silently drift.
+
+## Repository rules
+
+- This is a from-scratch prototype. Modify only this repository. The sibling
+  repositories `blood`, `ahsare`, and `rattle` are read-only references.
+- Do not copy source code from the reference repositories without checking
+  their licenses. Borrow architectural ideas, not files.
+- Keep local scratch artifacts in git-ignored `scratch/`. Do not commit
+  scratch files or reference-repository checkouts.
+- Every new language feature needs at least one test at the stage it changes:
+  parser/checker diagnostic tests, IR snapshot tests, end-to-end run tests,
+  or interpreter-vs-native differential tests.
+- Do not add an unimplemented CLI flag to `--help`.
+- Record measured timings before enforcing any performance budget.
+
+## Normative language and architecture decisions
+
+- **Python-ish, not Python-compatible.** No `.py` execution mode, no dynamic
+  typing, no `eval`, no dual semantics. Indentation-based blocks are fine;
+  Python object semantics are not.
+- **One canonical pipeline:**
+  `tokens → AST → resolve/types → typed HIR → borrow → contracts → CFG MIR →
+  LLVM IR text → clang-19 → executable`.
+- **One native backend.** LLVM IR is emitted as text and compiled by
+  `clang-19` (or `SNAKE_CLANG`). Do not add inkwell/llvm-sys, Cranelift, a JIT,
+  a C99 backend, or a WASM path in the prototype unless the design changes
+  explicitly. WASM is deferred to M4+.
+- **One interpreter, no second semantics.** The trace interpreter consumes the
+  same typed HIR and enforces the same overflow, bounds, and contract checks.
+  Native execution is the source of truth; the interpreter exists for
+  `--trace`, fast checks, and differential testing.
+- **Ownership:** scalars copy; heap owners move; `.clone()` is explicit.
+  `ref T`/`mut ref T` are function-parameter-only in the initial borrow model;
+  no escaping references, no surface lifetime syntax, no GC. Deterministic
+  drop at scope exit.
+- **Contracts are a compiler stage.** Runtime-checked first, carrying
+  `file:line` constants. Static proof-lite is limited to a bounded
+  linear-integer/boolean fragment and must report `proved`, `unknown`, or
+  `failed`; never claim a proof the checker did not produce. Loops need
+  explicit invariants before they can be proved. Unproved contracts are never
+  dropped silently.
+- **No exceptions or unwinding.** Bugs, bounds failures, and failed contracts
+  abort with a source-located message. No proof assistant, no dependent types,
+  no verified backend, no self-hosting in the prototype.
+- **Bootstrap:** Rust stable (1.96.0 on the current host), Cargo workspace,
+  no Bazel. Runtime is a `#![no_std]` Rust staticlib with `panic = "abort"` and
+  a C ABI (`extern "C"`), linked by Clang. Port the runtime to the new language
+  only after the language stabilizes.
+- **No `unsafe` in programs written in the new language.** FFI is out of
+  scope for the prototype.
+- **No unmeasured claims.** In docs or comments, distinguish measured facts
+  from targets or expectations.
+
+## Toolchain
+
+- `rust-toolchain.toml`: Rust 1.96.0.
+- Reference backend: `/usr/bin/clang-19`. Also available:
+  `/usr/lib/llvm-19/bin/{clang,llc,opt,wasm-ld}`.
+- The compiler driver resolves Clang in this order: `SNAKE_CLANG` environment
+  variable, then `clang-19`, then a clear diagnostic. Never silently fall back
+  to `clang` 10 on this host.
+- llvm-19 is the pinned reference. Newer LLVM versions are tested through the
+  same textual-IR tests; upgrading is a driver change, not a compiler rewrite.
+
+## Working style
+
+- Start with the smallest end-to-end slice. Get `main → LLVM IR text → clang-19
+  → executed binary` working before expanding the language.
+- Prefer `cargo test`; keep the test harness self-contained and dependency-light.
+- When a design question is unresolved during implementation, choose the
+  reversible option consistent with `docs/design.md` and record the decision
+  in `docs/handover.md` or the relevant doc.
+- Leave the working tree clean after commits; do not commit generated build
+  artifacts.

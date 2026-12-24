@@ -1,0 +1,112 @@
+# Research notes from the prior exploration
+
+These notes summarize what the previous session learned from inspecting three
+projects. They are background for the design, not requirements to copy code.
+Re-check exact details in the original repositories if a decision depends on
+them.
+
+## Blood (`/mnt/kingston/projects/tools/blood`)
+
+- Self-hosting systems language with its own LLVM IR text emitter (roughly 200
+  files including tests), BIR/query/store pipeline, package manifest model, and
+  a custom runtime.
+- Development loop strengths observed in docs/source: single-binary workflow,
+  warm store, filtered tests (`blood test -k`), a `--trace` interpreter with
+  recent events and locals, replay/fuzz modes, `--symbols` with source lines
+  and locals, sanitizer flags, `blood profile`, `blood bench`, dylib hot
+  reload, and seed/replay support.
+- It emits LLVM IR as text and invokes Clang rather than binding LLVM through
+  Rust. That keeps IR inspectable and version-flexible; its WASM path clamps
+  full LTO to thin and uses `--lto-O3`.
+- Published Wasm size comparison against Rust (measured 2026-12-22 with Blood
+  0.0.18 / Rust 1.100.1, six workloads): Blood was ~25–27% smaller gzip in the
+  headline, but the numbers apply only to that benchmark module; speed numbers
+  were deliberately withheld pending re-measurement. Caveats include an
+  asymmetric regex workload excluded from wins, equal-SIMD blake3, and
+  differing stdlib/crate dependencies. Do not generalize the size result.
+- Its style/engineering rules emphasized: one canonical thing, removing dead
+  paths instead of compatibility layers, measuring first, never overselling
+  boundaries, documenting changes in the same commit, and verifying
+  compiler/emitter changes against real Clang/WASM linkers.
+- Local exploration notes live in Blood's git-ignored `scratch/`, including
+  `project-exploration.md`, `rust-comparison-survey.md`, and
+  `install-clang.sh`.
+
+Lesson for this project: keep one canonical pipeline and invest early in
+inspectable stages, runtime diagnostics, and deterministic tests. Borrow the
+ergonomics, not Blood's full architecture or self-hosting burden.
+
+## Rattle (`/home/mmacedoeu/_w/ai/tools/rattle`)
+
+- Anthropic research preview of a Rust-like dependently typed language with
+  contracts/proofs checked in AnTT, a large Rust-implemented cubical type
+  theory proof assistant (~2,057 Rust files, ~1.28M lines including a
+  translated Mathlib with 230k+ theorems).
+- Scale and build cost are far beyond a small prototype: four to six hour
+  bootstrap, Bazel 9.3.1, pinned Rust nightly, ~32 GiB RAM requirement, and an
+  x86-64/Linux Lean model for the verified backend. This host lacks Bazel and
+  the pinned nightly and has slightly less RAM than Rattle asks for.
+- Valuable ideas: proofs/contracts are integrated into the language and
+  compiler rather than bolted on; the backend is verified in stages; there is
+  an explicit trust boundary about what is proved; a Rust-dialect mode allows
+  safety verdicts on ordinary Rust; dev modes (`--only`, incremental/watch)
+  aim at fast iteration.
+- Runtime diagnostics are sparse compared with Blood: compile-time failures
+  abort with `SIGILL` and no unwinding/destructors, stack overflow is
+  `SIGTRAP`, and stack traces are function-name-only without line tables at
+  O0. Debug-speed goals in its README are goals, not measured claims.
+- Limits: x86-64 Linux only; no `static mut`, unions, `repr(packed)`, FFI
+  coverage gaps; trusted front end with known miscompiles; heavy proof
+  assistant is inseparable from the full experience.
+
+Lesson for this project: keep contracts/obligations as a first-class pipeline
+stage and report proof verdicts honestly, but do not attempt a proof
+assistant, dependent types, a verified backend, or a Bazel bootstrap.
+
+## Ahsare (`/mnt/kingston/projects/tools/ahsare`)
+
+- Python-compatible scripting language and agent toolchain written in Rust:
+  version 0.4.0-alpha.13, nine crates, roughly 175k lines of Rust, over a
+  thousand tests, and ~107 `.ahs` files. Apache-2.0.
+- Surface and static features: Python-style spelling with indentation,
+  contracts/`prove` using an in-house bounded decision procedure for 64-bit
+  `Int`/`Bool`/`List[Int]`, static units (`Meter`, `Second`), `secret(T)`
+  taint, capabilities (`uses FS`), and `verify` JSON verdicts.
+- Multiple execution paths exist: tree-walk interpreter, instruction VM with a
+  Cranelift machine-code tier, whole-program Cranelift JIT, C99 `-O3 -g` AOT
+  via Clang (partial coverage), and a browser WASM interpreter/checker.
+  `.py` files keep Python semantics/shared objects while `.ahs` files use
+  value semantics and truncating division. This split is a major source of
+  complexity and semantic edges.
+- Agent tooling: `look` summaries, `plan`/`apply`/`undo`/`do`/`guard`,
+  history/resume/why, bounded MCP server. Its own reported experiments include
+  negative results: model-written Ahsare programs were roughly 1.05× Python
+  tokens, one six-job agent run cost 78% more and had a wrong job, and a
+  48-session pilot showed +3% tokens with a short reference / +21% with a full
+  guide while all arms were 48/48 correct. Hand-written token benchmarks
+  looked much better (0.69× Python) than model-written ones. This honesty is a
+  model for documentation.
+- `docs/DESIGN_V15.md` credits Rattle as inspiration for proof lines (ideas
+  only, no code).
+- Documentation inconsistencies noted: `SECURITY.md` still names a 0.3.x
+  support line; headline claims should always be read alongside the measured
+  results and limitations.
+
+Lesson for this project: adopt the Python-ish surface, contracts, units-like
+static checks later if cheap, and honest diagnostics/measurement. Reject
+Python compatibility and multiple execution backends early.
+
+## Synthesis that produced this design
+
+- Start with one front end, one typed IR, one native LLVM backend, and one HIR
+  interpreter as trace/oracle.
+- Use Rust for the bootstrap compiler and a `no_std` staticlib runtime; link
+  via Clang; avoid Bazel and C++ LLVM bindings.
+- Emit textual LLVM IR so the backend version is a driver choice validated by
+  snapshot and end-to-end tests.
+- Make contracts a normal compiler stage: runtime checks first, proof-lite for
+  a bounded fragment later, always with honest `proved`/`unknown`/`failed`.
+- Keep ownership simple: moves, explicit clones, parameter-only references, no
+  lifetime annotations, no GC.
+- Defer everything else: proof assistant, Python compatibility, multiple
+  backends, self-hosting, WASM, rich stdlib, async, FFI.

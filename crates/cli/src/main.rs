@@ -6,6 +6,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use snake_compiler::driver;
 use snake_compiler::hir::Program;
+use snake_compiler::interp;
 use snake_compiler::{compile_to_hir, emit_ll};
 
 const HELP: &str = "\
@@ -18,6 +19,7 @@ Commands:
   check <file>              Parse and type-check a .snake file
   build <file> [-o <path>]  Compile a native executable (default output: a.out)
   run <file>                Compile and run a native executable
+  trace <file>              Run the typed-HIR interpreter; trace events go to stderr
   emit <file> --emit=ll     Print LLVM IR text and stop
 
 Options:
@@ -46,6 +48,7 @@ fn main() -> ExitCode {
         "check" => cmd_check(&args[1..]),
         "build" => cmd_build(&args[1..]),
         "run" => cmd_run(&args[1..]),
+        "trace" => cmd_trace(&args[1..]),
         "emit" => cmd_emit(&args[1..]),
         other => {
             eprintln!("error: unknown command `{other}`");
@@ -105,6 +108,27 @@ fn cmd_emit(args: &[String]) -> ExitCode {
             ExitCode::SUCCESS
         }
         Err(code) => code,
+    }
+}
+
+fn cmd_trace(args: &[String]) -> ExitCode {
+    let path = match single_file_arg("trace", args) {
+        Ok(path) => path,
+        Err(code) => return code,
+    };
+    let program = match load_and_check(path) {
+        Ok(program) => program,
+        Err(code) => return code,
+    };
+    let (result, trace) = interp::run_with_trace(&program);
+    print!("{}", result.stdout());
+    eprint!("{trace}");
+    match result.trap() {
+        Some(trap) => {
+            eprintln!("{}", trap.message(&program.source_name));
+            ExitCode::from(1)
+        }
+        None => ExitCode::SUCCESS,
     }
 }
 
@@ -215,7 +239,7 @@ fn read_source(path: &str) -> Result<String, ExitCode> {
 
 fn load_and_check(path: &str) -> Result<Program, ExitCode> {
     let source = read_source(path)?;
-    compile_to_hir(&source).map_err(|diagnostics| {
+    compile_to_hir(&source, path).map_err(|diagnostics| {
         for diagnostic in diagnostics {
             eprint!("{}", diagnostic.render(path));
         }

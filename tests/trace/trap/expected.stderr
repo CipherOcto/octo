@@ -1,0 +1,2 @@
+call main() | locals: (none)
+tests/trace/trap/input.snake:2:13: runtime error: division by zero

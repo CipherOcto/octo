@@ -1,7 +1,8 @@
 # Design: snake (working name)
 
-Status: pre-code design. This document is normative for the prototype until
-replaced by a recorded decision in `docs/handover.md`.
+Status: M0 and M1 implemented (2026-12-24). This document is normative for the
+prototype; decisions that settle open questions are recorded in
+`docs/decisions.md` and summarized in `docs/handover.md`.
 
 ## 1. Goal
 
@@ -57,28 +58,41 @@ def main():
 - Blank lines and comments are not significant to layout; indentation creates
   `INDENT`/`DEDENT` tokens. Mixed tabs and spaces in one block are rejected
   with a dedicated diagnostic.
-- Function signatures require parameter and return annotations (except
-  `main`/`None` where inference is unambiguous). Local variable types are
-  inferred from initializers.
-- Local bindings are mutable by default using assignment (`x = x + 1`), for
-  Python-ish ergonomics. Borrow checking still protects references.
+- Function signatures require parameter annotations (`name: Type`); the return
+  annotation is optional and defaults to `None`. `main` takes no parameters and
+  returns `None`; calling `main` from a program is rejected (D007).
+- Local variable types are inferred from their first assignment. Local
+  bindings are mutable by default using assignment (`x = x + 1`), for
+  Python-ish ergonomics; assigning a visible outer variable reassigns it and
+  types never change after declaration. Borrow checking still protects
+  references (M2).
+- `if`/`elif`/`else`, `while`, and `for i in start..end` (half-open, bounds
+  evaluated once) are implemented in M1; `for` ranges are the M1 form (lists
+  arrive in M2). Comparisons are not chained (`a < b < c` does not mean a
+  range test; use `and`).
 - No exceptions. `return`, `break`, and `continue` are the only non-local
-  control flow in the first slice.
+  control flow in the first slice; `break`/`continue` outside a loop is
+  diagnosed (`E0005`).
 
 ### 3.2 Types and values
 
-- `Int`: 64-bit signed, with trapping overflow by default. No arbitrary
-  precision; explicit wrapping operations come later if needed.
+- `Int`: 64-bit signed, with trapping overflow by default (including unary
+  `-`, `INT64_MIN / -1`, and `INT64_MIN % -1`). `/` and `%` truncate toward
+  zero (Rust/C semantics, not Python floor division). No arbitrary precision;
+  explicit wrapping operations come later if needed.
 - `Bool`, `Str` (owned UTF-8 string), `List[T]`.
+- `Str` supports `+` concatenation (the M1 choice instead of interpolation)
+  and byte-wise `==`/`!=`; `Bool` and `Str` have no ordering comparisons and
+  there are no implicit conversions (D007).
 - `None`/unit for functions without a result.
 - `Option[T]` and `Result[T, E]` as prelude enums.
 - User-defined `struct`s and `enum`s with `match` in M2.
 - Generics: deferred to M2/M3; monomorphization is the intended approach, with
   prelude generic types first.
-- `print` is a builtin in M0, resolved by the checker and lowered to a
-  runtime call (`snake_print(ptr, i64)`). In M0 it takes exactly one `Str`
-  and writes the bytes plus a trailing newline. It may move into a prelude
-  layer later (D002).
+- `print` is a builtin intrinsic, resolved by the checker and lowered to
+  runtime calls. It takes exactly one `Int`, `Bool`, or `Str` argument and
+  appends a trailing newline; `Bool` prints as `true`/`false` (D002, D009).
+  It may move into a prelude layer later.
 
 ### 3.3 Memory model
 
@@ -96,6 +110,9 @@ def main():
   built-in heap owners.
 - Bounds checks on `List` indexing; overflow checks on `Int` arithmetic.
   Failures abort with a source-located message.
+- M1 note: `Str` concatenation allocates with libc `malloc` and is not freed
+  yet; deterministic drop of heap owners lands in M2 (D009). M1 makes no
+  leak-free claim. The HIR interpreter models strings as Rust `String` values.
 
 ### 3.4 Contracts and proof-lite
 
@@ -131,9 +148,11 @@ source
 - `check` runs through contracts/obligations and stops before codegen.
 - `--emit=ast|hir|mir|ll` exposes each stage as text for debugging and
   snapshot tests. Emitting an intermediate stage never runs later stages.
-- Diagnostics carry a stable code (for example `E0001`), a source span, a
-  primary message, and a short fix hint where the compiler knows one. The
-  exact M0 format and codes (`E0001`–`E0004`) are recorded in D004.
+  M1 implements only `--emit=ll`; other stages are rejected and not
+  advertised in `--help`.
+- Diagnostics carry a stable code, a source span, a primary message, and a
+  short fix hint where the compiler knows one. The exact format and codes
+  (`E0001`–`E0005`) are recorded in D004 and D010.
 - The trace interpreter consumes the same typed HIR and performs the same
   runtime checks as native code. Native execution is authoritative.
   Differential tests compare observable behavior: stdout, exit status, and
@@ -175,11 +194,12 @@ source
     MIR, LLVM IR text emitter, driver.
   - `snake-cli`: the `snake` binary and subcommands.
   - `snake-runtime`: `#![no_std]` Rust staticlib, `panic = "abort"`, C ABI.
-- Runtime initial responsibilities:
-  - allocation primitives for heap owners;
-  - `print`/stdout writing;
-  - abort paths for bounds/overflow/contract failures with a source-location
-    string;
+- Runtime responsibilities:
+  - `print`/stdout writing for `Str`, `Int`, and `Bool`;
+  - `Str` concatenation and byte-wise equality (M1 uses libc `malloc`;
+    freeing arrives with M2 ownership/drop);
+  - abort paths for overflow/division/contract failures with a
+    source-location string (`snake_abort`);
   - process exit codes (0 success, nonzero failure).
 - The runtime is linked by Clang as a static archive. M0 measured link
   command: `clang-19 -O0 -g <module.ll> <libsnake_runtime.a> -o <out>`
@@ -203,29 +223,35 @@ source
   rust-toolchain.toml           # 1.96.0
   crates/
     cli/
-      src/main.rs               # snake binary: check|build|run|emit
+      src/main.rs               # snake binary: check|build|run|trace|emit
       tests/m0.rs               # file-based run/ui/IR harness + CLI checks
+      tests/oracle.rs           # interpreter vs native differential suite
+      tests/trace.rs            # trace-mode golden tests
     compiler/
       build.rs                  # compiles + embeds the runtime staticlib
       src/
         lexer.rs  parser.rs  ast.rs  diag.rs
-        resolve.rs  hir.rs
-        llvm_ir.rs  driver.rs  lib.rs
+        resolve.rs  hir.rs  trap.rs
+        interp.rs  llvm_ir.rs  driver.rs  lib.rs
     runtime/
       src/lib.rs                # no_std Rust staticlib (test = false)
   examples/hello.snake
+  examples/fib.snake
   tests/
     run/<name>/                 # input.snake, expected.stdout/exit[/stderr]
     ui/<name>/                  # input.snake, expected.stderr or expected.ll
+    oracle/<name>/              # input.snake, expected.stdout/stderr/exit
+    trace/<name>/               # input.snake, expected.stdout/stderr/exit
   docs/
     decisions.md                # decision audit trail
 ```
 
-M0 is a subset of the intended shape. Still to arrive in later milestones:
-`types.rs`, `borrow.rs`, `contracts.rs`, `mir.rs`, `lib/`, `tests/oracle/`,
-`tests/budget/`. M0 uses `resolve.rs` for resolution, minimal types, and HIR
-lowering; the generated IR is deterministic (fixed `source_filename`,
-`x86_64-pc-linux-gnu` triple) and snapshotted exactly.
+M1 implements the core typed language through the trace interpreter and
+native LLVM path. Still to arrive in later milestones: `types.rs` split,
+`borrow.rs`, `contracts.rs`, `mir.rs`, `lib/`, `tests/budget/`. The
+generated IR is deterministic (fixed `source_filename`,
+`x86_64-pc-linux-gnu` triple, stable temporary numbering, embedded source
+path in trap strings) and snapshotted exactly.
 
 ## 8. Non-goals for the prototype
 
@@ -245,10 +271,20 @@ Resolved during M0 (rationale in `docs/decisions.md`):
 
 - Language/repo name, `.snake` extension, and `snake` CLI name: kept
   provisionally (D001).
-- `print` is a builtin intrinsic in M0 (D002).
-- Diagnostic format and stable codes `E0001`–`E0004` (D004).
+- `print` is a builtin intrinsic (D002).
+- Diagnostic format and stable codes (D004).
 - Golden-test conventions and exact IR snapshots (D005).
 - Target triple, Clang link command, and runtime embedding (D003).
+
+Resolved during M1 (rationale in `docs/decisions.md`):
+
+- Scope, typing, `for i in start..end`, `Str` `+` concatenation, truncating
+  `/`/`%`, non-chained comparisons, and return-analysis rules (D007).
+- Interpreter and `snake trace` CLI/event format (D008).
+- Runtime/LLVM value ABI, overflow/division traps, shared trap messages, and
+  temporary M1 string allocation without freeing (D009).
+- `E0005` control-flow code, oracle/trace test conventions, and exact IR
+  snapshot contents (D010).
 
 Still open for later milestones:
 
@@ -256,4 +292,5 @@ Still open for later milestones:
 - Whether proof-lite uses an in-tree linear solver or an optional external
   SMT process (M3; prefer in-tree for the bounded fragment; no unverified
   dependency).
-- `--trace`/interpreter CLI spelling and trace event format (M1).
+- Deterministic drop/ownership details for heap-backed `Str` and future
+  `List[T]` (M2).

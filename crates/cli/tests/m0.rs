@@ -209,11 +209,19 @@ fn missing_clang_override_is_reported_clearly() {
 }
 
 #[test]
-fn help_lists_only_implemented_m0_options() {
+fn help_lists_only_implemented_options() {
     let output = snake().arg("--help").output().expect("snake --help starts");
     assert_eq!(output.status.code(), Some(0));
     let help = String::from_utf8_lossy(&output.stdout);
-    for expected in ["check", "build", "run", "emit", "--emit=ll", "-o"] {
+    for expected in [
+        "check",
+        "build",
+        "run",
+        "trace <file>",
+        "emit",
+        "--emit=ll",
+        "-o",
+    ] {
         assert!(
             help.contains(expected),
             "help missing `{expected}`:\n{help}"

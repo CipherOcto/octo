@@ -135,3 +135,118 @@ library. Unit tests live next to lexer/parser/resolver/IR code.
 - Runtime failure paths: `snake_abort(ptr, i64)` writes a message to stderr and
   exits 1; M0 generated code declares it but emits no runtime failure path yet
   (bounds/overflow/contracts arrive in later milestones).
+
+## D007 — M1 language surface and semantics — 2026-12-24 — accepted
+
+- **Functions:** parameters require `name: Type` annotations; return annotation
+  `-> Type` is optional and defaults to `None`. `main` takes no parameters and
+  must return `None` (calling `main` is `E0003`). Functions resolve in two
+  passes, so calls may precede definitions and recursion works.
+- **Locals:** block-scoped, declared by first assignment (`x = expr`), inferred
+  type, mutable by default. Assigning a name visible in an enclosing scope
+  reassigns that variable; local shadowing is not allowed. A `for` loop
+  variable is a fresh binding in the loop's scope and may shadow an outer name.
+  Use before assignment is `E0003`; assigning a different type is `E0004`.
+- **Control flow:** `if`/`elif`/`else`, `while`, `break`, `continue`;
+  `for i in start..end` is the M1 iteration form (lists arrive in M2). Range
+  bounds are `Int`, evaluated once, and the range is half-open. The hidden
+  iteration index is independent of the visible loop variable, so mutating `i`
+  in the body does not change iteration. `break`/`continue` outside a loop is
+  `E0005` (new code appended to D004's table).
+- **Comparisons:** `== != < <= > >=` are left-associative and not chained;
+  `a < b < c` is not a range test (use `and`).
+- **Operators and precedence:** `or` < `and` < `not` < comparisons <
+  `+ -` < `* / %` < unary `-` < primary/parentheses. `and`/`or` short-circuit
+  in both native codegen and the interpreter. `+` adds `Int` or concatenates
+  two `Str` values. `==`/`!=` work on `Int`, `Bool`, and `Str`; ordering
+  comparisons require `Int`. There are no implicit conversions.
+- **`Int` semantics:** 64-bit signed with trapping overflow for `+`, `-`,
+  `*`, unary `-`. `/` and `%` truncate toward zero (Rust/C), not Python floor
+  semantics; divisor zero and `INT64_MIN / -1` (or `% -1`) trap. Integer
+  literals must fit in `i64`; `-9223372036854775808` is not a literal and must
+  be formed by arithmetic such as `(-9223372036854775807) - 1`.
+- **`Str`:** M1 picks `+` concatenation (not interpolation); `Bool` prints as
+  `true`/`false`. `print` takes exactly one `Int`, `Bool`, or `Str` argument
+  and appends a newline.
+- **Returns:** `return` and `return expr`; a `None` function accepts only bare
+  `return`, and a non-`None` function requires a value. A non-`None` function
+  must return on every path (if with both branches returning counts; loops do
+  not, even `while True`). Unreachable statements after a terminator are not
+  diagnosed and are not emitted natively.
+
+## D008 — Interpreter and trace CLI — 2026-12-24 — accepted
+
+- The interpreter module (`interp.rs`) consumes the same typed HIR as LLVM
+  codegen and enforces the same runtime traps/messages via `trap.rs`.
+- CLI: `snake trace <file>` runs the typed-HIR interpreter. Program stdout goes
+  to stdout; trace events and runtime error lines go to stderr. Exit code is 0
+  on success and 1 on trap. The `--trace` flag spelling was not adopted; the
+  trace mode is the explicit `trace` subcommand (matching the design layout's
+  `run|check|build|emit|trace`). Library API: `interp::run` (silent, captures
+  stdout/trap) and `interp::run_with_trace` (also returns trace text).
+- Trace format (one event per line, two spaces of indentation per call depth):
+  - `call name(args) | locals: ...` on function entry (params are locals);
+  - `assign name = value | locals: ...` after assignment, including the
+    implicit per-iteration assignment of a `for` loop variable;
+  - `print value` before/with program output;
+  - `return [value] | locals: ...` on function exit (including implicit
+    `None` returns as bare `return`).
+  - Values: `Int` decimal, `Bool` `true`/`false`, `Str` Rust debug-quoted with
+    escapes, `None` as `None`. Locals are listed in local-id order as
+    `name=value` pairs, or `(none)` when empty.
+- A trap prints the shared message after the trace events on stderr.
+
+## D009 — M1 runtime/LLVM ABI and trap semantics — 2026-12-24 — accepted
+
+- LLVM value mapping: `Int` -> `i64`, `Bool` -> `i1`, `Str` ->
+  `%Str = type { ptr, i64 }`, `None` -> no value. User functions are
+  `@snake_fn_<name>` with their declared LLVM return type; `main` remains
+  `i32 @main`. Parameters and locals are SSA args stored in entry-block
+  `alloca`s; loop iteration counters use hidden `%for<loop_id>` allocas.
+- Runtime C ABI added in M1: `snake_print_int(i64)`,
+  `snake_print_bool(i8)` (IR zero-extends `i1` to `i8`, nonzero = true),
+  `snake_str_concat(ptr, i64, ptr, i64) -> ptr`,
+  `snake_str_eq(ptr, i64, ptr, i64) -> i8` (1 equal, 0 unequal; IR compares
+  against 0). `snake_print(ptr, i64)` remains the `Str` print.
+- String concatenation allocates with libc `malloc` (IR computes the total
+  length and inserts it into the `%Str` value; runtime returns the byte
+  pointer). M1 intentionally does not free these allocations; deterministic
+  drop/ownership is M2 work. No leak-free claim is made for M1.
+- Arithmetic traps: `llvm.sadd/ssub/smul.with.overflow.i64` intrinsics; unary
+  `-` is `ssub.with.overflow(0, x)`. Division/remainder check divisor zero
+  first, then `lhs == INT64_MIN && rhs == -1`, then `sdiv`/`srem`.
+- Trap message format (shared by native and interpreter):
+  `<source>:<line>:<col>: runtime error: <description>`, where `<source>` is
+  the path passed on the CLI and the span is the operator token. Descriptions:
+  `integer overflow in \`+\``, `integer overflow in \`-\``,
+  `integer overflow in \`*\``, `integer overflow in unary \`-\``,
+  `division by zero`, `remainder by zero`, `integer overflow in \`/\``,
+  `integer overflow in \`%\``. Native `snake_abort` adds a newline and exits 1;
+  the interpreter produces the same line and exit status.
+
+## D010 — M1 diagnostics, oracle/trace tests, and IR snapshots — 2026-12-24 — accepted
+
+- `E0005` (control-flow placement) is added to the stable code list in D004;
+  type errors remain `E0004` with spans at the offending operator/operand/name
+  or function name.
+- Oracle tests: `tests/oracle/<name>/` has `input.snake`, `expected.stdout`,
+  `expected.exit`, optional `expected.stderr`. `crates/cli/tests/oracle.rs`
+  compiles once to HIR, runs `interp::run`, and runs native `snake run` from
+  the repo root; both must match the expected stdout/stderr/exit exactly (so
+  trap description and `path:line:col` must agree). M1 cases: `fib`,
+  `fizzbuzz`, `control_flow`, `overflow_add`, `div_zero`, `div_overflow`,
+  `neg_overflow`.
+- Trace tests: `tests/trace/<name>/` has `input.snake`, `expected.stdout`,
+  `expected.stderr`, `expected.exit`; `crates/cli/tests/trace.rs` runs
+  `snake trace` and compares all three exactly. M1 cases: `basic`, `trap`.
+  Trace events and traps share stderr, with traps last.
+- UI tests add `type_error` (E0004 span) and `ir_arith` (exact LLVM snapshot
+  showing overflow intrinsic blocks and `if` control flow). IR snapshots are
+  exact and now include the full module header (`%Str`, runtime declarations,
+  LLVM intrinsics), raw string globals plus `%Str` descriptor globals, and
+  trap message globals. Trap strings embed the source path passed to the
+  compiler, so snapshots are intentionally path-sensitive (tests run from the
+  repo root with fixed relative paths). No normalization is done.
+- Measured 2026-12-24: `cargo test` passes 33 compiler unit tests, 7 CLI
+  `m0.rs` integration tests, 1 oracle suite test (7 cases), and 1 trace suite
+  test (2 cases). Timings were not recorded.

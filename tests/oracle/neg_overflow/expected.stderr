@@ -1,0 +1,1 @@
+tests/oracle/neg_overflow/input.snake:3:11: runtime error: integer overflow in unary `-`

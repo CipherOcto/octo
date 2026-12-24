@@ -1,6 +1,6 @@
 //! Line-oriented lexer with Python-style INDENT/DEDENT layout.
 //!
-//! Layout rules (M0):
+//! Layout rules:
 //! - Blank lines and comment-only lines do not affect indentation.
 //! - Indentation is compared by display width (tab stops every 8 columns).
 //! - Tabs and spaces mixed on one line, or mixed between a block and its
@@ -12,15 +12,46 @@ use crate::diag::{Code, Diagnostic, Span};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum TokenKind {
+    // Keywords
     Def,
     Return,
+    If,
+    Elif,
+    Else,
+    While,
+    For,
+    In,
+    Break,
+    Continue,
+    And,
+    Or,
+    Not,
+    True,
+    False,
+    // Names and literals
     Ident(String),
     Int(i64),
     Str(String),
+    // Punctuation and operators
     LParen,
     RParen,
     Colon,
     Comma,
+    Assign,
+    Eq,
+    Ne,
+    Lt,
+    Le,
+    Gt,
+    Ge,
+    Plus,
+    Minus,
+    Star,
+    Slash,
+    Percent,
+    Arrow,
+    DotDot,
+    // Layout
     Newline,
     Indent,
     Dedent,
@@ -33,6 +64,19 @@ impl TokenKind {
         match self {
             TokenKind::Def => "`def`".to_string(),
             TokenKind::Return => "`return`".to_string(),
+            TokenKind::If => "`if`".to_string(),
+            TokenKind::Elif => "`elif`".to_string(),
+            TokenKind::Else => "`else`".to_string(),
+            TokenKind::While => "`while`".to_string(),
+            TokenKind::For => "`for`".to_string(),
+            TokenKind::In => "`in`".to_string(),
+            TokenKind::Break => "`break`".to_string(),
+            TokenKind::Continue => "`continue`".to_string(),
+            TokenKind::And => "`and`".to_string(),
+            TokenKind::Or => "`or`".to_string(),
+            TokenKind::Not => "`not`".to_string(),
+            TokenKind::True => "`True`".to_string(),
+            TokenKind::False => "`False`".to_string(),
             TokenKind::Ident(name) => format!("`{name}`"),
             TokenKind::Int(value) => format!("`{value}`"),
             TokenKind::Str(_) => "string literal".to_string(),
@@ -40,6 +84,20 @@ impl TokenKind {
             TokenKind::RParen => "`)`".to_string(),
             TokenKind::Colon => "`:`".to_string(),
             TokenKind::Comma => "`,`".to_string(),
+            TokenKind::Assign => "`=`".to_string(),
+            TokenKind::Eq => "`==`".to_string(),
+            TokenKind::Ne => "`!=`".to_string(),
+            TokenKind::Lt => "`<`".to_string(),
+            TokenKind::Le => "`<=`".to_string(),
+            TokenKind::Gt => "`>`".to_string(),
+            TokenKind::Ge => "`>=`".to_string(),
+            TokenKind::Plus => "`+`".to_string(),
+            TokenKind::Minus => "`-`".to_string(),
+            TokenKind::Star => "`*`".to_string(),
+            TokenKind::Slash => "`/`".to_string(),
+            TokenKind::Percent => "`%`".to_string(),
+            TokenKind::Arrow => "`->`".to_string(),
+            TokenKind::DotDot => "`..`".to_string(),
             TokenKind::Newline => "newline".to_string(),
             TokenKind::Indent => "indent".to_string(),
             TokenKind::Dedent => "dedent".to_string(),
@@ -191,6 +249,10 @@ fn col_at(col_offset: usize, index: usize) -> u32 {
     u32::try_from(col_offset + index + 1).unwrap_or(u32::MAX)
 }
 
+fn span_at(line_no: u32, col_offset: usize, index: usize) -> Span {
+    Span::new(line_no, col_at(col_offset, index))
+}
+
 fn lex_content(
     content: &[char],
     line_no: u32,
@@ -198,6 +260,8 @@ fn lex_content(
     tokens: &mut Vec<Token>,
 ) -> Result<(), Diagnostic> {
     let mut i = 0usize;
+    let at = |idx: usize| content.get(idx).copied();
+
     while i < content.len() {
         let ch = content[i];
         match ch {
@@ -206,33 +270,153 @@ fn lex_content(
             '(' => {
                 tokens.push(Token {
                     kind: TokenKind::LParen,
-                    span: Span::new(line_no, col_at(col_offset, i)),
+                    span: span_at(line_no, col_offset, i),
                 });
                 i += 1;
             }
             ')' => {
                 tokens.push(Token {
                     kind: TokenKind::RParen,
-                    span: Span::new(line_no, col_at(col_offset, i)),
+                    span: span_at(line_no, col_offset, i),
                 });
                 i += 1;
             }
             ':' => {
                 tokens.push(Token {
                     kind: TokenKind::Colon,
-                    span: Span::new(line_no, col_at(col_offset, i)),
+                    span: span_at(line_no, col_offset, i),
                 });
                 i += 1;
             }
             ',' => {
                 tokens.push(Token {
                     kind: TokenKind::Comma,
-                    span: Span::new(line_no, col_at(col_offset, i)),
+                    span: span_at(line_no, col_offset, i),
                 });
                 i += 1;
             }
+            '=' => {
+                if at(i + 1) == Some('=') {
+                    tokens.push(Token {
+                        kind: TokenKind::Eq,
+                        span: span_at(line_no, col_offset, i),
+                    });
+                    i += 2;
+                } else {
+                    tokens.push(Token {
+                        kind: TokenKind::Assign,
+                        span: span_at(line_no, col_offset, i),
+                    });
+                    i += 1;
+                }
+            }
+            '!' => {
+                if at(i + 1) == Some('=') {
+                    tokens.push(Token {
+                        kind: TokenKind::Ne,
+                        span: span_at(line_no, col_offset, i),
+                    });
+                    i += 2;
+                } else {
+                    return Err(Diagnostic::new(
+                        Code::Syntax,
+                        span_at(line_no, col_offset, i),
+                        "invalid character `!`",
+                    )
+                    .with_hint("use `!=` for inequality or `not` for boolean negation"));
+                }
+            }
+            '<' => {
+                if at(i + 1) == Some('=') {
+                    tokens.push(Token {
+                        kind: TokenKind::Le,
+                        span: span_at(line_no, col_offset, i),
+                    });
+                    i += 2;
+                } else {
+                    tokens.push(Token {
+                        kind: TokenKind::Lt,
+                        span: span_at(line_no, col_offset, i),
+                    });
+                    i += 1;
+                }
+            }
+            '>' => {
+                if at(i + 1) == Some('=') {
+                    tokens.push(Token {
+                        kind: TokenKind::Ge,
+                        span: span_at(line_no, col_offset, i),
+                    });
+                    i += 2;
+                } else {
+                    tokens.push(Token {
+                        kind: TokenKind::Gt,
+                        span: span_at(line_no, col_offset, i),
+                    });
+                    i += 1;
+                }
+            }
+            '+' => {
+                tokens.push(Token {
+                    kind: TokenKind::Plus,
+                    span: span_at(line_no, col_offset, i),
+                });
+                i += 1;
+            }
+            '-' => {
+                if at(i + 1) == Some('>') {
+                    tokens.push(Token {
+                        kind: TokenKind::Arrow,
+                        span: span_at(line_no, col_offset, i),
+                    });
+                    i += 2;
+                } else {
+                    tokens.push(Token {
+                        kind: TokenKind::Minus,
+                        span: span_at(line_no, col_offset, i),
+                    });
+                    i += 1;
+                }
+            }
+            '*' => {
+                tokens.push(Token {
+                    kind: TokenKind::Star,
+                    span: span_at(line_no, col_offset, i),
+                });
+                i += 1;
+            }
+            '/' => {
+                tokens.push(Token {
+                    kind: TokenKind::Slash,
+                    span: span_at(line_no, col_offset, i),
+                });
+                i += 1;
+            }
+            '%' => {
+                tokens.push(Token {
+                    kind: TokenKind::Percent,
+                    span: span_at(line_no, col_offset, i),
+                });
+                i += 1;
+            }
+            '.' => {
+                if at(i + 1) == Some('.') {
+                    tokens.push(Token {
+                        kind: TokenKind::DotDot,
+                        span: span_at(line_no, col_offset, i),
+                    });
+                    i += 2;
+                } else {
+                    return Err(Diagnostic::new(
+                        Code::Syntax,
+                        span_at(line_no, col_offset, i),
+                        "invalid character `.`",
+                    )
+                    .with_hint("ranges use `..`, for example `0..n`"));
+                }
+            }
             '"' => {
-                let start_col = col_at(col_offset, i);
+                let start_span = span_at(line_no, col_offset, i);
                 let mut value = String::new();
                 i += 1;
                 let mut closed = false;
@@ -244,7 +428,7 @@ fn lex_content(
                         break;
                     }
                     if c == '\\' {
-                        let esc_col = col_at(col_offset, i);
+                        let esc_span = span_at(line_no, col_offset, i);
                         let Some(&next) = content.get(i + 1) else {
                             break;
                         };
@@ -258,7 +442,7 @@ fn lex_content(
                             other => {
                                 return Err(Diagnostic::new(
                                     Code::Syntax,
-                                    Span::new(line_no, esc_col),
+                                    esc_span,
                                     format!("unknown escape sequence `\\{other}`"),
                                 )
                                 .with_hint("supported escapes: \\n \\t \\r \\0 \\\\ \\\""));
@@ -273,18 +457,18 @@ fn lex_content(
                 if !closed {
                     return Err(Diagnostic::new(
                         Code::Syntax,
-                        Span::new(line_no, start_col),
+                        start_span,
                         "unterminated string literal",
                     )
                     .with_hint("add a closing `\"`"));
                 }
                 tokens.push(Token {
                     kind: TokenKind::Str(value),
-                    span: Span::new(line_no, start_col),
+                    span: start_span,
                 });
             }
             c if c.is_ascii_digit() => {
-                let start_col = col_at(col_offset, i);
+                let start_span = span_at(line_no, col_offset, i);
                 let mut text = String::new();
                 while i < content.len() && content[i].is_ascii_digit() {
                     text.push(content[i]);
@@ -293,18 +477,18 @@ fn lex_content(
                 let value = text.parse::<i64>().map_err(|_| {
                     Diagnostic::new(
                         Code::Syntax,
-                        Span::new(line_no, start_col),
+                        start_span,
                         format!("integer literal `{text}` is out of range for Int"),
                     )
                     .with_hint("Int is 64-bit signed")
                 })?;
                 tokens.push(Token {
                     kind: TokenKind::Int(value),
-                    span: Span::new(line_no, start_col),
+                    span: start_span,
                 });
             }
             c if c.is_ascii_alphabetic() || c == '_' => {
-                let start_col = col_at(col_offset, i);
+                let start_span = span_at(line_no, col_offset, i);
                 let mut text = String::new();
                 while i < content.len() && (content[i].is_ascii_alphanumeric() || content[i] == '_')
                 {
@@ -314,17 +498,30 @@ fn lex_content(
                 let kind = match text.as_str() {
                     "def" => TokenKind::Def,
                     "return" => TokenKind::Return,
+                    "if" => TokenKind::If,
+                    "elif" => TokenKind::Elif,
+                    "else" => TokenKind::Else,
+                    "while" => TokenKind::While,
+                    "for" => TokenKind::For,
+                    "in" => TokenKind::In,
+                    "break" => TokenKind::Break,
+                    "continue" => TokenKind::Continue,
+                    "and" => TokenKind::And,
+                    "or" => TokenKind::Or,
+                    "not" => TokenKind::Not,
+                    "True" => TokenKind::True,
+                    "False" => TokenKind::False,
                     _ => TokenKind::Ident(text),
                 };
                 tokens.push(Token {
                     kind,
-                    span: Span::new(line_no, start_col),
+                    span: start_span,
                 });
             }
             other => {
                 return Err(Diagnostic::new(
                     Code::Syntax,
-                    Span::new(line_no, col_at(col_offset, i)),
+                    span_at(line_no, col_offset, i),
                     format!("invalid character `{other}`"),
                 ));
             }
@@ -370,10 +567,36 @@ mod tests {
     }
 
     #[test]
-    fn blank_and_comment_lines_do_not_affect_layout() {
-        let tokens = kinds("# header\n\ndef main():\n    # note\n\n    print(\"hi\")\n");
-        assert!(tokens.contains(&TokenKind::Indent));
-        assert_eq!(tokens.last(), Some(&TokenKind::Eof));
+    fn lexes_m1_operators_and_keywords() {
+        let tokens =
+            kinds("x = a + b - c * d / e % f == g != h <= i >= j < k > l and m or not n\n");
+        assert_eq!(tokens[0], TokenKind::Ident("x".into()));
+        assert_eq!(tokens[1], TokenKind::Assign);
+        assert!(tokens.contains(&TokenKind::Plus));
+        assert!(tokens.contains(&TokenKind::Minus));
+        assert!(tokens.contains(&TokenKind::Star));
+        assert!(tokens.contains(&TokenKind::Slash));
+        assert!(tokens.contains(&TokenKind::Percent));
+        assert!(tokens.contains(&TokenKind::Eq));
+        assert!(tokens.contains(&TokenKind::Ne));
+        assert!(tokens.contains(&TokenKind::Le));
+        assert!(tokens.contains(&TokenKind::Ge));
+        assert!(tokens.contains(&TokenKind::Lt));
+        assert!(tokens.contains(&TokenKind::Gt));
+        assert!(tokens.contains(&TokenKind::And));
+        assert!(tokens.contains(&TokenKind::Or));
+        assert!(tokens.contains(&TokenKind::Not));
+        assert!(!tokens.contains(&TokenKind::DotDot));
+    }
+
+    #[test]
+    fn lexes_arrow_and_range_and_booleans() {
+        let tokens = kinds("def f() -> Int:\n    for i in 0..10:\n        return True\n");
+        assert!(tokens.contains(&TokenKind::Arrow));
+        assert!(tokens.contains(&TokenKind::For));
+        assert!(tokens.contains(&TokenKind::In));
+        assert!(tokens.contains(&TokenKind::DotDot));
+        assert!(tokens.contains(&TokenKind::True));
     }
 
     #[test]
@@ -434,6 +657,8 @@ mod tests {
             "é",
             "    ",
             "~~~~",
+            "x = 1 .. 2",
+            "a != b -> c",
         ];
         for sample in samples {
             let _ = lex(sample);

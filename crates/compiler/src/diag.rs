@@ -20,12 +20,14 @@ impl Span {
 /// - `E0002`: indentation error (tabs/spaces mixing, inconsistent dedent)
 /// - `E0003`: name resolution error (missing `main`, duplicate or unknown name)
 /// - `E0004`: type error (argument count or argument type)
+/// - `E0005`: control-flow placement error (`break`/`continue` outside a loop)
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Code {
     Syntax,
     Indentation,
     Name,
     Type,
+    Control,
 }
 
 impl Code {
@@ -35,6 +37,7 @@ impl Code {
             Code::Indentation => "E0002",
             Code::Name => "E0003",
             Code::Type => "E0004",
+            Code::Control => "E0005",
         }
     }
 }

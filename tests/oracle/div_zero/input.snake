@@ -1,0 +1,6 @@
+def f(x: Int) -> Int:
+    return 10 / x
+
+def main():
+    print("before")
+    print(f(0))

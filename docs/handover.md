@@ -2,115 +2,112 @@
 
 Date: 2026-12-24
 Repo: `/mnt/kingston/projects/tools/snake`
-State: **M0 walking skeleton complete and green.** Rust workspace with
-`crates/cli`, `crates/compiler`, `crates/runtime`; all M0 exit commands pass.
-See `docs/decisions.md` for the M0 decision audit trail (D001–D006).
+State: **M0 and M1 complete and green.** The core typed language compiles
+natively through textual LLVM IR and also runs on the typed-HIR trace/oracle
+interpreter. See `docs/decisions.md` for the decision audit trail (D001–D010).
 
 ## Where we left off
 
-M0 was implemented in this session. What exists now:
+M1 was implemented in this session on top of the M0 walking skeleton.
 
-- Workspace: `Cargo.toml` (resolver 3, edition 2024, `panic = "abort"` for
-  dev and release), `rust-toolchain.toml` pinned to 1.96.0, `.gitignore`
-  covering `/target/` and `/scratch/`.
-- `crates/compiler`:
-  - `build.rs` compiles `crates/runtime/src/lib.rs` with `rustc` into an
-    embedded staticlib (`libsnake_runtime.a`).
-  - `lexer.rs` — line-oriented lexer with INDENT/DEDENT, comments, string
-    escapes, integer literals, mixed-tab/space rejection (`E0002`).
-  - `ast.rs`, `parser.rs` — `def name():`, call statements, string/int/id
-    expressions, bare `return`; syntax errors `E0001`.
-  - `hir.rs`, `resolve.rs` — name resolution, minimal types (`Int`, `Str`,
-    `None`), builtin `print`, typed HIR lowering; diagnostics `E0003`/`E0004`.
-  - `llvm_ir.rs` — deterministic textual LLVM IR with opaque pointers and
-    string constants; `@main -> i32`, user functions -> `@snake_fn_<name>`
-    `void`, calls to `snake_print`.
-  - `driver.rs` — Clang resolution (`SNAKE_CLANG`, then `clang-19`, clear
-    error), temporary `.ll` + materialized embedded runtime, link via
-    `clang-19 -O0 -g <ll> <archive> -o <out>`, cleanup.
-  - `diag.rs` — stable codes `E0001`–`E0004`, spans, rendering.
-- `crates/runtime` — `#![no_std]` staticlib (`panic = "abort"`, C ABI):
-  `snake_print(ptr, len)` writes bytes + newline to stdout;
-  `snake_abort(msg, len)` writes stderr + exits 1; no-op
-  `rust_eh_personality` link shim. `test = false`, `doctest = false`.
-- `crates/cli` — binary `snake` with `check`, `build`, `run`, `emit --emit=ll`;
-  usage exit code 2; diagnostics/toolchain failures exit 1; silent success for
-  `check`/`build`.
-- Fixtures/tests:
-  - `examples/hello.snake`.
-  - `tests/run/hello`, `tests/run/helper` (helper call, bare return, escaped
-    string).
-  - `tests/ui/syntax_error`, `tests/ui/mixed_indentation`,
-    `tests/ui/ir_hello` (exact `expected.ll` snapshot).
-  - `crates/cli/tests/m0.rs` harness + CLI behavior tests; unit tests in
-    compiler modules.
-  - Measured at this session: `cargo test` → 24 compiler unit tests + 7 CLI
-    integration tests pass (the run suite covers 2 run cases; the ui suite
-    covers 3 UI/IR cases); 0 runtime/doc tests (none exist).
-- Docs: `README.md` updated; `docs/design.md` updated for resolved decisions
-  and actual M0 layout; `docs/plan.md` first-session checklist checked;
-  `docs/decisions.md` added.
+### M1 additions
 
-## M0 exit verification (measured on this host)
+- **Front end** (`lexer.rs`, `parser.rs`, `ast.rs`):
+  - keywords `if`/`elif`/`else`/`while`/`for`/`in`/`break`/`continue`/`and`/
+    `or`/`not`/`True`/`False`; operators `+ - * / % == != < <= > >=`, `->`,
+    `..`, `=`; same INDENT/DEDENT layout rules.
+  - typed parameters (`name: Type`), optional return annotation (`-> Type`,
+    default `None`), local assignment, `if`/`elif`/`else`, `while`,
+    `for i in start..end`, `break`, `continue`, bare/valued `return`, calls,
+    precedence with short-circuit `and`/`or` and unary `not`/`-`.
+- **Resolver/types** (`resolve.rs`, rewritten `hir.rs`):
+  - two-pass function table (forward calls and recursion), typed HIR with
+    per-local IDs and per-function `loop_id`s.
+  - block-scoped locals declared by first assignment, mutable reassignment
+    with fixed types, no local shadowing; loop var is a fresh scope binding.
+  - expression/statement type checking, span-based `E0004` diagnostics,
+    `E0005` for `break`/`continue` outside a loop, return-on-every-path check
+    for non-`None` functions, `main` signature and no-call checks.
+- **LLVM IR** (`llvm_ir.rs`): `%Str = { ptr, i64 }`; `i64`/`i1` scalars; alloca
+  locals; branches for `if`/`while`/`for`; short-circuit `and`/`or` via phi;
+  `llvm.sadd/ssub/smul.with.overflow.i64` checks; zero/`INT64_MIN` division
+  checks; runtime `snake_print_int`, `snake_print_bool`, `snake_str_concat`,
+  `snake_str_eq`; source-located trap strings and `snake_abort`.
+- **Runtime** (`crates/runtime/src/lib.rs`): Int decimal printing (handles
+  `i64::MIN`), Bool printing, `malloc`-backed `snake_str_concat`,
+  `snake_str_eq`; existing Str print/abort/personality shim retained.
+  Concatenated strings are intentionally not freed in M1 (M2 adds drops).
+- **Shared traps** (`trap.rs`): one `TrapKind`/`Trap::message` formatter used
+  by native codegen and the interpreter:
+  `<source>:<line>:<col>: runtime error: <description>`.
+- **Interpreter** (`interp.rs`) and CLI:
+  - `interp::run` (silent, captures stdout/trap) and `interp::run_with_trace`
+    (events + locals); same overflow/division checks and messages as native.
+  - CLI subcommand `snake trace <file>`: program stdout on stdout, trace
+    events and trap line on stderr; exit 0/1. No `--trace` flag is advertised.
+  - Trace lines: `call name(args) | locals: ...`, `assign name = value |
+    locals: ...`, `print value`, `return [value] | locals: ...`, indented two
+    spaces per call depth; `Str` values are Rust-debug quoted.
+- **Fixtures/tests**:
+  - `examples/fib.snake`; `tests/run/hello`, `tests/run/helper` (unchanged).
+  - `tests/ui/`: `syntax_error`, `mixed_indentation`, `ir_hello` (updated IR
+    snapshot), `type_error` (E0004), `ir_arith` (overflow/`if` IR snapshot).
+  - `tests/oracle/`: `fib`, `fizzbuzz`, `control_flow`, `overflow_add`,
+    `div_zero`, `div_overflow`, `neg_overflow`.
+  - `tests/trace/`: `basic`, `trap`.
+  - `crates/cli/tests/oracle.rs` (interpreter vs native) and
+    `crates/cli/tests/trace.rs` (trace goldens).
+  - Measured at this session: `cargo test` → 33 compiler unit tests, 7 CLI
+    `m0.rs` tests, 1 oracle suite test (7 cases), 1 trace suite test (2 cases);
+  all pass. `cargo fmt --check` clean. No timings recorded yet.
+- **Docs**: `docs/decisions.md` D007–D010; `docs/design.md` updated for M1
+  syntax/types/traps/layout/open decisions; `docs/plan.md` M1 marked complete;
+  `README.md` updated.
+
+## M1 verification (measured on this host)
 
 ```sh
-cargo test                                          # all tests pass
-cargo run -p snake-cli -- check examples/hello.snake   # silent, exit 0
-cargo run -p snake-cli -- run examples/hello.snake     # prints `hello`, exit 0
-cargo run -p snake-cli -- emit examples/hello.snake --emit=ll
+cargo test
+cargo run -q -p snake-cli -- check examples/fib.snake     # silent, exit 0
+cargo run -q -p snake-cli -- run examples/fib.snake       # 0 1 1 2 3 5 8 13 21 34
+cargo run -q -p snake-cli -- trace examples/fib.snake     # events+locals on stderr
+cargo run -q -p snake-cli -- emit examples/hello.snake --emit=ll
 ```
 
-`run` compiles a native binary through LLVM IR + Clang; it does not use an
-interpreter. `run` and `build` resolve Clang via `SNAKE_CLANG` then
-`clang-19`; do not add a silent `clang` fallback.
+Oracle tests compare interpreter and native stdout, stderr, and exit code
+exactly, including trap description and `path:line:col`. Native `snake run`
+remains authoritative.
 
-## Resolved M0 open decisions
-
-Full rationale and evidence are in `docs/decisions.md`:
-
-- D001: name/extension/CLI kept as `snake` / `.snake` / `snake` (provisional).
-- D002: `print` is a builtin intrinsic in M0, one `Str` argument, outputs the
-  bytes plus `\n`, lowered to `snake_print(ptr, i64)`.
-- D003: Clang command `clang-19 -O0 -g <ll> <archive> -o <out>`; IR triple
-  `x86_64-pc-linux-gnu`; runtime defines `rust_eh_personality` no-op shim;
-  runtime archive is compiled by `crates/compiler/build.rs` and embedded in
-  the compiler binary, with `SNAKE_RUNTIME` override.
-- D004: diagnostic format `error[E0001]: ...\n  --> path:line:col\n  help: ...`
-  and stable codes `E0001`–`E0004`.
-- D005: file-based golden tests under `tests/run/<name>` and `tests/ui/<name>`;
-  IR snapshot is exact with no normalization.
-- D006: M0 language/CLI scope details (bare return, parameterless functions,
-  indentation rules, CLI exit codes, environment overrides).
-
-## Next task: M1 — core typed language
+## Next task: M2 — Data and ownership
 
 Read `docs/design.md`, `docs/plan.md`, and `docs/decisions.md` first, then
-implement M1 in the order of `docs/plan.md` §M1. Work items:
+implement M2 in the order of `docs/plan.md` §M2:
 
-1. Add expression grammar and types: local variables with inference
-   (`x = expr`), mutable reassignment, `Int`/`Bool`/`Str`, operators and
-   comparisons; pick one of string concatenation or interpolation and record
-   the decision in `docs/decisions.md`.
-2. Typed functions with parameters and return annotations, recursion, `return
-   <expr>`; `if`/`elif`/`else`, `while`, `for` over integer ranges or lists.
-3. Trapping `Int` overflow in native code with source-located abort via the
-   runtime (`snake_abort`), plus the same checks in a typed-HIR interpreter.
-4. Introduce the HIR trace interpreter (`snake trace` or `--trace` — decide and
-   document; do not advertise until implemented) and `--emit=hir`/`ast` only
-   when implemented and tested.
-5. Oracle tests in `tests/oracle` comparing interpreter and native stdout,
-   stderr failure kind, and source location.
-6. Keep the M0 conventions: all tests at the stage they change; no
-   unimplemented flags in `--help`; update docs in the same change.
+1. `struct`, `enum`, `match`; `Option[T]` and `Result[T, E]` as prelude types.
+2. `Str` and `List[T]` as owned heap values with runtime allocation/free.
+   Replace M1's intentional string-concat leak with deterministic drops at
+   scope exit (including early returns, `break`/`continue`).
+3. Move-by-default for owners, copy for scalars, explicit `.clone()`.
+4. `ref T` / `mut ref T` on function parameters with borrow checker v0:
+   aliasing, use-after-move, mutable-while-borrowed; no escaping references,
+   no lifetime syntax.
+5. Bounds checks and source-located abort messages for `List` indexing.
+6. Extend the HIR interpreter and native codegen together; add oracle tests
+   for moved/borrowed failures and heap programs; add UI tests for move/borrow
+   diagnostics with suggested fixes.
+7. Keep M1 conventions: all tests at the stage they change; no unimplemented
+   flags in `--help`; update docs in the same change.
 
-## Open items for M1+ (deferred, do not assume settled)
+## Open items for M2+ (deferred)
 
 - Struct method syntax and closures (M2).
 - Whether proof-lite uses an in-tree linear solver or an optional external SMT
   process (M3; prefer in-tree for the bounded fragment).
-- `--trace` / interpreter CLI spelling and event format (M1).
-- Whether IR snapshot normalization is needed if the host triple or Clang
-  version changes; currently snapshots are exact.
+- M1 notes to carry forward: integer literals must fit `i64` (form
+  `INT64_MIN` via arithmetic); `/` and `%` truncate toward zero; comparisons
+  are not chained; loops are not treated as definitely returning; trace is
+  `snake trace`, not a `--trace` flag; string concat allocations leak until
+  the M2 drop implementation.
 
 ## Host and environment
 
@@ -121,8 +118,9 @@ implement M1 in the order of `docs/plan.md` §M1. Work items:
   `/usr/lib/llvm-19/bin`. Default `/usr/bin/clang` is 10.0 — do not use it.
 - `wasm-ld` is only at `/usr/lib/llvm-19/bin/wasm-ld`, not in `/usr/bin`.
 - No Bazel; no passwordless sudo. Tools in the host user's `~/.cargo/bin`.
-- A prior session script `/mnt/kingston/projects/tools/blood/scratch/install-clang.sh`
-  installed Clang 19 on this host; it is not needed for this repo.
+- A prior session script
+  `/mnt/kingston/projects/tools/blood/scratch/install-clang.sh` installed
+  Clang 19 on this host; it is not needed for this repo.
 
 ## Reference repositories (read-only)
 
@@ -130,8 +128,8 @@ All three are sibling/existing projects on this machine. Do not edit them while
 working in this repo. Details and lessons are summarized in
 `docs/research-notes.md`.
 
-- **Blood:** `/mnt/kingston/projects/tools/blood` — source for pipeline, textual
-  LLVM IR emitter, trace interpreter, deterministic tests, and dev-loop
+- **Blood:** `/mnt/kingston/projects/tools/blood` — source for pipeline,
+  textual LLVM IR emitter, trace interpreter, deterministic tests, and dev-loop
   ergonomics. Its own exploration notes are local-only under its git-ignored
   `scratch/` (`project-exploration.md`, `rust-comparison-survey.md`).
 - **Rattle:** `/home/mmacedoeu/_w/ai/tools/rattle` — source for contracts/
@@ -147,14 +145,17 @@ working in this repo. Details and lessons are summarized in
 
 - Do not add execution paths or semantics beyond the HIR interpreter and the
   LLVM native path.
-- Do not start a borrow checker or proof engine before M0/M1 are green.
 - Do not let the interpreter diverge from native checks; oracle tests must
   compare failure kinds and locations too.
 - Do not use `/usr/bin/clang` (10) by accident; resolve explicitly.
 - Do not promise or assert unmeasured performance/size results.
+- Do not claim M1 strings are leak-free: `snake_str_concat` uses `malloc` and
+  freeing is M2 work.
 - Do not remove the `rust_eh_personality` shim from the runtime without
   re-testing the Clang link; the toolchain `core` is built for unwinding.
 - `snake` embeds the runtime archive at compile time; if you edit
   `crates/runtime/src/lib.rs`, `crates/compiler/build.rs` reruns via
   `rerun-if-changed` (Cargo watches the runtime source). Rebuild after runtime
   edits.
+- IR snapshots are exact and path-sensitive (trap strings embed the source
+  path as passed on the CLI). Update them deliberately when codegen changes.

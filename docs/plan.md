@@ -62,7 +62,7 @@ cargo run -p snake-cli -- emit examples/hello.snake --emit=ll
 All succeed, and `cargo run -p snake-cli -- run ...` produces the expected
 output via the compiled native binary, not an interpreter.
 
-## M1 — Core typed language
+## M1 — Core typed language (complete, 2026-12-24)
 
 - Local variables with type inference; immutable literals and mutable
   reassignment.
@@ -77,6 +77,11 @@ output via the compiled native binary, not an interpreter.
   and failure kind. Examples: `fib`, `fizzbuzz`, integer edge cases.
 - Exit: all core constructs compile natively, interpreter agrees on the oracle
   suite, and diagnostics for type errors are span-based.
+
+Implementation notes: chose `for i in start..end` (half-open) and `Str` `+`
+concatenation; trace mode is `snake trace <file>` with events + locals on
+stderr; decisions and semantics are recorded in `docs/decisions.md` D007–D010.
+M1 string concatenation allocates but does not free yet (M2 adds drops).
 
 ## M2 — Data and ownership
 

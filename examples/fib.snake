@@ -1,0 +1,9 @@
+# M1 example: recursion, loops, and printing Ints.
+def fib(n: Int) -> Int:
+    if n < 2:
+        return n
+    return fib(n - 1) + fib(n - 2)
+
+def main():
+    for i in 0..10:
+        print(fib(i))

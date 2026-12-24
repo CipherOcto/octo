@@ -10,15 +10,18 @@ cheaply before the language stabilizes.
 
 ## Status
 
-**M0 walking skeleton is complete.** `snake` lexes, parses, checks, emits
-textual LLVM IR, and links a native executable through `clang-19` plus the
-embedded `no_std` runtime staticlib. The M0 slice supports parameterless
-`def` functions, `print("...")` calls, bare `return`, and string/int literals.
-There is no interpreter or trace mode yet; M1 is next (see
-[docs/plan.md](docs/plan.md)).
+**M1 core typed language is complete** on top of the M0 walking skeleton:
+locals with inference and mutation, `Int`/`Bool`/`Str`, operators and
+comparisons, typed functions with recursion, `if`/`elif`/`else`, `while`,
+`for i in start..end`, `break`/`continue`, trapping overflow/division/remainder
+with source locations, native LLVM execution, and a typed-HIR trace/oracle
+interpreter (`snake trace`). `struct`/`enum`/`List`/ownership/contracts are
+upcoming milestones (see [docs/plan.md](docs/plan.md)).
 
-Measured on the current host (2026-12-24): `cargo test` passes (24 compiler
-unit tests + 7 CLI integration tests). Timings are not yet recorded.
+Measured on the current host (2026-12-24): `cargo test` passes (33 compiler
+unit tests, 7 CLI `m0.rs` integration tests, 1 oracle suite test covering 7
+cases, 1 trace suite test covering 2 cases). No performance timings are
+recorded yet.
 
 ## Quick start
 
@@ -26,38 +29,49 @@ unit tests + 7 CLI integration tests). Timings are not yet recorded.
 cargo test
 cargo run -p snake-cli -- check examples/hello.snake
 cargo run -p snake-cli -- run examples/hello.snake      # prints hello
+cargo run -p snake-cli -- run examples/fib.snake        # 0 1 1 2 3 5 8 13 21 34
+cargo run -p snake-cli -- trace examples/fib.snake      # trace events on stderr
 cargo run -p snake-cli -- emit examples/hello.snake --emit=ll
 cargo run -p snake-cli -- build examples/hello.snake -o hello
 ./hello
 ```
 
 `snake run` compiles a native executable through LLVM IR + Clang and runs it;
-`check` and `build` are silent on success. `print` appends a newline.
+`snake trace` runs the same typed HIR in the interpreter (stdout is program
+output, stderr is trace events plus any trap line); `check` and `build` are
+silent on success. `print` appends a newline.
+
+M1 semantics in brief: `/` and `%` truncate toward zero (`-7 / 2 == -3`),
+comparisons do not chain (use `and`), `Str` concatenation uses `+`, and
+overflows/division failures abort with
+`path:line:col: runtime error: <description>`. Full decisions are in
+[docs/decisions.md](docs/decisions.md).
 
 ## Start here
 
 1. [AGENTS.md](AGENTS.md) — rules and invariants for agent sessions.
 2. [docs/handover.md](docs/handover.md) — current state and the next task
-   (M1).
+   (M2).
 3. [docs/design.md](docs/design.md) — language, pipeline, toolchain, and
    deliberate non-goals.
-4. [docs/decisions.md](docs/decisions.md) — decision audit trail (M0 open
-   decisions resolved, with evidence).
+4. [docs/decisions.md](docs/decisions.md) — decision audit trail (D001–D010).
 5. [docs/plan.md](docs/plan.md) — milestones with exit criteria.
 6. [docs/research-notes.md](docs/research-notes.md) — what was learned from the
    Blood, Rattle, and Ahsare exploration that shaped the design.
 
-## Repository layout (M0)
+## Repository layout (M1)
 
-- `crates/compiler` — lexer, parser, AST, resolver + minimal types, typed HIR,
-  LLVM IR text emitter, Clang driver. `build.rs` compiles and embeds the
-  runtime staticlib.
+- `crates/compiler` — lexer, parser, AST, resolver + types, typed HIR, shared
+  trap formatting, LLVM IR text emitter, Clang driver, typed-HIR interpreter.
+  `build.rs` compiles and embeds the runtime staticlib.
 - `crates/runtime` — `#![no_std]` Rust staticlib with C ABI (`snake_print`,
+  `snake_print_int`, `snake_print_bool`, `snake_str_concat`, `snake_str_eq`,
   `snake_abort`).
-- `crates/cli` — the `snake` binary (`check`, `build`, `run`, `emit --emit=ll`)
-  and the file-based integration test harness.
-- `examples/hello.snake`, `tests/run/`, `tests/ui/` — fixtures and golden
-  tests.
+- `crates/cli` — the `snake` binary (`check`, `build`, `run`, `trace`,
+  `emit --emit=ll`) and integration test harnesses (`m0.rs`, `oracle.rs`,
+  `trace.rs`).
+- `examples/hello.snake`, `examples/fib.snake`, `tests/run/`, `tests/ui/`,
+  `tests/oracle/`, `tests/trace/` — fixtures and golden tests.
 - `docs/` — handover, design, plan, decision log, research notes.
 
 ## Host toolchain

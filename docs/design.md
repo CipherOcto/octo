@@ -342,11 +342,12 @@ def main():
   variant matches into one path per arm with a discriminant equality
   condition and arbitrary fresh modeled payload bindings (D054); out-of-
   fragment scrutinees yield `unknown`. Struct literals, field reads, and
-  field-chain place assignment/compound assignment on modeled fields are
-  modeled with field-symbol structs (D055); unmodeled fields (such as `Str`)
-  and out-of-fragment places stay `unknown`. Loops without invariants, calls,
-  non-linear multiplication, `/`, `%`, strings, list elements, and list-
-  element places are out of fragment and yield `unknown`. The solver is in-tree
+  field-chain place assignment/compound/swap/parallel targets on modeled
+  fields are modeled with field-symbol structs (D055/D056); unmodeled fields
+  (such as `Str`) and out-of-fragment places stay `unknown`. Loops without
+  invariants, calls, non-linear multiplication, `/`, `%`, strings, list
+  elements, and list-element places are out of fragment and yield `unknown`.
+  The solver is in-tree
   and deterministic (exact rational Fourier–Motzkin elimination plus
   branch-and-bound integer search with `i64` variable bounds, checked `i128`
   arithmetic, and expansion/node limits that return `unknown`).

@@ -1,0 +1,5 @@
+parallel_fields: ensures `result == true`: proved
+parallel_swap_rhs: ensures `result == true`: proved
+parallel_nested: ensures `result == 9`: proved
+parallel_local_field: ensures `result == 6`: proved
+summary: 4 proved, 0 failed, 0 unknown

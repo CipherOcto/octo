@@ -1,0 +1,39 @@
+struct Pair:
+    x: Int
+    y: Int
+
+struct Box:
+    inner: Pair
+
+def swap_local() -> Bool:
+    ensures result == True
+    p = Pair(1, 2)
+    p.x, p.y = p.y, p.x
+    return p.x == 2 and p.y == 1
+
+def swap_nested() -> Int:
+    ensures result == 9
+    a = Pair(7, 9)
+    b = Box(a)
+    b.inner.x, b.inner.y = b.inner.y, b.inner.x
+    return b.inner.x
+
+def swap_mixed() -> Int:
+    ensures result == 5
+    p = Pair(1, 2)
+    v = 5
+    p.x, v = v, p.x
+    return p.x
+
+def swap_param(p: mut ref Pair) -> Bool:
+    requires p.x == p.y
+    ensures p.x == p.y and result == True
+    p.x, p.y = p.y, p.x
+    return p.x == p.y
+
+def main():
+    print(swap_local())
+    print(swap_nested())
+    print(swap_mixed())
+    p = Pair(3, 3)
+    print(swap_param(p))

@@ -1,0 +1,38 @@
+struct Pair:
+    x: Int
+    y: Int
+
+struct Box:
+    inner: Pair
+
+def parallel_fields() -> Bool:
+    ensures result == True
+    p = Pair(1, 2)
+    p.x, p.y = p.y + 3, p.x + 4
+    return p.x == 5 and p.y == 5
+
+def parallel_swap_rhs() -> Bool:
+    ensures result == True
+    p = Pair(1, 2)
+    p.x, p.y = p.y, p.x
+    return p.x == 2 and p.y == 1
+
+def parallel_nested() -> Int:
+    ensures result == 9
+    a = Pair(7, 9)
+    b = Box(a)
+    b.inner.x, b.inner.y = b.inner.y, b.inner.x
+    return b.inner.x
+
+def parallel_local_field() -> Int:
+    ensures result == 6
+    p = Pair(1, 2)
+    v = 5
+    v, p.x = p.x + 5, v
+    return v
+
+def main():
+    print(parallel_fields())
+    print(parallel_swap_rhs())
+    print(parallel_nested())
+    print(parallel_local_field())

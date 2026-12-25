@@ -1,0 +1,5 @@
+swap_local: ensures `result == true`: proved
+swap_nested: ensures `result == 9`: proved
+swap_mixed: ensures `result == 5`: proved
+swap_param: ensures `p.x == p.y and result == true`: proved
+summary: 4 proved, 0 failed, 0 unknown

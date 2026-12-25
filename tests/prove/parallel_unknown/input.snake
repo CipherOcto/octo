@@ -2,11 +2,11 @@ struct Pair:
     x: Int
     y: Int
 
-def parallel_fields(p: mut ref Pair) -> Int:
+def parallel_fields(xs: List[Pair], i: Int) -> Int:
     ensures result == 1
-    p.x, p.y = p.y, p.x + 1
+    xs[i].x, xs[i].y = xs[i].y, xs[i].x + 1
     return 1
 
 def main():
     p = Pair(1, 2)
-    print(parallel_fields(p))
+    print(parallel_fields([p], 0))

@@ -2,11 +2,11 @@ struct Pair:
     x: Int
     y: Int
 
-def swap_fields(p: mut ref Pair) -> Int:
+def swap_fields(xs: List[Pair], i: Int) -> Int:
     ensures result == 1
-    p.x, p.y = p.y, p.x
+    xs[i].x, xs[i].y = xs[i].y, xs[i].x
     return 1
 
 def main():
     p = Pair(1, 2)
-    print(swap_fields(p))
+    print(swap_fields([p], 0))

@@ -1,0 +1,19 @@
+struct Pair:
+    x: Int
+    y: Int
+
+def wrong_swap() -> Int:
+    ensures result == 1
+    p = Pair(1, 2)
+    p.x, p.y = p.y, p.x
+    return p.x
+
+def wrong_parallel() -> Int:
+    ensures result == 4
+    p = Pair(1, 2)
+    p.x, p.y = p.y + 3, p.x + 4
+    return p.x
+
+def main():
+    print(wrong_swap())
+    print(wrong_parallel())

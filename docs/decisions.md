@@ -2172,3 +2172,33 @@ Solution implemented in the driver/compiler:
 - **Deferred:** list-element and indexed place updates, field targets for
   swap/parallel assignment, struct equality/match patterns, string/nested
   aggregate fields beyond field symbols, and user-call effects.
+
+## D056 — Proof-lite field targets for swap and parallel assignment — 2026-12-25 — accepted, measured
+
+- **Surface/fragment:** proof-lite swap (`a, b = b, a`) and multi-target
+  parallel assignment now accept local-rooted field chains on modeled structs
+  (`p.x, p.y = p.y, p.x`, nested `b.inner.x`, mixed local/field targets), in
+  addition to whole locals. List-element/indexed place chains remain out of
+  fragment (`unknown`). Unmodeled fields, missing roots, and out-of-fragment
+  RHS values remove all target roots and make the state `unknown`.
+- **Semantics:** swap reads both place values before writing, so same-root
+  field exchanges and mixed local/field exchanges use the pre-statement
+  values. Parallel assignment evaluates every RHS against the pre-statement
+  environment and then stores targets left-to-right, matching D043/D049 field
+  semantics; parameter `mut ref` field updates are visible to `ensures`.
+- **Implementation:** `prove.rs` replaces the whole-local-only `Stmt::Swap`
+  and `Stmt::ParallelAssign` branches with `field_chain`/`read_field_path`/
+  `write_field_path` handling; no HIR/MIR/LLVM/interpreter/borrow-checker
+  changes are involved.
+- **Tests (measured 2026-12-25):** prove fixtures `swap_field_proved` (local,
+  nested, mixed local/field, and parameter-field swaps), `parallel_field_proved`
+  (pre-statement RHS evaluation, field swap, nested, and local/field targets),
+  and `field_ops_failed` (swap/parallel counterexamples); the older
+  `swap_unknown`/`parallel_unknown` fixtures were retargeted to list-element
+  field chains to keep covering out-of-fragment places; full workspace suite
+  and `cargo fmt --all -- --check` pass (host `clang-19`: 72 compiler unit
+  tests, 92 UI cases, 17 run cases, 32 oracle cases, 16 trace cases, 40 prove
+  cases).
+- **Deferred:** list-element/indexed swap and parallel targets, overlapping
+  place aliasing beyond same-root field exchanges, strings, and user-call
+  effects.

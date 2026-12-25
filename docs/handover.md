@@ -22,7 +22,8 @@ boolean operator overloading (D050), and M3.23 proof-lite range-`for`
 invariant modeling (D051), and M3.24 proof-lite `for ... in list` invariants
 and list lengths (D052), M3.25 reverse boolean operator methods
 `op_rand`/`op_ror` (D053), M3.26 proof-lite `match` modeling (D054), and
-M3.27 proof-lite struct and field-place modeling (D055).**
+M3.27 proof-lite struct and field-place modeling (D055), and M3.28
+proof-lite field targets for swap and parallel assignment (D056).**
 The compiler handles the core typed
 language, structs, enums, `match`, prelude `Option`/`Result`, `List[T]`, owned
 `Str`, moves/`.clone()`, `ref`/`mut ref` parameter borrowing, struct and enum
@@ -43,7 +44,7 @@ host-compatible runtime archive, and native Rust ABI interop through
 from the same textual IR (`--library --target wasm32-unknown-unknown`). It
 compiles natively via textual LLVM IR and also runs on a MIR trace/oracle
 interpreter. See `docs/decisions.md` for the decision audit trail
-(D001–D055).
+(D001–D056).
 
 ## Where we left off
 
@@ -659,6 +660,14 @@ typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
   fields, list-element places, and swap/parallel field targets stay `unknown`.
   Canonical details/tests: `docs/decisions.md` D055.
 
+### Proof-lite field swap/parallel slice (D056)
+
+- Proof-lite swap and parallel assignment now model local-rooted field chains
+  on structs (including nested and mixed local/field targets); swap reads both
+  places before writing, parallel assignment evaluates RHSs against the
+  pre-statement environment and stores left-to-right; list-element places stay
+  `unknown`. Canonical details/tests: `docs/decisions.md` D056.
+
 ### M3 additions
 
 - **Front end** (`diag.rs`, `lexer.rs`, `ast.rs`, `parser.rs`):
@@ -1134,7 +1143,8 @@ modeling (D049), boolean operator overloading (D050), and proof-lite
 range-`for` invariant modeling (D051), proof-lite `for ... in list`
 list-length/invariant modeling (D052), reverse boolean operator methods
 (D053), proof-lite `match` modeling (D054), and proof-lite struct/field-place
-modeling (D055). Re-run
+modeling (D055), and proof-lite field targets for swap/parallel assignment
+(D056). Re-run
 `./scripts/ci.sh` after changes;
 keep module object caching
 deferred until real module boundaries exist. The freestanding wasm32 exporter
@@ -1152,11 +1162,11 @@ design/plan/handover in the same change.
 - Closures; traits, reverse in-place/unary operators, field/list-element
   targets for overloaded compound operators, short-circuit user `and`/`or`,
   or overloading built-in types, tuple/pattern destructuring, and user
-  generics (D037–D055). Proof-lite still treats list element values/indexing,
+  generics (D037–D056). Proof-lite still treats list element values/indexing,
   match scrutinees on calls/`.clone()`, enum equality/discriminant inspection,
-  list-element/indexed place updates, swap/parallel field targets, string
-  fields, `/`/`%`/non-linear arithmetic, and user-call effects as out of
-  fragment (D048/D049/D051/D052/D054/D055).
+  list-element/indexed place updates and swap/parallel targets, string fields,
+  `/`/`%`/non-linear arithmetic, and user-call effects as out of fragment
+  (D048/D049/D051/D052/D054/D055/D056).
 - User-defined generics and monomorphization.
 - Separate CFG MIR (deferred past M3; structured MIR + `Check` suffices).
 - Module object cache (needs module boundaries). Native executable
@@ -1173,7 +1183,8 @@ design/plan/handover in the same change.
   overloading (D050), proof-lite range-`for` invariant modeling (D051), and
   proof-lite `for ... in list` invariants/list lengths (D052), reverse
   boolean operator methods (D053), proof-lite `match` modeling (D054), and
-  proof-lite struct/field-place modeling (D055) are done.
+  proof-lite struct/field-place modeling (D055), and proof-lite field targets
+  for swap/parallel assignment (D056) are done.
 - CI follow-ups: Windows/macOS runners, sanitizers, coverage, Cargo/apt
   caching, aarch64, and running the workflow on a hosted remote (no remote
   exists here).

@@ -21,9 +21,9 @@
 //!   whole-local swap exchange modeled symbols; whole-local parallel
 //!   assignment evaluates modeled RHS values against the pre-statement
 //!   environment and then stores them left-to-right. Field-chain place
-//!   assignment/compound assignment rooted at a local updates modeled struct
-//!   fields (D055); list-element places, swap/parallel field targets, `/`,
-//!   `%`, and `Str` remain out of fragment (`unknown`).
+//!   assignment, compound assignment, swap, and parallel targets rooted at a
+//!   local update modeled struct fields (D055/D056); list-element places,
+//!   `/`, `%`, and `Str` remain out of fragment (`unknown`).
 //! - `if`/`return` paths are split and tracked with path conditions.
 //! - `while`, range-`for`, and `for ... in list` loops are analyzed only with
 //!   explicit `invariant` clauses; entry and preservation obligations are
@@ -938,40 +938,67 @@ impl<'a> ExecCtx<'a> {
                 }
             }
             Stmt::Swap { first, second, .. } => {
-                let normal = states
-                    .into_iter()
-                    .map(|mut state| {
-                        if !state.ok {
-                            return state;
-                        }
-                        // Whole-local swap exchanges modeled symbols; place
-                        // chains stay `unknown` (D048).
-                        let (ExprKind::Local(a), ExprKind::Local(b)) = (&first.kind, &second.kind)
-                        else {
-                            for root in [first.place_root_local(), second.place_root_local()] {
-                                if let Some(id) = root {
-                                    state.env.remove(&id);
-                                }
+                let mut normal = Vec::new();
+                for mut state in states {
+                    if !state.ok {
+                        normal.push(state);
+                        continue;
+                    }
+                    // Whole-local and local-rooted field-chain places exchange
+                    // modeled symbols; indexed places stay `unknown` (D048/D056).
+                    let roots = [first.place_root_local(), second.place_root_local()];
+                    let remove_roots = |state: &mut State| {
+                        for root in roots {
+                            if let Some(id) = root {
+                                state.env.remove(&id);
                             }
-                            return state.unknown();
+                        }
+                    };
+                    let Some((root_a, path_a)) = field_chain(first) else {
+                        remove_roots(&mut state);
+                        normal.push(state.unknown());
+                        continue;
+                    };
+                    let Some((root_b, path_b)) = field_chain(second) else {
+                        remove_roots(&mut state);
+                        normal.push(state.unknown());
+                        continue;
+                    };
+                    let first_sym = state
+                        .env
+                        .get(&root_a)
+                        .and_then(|base| read_field_path(base, &path_a));
+                    let second_sym = state
+                        .env
+                        .get(&root_b)
+                        .and_then(|base| read_field_path(base, &path_b));
+                    let (Some(left), Some(right)) = (first_sym, second_sym) else {
+                        remove_roots(&mut state);
+                        normal.push(state.unknown());
+                        continue;
+                    };
+                    let mut ok = true;
+                    for (root, path, value) in [
+                        (root_a, &path_a, right.clone()),
+                        (root_b, &path_b, left.clone()),
+                    ] {
+                        let Some(mut base) = state.env.get(&root).cloned() else {
+                            ok = false;
+                            break;
                         };
-                        let (a, b) = (*a as u32, *b as u32);
-                        let first_sym = state.env.get(&a).cloned();
-                        let second_sym = state.env.get(&b).cloned();
-                        match (first_sym, second_sym) {
-                            (Some(left), Some(right)) => {
-                                state.env.insert(a, right);
-                                state.env.insert(b, left);
-                                state
-                            }
-                            _ => {
-                                state.env.remove(&a);
-                                state.env.remove(&b);
-                                state.unknown()
-                            }
+                        if !write_field_path(&mut base, path, value) {
+                            ok = false;
+                            break;
                         }
-                    })
-                    .collect();
+                        state.env.insert(root, base);
+                    }
+                    if ok {
+                        normal.push(state);
+                    } else {
+                        remove_roots(&mut state);
+                        normal.push(state.unknown());
+                    }
+                }
                 Flow {
                     normal,
                     ..Flow::default()
@@ -980,45 +1007,79 @@ impl<'a> ExecCtx<'a> {
             Stmt::ParallelAssign {
                 targets, values, ..
             } => {
-                let normal = states
-                    .into_iter()
-                    .map(|mut state| {
-                        if !state.ok {
-                            return state;
+                let mut normal = Vec::new();
+                for mut state in states {
+                    if !state.ok {
+                        normal.push(state);
+                        continue;
+                    }
+                    let roots: Vec<Option<u32>> =
+                        targets.iter().map(Expr::place_root_local).collect();
+                    let mut places = Vec::with_capacity(targets.len());
+                    let mut valid = true;
+                    for target in targets {
+                        match field_chain(target) {
+                            Some(place) => places.push(place),
+                            None => {
+                                valid = false;
+                                break;
+                            }
                         }
-                        let roots: Vec<Option<u32>> =
-                            targets.iter().map(Expr::place_root_local).collect();
-                        let mut local_targets = Vec::with_capacity(targets.len());
-                        for target in targets {
-                            let ExprKind::Local(id) = &target.kind else {
-                                for root in roots {
-                                    if let Some(id) = root {
-                                        state.env.remove(&id);
-                                    }
-                                }
-                                return state.unknown();
-                            };
-                            local_targets.push(*id as u32);
+                    }
+                    if !valid {
+                        for root in &roots {
+                            if let Some(id) = root {
+                                state.env.remove(id);
+                            }
                         }
-                        // Parallel semantics: evaluate every RHS against the
-                        // pre-statement environment before storing left-to-right
-                        // (D043/D049).
-                        let mut results = Vec::with_capacity(values.len());
-                        for value in values {
-                            let Some(sym) = eval_expr(value, &state.env) else {
-                                for id in local_targets {
-                                    state.env.remove(&id);
-                                }
-                                return state.unknown();
-                            };
-                            results.push(sym);
+                        normal.push(state.unknown());
+                        continue;
+                    }
+                    // Parallel semantics: evaluate every RHS against the
+                    // pre-statement environment before storing left-to-right
+                    // (D043/D049/D056).
+                    let mut results = Vec::with_capacity(values.len());
+                    for value in values {
+                        match eval_expr(value, &state.env) {
+                            Some(sym) => results.push(sym),
+                            None => {
+                                valid = false;
+                                break;
+                            }
                         }
-                        for (id, sym) in local_targets.into_iter().zip(results) {
-                            state.env.insert(id, sym);
+                    }
+                    if !valid {
+                        for root in &roots {
+                            if let Some(id) = root {
+                                state.env.remove(id);
+                            }
                         }
-                        state
-                    })
-                    .collect();
+                        normal.push(state.unknown());
+                        continue;
+                    }
+                    let mut ok = true;
+                    for ((root, path), sym) in places.into_iter().zip(results) {
+                        let Some(mut base) = state.env.get(&root).cloned() else {
+                            ok = false;
+                            break;
+                        };
+                        if !write_field_path(&mut base, &path, sym) {
+                            ok = false;
+                            break;
+                        }
+                        state.env.insert(root, base);
+                    }
+                    if ok {
+                        normal.push(state);
+                    } else {
+                        for root in &roots {
+                            if let Some(id) = root {
+                                state.env.remove(id);
+                            }
+                        }
+                        normal.push(state.unknown());
+                    }
+                }
                 Flow {
                     normal,
                     ..Flow::default()

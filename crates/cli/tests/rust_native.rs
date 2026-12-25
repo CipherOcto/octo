@@ -25,7 +25,6 @@ fn repo_root() -> PathBuf {
 fn snake() -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_snake"));
     command.current_dir(repo_root());
-    command.env_remove("SNAKE_CLANG");
     command.env_remove("SNAKE_RUNTIME");
     command
 }

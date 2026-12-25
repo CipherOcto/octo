@@ -1,0 +1,44 @@
+# Clang/LLVM CI matrix
+
+The IR snapshot suite, end-to-end run/wasm/Rust-interop tests, and formatter
+fixture sweep run under each matrix Clang through `SNAKE_CLANG`. Every test
+harness honors `SNAKE_CLANG` (unset, the compiler resolves `clang-19`), so the
+same workspace suite genuinely exercises the selected compiler.
+
+## Gate command
+
+```sh
+./scripts/ci.sh                 # clang-19 (pinned reference)
+./scripts/ci.sh clang-19 clang-20 clang-23
+```
+
+The script runs `cargo fmt --all -- --check` once, then
+`SNAKE_CLANG=<clang> cargo test --workspace` for each executable and prints
+one summary line per leg. The workspace run includes the compiler `llvm_ir`
+unit tests, the `m0.rs` UI IR snapshots and run goldens, interop/wasm tests,
+and the formatter fixture sweep. CI installs Rust 1.96.0 with the
+`wasm32-unknown-unknown` target, `clang-<N>` plus `lld-<N>` (for wasm-ld), and
+Node 22 for the wasm host tests.
+
+## Measured matrix (2026-12-25)
+
+Host/container details: workspace at this commit; Rust 1.96.0 for every leg
+(no external crates); `cargo fmt --all -- --check` clean on each leg.
+
+| Clang | Environment | Result |
+| --- | --- | --- |
+| 19.1.7 (`clang-19`) | Ubuntu 20.04 host, apt.llvm.org focal | full workspace suite green |
+| 20.1.8 (`clang-20`) | Debian bookworm container + host Rust 1.96.0 toolchain, apt.llvm.org bookworm | full workspace suite green via `./scripts/ci.sh clang-20 clang-23` |
+| 23.1.9 (`clang-23`) | Debian bookworm container + host Rust 1.96.0 toolchain, apt.llvm.org bookworm | full workspace suite green via `./scripts/ci.sh clang-20 clang-23` |
+
+Full-suite counts per leg: 50 compiler unit tests, 5 `cache.rs`, 7 `fmt.rs`, 5
+`interop.rs`, 7 `m0.rs`, 5 `manifest.rs`, oracle (16 cases), prove (6 cases),
+5 `runner.rs`, 3 `rust_native.rs`, 2 `rust_to_snake.rs`, 6 `strip.rs`, trace
+(4 cases), 3 `wasm.rs`; `baseline.rs` ignored as designed.
+
+`.github/workflows/ci.yml` runs the same gate on `ubuntu-24.04` with
+`apt.llvm.org/noble` packages for Clang 19, 20, and 23, Rust 1.96.0 with the
+wasm target, and Node 22. The workflow YAML was validated locally with
+`actionlint 1.7.7`; it has not been executed on GitHub from this workspace
+(no remote). The container legs above ran the same `scripts/ci.sh` commands
+against `apt.llvm.org` Clang packages.

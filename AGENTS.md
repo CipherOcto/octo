@@ -124,6 +124,15 @@ silently drift.
   to `clang` 10 on this host.
 - llvm-19 is the pinned reference. Newer LLVM versions are tested through the
   same textual-IR tests; upgrading is a driver change, not a compiler rewrite.
+- Clang/LLVM CI matrix (D035): `scripts/ci.sh [clang ...]` is the local gate
+  (`cargo fmt --all -- --check`, then `SNAKE_CLANG=<clang> cargo test
+  --workspace` per executable, default `clang-19`);
+  `.github/workflows/ci.yml` runs the same gate on Ubuntu 24.04 with Clang
+  19/20/23 from `apt.llvm.org/noble` plus `lld-<N>`, Rust 1.96.0 with the
+  wasm target, and Node 22. Every CLI test helper must keep inheriting
+  `SNAKE_CLANG` (never remove it) so each matrix leg exercises the selected
+  compiler; `SNAKE_RUNTIME` stays removed. Measured legs and the honest
+  "workflow not run on GitHub" note are in `docs/ci-matrix.md` and D035.
 - `clang-19 --target=wasm32-unknown-unknown` drives `wasm-ld`; the
   `wasm32-unknown-unknown` Rust target must be installed for `build.rs` to
   compile the freestanding wasm runtime (D029). Node 22 is the wasm host used

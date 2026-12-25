@@ -1,0 +1,49 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    name: clang ${{ matrix.llvm }}
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        llvm: [19, 20, 23]
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Install Clang ${{ matrix.llvm }} and lld
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends ca-certificates curl gnupg
+          curl -fsSL https://apt.llvm.org/llvm-snapshot.gpg.key |
+            sudo gpg --dearmor --yes -o /usr/share/keyrings/apt-llvm.gpg
+          echo "deb [signed-by=/usr/share/keyrings/apt-llvm.gpg] https://apt.llvm.org/noble/ llvm-toolchain-noble-${{ matrix.llvm }} main" |
+            sudo tee /etc/apt/sources.list.d/apt-llvm.list >/dev/null
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends \
+            "clang-${{ matrix.llvm }}" "lld-${{ matrix.llvm }}"
+          "clang-${{ matrix.llvm }}" --version
+
+      - name: Install Rust 1.96.0 with wasm32 target
+        run: |
+          set -euo pipefail
+          rustup toolchain install 1.96.0 --profile minimal
+          rustup component add rustfmt --toolchain 1.96.0
+          rustup target add wasm32-unknown-unknown --toolchain 1.96.0
+          rustup default 1.96.0
+          rustc --version
+          cargo --version
+
+      - name: Set up Node 22 for wasm host tests
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Format check and workspace tests
+        run: ./scripts/ci.sh "clang-${{ matrix.llvm }}"

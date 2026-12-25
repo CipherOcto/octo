@@ -1,8 +1,10 @@
 //! Native executable cache tests (D030).
 //!
-//! A shell wrapper around `clang-19` logs every invocation so the tests can
-//! observe that a warm cache hit calls clang only for `--version` (the cache
-//! key's compiler identity) and skips the compile/link invocation entirely.
+//! A shell wrapper around the selected Clang (`SNAKE_CLANG` from the test
+//! environment, otherwise the compiler default `clang-19`) logs every
+//! invocation so the tests can observe that a warm cache hit calls clang only
+//! for `--version` (the cache key's compiler identity) and skips the
+//! compile/link invocation entirely.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -44,11 +46,19 @@ impl Drop for TempDir {
     }
 }
 
+fn underlying_clang() -> String {
+    match std::env::var("SNAKE_CLANG") {
+        Ok(value) if !value.trim().is_empty() => value.trim().to_string(),
+        _ => "clang-19".to_string(),
+    }
+}
+
 fn write_clang_wrapper(dir: &Path) -> PathBuf {
     let path = dir.join("clang-wrap.sh");
+    let clang = underlying_clang();
     fs::write(
         &path,
-        "#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"$SNAKE_CLANG_LOG\"\nexec clang-19 \"$@\"\n",
+        format!("#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"$SNAKE_CLANG_LOG\"\nexec {clang} \"$@\"\n"),
     )
     .expect("write clang wrapper");
     #[cfg(unix)]
@@ -312,13 +322,13 @@ fn linked_builds_bypass_the_cache() {
     let lib_src = dir.path().join("lib.c");
     let lib = dir.path().join("libdummy.so");
     fs::write(&lib_src, "int snake_dummy_symbol(void) { return 1; }\n").expect("write lib source");
-    let compile = Command::new("clang-19")
+    let compile = Command::new(underlying_clang())
         .args(["-shared", "-fPIC"])
         .arg(&lib_src)
         .arg("-o")
         .arg(&lib)
         .output()
-        .expect("clang-19 starts");
+        .expect("clang starts");
     assert!(
         compile.status.success(),
         "failed to build dummy shared library:\n{}",

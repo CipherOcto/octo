@@ -22,9 +22,9 @@ fn repo_root() -> PathBuf {
 fn snake() -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_snake"));
     command.current_dir(repo_root());
-    // Keep the default toolchain resolution deterministic regardless of the
-    // host environment; individual tests opt into overrides explicitly.
-    command.env_remove("SNAKE_CLANG");
+    // `SNAKE_CLANG` (if set by the caller) is honored by every test so a CI
+    // matrix can run the whole suite under another Clang; unset, the compiler
+    // resolves its default `clang-19`.
     command.env_remove("SNAKE_RUNTIME");
     command
 }

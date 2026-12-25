@@ -391,6 +391,25 @@ The C ABI remains the stable, version-independent interop boundary.
 - Deferred: line wrapping/reflow, import traversal/sorting, config files,
   comment reflow, format-on-build.
 
+### M4.7 — Clang/LLVM CI matrix (D035) — complete
+
+- `scripts/ci.sh [clang ...]`: `cargo fmt --all -- --check`, then
+  `SNAKE_CLANG=<clang> cargo test --workspace` per executable with version
+  banner and final summary; defaults to `clang-19`.
+- `.github/workflows/ci.yml`: `ubuntu-24.04`, fail-fast-off matrix of Clang
+  19/20/23 from `apt.llvm.org/noble` (`clang-<N>` + `lld-<N>`), Rust 1.96.0
+  with `rustfmt` + `wasm32-unknown-unknown`, Node 22, running `scripts/ci.sh`.
+  Workflow linted with `actionlint 1.7.7`; not executed on a GitHub remote
+  from this local repository.
+- All CLI test helpers now honor `SNAKE_CLANG` (unset = default `clang-19`);
+  `cache.rs` wrapper delegates to the selected compiler. This makes each
+  matrix leg run the IR snapshots and the rest of the suite under that Clang.
+- Exit (measured 2026-12-25): host `clang-19` 19.1.7 green; Debian container
+  with Rust 1.96.0 and `clang-20` 20.1.8 / `clang-23` 23.1.9 green via
+  `./scripts/ci.sh clang-20 clang-23`; see `docs/ci-matrix.md`.
+- Deferred: Windows/macOS, sanitizers, coverage, CI caches, aarch64, hosted
+  GitHub execution.
+
 ## Cross-cutting testing rules
 
 - **UI tests:** each case directory has one source file plus expected

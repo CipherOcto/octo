@@ -35,9 +35,10 @@ cache for `build`/`run` and a measured performance baseline (D030; see
 [docs/benchmarks.md](docs/benchmarks.md)), Blood-inspired test selection
 (`snake test -k <text>` / `--list`, D031), an explicit non-silent
 `--strip-checks <proved|all>` switch (D032), a minimal `snake.toml` package
-manifest (`name`/`entry`, D033), and a canonical formatter (`snake fmt`,
-D034). Remaining M4 packaging and polish is next (see
-[docs/plan.md](docs/plan.md)).
+manifest (`name`/`entry`, D033), a canonical formatter (`snake fmt`, D034),
+and the Clang/LLVM CI matrix (`scripts/ci.sh`, `.github/workflows/ci.yml`,
+D035). M4 packaging and polish is complete; deferred work is tracked in
+[docs/plan.md](docs/plan.md) and [docs/handover.md](docs/handover.md).
 
 Measured on the current host (2026-12-25): `cargo test --workspace` passes
 (50 compiler unit tests, 5 `interop.rs` tests, 2 `rust_to_snake.rs` tests, 3
@@ -52,12 +53,16 @@ fixture), Rust->snake host + library IR fixtures, native Rust ABI fixtures,
 and freestanding wasm fixtures with a Node 22 host (`tests/wasm/`). Baseline
 timings are recorded in [docs/benchmarks.md](docs/benchmarks.md); warm
 `build`/`run` on `examples/fib.snake` measured ~18 ms vs ~81 ms cold (9
-samples, debug binary).
+samples, debug binary). The Clang/LLVM matrix (`./scripts/ci.sh <clang>...`)
+was measured green with Clang 19.1.7 on the host and Clang 20.1.8 / 23.1.9 in
+a Debian bookworm container (see [docs/ci-matrix.md](docs/ci-matrix.md)).
 
 ## Quick start
 
 ```sh
 cargo test --workspace
+./scripts/ci.sh                 # fmt check + workspace tests (clang-19)
+./scripts/ci.sh clang-19 clang-20 clang-23   # Clang/LLVM matrix (D035)
 cargo run -p snake-cli -- check examples/hello.snake
 cargo run -p snake-cli -- run examples/hello.snake      # prints hello
 cargo run -p snake-cli -- run examples/fib.snake        # 0 1 1 2 3 5 8 13 21 34
@@ -201,11 +206,11 @@ snake prelude. Full decisions are in
 ## Start here
 
 1. [AGENTS.md](AGENTS.md) — rules and invariants for agent sessions.
-2. [docs/handover.md](docs/handover.md) — current state, pitfalls, and the
-   next task (M4).
+2. [docs/handover.md](docs/handover.md) — current state, pitfalls, and
+   post-M4 directions.
 3. [docs/design.md](docs/design.md) — language, pipeline, toolchain, and
    deliberate non-goals.
-4. [docs/decisions.md](docs/decisions.md) — decision audit trail (D001–D034).
+4. [docs/decisions.md](docs/decisions.md) — decision audit trail (D001–D035).
 5. [docs/plan.md](docs/plan.md) — milestones with exit criteria.
 6. [docs/research-notes.md](docs/research-notes.md) — what was learned from the
    Blood, Rattle, Ahsare, and Rust sibling exploration that shaped the design.
@@ -248,15 +253,20 @@ snake prelude. Full decisions are in
   `tests/rust_to_snake/`, `tests/rust_native/`, `tests/wasm/`,
   `tests/oracle/`, `tests/trace/`, `tests/prove/`, `tests/test/` — fixtures
   and golden tests.
+- `scripts/ci.sh` — local CI gate: `cargo fmt --all -- --check`, then
+  `SNAKE_CLANG=<clang> cargo test --workspace` per requested Clang (default
+  `clang-19`); `.github/workflows/ci.yml` runs the same gate in a Clang
+  19/20/23 Ubuntu 24.04 matrix (all test helpers honor `SNAKE_CLANG`).
 - `docs/` — handover, design, plan, decision log, research notes, benchmark
-  baseline.
+  baseline, CI matrix evidence (`docs/ci-matrix.md`).
 
 ## Host toolchain
 
 - Rust 1.96.0 (`rustc`, `cargo`) with the `wasm32-unknown-unknown` target
   installed (required by the compiler build for the freestanding wasm runtime)
 - Clang 19: `/usr/bin/clang-19` (LLVM 19 tools under `/usr/lib/llvm-19/bin`);
-  override with `SNAKE_CLANG`; clang drives `wasm-ld` for the wasm target
+  override with `SNAKE_CLANG`; clang drives `wasm-ld` for the wasm target.
+  Matrix legs measured green with Clang 19.1.7, 20.1.8, and 23.1.9.
 - Native executable cache: enabled by default under
   `$XDG_CACHE_HOME/snake` or `$HOME/.cache/snake`; `SNAKE_CACHE=0` disables,
   `SNAKE_CACHE_DIR` overrides the directory

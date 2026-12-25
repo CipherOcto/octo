@@ -1300,3 +1300,48 @@ Solution implemented in the driver/compiler:
   unimplemented list).
 - **Deferred:** line wrapping/reflow, import-file traversal, import sorting,
   configuration files/options, comment reflow, and format-on-build.
+
+## D035 — Clang/LLVM CI matrix — 2026-12-25 — accepted, measured
+
+- **Motivation:** M4 requires a CI matrix over Clang 19 and newer packaged
+  LLVM, with IR tests as the gate. Snake emits textual LLVM IR, so a newer
+  LLVM is a driver/flag test, not a compiler rewrite; the gate must actually
+  run the workspace suite (including `snake emit --emit=ll` snapshots, run
+  goldens, wasm host tests, and Rust interop) under each matrix Clang.
+- **Gate script:** `scripts/ci.sh [clang ...]` (default `clang-19`) runs
+  `cargo fmt --all -- --check`, then for each Clang executes
+  `SNAKE_CLANG=<clang> cargo test --workspace`, checking the executable exists
+  and printing its `--version` line and a final `matrix: ok` summary. IR
+  snapshots are part of the workspace suite (`llvm_ir` unit tests and
+  `m0.rs` UI snapshots), so each leg is the gate.
+- **Workflow:** `.github/workflows/ci.yml` runs `ubuntu-24.04` with a
+  `fail-fast: false` matrix of Clang 19, 20, and 23 installed from
+  `apt.llvm.org/noble` (`clang-<N>` + `lld-<N>` for wasm-ld), Rust 1.96.0 via
+  rustup with `rustfmt` and the `wasm32-unknown-unknown` target, Node 22 for
+  wasm host tests, and `./scripts/ci.sh clang-<N>`. It is a thin wrapper around
+  the local gate. Validated with `actionlint 1.7.7`; not executed on GitHub
+  from this local-only repository (no remote) — see measured evidence below.
+- **Test-harness portability fix:** previously every CLI integration test
+  helper removed `SNAKE_CLANG`, so setting `SNAKE_CLANG` for a matrix leg
+  would not exercise that compiler. All helpers (`m0.rs`, `cache.rs`,
+  `baseline.rs`, `strip.rs`, `manifest.rs`, `fmt.rs`, `wasm.rs`, `interop.rs`,
+  `oracle.rs`, `trace.rs`, `prove.rs`, `runner.rs`, `rust_to_snake.rs`,
+  `rust_native.rs`) now leave `SNAKE_CLANG` inherited: unset it resolves the
+  documented default `clang-19`; set it exercises that compiler. `cache.rs`'s
+  logging wrapper delegates to the selected Clang (from the test environment
+  or `clang-19`), and its dummy shared library is built with that same Clang.
+  `SNAKE_RUNTIME` is still removed by helpers to keep the embedded runtime
+  deterministic.
+- **Measured verification (2026-12-25):**
+  - Host Ubuntu 20.04, `clang-19` 19.1.7, Rust 1.96.0:
+    `./scripts/ci.sh clang-19` green (fmt + full workspace suite).
+  - Debian bookworm container with the host Rust 1.96.0 toolchain (including
+    `wasm32-unknown-unknown`), `clang-20` 20.1.8 and `clang-23` 23.1.9 from
+    `apt.llvm.org/bookworm`, plus `lld-20`/`lld-23` and Node 22.22.3:
+    `./scripts/ci.sh clang-20 clang-23` green (fmt + full workspace suite
+    under both; 50 unit tests + all CLI suites/wasm host/Rust interop).
+  - `actionlint 1.7.7` reports no issues for `.github/workflows/ci.yml`.
+  - Recorded in `docs/ci-matrix.md`.
+- **Deferred:** Windows/macOS runners, ASan/UBSan jobs, coverage reports,
+  caching of Cargo/apt on CI, aarch64, and running the workflow on a hosted
+  GitHub remote (no remote exists here).

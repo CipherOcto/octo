@@ -523,6 +523,8 @@ source(s) + imports/prelude
 .
   Cargo.toml                    # workspace
   rust-toolchain.toml           # 1.96.0
+  scripts/ci.sh                 # fmt check + workspace tests per Clang (D035)
+  .github/workflows/ci.yml      # Clang 19/20/23 matrix on Ubuntu 24.04
   crates/
     cli/
       src/main.rs               # snake binary: check|build|run|trace|test|prove|emit|fmt|runtime
@@ -576,6 +578,7 @@ source(s) + imports/prelude
   docs/
     decisions.md                # decision audit trail
     benchmarks.md               # dated baseline measurements + reproduce command
+    ci-matrix.md                # Clang/LLVM matrix evidence + reproduce command
 ```
 
 M3 implements data types, ownership, contracts, imports/prelude, the test
@@ -739,12 +742,19 @@ Resolved during the M4.6 formatter slice (rationale in `docs/decisions.md`):
   idempotent token-stream-preserving output; `--check` exit 1 without writing;
   manifest fallback; imports not traversed (D034).
 
+Resolved during the M4.7 CI matrix slice (rationale in `docs/decisions.md`):
+
+- Clang/LLVM matrix gate: `scripts/ci.sh` (fmt check + workspace tests per
+  Clang via `SNAKE_CLANG`), `.github/workflows/ci.yml` (Ubuntu 24.04, Clang
+  19/20/23, Rust 1.96.0 + wasm target, Node 22), all CLI test helpers honor
+  `SNAKE_CLANG`, and measured green legs on Clang 19.1.7/20.1.8/23.1.9
+  (`docs/ci-matrix.md`) (D035).
+
 Still open for later milestones:
 
 - Struct method syntax and closures (deferred beyond M3).
 - User-defined generics and monomorphization (deferred beyond M3).
-- Separate CFG MIR, module object cache (needs module boundaries), and CI
-  matrix (M4). Test filtering/listing (D031), check stripping (D032), the
-  entry manifest (D033), and the canonical formatter (D034) are done.
+- Separate CFG MIR and module object cache (needs module boundaries).
+- M4 packaging/polish items are complete; see `docs/plan.md` §M4.
 - WASI, standalone wasm executables, wasm host imports/JS glue, and wasm
   optimization work (deferred beyond D029).

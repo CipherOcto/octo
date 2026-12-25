@@ -2,12 +2,13 @@
 
 Date: 2026-12-25
 Repo: `/mnt/kingston/projects/tools/snake`
-State: **M0, M1, M2, and M3 complete and green, plus bidirectional post-M3
-Rust interop slices (C ABI D016–D025 and pinned native Rust ABI D026–D028),
-a freestanding wasm32 exporter slice (D029), M4.2 warm native executable
-cache + measured baseline (D030), M4.3 filtered test selection/listing
-(D031), M4.4 explicit check stripping (D032), M4.5 the minimal snake.toml
-manifest (D033), and M4.6 the canonical formatter (D034).** The compiler
+State: **M0, M1, M2, M3, and M4 complete and green, plus bidirectional
+post-M3 Rust interop slices (C ABI D016–D025 and pinned native Rust ABI
+D026–D028), a freestanding wasm32 exporter slice (D029), M4.2 warm native
+executable cache + measured baseline (D030), M4.3 filtered test
+selection/listing (D031), M4.4 explicit check stripping (D032), M4.5 the
+minimal snake.toml manifest (D033), M4.6 the canonical formatter (D034), and
+M4.7 the Clang/LLVM CI matrix (D035).** The compiler
 handles the core typed
 language, structs, enums, `match`, prelude `Option`/`Result`, `List[T]`, owned
 `Str`, moves/`.clone()`, `ref`/`mut ref` parameter borrowing, deterministic
@@ -23,7 +24,7 @@ host-compatible runtime archive, and native Rust ABI interop through
 from the same textual IR (`--library --target wasm32-unknown-unknown`). It
 compiles natively via textual LLVM IR and also runs on a MIR trace/oracle
 interpreter. See `docs/decisions.md` for the decision audit trail
-(D001–D034).
+(D001–D035).
 
 ## Where we left off
 
@@ -272,6 +273,8 @@ typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
 ## Verification (measured on this host, 2026-12-25)
 
 ```sh
+./scripts/ci.sh                # fmt check + full workspace tests under clang-19
+./scripts/ci.sh clang-19 clang-20 clang-23   # matrix (measured host 19, container 20/23)
 cargo test --workspace
 cargo fmt --all -- --check
 cargo run -q -p snake-cli -- check examples/fib.snake
@@ -325,7 +328,12 @@ directly with `rustc`. `crates/cli/tests/baseline.rs` is `#[ignore]`d (no
 assertions); recorded timings (2026-12-25, debug binary, 9 samples on
 `examples/fib.snake`): check ~0.99 ms median, emit-ir ~1.06 ms, cold
 build/run ~81/83 ms, warm build/run ~18 ms (see `docs/benchmarks.md`). No
-performance budgets are enforced.
+performance budgets are enforced. The Clang/LLVM matrix measured green on
+host `clang-19` 19.1.7 and in a Debian bookworm container with `clang-20`
+20.1.8 and `clang-23` 23.1.9 (`./scripts/ci.sh clang-20 clang-23`, same
+workspace suite); `.github/workflows/ci.yml` was linted with `actionlint 1.7.7`
+and has not run on a hosted GitHub remote (none configured) — see
+`docs/ci-matrix.md`.
 
 ## Pitfalls and notes to carry forward
 
@@ -502,33 +510,57 @@ performance budgets are enforced.
   zero-test file keeps the old `0 tests, 0 passed, 0 failed` exit 0. Summary
   counts cover only selected tests. Do not add regex/tags/seeds/parallelism
   without a new decision.
+- **CI matrix pitfalls (D035):** `scripts/ci.sh [clang ...]` is the local gate
+  (`cargo fmt --all -- --check`, then `SNAKE_CLANG=<clang> cargo test
+  --workspace` per executable, default `clang-19`); `.github/workflows/ci.yml`
+  is a thin `ubuntu-24.04` matrix (Clang 19/20/23 from `apt.llvm.org/noble`
+  with `lld-<N>`, Rust 1.96.0 + rustfmt + wasm target, Node 22) wrapping it.
+  All CLI test helpers now inherit `SNAKE_CLANG` instead of removing it:
+  unset resolves the documented `clang-19` default, set exercises that
+  compiler across IR snapshots, run goldens, wasm, and Rust interop. Do not
+  reintroduce `env_remove("SNAKE_CLANG")` in test helpers; `cache.rs`'s
+  logging wrapper and dummy shared library must be built by the selected
+  Clang (`underlying_clang()` reads `SNAKE_CLANG`, else `clang-19`).
+  `SNAKE_RUNTIME` stays removed so the embedded runtime is deterministic.
+  Measured green legs: host `clang-19` 19.1.7 and Debian bookworm container
+  `clang-20` 20.1.8 / `clang-23` 23.1.9 (`docs/ci-matrix.md`). The workflow
+  was validated with `actionlint 1.7.7` but has not run on GitHub (no
+  remote); do not claim hosted-CI results.
 - **Measured vs target:** counts above are measured; timing results are
-  measured in `docs/benchmarks.md` (no timing budgets are asserted). Do not
-  state unmeasured claims.
+  measured in `docs/benchmarks.md` (no timing budgets are asserted), and
+  matrix results are measured in `docs/ci-matrix.md`. Do not state unmeasured
+  claims.
 
-## Next task: M4 — remaining packaging and polish
+## Next task: post-M4 directions
 
-Read `docs/design.md`, `docs/plan.md`, `docs/decisions.md`, and this handover,
-then continue M4 per `docs/plan.md` §M4. M4.2 (warm executable cache +
-baseline, D030), M4.3 (filtered test selection/listing, D031), M4.4 (explicit
-check stripping, D032), M4.5 (minimal snake.toml manifest, D033), and M4.6
-(canonical formatter, D034) are done. Remaining packaging: the CI/LLVM matrix;
-module object caching waits for real module boundaries. The freestanding wasm32 exporter is done (D029): keep it
-library mode/zero-import unless a new decision extends it. Measure before
-setting budgets; keep checks non-silent and honest proof reporting intact.
-Rust interop is at M3.5–M3.7 (D016–D028); do not silently widen its ABI or
-automate Cargo without a new recorded decision and tests. The native Rust ABI
-stays pinned to the measured rustc profile until a new decision says otherwise.
+Read `docs/design.md`, `docs/plan.md`, `docs/decisions.md`, and this handover
+before proceeding. M4 is complete: M4.2 (warm executable cache + baseline,
+D030), M4.3 (filtered test selection/listing, D031), M4.4 (explicit check
+stripping, D032), M4.5 (minimal snake.toml manifest, D033), M4.6 (canonical
+formatter, D034), and M4.7 (Clang/LLVM CI matrix, D035) are done. Re-run
+`./scripts/ci.sh` after changes; keep module object caching deferred until
+real module boundaries exist. The freestanding wasm32 exporter is done
+(D029): keep it library mode/zero-import unless a new decision extends it.
+Measure before setting budgets; keep checks non-silent and honest proof
+reporting intact. Rust interop is at M3.5–M3.7 (D016–D028); do not silently
+widen its ABI or automate Cargo without a new recorded decision and tests.
+The native Rust ABI stays pinned to the measured rustc profile until a new
+decision says otherwise. Pick the next slice from the deferred list below,
+record a new decision (D036+) with tests, and update design/plan/handover in
+the same change.
 
 ## Deferred items
 
 - Struct method syntax and closures.
 - User-defined generics and monomorphization.
 - Separate CFG MIR (deferred past M3; structured MIR + `Check` suffices).
-- Module object cache (needs module boundaries) and CI matrix (M4). Native
-  executable caching/baseline (D030), filtered/listed tests (D031), explicit
-  check stripping (D032), the entry manifest (D033), and the canonical
-  formatter (D034) are done.
+- Module object cache (needs module boundaries). Native executable
+  caching/baseline (D030), filtered/listed tests (D031), explicit check
+  stripping (D032), the entry manifest (D033), the canonical formatter
+  (D034), and the Clang/LLVM CI matrix (D035) are done.
+- CI follow-ups: Windows/macOS runners, sanitizers, coverage, Cargo/apt
+  caching, aarch64, and running the workflow on a hosted remote (no remote
+  exists here).
 - Rust interop follow-ups: manifest-driven Cargo discovery, a first-party ABI
   helper crate, `List`/struct/enum ABI mappings (including the pinned native
   Rust ABI aggregates), owned `Str` returns on the native ABI, fallible

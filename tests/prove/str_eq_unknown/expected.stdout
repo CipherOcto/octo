@@ -1,5 +1,8 @@
 param_eq: ensures `result == true`: unknown
-param_self_eq: ensures `result == true`: unknown
+distinct_param_eq: ensures `result == true`: unknown
 concat_param_eq: ensures `result == true`: unknown
+distinct_concat_eq: ensures `result == true`: unknown
+distinct_suffix_eq: ensures `result == true`: unknown
+length_diff_eq: ensures `result == true`: unknown
 field_eq: ensures `result == true`: unknown
-summary: 0 proved, 0 failed, 4 unknown
+summary: 0 proved, 0 failed, 7 unknown

@@ -5,4 +5,13 @@ field_literal_eq: ensures `result == true`: proved
 field_update_eq: ensures `result == true`: proved
 compound_eq: ensures `result == true`: proved
 clone_literal_eq: ensures `result == true`: proved
-summary: 7 proved, 0 failed, 0 unknown
+param_self_eq: ensures `result == true`: proved
+param_self_ne: ensures `result == false`: proved
+param_clone_eq: ensures `result == true`: proved
+param_copy_self_eq: ensures `result == true`: proved
+field_self_eq: ensures `result == true`: proved
+list_elem_self_eq: ensures `result == true`: proved
+concat_self_eq: ensures `result == true`: proved
+empty_concat_eq: ensures `result == true`: proved
+empty_prefix_eq: ensures `result == true`: proved
+summary: 16 proved, 0 failed, 0 unknown

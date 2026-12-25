@@ -70,8 +70,9 @@ encoding fix (D071), proof-lite nested-list elements and depth paths
 unified mixed struct/list path symbols (D075), and proof-lite constant-index
 bounds assumptions (D076), and proof-lite constant-divisor `/`/`%` modeling
 (D077), proof-lite integer inequality tightening (D078), and reverse binary
-operator fallback for compound assignment on built-in local targets (D079). M4
-packaging and polish is complete; deferred work is tracked in
+operator fallback for compound assignment on built-in local targets (D079),
+and proof-lite string content origins for unknown-content equality (D080).
+M4 packaging and polish is complete; deferred work is tracked in
 [docs/plan.md](docs/plan.md) and [docs/handover.md](docs/handover.md).
 
 Measured on the current host (2026-12-25): `cargo test --workspace` passes
@@ -294,7 +295,7 @@ snake prelude. Full decisions are in
    post-M4 directions.
 3. [docs/design.md](docs/design.md) — language, pipeline, toolchain, and
    deliberate non-goals.
-4. [docs/decisions.md](docs/decisions.md) — decision audit trail (D001–D079).
+4. [docs/decisions.md](docs/decisions.md) — decision audit trail (D001–D080).
 5. [docs/plan.md](docs/plan.md) — milestones with exit criteria.
 6. [docs/research-notes.md](docs/research-notes.md) — what was learned from the
    Blood, Rattle, Ahsare, and Rust sibling exploration that shaped the design.

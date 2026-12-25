@@ -1,3 +1,5 @@
 wrong_eq: ensures `result == true`: failed
 wrong_ne: ensures `result == true`: failed
-summary: 0 proved, 2 failed, 0 unknown
+wrong_self_ne: ensures `result == true`: failed
+wrong_concat_self_ne: ensures `result == true`: failed
+summary: 0 proved, 4 failed, 0 unknown

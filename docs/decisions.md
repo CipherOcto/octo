@@ -2981,3 +2981,50 @@ Solution implemented in the driver/compiler:
 - **Deferred:** reverse in-place `op_iadd`/`op_isub`/... methods, field or
   list-element targets for overloaded compound operators, reverse unary
   operators, overloadable `and`/`or`, traits, closures, and dynamic dispatch.
+
+## D080 — Proof-lite string content origins for unknown-content equality — 2026-12-25 — accepted, measured
+
+- **Fragment:** proof-lite already models string byte length and concatenation
+  (D060) and literal-backed equality (D062). Unknown-content string values
+  (parameters, fresh/havoc symbols, and deterministic field/list-element
+  leaves) now carry a structural content origin (`StrOrigin`): a unique
+  `Atom` per independently created unknown string, `Lit` for known literal
+  contents, and `Concat` of operand origins for concatenation results;
+  concatenating with an empty literal preserves the non-empty operand's
+  origin. String `==`/`!=` is decided when both operands have literal
+  contents (exact byte comparison, D062) or when both have the same content
+  origin (equal); different or missing origins and mixed literal/unknown
+  comparisons remain `unknown`. Different origins never imply inequality.
+  This proves reflexive equality/inequality (`s == s`, `s != s` false for
+  `ensures result == False`), copies and `.clone()`, deterministic
+  field/list-element self-comparison, identically built concatenations
+  (`s + "!" == s + "!"`), and empty-string concatenation identities
+  (`s + "" == s`, `"" + s == s`), while distinct parameters, distinct
+  concatenation operands/suffixes, and length-differing unknown comparisons
+  stay `unknown`.
+- **Soundness:** atoms reuse disjoint unique symbol-id namespaces already
+  assigned to string parameter lengths, fresh/havoc ids, and path-encoded
+  field/element leaves, so the same atom always denotes the same abstract
+  string contents; `Concat`/`Lit` equality is congruence of string
+  concatenation. Origins are preserved through value copies/clones and
+  replaced when a variable or place is assigned a new value. Different
+  origins remain unconstrained, so `failed` still requires a solver-produced
+  counterexample model and no equality is invented for unknown content.
+- **Implementation:** `crates/compiler/src/prove.rs` adds `StrOrigin`,
+  `StrVal.origin`, `str_origin`, origin construction in `str_concat` and all
+  unknown-content constructors, and the origin branch in `Str ==`/`!=`
+  evaluation. No HIR/MIR/LLVM/interpreter/resolver/borrow changes.
+- **Tests (measured 2026-12-25):** updated prove fixtures `str_eq_proved`
+  (16 proved: literal cases plus parameter self equality/inequality, clone,
+  copy, field self, list-element self, same-expression concatenation, and
+  empty-string concat/prefix), `str_eq_failed` (4 failed, including `s != s`
+  and same-expression concat inequality), and `str_eq_unknown` (7 unknown:
+  literal comparison, distinct parameters, distinct concat operands and
+  suffixes, length-mismatched concat, and struct field literal compare). Full
+  workspace suite and `cargo fmt --all -- --check` pass (host `clang-19`: 74
+  compiler unit tests, 95 UI cases, 18 run cases, 33 oracle cases, 17 trace
+  cases, 94 prove cases).
+- **Deferred:** equality/inequality between distinct unknown-content strings
+  or between unknown and literal content, string indexing/lexicographic
+  ordering if added, and the existing proof-lite/language/ABI/CI deferred
+  items.

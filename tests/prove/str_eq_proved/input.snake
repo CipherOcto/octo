@@ -36,6 +36,43 @@ def clone_literal_eq() -> Bool:
     t = s.clone()
     return t == "ab"
 
+def param_self_eq(s: Str) -> Bool:
+    ensures result == True
+    return s == s
+
+def param_self_ne(s: Str) -> Bool:
+    ensures result == False
+    return s != s
+
+def param_clone_eq(s: Str) -> Bool:
+    ensures result == True
+    return s.clone() == s
+
+def param_copy_self_eq(s: Str) -> Bool:
+    ensures result == True
+    t = s
+    return t == t
+
+def field_self_eq(n: Named) -> Bool:
+    ensures result == True
+    return n.name == n.name
+
+def list_elem_self_eq(xs: List[Str]) -> Bool:
+    ensures result == True
+    return xs[0].clone() == xs[0]
+
+def concat_self_eq(s: Str) -> Bool:
+    ensures result == True
+    return s + "!" == s + "!"
+
+def empty_concat_eq(s: Str) -> Bool:
+    ensures result == True
+    return s + "" == s
+
+def empty_prefix_eq(s: Str) -> Bool:
+    ensures result == True
+    return "" + s == s
+
 def main():
     print(literal_eq())
     print(literal_ne())
@@ -44,3 +81,12 @@ def main():
     print(field_update_eq())
     print(compound_eq())
     print(clone_literal_eq())
+    print(param_self_eq("abc"))
+    print(param_self_ne("abc"))
+    print(param_clone_eq("abc"))
+    print(param_copy_self_eq("abc"))
+    print(field_self_eq(Named("abc")))
+    print(list_elem_self_eq(["abc"]))
+    print(concat_self_eq("abc"))
+    print(empty_concat_eq("abc"))
+    print(empty_prefix_eq("abc"))

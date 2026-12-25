@@ -129,7 +129,7 @@ M3.36/D064, proof-lite struct parameter-list elements in M3.37/D065, and
 proof-lite division/modulo by constant `±1` in M3.38/D066, and proof-lite
 non-negative length axioms in M3.39/D067, and tagged universal length
 non-negativity in M3.40/D068, and proof-lite nested struct-element fields in
-M3.41/D069, and proof-lite field-list elements in M3.42/D070, and the proof-lite field-path encoding fix in M3.43/D071, and proof-lite depth-2 nested-list elements in M3.44/D072, and proof-lite nested-list depth paths in M3.45/D073, and the front-end no-panic corpus test in M3.46/D074, and proof-lite unified mixed struct/list path symbols in M3.47/D075, and proof-lite constant-index bounds assumptions in M3.48/D076, and proof-lite constant-divisor `/`/`%` modeling in M3.49/D077, and proof-lite integer inequality tightening in M3.50/D078, and reverse binary operator fallback for compound assignment on built-in local targets in M3.51/D079; closures
+M3.41/D069, and proof-lite field-list elements in M3.42/D070, and the proof-lite field-path encoding fix in M3.43/D071, and proof-lite depth-2 nested-list elements in M3.44/D072, and proof-lite nested-list depth paths in M3.45/D073, and the front-end no-panic corpus test in M3.46/D074, and proof-lite unified mixed struct/list path symbols in M3.47/D075, and proof-lite constant-index bounds assumptions in M3.48/D076, and proof-lite constant-divisor `/`/`%` modeling in M3.49/D077, and proof-lite integer inequality tightening in M3.50/D078, and reverse binary operator fallback for compound assignment on built-in local targets in M3.51/D079, and proof-lite string content origins for unknown-content equality in M3.52/D080; closures
 remain deferred), as do user generics.
 
 ## M3 — Contracts and proof-lite (complete, 2026-12-24)
@@ -1243,6 +1243,28 @@ type without changing built-in compound rules or codegen.
   in-place `op_i*` methods, field/list-element targets for overloaded
   compound operators, reverse unary operators, traits, closures, dynamic
   dispatch, and the existing language/ABI/CI deferred items.
+
+## M3.52 — Proof-lite string content origins for unknown-content equality (D080) — complete
+
+Goal: prove reflexive string equality/inequality and same-origin comparisons
+for unknown-content strings without claiming equality between distinct
+unknown strings.
+
+- Unknown-content `Str` symbols now carry a structural `StrOrigin` (`Atom`
+  per independently created unknown string, `Lit` for known literal contents,
+  `Concat` of operand origins, with empty-string concatenation preserving the
+  non-empty operand's origin). `==`/`!=` is decided for literal content
+  (D062) or equal origins; different or missing origins and mixed
+  literal/unknown comparisons stay `unknown`.
+- Exit (measured 2026-12-25): `str_eq_proved` (16 proved), `str_eq_failed`
+  (4 failed including `s != s`), `str_eq_unknown` (7 unknown including
+  distinct parameters and distinct concatenations); host `clang-19`: 74
+  compiler unit tests, 95 UI cases, 18 run cases, 33 oracle cases, 17 trace
+  cases, 94 prove cases.
+- Canonical details/tests: `docs/decisions.md` D080. Deferred: equality
+  between distinct unknown-content strings or unknown and literal content,
+  string indexing/lexicographic ordering if added, and the existing
+  proof-lite/language/ABI/CI deferred items.
 
 ## M4 — Packaging and polish
 

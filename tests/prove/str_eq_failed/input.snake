@@ -6,6 +6,16 @@ def wrong_ne() -> Bool:
     ensures result == True
     return "abc" != "abc"
 
+def wrong_self_ne(s: Str) -> Bool:
+    ensures result == True
+    return s != s
+
+def wrong_concat_self_ne(s: Str) -> Bool:
+    ensures result == True
+    return s + "!" != s + "!"
+
 def main():
     print(wrong_eq())
     print(wrong_ne())
+    print(wrong_self_ne("abc"))
+    print(wrong_concat_self_ne("abc"))

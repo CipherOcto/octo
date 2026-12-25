@@ -378,10 +378,15 @@ def main():
   stay `unknown`; constant-index list-element places update literal-backed
   lists (D058), `.clone()` preserves a modeled value for reads and `match`
   scrutinees (D059), string values model byte length plus concatenation
-  (`len`, `+`, `+=`, D060), and `==`/`!=` is proved for literal-backed string
-  contents while unknown contents stay out of fragment (D062). Loops without
-  invariants, calls, non-linear multiplication, variable or zero `/`/`%`
-  divisors (D066/D077), unknown-content string equality, symbolic list
+  (`len`, `+`, `+=`, D060), `==`/`!=` is proved for literal-backed string
+  contents (D062) and for unknown-content strings with the same structural
+  content origin (parameters, fresh symbols, deterministic field/element
+  leaves, copies/clones, empty-string concatenation, and structurally
+  identical concatenations; D080), while different or missing origins and
+  mixed literal/unknown comparisons stay out of fragment (D062/D080). Loops
+  without invariants, calls, non-linear multiplication, variable or zero
+  `/`/`%` divisors (D066/D077), unknown-content string equality beyond D080
+  origins, symbolic list
   indexing, and paths outside the D075 path bounds (or unmodeled out-of-range
   indices) are out of fragment and yield `unknown`; obligations beyond the
   solver's expansion/node limits or needing reasoning beyond single-row

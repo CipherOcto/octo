@@ -12,16 +12,21 @@
 //!   `and`/`or`, and division/modulo by constant `±1` (D066) or other
 //!   non-zero constant divisors via linear quotient/remainder constraints
 //!   with truncation-toward-zero sign rules (D077) are modeled. Calls,
-//!   non-linear multiplication, variable or zero `/`/`%` divisors, string
-//!   contents of unknown values, and user-call effects are out of fragment;
+//!   non-linear multiplication, variable or zero `/`/`%` divisors, unknown
+//!   string contents beyond equal-origin equality (D080), and user-call
+//!   effects are out of fragment;
 //!   solver inequalities are normalized to primitive integer form with a
 //!   floored right-hand side, which recovers quotient/remainder integrality
 //!   for modeled division/modulo and related parity obligations (D078);
 //!   obligations beyond the solver's expansion/node limits or beyond these
 //!   single-row integer cuts may still report `unknown` (D077/D078);
-//!   string values model byte length and concatenation (D060), and
+//!   string values model byte length and concatenation (D060),
 //!   literal-backed contents prove equality/inequality on literal strings
-//!   (D062). Constant-index reads of parameter lists produce deterministic
+//!   (D062), and unknown-content strings carry structural content origins so
+//!   equal origins (copies, clones, deterministic leaves, empty-string
+//!   concatenation, and structurally identical concatenations) prove
+//!   equality while different or mixed contents stay `unknown` (D080).
+//!   Constant-index reads of parameter lists produce deterministic
 //!   arbitrary element symbols for modeled scalar element types (D061),
 //!   `Option`/`Result`/enum elements use deterministic variant
 //!   discriminants (D064), struct elements have deterministic field symbols
@@ -557,17 +562,57 @@ const STR_CONTENT_CAP: usize = 256;
 struct StrVal {
     len: Lin,
     content: Option<String>,
+    /// Structural content origin for unknown-content strings (D080). Two
+    /// values with the same origin denote the same byte contents even when
+    /// the exact bytes are unknown; different origins do not imply
+    /// inequality.
+    origin: Option<StrOrigin>,
+}
+
+/// Structural identity of a modeled string's byte contents (D080).
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum StrOrigin {
+    /// Unique origin for an independently created unknown-content string
+    /// (parameter, fresh symbol, or deterministic field/element leaf).
+    Atom(u64),
+    /// Deterministic concatenation of two operand origins.
+    Concat(Box<StrOrigin>, Box<StrOrigin>),
+    /// Known literal bytes used as one concatenation operand.
+    Lit(String),
+}
+
+fn str_origin(value: &StrVal) -> Option<StrOrigin> {
+    match &value.content {
+        Some(content) => Some(StrOrigin::Lit(content.clone())),
+        None => value.origin.clone(),
+    }
 }
 
 fn str_concat(a: StrVal, b: StrVal) -> Option<StrVal> {
     let len = a.len.add(&b.len)?;
-    let content = match (a.content, b.content) {
+    let content = match (&a.content, &b.content) {
         (Some(left), Some(right)) if left.len().saturating_add(right.len()) <= STR_CONTENT_CAP => {
-            Some(left + &right)
+            Some(left.clone() + right)
         }
         _ => None,
     };
-    Some(StrVal { len, content })
+    let origin = if content.is_some() {
+        None
+    } else if a.content.as_deref() == Some("") {
+        str_origin(&b)
+    } else if b.content.as_deref() == Some("") {
+        str_origin(&a)
+    } else {
+        match (str_origin(&a), str_origin(&b)) {
+            (Some(left), Some(right)) => Some(StrOrigin::Concat(Box::new(left), Box::new(right))),
+            _ => None,
+        }
+    };
+    Some(StrVal {
+        len,
+        content,
+        origin,
+    })
 }
 
 fn list_index_bound(list: &ListVal, index: usize, bounds: &mut Vec<BF>) -> Option<()> {
@@ -703,6 +748,7 @@ fn eval_expr(
         ExprKind::Str(value) => Some(Sym::Str(StrVal {
             len: Lin::constant(value.len() as i128),
             content: Some(value.clone()),
+            origin: None,
         })),
         ExprKind::Clone { expr } => eval_expr(expr, env, bounds, fresh),
         ExprKind::ReverseCall { .. } => None,
@@ -716,6 +762,7 @@ fn leaf_symbol(ty: &Ty, var: LinVar) -> Option<Sym> {
         Ty::Str => Some(Sym::Str(StrVal {
             len: Lin::length_var(var),
             content: None,
+            origin: Some(StrOrigin::Atom(var)),
         })),
         Ty::Option(_) | Ty::Result(_, _) | Ty::Enum(_) => Some(Sym::Enum(EnumVal {
             variant: None,
@@ -927,10 +974,14 @@ fn eval_binary(
                 Some(Sym::Bool(bf))
             }
             (Sym::Str(a), Sym::Str(b)) => {
-                let (Some(left), Some(right)) = (a.content, b.content) else {
-                    return None;
+                let equal = match (&a.content, &b.content) {
+                    (Some(left), Some(right)) => Some(left == right),
+                    _ => match (a.origin, b.origin) {
+                        (Some(left), Some(right)) if left == right => Some(true),
+                        _ => None,
+                    },
                 };
-                let equal = left == right;
+                let equal = equal?;
                 let value = if matches!(op, BinOp::Ne) {
                     !equal
                 } else {
@@ -1213,10 +1264,14 @@ impl<'a> ExecCtx<'a> {
                     .collect();
                 Sym::Struct(StructVal { fields })
             }
-            Sym::Str(_) => Sym::Str(StrVal {
-                len: self.fresh_length_var(),
-                content: None,
-            }),
+            Sym::Str(_) => {
+                let id = self.fresh_var();
+                Sym::Str(StrVal {
+                    len: Lin::length_var(id),
+                    content: None,
+                    origin: Some(StrOrigin::Atom(id as u64)),
+                })
+            }
         }
     }
 
@@ -1240,10 +1295,14 @@ impl<'a> ExecCtx<'a> {
                 writes: BTreeMap::new(),
             })),
             Ty::Option(_) | Ty::Result(_, _) | Ty::Enum(_) => Some(self.fresh_unknown_enum()),
-            Ty::Str => Some(Sym::Str(StrVal {
-                len: self.fresh_length_var(),
-                content: None,
-            })),
+            Ty::Str => {
+                let id = self.fresh_var();
+                Some(Sym::Str(StrVal {
+                    len: Lin::length_var(id),
+                    content: None,
+                    origin: Some(StrOrigin::Atom(id as u64)),
+                }))
+            }
             Ty::Struct(name) => {
                 let field_tys: Vec<Ty> = self
                     .defs
@@ -2290,8 +2349,16 @@ fn analyze_function<'a>(function: &'a Function, defs: TypeDefs<'a>) -> FunctionA
                 );
             }
             Ty::Str => {
-                let len = Lin::length_var(STR_LEN_BASE + param);
-                initial_env.insert(param, Sym::Str(StrVal { len, content: None }));
+                let id = STR_LEN_BASE + param;
+                let len = Lin::length_var(id);
+                initial_env.insert(
+                    param,
+                    Sym::Str(StrVal {
+                        len,
+                        content: None,
+                        origin: Some(StrOrigin::Atom(id as u64)),
+                    }),
+                );
             }
             Ty::Option(_) | Ty::Result(_, _) | Ty::Enum(_) => {
                 initial_env.insert(

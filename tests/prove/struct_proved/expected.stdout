@@ -1,0 +1,7 @@
+make_point: ensures `result == 3`: proved
+copy_field: ensures `result == 9`: proved
+param_field: ensures `result >= 0`: proved
+nested_field: ensures `result == 7`: proved
+holder_match: ensures `result == 5`: proved
+bag_length: ensures `result == len(b.items)`: proved
+summary: 6 proved, 0 failed, 0 unknown

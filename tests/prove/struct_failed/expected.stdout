@@ -1,0 +1,3 @@
+wrong_field: ensures `result == 2`: failed
+unchanged_field: ensures `result == 0`: failed
+summary: 0 proved, 2 failed, 0 unknown

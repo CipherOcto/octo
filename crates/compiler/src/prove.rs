@@ -10,17 +10,20 @@
 //! - Only `Int` and `Bool` locals/parameters/literals, unary `-`/`not`,
 //!   linear `+`/`-` (and multiplication by a constant), comparisons,
 //!   `and`/`or` are modeled. Calls, non-linear multiplication, `/`, `%`,
-//!   strings, lists, structs, and user-call effects are out of fragment.
-//!   `match` on modeled enum/Option/Result values splits paths by variant
-//!   and binds modeled payloads (D054).
+//!   strings, list element values/indexing, and user-call effects are out of
+//!   fragment. `match` on modeled enum/Option/Result values splits paths by
+//!   variant and binds modeled payloads (D054). Struct literals and nested
+//!   field reads/writes are modeled with field-symbol structs (D055).
 //! - `Int` arithmetic is modeled as mathematical integers. `proved` therefore
 //!   means the clause cannot evaluate to false on any non-trapping execution
 //!   in the fragment; overflow traps are separately enforced at runtime.
 //! - Whole-local built-in compound assignment (`+=`, `-=`, `*=`) and
 //!   whole-local swap exchange modeled symbols; whole-local parallel
 //!   assignment evaluates modeled RHS values against the pre-statement
-//!   environment and then stores them left-to-right. `/`, `%`, `Str`, and
-//!   field/index places remain out of fragment (`unknown`).
+//!   environment and then stores them left-to-right. Field-chain place
+//!   assignment/compound assignment rooted at a local updates modeled struct
+//!   fields (D055); list-element places, swap/parallel field targets, `/`,
+//!   `%`, and `Str` remain out of fragment (`unknown`).
 //! - `if`/`return` paths are split and tracked with path conditions.
 //! - `while`, range-`for`, and `for ... in list` loops are analyzed only with
 //!   explicit `invariant` clauses; entry and preservation obligations are
@@ -43,7 +46,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 
 use crate::diag::Span;
-use crate::hir::{BinOp, Callee, Expr, ExprKind, Function, Program, Stmt, Ty, UnaryOp};
+use crate::hir::{BinOp, Callee, Expr, ExprKind, Function, Program, Stmt, Ty, TypeDefs, UnaryOp};
 use crate::mir::{CheckKind, Program as MirProgram};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -140,11 +143,12 @@ impl Report {
 /// Returns the number of removed `Stmt::Check`s.
 pub fn strip_proved_checks(hir: &Program, mir: &mut MirProgram) -> usize {
     let mut proved: Vec<(String, Span)> = Vec::new();
+    let defs = hir.defs();
     for function in &hir.functions {
         if function.ensures.is_empty() {
             continue;
         }
-        let analysis = analyze_function(function);
+        let analysis = analyze_function(function, defs);
         for (clause, verdict) in function.ensures.iter().zip(analysis.ensures.iter()) {
             if *verdict == Verdict::Proved {
                 proved.push((function.name.clone(), clause.span));
@@ -177,12 +181,12 @@ pub fn strip_proved_checks(hir: &Program, mir: &mut MirProgram) -> usize {
 /// Analyze every `requires`/`ensures` clause in the program.
 pub fn prove(program: &Program) -> Report {
     let mut clauses = Vec::new();
+    let defs = program.defs();
     for function in &program.functions {
         if function.requires.is_empty() && function.ensures.is_empty() {
             continue;
         }
-        let _ = program;
-        let analysis = analyze_function(function);
+        let analysis = analyze_function(function, defs);
         for (index, clause) in function.ensures.iter().enumerate() {
             clauses.push(ClauseReport {
                 function: function.name.clone(),
@@ -354,6 +358,12 @@ const LIST_LEN_BASE: u32 = 0x3000_0000;
 const ENUM_DISC_BASE: u32 = 0x2000_0000;
 
 #[derive(Clone, Debug)]
+struct StructVal {
+    /// Modeled fields; `None` entries are out-of-fragment field values.
+    fields: Vec<Option<Sym>>,
+}
+
+#[derive(Clone, Debug)]
 struct EnumVal {
     /// Known variant index for enum literals; `None` when the variant is
     /// arbitrary (parameter or fresh havoc symbol).
@@ -376,6 +386,8 @@ enum Sym {
     /// Enum/Option/Result discriminant and (for known variants) payloads
     /// (D054).
     Enum(EnumVal),
+    /// Struct field symbols (D055).
+    Struct(StructVal),
 }
 
 fn eval_expr(expr: &Expr, env: &BTreeMap<u32, Sym>) -> Option<Sym> {
@@ -419,12 +431,19 @@ fn eval_expr(expr: &Expr, env: &BTreeMap<u32, Sym>) -> Option<Sym> {
             disc: None,
             fields: fields.iter().map(|field| eval_expr(field, env)).collect(),
         })),
+        ExprKind::StructLit { fields, .. } => Some(Sym::Struct(StructVal {
+            fields: fields.iter().map(|field| eval_expr(field, env)).collect(),
+        })),
+        ExprKind::Field { base, field } => {
+            let Sym::Struct(value) = eval_expr(base, env)? else {
+                return None;
+            };
+            value.fields.get(*field)?.clone()
+        }
         ExprKind::Str(_)
         | ExprKind::ReverseCall { .. }
         | ExprKind::Clone { .. }
-        | ExprKind::Field { .. }
-        | ExprKind::Index { .. }
-        | ExprKind::StructLit { .. } => None,
+        | ExprKind::Index { .. } => None,
     }
 }
 
@@ -503,6 +522,46 @@ fn eval_binary(op: BinOp, left: Sym, right: Sym) -> Option<Sym> {
     }
 }
 
+fn field_chain(expr: &Expr) -> Option<(u32, Vec<usize>)> {
+    match &expr.kind {
+        ExprKind::Local(id) => Some((*id as u32, Vec::new())),
+        ExprKind::Field { base, field } => {
+            let (root, mut path) = field_chain(base)?;
+            path.push(*field);
+            Some((root, path))
+        }
+        _ => None,
+    }
+}
+
+fn read_field_path(sym: &Sym, path: &[usize]) -> Option<Sym> {
+    if path.is_empty() {
+        return Some(sym.clone());
+    }
+    let Sym::Struct(value) = sym else {
+        return None;
+    };
+    let field = value.fields.get(path[0])?.clone()?;
+    read_field_path(&field, &path[1..])
+}
+
+fn write_field_path(sym: &mut Sym, path: &[usize], value: Sym) -> bool {
+    if path.is_empty() {
+        *sym = value;
+        return true;
+    }
+    let Sym::Struct(container) = sym else {
+        return false;
+    };
+    let Some(slot) = container.fields.get_mut(path[0]) else {
+        return false;
+    };
+    let Some(inner) = slot else {
+        return false;
+    };
+    write_field_path(inner, &path[1..], value)
+}
+
 #[derive(Clone)]
 struct State {
     env: BTreeMap<u32, Sym>,
@@ -553,6 +612,7 @@ fn eval_loop_cond(cond: &LoopCondition<'_>, env: &BTreeMap<u32, Sym>) -> Option<
 
 struct ExecCtx<'a> {
     function: &'a Function,
+    defs: TypeDefs<'a>,
     requires_assumptions: BF,
     returns: Vec<State>,
     fresh: u32,
@@ -575,6 +635,14 @@ impl<'a> ExecCtx<'a> {
             Sym::Bool(_) => Sym::Bool(BF::Var(self.fresh_var())),
             Sym::List(_) => Sym::List(Lin::var(self.fresh_var())),
             Sym::Enum(_) => self.fresh_unknown_enum(),
+            Sym::Struct(value) => {
+                let fields = value
+                    .fields
+                    .iter()
+                    .map(|field| field.as_ref().map(|sym| self.fresh_like(sym)))
+                    .collect();
+                Sym::Struct(StructVal { fields })
+            }
         }
     }
 
@@ -593,6 +661,20 @@ impl<'a> ExecCtx<'a> {
             Ty::Bool => Some(Sym::Bool(BF::Var(self.fresh_var()))),
             Ty::List(_) => Some(Sym::List(Lin::var(self.fresh_var()))),
             Ty::Option(_) | Ty::Result(_, _) | Ty::Enum(_) => Some(self.fresh_unknown_enum()),
+            Ty::Struct(name) => {
+                let field_tys: Vec<Ty> = self
+                    .defs
+                    .struct_def(name)?
+                    .fields
+                    .iter()
+                    .map(|field| field.ty.clone())
+                    .collect();
+                let mut fields = Vec::with_capacity(field_tys.len());
+                for field_ty in &field_tys {
+                    fields.push(self.fresh_for_ty(field_ty));
+                }
+                Some(Sym::Struct(StructVal { fields }))
+            }
             _ => None,
         }
     }
@@ -739,20 +821,44 @@ impl<'a> ExecCtx<'a> {
                     ..Flow::default()
                 }
             }
-            Stmt::AssignPlace { target, .. } => {
-                let root = target.place_root_local();
-                let normal = states
-                    .into_iter()
-                    .map(|mut state| {
-                        if !state.ok {
-                            return state;
+            Stmt::AssignPlace { target, value, .. } => {
+                let mut normal = Vec::new();
+                for mut state in states {
+                    if !state.ok {
+                        normal.push(state);
+                        continue;
+                    }
+                    let Some((root, path)) = field_chain(target) else {
+                        if let Some(root) = target.place_root_local() {
+                            state.env.remove(&root);
                         }
-                        if let Some(id) = root {
-                            state.env.remove(&id);
+                        normal.push(state.unknown());
+                        continue;
+                    };
+                    if path.is_empty() {
+                        state.env.remove(&root);
+                        normal.push(state.unknown());
+                        continue;
+                    }
+                    let Some(value_sym) = eval_expr(value, &state.env) else {
+                        state.env.remove(&root);
+                        normal.push(state.unknown());
+                        continue;
+                    };
+                    let updated = state.env.get(&root).cloned().and_then(|mut base| {
+                        write_field_path(&mut base, &path, value_sym).then_some(base)
+                    });
+                    match updated {
+                        Some(base) => {
+                            state.env.insert(root, base);
+                            normal.push(state);
                         }
-                        state.unknown()
-                    })
-                    .collect();
+                        None => {
+                            state.env.remove(&root);
+                            normal.push(state.unknown());
+                        }
+                    }
+                }
                 Flow {
                     normal,
                     ..Flow::default()
@@ -761,41 +867,71 @@ impl<'a> ExecCtx<'a> {
             Stmt::CompoundAssign {
                 target, op, value, ..
             } => {
-                let normal = states
-                    .into_iter()
-                    .map(|mut state| {
-                        if !state.ok {
-                            return state;
-                        }
-                        // Only a whole-local built-in Int target is in
-                        // fragment; field/index chains stay `unknown` (D048).
-                        let ExprKind::Local(id) = &target.kind else {
-                            if let Some(root) = target.place_root_local() {
-                                state.env.remove(&root);
-                            }
-                            return state.unknown();
-                        };
+                let mut normal = Vec::new();
+                for mut state in states {
+                    if !state.ok {
+                        normal.push(state);
+                        continue;
+                    }
+                    if let ExprKind::Local(id) = &target.kind {
                         let id = *id as u32;
                         let Some(old) = state.env.get(&id).cloned() else {
                             state.env.remove(&id);
-                            return state.unknown();
+                            normal.push(state.unknown());
+                            continue;
                         };
                         let Some(rhs) = eval_expr(value, &state.env) else {
                             state.env.remove(&id);
-                            return state.unknown();
+                            normal.push(state.unknown());
+                            continue;
                         };
                         match eval_binary(*op, old, rhs) {
                             Some(sym) => {
                                 state.env.insert(id, sym);
-                                state
+                                normal.push(state);
                             }
                             None => {
                                 state.env.remove(&id);
-                                state.unknown()
+                                normal.push(state.unknown());
                             }
                         }
-                    })
-                    .collect();
+                        continue;
+                    }
+                    // Field place chains update modeled field symbols; list
+                    // element chains (with indexing) stay `unknown` (D055).
+                    let Some((root, path)) = field_chain(target) else {
+                        if let Some(root) = target.place_root_local() {
+                            state.env.remove(&root);
+                        }
+                        normal.push(state.unknown());
+                        continue;
+                    };
+                    if path.is_empty() {
+                        state.env.remove(&root);
+                        normal.push(state.unknown());
+                        continue;
+                    }
+                    let Some(rhs) = eval_expr(value, &state.env) else {
+                        state.env.remove(&root);
+                        normal.push(state.unknown());
+                        continue;
+                    };
+                    let updated = state.env.get(&root).cloned().and_then(|mut base| {
+                        let old = read_field_path(&base, &path)?;
+                        let result = eval_binary(*op, old, rhs)?;
+                        write_field_path(&mut base, &path, result).then_some(base)
+                    });
+                    match updated {
+                        Some(base) => {
+                            state.env.insert(root, base);
+                            normal.push(state);
+                        }
+                        None => {
+                            state.env.remove(&root);
+                            normal.push(state.unknown());
+                        }
+                    }
+                }
                 Flow {
                     normal,
                     ..Flow::default()
@@ -1387,7 +1523,15 @@ fn collect_modified_stmts(stmts: &[Stmt], out: &mut BTreeSet<u32>) {
     }
 }
 
-fn analyze_function(function: &Function) -> FunctionAnalysis {
+fn analyze_function<'a>(function: &'a Function, defs: TypeDefs<'a>) -> FunctionAnalysis {
+    let mut ctx = ExecCtx {
+        function,
+        defs,
+        requires_assumptions: BF::Const(true),
+        returns: Vec::new(),
+        fresh: 0x4000_0000,
+        steps: 0,
+    };
     let mut initial_env = BTreeMap::new();
     for &param in &function.params {
         let local = &function.locals[param as usize];
@@ -1411,6 +1555,12 @@ fn analyze_function(function: &Function) -> FunctionAnalysis {
                     }),
                 );
             }
+            Ty::Struct(_) => {
+                let ty = local.ty.clone();
+                if let Some(sym) = ctx.fresh_for_ty(&ty) {
+                    initial_env.insert(param, sym);
+                }
+            }
             _ => {}
         }
     }
@@ -1421,14 +1571,7 @@ fn analyze_function(function: &Function) -> FunctionAnalysis {
             assumptions = bf_and(vec![assumptions, bf]);
         }
     }
-
-    let mut ctx = ExecCtx {
-        function,
-        requires_assumptions: assumptions.clone(),
-        returns: Vec::new(),
-        fresh: 0x4000_0000,
-        steps: 0,
-    };
+    ctx.requires_assumptions = assumptions.clone();
     let mut initial_states = Vec::new();
     // Initialize any directly declared root locals? They are unset until
     // assigned; symbolic reads of unset locals are out of fragment.

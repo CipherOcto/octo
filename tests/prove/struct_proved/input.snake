@@ -1,0 +1,62 @@
+struct Point:
+    x: Int
+    y: Bool
+
+struct Box:
+    inner: Point
+
+struct Holder:
+    state: Option[Int]
+
+struct Bag:
+    items: List[Int]
+    flag: Bool
+
+def make_point() -> Int:
+    ensures result == 3
+    p = Point(1, True)
+    p.x = p.x + 2
+    return p.x
+
+def copy_field() -> Int:
+    ensures result == 9
+    p = Point(1, False)
+    p.x = 9
+    q = p
+    return q.x
+
+def param_field(p: Point) -> Int:
+    ensures result >= 0
+    q = Point(p.x - p.x, False)
+    q.x += 0
+    p.x = 4
+    return p.x
+
+def nested_field() -> Int:
+    ensures result == 7
+    a = Point(7, False)
+    b = Box(a)
+    b.inner.x += 2
+    b.inner.x -= 2
+    return b.inner.x
+
+def holder_match() -> Int:
+    ensures result == 5
+    h = Holder(Some(5))
+    match h.state:
+        case Some(v):
+            return v
+        case None:
+            return 0
+
+def bag_length(b: Bag) -> Int:
+    ensures result == len(b.items)
+    return len(b.items)
+
+def main():
+    print(make_point())
+    print(copy_field())
+    print(param_field(Point(1, False)))
+    print(nested_field())
+    print(holder_match())
+    print(bag_length(Bag([1, 2], True)))

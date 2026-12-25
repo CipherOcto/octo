@@ -2133,3 +2133,42 @@ Solution implemented in the driver/compiler:
   discriminant inspection, payload preservation across repeated matches,
   affine-enum move effects, and nested enum payloads beyond fresh modeled
   bindings.
+
+## D055 — Proof-lite struct and field-place modeling — 2026-12-25 — accepted, measured
+
+- **Surface/fragment:** proof-lite now models struct values as field-symbol
+  records (`Sym::Struct`). `StructLit` evaluates modeled fields; `Field`
+  reads return the modeled field symbol (nested field chains included).
+  Struct-typed parameters start with arbitrary fresh symbols for modeled
+  field types (including recursive fresh fields for nested structs). Field
+  chains rooted at a local/reference parameter support `AssignPlace`
+  (`p.x = v`, `b.inner.x = v`) and built-in `CompoundAssign` (`p.x += v`,
+  supporting `Int`/`Bool` binary rules) by updating the stored struct symbol;
+  `Field` reads also feed `match` scrutinees and list lengths. Out-of-fragment
+  fields (such as `Str`) are unmodeled (`None`), so using them stays `unknown`.
+- **Semantics:** RHS values are evaluated against the current environment
+  before writing the new field value; a missing/unmodeled root or intermediate
+  field removes the root local from the environment and makes the state
+  `unknown`. List-element chains (`xs[i].x = v`), swap/parallel field targets,
+  whole-local swap/parallel behavior, and index expressions remain out of
+  fragment (`unknown`), as do string fields and user-call results. Struct
+  copies and whole-local assignments copy the modeled symbol, and loop havoc
+  refreshes modeled fields.
+- **Implementation:** `prove.rs` adds `StructVal`, `Sym::Struct`,
+  struct-literal/field expression evaluation, field-chain read/write helpers,
+  `ExecCtx::defs` (`TypeDefs`) for struct field layouts, and a
+  `fresh_for_ty` recursive struct constructor; `analyze_function` now takes
+  `TypeDefs`. No HIR/MIR/LLVM/interpreter/borrow-checker changes are involved.
+- **Tests (measured 2026-12-25):** prove fixtures `struct_proved` (field
+  assignment, struct copy, parameter field update, nested field compound
+  assignment, field-read `match` scrutinee, list-length field), `struct_failed`
+  (field-write and parameter-field counterexamples), and `struct_unknown`
+  (user-call struct result, list-element field update, unmodeled `Str` field);
+  the older `place_unknown`/`compound_unknown` fixtures were retargeted to
+  list-element field chains to keep covering out-of-fragment places; full
+  workspace suite and `cargo fmt --all -- --check` pass (host `clang-19`:
+  72 compiler unit tests, 92 UI cases, 17 run cases, 32 oracle cases, 16 trace
+  cases, 37 prove cases).
+- **Deferred:** list-element and indexed place updates, field targets for
+  swap/parallel assignment, struct equality/match patterns, string/nested
+  aggregate fields beyond field symbols, and user-call effects.

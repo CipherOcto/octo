@@ -116,8 +116,9 @@ M3.20/D048, proof-lite whole-local parallel-assignment modeling in
 M3.21/D049, boolean operator overloading in M3.22/D050, and proof-lite
 range-`for` invariant modeling in M3.23/D051, and proof-lite `for ... in list`
 list-length/invariant modeling in M3.24/D052, reverse boolean operator
-methods in M3.25/D053, and proof-lite `match` modeling in M3.26/D054;
-closures remain deferred), as do user generics.
+methods in M3.25/D053, proof-lite `match` modeling in M3.26/D054, and
+proof-lite struct/field-place modeling in M3.27/D055; closures remain
+deferred), as do user generics.
 
 ## M3 — Contracts and proof-lite (complete, 2026-12-24)
 
@@ -794,6 +795,23 @@ payloads `unknown`.
 - Deferred: matching on fields/calls/`.clone()`, enum equality/discriminant
   inspection, payload preservation across repeated matches, affine-enum move
   effects, nested enum payloads, and user-call effects.
+
+## M3.27 — Proof-lite struct and field-place modeling (D055) — complete
+
+Goal: model struct values and field-chain reads/writes in proof-lite so field
+places no longer make the whole state `unknown`, while keeping unmodeled
+fields and list-element places out of fragment.
+
+- Struct literals and parameters produce field-symbol structs; `Field` reads
+  and local-rooted field-chain `AssignPlace`/`CompoundAssign` update modeled
+  fields; `Str` fields, list-element chains, and swap/parallel field targets
+  stay `unknown`. Canonical details/tests: `docs/decisions.md` D055.
+- Exit (measured 2026-12-25): prove fixtures `struct_proved`,
+  `struct_failed`, `struct_unknown`; full gate (host `clang-19`): 72 compiler
+  unit tests, 92 UI cases, 17 run cases, 32 oracle cases, 16 trace cases, 37
+  prove cases.
+- Deferred: list-element/indexed places, field targets for swap/parallel,
+  struct equality/pattern matching, strings, and user-call effects.
 
 ## M4 — Packaging and polish
 

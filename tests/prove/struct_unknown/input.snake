@@ -1,0 +1,29 @@
+struct Point:
+    x: Int
+    y: Int
+
+struct Named:
+    name: Str
+    value: Int
+
+def make_point() -> Point:
+    return Point(1, 2)
+
+def via_call() -> Int:
+    ensures result == 1
+    p = make_point()
+    return p.x
+
+def index_field(xs: List[Point], i: Int) -> Int:
+    ensures result >= 0
+    xs[i].x = 3
+    return xs[i].x
+
+def name_len(n: Named) -> Int:
+    ensures result >= 0
+    return len(n.name)
+
+def main():
+    print(via_call())
+    print(index_field([Point(1, 2)], 0))
+    print(name_len(Named("a", 1)))

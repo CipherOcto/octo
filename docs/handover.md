@@ -35,6 +35,9 @@ proof-lite struct parameter-list element reads/writes (D065), and M3.38
 proof-lite division/modulo by constant `±1` (D066), and M3.39 proof-lite
 non-negative list/string length axioms (D067), and M3.40 proof-lite tagged
 length variables with universal non-negativity (D068).**
+The Clang 20/23 Debian container legs were re-measured green after D068 with
+the same full workspace suite (`./scripts/ci.sh clang-20` and
+`./scripts/ci.sh clang-23`); see `docs/ci-matrix.md`.
 The compiler handles the core typed
 language, structs, enums, `match`, prelude `Option`/`Result`, `List[T]`, owned
 `Str`, moves/`.clone()`, `ref`/`mut ref` parameter borrowing, struct and enum

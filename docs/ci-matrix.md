@@ -28,16 +28,18 @@ Host/container details: workspace at this commit; Rust 1.96.0 for every leg
 | Clang | Environment | Result |
 | --- | --- | --- |
 | 19.1.7 (`clang-19`) | Ubuntu 20.04 host, apt.llvm.org focal | full workspace suite green |
-| 20.1.8 (`clang-20`) | Debian bookworm container + host Rust 1.96.0 toolchain, apt.llvm.org bookworm, Node 22.22.3 | full workspace suite green via `./scripts/ci.sh clang-20 clang-23` |
-| 23.1.9 (`clang-23`) | Debian bookworm container + host Rust 1.96.0 toolchain, apt.llvm.org bookworm, Node 22.22.3 | full workspace suite green via `./scripts/ci.sh clang-20 clang-23` |
+| 20.1.8 (`clang-20`) | Debian bookworm container + host Rust 1.96.0 toolchain, apt.llvm.org bookworm, Node 22.22.3 | full workspace suite green via `./scripts/ci.sh clang-20`, re-measured after D068 |
+| 23.1.9 (`clang-23`) | Debian bookworm container + host Rust 1.96.0 toolchain, apt.llvm.org bookworm, Node 22.22.3 | full workspace suite green via `./scripts/ci.sh clang-23`, re-measured after D068 |
 
-The Clang 20/23 container legs were last re-measured after D036 (C-ABI scalar
-lists): 51 compiler unit tests, 24 UI cases, 5 run cases, 5 `cache.rs`, 7
-`fmt.rs`, 5 `interop.rs`, 7 `m0.rs`, 5 `manifest.rs`, oracle (16 cases), prove
-(6 cases), 5 `runner.rs`, 3 `rust_native.rs`, 2 `rust_to_snake.rs`, 6
-`strip.rs`, trace (4 cases), 3 `wasm.rs`; `baseline.rs` ignored as designed.
-The new `%T.CList` IR snapshot, list interop fixtures, and wasm list exports
-all passed under Clang 19.1.7/20.1.8/23.1.9.
+The Clang 20/23 container legs were re-measured after D068 (proof-lite tagged
+length variables): `./scripts/ci.sh clang-20` and `./scripts/ci.sh clang-23`
+both reported `matrix: ok` in the Debian bookworm container with the mounted
+host Rust 1.96.0 toolchain and Node 22.22.3. The earlier re-measure after D036
+(C-ABI scalar lists) covered 51 compiler unit tests, 24 UI cases, 5 run cases,
+oracle (16 cases), prove (6 cases), trace (4 cases), plus the CLI/interop/wasm
+suites; later host legs expanded the suite to 72 compiler unit tests, 92 UI
+cases, 17 run cases, oracle (32 cases), prove (76 cases), trace (16 cases),
+and the same CLI/interop/wasm suites.
 
 After D037 (struct methods), the host `clang-19` 19.1.7 leg was re-measured
 green with 54 compiler unit tests, 28 UI cases, 5 run cases, oracle (17
@@ -251,8 +253,11 @@ After D068 (proof-lite tagged length variables with universal
 non-negativity), the host `clang-19` 19.1.7 leg was re-measured green with
 72 compiler unit tests, 92 UI cases, 17 run cases, oracle (32 cases), trace
 (16 cases), prove (76 cases), plus the same CLI suites listed above through
-`./scripts/ci.sh clang-19`; the Clang 20/23 container legs have not been
-re-measured since D046.
+`./scripts/ci.sh clang-19`.
+
+After D068, the Clang 20/23 Debian bookworm container legs were also
+re-measured green with the full workspace suite via `./scripts/ci.sh clang-20`
+and `./scripts/ci.sh clang-23` (mounting host Rust 1.96.0 and Node 22.22.3).
 
 `.github/workflows/ci.yml` runs the same gate on `ubuntu-24.04` with
 `apt.llvm.org/noble` packages for Clang 19, 20, and 23, Rust 1.96.0 with the

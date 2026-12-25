@@ -25,7 +25,10 @@
 //!   (D062), and unknown-content strings carry structural content origins so
 //!   equal origins (copies, clones, deterministic leaves, empty-string
 //!   concatenation, and structurally identical concatenations) prove
-//!   equality while different or mixed contents stay `unknown` (D080).
+//!   equality while different or mixed contents stay `unknown` (D080);
+//!   concatenation origins are flattened with empty literals dropped and
+//!   adjacent literals merged, preserving associativity and literal
+//!   regrouping equivalences (D081).
 //!   Constant-index reads of parameter lists produce deterministic
 //!   arbitrary element symbols for modeled scalar element types (D061),
 //!   `Option`/`Result`/enum elements use deterministic variant
@@ -570,21 +573,58 @@ struct StrVal {
 }
 
 /// Structural identity of a modeled string's byte contents (D080).
+/// Concatenations are normalized into a flat component sequence with empty
+/// literals dropped and adjacent literals merged, so associativity and
+/// literal regrouping preserve the origin (D081).
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum StrOrigin {
     /// Unique origin for an independently created unknown-content string
     /// (parameter, fresh symbol, or deterministic field/element leaf).
     Atom(u64),
-    /// Deterministic concatenation of two operand origins.
-    Concat(Box<StrOrigin>, Box<StrOrigin>),
-    /// Known literal bytes used as one concatenation operand.
+    /// Known literal bytes used as one concatenation segment.
     Lit(String),
+    /// Flattened concatenation of operand origins.
+    Concat(Vec<StrOrigin>),
 }
 
 fn str_origin(value: &StrVal) -> Option<StrOrigin> {
     match &value.content {
         Some(content) => Some(StrOrigin::Lit(content.clone())),
         None => value.origin.clone(),
+    }
+}
+
+fn push_str_origin(parts: &mut Vec<StrOrigin>, origin: StrOrigin) {
+    match origin {
+        StrOrigin::Lit(text) => {
+            if text.is_empty() {
+                return;
+            }
+            if let Some(StrOrigin::Lit(previous)) = parts.last_mut() {
+                previous.push_str(&text);
+            } else {
+                parts.push(StrOrigin::Lit(text));
+            }
+        }
+        StrOrigin::Concat(inner) => {
+            for item in inner {
+                push_str_origin(parts, item);
+            }
+        }
+        other => parts.push(other),
+    }
+}
+
+fn combine_str_origins(a: StrVal, b: StrVal) -> Option<StrOrigin> {
+    let left = str_origin(&a)?;
+    let right = str_origin(&b)?;
+    let mut parts = Vec::new();
+    push_str_origin(&mut parts, left);
+    push_str_origin(&mut parts, right);
+    match parts.len() {
+        0 => None,
+        1 => parts.pop(),
+        _ => Some(StrOrigin::Concat(parts)),
     }
 }
 
@@ -598,15 +638,8 @@ fn str_concat(a: StrVal, b: StrVal) -> Option<StrVal> {
     };
     let origin = if content.is_some() {
         None
-    } else if a.content.as_deref() == Some("") {
-        str_origin(&b)
-    } else if b.content.as_deref() == Some("") {
-        str_origin(&a)
     } else {
-        match (str_origin(&a), str_origin(&b)) {
-            (Some(left), Some(right)) => Some(StrOrigin::Concat(Box::new(left), Box::new(right))),
-            _ => None,
-        }
+        combine_str_origins(a, b)
     };
     Some(StrVal {
         len,

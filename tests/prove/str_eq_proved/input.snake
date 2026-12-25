@@ -73,6 +73,22 @@ def empty_prefix_eq(s: Str) -> Bool:
     ensures result == True
     return "" + s == s
 
+def concat_assoc_literal_eq(s: Str) -> Bool:
+    ensures result == True
+    return (s + "a") + "bc" == s + "abc"
+
+def concat_assoc_unknown_eq(s: Str, t: Str) -> Bool:
+    ensures result == True
+    return (s + t) + "!" == s + (t + "!")
+
+def concat_empty_identity_eq(s: Str, t: Str) -> Bool:
+    ensures result == True
+    return (s + "") + t == s + t
+
+def concat_literal_group_eq(s: Str) -> Bool:
+    ensures result == True
+    return s + ("a" + "b") == s + "ab"
+
 def main():
     print(literal_eq())
     print(literal_ne())
@@ -90,3 +106,7 @@ def main():
     print(concat_self_eq("abc"))
     print(empty_concat_eq("abc"))
     print(empty_prefix_eq("abc"))
+    print(concat_assoc_literal_eq("abc"))
+    print(concat_assoc_unknown_eq("abc", "def"))
+    print(concat_empty_identity_eq("abc", "def"))
+    print(concat_literal_group_eq("abc"))

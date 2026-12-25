@@ -14,4 +14,8 @@ list_elem_self_eq: ensures `result == true`: proved
 concat_self_eq: ensures `result == true`: proved
 empty_concat_eq: ensures `result == true`: proved
 empty_prefix_eq: ensures `result == true`: proved
-summary: 16 proved, 0 failed, 0 unknown
+concat_assoc_literal_eq: ensures `result == true`: proved
+concat_assoc_unknown_eq: ensures `result == true`: proved
+concat_empty_identity_eq: ensures `result == true`: proved
+concat_literal_group_eq: ensures `result == true`: proved
+summary: 20 proved, 0 failed, 0 unknown

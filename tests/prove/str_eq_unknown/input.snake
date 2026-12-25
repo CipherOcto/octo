@@ -25,6 +25,10 @@ def length_diff_eq(s: Str) -> Bool:
     ensures result == True
     return s + "a" == s
 
+def concat_regroup_eq(s: Str) -> Bool:
+    ensures result == True
+    return (s + "a") + "bc" == s + "abd"
+
 def field_eq(n: Named) -> Bool:
     ensures result == True
     return n.name == "abc"
@@ -36,4 +40,5 @@ def main():
     print(distinct_concat_eq("abc", "def"))
     print(distinct_suffix_eq("abc"))
     print(length_diff_eq("abc"))
+    print(concat_regroup_eq("abc"))
     print(field_eq(Named("abc")))

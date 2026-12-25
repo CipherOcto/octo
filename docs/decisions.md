@@ -3028,3 +3028,34 @@ Solution implemented in the driver/compiler:
   or between unknown and literal content, string indexing/lexicographic
   ordering if added, and the existing proof-lite/language/ABI/CI deferred
   items.
+
+## D081 — Proof-lite flattened string concatenation origins — 2026-12-25 — accepted, measured
+
+- **Fragment:** D080 concatenation origins were binary trees, so
+  `(s + "a") + "bc"` and `s + "abc"` had different origins even though they
+  denote the same concatenated string. Concatenation origins are now
+  normalized into a flat component sequence: nested `Concat` origins are
+  flattened, empty literal segments are dropped, and adjacent literal
+  segments are merged. `==`/`!=` still decides only equal origins (or equal
+  literal content); different component sequences remain `unknown`.
+- **Semantics/soundness:** flattening, dropping empty literals, and merging
+  adjacent literals preserve the exact concatenated byte sequence because
+  string concatenation is associative with an empty identity, so equal
+  normalized origins still imply equal contents. Different origins remain
+  unconstrained; no inequality is derived from differing origins.
+- **Implementation:** `crates/compiler/src/prove.rs` changes `StrOrigin::Concat`
+  to hold a `Vec<StrOrigin>`, adds `push_str_origin` and
+  `combine_str_origins`, and simplifies `str_concat` to use the normalized
+  combination. No HIR/MIR/LLVM/interpreter/resolver/borrow changes.
+- **Tests (measured 2026-12-25):** `str_eq_proved` adds literal-splitting
+  associativity, unknown-operand associativity, empty-string identity through
+  a middle concatenation, and literal-parenthesization regrouping (20 proved
+  total); `str_eq_failed` adds the negated associativity claim (5 failed
+  total); `str_eq_unknown` adds a regrouped literal mismatch (8 unknown
+  total). Full workspace suite and `cargo fmt --all -- --check` pass (host
+  `clang-19`: 74 compiler unit tests, 95 UI cases, 18 run cases, 33 oracle
+  cases, 17 trace cases, 94 prove cases).
+- **Deferred:** equality/inequality between distinct unknown-content strings
+  or between unknown and literal content, string indexing/lexicographic
+  ordering if added, and the existing proof-lite/language/ABI/CI deferred
+  items.

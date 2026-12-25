@@ -382,8 +382,10 @@ def main():
   contents (D062) and for unknown-content strings with the same structural
   content origin (parameters, fresh symbols, deterministic field/element
   leaves, copies/clones, empty-string concatenation, and structurally
-  identical concatenations; D080), while different or missing origins and
-  mixed literal/unknown comparisons stay out of fragment (D062/D080). Loops
+  identical concatenations; D080, with concatenation origins flattened and
+  adjacent literals merged so associativity and literal regrouping also
+  preserve origins; D081), while different or missing origins and mixed
+  literal/unknown comparisons stay out of fragment (D062/D080/D081). Loops
   without invariants, calls, non-linear multiplication, variable or zero
   `/`/`%` divisors (D066/D077), unknown-content string equality beyond D080
   origins, symbolic list

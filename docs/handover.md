@@ -43,8 +43,9 @@ and M3.47 proof-lite unified mixed struct/list path symbols (D075), and M3.48
 proof-lite constant-index bounds assumptions (D076), and M3.49 proof-lite
 constant-divisor `/` and `%` modeling (D077), and M3.50 proof-lite integer
 inequality tightening (D078), M3.51 reverse binary operator fallback for
-compound assignment on built-in local targets (D079), and M3.52 proof-lite
-string content origins for unknown-content equality (D080).**
+compound assignment on built-in local targets (D079), M3.52 proof-lite
+string content origins for unknown-content equality (D080), and M3.53
+proof-lite flattened string concatenation origins (D081).**
 The Clang 20/23 Debian container legs were re-measured green after D068 with
 the same full workspace suite (`./scripts/ci.sh clang-20` and
 `./scripts/ci.sh clang-23`); see `docs/ci-matrix.md`.
@@ -68,7 +69,7 @@ host-compatible runtime archive, and native Rust ABI interop through
 from the same textual IR (`--library --target wasm32-unknown-unknown`). It
 compiles natively via textual LLVM IR and also runs on a MIR trace/oracle
 interpreter. See `docs/decisions.md` for the decision audit trail
-(D001–D080).
+(D001–D081).
 
 ## Where we left off
 
@@ -883,6 +884,13 @@ typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
   unknown/literal contents stay `unknown`. Canonical details/tests:
   `docs/decisions.md` D080.
 
+### Proof-lite flattened string origins slice (D081)
+
+- Concatenation origins are flattened into a component sequence with empty
+  literals dropped and adjacent literals merged, so associativity, empty
+  identity, and literal regrouping prove while mismatched regrouping stays
+  `unknown`. Canonical details/tests: `docs/decisions.md` D081.
+
 ### M3 additions
 
 - **Front end** (`diag.rs`, `lexer.rs`, `ast.rs`, `parser.rs`):
@@ -1377,14 +1385,14 @@ design/plan/handover in the same change.
 - Closures; traits, reverse in-place/unary operator methods, field/list-element
   targets for overloaded compound operators, short-circuit user `and`/`or`,
   or overloading built-in types, tuple/pattern destructuring, and user
-  generics (D037–D080). Proof-lite still treats symbolic-index element paths,
+  generics (D037–D081). Proof-lite still treats symbolic-index element paths,
   paths deeper than four steps, per-step indices `>= 256`, base indices
   `>= 4096`, recursive/over-budget shapes, match scrutinees on calls, enum
   equality/discriminant inspection, symbolic-index places, unknown-content
-  string equality between distinct or literal-mixed contents (D080), `/`/`%`
-  with variable/zero divisors or non-linear arithmetic, and user-call effects
-  as out of fragment
-  (D048/D049/D051/D052/D054/D055/D056/D057/D058/D059/D060/D061/D062/D063/D064/D065/D066/D067/D068/D069/D070/D071/D072/D073/D074/D075/D077/D080).
+  string equality between distinct or literal-mixed contents (D080/D081),
+  `/`/`%` with variable/zero divisors or non-linear arithmetic, and
+  user-call effects as out of fragment
+  (D048/D049/D051/D052/D054/D055/D056/D057/D058/D059/D060/D061/D062/D063/D064/D065/D066/D067/D068/D069/D070/D071/D072/D073/D074/D075/D077/D080/D081).
 - User-defined generics and monomorphization.
 - Separate CFG MIR (deferred past M3; structured MIR + `Check` suffices).
 - Module object cache (needs module boundaries). Native executable
@@ -1418,8 +1426,9 @@ design/plan/handover in the same change.
   proof-lite constant-index bounds assumptions (D076), and proof-lite
   constant-divisor `/`/`%` modeling (D077), proof-lite integer inequality
   tightening (D078), reverse binary operator fallback for compound
-  assignment on built-in local targets (D079), and proof-lite string content
-  origins for unknown-content equality (D080) are done.
+  assignment on built-in local targets (D079), proof-lite string content
+  origins for unknown-content equality (D080), and proof-lite flattened
+  string concatenation origins (D081) are done.
 - CI follow-ups: Windows/macOS runners, sanitizers, coverage, Cargo/apt
   caching, aarch64, and running the workflow on a hosted remote (no remote
   exists here).

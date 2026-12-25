@@ -3299,3 +3299,47 @@ Solution implemented in the driver/compiler:
 - **Deferred:** forward short-circuit user `and`/`or`, reverse in-place/unary
   operator methods, field/list-element targets for overloaded compound
   operators, and the existing language/proof-lite/ABI/CI deferred items.
+## D088 — Proof-lite literal prefix/suffix cancellation for string origins — 2026-12-25 — accepted, measured
+
+- **Fragment:** D086 interned opaque predicates on origin pairs, so
+  `requires s + "!" == "abc!"` did not relate to the body comparison
+  `s == "abc"`, and `requires s + "!" == t + "!"` did not relate to `s == t`.
+  Before interning an opaque pair predicate, proof-lite now cancels matching
+  literal prefix/suffix characters from the two origin piece sequences
+  (flattened concatenations with literal segments, plus literal origins) and
+  keys the predicate on the stripped core pair. For strings,
+  `P + C == Q + C` and `C + P == C + Q` hold exactly when `P == Q`, and the
+  byte length removed is identical on both sides, so the length equality
+  checked by the surrounding expression is preserved. Literal splitting is
+  supported (`s + "bc" == "abc"` cancels `bc` to `s == "a"`), as are repeated
+  prefix/suffix steps (`"!ab" + s + "cd!" == "!abXYZcd!"` cancels to
+  `s == "XYZ"`). Only the resulting core origins enter the D086
+  transitivity-congruence closure; cancellation adds no extra origin
+  triples or equivalence axioms.
+- **Soundness:** cancellation only removes identical literal bytes known to
+  be a suffix/prefix on both sides; equality of the remaining cores is
+  equivalent to equality of the full strings. Identical-origin and
+  literal/literal checks still precede predicate construction, and the D082
+  opaque-counterexample downgrade remains unchanged, so unrelated or
+  non-matching boundaries (`s + "!" == "abc?"`, `s + "!" == t + "?"`, or
+  common content but no literal boundary) stay `unknown`.
+- **Implementation:** `crates/compiler/src/prove.rs` adds
+  `str_origin_pieces`, `origin_from_pieces`, `common_prefix_chars`,
+  `common_suffix_chars`, and `str_cancel_pair`; `str_equality_predicate`
+  cancels the pair first and enrolls/predicts the core origins. No
+  HIR/MIR/LLVM/interpreter/resolver/borrow changes.
+- **Tests (measured 2026-12-25):** `str_eq_proved` adds literal suffix and
+  prefix cancellation, partial literal splitting both ways, both-ends
+  cancellation, concatenation-origin suffix/prefix cancellation, equality
+  implying concatenation equality in both directions, cancellation composed
+  with a literal equality chain, and a multi-character suffix (51 proved
+  total); `str_eq_unknown` adds a mismatched suffix boundary and a
+  concatenation pair with no literal boundary (13 unknown total);
+  `str_eq_failed` remains 6 failed. Full workspace suite and
+  `cargo fmt --all -- --check` pass (host `clang-19`: 75 compiler unit tests,
+  97 UI cases, 20 run cases, 35 oracle cases, 19 trace cases, 94 prove cases).
+- **Deferred:** content reasoning beyond equal origins, length inequality,
+  literal conflicts, congruence/transitivity, and literal prefix/suffix
+  cancellation (including cancellation through non-literal segments or more
+  than 12 enrolled origins, string indexing/lexicographic ordering if added),
+  and the existing proof-lite/language/ABI/CI deferred items.

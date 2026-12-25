@@ -38,4 +38,15 @@ assumed_shared_literal_eq: ensures `result == true`: proved
 assumed_literal_cancel_eq: ensures `result == true`: proved
 assumed_chain_conflict_ne: ensures `result == true`: proved
 assumed_concat_chain_eq: ensures `result == true`: proved
-summary: 40 proved, 0 failed, 0 unknown
+assumed_suffix_literal_eq: ensures `result == true`: proved
+assumed_prefix_literal_eq: ensures `result == true`: proved
+assumed_split_suffix_eq: ensures `result == true`: proved
+assumed_split_prefix_eq: ensures `result == true`: proved
+assumed_both_cancel_eq: ensures `result == true`: proved
+assumed_suffix_concat_eq: ensures `result == true`: proved
+assumed_prefix_concat_eq: ensures `result == true`: proved
+assumed_eq_implies_concat_eq: ensures `result == true`: proved
+assumed_eq_implies_prefix_concat_eq: ensures `result == true`: proved
+assumed_chain_cancel_eq: ensures `result == true`: proved
+assumed_double_suffix_eq: ensures `result == true`: proved
+summary: 51 proved, 0 failed, 0 unknown

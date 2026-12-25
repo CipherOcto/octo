@@ -198,6 +198,62 @@ def assumed_concat_chain_eq(s: Str, t: Str, u: Str) -> Bool:
     ensures result == True
     return s + "!" == u + "!"
 
+def assumed_suffix_literal_eq(s: Str) -> Bool:
+    requires s + "!" == "abc!"
+    ensures result == True
+    return s == "abc"
+
+def assumed_prefix_literal_eq(s: Str) -> Bool:
+    requires "!" + s == "!abc"
+    ensures result == True
+    return s == "abc"
+
+def assumed_split_suffix_eq(s: Str) -> Bool:
+    requires s + "bc" == "abc"
+    ensures result == True
+    return s == "a"
+
+def assumed_split_prefix_eq(s: Str) -> Bool:
+    requires "ab" + s == "abXYZ"
+    ensures result == True
+    return s == "XYZ"
+
+def assumed_both_cancel_eq(s: Str) -> Bool:
+    requires "!ab" + s + "cd!" == "!abXYZcd!"
+    ensures result == True
+    return s == "XYZ"
+
+def assumed_suffix_concat_eq(s: Str, t: Str) -> Bool:
+    requires s + "!" == t + "!"
+    ensures result == True
+    return s == t
+
+def assumed_prefix_concat_eq(s: Str, t: Str) -> Bool:
+    requires "!" + s == "!" + t
+    ensures result == True
+    return s == t
+
+def assumed_eq_implies_concat_eq(s: Str) -> Bool:
+    requires s == "abc"
+    ensures result == True
+    return s + "!" == "abc!"
+
+def assumed_eq_implies_prefix_concat_eq(s: Str) -> Bool:
+    requires s == "abc"
+    ensures result == True
+    return "!" + s == "!abc"
+
+def assumed_chain_cancel_eq(s: Str, t: Str) -> Bool:
+    requires s + "!" == t + "!"
+    requires t == "abc"
+    ensures result == True
+    return s == "abc"
+
+def assumed_double_suffix_eq(s: Str) -> Bool:
+    requires s + "!!" == "abc!!"
+    ensures result == True
+    return s == "abc"
+
 def main():
     print(literal_eq())
     print(literal_ne())
@@ -239,3 +295,14 @@ def main():
     print(assumed_literal_cancel_eq("abc", "abc"))
     print(assumed_chain_conflict_ne("abc", "abc"))
     print(assumed_concat_chain_eq("abc", "abc", "abc"))
+    print(assumed_suffix_literal_eq("abc"))
+    print(assumed_prefix_literal_eq("abc"))
+    print(assumed_split_suffix_eq("a"))
+    print(assumed_split_prefix_eq("XYZ"))
+    print(assumed_both_cancel_eq("XYZ"))
+    print(assumed_suffix_concat_eq("abc", "abc"))
+    print(assumed_prefix_concat_eq("abc", "abc"))
+    print(assumed_eq_implies_concat_eq("abc"))
+    print(assumed_eq_implies_prefix_concat_eq("abc"))
+    print(assumed_chain_cancel_eq("abc", "abc"))
+    print(assumed_double_suffix_eq("abc"))

@@ -49,6 +49,16 @@ def assumed_unrelated_third_eq(s: Str, t: Str, u: Str) -> Bool:
     ensures result == True
     return s == u
 
+def assumed_suffix_mismatch_eq(s: Str) -> Bool:
+    requires s + "!" == "abc?"
+    ensures result == True
+    return s == "abc"
+
+def assumed_concat_no_boundary_eq(s: Str, t: Str) -> Bool:
+    requires s + "!" == t + "?"
+    ensures result == True
+    return s == t
+
 def main():
     print(param_eq("abc"))
     print(distinct_param_eq("abc", "def"))
@@ -61,3 +71,5 @@ def main():
     print(concat_regroup_eq("abc"))
     print(field_eq(Named("abc")))
     print(assumed_unrelated_third_eq("abc", "abc", "def"))
+    print(assumed_suffix_mismatch_eq("abc"))
+    print(assumed_concat_no_boundary_eq("abc", "abc"))

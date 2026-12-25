@@ -33,8 +33,10 @@
 //!   predicate, so length-implied string inequalities prove while any
 //!   `failed` counterexample that still depends on an opaque content
 //!   predicate is conservatively reported `unknown` (D082); opaque predicates
-//!   are keyed by canonical origin pairs so repeated and symmetric
-//!   comparisons share one predicate (D083), and equality congruence/
+//!   are keyed by canonical origin pairs after canceling matching literal
+//!   prefix/suffix characters from both origins, so repeated and symmetric
+//!   comparisons share one predicate and concatenation equalities cancel to
+//!   their non-literal cores (D083/D088), and equality congruence/
 //!   transitivity axioms over up to twelve enrolled origins propagate chains
 //!   and shared-literal equalities while subsuming the literal-conflict
 //!   implications (D085/D086).
@@ -626,6 +628,101 @@ fn push_str_origin(parts: &mut Vec<StrOrigin>, origin: StrOrigin) {
     }
 }
 
+fn canonical_str_pair(left: &StrOrigin, right: &StrOrigin) -> (StrOrigin, StrOrigin) {
+    if left <= right {
+        (left.clone(), right.clone())
+    } else {
+        (right.clone(), left.clone())
+    }
+}
+
+fn str_origin_pieces(origin: &StrOrigin) -> Vec<StrOrigin> {
+    let mut parts = Vec::new();
+    push_str_origin(&mut parts, origin.clone());
+    parts
+}
+
+fn origin_from_pieces(parts: &[StrOrigin]) -> StrOrigin {
+    match parts.len() {
+        0 => StrOrigin::Lit(String::new()),
+        1 => parts[0].clone(),
+        _ => StrOrigin::Concat(parts.to_vec()),
+    }
+}
+
+fn common_prefix_chars(a: &str, b: &str) -> usize {
+    a.chars().zip(b.chars()).take_while(|(x, y)| x == y).count()
+}
+
+fn common_suffix_chars(a: &str, b: &str) -> usize {
+    a.chars()
+        .rev()
+        .zip(b.chars().rev())
+        .take_while(|(x, y)| x == y)
+        .count()
+}
+
+/// Canonicalize an origin pair for equality by canceling matching literal
+/// prefix/suffix characters from both sides (D088). For byte strings,
+/// `P + C == Q + C` and `C + P == C + Q` hold exactly when `P == Q`, so the
+/// pair predicate can be interned for the stripped core pair directly.
+fn str_cancel_pair(left: &StrOrigin, right: &StrOrigin) -> (StrOrigin, StrOrigin) {
+    let mut left_parts = str_origin_pieces(left);
+    let mut right_parts = str_origin_pieces(right);
+    loop {
+        let mut changed = false;
+        if let (Some(StrOrigin::Lit(l)), Some(StrOrigin::Lit(r))) =
+            (left_parts.last().cloned(), right_parts.last().cloned())
+        {
+            let common = common_suffix_chars(&l, &r);
+            if common > 0 {
+                let l_len = l.chars().count();
+                let r_len = r.chars().count();
+                let new_l: String = l.chars().take(l_len - common).collect();
+                let new_r: String = r.chars().take(r_len - common).collect();
+                if new_l.is_empty() {
+                    left_parts.pop();
+                } else if let Some(last) = left_parts.last_mut() {
+                    *last = StrOrigin::Lit(new_l);
+                }
+                if new_r.is_empty() {
+                    right_parts.pop();
+                } else if let Some(last) = right_parts.last_mut() {
+                    *last = StrOrigin::Lit(new_r);
+                }
+                changed = true;
+            }
+        }
+        if let (Some(StrOrigin::Lit(l)), Some(StrOrigin::Lit(r))) =
+            (left_parts.first().cloned(), right_parts.first().cloned())
+        {
+            let common = common_prefix_chars(&l, &r);
+            if common > 0 {
+                let new_l: String = l.chars().skip(common).collect();
+                let new_r: String = r.chars().skip(common).collect();
+                if new_l.is_empty() {
+                    left_parts.remove(0);
+                } else if let Some(first) = left_parts.first_mut() {
+                    *first = StrOrigin::Lit(new_l);
+                }
+                if new_r.is_empty() {
+                    right_parts.remove(0);
+                } else if let Some(first) = right_parts.first_mut() {
+                    *first = StrOrigin::Lit(new_r);
+                }
+                changed = true;
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+    (
+        origin_from_pieces(&left_parts),
+        origin_from_pieces(&right_parts),
+    )
+}
+
 fn combine_str_origins(a: StrVal, b: StrVal) -> Option<StrOrigin> {
     let left = str_origin(&a)?;
     let right = str_origin(&b)?;
@@ -699,11 +796,7 @@ impl Fresh {
     }
 
     fn opaque_var(&mut self, left: &StrOrigin, right: &StrOrigin) -> LinVar {
-        let key = if left <= right {
-            (left.clone(), right.clone())
-        } else {
-            (right.clone(), left.clone())
-        };
+        let key = canonical_str_pair(left, right);
         if let Some(&id) = self.opaque.get(&key) {
             return id;
         }
@@ -744,26 +837,29 @@ impl Fresh {
         ];
         for (premise, conclusion) in clauses {
             let clause = bf_or(vec![bf_not(premise), conclusion]);
-            if !matches!(clause, BF::Const(true)) {
+            if !matches!(clause, BF::Const(_)) {
                 self.axioms.push(clause);
             }
         }
     }
 
-    /// Return the equality predicate for `left`/`right`, enrolling both
-    /// origins and emitting equality-congruence (transitivity) axioms for
-    /// every newly formed origin triple (D086). Equality of string contents
-    /// is an equivalence relation and agrees with literal contents, so these
-    /// clauses are universally valid invariants; they make shared literal
-    /// equalities and chained assumed equalities propagate, and subsume the
-    /// D085 literal-conflict implications.
+    /// Return the equality predicate for `left`/`right`, first canceling
+    /// matching literal prefix/suffix characters (D088), then enrolling the
+    /// resulting core origins and emitting equality-congruence (transitivity)
+    /// axioms for every newly formed origin triple (D086). Equality of string
+    /// contents is an equivalence relation, agrees with literal contents, and
+    /// is cancellative for shared literal prefixes/suffixes, so these
+    /// invariants are universally valid; they make shared literal equalities
+    /// and chained assumed equalities propagate, and subsume the D085
+    /// literal-conflict implications.
     fn str_equality_predicate(&mut self, left: &StrOrigin, right: &StrOrigin) -> BF {
+        let (left, right) = str_cancel_pair(left, right);
         let old_len = self.origins.len();
         let mut grew = false;
-        if self.register_origin(left) {
+        if self.register_origin(&left) {
             grew = true;
         }
-        if self.register_origin(right) {
+        if self.register_origin(&right) {
             grew = true;
         }
         if grew && self.origins.len() >= 3 {
@@ -782,7 +878,7 @@ impl Fresh {
                 }
             }
         }
-        self.pair_formula(left, right)
+        self.pair_formula(&left, &right)
     }
 
     fn axioms_bf(&self) -> BF {

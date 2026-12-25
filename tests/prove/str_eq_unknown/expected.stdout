@@ -9,4 +9,6 @@ assumed_literal_other_eq: ensures `result == true`: unknown
 concat_regroup_eq: ensures `result == true`: unknown
 field_eq: ensures `result == true`: unknown
 assumed_unrelated_third_eq: ensures `result == true`: unknown
-summary: 0 proved, 0 failed, 11 unknown
+assumed_suffix_mismatch_eq: ensures `result == true`: unknown
+assumed_concat_no_boundary_eq: ensures `result == true`: unknown
+summary: 0 proved, 0 failed, 13 unknown

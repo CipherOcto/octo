@@ -3059,3 +3059,41 @@ Solution implemented in the driver/compiler:
   or between unknown and literal content, string indexing/lexicographic
   ordering if added, and the existing proof-lite/language/ABI/CI deferred
   items.
+
+## D082 — Proof-lite length-aware unknown-content string equality — 2026-12-25 — accepted, measured
+
+- **Fragment:** when string equality is not resolved by literal contents or
+  equal content origins (D062/D080/D081), proof-lite now models `left ==
+  right` as `len(left) == len(right) AND opaque`, where `opaque` is a fresh
+  tagged boolean content predicate; `!=` is its negation. Equal byte lengths
+  are necessary for string equality, so a provable length mismatch proves
+  `left != right` (and refutes `left == right`) even when contents are
+  unknown: for example `requires len(s) == 4` proves `s != "abc"`,
+  `requires len(s) == len(t) + 1` proves `s != t`, and `s + "a" == s` is
+  refuted by the constant length difference.
+- **Verdict honesty:** the opaque predicate over-approximates actual content
+  equality, which is sound for `proved` (every real execution assigns each
+  opaque predicate its actual equality truth). A `failed` counterexample
+  must be realizable, so `check_valid` downgrades a satisfiable counterexample
+  to `unknown` whenever the final query still mentions an opaque predicate
+  (tagged `OPAQUE_VAR_TAG`). Equal-length unknown content such as
+  `requires len(s) == 3; ensures s == "abc"` therefore stays `unknown`, while
+  a concrete length contradiction can still report `failed`.
+- **Implementation:** `crates/compiler/src/prove.rs` adds `OPAQUE_VAR_TAG`,
+  builds length equality plus an opaque boolean in the unknown `Str` `==`/`!=`
+  branch, adds `bf_has_opaque`, and gates `SatResult::Sat` to `Verdict::Unknown`
+  in `check_valid` when the counterexample contains an opaque predicate. No
+  HIR/MIR/LLVM/interpreter/resolver/borrow changes.
+- **Tests (measured 2026-12-25):** `str_eq_proved` adds length-mismatch
+  inequality, length-mismatch `==` refutation, parameter length-difference
+  inequality, and literal-length mismatch (24 proved total); `str_eq_failed`
+  moves the length-differing concat equality to a real failed obligation (6
+  failed total); `str_eq_unknown` replaces it with an equal-length unknown
+  literal comparison that exercises the opaque-counterexample downgrade (8
+  unknown total). Full workspace suite and `cargo fmt --all -- --check` pass
+  (host `clang-19`: 74 compiler unit tests, 95 UI cases, 18 run cases, 33
+  oracle cases, 17 trace cases, 94 prove cases).
+- **Deferred:** content refinement beyond equal origins and length
+  inequality (including relating distinct origins or unknown vs literal
+  contents), string indexing/lexicographic ordering if added, and the
+  existing proof-lite/language/ABI/CI deferred items.

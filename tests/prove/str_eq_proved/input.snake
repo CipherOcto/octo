@@ -89,6 +89,26 @@ def concat_literal_group_eq(s: Str) -> Bool:
     ensures result == True
     return s + ("a" + "b") == s + "ab"
 
+def length_mismatch_ne(s: Str) -> Bool:
+    requires len(s) == 4
+    ensures result == True
+    return s != "abc"
+
+def length_mismatch_eq_false(s: Str) -> Bool:
+    requires len(s) == 4
+    ensures result == False
+    return s == "abc"
+
+def len_diff_params_ne(s: Str, t: Str) -> Bool:
+    requires len(s) == len(t) + 1
+    ensures result == True
+    return s != t
+
+def literal_len_mismatch_ne(s: Str) -> Bool:
+    requires len(s) == 6
+    ensures result == True
+    return s != "abcde"
+
 def main():
     print(literal_eq())
     print(literal_ne())
@@ -110,3 +130,7 @@ def main():
     print(concat_assoc_unknown_eq("abc", "def"))
     print(concat_empty_identity_eq("abc", "def"))
     print(concat_literal_group_eq("abc"))
+    print(length_mismatch_ne("abcd"))
+    print(length_mismatch_eq_false("abcd"))
+    print(len_diff_params_ne("ab", "a"))
+    print(literal_len_mismatch_ne("abcdef"))

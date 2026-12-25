@@ -21,9 +21,10 @@ def distinct_suffix_eq(s: Str) -> Bool:
     ensures result == True
     return s + "a" == s + "b"
 
-def length_diff_eq(s: Str) -> Bool:
+def same_len_param_eq(s: Str) -> Bool:
+    requires len(s) == 3
     ensures result == True
-    return s + "a" == s
+    return s == "abc"
 
 def concat_regroup_eq(s: Str) -> Bool:
     ensures result == True
@@ -39,6 +40,6 @@ def main():
     print(concat_param_eq("abc"))
     print(distinct_concat_eq("abc", "def"))
     print(distinct_suffix_eq("abc"))
-    print(length_diff_eq("abc"))
+    print(same_len_param_eq("abc"))
     print(concat_regroup_eq("abc"))
     print(field_eq(Named("abc")))

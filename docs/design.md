@@ -384,11 +384,15 @@ def main():
   leaves, copies/clones, empty-string concatenation, and structurally
   identical concatenations; D080, with concatenation origins flattened and
   adjacent literals merged so associativity and literal regrouping also
-  preserve origins; D081), while different or missing origins and mixed
-  literal/unknown comparisons stay out of fragment (D062/D080/D081). Loops
+  preserve origins; D081). Unknown or different-origin string equality is
+  modeled as equal byte lengths plus an opaque content predicate, so
+  length-implied string inequalities prove; `failed` counterexamples that
+  still depend on an opaque content predicate are conservatively reported
+  `unknown`, and missing origins/out-of-fragment comparisons stay out of
+  fragment (D062/D080/D081/D082). Loops
   without invariants, calls, non-linear multiplication, variable or zero
-  `/`/`%` divisors (D066/D077), unknown-content string equality beyond D080
-  origins, symbolic list
+  `/`/`%` divisors (D066/D077), unknown-content string equality beyond D082
+  length/origin reasoning, symbolic list
   indexing, and paths outside the D075 path bounds (or unmodeled out-of-range
   indices) are out of fragment and yield `unknown`; obligations beyond the
   solver's expansion/node limits or needing reasoning beyond single-row

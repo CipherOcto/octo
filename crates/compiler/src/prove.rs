@@ -28,7 +28,11 @@
 //!   equality while different or mixed contents stay `unknown` (D080);
 //!   concatenation origins are flattened with empty literals dropped and
 //!   adjacent literals merged, preserving associativity and literal
-//!   regrouping equivalences (D081).
+//!   regrouping equivalences (D081); unknown or different-origin string
+//!   equality is modeled as equal byte lengths plus an opaque content
+//!   predicate, so length-implied string inequalities prove while any
+//!   `failed` counterexample that still depends on an opaque content
+//!   predicate is conservatively reported `unknown` (D082).
 //!   Constant-index reads of parameter lists produce deterministic
 //!   arbitrary element symbols for modeled scalar element types (D061),
 //!   `Option`/`Result`/enum elements use deterministic variant
@@ -253,6 +257,8 @@ struct FunctionAnalysis {
 type LinVar = u64;
 /// High bit marking a variable id as a modeled list/string length.
 const LENGTH_VAR_TAG: LinVar = 1 << 63;
+/// Tag for opaque content-equality predicate variables (D082).
+const OPAQUE_VAR_TAG: LinVar = 1 << 62;
 /// Tag for unified deterministic path symbol ids (D075).
 const PATH_VAR_TAG: LinVar = 1 << 61;
 const PATH_PAYLOAD_MASK: LinVar = PATH_VAR_TAG - 1;
@@ -1007,20 +1013,28 @@ fn eval_binary(
                 Some(Sym::Bool(bf))
             }
             (Sym::Str(a), Sym::Str(b)) => {
-                let equal = match (&a.content, &b.content) {
+                let content_equal = match (&a.content, &b.content) {
                     (Some(left), Some(right)) => Some(left == right),
                     _ => match (a.origin, b.origin) {
                         (Some(left), Some(right)) if left == right => Some(true),
                         _ => None,
                     },
                 };
-                let equal = equal?;
-                let value = if matches!(op, BinOp::Ne) {
-                    !equal
-                } else {
-                    equal
+                let equal_bf = match content_equal {
+                    Some(equal) => BF::Const(equal),
+                    None => {
+                        let diff = a.len.sub(&b.len)?;
+                        let len_equal = bf_and(vec![bf_le(diff.clone()), bf_le(diff.neg()?)]);
+                        let opaque = BF::Var(OPAQUE_VAR_TAG | fresh_id(fresh));
+                        bf_and(vec![len_equal, opaque])
+                    }
                 };
-                Some(Sym::Bool(BF::Const(value)))
+                let bf = if matches!(op, BinOp::Ne) {
+                    bf_not(equal_bf)
+                } else {
+                    equal_bf
+                };
+                Some(Sym::Bool(bf))
             }
             _ => None,
         },
@@ -2479,6 +2493,15 @@ fn analyze_function<'a>(function: &'a Function, defs: TypeDefs<'a>) -> FunctionA
     }
 }
 
+fn bf_has_opaque(bf: &BF) -> bool {
+    match bf {
+        BF::Const(_) | BF::Le(_) => false,
+        BF::Var(id) => id & OPAQUE_VAR_TAG != 0,
+        BF::And(values) | BF::Or(values) => values.iter().any(bf_has_opaque),
+        BF::Not(inner) => bf_has_opaque(inner),
+    }
+}
+
 fn check_valid(assumptions: &BF, path: &BF, goal: &BF) -> Verdict {
     let counterexample = bf_and(vec![
         assumptions.clone(),
@@ -2487,6 +2510,10 @@ fn check_valid(assumptions: &BF, path: &BF, goal: &BF) -> Verdict {
     ]);
     match sat_bf(&counterexample) {
         SatResult::Unsat => Verdict::Proved,
+        // An opaque content predicate is an over-approximation of the actual
+        // string equality; a counterexample that still depends on it is not a
+        // proven failure and must be reported unknown (D082).
+        SatResult::Sat if bf_has_opaque(&counterexample) => Verdict::Unknown,
         SatResult::Sat => Verdict::Failed,
         SatResult::Unknown => Verdict::Unknown,
     }

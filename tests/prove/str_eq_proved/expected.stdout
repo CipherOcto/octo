@@ -18,4 +18,8 @@ concat_assoc_literal_eq: ensures `result == true`: proved
 concat_assoc_unknown_eq: ensures `result == true`: proved
 concat_empty_identity_eq: ensures `result == true`: proved
 concat_literal_group_eq: ensures `result == true`: proved
-summary: 20 proved, 0 failed, 0 unknown
+length_mismatch_ne: ensures `result == true`: proved
+length_mismatch_eq_false: ensures `result == false`: proved
+len_diff_params_ne: ensures `result == true`: proved
+literal_len_mismatch_ne: ensures `result == true`: proved
+summary: 24 proved, 0 failed, 0 unknown

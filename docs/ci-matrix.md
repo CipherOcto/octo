@@ -323,6 +323,13 @@ After D078 (proof-lite integer inequality tightening), the host
 `./scripts/ci.sh clang-19`; the Clang 20/23 container legs were last
 re-measured after D068.
 
+After D079 (reverse binary operator fallback for compound assignment on
+built-in local targets), the host `clang-19` 19.1.7 leg was re-measured green
+with 74 compiler unit tests, 95 UI cases, 18 run cases, oracle (33 cases),
+trace (17 cases), prove (94 cases), plus the same CLI suites listed above
+through `./scripts/ci.sh clang-19`; the Clang 20/23 container legs were last
+re-measured after D068.
+
 `.github/workflows/ci.yml` runs the same gate on `ubuntu-24.04` with
 `apt.llvm.org/noble` packages for Clang 19, 20, and 23, Rust 1.96.0 with the
 wasm target, and Node 22. The workflow YAML was validated locally with

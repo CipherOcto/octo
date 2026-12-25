@@ -1633,6 +1633,62 @@ impl<'a> FnCtx<'a> {
                     );
                     return None;
                 }
+                if builtin_binary_result(op_hir, &target_hir.ty, &value_hir.ty).is_none()
+                    && let Some(rev_method) = reverse_operator_method(op_hir)
+                    && let Some(rhs_owner) = user_owner(&value_hir.ty)
+                    && let Some(&id) = self
+                        .methods
+                        .get(&(rhs_owner.clone(), rev_method.to_string()))
+                {
+                    if !matches!(target, Expr::Ident(..)) {
+                        self.diags.push(
+                            Diagnostic::new(
+                                Code::Type,
+                                target.span(),
+                                format!("compound assignment `{sym}` requires a variable target"),
+                            )
+                            .with_hint(format!(
+                                "bind the target to a variable or write `x = x {} value`",
+                                op_hir.symbol()
+                            )),
+                        );
+                        return None;
+                    }
+                    let call = self.resolve_reverse_binary_operator(
+                        op_hir,
+                        rev_method,
+                        &rhs_owner,
+                        id,
+                        target,
+                        target_hir.clone(),
+                        value,
+                        value_hir,
+                        *op_span,
+                    )?;
+                    if call.ty != target_ty {
+                        self.diags.push(
+                            Diagnostic::new(
+                                Code::Type,
+                                *op_span,
+                                format!(
+                                    "compound assignment result `{}` does not match target type `{}`",
+                                    call.ty.display(),
+                                    target_ty.display()
+                                ),
+                            )
+                            .with_hint("compound assignment must keep the target type"),
+                        );
+                        return None;
+                    }
+                    let hir::ExprKind::Local(local_id) = target_hir.kind else {
+                        unreachable!("variable target resolves to a local")
+                    };
+                    return Some(hir::Stmt::Assign {
+                        local: local_id,
+                        expr: call,
+                        span: *op_span,
+                    });
+                }
                 let result_ty =
                     self.check_binary(op_hir, &target_hir, &value_hir, *op_span, sym)?;
                 if result_ty != target_ty {
@@ -5514,6 +5570,104 @@ mod tests {
             diags
                 .iter()
                 .any(|d| d.code == Code::Type && d.message.contains("requires a variable target"))
+        );
+    }
+
+    #[test]
+    fn resolves_reverse_compound_fallback_for_builtin_targets() {
+        let hir = resolve_str(
+            "struct Wrap:\n    v: Int\n\ndef Wrap.op_radd(self: Wrap, left: Int) -> Int:\n    return self.v + left\n\ndef main():\n    w = Wrap(5)\n    n = 10\n    n += w\n    print(n)\n",
+        )
+        .unwrap();
+        let main = hir.functions.iter().find(|f| f.name == "main").unwrap();
+        let main_body = match main.body.as_slice() {
+            [hir::Stmt::Block { body, .. }] => body.as_slice(),
+            _ => main.body.as_slice(),
+        };
+        let reverse_name = main_body.iter().find_map(|stmt| match stmt {
+            hir::Stmt::Assign { expr, .. } => match &expr.kind {
+                hir::ExprKind::ReverseCall { callee, .. } => {
+                    Some(hir.functions[*callee as usize].name.clone())
+                }
+                _ => None,
+            },
+            _ => None,
+        });
+        assert_eq!(reverse_name.as_deref(), Some("Wrap.op_radd"));
+        assert!(
+            !main_body
+                .iter()
+                .any(|stmt| matches!(stmt, hir::Stmt::CompoundAssign { .. }))
+        );
+
+        let hir = resolve_str(
+            "struct Suffix:\n    s: Str\n\ndef Suffix.op_radd(self: ref Suffix, left: Str) -> Str:\n    return left + self.s\n\ndef main():\n    t = \"ab\"\n    suf = Suffix(\"cd\")\n    t += suf\n    print(t)\n",
+        )
+        .unwrap();
+        let main = hir.functions.iter().find(|f| f.name == "main").unwrap();
+        let main_body = match main.body.as_slice() {
+            [hir::Stmt::Block { body, .. }] => body.as_slice(),
+            _ => main.body.as_slice(),
+        };
+        assert!(main_body.iter().any(|stmt| matches!(
+            stmt,
+            hir::Stmt::Assign { expr, .. }
+                if matches!(&expr.kind, hir::ExprKind::ReverseCall { .. })
+        )));
+
+        let hir = resolve_str(
+            "struct Grow:\n    v: Int\n\ndef Grow.op_radd(self: ref Grow, left: List[Int]) -> List[Int]:\n    return left\n\ndef main():\n    xs = [1]\n    g = Grow(2)\n    xs += g\n    print(len(xs))\n",
+        )
+        .unwrap();
+        let main = hir.functions.iter().find(|f| f.name == "main").unwrap();
+        let main_body = match main.body.as_slice() {
+            [hir::Stmt::Block { body, .. }] => body.as_slice(),
+            _ => main.body.as_slice(),
+        };
+        assert!(main_body.iter().any(|stmt| matches!(
+            stmt,
+            hir::Stmt::Assign { expr, .. }
+                if matches!(&expr.kind, hir::ExprKind::ReverseCall { .. })
+        )));
+
+        let diags = resolve_str(
+            "struct Wrap:\n    v: Int\n\ndef Wrap.op_radd(self: ref Wrap, left: Int) -> Str:\n    return \"x\"\n\ndef main():\n    n = 1\n    w = Wrap(2)\n    n += w\n",
+        )
+        .unwrap_err();
+        assert!(diags.iter().any(|d| {
+            d.code == Code::Type
+                && d.message
+                    .contains("compound assignment result `Str` does not match target type `Int`")
+        }));
+
+        let diags = resolve_str(
+            "struct Wrap:\n    v: Int\n\ndef Wrap.op_radd(self: ref Wrap, left: Int) -> Int:\n    return left\n\ndef main():\n    n = 1\n    w = Wrap(2)\n    n += w\n    h = Wrap(3)\n    h.v += w\n",
+        )
+        .unwrap_err();
+        assert!(
+            diags
+                .iter()
+                .any(|d| d.code == Code::Type && d.message.contains("requires a variable target"))
+        );
+
+        let diags = resolve_str(
+            "struct Wrap:\n    v: Int\n\ndef main():\n    n = 1\n    w = Wrap(2)\n    n += w\n",
+        )
+        .unwrap_err();
+        assert!(diags.iter().any(|d| {
+            d.code == Code::Type
+                && d.message
+                    .contains("operator `+=` cannot be applied to `Int` and `Wrap`")
+        }));
+
+        let diags = resolve_str(
+            "struct Wrap:\n    v: Int\n\ndef Wrap.op_radd(self: ref Wrap) -> Int:\n    return 1\n\ndef main():\n    n = 1\n    w = Wrap(2)\n    n += w\n",
+        )
+        .unwrap_err();
+        assert!(
+            diags
+                .iter()
+                .any(|d| { d.code == Code::Type && d.message.contains("must take 2 parameters") })
         );
     }
 

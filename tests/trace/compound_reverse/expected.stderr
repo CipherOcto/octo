@@ -1,0 +1,51 @@
+call main() | locals: (none)
+assign w = Wrap(5) | locals: w=Wrap(5)
+assign n = 10 | locals: w=Wrap(5), n=10
+  call Wrap.op_radd(Wrap(5), 10) | locals: self=Wrap(5), left=10
+  return 15 | locals: self=Wrap(5), left=10
+assign n = 15 | locals: w=Wrap(5), n=15
+print 15
+assign t = "ab" | locals: w=Wrap(5), n=15, t="ab"
+assign suf = Suffix("cd") | locals: w=Wrap(5), n=15, t="ab", suf=Suffix("cd")
+  call Suffix.op_radd(Suffix("cd"), "ab") | locals: self=Suffix("cd"), left="ab"
+  return "abcd" | locals: self=Suffix("cd")
+assign t = "abcd" | locals: w=Wrap(5), n=15, t="abcd", suf=Suffix("cd")
+print "abcd"
+assign o = Ops(3) | locals: w=Wrap(5), n=15, t="abcd", suf=Suffix("cd"), o=Ops(3)
+assign d = 20 | locals: w=Wrap(5), n=15, t="abcd", suf=Suffix("cd"), o=Ops(3), d=20
+  call Ops.op_rsub(Ops(3), 20) | locals: self=Ops(3), left=20
+  return 17 | locals: self=Ops(3), left=20
+assign d = 17 | locals: w=Wrap(5), n=15, t="abcd", suf=Suffix("cd"), o=Ops(3), d=17
+print 17
+assign d = 20 | locals: w=Wrap(5), n=15, t="abcd", suf=Suffix("cd"), o=Ops(3), d=20
+  call Ops.op_rmul(Ops(3), 20) | locals: self=Ops(3), left=20
+  return 60 | locals: self=Ops(3), left=20
+assign d = 60 | locals: w=Wrap(5), n=15, t="abcd", suf=Suffix("cd"), o=Ops(3), d=60
+print 60
+assign d = 20 | locals: w=Wrap(5), n=15, t="abcd", suf=Suffix("cd"), o=Ops(3), d=20
+  call Ops.op_rdiv(Ops(3), 20) | locals: self=Ops(3), left=20
+  return 6 | locals: self=Ops(3), left=20
+assign d = 6 | locals: w=Wrap(5), n=15, t="abcd", suf=Suffix("cd"), o=Ops(3), d=6
+print 6
+assign d = 20 | locals: w=Wrap(5), n=15, t="abcd", suf=Suffix("cd"), o=Ops(3), d=20
+  call Ops.op_rmod(Ops(3), 20) | locals: self=Ops(3), left=20
+  return 2 | locals: self=Ops(3), left=20
+assign d = 2 | locals: w=Wrap(5), n=15, t="abcd", suf=Suffix("cd"), o=Ops(3), d=2
+print 2
+assign l = Left(2) | locals: w=Wrap(5), n=15, t="abcd", suf=Suffix("cd"), o=Ops(3), d=2, l=Left(2)
+assign r = Right(7) | locals: w=Wrap(5), n=15, t="abcd", suf=Suffix("cd"), o=Ops(3), d=2, l=Left(2), r=Right(7)
+  call Right.op_radd(Right(7), Left(2)) | locals: self=Right(7), left=Left(2)
+  return Left(9) | locals: self=Right(7), left=Left(2)
+assign l = Left(9) | locals: w=Wrap(5), n=15, t="abcd", suf=Suffix("cd"), o=Ops(3), d=2, l=Left(9), r=Right(7)
+print 9
+assign counter = 0 | locals: w=Wrap(5), n=15, t="abcd", suf=Suffix("cd"), o=Ops(3), d=2, l=Left(9), r=Right(7), counter=0
+assign z = 1 | locals: w=Wrap(5), n=15, t="abcd", suf=Suffix("cd"), o=Ops(3), d=2, l=Left(9), r=Right(7), counter=0, z=1
+  call make_wrap(0) | locals: counter=0
+  assign counter = 1 | locals: counter=1
+  return Wrap(10) | locals: counter=1
+  call Wrap.op_radd(Wrap(10), 1) | locals: self=Wrap(10), left=1
+  return 11 | locals: self=Wrap(10), left=1
+assign z = 11 | locals: w=Wrap(5), n=15, t="abcd", suf=Suffix("cd"), o=Ops(3), d=2, l=Left(9), r=Right(7), counter=1, z=11
+print 11
+print 1
+return | locals: w=Wrap(5), n=15, o=Ops(3), d=2, l=Left(9), r=Right(7), counter=1, z=11

@@ -1,0 +1,71 @@
+struct Wrap:
+    v: Int
+
+struct Suffix:
+    s: Str
+
+struct Ops:
+    d: Int
+
+struct Left:
+    x: Int
+
+struct Right:
+    v: Int
+
+def Wrap.op_radd(self: Wrap, left: Int) -> Int:
+    return self.v + left
+
+def Suffix.op_radd(self: ref Suffix, left: Str) -> Str:
+    return left + self.s
+
+def Ops.op_rsub(self: ref Ops, left: Int) -> Int:
+    return left - self.d
+
+def Ops.op_rmul(self: ref Ops, left: Int) -> Int:
+    return left * self.d
+
+def Ops.op_rdiv(self: ref Ops, left: Int) -> Int:
+    return left / self.d
+
+def Ops.op_rmod(self: ref Ops, left: Int) -> Int:
+    return left % self.d
+
+def Right.op_radd(self: ref Right, left: ref Left) -> Left:
+    return Left(left.x + self.v)
+
+def make_wrap(counter: mut ref Int) -> Wrap:
+    counter = counter + 1
+    return Wrap(counter * 10)
+
+def main():
+    w = Wrap(5)
+    n = 10
+    n += w
+    print(n)
+    t = "ab"
+    suf = Suffix("cd")
+    t += suf
+    print(t)
+    o = Ops(3)
+    d = 20
+    d -= o
+    print(d)
+    d = 20
+    d *= o
+    print(d)
+    d = 20
+    d /= o
+    print(d)
+    d = 20
+    d %= o
+    print(d)
+    l = Left(2)
+    r = Right(7)
+    l += r
+    print(l.x)
+    counter = 0
+    z = 1
+    z += make_wrap(counter)
+    print(z)
+    print(counter)

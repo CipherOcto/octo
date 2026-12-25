@@ -1,0 +1,3 @@
+error[E0004]: compound assignment result `Str` does not match target type `Int`
+  --> tests/ui/compound_reverse_result/input.snake:10:7
+  help: compound assignment must keep the target type

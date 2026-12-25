@@ -147,7 +147,13 @@ def main():
   variables, while built-in Int/Str compound rules stay non-overloadable
   (D046). When that in-place method is absent, D047 falls back to D044/D045
   binary operator dispatch for `x op y` and desugars to `x = x op y` when the
-  binary method returns the target type. A missing `!=` falls back to
+  binary method returns the target type. For non-user local targets (such as
+  `Int`, `Bool`, `Str`, or `List[T]`) where the built-in compound rule does
+  not apply, D079 also falls back to a matching reverse binary method on a
+  user RHS type (`op_radd`/`op_rsub`/`op_rmul`/`op_rdiv`/`op_rmod`) and
+  desugars to `target = target op value` when that method returns the target
+  type; field/list-element targets remain rejected for this fallback. A
+  missing `!=` falls back to
   `not (op_eq call)` (forward or reverse) when `op_eq`/`op_req` exists; an
   explicit `op_ne`/`op_rne` wins.
   Receiver modes reuse value/`ref`/`mut ref` rules (a `ref`/`mut ref` receiver
@@ -1067,6 +1073,16 @@ Resolved during the post-M4 compound-fallback slice (rationale in
   `x op y`, desugaring to a local assignment when the result type matches the
   target; in-place methods still take precedence, mismatched result types are
   `E0004`, and user compound targets remain variable-only (D047).
+
+Resolved during the post-M4 reverse-compound slice (rationale in
+`docs/decisions.md`):
+
+- Non-user local compound targets whose built-in compound rule does not apply
+  fall back to reverse binary methods `op_radd`/`op_rsub`/`op_rmul`/`op_rdiv`/
+  `op_rmod` on a user RHS type and desugar to `target = target op value` via
+  HIR `ReverseCall` + local assignment when the method returns the target
+  type; mismatched result types and field/list targets are `E0004`, and
+  built-in/user-target precedence is unchanged (D079).
 
 Resolved during the post-M4 proof-lite compound/swap slice (rationale in
 `docs/decisions.md`):

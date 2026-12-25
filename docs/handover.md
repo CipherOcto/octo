@@ -42,7 +42,8 @@ nested-list depth paths (D073), and M3.46 front-end no-panic corpus test (D074),
 and M3.47 proof-lite unified mixed struct/list path symbols (D075), and M3.48
 proof-lite constant-index bounds assumptions (D076), and M3.49 proof-lite
 constant-divisor `/` and `%` modeling (D077), and M3.50 proof-lite integer
-inequality tightening (D078).**
+inequality tightening (D078), and M3.51 reverse binary operator fallback for
+compound assignment on built-in local targets (D079).**
 The Clang 20/23 Debian container legs were re-measured green after D068 with
 the same full workspace suite (`./scripts/ci.sh clang-20` and
 `./scripts/ci.sh clang-23`); see `docs/ci-matrix.md`.
@@ -66,7 +67,7 @@ host-compatible runtime archive, and native Rust ABI interop through
 from the same textual IR (`--library --target wasm32-unknown-unknown`). It
 compiles natively via textual LLVM IR and also runs on a MIR trace/oracle
 interpreter. See `docs/decisions.md` for the decision audit trail
-(D001–D078).
+(D001–D079).
 
 ## Where we left off
 
@@ -861,6 +862,16 @@ typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
   obligations stay `unknown`. Canonical details/tests: `docs/decisions.md`
   D078.
 
+### Reverse compound fallback slice (D079)
+
+- Built-in local compound targets (`Int`, `Bool`, `Str`, `List[T]`) whose
+  built-in compound rule does not apply now dispatch to reverse binary
+  operator methods (`op_radd`/`op_rsub`/`op_rmul`/`op_rdiv`/`op_rmod`) on a
+  user RHS type and desugar to `target = target op value` via HIR
+  `ReverseCall` + assignment; result mismatch, missing methods, and field
+  targets keep explicit `E0004` diagnostics. Canonical details/tests:
+  `docs/decisions.md` D079.
+
 ### M3 additions
 
 - **Front end** (`diag.rs`, `lexer.rs`, `ast.rs`, `parser.rs`):
@@ -1352,10 +1363,10 @@ design/plan/handover in the same change.
 
 ## Deferred items
 
-- Closures; traits, reverse in-place/unary operators, field/list-element
+- Closures; traits, reverse in-place/unary operator methods, field/list-element
   targets for overloaded compound operators, short-circuit user `and`/`or`,
   or overloading built-in types, tuple/pattern destructuring, and user
-  generics (D037–D065). Proof-lite still treats symbolic-index element paths,
+  generics (D037–D079). Proof-lite still treats symbolic-index element paths,
   paths deeper than four steps, per-step indices `>= 256`, base indices
   `>= 4096`, recursive/over-budget shapes, match scrutinees on calls, enum
   equality/discriminant inspection, symbolic-index places, unknown-content
@@ -1393,8 +1404,9 @@ design/plan/handover in the same change.
   nested-list elements/depth paths (D072/D073), the front-end no-panic corpus
   test (D074), proof-lite unified mixed struct/list path symbols (D075), and
   proof-lite constant-index bounds assumptions (D076), and proof-lite
-  constant-divisor `/`/`%` modeling (D077), and proof-lite integer
-  inequality tightening (D078) are done.
+  constant-divisor `/`/`%` modeling (D077), proof-lite integer inequality
+  tightening (D078), and reverse binary operator fallback for compound
+  assignment on built-in local targets (D079) are done.
 - CI follow-ups: Windows/macOS runners, sanitizers, coverage, Cargo/apt
   caching, aarch64, and running the workflow on a hosted remote (no remote
   exists here).

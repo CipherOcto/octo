@@ -2930,3 +2930,54 @@ Solution implemented in the driver/compiler:
   solver strengthening beyond single-row gcd/floor normalization,
   symbolic-index element paths, user-call effects, and the existing
   language/ABI/CI deferred items.
+
+## D079 — Reverse binary operator fallback for compound assignment on built-in local targets — 2026-12-25 — accepted, measured
+
+- **Surface/dispatch:** for `target op= value` (`+=`, `-=`, `*=`, `/=`, `%=`)
+  where the target is a plain local with a non-user type (`Int`, `Bool`,
+  `Str`, `List[T]`, etc.) and the built-in compound operation
+  `builtin_binary_result(op, target_ty, value_ty)` does not apply, the
+  resolver now tries the reverse binary operator method on a user RHS
+  owner: `op_radd`, `op_rsub`, `op_rmul`, `op_rdiv`, or `op_rmod`. If that
+  method exists, the statement desugars to the local assignment
+  `target = target op value` through HIR `Stmt::Assign` with a `ReverseCall`
+  whose receiver is the RHS value and whose operand is the target local. The
+  result type must equal the target type; a mismatch is `E0004`
+  `compound assignment result ... does not match target type ...`. A missing
+  reverse method leaves the existing binary type error (`operator += cannot
+  be applied to Int and Wrap`), and an existing but invalid reverse method
+  reports its normal method validation error without falling back.
+- **Precedence/targets:** built-in compound assignment keeps precedence for
+  applicable operations (`Int += Int`, `Str += Str`), and user targets keep
+  D046 in-place `op_i*` and D047 forward/reverse binary fallback precedence.
+  Reverse fallback targets must be variables (locals or reference parameters);
+  a field/list-element target is rejected with `compound assignment ... 
+  requires a variable target` and the `x = x + value` hint. The target is not
+  moved when it is a copy value; affine targets (`Str`, `List[T]`) use
+  ordinary assignment drop/move semantics after the call.
+- **Semantics/evaluation order:** lowering and execution are reused unchanged
+  from `ReverseCall` and local assignment: the source left operand (target)
+  is lowered before the right receiver, RHS side-effect statements execute
+  before the MIR call, the call passes receiver first, and the assignment
+  runs after the call. Borrow checking reuses existing reverse-call and
+  assignment rules (value/`ref`/`mut ref` parameter modes); trace shows the
+  operator call followed by the assignment, and proof-lite reports `unknown`
+  for `ReverseCall` expressions.
+- **Implementation:** `crates/compiler/src/resolve.rs` adds the reverse
+  fallback branch in the non-user compound-assignment path; no HIR, MIR,
+  lowerer, LLVM, interpreter, or proof-lite changes.
+- **Tests (measured 2026-12-25):** resolver unit test
+  `resolves_reverse_compound_fallback_for_builtin_targets` (Int/Str/List
+  targets, result mismatch, field target rejection, missing method,
+  invalid arity); `tests/run/compound_reverse`,
+  `tests/oracle/compound_reverse`, and `tests/trace/compound_reverse` cover
+  all five reverse methods, affine `Str` target, user-target reverse fallback
+  regression, and RHS-before-call evaluation order; UI fixtures
+  `compound_reverse_result`, `compound_reverse_target`,
+  `compound_reverse_missing`, and exact IR snapshot `ir_compound_reverse`.
+  Full workspace suite and `cargo fmt --all -- --check` pass (host
+  `clang-19`: 74 compiler unit tests, 95 UI cases, 18 run cases, 33 oracle
+  cases, 17 trace cases, 94 prove cases).
+- **Deferred:** reverse in-place `op_iadd`/`op_isub`/... methods, field or
+  list-element targets for overloaded compound operators, reverse unary
+  operators, overloadable `and`/`or`, traits, closures, and dynamic dispatch.

@@ -129,7 +129,7 @@ M3.36/D064, proof-lite struct parameter-list elements in M3.37/D065, and
 proof-lite division/modulo by constant `±1` in M3.38/D066, and proof-lite
 non-negative length axioms in M3.39/D067, and tagged universal length
 non-negativity in M3.40/D068, and proof-lite nested struct-element fields in
-M3.41/D069, and proof-lite field-list elements in M3.42/D070, and the proof-lite field-path encoding fix in M3.43/D071, and proof-lite depth-2 nested-list elements in M3.44/D072, and proof-lite nested-list depth paths in M3.45/D073, and the front-end no-panic corpus test in M3.46/D074, and proof-lite unified mixed struct/list path symbols in M3.47/D075, and proof-lite constant-index bounds assumptions in M3.48/D076, and proof-lite constant-divisor `/`/`%` modeling in M3.49/D077, and proof-lite integer inequality tightening in M3.50/D078; closures
+M3.41/D069, and proof-lite field-list elements in M3.42/D070, and the proof-lite field-path encoding fix in M3.43/D071, and proof-lite depth-2 nested-list elements in M3.44/D072, and proof-lite nested-list depth paths in M3.45/D073, and the front-end no-panic corpus test in M3.46/D074, and proof-lite unified mixed struct/list path symbols in M3.47/D075, and proof-lite constant-index bounds assumptions in M3.48/D076, and proof-lite constant-divisor `/`/`%` modeling in M3.49/D077, and proof-lite integer inequality tightening in M3.50/D078, and reverse binary operator fallback for compound assignment on built-in local targets in M3.51/D079; closures
 remain deferred), as do user generics.
 
 ## M3 — Contracts and proof-lite (complete, 2026-12-24)
@@ -1219,6 +1219,30 @@ solver limits.
   divisors, multi-row/Gomory cuts or other solver strengthening,
   symbolic-index element paths, user-call effects, and the existing
   language/ABI/CI deferred items.
+
+## M3.51 — Reverse binary operator fallback for compound assignment on built-in local targets (D079) — complete
+
+Goal: let a built-in local target (`Int`, `Bool`, `Str`, `List[T]`) use
+`target op= value` through a reverse binary operator method on a user RHS
+type without changing built-in compound rules or codegen.
+
+- When the built-in compound operation does not apply, look up the reverse
+  method (`op_radd`/`op_rsub`/`op_rmul`/`op_rdiv`/`op_rmod`) on the RHS
+  user owner and desugar to the local assignment `target = target op value`
+  via HIR `ReverseCall`; the result type must match the target type. Built-in
+  compound precedence and D046/D047 user-target precedence stay unchanged,
+  and field/list-element targets remain rejected with the variable-target
+  diagnostic.
+- Exit (measured 2026-12-25): resolver test
+  `resolves_reverse_compound_fallback_for_builtin_targets`; new
+  run/oracle/trace fixtures `compound_reverse`; UI `compound_reverse_result`,
+  `compound_reverse_target`, `compound_reverse_missing`, and exact IR
+  snapshot `ir_compound_reverse`; host `clang-19`: 74 compiler unit tests,
+  95 UI cases, 18 run cases, 33 oracle cases, 17 trace cases, 94 prove cases.
+- Canonical details/tests: `docs/decisions.md` D079. Deferred: reverse
+  in-place `op_i*` methods, field/list-element targets for overloaded
+  compound operators, reverse unary operators, traits, closures, dynamic
+  dispatch, and the existing language/ABI/CI deferred items.
 
 ## M4 — Packaging and polish
 

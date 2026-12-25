@@ -1,0 +1,7 @@
+struct Wrap:
+    v: Int
+
+def main():
+    n = 1
+    w = Wrap(2)
+    n += w

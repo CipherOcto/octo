@@ -1,0 +1,13 @@
+struct Wrap:
+    v: Int
+
+struct Holder:
+    n: Int
+
+def Wrap.op_radd(self: ref Wrap, left: Int) -> Int:
+    return self.v + left
+
+def main():
+    h = Holder(1)
+    w = Wrap(2)
+    h.n += w

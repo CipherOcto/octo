@@ -69,18 +69,19 @@ encoding fix (D071), proof-lite nested-list elements and depth paths
 (D072/D073), a front-end no-panic corpus test (D074), and proof-lite
 unified mixed struct/list path symbols (D075), and proof-lite constant-index
 bounds assumptions (D076), and proof-lite constant-divisor `/`/`%` modeling
-(D077), and proof-lite integer inequality tightening (D078). M4
+(D077), proof-lite integer inequality tightening (D078), and reverse binary
+operator fallback for compound assignment on built-in local targets (D079). M4
 packaging and polish is complete; deferred work is tracked in
 [docs/plan.md](docs/plan.md) and [docs/handover.md](docs/handover.md).
 
 Measured on the current host (2026-12-25): `cargo test --workspace` passes
-(73 compiler unit tests, 5 `interop.rs` tests, 2 `rust_to_snake.rs` tests, 3
+(74 compiler unit tests, 5 `interop.rs` tests, 2 `rust_to_snake.rs` tests, 3
 `rust_native.rs` tests, 3 `wasm.rs` tests, 5 CLI `cache.rs` tests, 6 CLI
 `strip.rs` tests, 5 CLI `manifest.rs` tests, 7 CLI `fmt.rs` tests, 7 CLI
-`m0.rs` integration tests, 1 oracle suite test over 32 cases, 1 trace suite
-test over 16 cases, 1 prove suite test over 94 cases, 5 test-runner tests over 2
+`m0.rs` integration tests, 1 oracle suite test over 33 cases, 1 trace suite
+test over 17 cases, 1 prove suite test over 94 cases, 5 test-runner tests over 2
 golden cases plus `--list`/`-k`/no-match/usage coverage); `cargo fmt --all --
---check` is clean. Fixtures: 92 UI cases, 17
+--check` is clean. Fixtures: 95 UI cases, 18
 run cases, native snake->Rust interop goldens (including the two-bridge
 fixture), Rust->snake host + library IR fixtures, native Rust ABI fixtures,
 and freestanding wasm fixtures with a Node 22 host (`tests/wasm/`). Baseline
@@ -293,7 +294,7 @@ snake prelude. Full decisions are in
    post-M4 directions.
 3. [docs/design.md](docs/design.md) — language, pipeline, toolchain, and
    deliberate non-goals.
-4. [docs/decisions.md](docs/decisions.md) — decision audit trail (D001–D078).
+4. [docs/decisions.md](docs/decisions.md) — decision audit trail (D001–D079).
 5. [docs/plan.md](docs/plan.md) — milestones with exit criteria.
 6. [docs/research-notes.md](docs/research-notes.md) — what was learned from the
    Blood, Rattle, Ahsare, and Rust sibling exploration that shaped the design.

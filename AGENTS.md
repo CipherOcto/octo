@@ -83,7 +83,11 @@ silently drift.
   dispatch for `target op value` (D047) and desugar to local assignment when
   the binary method returns the target type (result mismatch is `E0004`; user
   targets remain variables only; missing methods report `E0004` with
-  `T.op_iadd`, `T.op_add`, and `x = x + value` hints).
+  `T.op_iadd`, `T.op_add`, and `x = x + value` hints). For non-user local
+  targets where the built-in compound rule does not apply, reverse binary
+  methods `op_radd`/`op_rsub`/`op_rmul`/`op_rdiv`/`op_rmod` on a user RHS type
+  desugar to `target = target op value` when they return the target type
+  (D079); field/list-element targets remain rejected for this fallback.
   Operators desugar to ordinary HIR calls with receiver first (no new
   MIR/codegen path); missing methods are `E0004` with a
   `def Type.op_name(...)` hint. Do not add traits, closures, dynamic

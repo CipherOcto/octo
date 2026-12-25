@@ -1,0 +1,3 @@
+clone_wrong: ensures `result == 1`: failed
+clone_int_wrong: ensures `result == 2`: failed
+summary: 0 proved, 2 failed, 0 unknown

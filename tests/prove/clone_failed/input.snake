@@ -1,0 +1,15 @@
+def clone_wrong() -> Int:
+    ensures result == 1
+    xs = [5]
+    ys = xs.clone()
+    return ys[0]
+
+def clone_int_wrong() -> Int:
+    ensures result == 2
+    x = 3
+    y = x.clone()
+    return y
+
+def main():
+    print(clone_wrong())
+    print(clone_int_wrong())

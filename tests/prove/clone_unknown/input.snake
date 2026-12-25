@@ -1,0 +1,17 @@
+def make_list() -> List[Int]:
+    return [1]
+
+def clone_call() -> Int:
+    ensures result >= 0
+    xs = make_list()
+    ys = xs.clone()
+    return ys[0]
+
+def clone_param_elem(xs: List[Int]) -> Int:
+    ensures result >= 0
+    ys = xs.clone()
+    return ys[0]
+
+def main():
+    print(clone_call())
+    print(clone_param_elem([1]))

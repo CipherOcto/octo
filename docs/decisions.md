@@ -2266,3 +2266,30 @@ Solution implemented in the driver/compiler:
   oracle cases, 16 trace cases, 46 prove cases).
 - **Deferred:** parameter/symbolic list element contents, runtime bounds
   reasoning, overlapping place aliasing, strings, and user-call effects.
+
+## D059 — Proof-lite `.clone()` evaluation — 2026-12-25 — accepted, measured
+
+- **Surface/fragment:** proof-lite now evaluates `.clone()` on any modeled
+  value as the same symbolic value (`Int`/`Bool`, list length and literal
+  elements, struct fields, enum variant/payload). This enables clone-backed
+  field/list reads, list-length proofs, and `match` scrutinees such as
+  `o.clone()` for modeled values. Cloning an out-of-fragment value or reading
+  an unmodeled clone element stays `unknown`.
+- **Semantics:** cloning is a symbolic value copy, matching deep-copy
+  semantics for modeled aggregates: mutating a cloned list element or struct
+  field updates only the clone's stored symbol and leaves the original
+  unchanged; cloning a list parameter preserves its length symbol while
+  keeping its element contents unknown.
+- **Implementation:** `prove.rs` replaces the `ExprKind::Clone` `None` arm
+  with recursive `eval_expr` (one line); no HIR/MIR/LLVM/interpreter/
+  borrow-checker changes are involved.
+- **Tests (measured 2026-12-25):** prove fixtures `clone_proved` (independent
+  list clone mutation, enum clone-backed `match`, struct clone isolation,
+  `Int` clone, parameter clone, cloned list length, clone of an unknown-
+  variant enum), `clone_failed` (list/`Int` clone counterexamples), and
+  `clone_unknown` (user-call list clone, parameter list element clone); full
+  workspace suite and `cargo fmt --all -- --check` pass (host `clang-19`: 72
+  compiler unit tests, 92 UI cases, 17 run cases, 32 oracle cases, 16 trace
+  cases, 49 prove cases).
+- **Deferred:** strings, parameter/symbolic list element contents, user-call
+  effects, and clone aliasing outside the modeled value semantics.

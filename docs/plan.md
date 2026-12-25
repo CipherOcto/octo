@@ -120,8 +120,9 @@ methods in M3.25/D053, proof-lite `match` modeling in M3.26/D054, and
 proof-lite struct/field-place modeling in M3.27/D055, and proof-lite field
 targets for swap/parallel assignment in M3.28/D056, and proof-lite list
 element values for constant-index reads in M3.29/D057, and proof-lite
-list-element places for constant-index updates in M3.30/D058; closures remain
-deferred), as do user generics.
+list-element places for constant-index updates in M3.30/D058, and
+proof-lite `.clone()` evaluation in M3.31/D059; closures remain deferred), as
+do user generics.
 
 ## M3 — Contracts and proof-lite (complete, 2026-12-24)
 
@@ -866,6 +867,20 @@ parallel assignment, including nested field chains.
   cases, 46 prove cases.
 - Deferred: symbolic/parameter list elements, bounds reasoning, overlapping
   aliasing, strings, and user-call effects.
+
+## M3.31 — Proof-lite `.clone()` evaluation (D059) — complete
+
+Goal: model `.clone()` on modeled values as an independent symbolic value
+copy so clone-backed reads, lengths, and `match` scrutinees work.
+
+- `.clone()` evaluates to the inner modeled symbol; cloned list/struct/enum
+  mutations affect only the clone, and cloned parameter lists preserve length
+  while keeping elements unknown. Canonical details/tests:
+  `docs/decisions.md` D059.
+- Exit (measured 2026-12-25): prove fixtures `clone_proved`, `clone_failed`,
+  `clone_unknown`; full gate (host `clang-19`): 72 compiler unit tests, 92 UI
+  cases, 17 run cases, 32 oracle cases, 16 trace cases, 49 prove cases.
+- Deferred: strings, parameter/symbolic list elements, and user-call effects.
 
 ## M4 — Packaging and polish
 

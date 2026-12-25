@@ -348,9 +348,10 @@ def main():
   field-chain place assignment/compound/swap/parallel targets on modeled
   fields are modeled with field-symbol structs (D055/D056); unmodeled fields
   (such as `Str`) and out-of-fragment places stay `unknown`; constant-index
-  list-element places update literal-backed lists (D058). Loops without
-  invariants, calls, non-linear multiplication, `/`, `%`, strings, and
-  symbolic list indexing are out of fragment and yield `unknown`.
+  list-element places update literal-backed lists (D058), and `.clone()`
+  preserves a modeled value for reads and `match` scrutinees (D059). Loops
+  without invariants, calls, non-linear multiplication, `/`, `%`, strings,
+  and symbolic list indexing are out of fragment and yield `unknown`.
   The solver is in-tree
   and deterministic (exact rational Fourier–Motzkin elimination plus
   branch-and-bound integer search with `i64` variable bounds, checked `i128`

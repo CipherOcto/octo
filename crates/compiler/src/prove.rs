@@ -473,7 +473,8 @@ fn eval_expr(expr: &Expr, env: &BTreeMap<u32, Sym>) -> Option<Sym> {
             let index = usize::try_from(index).ok()?;
             items.get(index)?.clone()
         }
-        ExprKind::Str(_) | ExprKind::ReverseCall { .. } | ExprKind::Clone { .. } => None,
+        ExprKind::Clone { expr } => eval_expr(expr, env),
+        ExprKind::Str(_) | ExprKind::ReverseCall { .. } => None,
     }
 }
 

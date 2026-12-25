@@ -1,0 +1,60 @@
+struct Point:
+    x: Int
+    y: Bool
+
+def clone_list() -> Bool:
+    ensures result == True
+    xs = [1, 2]
+    ys = xs.clone()
+    ys[0] = 9
+    return xs[0] == 1 and ys[0] == 9
+
+def clone_enum() -> Int:
+    ensures result == 5
+    o = Some(5)
+    match o.clone():
+        case Some(v):
+            return v
+        case None:
+            return 0
+
+def clone_struct() -> Bool:
+    ensures result == True
+    p = Point(1, True)
+    q = p.clone()
+    q.x = 7
+    return p.x == 1 and q.x == 7
+
+def clone_int() -> Int:
+    ensures result == 4
+    x = 4
+    y = x.clone()
+    return y
+
+def clone_param(p: Point) -> Bool:
+    ensures result == True
+    q = p.clone()
+    q.x = p.x + 1
+    return p.x == p.x and q.x == p.x + 1
+
+def clone_len(xs: List[Int]) -> Int:
+    ensures result == len(xs)
+    ys = xs.clone()
+    return len(ys)
+
+def classify_clone(o: Option[Int]) -> Int:
+    ensures result >= 0
+    match o.clone():
+        case Some(v):
+            return 1
+        case None:
+            return 0
+
+def main():
+    print(clone_list())
+    print(clone_enum())
+    print(clone_struct())
+    print(clone_int())
+    print(clone_param(Point(1, True)))
+    print(clone_len([1, 2]))
+    print(classify_clone(Some(1)))

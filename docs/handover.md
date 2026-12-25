@@ -25,7 +25,8 @@ and list lengths (D052), M3.25 reverse boolean operator methods
 M3.27 proof-lite struct and field-place modeling (D055), and M3.28
 proof-lite field targets for swap and parallel assignment (D056), and M3.29
 proof-lite list element values for constant-index reads (D057), and M3.30
-proof-lite list-element places for constant-index updates (D058).**
+proof-lite list-element places for constant-index updates (D058), and M3.31
+proof-lite `.clone()` evaluation (D059).**
 The compiler handles the core typed
 language, structs, enums, `match`, prelude `Option`/`Result`, `List[T]`, owned
 `Str`, moves/`.clone()`, `ref`/`mut ref` parameter borrowing, struct and enum
@@ -46,7 +47,7 @@ host-compatible runtime archive, and native Rust ABI interop through
 from the same textual IR (`--library --target wasm32-unknown-unknown`). It
 compiles natively via textual LLVM IR and also runs on a MIR trace/oracle
 interpreter. See `docs/decisions.md` for the decision audit trail
-(D001–D058).
+(D001–D059).
 
 ## Where we left off
 
@@ -686,6 +687,13 @@ typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
   symbolic/out-of-bounds indices, and unmodeled fields stay `unknown`.
   Canonical details/tests: `docs/decisions.md` D058.
 
+### Proof-lite clone slice (D059)
+
+- Proof-lite evaluates `.clone()` on modeled values as an independent symbolic
+  copy (compiled list/struct/enum/Int values), enabling clone-backed reads and
+  `match` scrutinees while keeping unmodeled values unknown. Canonical
+  details/tests: `docs/decisions.md` D059.
+
 ### M3 additions
 
 - **Front end** (`diag.rs`, `lexer.rs`, `ast.rs`, `parser.rs`):
@@ -1162,8 +1170,7 @@ range-`for` invariant modeling (D051), proof-lite `for ... in list`
 list-length/invariant modeling (D052), reverse boolean operator methods
 (D053), proof-lite `match` modeling (D054), and proof-lite struct/field-place
 modeling (D055), and proof-lite field targets for swap/parallel assignment
-(D056), and proof-lite list element values for constant-index reads (D057), and proof-lite list-element places for constant-index updates (D058).
-Re-run
+(D056), and proof-lite list element values for constant-index reads (D057), and proof-lite list-element places for constant-index updates (D058), and proof-lite `.clone()` evaluation (D059). Re-run
 `./scripts/ci.sh` after changes;
 keep module object caching
 deferred until real module boundaries exist. The freestanding wasm32 exporter
@@ -1181,11 +1188,11 @@ design/plan/handover in the same change.
 - Closures; traits, reverse in-place/unary operators, field/list-element
   targets for overloaded compound operators, short-circuit user `and`/`or`,
   or overloading built-in types, tuple/pattern destructuring, and user
-  generics (D037–D058). Proof-lite still treats parameter/symbolic list
-  elements, match scrutinees on calls/`.clone()`, enum equality/discriminant
+  generics (D037–D059). Proof-lite still treats parameter/symbolic list
+  elements, match scrutinees on calls, enum equality/discriminant
   inspection, symbolic-index places, string fields, `/`/`%`/non-linear
   arithmetic, and user-call effects as out of fragment
-  (D048/D049/D051/D052/D054/D055/D056/D057/D058).
+  (D048/D049/D051/D052/D054/D055/D056/D057/D058/D059).
 - User-defined generics and monomorphization.
 - Separate CFG MIR (deferred past M3; structured MIR + `Check` suffices).
 - Module object cache (needs module boundaries). Native executable
@@ -1205,7 +1212,8 @@ design/plan/handover in the same change.
   proof-lite struct/field-place modeling (D055), and proof-lite field targets
   for swap/parallel assignment (D056), and proof-lite list element values for
   constant-index reads (D057), and proof-lite list-element places for
-  constant-index updates (D058) are done.
+  constant-index updates (D058), and proof-lite `.clone()` evaluation (D059)
+  are done.
 - CI follow-ups: Windows/macOS runners, sanitizers, coverage, Cargo/apt
   caching, aarch64, and running the workflow on a hosted remote (no remote
   exists here).

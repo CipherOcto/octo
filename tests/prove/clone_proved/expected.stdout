@@ -1,0 +1,8 @@
+clone_list: ensures `result == true`: proved
+clone_enum: ensures `result == 5`: proved
+clone_struct: ensures `result == true`: proved
+clone_int: ensures `result == 4`: proved
+clone_param: ensures `result == true`: proved
+clone_len: ensures `result == len(xs)`: proved
+classify_clone: ensures `result >= 0`: proved
+summary: 7 proved, 0 failed, 0 unknown

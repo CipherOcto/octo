@@ -1,0 +1,7 @@
+def parallel_local_failed(x: Int, y: Int) -> Int:
+    ensures result == y
+    x, y = y, x
+    return x
+
+def main():
+    print(parallel_local_failed(1, 2))

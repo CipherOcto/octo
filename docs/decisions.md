@@ -1672,7 +1672,7 @@ Solution implemented in the driver/compiler:
   `AssignPlace` statements with hidden temps (no new MIR opcode); LLVM,
   interpreter, drops, and trace reuse those statements (trace logs each target
   assignment in order). Proof-lite reports `unknown` and havocs all target
-  roots.
+  roots (whole-local modeled parallel assignment was added later in D049).
 - **Tests (measured 2026-12-25):** parser test for two- and three-target
   parallel statements and count/target syntax diagnostics; resolver test for
   local/field/multi-target lowering plus type and immutable-ref diagnostics;
@@ -1916,3 +1916,29 @@ Solution implemented in the driver/compiler:
 - **Deferred:** proof-lite modeling of field/index place updates, parallel
   assignment, `/`/`%`/non-linear arithmetic, strings/structs/enums, and
   user-call effects.
+
+## D049 — Proof-lite models whole-local parallel assignment — 2026-12-25 — accepted, measured
+
+- **Surface/fragment:** proof-lite now models parallel assignment (D043) when
+  every target is a plain local and every RHS expression evaluates in the
+  linear fragment. All RHS expressions are evaluated against the
+  pre-statement environment (parallel semantics), then the modeled symbols
+  are stored left-to-right into the target locals. The exact reversed
+  two-place form remains D042 `Swap` and keeps its exchange modeling.
+- **Out of fragment:** any field/list-element target, or any missing/
+  out-of-fragment target or RHS symbol, removes all target roots and marks the
+  state `unknown`, preserving conservative loop havoc behavior.
+- **Implementation:** `prove.rs` replaces the blanket `ParallelAssign`
+  unknown/havoc branch with whole-local parallel evaluation and left-to-right
+  stores; no HIR, MIR, LLVM, interpreter, or borrow-checker changes.
+- **Tests (measured 2026-12-25):** prove fixtures `parallel_proved` (3-way
+  whole-local rotation with linear arithmetic proved), `parallel_local_failed`
+  (wrong post-state expectation reported `failed`), `parallel_local_unknown`
+  (whole-local targets with an out-of-fragment `/` RHS stay `unknown`), and
+  `parallel_unknown` converted to a field-target form (`p.x, p.y = p.y,
+  p.x + 1`) to retain place-chain `unknown` coverage; full prove suite is 23
+  cases; full workspace tests and `cargo fmt --all -- --check` pass (host
+  `clang-19`: 70 compiler unit tests, 84 UI cases, 15 run cases, 30 oracle
+  cases, 14 trace cases, 23 prove cases).
+- **Deferred:** proof-lite modeling of field/index place updates, `/`/`%`/
+  non-linear arithmetic, strings/structs/enums, and user-call effects.

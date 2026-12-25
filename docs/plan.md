@@ -112,7 +112,8 @@ Struct methods and closures were deferred beyond M2 (struct methods were added i
 reverse operator dispatch plus automatic `!=` in M3.17/D045, and in-place
 compound operator methods in M3.18/D046, compound-assignment binary
 fallback in M3.19/D047, and proof-lite whole-local compound/swap modeling in
-M3.20/D048; closures remain deferred), as do user generics.
+M3.20/D048, proof-lite whole-local parallel-assignment modeling in
+M3.21/D049; closures remain deferred), as do user generics.
 
 ## M3 — Contracts and proof-lite (complete, 2026-12-24)
 
@@ -478,7 +479,8 @@ MIR opcodes or ownership paths.
   through ordinary `Assign`/`AssignPlace` semantics: old affine targets drop
   before storing, affine RHS values move, whole-local targets become live
   again, and each index is evaluated once. Proof-lite reports `unknown` and
-  havocs all target roots; trace logs each target assignment in order.
+  havocs all target roots (whole-local modeled parallel assignment was added
+  later in M3.21/D049); trace logs each target assignment in order.
 - Exit (measured 2026-12-25): parser/resolver parallel-assignment tests;
   `tests/run/parallel_assign` and `tests/oracle/parallel_assign` (3-way
   rotation, affine string rotation, field/index targets, RHS-before-index
@@ -669,6 +671,25 @@ lowering.
 - Deferred: proof-lite modeling of field/index place updates, parallel
   assignment, `/`/`%`/non-linear arithmetic, strings/structs/enums, and
   user-call effects.
+
+## M3.21 — Proof-lite whole-local parallel assignment (D049) — complete
+
+Goal: model whole-local parallel assignment (D043) in proof-lite using the
+existing linear fragment while preserving conservative havoc for place chains.
+
+- When every target is a plain local and every RHS expression evaluates in
+  the linear fragment, evaluate all RHS expressions against the pre-statement
+  environment and store modeled symbols left-to-right; the reversed two-place
+  form remains D042 swap modeling.
+- Any field/list-element target or missing/out-of-fragment target/RHS symbol
+  removes all target roots and marks the state `unknown`.
+- Exit (measured 2026-12-25): prove fixtures `parallel_proved`,
+  `parallel_local_failed`, `parallel_local_unknown`, and `parallel_unknown`
+  converted to field targets; prove suite 23 cases; full workspace tests and
+  `cargo fmt --all -- --check` pass (host `clang-19`: 70 compiler unit tests,
+  84 UI cases, 15 run cases, 30 oracle cases, 14 trace cases, 23 prove cases).
+- Deferred: proof-lite modeling of field/index place updates, `/`/`%`/
+  non-linear arithmetic, strings/structs/enums, and user-call effects.
 
 ## M4 — Packaging and polish
 

@@ -1,0 +1,8 @@
+def parallel_proved(a: Int, b: Int, c: Int, captured: Int) -> Int:
+    ensures result == captured
+    captured = b * 100 + c * 10 + a
+    a, b, c = b, c, a
+    return a * 100 + b * 10 + c
+
+def main():
+    print(parallel_proved(1, 2, 3, 0))

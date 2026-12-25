@@ -108,7 +108,10 @@ silently drift.
   left-to-right, then target indices left-to-right, then stores left-to-right
   through ordinary `Assign`/`AssignPlace` drop/move semantics (no new MIR
   opcode), while the reversed two-place form stays D042 `Swap`. Proof-lite
-  reports `unknown` and havocs all target roots. Do not add tuple/pattern
+  models whole-local parallel assignment against the pre-statement
+  environment and stores left-to-right, while place-chain targets and
+  out-of-fragment values report `unknown` and havoc all target roots (D049).
+  Do not add tuple/pattern
   destructuring, swap expressions, annotation on place targets, custom
   indexing, or assignment through temporaries/call results without a new
   recorded decision and tests.

@@ -15,8 +15,10 @@
 //!   means the clause cannot evaluate to false on any non-trapping execution
 //!   in the fragment; overflow traps are separately enforced at runtime.
 //! - Whole-local built-in compound assignment (`+=`, `-=`, `*=`) and
-//!   whole-local swap exchange modeled symbols; `/`, `%`, `Str`, field/index
-//!   places, and parallel assignment are out of fragment (`unknown`).
+//!   whole-local swap exchange modeled symbols; whole-local parallel
+//!   assignment evaluates modeled RHS values against the pre-statement
+//!   environment and then stores them left-to-right. `/`, `%`, `Str`, and
+//!   field/index places remain out of fragment (`unknown`).
 //! - `if`/`return` paths are split and tracked with path conditions.
 //! - `while` loops are analyzed only with explicit `invariant` clauses; entry
 //!   and preservation obligations are checked and the invariant is assumed on
@@ -645,20 +647,46 @@ impl<'a> ExecCtx<'a> {
                     ..Flow::default()
                 }
             }
-            Stmt::ParallelAssign { targets, .. } => {
-                let roots: Vec<Option<u32>> = targets.iter().map(Expr::place_root_local).collect();
+            Stmt::ParallelAssign {
+                targets, values, ..
+            } => {
                 let normal = states
                     .into_iter()
                     .map(|mut state| {
                         if !state.ok {
                             return state;
                         }
-                        for root in &roots {
-                            if let Some(id) = root {
-                                state.env.remove(id);
-                            }
+                        let roots: Vec<Option<u32>> =
+                            targets.iter().map(Expr::place_root_local).collect();
+                        let mut local_targets = Vec::with_capacity(targets.len());
+                        for target in targets {
+                            let ExprKind::Local(id) = &target.kind else {
+                                for root in roots {
+                                    if let Some(id) = root {
+                                        state.env.remove(&id);
+                                    }
+                                }
+                                return state.unknown();
+                            };
+                            local_targets.push(*id as u32);
                         }
-                        state.unknown()
+                        // Parallel semantics: evaluate every RHS against the
+                        // pre-statement environment before storing left-to-right
+                        // (D043/D049).
+                        let mut results = Vec::with_capacity(values.len());
+                        for value in values {
+                            let Some(sym) = eval_expr(value, &state.env) else {
+                                for id in local_targets {
+                                    state.env.remove(&id);
+                                }
+                                return state.unknown();
+                            };
+                            results.push(sym);
+                        }
+                        for (id, sym) in local_targets.into_iter().zip(results) {
+                            state.env.insert(id, sym);
+                        }
+                        state
                     })
                     .collect();
                 Flow {

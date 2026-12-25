@@ -47,8 +47,9 @@ associated functions (`def Type.name(args...)`, D041), swap statements
 reverse operator dispatch via `op_r*` methods with automatic `!=` from
 `op_eq` (D045), in-place compound-assignment operator methods `op_iadd`/
 `op_isub`/`op_imul`/`op_idiv`/`op_imod` (D046), and compound-assignment
-binary operator method fallback (D047), and proof-lite modeling of
-whole-local built-in compound assignment and swap (D048). M4
+binary operator method fallback (D047), proof-lite modeling of whole-local
+built-in compound assignment and swap (D048), and proof-lite modeling of
+whole-local parallel assignment (D049). M4
 packaging and polish is complete; deferred work is tracked in
 [docs/plan.md](docs/plan.md) and [docs/handover.md](docs/handover.md).
 
@@ -57,7 +58,7 @@ Measured on the current host (2026-12-25): `cargo test --workspace` passes
 `rust_native.rs` tests, 3 `wasm.rs` tests, 5 CLI `cache.rs` tests, 6 CLI
 `strip.rs` tests, 5 CLI `manifest.rs` tests, 7 CLI `fmt.rs` tests, 7 CLI
 `m0.rs` integration tests, 1 oracle suite test over 30 cases, 1 trace suite
-test over 14 cases, 1 prove suite test over 20 cases, 5 test-runner tests over 2
+test over 14 cases, 1 prove suite test over 23 cases, 5 test-runner tests over 2
 golden cases plus `--list`/`-k`/no-match/usage coverage); `cargo fmt --all --
 --check` is clean. Fixtures: 84 UI cases, 15
 run cases, native snake->Rust interop goldens (including the two-bridge
@@ -255,8 +256,9 @@ method exists, `target op= value` falls back to D044/D045 binary operator
 dispatch and assigns the result back to the variable target when it matches
 the target type (D047). Proof-lite models whole-local built-in compound
 assignment (`+=`, `-=`, `*=`) and whole-local swap in its linear fragment,
-while field/list targets and parallel assignment remain `unknown` (D048).
-Imports are relative
+models whole-local parallel assignment against the pre-statement environment,
+and treats field/list targets and out-of-fragment values as `unknown`
+(D048/D049). Imports are relative
 paths merged into one flat namespace; `import prelude` loads the embedded
 snake prelude. Full decisions are in
 [docs/decisions.md](docs/decisions.md).
@@ -268,7 +270,7 @@ snake prelude. Full decisions are in
    post-M4 directions.
 3. [docs/design.md](docs/design.md) — language, pipeline, toolchain, and
    deliberate non-goals.
-4. [docs/decisions.md](docs/decisions.md) — decision audit trail (D001–D048).
+4. [docs/decisions.md](docs/decisions.md) — decision audit trail (D001–D049).
 5. [docs/plan.md](docs/plan.md) — milestones with exit criteria.
 6. [docs/research-notes.md](docs/research-notes.md) — what was learned from the
    Blood, Rattle, Ahsare, and Rust sibling exploration that shaped the design.

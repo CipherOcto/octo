@@ -289,8 +289,10 @@ def main():
   left-to-right through ordinary `Assign`/`AssignPlace` semantics (old affine
   targets drop before storing, affine RHS values move, whole-local targets
   become live again). HIR `Stmt::ParallelAssign` lowers to existing MIR
-  statements with no new opcode; trace logs each target assignment in order,
-  and proof-lite reports `unknown` and havocs all target roots.
+  statements with no new opcode; trace logs each target assignment in order.
+  Proof-lite evaluates whole-local modeled parallel assignment against the
+  pre-statement environment and stores left-to-right; field/list targets and
+  out-of-fragment values report `unknown` and havoc all target roots (D049).
 - No GC. Drop of owned values is deterministic at scope exit in reverse
   declaration order, including early `return`, `break`, and `continue`; match
   bindings drop at arm exit; moved-from locals do not drop again; value
@@ -1014,7 +1016,16 @@ Resolved during the post-M4 proof-lite compound/swap slice (rationale in
   `*=` on modeled `Int` with constant multiplication) and whole-local swap
   (`Int`/`Bool` modeled symbols) by sharing `eval_binary` and exchanging
   environment symbols; field/list-element targets, `/=`/`%=`/`Str`, and
-  parallel assignment remain `unknown` (D048).
+  parallel assignment remain `unknown` (D048; whole-local parallel assignment
+  modeled in D049).
+
+Resolved during the post-M4 proof-lite parallel-assignment slice (rationale in
+`docs/decisions.md`):
+
+- Proof-lite models whole-local parallel assignment by evaluating all RHS
+  expressions against the pre-statement environment and storing modeled
+  symbols left-to-right; field/list targets and out-of-fragment values remain
+  `unknown` and havoc all target roots (D049).
 
 Still open for later milestones:
 

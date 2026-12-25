@@ -16,7 +16,8 @@ swap statements (D042), M3.15 multi-target parallel assignment (D043), and
 M3.16 operator overloading (D044), M3.17 reverse operator dispatch plus
 automatic `!=` (D045), M3.18 in-place compound-assignment operator methods
 (D046), M3.19 compound-assignment binary operator fallback (D047), and
-M3.20 proof-lite whole-local compound assignment and swap modeling (D048).**
+M3.20 proof-lite whole-local compound assignment and swap modeling (D048),
+and M3.21 proof-lite whole-local parallel-assignment modeling (D049).**
 The compiler handles the core typed
 language, structs, enums, `match`, prelude `Option`/`Result`, `List[T]`, owned
 `Str`, moves/`.clone()`, `ref`/`mut ref` parameter borrowing, struct and enum
@@ -37,7 +38,7 @@ host-compatible runtime archive, and native Rust ABI interop through
 from the same textual IR (`--library --target wasm32-unknown-unknown`). It
 compiles natively via textual LLVM IR and also runs on a MIR trace/oracle
 interpreter. See `docs/decisions.md` for the decision audit trail
-(D001–D048).
+(D001–D049).
 
 ## Where we left off
 
@@ -437,7 +438,8 @@ typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
   opcode). Old affine targets drop before storing, affine RHS values move,
   whole-local targets overwrite previously moved locals, and each index is
   evaluated once. Trace logs each target assignment in order; proof-lite
-  reports `unknown` and havocs all target roots; the formatter needs no
+  reports `unknown` and havocs all target roots for place chains (whole-local
+  parallel assignment was modeled later in D049); the formatter needs no
   special case.
 - **Tests/examples (measured 2026-12-25):** parser test for parallel
   statements and count/target diagnostics; resolver test for parallel lowering
@@ -577,14 +579,31 @@ typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
   right)` shared with `ExprKind::Binary`.
 - **Out of fragment:** `/=`/`%=`, `Str +=`, field/list-element compound
   targets, field/list-element swap targets, and parallel assignment remain
-  `unknown` and remove/havoc relevant roots. A whole-local compound on a
+  `unknown` and remove/havoc relevant roots (whole-local parallel assignment
+  was modeled later in D049). A whole-local compound on a
   missing/out-of-fragment symbol removes the target and marks the state
   unknown; a whole-local swap with a missing symbol removes both roots and
   marks the state unknown. No HIR/MIR/LLVM/interpreter changes.
 - **Tests/examples (measured 2026-12-25):** prove fixtures
   `compound_local_proved`, `compound_local_failed`, `compound_local_unknown`,
   `swap_proved`, and `swap_unknown` rewritten as a field swap to retain
-  place-chain unknown coverage; full prove suite 20 cases.
+  place-chain unknown coverage; full prove suite 20 cases at D048 (23 after
+  D049).
+
+### Proof-lite whole-local parallel-assignment slice (D049)
+
+- **Surface/fragment:** proof-lite models parallel assignment when every
+  target is a plain local and every RHS expression evaluates in the linear
+  fragment. All RHS expressions evaluate against the pre-statement
+  environment (parallel semantics), then modeled symbols are stored
+  left-to-right; the reversed two-place form remains D042 swap modeling.
+- **Out of fragment:** any field/list-element target or missing/
+  out-of-fragment target or RHS symbol removes all target roots and marks the
+  state `unknown`. No HIR/MIR/LLVM/interpreter changes.
+- **Tests/examples (measured 2026-12-25):** prove fixtures `parallel_proved`,
+  `parallel_local_failed`, `parallel_local_unknown`, and `parallel_unknown`
+  rewritten as a field-target form to retain place-chain unknown coverage;
+  full prove suite 23 cases.
 
 ### M3 additions
 
@@ -706,11 +725,11 @@ formatter compound-assignment tests + enum-method resolver test +
 associated-function resolver test + parser/resolver swap tests +
 parser/resolver parallel-assignment tests + operator-overloading,
 reverse-operator, compound-operator, and compound-fallback resolver tests;
-proof-lite whole-local compound/swap fixtures), 5
+proof-lite whole-local compound/swap/parallel fixtures), 5
 `interop.rs` tests, 2 `rust_to_snake.rs` tests, 3 `rust_native.rs` tests, 3
 `wasm.rs` tests, 5 `cache.rs` tests, 6 `strip.rs` tests, 5 `manifest.rs`
 tests, 7 `fmt.rs` tests, 7 CLI `m0.rs` tests, 1 oracle suite test (30 cases),
-1 trace suite test (14 cases), 1 prove suite test (20 cases), and 5
+1 trace suite test (14 cases), 1 prove suite test (23 cases), and 5
 test-runner tests (2 golden cases plus `--list`/`-k`/no-match/usage coverage);
 `cargo fmt --all -- --check` is clean. Fixtures: 84 UI cases (including
 `extern_list_move`,
@@ -755,9 +774,9 @@ assertions); recorded timings (2026-12-25, debug binary, 9 samples on
 `examples/fib.snake`): check ~0.99 ms median, emit-ir ~1.06 ms, cold
 build/run ~81/83 ms, warm build/run ~18 ms (see `docs/benchmarks.md`). No
 performance budgets are enforced. The Clang/LLVM matrix measured green on
-host `clang-19` 19.1.7 (current D048 suite) and in a Debian bookworm
+host `clang-19` 19.1.7 (current D049 suite) and in a Debian bookworm
 container with `clang-20` 20.1.8 and `clang-23` 23.1.9 (container legs last
-re-measured after D046; host only since D047/D048 — see `docs/ci-matrix.md`);
+re-measured after D046; host only since D047–D049 — see `docs/ci-matrix.md`);
 `.github/workflows/ci.yml` was linted with `actionlint 1.7.7`
 and has not run on a hosted GitHub remote (none configured) — see
 `docs/ci-matrix.md`.
@@ -845,8 +864,11 @@ and has not run on a hosted GitHub remote (none configured) — see
   drop before storing and whole-local targets become live again. Borrow
   checking validates target roots before RHS, evaluates RHS left-to-right
   with per-target move mode, then checks chain roots/index expressions after
-  RHS. Proof-lite marks all target roots modified and reports `unknown`.
-  Trace shows each target assignment in order (hidden temps are filtered).
+  RHS. Proof-lite models whole-local parallel assignment against the
+  pre-statement environment and stores left-to-right (D049), while chain
+  targets and out-of-fragment values mark all target roots modified and report
+  `unknown`. Trace shows each target assignment in order (hidden temps are
+  filtered).
   Do not add tuple/pattern destructuring, assignment declaring locals, or
   swap expressions without a new decision/tests.
 - **Operator overloading (D044):** user structs/enums dispatch `+ - * / %
@@ -1082,8 +1104,9 @@ transfer), struct methods (D037), field/list-element place assignment
 functions (D041), swap statements (D042), parallel assignment (D043),
 operator overloading (D044), reverse operator dispatch plus automatic `!=`
 (D045), in-place compound-assignment operator methods (D046),
-compound-assignment binary operator fallback (D047), and proof-lite
-whole-local compound/swap modeling (D048). Re-run
+compound-assignment binary operator fallback (D047), proof-lite whole-local
+compound/swap modeling (D048), and proof-lite whole-local parallel-assignment
+modeling (D049). Re-run
 `./scripts/ci.sh` after changes;
 keep module object caching
 deferred until real module boundaries exist. The freestanding wasm32 exporter
@@ -1093,7 +1116,7 @@ reporting intact. Rust interop is at M3.5–M3.8 (D016–D028, D036); do not
 silently widen its ABI or automate Cargo without a new recorded decision and
 tests. The native Rust ABI stays pinned to the measured rustc profile until a
 new decision says otherwise. Pick the next slice from the deferred list
-below, record a new decision (D049+) with tests, and update
+below, record a new decision (D050+) with tests, and update
 design/plan/handover in the same change.
 
 ## Deferred items
@@ -1101,9 +1124,9 @@ design/plan/handover in the same change.
 - Closures; traits, reverse in-place or reverse unary operators,
   field/list-element targets for overloaded compound operators, overloadable
   `and`/`or`, or overloading built-in types, tuple/pattern destructuring, and
-  user generics (D037–D048). Proof-lite still treats field/index place updates,
-  parallel assignment, `/`/`%`/non-linear arithmetic, strings/structs/enums,
-  and user-call effects as out of fragment (D048).
+  user generics (D037–D049). Proof-lite still treats field/index place
+  updates, `/`/`%`/non-linear arithmetic, strings/structs/enums, and
+  user-call effects as out of fragment (D048/D049).
 - User-defined generics and monomorphization.
 - Separate CFG MIR (deferred past M3; structured MIR + `Check` suffices).
 - Module object cache (needs module boundaries). Native executable
@@ -1114,8 +1137,9 @@ design/plan/handover in the same change.
   enum methods (D040), associated functions (D041), swap statements (D042),
   parallel assignment (D043), operator overloading (D044), reverse operator
   dispatch plus automatic `!=` (D045), in-place compound-assignment operator
-  methods (D046), compound-assignment binary operator fallback (D047), and
-  proof-lite whole-local compound/swap modeling (D048) are done.
+  methods (D046), compound-assignment binary operator fallback (D047),
+  proof-lite whole-local compound/swap modeling (D048), and proof-lite
+  whole-local parallel-assignment modeling (D049) are done.
 - CI follow-ups: Windows/macOS runners, sanitizers, coverage, Cargo/apt
   caching, aarch64, and running the workflow on a hosted remote (no remote
   exists here).

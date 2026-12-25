@@ -1,0 +1,2 @@
+parallel_proved: ensures `result == captured`: proved
+summary: 1 proved, 0 failed, 0 unknown

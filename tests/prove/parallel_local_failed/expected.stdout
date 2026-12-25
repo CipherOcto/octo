@@ -1,0 +1,2 @@
+parallel_local_failed: ensures `result == y`: failed
+summary: 0 proved, 1 failed, 0 unknown

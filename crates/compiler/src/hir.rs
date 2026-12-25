@@ -392,9 +392,11 @@ pub enum ExprKind {
     },
     /// Short-circuit reverse boolean operator call `operand op receiver`
     /// for `op_rand`/`op_ror` on a user right operand with a `Bool` left
-    /// operand (D084). The left operand is evaluated once; the receiver and
-    /// call are skipped when the left value decides the result, otherwise
-    /// the method receives `[receiver, left]` like `ReverseCall`.
+    /// operand (D084/D087, including `ref`/`mut ref Bool` left parameters
+    /// passed from a variable). The left operand value is evaluated once;
+    /// the receiver and call are skipped when that value decides the result,
+    /// otherwise the method receives `[receiver, left]` like `ReverseCall`
+    /// (by value or by reference according to the operand parameter mode).
     ShortCircuitReverseCall {
         callee: FunctionId,
         receiver: Box<Expr>,

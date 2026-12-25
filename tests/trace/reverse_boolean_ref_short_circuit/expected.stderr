@@ -1,0 +1,46 @@
+call main() | locals: (none)
+assign a = false | locals: a=false
+print false
+assign b = true | locals: a=false, b=true
+print true
+assign c = false | locals: a=false, b=true, c=false
+  call make_ref("c") | locals: label="c"
+  print "MAKE_REF"
+  return RefBox("c") | locals: (none)
+  call RefBox.op_ror(RefBox("c"), false) | locals: self=RefBox("c"), left=false
+  print "ROR_REF"
+  return false | locals: left=false
+print false
+assign d = true | locals: a=false, b=true, c=false, d=true
+  call make_ref("d") | locals: label="d"
+  print "MAKE_REF"
+  return RefBox("d") | locals: (none)
+  call RefBox.op_rand(RefBox("d"), true) | locals: self=RefBox("d"), left=true
+  print "RAND_REF"
+  return true | locals: left=true
+print true
+assign e = false | locals: a=false, b=true, c=false, d=true, e=false
+print false
+assign f = true | locals: a=false, b=true, c=false, d=true, e=false, f=true
+print true
+assign g = false | locals: a=false, b=true, c=false, d=true, e=false, f=true, g=false
+  call make_mut("g") | locals: label="g"
+  print "MAKE_MUT"
+  return MutBox("g") | locals: (none)
+  call MutBox.op_ror(MutBox("g"), false) | locals: self=MutBox("g"), left=false
+  print "MUT_ROR"
+  return false | locals: left=false
+print false
+assign h = true | locals: a=false, b=true, c=false, d=true, e=false, f=true, g=false, h=true
+  call make_mut("h") | locals: label="h"
+  print "MAKE_MUT"
+  return MutBox("h") | locals: (none)
+  call MutBox.op_rand(MutBox("h"), true) | locals: self=MutBox("h"), left=true
+  print "MUT_RAND"
+  return true | locals: left=true
+print true
+  call Num.op_rand(Num(1), 1) | locals: self=Num(1), left=1
+  print "INT_RAND"
+  return true | locals: self=Num(1), left=1
+print true
+return | locals: a=false, b=true, c=false, d=true, e=false, f=true, g=false, h=true

@@ -49,8 +49,9 @@ proof-lite flattened string concatenation origins (D081), M3.54 proof-lite
 length-aware unknown-content string equality (D082), and M3.55 deterministic
 symmetric opaque string predicates (D083), and M3.56 short-circuit reverse
 boolean operator calls (D084), and M3.57 proof-lite literal-content conflict
-axioms for string origins (D085), and M3.58 proof-lite string-origin equality
-congruence/transitivity (D086).**
+axioms for string origins (D085), M3.58 proof-lite string-origin equality
+congruence/transitivity (D086), and M3.59 short-circuit reverse boolean calls
+with ref-Bool operands (D087).**
 The Clang 20/23 Debian container legs were re-measured green after D068 with
 the same full workspace suite (`./scripts/ci.sh clang-20` and
 `./scripts/ci.sh clang-23`); see `docs/ci-matrix.md`.
@@ -74,7 +75,7 @@ host-compatible runtime archive, and native Rust ABI interop through
 from the same textual IR (`--library --target wasm32-unknown-unknown`). It
 compiles natively via textual LLVM IR and also runs on a MIR trace/oracle
 interpreter. See `docs/decisions.md` for the decision audit trail
-(D001–D086).
+(D001–D087).
 
 ## Where we left off
 
@@ -669,10 +670,10 @@ typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
 
 - `Bool and value`/`Bool or value` dispatch to reverse `op_rand`/`op_ror`
   methods on a user right type after built-in/forward dispatch, via HIR
-  `ReverseCall` (left evaluated first), requiring `Bool` returns; D084 later
-  added short-circuiting for by-value Bool left parameters via HIR
-  `ShortCircuitReverseCall`. Built-in Bool short-circuit unchanged. Canonical
-  details/tests: `docs/decisions.md` D053, D084.
+  `ReverseCall` (left evaluated first), requiring `Bool` returns; D084/D087
+  later added short-circuiting for Bool left parameters (value, `ref`, and
+  `mut ref`) via HIR `ShortCircuitReverseCall`. Built-in Bool short-circuit
+  unchanged. Canonical details/tests: `docs/decisions.md` D053, D084, D087.
 
 ### Proof-lite `match` slice (D054)
 
@@ -939,6 +940,15 @@ typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
   literal conflicts are the shared-anchor special case; unrelated third
   origins stay `unknown`. Canonical details/tests: `docs/decisions.md` D086.
 
+### Ref-Bool reverse boolean short-circuit slice (D087)
+
+- Reverse `op_rand`/`op_ror` now short-circuit for `Bool` left parameters in
+  value, `ref`, and `mut ref` modes: the left value is read once, decisive
+  `False and` / `True or` skips the receiver/call, and a taken call passes a
+  copy or call-scoped reference according to the parameter mode. Non-Bool
+  left parameters remain eager `ReverseCall` (fixing D084's over-broad
+  classification). Canonical details/tests: `docs/decisions.md` D087.
+
 ### M3 additions
 
 - **Front end** (`diag.rs`, `lexer.rs`, `ast.rs`, `parser.rs`):
@@ -1197,8 +1207,9 @@ and has not run on a hosted GitHub remote (none configured) — see
   local assignment (D047), and built-in compound rules stay unchanged.
   `and`/`or` overload via `op_and`/`op_or` (2 params, `Bool` return, user
   left operand) as ordinary eager calls (D050), and reverse `op_rand`/
-  `op_ror` (user right operand) short-circuit with a value `Bool` left
-  parameter via HIR `ShortCircuitReverseCall` (D053, D084). Do not add
+  `op_ror` (user right operand) short-circuit with a `Bool` left parameter
+  (value, `ref`, or `mut ref`) via HIR `ShortCircuitReverseCall` (D053,
+  D084, D087). Do not add
   reverse in-place operators, field/list-element targets for overloaded
   compound operators, reverse unary operators, short-circuit forward user
   `and`/`or`, or built-in overloading without a new decision.
@@ -1433,7 +1444,7 @@ design/plan/handover in the same change.
 
 - Closures; traits, reverse in-place/unary operator methods, field/list-element
   targets for overloaded compound operators, short-circuit forward user
-  `and`/`or` (reverse Bool short-circuit is D084), or overloading built-in
+  `and`/`or` (reverse Bool short-circuit is D084/D087), or overloading built-in
   types, tuple/pattern destructuring, and user
   generics (D037–D085). Proof-lite still treats symbolic-index element paths,
   paths deeper than four steps, per-step indices `>= 256`, base indices
@@ -1483,7 +1494,8 @@ design/plan/handover in the same change.
   string equality (D082), deterministic symmetric opaque string predicates
   (D083), short-circuit reverse boolean operator calls (D084),
   proof-lite literal-content conflict axioms for string origins (D085), and
-  proof-lite string-origin equality congruence/transitivity (D086) are
+  proof-lite string-origin equality congruence/transitivity (D086), and
+  short-circuit reverse boolean calls with ref-Bool operands (D087) are
   done.
 - CI follow-ups: Windows/macOS runners, sanitizers, coverage, Cargo/apt
   caching, aarch64, and running the workflow on a hosted remote (no remote

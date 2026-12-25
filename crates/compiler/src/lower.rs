@@ -709,8 +709,10 @@ impl<'a> Lowerer<'a> {
                 (local.ty.clone(), local.kind)
             })
             .collect();
-        // The left Bool operand is evaluated once; the receiver and call run
-        // only when that value does not already decide `and`/`or` (D084).
+        // The left Bool operand value is evaluated once; the receiver and call
+        // run only when that value does not already decide `and`/`or`
+        // (D084/D087). A `ref`/`mut ref Bool` operand parameter still receives
+        // a reference to its variable, not the copied decision temporary.
         let result = self.scoped_temp(Ty::Bool, expr.span);
         let initial = op == BinOp::Or;
         out.push(Stmt::Assign {
@@ -724,6 +726,17 @@ impl<'a> Lowerer<'a> {
             local: left_temp,
             value: RValue::Copy(left_op),
         });
+        let operand_arg = match params[1].1 {
+            LocalKind::ParamValue => CallArg::Value(Operand::Local(left_temp)),
+            LocalKind::ParamRef { mutable } => {
+                let id = match &operand.kind {
+                    ExprKind::Local(id) => *id,
+                    _ => unreachable!("resolver requires a variable for ref params"),
+                };
+                CallArg::Ref { local: id, mutable }
+            }
+            LocalKind::Local => unreachable!("operand parameter is not a local"),
+        };
         let mut branch = Vec::new();
         self.push_raw_scope(Vec::new());
         let receiver_arg = self
@@ -733,7 +746,7 @@ impl<'a> Lowerer<'a> {
             local: result,
             value: RValue::Call {
                 callee: Callee::Function(callee),
-                args: vec![receiver_arg, CallArg::Value(Operand::Local(left_temp))],
+                args: vec![receiver_arg, operand_arg],
                 ret_ty: Ty::Bool,
             },
         });

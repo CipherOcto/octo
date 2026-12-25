@@ -66,8 +66,9 @@ silently drift.
   `and`/`or` lower to ordinary calls, so forward overloads do not
   short-circuit (D050); reverse `op_rand`/`op_ror` handle a user right
   operand with a `Bool` left operand (D053) and, when that operand parameter
-  is by value, short-circuit the receiver/call for decisive `False and value`
-  / `True or value` while evaluating the Bool left once (D084). Reverse
+  is `Bool` in value, `ref`, or `mut ref` mode, short-circuit the receiver/
+  call for decisive `False and value` / `True or value` while reading the
+  Bool left once (D084/D087). Reverse
   instance methods `op_radd`, `op_rsub`, `op_rmul`, `op_rdiv`, `op_rmod`,
   `op_req`, `op_rne`, `op_rlt`, `op_rle`, `op_rgt`, `op_rge`, `op_rand`, and
   `op_ror` dispatch on

@@ -3182,7 +3182,12 @@ impl<'a> FnCtx<'a> {
             self.resolve_direct_arg(lhs_ast, operand_param, &sig.name)?
         };
         let ret_ty = sig.ret_ty.clone();
-        let kind = if matches!(op, BinOp::And | BinOp::Or) && operand_is_value {
+        let operand_short_circuits = operand_param.ty == Ty::Bool
+            && matches!(
+                operand_param.mode,
+                ParamMode::Value | ParamMode::Ref | ParamMode::MutRef
+            );
+        let kind = if matches!(op, BinOp::And | BinOp::Or) && operand_short_circuits {
             hir::ExprKind::ShortCircuitReverseCall {
                 callee: id,
                 receiver: Box::new(receiver_arg),
@@ -6144,6 +6149,76 @@ mod tests {
                 .iter()
                 .any(|d| { d.code == Code::Type && d.message.contains("must take 2 parameters") })
         );
+    }
+
+    #[test]
+    fn classifies_reverse_boolean_short_circuit_by_left_param() {
+        let hir = resolve_str(
+            "struct RefBox:\n    label: Str\n\ndef RefBox.op_rand(self: RefBox, left: ref Bool) -> Bool:\n    return left\n\ndef RefBox.op_ror(self: RefBox, left: ref Bool) -> Bool:\n    return left\n\nstruct MutBox:\n    label: Str\n\ndef MutBox.op_rand(self: MutBox, left: mut ref Bool) -> Bool:\n    return left\n\ndef MutBox.op_ror(self: MutBox, left: mut ref Bool) -> Bool:\n    return left\n\nstruct Num:\n    value: Int\n\ndef Num.op_rand(self: Num, left: Int) -> Bool:\n    return left > 0\n\ndef make_ref() -> RefBox:\n    return RefBox(\"r\")\n\ndef make_mut() -> MutBox:\n    return MutBox(\"m\")\n\ndef main():\n    a = False\n    b = True\n    print(a and make_ref())\n    print(b or make_ref())\n    print(a and make_mut())\n    print(b or make_mut())\n    print(1 and Num(1))\n",
+        )
+        .unwrap();
+        fn count_expr(expr: &hir::Expr) -> (usize, usize) {
+            match &expr.kind {
+                hir::ExprKind::ShortCircuitReverseCall {
+                    receiver, operand, ..
+                } => {
+                    let (r, extra) = count_expr(receiver);
+                    let (o, operand_extra) = count_expr(operand);
+                    (1 + r + o + extra + operand_extra, 0)
+                }
+                hir::ExprKind::ReverseCall {
+                    receiver, operand, ..
+                } => {
+                    let (r, extra) = count_expr(receiver);
+                    let (o, operand_extra) = count_expr(operand);
+                    (r + o + extra + operand_extra, 1)
+                }
+                hir::ExprKind::Call { args, .. } => {
+                    let mut short = 0;
+                    let mut reverse = 0;
+                    for arg in args {
+                        let (s, r) = count_expr(arg);
+                        short += s;
+                        reverse += r;
+                    }
+                    (short, reverse)
+                }
+                hir::ExprKind::Unary { expr, .. } | hir::ExprKind::Clone { expr } => {
+                    count_expr(expr)
+                }
+                hir::ExprKind::Field { base, .. } => count_expr(base),
+                hir::ExprKind::Binary { lhs, rhs, .. } => {
+                    let (l, lr) = count_expr(lhs);
+                    let (r, rr) = count_expr(rhs);
+                    (l + r, lr + rr)
+                }
+                _ => (0, 0),
+            }
+        }
+        fn count_stmts(stmts: &[hir::Stmt]) -> (usize, usize) {
+            let mut short = 0;
+            let mut reverse = 0;
+            for stmt in stmts {
+                match stmt {
+                    hir::Stmt::Assign { expr, .. } | hir::Stmt::Expr(expr) => {
+                        let (s, r) = count_expr(expr);
+                        short += s;
+                        reverse += r;
+                    }
+                    hir::Stmt::Block { body, .. } => {
+                        let (s, r) = count_stmts(body);
+                        short += s;
+                        reverse += r;
+                    }
+                    _ => {}
+                }
+            }
+            (short, reverse)
+        }
+        let main = hir.functions.iter().find(|f| f.name == "main").unwrap();
+        let (short, reverse) = count_stmts(&main.body);
+        assert_eq!(short, 4);
+        assert_eq!(reverse, 1);
     }
 
     #[test]

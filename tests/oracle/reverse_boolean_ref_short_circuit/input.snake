@@ -1,0 +1,55 @@
+struct RefBox:
+    label: Str
+
+def RefBox.op_rand(self: RefBox, left: ref Bool) -> Bool:
+    print("RAND_REF")
+    return left
+
+def RefBox.op_ror(self: RefBox, left: ref Bool) -> Bool:
+    print("ROR_REF")
+    return left
+
+struct MutBox:
+    label: Str
+
+def MutBox.op_rand(self: MutBox, left: mut ref Bool) -> Bool:
+    print("MUT_RAND")
+    return left
+
+def MutBox.op_ror(self: MutBox, left: mut ref Bool) -> Bool:
+    print("MUT_ROR")
+    return left
+
+struct Num:
+    value: Int
+
+def Num.op_rand(self: Num, left: Int) -> Bool:
+    print("INT_RAND")
+    return left > 0
+
+def make_ref(label: Str) -> RefBox:
+    print("MAKE_REF")
+    return RefBox(label)
+
+def make_mut(label: Str) -> MutBox:
+    print("MAKE_MUT")
+    return MutBox(label)
+
+def main():
+    a = False
+    print(a and make_ref("a"))
+    b = True
+    print(b or make_ref("b"))
+    c = False
+    print(c or make_ref("c"))
+    d = True
+    print(d and make_ref("d"))
+    e = False
+    print(e and make_mut("e"))
+    f = True
+    print(f or make_mut("f"))
+    g = False
+    print(g or make_mut("g"))
+    h = True
+    print(h and make_mut("h"))
+    print(1 and Num(1))

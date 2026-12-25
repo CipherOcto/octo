@@ -3255,3 +3255,47 @@ Solution implemented in the driver/compiler:
   literal conflicts, and congruence/transitivity over enrolled origins
   (including more than 12 origins, string indexing/lexicographic ordering if
   added), and the existing proof-lite/language/ABI/CI deferred items.
+## D087 — Short-circuit reverse boolean calls with ref-Bool operands — 2026-12-25 — accepted, measured
+
+- **Surface/semantics:** reverse `op_rand`/`op_ror` calls (`Bool and/or user`
+  right operand) now short-circuit for `Bool` left parameters in all parameter
+  modes: by value, `ref`, and `mut ref`. For a `ref`/`mut ref` left parameter
+  the left expression must be a variable (existing reference argument rule);
+  its `Bool` value is read once for the short-circuit decision. When
+  `False and value` or `True or value` decides the result, the right receiver
+  and method call are skipped and the decided Bool is returned; otherwise the
+  receiver evaluates and the method receives `[receiver, left]`, with a copied
+  temporary for a by-value parameter or a call-scoped reference to the
+  original variable for `ref`/`mut ref`. D084 had narrowed short-circuiting
+  to by-value parameters and had also classified non-Bool left parameters as
+  `ShortCircuitReverseCall`; this slice gates short-circuiting on the left
+  parameter type being `Bool`, so `Int and User` with `op_rand(left: Int)`
+  remains an eager `ReverseCall`. Forward overloaded `and`/`or` remain eager.
+- **Lowering/ownership:** `resolve_reverse_binary_operator` emits
+  `ShortCircuitReverseCall` when the operator is `and`/`or` and the left
+  parameter type is `Bool`; `lower_short_circuit_reverse_call` chooses
+  `CallArg::Value(left_temp)` for a value parameter or
+  `CallArg::Ref { local, mutable }` for a reference parameter while keeping
+  the existing MIR `If` and call path. Borrow checking reuses
+  `check_reverse_call` conservatively (as if the receiver/call may run),
+  preserving call-scoped borrows and drops; no new MIR/LLVM/interpreter path
+  is added. Proof-lite continues to report user calls/
+  `ShortCircuitReverseCall` as out of fragment.
+- **Implementation:** `crates/compiler/src/resolve.rs` widens the
+  short-circuit classification and adds the Bool left-type gate;
+  `crates/compiler/src/lower.rs` builds the operand call argument according to
+  the operand parameter mode; `crates/compiler/src/hir.rs` updates the
+  `ShortCircuitReverseCall` documentation. Docs (`design.md`, `AGENTS.md`)
+  record the superseding rule.
+- **Tests (measured 2026-12-25):** new run/oracle/trace fixtures
+  `reverse_boolean_ref_short_circuit` cover skipped and called `ref Bool` and
+  `mut ref Bool` left operands (with receiver side effects and left-once
+  semantics) plus an eager `Int` left `op_rand`; new exact IR snapshot
+  `tests/ui/ir_reverse_boolean_ref_short_circuit`; new resolver unit test
+  `classifies_reverse_boolean_short_circuit_by_left_param` checks the HIR
+  variant count (4 short-circuit, 1 eager reverse). Full workspace suite and
+  `cargo fmt --all -- --check` pass (host `clang-19`: 75 compiler unit tests,
+  97 UI cases, 20 run cases, 35 oracle cases, 19 trace cases, 94 prove cases).
+- **Deferred:** forward short-circuit user `and`/`or`, reverse in-place/unary
+  operator methods, field/list-element targets for overloaded compound
+  operators, and the existing language/proof-lite/ABI/CI deferred items.

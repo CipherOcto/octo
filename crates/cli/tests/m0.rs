@@ -223,6 +223,7 @@ fn help_lists_only_implemented_options() {
         "--list",
         "prove <file>",
         "emit",
+        "fmt [--check] [<file>]",
         "--emit=ll",
         "--strip-checks <mode>",
         "-o",
@@ -241,7 +242,7 @@ fn help_lists_only_implemented_options() {
             "help missing `{expected}`:\n{help}"
         );
     }
-    for unimplemented in ["--trace", "--emit=ast", "--emit=hir", "fmt"] {
+    for unimplemented in ["--trace", "--emit=ast", "--emit=hir"] {
         assert!(
             !help.contains(unimplemented),
             "help advertises unimplemented `{unimplemented}`:\n{help}"

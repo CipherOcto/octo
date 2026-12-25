@@ -93,6 +93,14 @@ silently drift.
     must stay unchanged (wasm attributes/`@llvm.used` are gated on
     `Target::Wasm32`). Freestanding wasm has no stdout: `snake_print*` and
     `snake_abort` trap via `unreachable`.
+- **Canonical formatter (`snake fmt [--check] [<file>]`, D034):** line-oriented;
+  it must preserve comments (trailing/standalone), string semantics, the
+  lexer token-kind stream, and be idempotent. `--check` never writes and exits
+  1 with the documented stderr message when unformatted; invalid sources use
+  the normal lexer/parser diagnostic and are untouched; success (and in-place
+  formatting) is silent. `<file>` omitted resolves manifest `entry`. Keep the
+  fixture sweep in `crates/cli/tests/fmt.rs` green; do not add reflow/wrapping,
+  import traversal, or config without a new decision.
 - **Package manifest (`snake.toml`, D033):** current directory only and only
   when `<file>` is omitted; `[package] name` (ASCII letters/digits/`_`/`-`)
   and `entry` (relative path) are the only supported keys; the parser is

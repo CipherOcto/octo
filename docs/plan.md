@@ -361,13 +361,35 @@ The C ABI remains the stable, version-independent interop boundary.
   manifest+file is exit 2. With a manifest, default outputs are `<name>`,
   `lib<name>.a`, `<name>.wasm`, and the `--rust-crate` package stem; `-o`
   wins.
-- Exit: `crates/cli/tests/manifest.rs` (5 tests) covers all seven commands,
-  build/library/wasm default names, `-o`, explicit-file override of an invalid
+- Exit: `crates/cli/tests/manifest.rs` (5 tests) covers all seven commands
+  (fmt added in M4.6), build/library/wasm default names, `-o`, explicit-file
+  override of an invalid
   manifest, missing file/manifest usage errors for all commands, and a
   12-case invalid-manifest matrix; `m0.rs` help check updated.
 - Deferred: dependencies/registry, workspaces, profiles/targets, upward
   discovery/CLI manifest flag, lockfiles, and module object caching (snake is
   still one translation unit per entry; D030 caches executables).
+
+### M4.6 — Canonical formatter (D034) — complete
+
+- `snake fmt [--check] [<file>]`: formats one file in place only when changed
+  (silent on success); `--check` exits 1 with `error: \`<path>\` is not
+  formatted; run \`snake fmt <path>\`` and never writes; invalid sources print
+  the normal lexer/parser diagnostic, exit 1, and are untouched. `<file>`
+  omitted resolves `snake.toml` `entry` (extends D033). Usage errors exit 2.
+- Canonical line-oriented style: 4-space indentation from lexer block depth;
+  spaces around binary operators/`=`/`->`; tight unary `-` and no spaces around
+  `.`/`..`/index brackets; `, `/`: `; no space before call/decl `(`
+  (`def f(x)`, `print(x)`); `not`/keyword spacing; canonical string escapes;
+  comments preserved (trailing `  #...`, standalone at relative block depth);
+  `#` inside strings not a comment; blank lines collapse to at most one;
+  leading/trailing blanks removed; single trailing newline.
+- Guarantees: idempotent and token-kind-stream preserving. Tests: 5 compiler
+  unit tests + `crates/cli/tests/fmt.rs` (7 tests) including a sweep of every
+  parseable `*.snake` fixture under `examples/`/`tests/` plus
+  `PRELUDE_SOURCE`; `m0.rs` help updated (fmt removed from unimplemented).
+- Deferred: line wrapping/reflow, import traversal/sorting, config files,
+  comment reflow, format-on-build.
 
 ## Cross-cutting testing rules
 

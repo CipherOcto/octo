@@ -358,8 +358,8 @@ source(s) + imports/prelude
   through a separate `prove` stage; it does not alter MIR.
 - Package manifest (D033): `snake.toml` in the current directory supplies
   `[package] name = "<name>"` and `entry = "<path>"`. When `<file>` is omitted,
-  `check`/`build`/`run`/`trace`/`test`/`prove`/`emit` use `entry`; explicit
-  files ignore the manifest. With a manifest, `build` default outputs use
+  `check`/`build`/`run`/`trace`/`test`/`prove`/`emit` (and `fmt`, D034) use
+  `entry`; explicit files ignore the manifest. With a manifest, `build` default outputs use
   `name` (`<name>`, `lib<name>.a`, `<name>.wasm`) and `--rust-crate` uses it
   as the package stem; explicit `-o` wins, and file-based defaults are
   unchanged. The parser is dependency-free, accepts `#` comments and blank
@@ -368,6 +368,17 @@ source(s) + imports/prelude
   and missing fields with `error: snake.toml:<line>: ...` (exit 1). No
   dependencies/registry, workspaces, profiles, upward discovery, or module
   object cache yet (snake remains one translation unit per entry).
+- Canonical formatter (D034): `snake fmt [--check] [<file>]` validates with the
+  real lexer/parser, then emits a line-oriented canonical form: 4 spaces per
+  lexer block depth, canonical token spacing (binary operators separated,
+  unary `-` tight, `not` spaced, no spaces around `.`/`..`/index brackets,
+  `, `/`: `), canonical string escapes, preserved comments (trailing with a
+  two-space gap; standalone at their relative block depth), at most one blank
+  line, and one trailing newline. Formatting preserves the token-kind stream
+  and is idempotent. `--check` exits 1 without writing when the file would
+  change; invalid sources print the normal diagnostic, exit 1, and are never
+  rewritten. It formats one file (manifest `entry` when `<file>` is omitted),
+  not its imports; wrapping/config/import traversal are deferred.
 - `check` runs the front end/import loader, resolver, borrow checker, and
   lowering, and stops before codegen.
 - `--emit=ast|hir|mir|ll` is the intended stage-emission surface. Only
@@ -514,13 +525,14 @@ source(s) + imports/prelude
   rust-toolchain.toml           # 1.96.0
   crates/
     cli/
-      src/main.rs               # snake binary: check|build|run|trace|test|prove|emit|runtime
+      src/main.rs               # snake binary: check|build|run|trace|test|prove|emit|fmt|runtime
       src/manifest.rs           # dependency-free snake.toml parser (D033)
       tests/m0.rs               # file-based run/ui/IR harness + CLI checks
       tests/cache.rs            # warm executable cache hit/miss/env/bypass tests
       tests/baseline.rs         # ignored timing harness (no assertions)
       tests/strip.rs            # --strip-checks IR/runtime/usage tests
       tests/manifest.rs         # snake.toml entry/default-output/error tests
+      tests/fmt.rs              # formatter CLI + fixture token/idempotence sweep
       tests/oracle.rs           # interpreter vs native differential suite
       tests/trace.rs            # trace-mode golden tests
       tests/prove.rs            # proof-lite verdict golden tests
@@ -534,7 +546,7 @@ source(s) + imports/prelude
       src/
         lexer.rs  parser.rs  ast.rs  diag.rs
         resolve.rs  hir.rs  borrow.rs  lower.rs  mir.rs  trap.rs
-        prove.rs  interp.rs  llvm_ir.rs  driver.rs  rust_crate.rs  lib.rs
+        prove.rs  interp.rs  llvm_ir.rs  formatter.rs  driver.rs  rust_crate.rs  lib.rs
     runtime/
       src/lib.rs                # no_std staticlib: core + panic handler/shim
       src/host.rs               # host-compatible object (no panic handler)
@@ -586,8 +598,8 @@ path in trap strings) and snapshotted exactly.
 - Proof assistant, dependent types, verified backend, x86 model.
 - Bazel, multiple compilers, a JIT, or a C99/AOT fallback path.
 - Self-hosting the compiler or runtime early.
-- Async, traits/macros, rich stdlib, package registry, formatter polish,
-  general C FFI beyond the narrow Rust/C-ABI and pinned native Rust ABI bridge
+- Async, traits/macros, rich stdlib, package registry, formatter reflow/config
+  polish, general C FFI beyond the narrow Rust/C-ABI and pinned native Rust ABI bridge
   in §3.5, GPU/AI features; user-defined generics, struct methods, and
   closures in M2. WASI, standalone wasm executables/`@main`/stdout, host
   imports or wasm-bindgen-style JS glue, multi-value/SIMD/LTO wasm tuning,
@@ -719,12 +731,20 @@ Resolved during the M4.5 manifest slice (rationale in `docs/decisions.md`):
   line-located errors (D033). Module object caching remains deferred because
   snake is one translation unit per entry and D030 caches executables.
 
+Resolved during the M4.6 formatter slice (rationale in `docs/decisions.md`):
+
+- Line-oriented canonical formatter (`snake fmt [--check] [<file>]`):
+  4-space lexer-depth indentation, canonical token spacing/string escapes,
+  preserved comments and relative comment depth, collapsed blank lines,
+  idempotent token-stream-preserving output; `--check` exit 1 without writing;
+  manifest fallback; imports not traversed (D034).
+
 Still open for later milestones:
 
 - Struct method syntax and closures (deferred beyond M3).
 - User-defined generics and monomorphization (deferred beyond M3).
-- Separate CFG MIR, module object cache (needs module boundaries), formatter,
-  and CI matrix (M4). Test filtering/listing (D031), check stripping (D032),
-  and the entry manifest (D033) are done.
+- Separate CFG MIR, module object cache (needs module boundaries), and CI
+  matrix (M4). Test filtering/listing (D031), check stripping (D032), the
+  entry manifest (D033), and the canonical formatter (D034) are done.
 - WASI, standalone wasm executables, wasm host imports/JS glue, and wasm
   optimization work (deferred beyond D029).

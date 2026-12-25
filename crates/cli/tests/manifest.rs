@@ -194,6 +194,7 @@ fn missing_manifest_or_file_is_a_usage_error() {
         &["emit", "--emit=ll"][..],
         &["test"][..],
         &["test", "-k", "x"][..],
+        &["fmt"][..],
     ] {
         let output = run_in(&dir.path, args);
         assert_eq!(output.status.code(), Some(2), "args: {args:?}");

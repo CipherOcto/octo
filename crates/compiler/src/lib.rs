@@ -15,6 +15,7 @@ pub mod ast;
 pub mod borrow;
 pub mod diag;
 pub mod driver;
+pub mod formatter;
 pub mod hir;
 pub mod interp;
 pub mod lexer;

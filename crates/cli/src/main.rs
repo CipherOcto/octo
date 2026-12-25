@@ -8,6 +8,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use snake_compiler::borrow;
 use snake_compiler::driver;
+use snake_compiler::formatter;
 use snake_compiler::interp;
 use snake_compiler::mir::Program;
 use snake_compiler::prove;
@@ -30,6 +31,7 @@ Commands:
   test <file> [-k <text>] [--list]  Run declared `test` blocks deterministically
   prove <file>              Report proof-lite verdicts for contracts
   emit <file> --emit=ll [--strip-checks <mode>]  Print LLVM IR text and stop
+  fmt [--check] [<file>]    Format a source file in place (canonical style)
   runtime --host -o <path>  Write the host-compatible snake runtime archive
 
 Options:
@@ -51,10 +53,13 @@ Options:
   -k <text>       With `test`: only run/list tests whose name contains <text>
                   (case-sensitive substring)
   --list          With `test`: list matching test names without running them
+  --check         With `fmt`: exit 1 if the file is not already formatted
+                  (never writes)
   -h, --help      Show this help
 
-If <file> is omitted, `check`, `build`, `run`, `trace`, `test`, `prove`, and
-`emit` read `name` and `entry` from `snake.toml` in the current directory
+If <file> is omitted, `check`, `build`, `run`, `trace`, `test`, `prove`,
+`emit`, and `fmt` read `name` and `entry` from `snake.toml` in the current
+directory
 (`[package]` section; `name` also names default build outputs).
 
 Environment:
@@ -85,6 +90,7 @@ fn main() -> ExitCode {
         "test" => cmd_test(&args[1..]),
         "prove" => cmd_prove(&args[1..]),
         "emit" => cmd_emit(&args[1..]),
+        "fmt" => cmd_fmt(&args[1..]),
         "runtime" => cmd_runtime(&args[1..]),
         other => {
             eprintln!("error: unknown command `{other}`");
@@ -253,6 +259,56 @@ fn cmd_emit(args: &[String]) -> ExitCode {
         }
         Err(code) => code,
     }
+}
+
+fn cmd_fmt(args: &[String]) -> ExitCode {
+    let mut check = false;
+    let mut file: Option<&str> = None;
+    for arg in args {
+        let arg = arg.as_str();
+        if arg == "--check" {
+            if check {
+                eprintln!("error: `--check` specified more than once");
+                return ExitCode::from(2);
+            }
+            check = true;
+        } else if arg.starts_with('-') {
+            eprintln!("error: unknown option `{arg}`");
+            return ExitCode::from(2);
+        } else if file.is_some() {
+            eprintln!("error: unexpected extra argument `{arg}`");
+            return ExitCode::from(2);
+        } else {
+            file = Some(arg);
+        }
+    }
+    let (path, _) = match resolve_source_file("fmt", file) {
+        Ok(resolved) => resolved,
+        Err(code) => return code,
+    };
+    let source = match read_source(&path) {
+        Ok(source) => source,
+        Err(code) => return code,
+    };
+    let formatted = match formatter::format_source(&source) {
+        Ok(formatted) => formatted,
+        Err(diagnostic) => {
+            eprint!("{}", diagnostic.render(&path));
+            return ExitCode::from(1);
+        }
+    };
+    if formatted == source {
+        return ExitCode::SUCCESS;
+    }
+    if check {
+        eprintln!("error: `{path}` is not formatted; run `snake fmt {path}`");
+        return ExitCode::from(1);
+    }
+    if let Err(error) = std::fs::write(&path, formatted) {
+        eprintln!("error: cannot write `{path}`: {error}");
+        return ExitCode::from(1);
+    }
+    ExitCode::SUCCESS
 }
 
 fn cmd_runtime(args: &[String]) -> ExitCode {

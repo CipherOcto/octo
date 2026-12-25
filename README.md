@@ -34,17 +34,19 @@ wasm32-unknown-unknown`, D029), plus a Blood-inspired warm native executable
 cache for `build`/`run` and a measured performance baseline (D030; see
 [docs/benchmarks.md](docs/benchmarks.md)), Blood-inspired test selection
 (`snake test -k <text>` / `--list`, D031), an explicit non-silent
-`--strip-checks <proved|all>` switch (D032), and a minimal `snake.toml`
-package manifest (`name`/`entry`, D033). Remaining M4 packaging and polish is
-next (see [docs/plan.md](docs/plan.md)).
+`--strip-checks <proved|all>` switch (D032), a minimal `snake.toml` package
+manifest (`name`/`entry`, D033), and a canonical formatter (`snake fmt`,
+D034). Remaining M4 packaging and polish is next (see
+[docs/plan.md](docs/plan.md)).
 
 Measured on the current host (2026-12-25): `cargo test --workspace` passes
-(45 compiler unit tests, 5 `interop.rs` tests, 2 `rust_to_snake.rs` tests, 3
+(50 compiler unit tests, 5 `interop.rs` tests, 2 `rust_to_snake.rs` tests, 3
 `rust_native.rs` tests, 3 `wasm.rs` tests, 5 CLI `cache.rs` tests, 6 CLI
-`strip.rs` tests, 5 CLI `manifest.rs` tests, 7 CLI `m0.rs` integration tests,
-1 oracle suite test over 16 cases, 1 trace suite test over 4 cases, 1 prove
-suite test over 6 cases, 5 test-runner tests over 2 golden cases plus
-`--list`/`-k`/no-match/usage coverage); `cargo fmt --all -- --check` is clean. Fixtures: 22 UI cases, 4
+`strip.rs` tests, 5 CLI `manifest.rs` tests, 7 CLI `fmt.rs` tests, 7 CLI
+`m0.rs` integration tests, 1 oracle suite test over 16 cases, 1 trace suite
+test over 4 cases, 1 prove suite test over 6 cases, 5 test-runner tests over 2
+golden cases plus `--list`/`-k`/no-match/usage coverage); `cargo fmt --all --
+--check` is clean. Fixtures: 22 UI cases, 4
 run cases, native snake->Rust interop goldens (including the two-bridge
 fixture), Rust->snake host + library IR fixtures, native Rust ABI fixtures,
 and freestanding wasm fixtures with a Node 22 host (`tests/wasm/`). Baseline
@@ -120,6 +122,11 @@ cargo test -p snake-cli --test baseline -- --ignored --nocapture
 # the commands work without an explicit <file> and `build` defaults to `my_app`:
 #   cargo run -p snake-cli -- run
 #   cargo run -p snake-cli -- build --library --target wasm32-unknown-unknown
+
+# Canonical formatter (D034): rewrites in place only when changed (silent);
+# --check exits 1 without writing if the file is not formatted.
+cargo run -p snake-cli -- fmt examples/hello.snake
+cargo run -p snake-cli -- fmt --check examples/hello.snake
 ```
 
 `snake run` compiles a native executable through LLVM IR + Clang and runs it;
@@ -135,10 +142,13 @@ runtime contract/assert checks (never silent: a stderr note reports the
 removed count; `proved` removes only proof-lite-proved `ensures` checks, `all`
 removes every contract/invariant/assert check, and overflow/bounds/leak traps
 always stay; interpreter commands stay fully checked); when `<file>` is
-omitted, `check`/`build`/`run`/`trace`/`test`/`prove`/`emit` read `entry` (and
-`name` for default build outputs) from `snake.toml` in the current directory
-(strict `[package] name`/`entry` format, `#` comments allowed, explicit files
-ignore the manifest);
+omitted, `check`/`build`/`run`/`trace`/`test`/`prove`/`emit`/`fmt` read
+`entry` (and `name` for default build outputs) from `snake.toml` in the
+current directory (strict `[package] name`/`entry` format, `#` comments
+allowed, explicit files ignore the manifest); `snake fmt [--check] [<file>]`
+rewrites a file in place only when changed (silent), validates with the real
+lexer/parser, preserves comments/strings and the token stream, is idempotent,
+and `--check` exits 1 without writing when unformatted;
 `check` and `build` are silent on success. `print` appends a newline.
 `extern "C":`/`extern "Rust":` declare bodyless foreign functions and
 `export "C" def ...:`/`export "Rust" def ...:` mark snake functions for
@@ -195,7 +205,7 @@ snake prelude. Full decisions are in
    next task (M4).
 3. [docs/design.md](docs/design.md) — language, pipeline, toolchain, and
    deliberate non-goals.
-4. [docs/decisions.md](docs/decisions.md) — decision audit trail (D001–D033).
+4. [docs/decisions.md](docs/decisions.md) — decision audit trail (D001–D034).
 5. [docs/plan.md](docs/plan.md) — milestones with exit criteria.
 6. [docs/research-notes.md](docs/research-notes.md) — what was learned from the
    Blood, Rattle, Ahsare, and Rust sibling exploration that shaped the design.
@@ -207,7 +217,8 @@ snake prelude. Full decisions are in
 - `crates/compiler` — lexer, parser, AST, source-table import loader,
   resolver + types, typed HIR, borrow checker, owner lowering, structured MIR
   with contract `Check` statements, shared trap formatting, proof-lite
-  (`prove.rs`), LLVM IR text emitter, Clang driver, MIR interpreter.
+  (`prove.rs`), canonical formatter (`formatter.rs`), LLVM IR text emitter,
+  Clang driver, MIR interpreter.
   `build.rs` compiles and embeds the native runtime archives and the
   freestanding `wasm32-unknown-unknown` runtime object (`crates/runtime/src/wasm.rs`,
   requiring the `wasm32-unknown-unknown` rustup target).
@@ -223,9 +234,10 @@ snake prelude. Full decisions are in
   `test`, `prove`, `emit --emit=ll`, `runtime --host`; `--library` on
   `build`/`emit`; `--target wasm32-unknown-unknown` on `build`/`emit`) and
   integration test harnesses (`m0.rs`, `cache.rs`, `baseline.rs`, `strip.rs`,
-  `manifest.rs`, `interop.rs`, `rust_to_snake.rs`, `rust_native.rs`, `wasm.rs`,
-  `oracle.rs`, `trace.rs`, `prove.rs`, `runner.rs`). `src/manifest.rs` is the
-  dependency-free `snake.toml` parser.
+  `manifest.rs`, `fmt.rs`, `interop.rs`, `rust_to_snake.rs`, `rust_native.rs`,
+  `wasm.rs`, `oracle.rs`, `trace.rs`, `prove.rs`, `runner.rs`).
+  `src/manifest.rs` is the dependency-free `snake.toml` parser;
+  `crates/compiler/src/formatter.rs` is the canonical token-line formatter.
 - `examples/hello.snake`, `examples/fib.snake`, `examples/rust_interop.snake`,
   `examples/rust_bridge/` (standalone Cargo `cdylib` ABI shim),
   `examples/rust_library.snake`, `examples/rust_host.rs` (standalone Rust

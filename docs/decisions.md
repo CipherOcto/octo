@@ -1234,7 +1234,69 @@ Solution implemented in the driver/compiler:
   `a.out`) and the binary prints the expected output; `emit` IR contains the
   entry path; library and wasm builds create `lib<name>.a` and `<name>.wasm`
   while `-o` overrides; an explicit file works even with an invalid manifest
-  and keeps `a.out`; missing manifest+file exits 2 for all seven commands; a
+  and keeps `a.out`; missing manifest+file exits 2 for all seven commands (`fmt`
+  joined the manifest-fallback commands in D034); a
   12-case invalid-manifest matrix exits 1 with line-located `snake.toml:`
   errors. `m0.rs` help test checks `snake.toml`. `cargo fmt --all -- --check`
   clean; full workspace suite green.
+
+## D034 — Canonical formatter (`snake fmt`) — 2026-12-25 — accepted, measured
+
+- **Motivation:** M4 lists `fmt` once the grammar is stable. The parser accepts
+  exactly one statement/declaration header per physical line (no multi-line
+  expressions), so a line-oriented canonical formatter can normalize
+  indentation and token spacing while preserving every comment and every code
+  line's token sequence, without inventing AST reflow rules or dropping
+  trivia.
+- **CLI:** `snake fmt [--check] [<file>]`. Like the other source commands,
+  omitting `<file>` resolves `entry` from `snake.toml` in the current directory
+  (extends D033's resolution list to `fmt`). Unknown options, duplicate
+  `--check`, extra positionals, and missing file+manifest are exit-2 usage
+  errors. Default mode rewrites the file in place only when the formatted text
+  differs, and is silent on success. `--check` never writes: it exits 0
+  silently when already formatted, and exits 1 with
+  `error: \`<path>\` is not formatted; run \`snake fmt <path>\`` on stderr
+  (empty stdout) when formatting would change the file. Input is validated by
+  the real lexer and parser first; invalid sources print the normal
+  line-located `error[E0001]`/`error[E0002]` diagnostic, exit 1, and leave the
+  file untouched.
+- **Canonical style (implemented in `crates/compiler/src/formatter.rs`):**
+  - Indentation is 4 spaces per block depth as derived from the lexer's
+    `Indent`/`Dedent` stream (tabs/other indentation styles normalize to
+    4 spaces per level, preserving the exact nesting/token stream).
+  - One code line per statement/declaration header (same line structure as
+    input; no line wrapping or reflow yet).
+  - Spaces around binary operators (`+ - * / %`, comparisons, `and`, `or`),
+    `=`, and `->`; unary `-` binds tightly (`-x`, `x - -2`); `not` is followed
+    by a space (`not flag`, `not (x == y)`); no spaces around `.`, `..`
+    (`0..10`), indexing/generic brackets (`xs[0]`, `List[Int]`), or before
+    `,`/`:`/closing brackets; `, ` and `: ` after separators; no space before
+    `(` for calls/declarations (`def f(x: Int)`, `print(x)`), but keyword
+    grouping like `if (x)` keeps a space; all keywords/idents/literals are
+    space-separated (`export "C" def`, `extern "C":`, `for i in 0..10:`).
+  - String literals are re-emitted with canonical escapes (`\n`, `\t`, `\r`,
+    `\0`, `\\`, `\"`); other characters verbatim.
+  - Comments are never dropped: trailing comments keep their exact text after
+    a canonical two-space gap; standalone comments keep their original
+    relative block depth (original indent width mapped to the nearest enclosing
+    code depth); comment text is preserved (trailing whitespace trimmed). `#`
+    inside string literals is not a comment.
+  - Blank lines collapse to at most one; leading/trailing blank lines are
+    removed; output ends with exactly one newline (empty output for an empty
+    file). `#`-only files keep their comments.
+- **Guarantees/tests:** formatting is idempotent
+  (`format(format(s)) == format(s)`) and preserves the lexer token-kind stream
+  (comments/blank lines produce no tokens; indentation depth and code lines are
+  preserved). Compiler unit tests (5) cover spacing/indentation, unary/binary
+  minus and ranges, comments/strings/blank-line collapsing, declarations/
+  contracts/match/extern/export/test style, and invalid-source rejection. CLI
+  `crates/cli/tests/fmt.rs` (7 tests) covers in-place rewrite + silent second
+  run, `--check` exit 0/1 without writing, invalid source left untouched,
+  comment/string/token preservation, manifest fallback, usage errors, and a
+  sweep over every `*.snake` fixture under `examples/` and `tests/`: every
+  parseable fixture (plus `PRELUDE_SOURCE`) formats idempotently with an
+  unchanged token-kind stream, and every rejected fixture really fails lex or
+  parse. `m0.rs` help test checks `fmt [--check] [<file>]` (removed from the
+  unimplemented list).
+- **Deferred:** line wrapping/reflow, import-file traversal, import sorting,
+  configuration files/options, comment reflow, and format-on-build.

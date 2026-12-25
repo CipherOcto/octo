@@ -33,6 +33,15 @@ def name_len(xs: List[List[Str]]) -> Bool:
     ensures len(xs[0][0]) >= 0
     return True
 
+def depth_three(xs: List[List[List[Int]]]) -> Int:
+    ensures result == 5
+    xs[0][1][2] = 5
+    return xs[0][1][2]
+
+def depth_four(xs: List[List[List[List[Int]]]]) -> Int:
+    ensures result == 0
+    return xs[0][1][2][3] - xs[0][1][2][3]
+
 def main():
     print(len_nonneg([[1]]))
     print(read_consistent([[1, 2]]))
@@ -41,3 +50,5 @@ def main():
     print(whole_inner([[1, 2]]))
     print(names([["a"]]))
     print(name_len([["a"]]))
+    print(depth_three([[[1]]]))
+    print(depth_four([[[[1]]]]))

@@ -20,9 +20,9 @@ def too_deep_assign(xs: List[L4]) -> Int:
     xs[0] = L4(L3(L2(Leaf(5))))
     return 1
 
-def nested_assign(xs: List[List[List[Int]]]) -> Int:
+def nested_assign(xs: List[List[List[List[List[Int]]]]]) -> Int:
     ensures result >= 0
-    xs[0][0] = [1]
+    xs[0][0][0][0] = [1]
     return 1
 
 def large_index_assign(xs: List[Int]) -> Int:
@@ -33,5 +33,5 @@ def large_index_assign(xs: List[Int]) -> Int:
 def main():
     print(symbolic_assign([1], 0))
     print(too_deep_assign([L4(L3(L2(Leaf(1))))]))
-    print(nested_assign([[[1]]]))
+    print(nested_assign([[[[[1]]]]]))
     print(large_index_assign([1]))

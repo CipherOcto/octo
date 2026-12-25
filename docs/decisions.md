@@ -2713,3 +2713,37 @@ Solution implemented in the driver/compiler:
 - **Deferred:** depth-3 nested lists, nested lists of struct elements, field
   lists of struct elements, bounds reasoning, other `/`/`%` divisors,
   symbolic-index elements, deeper/over-256 field paths, and user-call effects.
+- **Extended (D073):** nested-list ids now carry a depth-prefixed path for up
+  to three inner index steps (four nested list levels); five-level lists stay
+  `unknown`.
+
+## D073 — Proof-lite nested-list depth paths — 2026-12-25 — accepted, measured
+
+- **Surface/fragment:** nested-list element ids now use an explicit
+  depth-prefixed layout `ELEM_VAR_TAG | NESTED_ELEM_MARKER | [depth:2]
+  [offset:22][inner-index slots: 3 x 12]`, supporting up to three inner index
+  steps (four nested list levels, e.g. `xs[0][1][2][3]`) for modeled inner
+  element types. Reads, writes, compound assignment, swap/parallel targets,
+  and inner lengths are modeled through that depth. Five-level nested lists,
+  nested lists of struct elements, symbolic indices, and out-of-range indices
+  remain `unknown`.
+- **Semantics:** the depth marker makes element paths injective across nesting
+  depths, so distinct sibling indices at any supported depth receive distinct
+  deterministic symbols while repeated reads agree; inner list lengths remain
+  non-negative (D068). The change is limited to proof-lite.
+- **Implementation:** `prove.rs` adds `nested_elem_id`/`decode_nested_elem`
+  with `NESTED_MAX_DEPTH = 3`, updates `list_param_elem_var` to decode
+  untagged outer-element and nested-context lengths and append an index, and
+  lets `list_param_elem_value` build inner `ListVal`s for nested contexts
+  below the depth cap. No HIR/MIR/LLVM/interpreter/borrow-checker changes.
+- **Tests (measured 2026-12-25):** `nested_list_proved` gains depth-3
+  write/read and depth-4 consistency cases; `nested_list_failed` gains
+  `distinct_depth3`; `nested_list_unknown` retargets to depth-5 lengths;
+  `list_param_elem_unknown`, `list_param_enum_unknown`,
+  `list_param_mutate_unknown`, and `list_place_unknown` were retargeted to
+  depth-5 cases; full workspace suite and `cargo fmt --all -- --check` pass
+  (host `clang-19`: 72 compiler unit tests, 92 UI cases, 17 run cases,
+  32 oracle cases, 16 trace cases, 85 prove cases).
+- **Deferred:** five-level nested lists, nested lists of struct elements,
+  field lists of struct elements, bounds reasoning, other `/`/`%` divisors,
+  symbolic-index elements, deeper/over-256 field paths, and user-call effects.

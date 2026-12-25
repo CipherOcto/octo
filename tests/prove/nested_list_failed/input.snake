@@ -15,8 +15,13 @@ def distinct_outer(xs: List[List[Int]]) -> Bool:
     ensures xs[0][0] == xs[1][0]
     return xs[0][0] == xs[1][0]
 
+def distinct_depth3(xs: List[List[List[Int]]]) -> Bool:
+    ensures xs[0][0][0] == xs[0][0][1]
+    return xs[0][0][0] == xs[0][0][1]
+
 def main():
     print(wrong_read([[1]]))
     print(wrong_write([[1]]))
     print(distinct_inner([[1, 2]]))
     print(distinct_outer([[1], [2]]))
+    print(distinct_depth3([[[1, 2]]]))

@@ -2,4 +2,5 @@ wrong_read: ensures `result == 1`: failed
 wrong_write: ensures `result == 4`: failed
 distinct_inner: ensures `xs[0][0] == xs[0][1]`: failed
 distinct_outer: ensures `xs[0][0] == xs[1][0]`: failed
-summary: 0 proved, 4 failed, 0 unknown
+distinct_depth3: ensures `xs[0][0][0] == xs[0][0][1]`: failed
+summary: 0 proved, 5 failed, 0 unknown

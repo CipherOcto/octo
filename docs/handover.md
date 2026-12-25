@@ -37,7 +37,8 @@ non-negative list/string length axioms (D067), and M3.40 proof-lite tagged
 length variables with universal non-negativity (D068), and M3.41
 proof-lite nested struct-element fields (D069), and M3.42 proof-lite
 field-list elements (D070), and M3.43 proof-lite field-path encoding fix
-(D071), and M3.44 proof-lite depth-2 nested-list elements (D072).**
+(D071), and M3.44 proof-lite depth-2 nested-list elements (D072), and M3.45 proof-lite
+nested-list depth paths (D073).**
 The Clang 20/23 Debian container legs were re-measured green after D068 with
 the same full workspace suite (`./scripts/ci.sh clang-20` and
 `./scripts/ci.sh clang-23`); see `docs/ci-matrix.md`.
@@ -61,7 +62,7 @@ host-compatible runtime archive, and native Rust ABI interop through
 from the same textual IR (`--library --target wasm32-unknown-unknown`). It
 compiles natively via textual LLVM IR and also runs on a MIR trace/oracle
 interpreter. See `docs/decisions.md` for the decision audit trail
-(D001–D072).
+(D001–D073).
 
 ## Where we left off
 
@@ -803,8 +804,15 @@ typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
 - Depth-2 `List[List[T]]` parameter list elements and inner lengths are
   modeled with nested deterministic ids for scalar/string/option/result/enum
   inner types; depth-3 lists, nested lists of structs, symbolic indices, and
-  field lists of structs stay `unknown`. Canonical details/tests:
-  `docs/decisions.md` D072.
+  field lists of structs stay `unknown` (extended through three inner index
+  steps by D073). Canonical details/tests: `docs/decisions.md` D072.
+
+### Proof-lite nested-list depth slice (D073)
+
+- Nested-list ids use explicit depth-prefixed paths supporting up to three
+  inner index steps (four nested list levels); five-level lists, nested lists
+  of structs, symbolic indices, and field lists of structs stay `unknown`.
+  Canonical details/tests: `docs/decisions.md` D073.
 
 ### M3 additions
 
@@ -1301,12 +1309,12 @@ design/plan/handover in the same change.
   targets for overloaded compound operators, short-circuit user `and`/`or`,
   or overloading built-in types, tuple/pattern destructuring, and user
   generics (D037–D065). Proof-lite still treats symbolic-index and
-  depth-3 nested lists/deep struct paths/field lists of struct elements,
+  five-level nested lists/deep struct paths/field lists of struct elements,
   nested lists of struct elements, match scrutinees on calls, enum
   equality/discriminant inspection, symbolic-index places, unknown-content
   string equality, `/`/`%` with non-`±1` divisors/non-linear arithmetic, and
   user-call effects as out of fragment
-  (D048/D049/D051/D052/D054/D055/D056/D057/D058/D059/D060/D061/D062/D063/D064/D065/D066/D067/D068/D069/D070/D071/D072).
+  (D048/D049/D051/D052/D054/D055/D056/D057/D058/D059/D060/D061/D062/D063/D064/D065/D066/D067/D068/D069/D070/D071/D072/D073).
 - User-defined generics and monomorphization.
 - Separate CFG MIR (deferred past M3; structured MIR + `Check` suffices).
 - Module object cache (needs module boundaries). Native executable

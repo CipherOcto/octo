@@ -5,4 +5,6 @@ swap_elems: ensures `result == true`: proved
 whole_inner: ensures `result == true`: proved
 names: ensures `result == true`: proved
 name_len: ensures `len(xs[0][0]) >= 0`: proved
-summary: 7 proved, 0 failed, 0 unknown
+depth_three: ensures `result == 5`: proved
+depth_four: ensures `result == 0`: proved
+summary: 9 proved, 0 failed, 0 unknown

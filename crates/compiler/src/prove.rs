@@ -29,10 +29,10 @@
 //!   modeled element symbols for constant-index reads (D057), and
 //!   constant-index places update literal-backed modeled lists (D058) and
 //!   parameter-list overrides (D063/D064/D065/D069), including `List` field
-//!   elements (D070) and depth-2 nested-list elements via deterministic nested
-//!   ids (D072); symbolic indices, depth-3 nested lists, nested lists of
-//!   struct elements, and field lists of struct elements remain out of
-//!   fragment. Modeled list/string lengths live in a tagged variable namespace
+//!   elements (D070) and nested-list elements through three inner index steps
+//!   via depth-prefixed deterministic nested ids (D072/D073); symbolic
+//!   indices, five-level nested lists, nested lists of struct elements, and
+//!   field lists of struct elements remain out of fragment. Modeled list/string lengths live in a tagged variable namespace
 //!   where the solver enforces `0 <= len` for parameter, fresh/havoc, and
 //!   deterministic element/field lengths (D067/D068).
 //! - `Int` arithmetic is modeled as mathematical integers. `proved` therefore
@@ -239,6 +239,55 @@ const ELEM_VAR_TAG: LinVar = 1 << 61;
 /// Marker inside `ELEM_VAR_TAG` ids for nested-list elements (D072); field-list
 /// element payloads stay below this bit.
 const NESTED_ELEM_MARKER: LinVar = 1 << 60;
+/// Nested-list index path layout below `NESTED_ELEM_MARKER`: 22-bit element
+/// offset, up to three 12-bit inner indices, and a 2-bit depth (D073).
+const NESTED_OFFSET_LIMIT: u32 = 1 << 22;
+const NESTED_INDEX_LIMIT: u32 = 1 << 12;
+const NESTED_MAX_DEPTH: u32 = 3;
+const NESTED_OFFSET_MASK: LinVar = NESTED_OFFSET_LIMIT as LinVar - 1;
+const NESTED_INDEX_MASK: LinVar = NESTED_INDEX_LIMIT as LinVar - 1;
+const NESTED_SLOT_SHIFT: u32 = 22;
+const NESTED_SLOT_BITS: u32 = 12;
+const NESTED_DEPTH_SHIFT: u32 = 58;
+
+fn nested_elem_id(depth: u32, offset: u32, indices: &[u32]) -> Option<LinVar> {
+    if depth == 0 || depth > NESTED_MAX_DEPTH || indices.len() != depth as usize {
+        return None;
+    }
+    if offset >= NESTED_OFFSET_LIMIT {
+        return None;
+    }
+    let mut payload = offset as LinVar;
+    for (slot, &index) in indices.iter().enumerate() {
+        if index >= NESTED_INDEX_LIMIT {
+            return None;
+        }
+        let shift = NESTED_SLOT_SHIFT + NESTED_SLOT_BITS * slot as u32;
+        payload |= (index as LinVar) << shift;
+    }
+    payload |= (depth as LinVar) << NESTED_DEPTH_SHIFT;
+    Some(ELEM_VAR_TAG | NESTED_ELEM_MARKER | payload)
+}
+
+fn decode_nested_elem(id: LinVar) -> Option<(u32, u32, Vec<u32>)> {
+    if id & ELEM_VAR_TAG == 0 || id & NESTED_ELEM_MARKER == 0 {
+        return None;
+    }
+    let depth = ((id >> NESTED_DEPTH_SHIFT) & 0b11) as u32;
+    if depth == 0 || depth > NESTED_MAX_DEPTH {
+        return None;
+    }
+    let offset = (id & NESTED_OFFSET_MASK) as u32;
+    if offset >= NESTED_OFFSET_LIMIT {
+        return None;
+    }
+    let mut indices = Vec::with_capacity(depth as usize);
+    for slot in 0..depth {
+        let shift = NESTED_SLOT_SHIFT + NESTED_SLOT_BITS * slot;
+        indices.push(((id >> shift) & NESTED_INDEX_MASK) as u32);
+    }
+    Some((depth, offset, indices))
+}
 /// Largest field-path payload allowed below `FIELD_VAR_TAG`.
 const FIELD_PAYLOAD_MAX: LinVar = 1 << 48;
 /// Maximum number of field steps modeled in a deterministic struct-element
@@ -704,13 +753,20 @@ fn list_param_elem_value(list: &ListVal, var: LinVar) -> Option<Sym> {
             shape_elem_value(shape, var, &mut path)
         }
         Ty::List(inner) => {
-            if var & (LENGTH_VAR_TAG | FIELD_VAR_TAG | ELEM_VAR_TAG) != 0 {
+            if var & (LENGTH_VAR_TAG | FIELD_VAR_TAG) != 0 {
                 return None;
             }
-            let root = u32::try_from(var).ok()?;
-            let offset = root.checked_sub(LIST_ELEM_BASE)?;
-            if offset >= LIST_PARAM_MAX.checked_mul(LIST_INDEX_MAX)? {
-                return None;
+            if var & ELEM_VAR_TAG != 0 {
+                let (depth, _, _) = decode_nested_elem(var)?;
+                if depth >= NESTED_MAX_DEPTH {
+                    return None;
+                }
+            } else {
+                let root = u32::try_from(var).ok()?;
+                let offset = root.checked_sub(LIST_ELEM_BASE)?;
+                if offset >= NESTED_OFFSET_LIMIT {
+                    return None;
+                }
             }
             Some(Sym::List(ListVal {
                 len: Lin::length_var(var),
@@ -729,26 +785,35 @@ fn list_param_elem_var(len: &Lin, index: usize) -> Option<LinVar> {
         return None;
     }
     let (&var_id, &coef) = len.coeffs.iter().next()?;
-    if coef != 1 || var_id & LENGTH_VAR_TAG == 0 || var_id & ELEM_VAR_TAG != 0 {
+    if coef != 1 || var_id & LENGTH_VAR_TAG == 0 {
         return None;
     }
     let index = LinVar::try_from(index).ok()?;
     if index >= LinVar::from(LIST_INDEX_MAX) {
         return None;
     }
-    if var_id & FIELD_VAR_TAG != 0 {
-        let payload = var_id & !(LENGTH_VAR_TAG | FIELD_VAR_TAG);
+    let index = index as u32;
+    let raw64 = var_id & !LENGTH_VAR_TAG;
+    if raw64 & FIELD_VAR_TAG != 0 {
+        let payload = raw64 & !FIELD_VAR_TAG;
         if payload >= FIELD_PAYLOAD_MAX {
             return None;
         }
-        let encoded = payload.checked_shl(12)? | index;
+        let encoded = payload.checked_shl(12)? | index as LinVar;
         return Some(ELEM_VAR_TAG | encoded);
     }
-    let raw = u32::try_from(var_id & !LENGTH_VAR_TAG).ok()?;
+    if raw64 & ELEM_VAR_TAG != 0 {
+        let (depth, offset, mut indices) = decode_nested_elem(raw64)?;
+        if depth >= NESTED_MAX_DEPTH {
+            return None;
+        }
+        indices.push(index);
+        return nested_elem_id(depth + 1, offset, &indices);
+    }
+    let raw = u32::try_from(raw64).ok()?;
     if let Some(offset) = raw.checked_sub(LIST_ELEM_BASE) {
-        if offset < LIST_PARAM_MAX.checked_mul(LIST_INDEX_MAX)? {
-            let encoded = NESTED_ELEM_MARKER | (LinVar::from(offset) << 12) | index;
-            return Some(ELEM_VAR_TAG | encoded);
+        if offset < NESTED_OFFSET_LIMIT {
+            return nested_elem_id(1, offset, &[index]);
         }
     }
     let param = raw.checked_sub(LIST_LEN_BASE)?;
@@ -757,7 +822,7 @@ fn list_param_elem_var(len: &Lin, index: usize) -> Option<LinVar> {
     }
     let offset = LinVar::from(param)
         .checked_mul(LinVar::from(LIST_INDEX_MAX))?
-        .checked_add(index)?;
+        .checked_add(LinVar::from(index))?;
     let raw_offset = u32::try_from(offset).ok()?;
     Some(LinVar::from(LIST_ELEM_BASE.checked_add(raw_offset)?))
 }

@@ -129,8 +129,8 @@ M3.36/D064, proof-lite struct parameter-list elements in M3.37/D065, and
 proof-lite division/modulo by constant `±1` in M3.38/D066, and proof-lite
 non-negative length axioms in M3.39/D067, and tagged universal length
 non-negativity in M3.40/D068, and proof-lite nested struct-element fields in
-M3.41/D069, and proof-lite field-list elements in M3.42/D070, and the proof-lite field-path encoding fix in M3.43/D071, and proof-lite depth-2 nested-list elements in M3.44/D072;
-closures remain deferred), as do user generics.
+M3.41/D069, and proof-lite field-list elements in M3.42/D070, and the proof-lite field-path encoding fix in M3.43/D071, and proof-lite depth-2 nested-list elements in M3.44/D072, and proof-lite nested-list depth paths in M3.45/D073; closures
+remain deferred), as do user generics.
 
 ## M3 — Contracts and proof-lite (complete, 2026-12-24)
 
@@ -1101,6 +1101,23 @@ lists for modeled inner element types.
 - Deferred: depth-3 nested lists, nested lists of struct elements, field lists
   of struct elements, bounds reasoning, other `/`/`%` divisors, symbolic-index
   elements, deeper/over-256 field paths, and user-call effects.
+
+## M3.45 — Proof-lite nested-list depth paths (D073) — complete
+
+Goal: extend nested-list deterministic ids with explicit depth-prefixed paths
+supporting up to three inner index steps (four nested list levels).
+
+- Depth-3/4 nested-list reads/writes and sibling distinctness are modeled;
+  five-level lists, nested lists of structs, symbolic indices, and field lists
+  of structs stay `unknown`. Canonical details/tests: `docs/decisions.md` D073.
+- Exit (measured 2026-12-25): extended `nested_list_proved`,
+  `nested_list_failed`, `nested_list_unknown`; retargeted four out-of-fragment
+  fixtures to depth-5 cases; full gate (host `clang-19`): 72 compiler unit
+  tests, 92 UI cases, 17 run cases, 32 oracle cases, 16 trace cases, 85 prove
+  cases.
+- Deferred: five-level nested lists, nested lists of struct elements, field
+  lists of struct elements, bounds reasoning, other `/`/`%` divisors,
+  symbolic-index elements, deeper/over-256 field paths, and user-call effects.
 
 ## M4 — Packaging and polish
 

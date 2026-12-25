@@ -10,10 +10,11 @@
 //! - Only `Int` and `Bool` locals/parameters/literals, unary `-`/`not`,
 //!   linear `+`/`-` (and multiplication by a constant), comparisons,
 //!   `and`/`or` are modeled. Calls, non-linear multiplication, `/`, `%`,
-//!   string equality, and user-call effects are out of fragment; string
-//!   values model byte length and concatenation (D060). Constant-index reads
-//!   of parameter lists produce deterministic arbitrary element symbols for
-//!   modeled scalar element types (D061). `match` on modeled
+//!   string contents of unknown values, and user-call effects are out of
+//!   fragment; string values model byte length and concatenation (D060), and
+//!   literal-backed contents prove equality/inequality on literal strings
+//!   (D062). Constant-index reads of parameter lists produce deterministic
+//!   arbitrary element symbols for modeled scalar element types (D061). `match` on modeled
 //!   enum/Option/Result values splits paths by variant and binds modeled
 //!   payloads (D054). Struct literals and nested field reads/writes are
 //!   modeled with field-symbol structs (D055). Pure list literals retain
@@ -416,8 +417,29 @@ enum Sym {
     Enum(EnumVal),
     /// Struct field symbols (D055).
     Struct(StructVal),
-    /// String byte length; contents/equality are out of fragment (D060).
-    Str(Lin),
+    /// String byte length plus optional literal contents for bounded
+    /// equality reasoning (D060/D062).
+    Str(StrVal),
+}
+
+/// Longest concatenated literal content retained for string equality.
+const STR_CONTENT_CAP: usize = 256;
+
+#[derive(Clone, Debug)]
+struct StrVal {
+    len: Lin,
+    content: Option<String>,
+}
+
+fn str_concat(a: StrVal, b: StrVal) -> Option<StrVal> {
+    let len = a.len.add(&b.len)?;
+    let content = match (a.content, b.content) {
+        (Some(left), Some(right)) if left.len().saturating_add(right.len()) <= STR_CONTENT_CAP => {
+            Some(left + &right)
+        }
+        _ => None,
+    };
+    Some(StrVal { len, content })
 }
 
 fn eval_expr(expr: &Expr, env: &BTreeMap<u32, Sym>) -> Option<Sym> {
@@ -429,7 +451,7 @@ fn eval_expr(expr: &Expr, env: &BTreeMap<u32, Sym>) -> Option<Sym> {
             if matches!(callee, Callee::Len) && args.len() == 1 {
                 return match eval_expr(&args[0], env)? {
                     Sym::List(list) => Some(Sym::Int(list.len)),
-                    Sym::Str(len) => Some(Sym::Int(len)),
+                    Sym::Str(value) => Some(Sym::Int(value.len)),
                     _ => None,
                 };
             }
@@ -499,11 +521,17 @@ fn eval_expr(expr: &Expr, env: &BTreeMap<u32, Sym>) -> Option<Sym> {
             match elem_ty {
                 Ty::Int => Some(Sym::Int(Lin::var(var))),
                 Ty::Bool => Some(Sym::Bool(BF::Var(var))),
-                Ty::Str => Some(Sym::Str(Lin::var(var))),
+                Ty::Str => Some(Sym::Str(StrVal {
+                    len: Lin::var(var),
+                    content: None,
+                })),
                 _ => None,
             }
         }
-        ExprKind::Str(value) => Some(Sym::Str(Lin::constant(value.len() as i128))),
+        ExprKind::Str(value) => Some(Sym::Str(StrVal {
+            len: Lin::constant(value.len() as i128),
+            content: Some(value.clone()),
+        })),
         ExprKind::Clone { expr } => eval_expr(expr, env),
         ExprKind::ReverseCall { .. } => None,
     }
@@ -533,7 +561,7 @@ fn eval_binary(op: BinOp, left: Sym, right: Sym) -> Option<Sym> {
     match op {
         BinOp::Add => match (left, right) {
             (Sym::Int(a), Sym::Int(b)) => Some(Sym::Int(a.add(&b)?)),
-            (Sym::Str(a), Sym::Str(b)) => Some(Sym::Str(a.add(&b)?)),
+            (Sym::Str(a), Sym::Str(b)) => Some(Sym::Str(str_concat(a, b)?)),
             _ => None,
         },
         BinOp::Sub => match (left, right) {
@@ -585,6 +613,18 @@ fn eval_binary(op: BinOp, left: Sym, right: Sym) -> Option<Sym> {
                     bf_and(vec![bf_le(diff.clone()), bf_le(diff.neg()?)])
                 };
                 Some(Sym::Bool(bf))
+            }
+            (Sym::Str(a), Sym::Str(b)) => {
+                let (Some(left), Some(right)) = (a.content, b.content) else {
+                    return None;
+                };
+                let equal = left == right;
+                let value = if matches!(op, BinOp::Ne) {
+                    !equal
+                } else {
+                    equal
+                };
+                Some(Sym::Bool(BF::Const(value)))
             }
             _ => None,
         },
@@ -779,7 +819,10 @@ impl<'a> ExecCtx<'a> {
                     .collect();
                 Sym::Struct(StructVal { fields })
             }
-            Sym::Str(_) => Sym::Str(Lin::var(self.fresh_var())),
+            Sym::Str(_) => Sym::Str(StrVal {
+                len: Lin::var(self.fresh_var()),
+                content: None,
+            }),
         }
     }
 
@@ -802,7 +845,10 @@ impl<'a> ExecCtx<'a> {
                 elem_ty: Some((**inner).clone()),
             })),
             Ty::Option(_) | Ty::Result(_, _) | Ty::Enum(_) => Some(self.fresh_unknown_enum()),
-            Ty::Str => Some(Sym::Str(Lin::var(self.fresh_var()))),
+            Ty::Str => Some(Sym::Str(StrVal {
+                len: Lin::var(self.fresh_var()),
+                content: None,
+            })),
             Ty::Struct(name) => {
                 let field_tys: Vec<Ty> = self
                     .defs
@@ -1757,7 +1803,13 @@ fn analyze_function<'a>(function: &'a Function, defs: TypeDefs<'a>) -> FunctionA
                 );
             }
             Ty::Str => {
-                initial_env.insert(param, Sym::Str(Lin::var(STR_LEN_BASE + param)));
+                initial_env.insert(
+                    param,
+                    Sym::Str(StrVal {
+                        len: Lin::var(STR_LEN_BASE + param),
+                        content: None,
+                    }),
+                );
             }
             Ty::Option(_) | Ty::Result(_, _) | Ty::Enum(_) => {
                 initial_env.insert(

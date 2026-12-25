@@ -1,0 +1,5 @@
+param_eq: ensures `result == true`: unknown
+param_self_eq: ensures `result == true`: unknown
+concat_param_eq: ensures `result == true`: unknown
+field_eq: ensures `result == true`: unknown
+summary: 0 proved, 0 failed, 4 unknown

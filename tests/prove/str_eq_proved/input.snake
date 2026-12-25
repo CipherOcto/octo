@@ -1,0 +1,46 @@
+struct Named:
+    name: Str
+
+def literal_eq() -> Bool:
+    ensures result == True
+    return "abc" == "abc"
+
+def literal_ne() -> Bool:
+    ensures result == True
+    return "abc" != "abd"
+
+def concat_eq() -> Bool:
+    ensures result == True
+    return "ab" + "cd" == "abcd"
+
+def field_literal_eq() -> Bool:
+    ensures result == True
+    b = Named("hi")
+    return b.name == "hi"
+
+def field_update_eq() -> Bool:
+    ensures result == True
+    b = Named("x")
+    b.name += "yz"
+    return b.name == "xyz"
+
+def compound_eq() -> Bool:
+    ensures result == True
+    s = "ab"
+    s += "cde"
+    return s == "abcde"
+
+def clone_literal_eq() -> Bool:
+    ensures result == True
+    s = "ab"
+    t = s.clone()
+    return t == "ab"
+
+def main():
+    print(literal_eq())
+    print(literal_ne())
+    print(concat_eq())
+    print(field_literal_eq())
+    print(field_update_eq())
+    print(compound_eq())
+    print(clone_literal_eq())

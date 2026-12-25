@@ -1,0 +1,24 @@
+struct Named:
+    name: Str
+
+def param_eq(s: Str) -> Bool:
+    ensures result == True
+    return s == "abc"
+
+def param_self_eq(s: Str) -> Bool:
+    ensures result == True
+    return s == s
+
+def concat_param_eq(s: Str) -> Bool:
+    ensures result == True
+    return s + "!" == "abc!"
+
+def field_eq(n: Named) -> Bool:
+    ensures result == True
+    return n.name == "abc"
+
+def main():
+    print(param_eq("abc"))
+    print(param_self_eq("abc"))
+    print(concat_param_eq("abc"))
+    print(field_eq(Named("abc")))

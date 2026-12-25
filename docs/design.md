@@ -350,12 +350,13 @@ def main():
   fields are modeled with field-symbol structs (D055/D056); unmodeled fields
   (such as `Str`) and out-of-fragment places stay `unknown`; constant-index
   list-element places update literal-backed lists (D058), `.clone()`
-  preserves a modeled value for reads and `match` scrutinees (D059), and
-  string values model byte length plus concatenation (`len`, `+`, `+=`, D060)
-  while string equality remains out of fragment. Loops without invariants,
-  calls, non-linear multiplication, `/`, `%`, string equality, symbolic list
-  indexing, and aggregate/nested list element reads are out of fragment and
-  yield `unknown`.
+  preserves a modeled value for reads and `match` scrutinees (D059), string
+  values model byte length plus concatenation (`len`, `+`, `+=`, D060), and
+  `==`/`!=` is proved for literal-backed string contents while unknown
+  contents stay out of fragment (D062). Loops without invariants, calls,
+  non-linear multiplication, `/`, `%`, unknown-content string equality,
+  symbolic list indexing, and aggregate/nested list element reads are out of
+  fragment and yield `unknown`.
   The solver is in-tree
   and deterministic (exact rational Fourier–Motzkin elimination plus
   branch-and-bound integer search with `i64` variable bounds, checked `i128`

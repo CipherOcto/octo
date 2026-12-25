@@ -2357,3 +2357,34 @@ Solution implemented in the driver/compiler:
 - **Deferred:** symbolic-index list elements, nested/aggregate element types,
   parameter-list element mutation, bounds reasoning, non-negativity axioms,
   and user-call effects.
+
+## D062 — Proof-lite string literal contents and equality — 2026-12-25 — accepted, measured
+
+- **Surface/fragment:** proof-lite string symbols now carry optional literal
+  contents alongside byte length. String equality/inequality (`==`/`!=`) is
+  modeled when both operands have literal-backed contents: literals,
+  concatenations of literals, struct/list fields assigned literals, compound
+  `+=` on literals, and clones of literal-backed strings. Equality involving
+  unknown-content strings (parameters, fresh fields/elements, strings
+  concatenated with unknown operands, or literals longer than the
+  concatenation content cap) remains `unknown`.
+- **Semantics:** literal contents are retained for concatenation only up to
+  256 bytes; longer concatenated results keep exact lengths but drop content
+  (`unknown` for equality). String length/concat behavior from D060 is
+  unchanged; string equality never falls back to length comparison.
+- **Implementation:** `prove.rs` replaces `Sym::Str(Lin)` with
+  `Sym::Str(StrVal { len, content })`, adds `str_concat` and literal content
+  handling in Eq/Ne, and threads `content: None` through parameters, fresh
+  symbols, and parameter-list element reads; no HIR/MIR/LLVM/interpreter/
+  borrow-checker changes are involved.
+- **Tests (measured 2026-12-25):** prove fixtures `str_eq_proved` (literal
+  equality/inequality, literal concatenation, struct field literal and `+=`,
+  whole-local `+=`, cloned literal), `str_eq_failed` (false equality and
+  inequality counterexamples), and `str_eq_unknown` (parameter equality, self
+  equality with unknown content, parameter concatenation, parameter field
+  equality); full workspace suite and `cargo fmt --all -- --check` pass (host
+  `clang-19`: 72 compiler unit tests, 92 UI cases, 17 run cases, 32 oracle
+  cases, 16 trace cases, 58 prove cases).
+- **Deferred:** equality for unknown-content strings, string indexing, length
+  non-negativity axioms without `requires`, symbolic-index/nested list
+  elements, and user-call effects.

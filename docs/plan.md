@@ -123,7 +123,8 @@ element values for constant-index reads in M3.29/D057, and proof-lite
 list-element places for constant-index updates in M3.30/D058, and
 proof-lite `.clone()` evaluation in M3.31/D059, and proof-lite string
 lengths/concatenation in M3.32/D060, and proof-lite parameter-list element
-reads in M3.33/D061; closures remain deferred), as do user generics.
+reads in M3.33/D061, and proof-lite string literal contents/equality in
+M3.34/D062; closures remain deferred), as do user generics.
 
 ## M3 — Contracts and proof-lite (complete, 2026-12-24)
 
@@ -913,6 +914,23 @@ arbitrary element symbols for modeled scalar element types.
   cases, 16 trace cases, 55 prove cases.
 - Deferred: symbolic-index list elements, nested/aggregate element types,
   parameter-list mutation, bounds reasoning, and user-call effects.
+
+## M3.34 — Proof-lite string literal contents and equality (D062) — complete
+
+Goal: retain literal-backed string contents so `==`/`!=` can be proved for
+literal strings and literal-derived fields/locals while unknown contents stay
+out of fragment.
+
+- Literal contents (capped at 256 bytes for concatenation) flow through
+  literals, concatenation, field/compound updates, and clones; equality on
+  unknown contents remains `unknown`. Canonical details/tests:
+  `docs/decisions.md` D062.
+- Exit (measured 2026-12-25): prove fixtures `str_eq_proved`,
+  `str_eq_failed`, `str_eq_unknown`; full gate (host `clang-19`): 72
+  compiler unit tests, 92 UI cases, 17 run cases, 32 oracle cases, 16 trace
+  cases, 58 prove cases.
+- Deferred: unknown-content string equality/indexing, length non-negativity
+  axioms, symbolic/nested list elements, and user-call effects.
 
 ## M4 — Packaging and polish
 

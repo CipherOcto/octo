@@ -1,0 +1,8 @@
+literal_eq: ensures `result == true`: proved
+literal_ne: ensures `result == true`: proved
+concat_eq: ensures `result == true`: proved
+field_literal_eq: ensures `result == true`: proved
+field_update_eq: ensures `result == true`: proved
+compound_eq: ensures `result == true`: proved
+clone_literal_eq: ensures `result == true`: proved
+summary: 7 proved, 0 failed, 0 unknown

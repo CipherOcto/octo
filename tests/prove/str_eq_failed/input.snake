@@ -1,0 +1,11 @@
+def wrong_eq() -> Bool:
+    ensures result == True
+    return "abc" == "abd"
+
+def wrong_ne() -> Bool:
+    ensures result == True
+    return "abc" != "abc"
+
+def main():
+    print(wrong_eq())
+    print(wrong_ne())

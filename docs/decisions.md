@@ -2766,3 +2766,49 @@ Solution implemented in the driver/compiler:
   32 oracle cases, 16 trace cases, 85 prove cases).
 - **Deferred:** fuzzing tool integration/corpus minimization and larger
   deferred language/ABI/CI items remain unchanged.
+
+## D075 — Unified proof-lite path symbols for mixed struct/list paths — 2026-12-25 — accepted, measured
+
+- **Surface/fragment:** deterministic proof-lite symbols for parameter-list
+  elements now use one path encoding instead of separate field, field-list,
+  and nested-list namespaces. A base parameter-list element (index `< 4096`)
+  is identified by an offset, plus up to four path steps where each step is a
+  struct field or constant list index with index `< 256`. This models mixed
+  paths such as `xs[0].pairs[0].x`, `xs[0].deep[0][0]`, fields of
+  `List[List[Struct]]` elements, nested lists of structs, four-step struct
+  field chains, and five-level nested-list lengths; reads, writes, compound
+  assignment, swap/parallel targets, and lengths use the same deterministic
+  symbols. Symbolic indices, paths deeper than four steps (for example a
+  five-field chain or a depth-6 nested-list element), per-step indices
+  `>= 256`, base indices `>= 4096`, and recursive or over-budget shapes stay
+  `unknown`.
+- **Encoding:** `PATH_VAR_TAG = 1 << 61` with payload `[offset:22]
+  [step-count:3][4 x (kind:1, index:8)]`; kind 0 is `Field` and kind 1 is
+  `Index`. Path ids never overlap `LENGTH_VAR_TAG` (`1 << 63`) or ordinary
+  parameter/fresh ids. `FieldShape` is recursive (`Leaf`, `List`, `Struct`),
+  and `field_shape` bounds both `List` and `Struct` nesting by the four-step
+  path budget so recursive struct types through `List` cannot recurse
+  without bound (regression case in `path_mixed_unknown/recursive_struct`).
+- **Implementation:** `crates/compiler/src/prove.rs` replaces
+  `FIELD_VAR_TAG`/`ELEM_VAR_TAG`/`NESTED_ELEM_MARKER` helpers with
+  `PathStep`, `path_id`, `decode_path`, `path_append`, `leaf_symbol`,
+  `field_shape`, `elem_shape_for_ty`, `shape_value`, and the rewritten
+  `list_param_elem_var`/`list_param_elem_value`. No HIR/MIR/LLVM/
+  interpreter/borrow-checker changes.
+- **Tests (measured 2026-12-25):** new prove fixtures `path_mixed_proved`
+  (field-list-of-struct consistency/write/swap/len, field nested-list writes,
+  `List[List[Struct]]` fields, four-step struct chain, base index 300),
+  `path_mixed_failed` (wrong reads, sibling and cross-field distinctness,
+  nested-list-of-struct and deep-struct failures), and `path_mixed_unknown`
+  (step index 300, depth-6 nested list, five-field struct, base index 5000,
+  symbolic field-list index, recursive struct); formerly unknown cases that
+  are now modeled were moved into the corresponding proved/failed fixtures
+  (`field_list_*`, `nested_list_*`, `list_param_elem_*`,
+  `list_param_enum_*`, `list_param_mutate_*`, `list_param_struct_*`,
+  `list_place_*`) and unknown fixtures were retargeted to the new boundaries.
+  Full workspace suite and `cargo fmt --all -- --check` pass (host
+  `clang-19`: 73 compiler unit tests, 92 UI cases, 17 run cases, 32 oracle
+  cases, 16 trace cases, 88 prove cases).
+- **Deferred:** bounds reasoning, other `/`/`%` divisors, symbolic-index
+  element paths, user-call effects, and the existing language/ABI/CI
+  deferred items.

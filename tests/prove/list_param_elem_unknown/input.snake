@@ -10,19 +10,22 @@ struct L3:
 struct L4:
     l3: L3
 
-def too_deep_struct(xs: List[L4]) -> Int:
-    ensures result >= 0
-    return xs[0].l3.l2.leaf.v
+struct L5:
+    l4: L4
 
-def nested_list(xs: List[List[List[List[List[Int]]]]]) -> Int:
+def too_deep_struct(xs: List[L5]) -> Int:
     ensures result >= 0
-    return len(xs[0][0][0][0])
+    return xs[0].l4.l3.l2.leaf.v
+
+def nested_list_too_deep(xs: List[List[List[List[List[List[Int]]]]]]) -> Int:
+    ensures result >= 0
+    return xs[0][0][0][0][0][0]
 
 def symbolic_index(xs: List[Int], i: Int) -> Int:
     ensures result >= 0
     return xs[i] + 0
 
 def main():
-    print(too_deep_struct([L4(L3(L2(Leaf(1))))]))
-    print(nested_list([[[[[1]]]]]))
+    print(too_deep_struct([L5(L4(L3(L2(Leaf(1)))))]))
+    print(nested_list_too_deep([[[[[[1]]]]]]))
     print(symbolic_index([1], 0))

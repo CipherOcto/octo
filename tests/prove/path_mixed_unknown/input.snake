@@ -1,0 +1,56 @@
+struct Pair:
+    x: Int
+
+struct Bag:
+    pairs: List[Pair]
+
+def step_index_too_large(xs: List[List[Int]]) -> Int:
+    ensures result >= 0
+    return xs[0][300]
+
+def path_too_deep_list(xs: List[List[List[List[List[List[Int]]]]]]) -> Int:
+    ensures result >= 0
+    return xs[0][0][0][0][0][0]
+
+struct A:
+    v: Int
+
+struct B:
+    a: A
+
+struct C:
+    b: B
+
+struct D:
+    c: C
+
+struct E:
+    d: D
+
+def path_too_deep_struct(xs: List[E]) -> Int:
+    ensures result >= 0
+    return xs[0].d.c.b.a.v
+
+def base_index_too_large(xs: List[Int]) -> Int:
+    ensures result >= 0
+    return xs[5000]
+
+def field_list_symbolic_index(xs: List[Bag], i: Int) -> Int:
+    ensures result >= 0
+    return xs[0].pairs[i].x
+
+struct Node:
+    value: Int
+    children: List[Node]
+
+def recursive_struct(xs: List[Node]) -> Int:
+    ensures result >= 0
+    return xs[0].children[0].value
+
+def main():
+    print(step_index_too_large([[1]]))
+    print(path_too_deep_list([[[[[[1]]]]]]))
+    print(path_too_deep_struct([E(D(C(B(A(1)))))]))
+    print(base_index_too_large([1]))
+    print(field_list_symbolic_index([Bag([Pair(1)])], 0))
+    print(recursive_struct([Node(1, [])]))

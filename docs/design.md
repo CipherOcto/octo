@@ -338,41 +338,38 @@ def main():
   exit); range-`for` models once-evaluated bounds and the hidden iteration
   counter (D051), and `for ... in list` models list lengths with an arbitrary
   fresh `Int`/`Bool` element per iteration (D052). Pure list literals retain
-  modeled element symbols for constant-index reads (D057), constant-index
-  places update literal-backed lists (D058), and constant-index reads of
-  parameter lists yield deterministic arbitrary scalar element symbols (D061),
-  enum-like element types (`Option`/`Result`/enum) carry deterministic variant
-  discriminants (D064), struct elements use deterministic field symbols
-  including nested struct fields up to three field steps with depth-prefixed
-  field paths capped at 256 fields per step (D065/D069/D071), and
-  constant-index parameter-list places write per-list overrides
-  (D063/D064/D065/D069), constant-index elements of `List` fields on
-  struct elements get deterministic element symbols (D070), nested-list
-  elements through three inner index steps (four nested list levels) get
-  depth-prefixed deterministic nested ids (D072/D073), and modeled
-  list/string lengths live in a tagged
-  variable namespace with `len >= 0` enforced by the solver for parameter,
-  fresh/havoc, and deterministic element/field lengths (D067/D068); symbolic
-  indices stay out of fragment. `match` on modeled
-  enum/`Option`/`Result` values executes
-  a known variant's arm with modeled payload bindings, or splits unknown-
-  variant matches into one path per arm with a discriminant equality
-  condition and arbitrary fresh modeled payload bindings (D054); out-of-
-  fragment scrutinees yield `unknown`. Struct literals, field reads, and
-  field-chain place assignment/compound/swap/parallel targets on modeled
-  fields are modeled with field-symbol structs (D055/D056); unmodeled fields
-  (field lists of struct elements, nested lists of struct elements, five-level
-  nested lists, field paths deeper than three steps) and out-of-fragment
-  places stay `unknown`; constant-index
-  list-element places update literal-backed lists (D058), `.clone()`
-  preserves a modeled value for reads and `match` scrutinees (D059), string
-  values model byte length plus concatenation (`len`, `+`, `+=`, D060), and
-  `==`/`!=` is proved for literal-backed string contents while unknown
-  contents stay out of fragment (D062). Loops without invariants, calls,
-  non-linear multiplication, `/`/`%` with any divisor other than constant
-  `±1` (D066), unknown-content string equality, symbolic list indexing, and
-  nested struct/list element reads/writes are out of fragment and yield
-  `unknown`.
+  modeled element symbols for constant-index reads (D057), and constant-index
+  places update literal-backed lists (D058). Constant-index reads of
+  parameter lists yield deterministic arbitrary element symbols (D061):
+  scalar/string/enum-like elements (`Option`/`Result`/enum discriminants,
+  D064) and struct/list elements use one unified path encoding (D075). A
+  deterministic symbol is a base parameter-list element (constant index
+  `< 4096`) plus up to four path steps, each a struct field or constant list
+  index with index `< 256`, so mixed paths such as `xs[0].pairs[0].x`,
+  `xs[0].deep[0][0]`, `List[List[Struct]]` fields, and four-step struct
+  chains are modeled for reads and constant-index parameter-list places
+  (writes, compound, swap/parallel, D063/D065/D069/D070/D072/D073/D075).
+  Modeled list/string lengths live in a tagged variable namespace with
+  `len >= 0` enforced by the solver for parameter, fresh/havoc, and
+  deterministic element/field lengths (D067/D068). Symbolic indices, paths
+  deeper than four steps, per-step indices `>= 256`, base indices `>= 4096`,
+  and recursive/over-budget shapes stay out of fragment. `match` on modeled
+  enum/`Option`/`Result` values executes a known variant's arm with modeled
+  payload bindings, or splits unknown-variant matches into one path per arm
+  with a discriminant equality condition and arbitrary fresh modeled payload
+  bindings (D054); out-of-fragment scrutinees yield `unknown`. Struct
+  literals, field reads, and field-chain place
+  assignment/compound/swap/parallel targets on modeled fields are modeled
+  with field-symbol structs (D055/D056); out-of-fragment fields and places
+  stay `unknown`; constant-index list-element places update literal-backed
+  lists (D058), `.clone()` preserves a modeled value for reads and `match`
+  scrutinees (D059), string values model byte length plus concatenation
+  (`len`, `+`, `+=`, D060), and `==`/`!=` is proved for literal-backed string
+  contents while unknown contents stay out of fragment (D062). Loops without
+  invariants, calls, non-linear multiplication, `/`/`%` with any divisor
+  other than constant `±1` (D066), unknown-content string equality, symbolic
+  list indexing, and paths outside the D075 path bounds are out of fragment
+  and yield `unknown`.
   The solver is in-tree
   and deterministic (exact rational Fourier–Motzkin elimination plus
   branch-and-bound integer search with `i64` variable bounds, checked `i128`

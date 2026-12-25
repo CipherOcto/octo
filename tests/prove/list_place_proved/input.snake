@@ -48,6 +48,11 @@ def local_index() -> Int:
     xs[i] = 6
     return xs[i]
 
+def param_assign(xs: List[List[List[List[List[Int]]]]]) -> Int:
+    ensures result >= 0
+    xs[0][0][0][0] = [1]
+    return 1
+
 def main():
     print(assign_elem())
     print(compound_elem())
@@ -56,3 +61,4 @@ def main():
     print(index_field())
     print(field_index())
     print(local_index())
+    print(param_assign([[[[[1]]]]]))

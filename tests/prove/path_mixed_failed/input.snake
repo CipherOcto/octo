@@ -1,0 +1,47 @@
+struct Pair:
+    x: Int
+    y: Bool
+
+struct Bag:
+    pairs: List[Pair]
+    nums: List[Int]
+    deep: List[List[Int]]
+
+struct A:
+    v: Int
+
+struct B:
+    a: A
+
+struct C:
+    b: B
+
+struct D:
+    c: C
+
+def field_list_struct_wrong_read(xs: List[Bag]) -> Int:
+    ensures result == 1
+    return xs[0].pairs[0].x
+
+def field_list_struct_distinct(xs: List[Bag]) -> Bool:
+    ensures xs[0].pairs[0].x == xs[0].pairs[1].x
+    return xs[0].pairs[0].x == xs[0].pairs[1].x
+
+def cross_field_distinct(xs: List[Bag]) -> Bool:
+    ensures xs[0].nums[0] == xs[0].pairs[0].x
+    return xs[0].nums[0] == xs[0].pairs[0].x
+
+def nested_list_struct_wrong(xs: List[List[Pair]]) -> Int:
+    ensures result == 1
+    return xs[0][0].x
+
+def deep_struct_wrong(xs: List[D]) -> Int:
+    ensures result == 1
+    return xs[0].c.b.a.v
+
+def main():
+    print(field_list_struct_wrong_read([Bag([Pair(1, True)], [1], [[1]])]))
+    print(field_list_struct_distinct([Bag([Pair(1, True), Pair(2, False)], [1], [[1]])]))
+    print(cross_field_distinct([Bag([Pair(1, True)], [1], [[1]])]))
+    print(nested_list_struct_wrong([[Pair(1, True)]]))
+    print(deep_struct_wrong([D(C(B(A(1))))]))

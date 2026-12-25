@@ -42,6 +42,10 @@ def depth_four(xs: List[List[List[List[Int]]]]) -> Int:
     ensures result == 0
     return xs[0][1][2][3] - xs[0][1][2][3]
 
+def depth_five(xs: List[List[List[List[List[Int]]]]]) -> Int:
+    ensures result >= 0
+    return len(xs[0][0][0][0])
+
 def main():
     print(len_nonneg([[1]]))
     print(read_consistent([[1, 2]]))
@@ -52,3 +56,4 @@ def main():
     print(name_len([["a"]]))
     print(depth_three([[[1]]]))
     print(depth_four([[[[1]]]]))
+    print(depth_five([[[[[1]]]]]))

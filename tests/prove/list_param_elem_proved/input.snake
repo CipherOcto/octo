@@ -23,6 +23,10 @@ def literal_still_known() -> Int:
     xs = [5, 6]
     return xs[0]
 
+def nested_list(xs: List[List[List[List[List[Int]]]]]) -> Int:
+    ensures result >= 0
+    return len(xs[0][0][0][0])
+
 def main():
     print(same_elem([1]))
     print(cancel_elem([1]))
@@ -30,3 +34,4 @@ def main():
     print(distinct_elems([1, 2]))
     print(str_elem_len(["ab"]))
     print(literal_still_known())
+    print(nested_list([[[[[1]]]]]))

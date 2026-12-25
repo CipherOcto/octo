@@ -1,0 +1,6 @@
+field_list_struct_wrong_read: ensures `result == 1`: failed
+field_list_struct_distinct: ensures `xs[0].pairs[0].x == xs[0].pairs[1].x`: failed
+cross_field_distinct: ensures `xs[0].nums[0] == xs[0].pairs[0].x`: failed
+nested_list_struct_wrong: ensures `result == 1`: failed
+deep_struct_wrong: ensures `result == 1`: failed
+summary: 0 proved, 5 failed, 0 unknown

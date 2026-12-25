@@ -71,6 +71,14 @@ def write_result(rs: List[Result[Int, Bool]]) -> Int:
         case Err(flag):
             return 0
 
+def nested_enum_list(xs: List[List[List[List[List[Option[Int]]]]]]) -> Int:
+    ensures result >= 0
+    return len(xs[0][0][0][0])
+
+def nested_list(xs: List[List[List[List[List[Int]]]]]) -> Int:
+    ensures result >= 0
+    return len(xs[0][0][0][0])
+
 def main():
     print(classify_option([Some(1)]))
     print(same_variant([Some(1)]))
@@ -79,3 +87,5 @@ def main():
     print(mode_elem([Mode.Fast]))
     print(write_mode([Mode.Slow(1)]))
     print(write_result([Err(True)]))
+    print(nested_enum_list([[[[[Some(1)]]]]]))
+    print(nested_list([[[[[1]]]]]))

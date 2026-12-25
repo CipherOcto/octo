@@ -5,4 +5,5 @@ parallel_elems: ensures `result == true`: proved
 index_field: ensures `result == 9`: proved
 field_index: ensures `result == 7`: proved
 local_index: ensures `result == 6`: proved
-summary: 7 proved, 0 failed, 0 unknown
+param_assign: ensures `result >= 0`: proved
+summary: 8 proved, 0 failed, 0 unknown

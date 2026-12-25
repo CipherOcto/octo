@@ -1,0 +1,84 @@
+struct Pair:
+    x: Int
+    y: Bool
+
+struct Bag:
+    pairs: List[Pair]
+    nums: List[Int]
+    tags: List[Str]
+    deep: List[List[Int]]
+
+def field_list_struct_consistency(xs: List[Bag]) -> Int:
+    ensures result == 0
+    return xs[0].pairs[0].x - xs[0].pairs[0].x
+
+def field_list_struct_write(xs: List[Bag]) -> Int:
+    ensures result == 7
+    xs[0].pairs[0].x = 3
+    xs[0].pairs[0].x += 4
+    return xs[0].pairs[0].x
+
+def field_list_struct_swap(xs: List[Bag]) -> Bool:
+    ensures result == True
+    xs[0].pairs[0].x = 5
+    xs[0].pairs[1].x = 9
+    xs[0].pairs[0].x, xs[0].pairs[1].x = xs[0].pairs[1].x, xs[0].pairs[0].x
+    return xs[0].pairs[0].x == 9 and xs[0].pairs[1].x == 5
+
+def field_list_len(xs: List[Bag]) -> Bool:
+    ensures len(xs[0].pairs) >= 0
+    return True
+
+def tag_write(xs: List[Bag]) -> Bool:
+    ensures result == True
+    xs[0].tags[0] = "hello"
+    return xs[0].tags[0] == "hello"
+
+def deep_field_list_write(xs: List[Bag]) -> Int:
+    ensures result == 6
+    xs[0].deep[0][0] = 2
+    xs[0].deep[0][0] += 4
+    return xs[0].deep[0][0]
+
+def list_list_struct_field(xs: List[List[Pair]]) -> Int:
+    ensures result == 5
+    xs[0][0].x = 5
+    return xs[0][0].x
+
+def list_list_struct_consistency(xs: List[List[Pair]]) -> Bool:
+    ensures result == True
+    return xs[0][0].x == xs[0][0].x
+
+struct A:
+    v: Int
+
+struct B:
+    a: A
+
+struct C:
+    b: B
+
+struct D:
+    c: C
+
+def four_step_struct(xs: List[D]) -> Int:
+    ensures result == 5
+    xs[0].c.b.a.v = 5
+    return xs[0].c.b.a.v
+
+def base_large_index(xs: List[Int]) -> Int:
+    ensures result == 5
+    xs[300] = 5
+    return xs[300]
+
+def main():
+    print(field_list_struct_consistency([Bag([Pair(1, True)], [1], ["a"], [[1]])]))
+    print(field_list_struct_write([Bag([Pair(1, True)], [1], ["a"], [[1]])]))
+    print(field_list_struct_swap([Bag([Pair(1, True), Pair(2, False)], [1], ["a"], [[1]])]))
+    print(field_list_len([Bag([Pair(1, True)], [1], ["a"], [[1]])]))
+    print(tag_write([Bag([Pair(1, True)], [1], ["a"], [[1]])]))
+    print(deep_field_list_write([Bag([Pair(1, True)], [1], ["a"], [[1]])]))
+    print(list_list_struct_field([[Pair(1, True)]]))
+    print(list_list_struct_consistency([[Pair(1, True)]]))
+    print(four_step_struct([D(C(B(A(5))))]))
+    print(base_large_index([1]))

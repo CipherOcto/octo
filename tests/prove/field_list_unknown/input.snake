@@ -9,10 +9,5 @@ def symbolic_index(xs: List[Holder], i: Int) -> Int:
     ensures result >= 0
     return xs[0].nums[i]
 
-def struct_elem(xs: List[Holder]) -> Int:
-    ensures result >= 0
-    return xs[0].pairs[0].x
-
 def main():
     print(symbolic_index([Holder([Pair(1)], [1])], 0))
-    print(struct_elem([Holder([Pair(1)], [1])]))

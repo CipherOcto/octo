@@ -1,3 +1,6 @@
+struct Pair:
+    x: Int
+
 def wrong_read(xs: List[List[Int]]) -> Int:
     ensures result == 1
     return xs[0][0]
@@ -19,9 +22,14 @@ def distinct_depth3(xs: List[List[List[Int]]]) -> Bool:
     ensures xs[0][0][0] == xs[0][0][1]
     return xs[0][0][0] == xs[0][0][1]
 
+def list_of_structs(xs: List[List[Pair]]) -> Int:
+    ensures result >= 0
+    return xs[0][0].x
+
 def main():
     print(wrong_read([[1]]))
     print(wrong_write([[1]]))
     print(distinct_inner([[1, 2]]))
     print(distinct_outer([[1], [2]]))
     print(distinct_depth3([[[1, 2]]]))
+    print(list_of_structs([[Pair(1)]]))

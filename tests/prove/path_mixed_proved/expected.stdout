@@ -1,0 +1,11 @@
+field_list_struct_consistency: ensures `result == 0`: proved
+field_list_struct_write: ensures `result == 7`: proved
+field_list_struct_swap: ensures `result == true`: proved
+field_list_len: ensures `len(xs[0].pairs) >= 0`: proved
+tag_write: ensures `result == true`: proved
+deep_field_list_write: ensures `result == 6`: proved
+list_list_struct_field: ensures `result == 5`: proved
+list_list_struct_consistency: ensures `result == true`: proved
+four_step_struct: ensures `result == 5`: proved
+base_large_index: ensures `result == 5`: proved
+summary: 10 proved, 0 failed, 0 unknown

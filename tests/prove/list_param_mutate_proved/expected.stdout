@@ -5,4 +5,6 @@ parallel_param: ensures `result == true`: proved
 str_param: ensures `result == true`: proved
 bool_param: ensures `result == true`: proved
 clone_after_write: ensures `result == true`: proved
-summary: 7 proved, 0 failed, 0 unknown
+supported_depth_assign: ensures `result >= 0`: proved
+nested_assign: ensures `result >= 0`: proved
+summary: 9 proved, 0 failed, 0 unknown

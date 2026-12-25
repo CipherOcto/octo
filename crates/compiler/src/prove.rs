@@ -18,22 +18,21 @@
 //!   arbitrary element symbols for modeled scalar element types (D061),
 //!   `Option`/`Result`/enum elements use deterministic variant
 //!   discriminants (D064), struct elements have deterministic field symbols
-//!   for directly supported fields and nested struct fields up to three field
-//!   steps (D065/D069), and constant-index places write per-list overrides for
-//!   those elements (D063/D064/D065/D069), and constant-index elements of
-//!   `List` fields on parameter-list struct elements get deterministic
-//!   element symbols (D070). `match` on modeled
-//!   enum/Option/Result values splits paths by variant and binds modeled
-//!   payloads (D054). Struct literals and nested field reads/writes are
-//!   modeled with field-symbol structs (D055). Pure list literals retain
-//!   modeled element symbols for constant-index reads (D057), and
-//!   constant-index places update literal-backed modeled lists (D058) and
-//!   parameter-list overrides (D063/D064/D065/D069), including `List` field
-//!   elements (D070) and nested-list elements through three inner index steps
-//!   via depth-prefixed deterministic nested ids (D072/D073); symbolic
-//!   indices, five-level nested lists, nested lists of struct elements, and
-//!   field lists of struct elements remain out of fragment. Modeled list/string lengths live in a tagged variable namespace
-//!   where the solver enforces `0 <= len` for parameter, fresh/havoc, and
+//!   (D065), and constant-index places write per-list overrides (D063). D075
+//!   unifies these deterministic symbols into one path encoding: a base
+//!   parameter-list element (index < 4096) plus up to four field/index path
+//!   steps (each field or index < 256), so mixed paths such as
+//!   `xs[0].pairs[0].x`, `xs[0].deep[0][0]`, nested lists of structs, and
+//!   four-step struct chains are modeled while deeper paths, per-step indices
+//!   >= 256, base indices >= 4096, and symbolic indices remain out of
+//!   fragment. `match` on modeled enum/Option/Result values splits paths by
+//!   variant and binds modeled payloads (D054). Struct literals and nested
+//!   field reads/writes are modeled with field-symbol structs (D055). Pure
+//!   list literals retain modeled element symbols for constant-index reads
+//!   (D057), and constant-index places update literal-backed modeled lists
+//!   (D058) and parameter-list overrides (D063/D065/D069/D070/D072/D073).
+//!   Modeled list/string lengths live in a tagged variable namespace where
+//!   the solver enforces `0 <= len` for parameter, fresh/havoc, and
 //!   deterministic element/field lengths (D067/D068).
 //! - `Int` arithmetic is modeled as mathematical integers. `proved` therefore
 //!   means the clause cannot evaluate to false on any non-trapping execution
@@ -232,71 +231,87 @@ struct FunctionAnalysis {
 type LinVar = u64;
 /// High bit marking a variable id as a modeled list/string length.
 const LENGTH_VAR_TAG: LinVar = 1 << 63;
-/// High bit marking a deterministic field-path symbol id (D069).
-const FIELD_VAR_TAG: LinVar = 1 << 62;
-/// High bit marking a deterministic field-list element symbol id (D070).
-const ELEM_VAR_TAG: LinVar = 1 << 61;
-/// Marker inside `ELEM_VAR_TAG` ids for nested-list elements (D072); field-list
-/// element payloads stay below this bit.
-const NESTED_ELEM_MARKER: LinVar = 1 << 60;
-/// Nested-list index path layout below `NESTED_ELEM_MARKER`: 22-bit element
-/// offset, up to three 12-bit inner indices, and a 2-bit depth (D073).
-const NESTED_OFFSET_LIMIT: u32 = 1 << 22;
-const NESTED_INDEX_LIMIT: u32 = 1 << 12;
-const NESTED_MAX_DEPTH: u32 = 3;
-const NESTED_OFFSET_MASK: LinVar = NESTED_OFFSET_LIMIT as LinVar - 1;
-const NESTED_INDEX_MASK: LinVar = NESTED_INDEX_LIMIT as LinVar - 1;
-const NESTED_SLOT_SHIFT: u32 = 22;
-const NESTED_SLOT_BITS: u32 = 12;
-const NESTED_DEPTH_SHIFT: u32 = 58;
+/// Tag for unified deterministic path symbol ids (D075).
+const PATH_VAR_TAG: LinVar = 1 << 61;
+const PATH_PAYLOAD_MASK: LinVar = PATH_VAR_TAG - 1;
+/// Path payload: `[offset:22][step-count:3][4 x step:9]` (bits 0..60).
+const PATH_OFFSET_LIMIT: u32 = 1 << 22;
+const PATH_OFFSET_MASK: LinVar = PATH_OFFSET_LIMIT as LinVar - 1;
+const PATH_INDEX_LIMIT: u32 = 256;
+const PATH_MAX_STEPS: usize = 4;
+const PATH_STEP_COUNT_SHIFT: u32 = 22;
+const PATH_STEP_COUNT_MASK: LinVar = 0b111;
+const PATH_STEP_SHIFT: u32 = 25;
+const PATH_STEP_BITS: u32 = 9;
+const PATH_STEP_INDEX_MASK: u32 = 0xFF;
 
-fn nested_elem_id(depth: u32, offset: u32, indices: &[u32]) -> Option<LinVar> {
-    if depth == 0 || depth > NESTED_MAX_DEPTH || indices.len() != depth as usize {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PathStep {
+    Field(u32),
+    Index(u32),
+}
+
+fn path_id(offset: u32, steps: &[PathStep]) -> Option<LinVar> {
+    if offset >= PATH_OFFSET_LIMIT || steps.len() > PATH_MAX_STEPS {
         return None;
     }
-    if offset >= NESTED_OFFSET_LIMIT {
-        return None;
-    }
-    let mut payload = offset as LinVar;
-    for (slot, &index) in indices.iter().enumerate() {
-        if index >= NESTED_INDEX_LIMIT {
+    let mut payload = offset as LinVar | ((steps.len() as LinVar) << PATH_STEP_COUNT_SHIFT);
+    for (slot, step) in steps.iter().enumerate() {
+        let (kind, index) = match step {
+            PathStep::Field(index) => (0u32, *index),
+            PathStep::Index(index) => (1u32, *index),
+        };
+        if index >= PATH_INDEX_LIMIT {
             return None;
         }
-        let shift = NESTED_SLOT_SHIFT + NESTED_SLOT_BITS * slot as u32;
-        payload |= (index as LinVar) << shift;
+        let code = (kind << 8) | index;
+        let shift = PATH_STEP_SHIFT + PATH_STEP_BITS * slot as u32;
+        payload |= (code as LinVar) << shift;
     }
-    payload |= (depth as LinVar) << NESTED_DEPTH_SHIFT;
-    Some(ELEM_VAR_TAG | NESTED_ELEM_MARKER | payload)
+    Some(PATH_VAR_TAG | payload)
 }
 
-fn decode_nested_elem(id: LinVar) -> Option<(u32, u32, Vec<u32>)> {
-    if id & ELEM_VAR_TAG == 0 || id & NESTED_ELEM_MARKER == 0 {
+fn decode_path(id: LinVar) -> Option<(u32, Vec<PathStep>)> {
+    if id & LENGTH_VAR_TAG != 0 || id & PATH_VAR_TAG == 0 {
         return None;
     }
-    let depth = ((id >> NESTED_DEPTH_SHIFT) & 0b11) as u32;
-    if depth == 0 || depth > NESTED_MAX_DEPTH {
+    if id & !(PATH_VAR_TAG | PATH_PAYLOAD_MASK) != 0 {
         return None;
     }
-    let offset = (id & NESTED_OFFSET_MASK) as u32;
-    if offset >= NESTED_OFFSET_LIMIT {
+    let payload = id & PATH_PAYLOAD_MASK;
+    let count = ((payload >> PATH_STEP_COUNT_SHIFT) & PATH_STEP_COUNT_MASK) as usize;
+    if count > PATH_MAX_STEPS {
         return None;
     }
-    let mut indices = Vec::with_capacity(depth as usize);
-    for slot in 0..depth {
-        let shift = NESTED_SLOT_SHIFT + NESTED_SLOT_BITS * slot;
-        indices.push(((id >> shift) & NESTED_INDEX_MASK) as u32);
+    let offset = (payload & PATH_OFFSET_MASK) as u32;
+    if offset >= PATH_OFFSET_LIMIT {
+        return None;
     }
-    Some((depth, offset, indices))
+    let mut steps = Vec::with_capacity(count);
+    for slot in 0..count {
+        let shift = PATH_STEP_SHIFT + PATH_STEP_BITS * slot as u32;
+        let code = ((payload >> shift) & ((1 << PATH_STEP_BITS) - 1)) as u32;
+        let index = code & PATH_STEP_INDEX_MASK;
+        if index >= PATH_INDEX_LIMIT {
+            return None;
+        }
+        match code >> 8 {
+            0 => steps.push(PathStep::Field(index)),
+            1 => steps.push(PathStep::Index(index)),
+            _ => return None,
+        }
+    }
+    Some((offset, steps))
 }
-/// Largest field-path payload allowed below `FIELD_VAR_TAG`.
-const FIELD_PAYLOAD_MAX: LinVar = 1 << 48;
-/// Maximum number of field steps modeled in a deterministic struct-element
-/// field path (D069).
-const FIELD_PATH_MAX: usize = 3;
-/// Field-index cap within a deterministic field path (D071); field paths use
-/// an 8-bit per-field code so the depth-prefixed payload fits below
-/// `FIELD_PAYLOAD_MAX`.
-const FIELD_INDEX_LIMIT: usize = 256;
+
+fn path_append(id: LinVar, step: PathStep) -> Option<LinVar> {
+    let (offset, mut steps) = decode_path(id)?;
+    if steps.len() >= PATH_MAX_STEPS {
+        return None;
+    }
+    steps.push(step);
+    path_id(offset, &steps)
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Lin {
@@ -453,23 +468,21 @@ fn bf_le(lin: Lin) -> BF {
     }
 }
 
-/// Symbolic variables for list lengths of parameters use ids in this range so
-/// they never collide with HIR `LocalId`s (which start at 0) or havoc/fresh
+/// Symbolic variable ids for list lengths of parameters use ids in this range
+/// so they never collide with HIR `LocalId`s (which start at 0) or havoc/fresh
 /// ids (which start at `0x4000_0000`).
 const LIST_LEN_BASE: u32 = 0x3000_0000;
 /// Symbolic discriminant ids for unknown-variant enum parameters (D054).
 const ENUM_DISC_BASE: u32 = 0x2000_0000;
 /// Symbolic byte-length ids for string parameters (D060).
 const STR_LEN_BASE: u32 = 0x2800_0000;
-/// Deterministic element-symbol ids for constant-index reads of parameter
-/// lists (`LIST_ELEM_BASE + param * LIST_INDEX_MAX + index`, D061).
-const LIST_ELEM_BASE: u32 = 0x6000_0000;
 const LIST_PARAM_MAX: u32 = 1024;
 const LIST_INDEX_MAX: u32 = 4096;
 
 #[derive(Clone, Debug)]
 enum FieldShape {
     Leaf(Ty),
+    List(Box<FieldShape>),
     Struct(Vec<FieldShape>),
 }
 
@@ -480,12 +493,9 @@ struct ListVal {
     /// Modeled element symbols for pure list literals; `None` when element
     /// contents are unknown (parameters, havoc, out-of-fragment literals).
     items: Option<Vec<Option<Sym>>>,
-    /// Element type for parameter-backed lists, used for deterministic
-    /// constant-index element symbols (D061).
-    elem_ty: Option<Ty>,
-    /// Recursive field shape when `elem_ty` is a supported struct element
-    /// type (D065/D069); unsupported or too-deep shapes leave this `None`.
-    elem_struct: Option<FieldShape>,
+    /// Recursive element shape for parameter-backed lists (D061/D075);
+    /// unsupported or too-deep shapes leave this `None`.
+    elem_shape: Option<FieldShape>,
     /// Constant-index override values stored into parameter-backed lists
     /// (D063); other indices keep their deterministic default symbols.
     writes: BTreeMap<usize, Sym>,
@@ -563,15 +573,10 @@ fn eval_expr(expr: &Expr, env: &BTreeMap<u32, Sym>) -> Option<Sym> {
         }
         ExprKind::ListLit(items) => {
             if items.iter().all(expr_has_no_user_call) {
-                let elem_ty = match &expr.ty {
-                    Ty::List(inner) => Some((**inner).clone()),
-                    _ => None,
-                };
                 Some(Sym::List(ListVal {
                     len: Lin::constant(items.len() as i128),
                     items: Some(items.iter().map(|item| eval_expr(item, env)).collect()),
-                    elem_ty,
-                    elem_struct: None,
+                    elem_shape: None,
                     writes: BTreeMap::new(),
                 }))
             } else {
@@ -637,20 +642,13 @@ fn eval_expr(expr: &Expr, env: &BTreeMap<u32, Sym>) -> Option<Sym> {
     }
 }
 
-fn field_symbol_from_ty(ty: &Ty, var: LinVar) -> Option<Sym> {
+fn leaf_symbol(ty: &Ty, var: LinVar) -> Option<Sym> {
     match ty {
         Ty::Int => Some(Sym::Int(Lin::var(var))),
         Ty::Bool => Some(Sym::Bool(BF::Var(var))),
         Ty::Str => Some(Sym::Str(StrVal {
             len: Lin::length_var(var),
             content: None,
-        })),
-        Ty::List(inner) => Some(Sym::List(ListVal {
-            len: Lin::length_var(var),
-            items: None,
-            elem_ty: Some((**inner).clone()),
-            elem_struct: None,
-            writes: BTreeMap::new(),
         })),
         Ty::Option(_) | Ty::Result(_, _) | Ty::Enum(_) => Some(Sym::Enum(EnumVal {
             variant: None,
@@ -661,57 +659,30 @@ fn field_symbol_from_ty(ty: &Ty, var: LinVar) -> Option<Sym> {
     }
 }
 
-/// Deterministic field-path symbol id for a structured parameter-list element
-/// `(root element var, field path)` (D069). Paths deeper than
-/// `FIELD_PATH_MAX` or with large field indices return `None`.
-fn field_path_var(root_var: LinVar, path: &[usize]) -> Option<LinVar> {
-    if path.is_empty() {
-        return Some(root_var);
-    }
-    if path.len() > FIELD_PATH_MAX {
-        return None;
-    }
-    if root_var & (LENGTH_VAR_TAG | FIELD_VAR_TAG | ELEM_VAR_TAG) != 0 {
-        return None;
-    }
-    let root = u32::try_from(root_var).ok()?;
-    let offset = root.checked_sub(LIST_ELEM_BASE)?;
-    if offset >= LIST_PARAM_MAX.checked_mul(LIST_INDEX_MAX)? {
-        return None;
-    }
-    let mut fields_code = 0u64;
-    for &field in path {
-        if field >= FIELD_INDEX_LIMIT {
-            return None;
-        }
-        fields_code = (fields_code << 8) | field as u64;
-    }
-    // Depth-prefixed payload: `[depth:2][fields:24][offset:22]` (D071).
-    let payload = ((path.len() as u64) << 46) | (fields_code << 22) | offset as u64;
-    if payload >= FIELD_PAYLOAD_MAX {
-        return None;
-    }
-    Some(FIELD_VAR_TAG | payload)
-}
-
-fn field_shape(ty: &Ty, defs: TypeDefs<'_>, budget: usize) -> Option<FieldShape> {
+fn field_shape(ty: &Ty, defs: TypeDefs<'_>, path_budget: usize) -> Option<FieldShape> {
     match ty {
-        Ty::Int
-        | Ty::Bool
-        | Ty::Str
-        | Ty::List(_)
-        | Ty::Option(_)
-        | Ty::Result(_, _)
-        | Ty::Enum(_) => Some(FieldShape::Leaf(ty.clone())),
+        Ty::Int | Ty::Bool | Ty::Str | Ty::Option(_) | Ty::Result(_, _) | Ty::Enum(_) => {
+            Some(FieldShape::Leaf(ty.clone()))
+        }
+        Ty::List(inner) => {
+            if path_budget == 0 {
+                return None;
+            }
+            Some(FieldShape::List(Box::new(field_shape(
+                inner,
+                defs,
+                path_budget - 1,
+            )?)))
+        }
         Ty::Struct(name) => {
-            if budget == 0 {
+            if path_budget == 0 {
                 return None;
             }
             let fields = defs
                 .struct_def(name)?
                 .fields
                 .iter()
-                .map(|field| field_shape(&field.ty, defs, budget - 1))
+                .map(|field| field_shape(&field.ty, defs, path_budget - 1))
                 .collect::<Option<Vec<_>>>()?;
             Some(FieldShape::Struct(fields))
         }
@@ -719,22 +690,25 @@ fn field_shape(ty: &Ty, defs: TypeDefs<'_>, budget: usize) -> Option<FieldShape>
     }
 }
 
-fn struct_elem_shape(ty: &Ty, defs: TypeDefs<'_>) -> Option<FieldShape> {
-    let Ty::Struct(_) = ty else {
-        return None;
-    };
-    field_shape(ty, defs, FIELD_PATH_MAX)
+fn elem_shape_for_ty(ty: &Ty, defs: TypeDefs<'_>) -> Option<FieldShape> {
+    field_shape(ty, defs, PATH_MAX_STEPS)
 }
 
-fn shape_elem_value(shape: &FieldShape, root_var: LinVar, path: &mut Vec<usize>) -> Option<Sym> {
+fn shape_value(shape: &FieldShape, path: LinVar) -> Option<Sym> {
     match shape {
-        FieldShape::Leaf(ty) => field_symbol_from_ty(ty, field_path_var(root_var, path)?),
+        FieldShape::Leaf(ty) => leaf_symbol(ty, path),
+        FieldShape::List(inner) => Some(Sym::List(ListVal {
+            len: Lin::length_var(path),
+            items: None,
+            elem_shape: Some((**inner).clone()),
+            writes: BTreeMap::new(),
+        })),
         FieldShape::Struct(fields) => {
             let mut out = Vec::with_capacity(fields.len());
             for (index, field) in fields.iter().enumerate() {
-                path.push(index);
-                out.push(Some(shape_elem_value(field, root_var, path)?));
-                path.pop();
+                let step = PathStep::Field(u32::try_from(index).ok()?);
+                let child = path_append(path, step)?;
+                out.push(Some(shape_value(field, child)?));
             }
             Some(Sym::Struct(StructVal { fields: out }))
         }
@@ -742,42 +716,8 @@ fn shape_elem_value(shape: &FieldShape, root_var: LinVar, path: &mut Vec<usize>)
 }
 
 fn list_param_elem_value(list: &ListVal, var: LinVar) -> Option<Sym> {
-    let elem_ty = list.elem_ty.as_ref()?;
-    match elem_ty {
-        Ty::Int | Ty::Bool | Ty::Str | Ty::Option(_) | Ty::Result(_, _) | Ty::Enum(_) => {
-            field_symbol_from_ty(elem_ty, var)
-        }
-        Ty::Struct(_) => {
-            let shape = list.elem_struct.as_ref()?;
-            let mut path = Vec::new();
-            shape_elem_value(shape, var, &mut path)
-        }
-        Ty::List(inner) => {
-            if var & (LENGTH_VAR_TAG | FIELD_VAR_TAG) != 0 {
-                return None;
-            }
-            if var & ELEM_VAR_TAG != 0 {
-                let (depth, _, _) = decode_nested_elem(var)?;
-                if depth >= NESTED_MAX_DEPTH {
-                    return None;
-                }
-            } else {
-                let root = u32::try_from(var).ok()?;
-                let offset = root.checked_sub(LIST_ELEM_BASE)?;
-                if offset >= NESTED_OFFSET_LIMIT {
-                    return None;
-                }
-            }
-            Some(Sym::List(ListVal {
-                len: Lin::length_var(var),
-                items: None,
-                elem_ty: Some((**inner).clone()),
-                elem_struct: None,
-                writes: BTreeMap::new(),
-            }))
-        }
-        _ => None,
-    }
+    let shape = list.elem_shape.as_ref()?;
+    shape_value(shape, var)
 }
 
 fn list_param_elem_var(len: &Lin, index: usize) -> Option<LinVar> {
@@ -788,43 +728,18 @@ fn list_param_elem_var(len: &Lin, index: usize) -> Option<LinVar> {
     if coef != 1 || var_id & LENGTH_VAR_TAG == 0 {
         return None;
     }
-    let index = LinVar::try_from(index).ok()?;
-    if index >= LinVar::from(LIST_INDEX_MAX) {
-        return None;
+    let index = u32::try_from(index).ok()?;
+    let raw = var_id & !LENGTH_VAR_TAG;
+    if raw & PATH_VAR_TAG != 0 {
+        return path_append(raw, PathStep::Index(index));
     }
-    let index = index as u32;
-    let raw64 = var_id & !LENGTH_VAR_TAG;
-    if raw64 & FIELD_VAR_TAG != 0 {
-        let payload = raw64 & !FIELD_VAR_TAG;
-        if payload >= FIELD_PAYLOAD_MAX {
-            return None;
-        }
-        let encoded = payload.checked_shl(12)? | index as LinVar;
-        return Some(ELEM_VAR_TAG | encoded);
-    }
-    if raw64 & ELEM_VAR_TAG != 0 {
-        let (depth, offset, mut indices) = decode_nested_elem(raw64)?;
-        if depth >= NESTED_MAX_DEPTH {
-            return None;
-        }
-        indices.push(index);
-        return nested_elem_id(depth + 1, offset, &indices);
-    }
-    let raw = u32::try_from(raw64).ok()?;
-    if let Some(offset) = raw.checked_sub(LIST_ELEM_BASE) {
-        if offset < NESTED_OFFSET_LIMIT {
-            return nested_elem_id(1, offset, &[index]);
-        }
-    }
+    let raw = u32::try_from(raw).ok()?;
     let param = raw.checked_sub(LIST_LEN_BASE)?;
-    if param >= LIST_PARAM_MAX {
+    if param >= LIST_PARAM_MAX || index >= LIST_INDEX_MAX {
         return None;
     }
-    let offset = LinVar::from(param)
-        .checked_mul(LinVar::from(LIST_INDEX_MAX))?
-        .checked_add(LinVar::from(index))?;
-    let raw_offset = u32::try_from(offset).ok()?;
-    Some(LinVar::from(LIST_ELEM_BASE.checked_add(raw_offset)?))
+    let offset = param.checked_mul(LIST_INDEX_MAX)?.checked_add(index)?;
+    path_id(offset, &[])
 }
 
 fn eval_binary(op: BinOp, left: Sym, right: Sym) -> Option<Sym> {
@@ -1124,8 +1039,7 @@ impl<'a> ExecCtx<'a> {
             Sym::List(list) => Sym::List(ListVal {
                 len: self.fresh_length_var(),
                 items: None,
-                elem_ty: list.elem_ty.clone(),
-                elem_struct: list.elem_struct.clone(),
+                elem_shape: list.elem_shape.clone(),
                 writes: BTreeMap::new(),
             }),
             Sym::Enum(_) => self.fresh_unknown_enum(),
@@ -1160,8 +1074,7 @@ impl<'a> ExecCtx<'a> {
             Ty::List(inner) => Some(Sym::List(ListVal {
                 len: self.fresh_length_var(),
                 items: None,
-                elem_ty: Some((**inner).clone()),
-                elem_struct: struct_elem_shape(inner, self.defs),
+                elem_shape: elem_shape_for_ty(inner, self.defs),
                 writes: BTreeMap::new(),
             })),
             Ty::Option(_) | Ty::Result(_, _) | Ty::Enum(_) => Some(self.fresh_unknown_enum()),
@@ -2119,8 +2032,7 @@ fn analyze_function<'a>(function: &'a Function, defs: TypeDefs<'a>) -> FunctionA
                     Sym::List(ListVal {
                         len,
                         items: None,
-                        elem_ty: Some((**inner).clone()),
-                        elem_struct: struct_elem_shape(inner, defs),
+                        elem_shape: elem_shape_for_ty(inner, defs),
                         writes: BTreeMap::new(),
                     }),
                 );

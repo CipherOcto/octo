@@ -5,4 +5,6 @@ result_elem: ensures `result >= 0`: proved
 mode_elem: ensures `result >= 0`: proved
 write_mode: ensures `result == 0`: proved
 write_result: ensures `result == 7`: proved
-summary: 7 proved, 0 failed, 0 unknown
+nested_enum_list: ensures `result >= 0`: proved
+nested_list: ensures `result >= 0`: proved
+summary: 9 proved, 0 failed, 0 unknown

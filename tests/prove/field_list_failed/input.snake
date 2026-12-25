@@ -1,4 +1,8 @@
+struct Pair:
+    x: Int
+
 struct Bag:
+    pairs: List[Pair]
     nums: List[Int]
 
 def wrong_read(xs: List[Bag]) -> Int:
@@ -10,6 +14,11 @@ def wrong_write(xs: List[Bag]) -> Int:
     xs[0].nums[0] = 3
     return xs[0].nums[0]
 
+def struct_elem(xs: List[Bag]) -> Int:
+    ensures result >= 0
+    return xs[0].pairs[0].x
+
 def main():
-    print(wrong_read([Bag([1])]))
-    print(wrong_write([Bag([1])]))
+    print(wrong_read([Bag([Pair(1)], [1])]))
+    print(wrong_write([Bag([Pair(1)], [1])]))
+    print(struct_elem([Bag([Pair(1)], [1])]))

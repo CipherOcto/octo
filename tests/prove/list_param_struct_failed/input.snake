@@ -1,3 +1,19 @@
+struct Leaf:
+    v: Int
+
+struct L2:
+    leaf: Leaf
+
+struct L3:
+    l2: L2
+
+struct L4:
+    l3: L3
+
+def supported_depth_struct(xs: List[L4]) -> Int:
+    ensures result >= 0
+    return xs[0].l3.l2.leaf.v
+
 struct Pair:
     x: Int
     y: Bool
@@ -13,5 +29,6 @@ def wrong_whole(xs: List[Pair]) -> Int:
     return xs[0].x
 
 def main():
+    print(supported_depth_struct([L4(L3(L2(Leaf(1))))]))
     print(wrong_field([Pair(1, True)]))
     print(wrong_whole([Pair(1, True)]))

@@ -129,7 +129,7 @@ M3.36/D064, proof-lite struct parameter-list elements in M3.37/D065, and
 proof-lite division/modulo by constant `±1` in M3.38/D066, and proof-lite
 non-negative length axioms in M3.39/D067, and tagged universal length
 non-negativity in M3.40/D068, and proof-lite nested struct-element fields in
-M3.41/D069, and proof-lite field-list elements in M3.42/D070, and the proof-lite field-path encoding fix in M3.43/D071, and proof-lite depth-2 nested-list elements in M3.44/D072, and proof-lite nested-list depth paths in M3.45/D073, and the front-end no-panic corpus test in M3.46/D074; closures
+M3.41/D069, and proof-lite field-list elements in M3.42/D070, and the proof-lite field-path encoding fix in M3.43/D071, and proof-lite depth-2 nested-list elements in M3.44/D072, and proof-lite nested-list depth paths in M3.45/D073, and the front-end no-panic corpus test in M3.46/D074, and proof-lite unified mixed struct/list path symbols in M3.47/D075; closures
 remain deferred), as do user generics.
 
 ## M3 — Contracts and proof-lite (complete, 2026-12-24)
@@ -1132,6 +1132,30 @@ truncated, mutated, and pseudo-random sources.
   cases, 16 trace cases, 85 prove cases.
 - Deferred: fuzzing tool/corpus minimization and the existing language/ABI/CI
   deferred items.
+
+## M3.47 — Proof-lite unified mixed struct/list path symbols (D075) — complete
+
+Goal: model mixed field/index paths on parameter-list elements under one
+bounded deterministic path encoding instead of separate field/nested-list
+namespaces.
+
+- `PATH_VAR_TAG = 1 << 61`, payload `[offset:22][step-count:3][4 x (kind:1,
+  index:8)]`; a base parameter-list element (index `< 4096`) plus up to four
+  field/index steps (each `< 256`). Covers field-list-of-struct,
+  `List[List[Struct]]` fields, nested lists of structs, five-level nested-list
+  lengths, and four-step struct chains for reads/writes/compound/swap/parallel.
+- Recursive `FieldShape` (`Leaf`/`List`/`Struct`) with the path budget applied
+  to both `List` and `Struct` nesting so recursive list-bearing structs stay
+  `unknown` without unbounded recursion.
+- Exit (measured 2026-12-25): new `path_mixed_proved`/`_failed`/`_unknown`
+  fixtures; formerly unknown cases moved to the matching proved/failed
+  fixtures and unknown fixtures retargeted to five steps, per-step index 300,
+  base index 5000, symbolic index, and recursive struct; host `clang-19`: 73
+  compiler unit tests, 92 UI cases, 17 run cases, 32 oracle cases, 16 trace
+  cases, 88 prove cases.
+- Canonical details/tests: `docs/decisions.md` D075. Deferred: bounds
+  reasoning, other `/`/`%` divisors, symbolic-index element paths, user-call
+  effects, and the existing language/ABI/CI deferred items.
 
 ## M4 — Packaging and polish
 

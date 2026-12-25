@@ -1,3 +1,4 @@
+supported_depth_struct: ensures `result >= 0`: failed
 wrong_field: ensures `result == 0`: failed
 wrong_whole: ensures `result == 4`: failed
-summary: 0 proved, 2 failed, 0 unknown
+summary: 0 proved, 3 failed, 0 unknown

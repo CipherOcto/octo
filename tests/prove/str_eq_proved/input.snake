@@ -334,6 +334,34 @@ def cancel_to_empty_ne_implies_len_pos(s: Str) -> Bool:
     ensures result == True
     return len(s) > 0
 
+def concat_congruence_swap_eq(s: Str, t: Str) -> Bool:
+    requires s == t
+    ensures result == True
+    return s + t == t + s
+
+def concat_congruence_chain_eq(s: Str, t: Str, u: Str) -> Bool:
+    requires s == t
+    requires t == u
+    ensures result == True
+    return s + u == u + s
+
+def concat_congruence_multi_eq(s: Str, t: Str, u: Str) -> Bool:
+    requires s == t
+    requires t == u
+    ensures result == True
+    return s + t == t + u
+
+def concat_congruence_suffix_eq(s: Str, t: Str) -> Bool:
+    requires s == t
+    ensures result == True
+    return s + t + "!" == t + s + "!"
+
+def concat_origin_transitivity_eq(s: Str, t: Str, u: Str, v: Str) -> Bool:
+    requires s + t == u
+    requires u == v
+    ensures result == True
+    return s + t == v
+
 def main():
     print(literal_eq())
     print(literal_ne())
@@ -402,3 +430,8 @@ def main():
     print(cancel_to_empty_ne("x"))
     print(cancel_to_empty_implies_len_eq(""))
     print(cancel_to_empty_ne_implies_len_pos("x"))
+    print(concat_congruence_swap_eq("a", "a"))
+    print(concat_congruence_chain_eq("a", "a", "a"))
+    print(concat_congruence_multi_eq("a", "a", "a"))
+    print(concat_congruence_suffix_eq("a", "a"))
+    print(concat_origin_transitivity_eq("a", "b", "ab", "ab"))

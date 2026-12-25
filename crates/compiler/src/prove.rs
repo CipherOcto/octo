@@ -37,13 +37,16 @@
 //!   prefix/suffix characters and matching non-literal origin pieces from
 //!   both origins, so repeated and symmetric comparisons share one predicate
 //!   and concatenation equalities cancel to their non-literal cores
-//!   (D083/D088/D090), and equality congruence/
-//!   transitivity axioms over up to twelve enrolled origins propagate chains
-//!   and shared-literal equalities while subsuming the literal-conflict
-//!   implications (D085/D086); comparisons involving the empty literal,
-//!   including a canonical core that becomes empty after cancellation,
-//!   reduce to length equality because the empty string is uniquely
-//!   determined by length zero (D089/D091).
+//!   (D083/D088/D090), equality congruence/
+//!   transitivity axioms over up to twelve enrolled atomic/literal origins
+//!   propagate chains and shared-literal equalities while subsuming the
+//!   literal-conflict implications (D085/D086), and concatenation origins
+//!   outside that closure are related by component-wise concatenation
+//!   congruence and targeted concat-to-atomic transitivity (D092);
+//!   comparisons involving the empty literal, including a canonical
+//!   core that becomes empty after cancellation, reduce to length equality
+//!   because the empty string is uniquely determined by length zero
+//!   (D089/D091).
 //!   Constant-index reads of parameter lists produce deterministic
 //!   arbitrary element symbols for modeled scalar element types (D061),
 //!   `Option`/`Result`/enum elements use deterministic variant
@@ -792,12 +795,16 @@ fn list_index_bound(list: &ListVal, index: usize, bounds: &mut Vec<BF>) -> Optio
 const MAX_STR_ORIGINS: usize = 12;
 
 /// Fresh symbolic id allocator plus deterministic opaque string-content
-/// predicates keyed by canonical origin pairs (D082/D083) and the global
-/// equality-congruence axioms over enrolled origins (D086).
+/// predicates keyed by canonical origin pairs (D082/D083), the global
+/// equality-congruence axioms over enrolled atomic/literal origins (D086),
+/// the concatenation-congruence axioms for compared origin pairs, and the
+/// targeted concat-to-atomic transitivity axioms (D092).
 struct Fresh {
     next: u32,
     opaque: BTreeMap<(StrOrigin, StrOrigin), LinVar>,
     origins: Vec<StrOrigin>,
+    congruence: BTreeSet<(StrOrigin, StrOrigin)>,
+    concat_transitivity: BTreeSet<(StrOrigin, StrOrigin, StrOrigin)>,
     axioms: Vec<BF>,
 }
 
@@ -807,6 +814,8 @@ impl Fresh {
             next,
             opaque: BTreeMap::new(),
             origins: Vec::new(),
+            congruence: BTreeSet::new(),
+            concat_transitivity: BTreeSet::new(),
             axioms: Vec::new(),
         }
     }
@@ -841,6 +850,13 @@ impl Fresh {
     }
 
     fn register_origin(&mut self, origin: &StrOrigin) -> bool {
+        // Concatenation origins stay out of the global transitivity closure
+        // so their comparisons do not multiply every atomic-origin triple
+        // (D092); they are related by cancellation, concatenation congruence,
+        // and targeted concat-to-atomic transitivity instead.
+        if matches!(origin, StrOrigin::Concat(_)) {
+            return false;
+        }
         if self.origins.iter().any(|existing| existing == origin) {
             return false;
         }
@@ -865,18 +881,78 @@ impl Fresh {
         }
     }
 
+    /// Emit the concatenation-congruence implication for one compared origin
+    /// pair (D092): when both cores are flattened concatenations with the same
+    /// piece count, corresponding piece-content equality implies equal
+    /// concatenation content. The converse is unsound because equal
+    /// concatenations can split content at different boundaries, so only this
+    /// forward implication is emitted, once per canonical pair.
+    fn push_concat_congruence(&mut self, left: &StrOrigin, right: &StrOrigin) {
+        let (StrOrigin::Concat(left_parts), StrOrigin::Concat(right_parts)) = (left, right) else {
+            return;
+        };
+        if left_parts.len() != right_parts.len() || left_parts.len() < 2 {
+            return;
+        }
+        let key = canonical_str_pair(left, right);
+        if !self.congruence.insert(key) {
+            return;
+        }
+        let mut premises = Vec::new();
+        for (left_piece, right_piece) in left_parts.iter().zip(right_parts) {
+            match self.pair_formula(left_piece, right_piece) {
+                BF::Const(true) => {}
+                BF::Const(false) => return,
+                premise => premises.push(premise),
+            }
+        }
+        if premises.is_empty() {
+            return;
+        }
+        let conclusion = self.pair_formula(left, right);
+        let clause = bf_or(vec![bf_not(bf_and(premises)), conclusion]);
+        if !matches!(clause, BF::Const(_)) {
+            self.axioms.push(clause);
+        }
+    }
+
+    /// Emit targeted transitivity axioms for one concatenation origin against
+    /// every pair of enrolled atomic/literal origins (D092), so
+    /// `requires C == u; requires u == v` still proves `C == v` without
+    /// enrolling `C` in the global origin closure. Triples are emitted once.
+    fn push_concat_transitivity(&mut self, concat: &StrOrigin) {
+        if !matches!(concat, StrOrigin::Concat(_)) {
+            return;
+        }
+        let origins = self.origins.clone();
+        for i in 0..origins.len() {
+            for j in (i + 1)..origins.len() {
+                let key = (concat.clone(), origins[i].clone(), origins[j].clone());
+                if !self.concat_transitivity.insert(key) {
+                    continue;
+                }
+                let pcx = self.pair_formula(concat, &origins[i]);
+                let pcy = self.pair_formula(concat, &origins[j]);
+                let pxy = self.pair_formula(&origins[i], &origins[j]);
+                self.push_transitivity(&pcx, &pcy, &pxy);
+            }
+        }
+    }
+
     /// Return the equality predicate for `left`/`right`, first canceling
     /// matching literal prefix/suffix characters (D088), then enrolling the
-    /// resulting core origins and emitting equality-congruence (transitivity)
-    /// axioms for every newly formed origin triple (D086). Equality of string
-    /// contents is an equivalence relation, agrees with literal contents, and
-    /// is cancellative for shared literal prefixes/suffixes, so these
-    /// invariants are universally valid; they make shared literal equalities
-    /// and chained assumed equalities propagate, and subsume the D085
-    /// literal-conflict implications. If cancellation leaves the empty
-    /// literal on one side, the remaining content equality is determined by
-    /// length equality (D089/D091), so no opaque predicate or axiom is
-    /// emitted and the caller's length conjunct decides the comparison.
+    /// resulting atomic/literal core origins and emitting equality-congruence
+    /// (transitivity) axioms for every newly formed origin triple (D086) plus
+    /// on-demand concatenation congruence and concat-to-atomic transitivity
+    /// (D092). Equality of string contents is an equivalence relation, agrees
+    /// with literal contents, and is cancellative for shared literal
+    /// prefixes/suffixes, so these invariants are universally valid; they
+    /// make shared literal equalities and chained assumed equalities
+    /// propagate, and subsume the D085 literal-conflict implications. If
+    /// cancellation leaves the empty literal on one side, the remaining
+    /// content equality is determined by length equality (D089/D091), so no
+    /// opaque predicate or axiom is emitted and the caller's length conjunct
+    /// decides the comparison.
     fn str_equality_predicate(&mut self, left: &StrOrigin, right: &StrOrigin) -> BF {
         let (left, right) = str_cancel_pair(left, right);
         if matches!(&left, StrOrigin::Lit(text) if text.is_empty())
@@ -884,6 +960,7 @@ impl Fresh {
         {
             return BF::Const(true);
         }
+        self.push_concat_congruence(&left, &right);
         let old_len = self.origins.len();
         let mut grew = false;
         if self.register_origin(&left) {
@@ -907,6 +984,12 @@ impl Fresh {
                     }
                 }
             }
+        }
+        match (&left, &right) {
+            (StrOrigin::Concat(_), StrOrigin::Concat(_)) => {}
+            (concat @ StrOrigin::Concat(_), _) => self.push_concat_transitivity(concat),
+            (_, concat @ StrOrigin::Concat(_)) => self.push_concat_transitivity(concat),
+            _ => {}
         }
         self.pair_formula(&left, &right)
     }

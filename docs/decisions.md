@@ -3465,3 +3465,56 @@ Solution implemented in the driver/compiler:
   (including cancellation through non-identical pieces, string
   indexing/lexicographic ordering if added), and the existing proof-lite/
   language/ABI/CI deferred items.
+
+## D092 — Proof-lite concatenation congruence and targeted concat transitivity — 2026-12-25 — accepted, measured
+
+- **Motivation:** D086/D090 relate equal-content origins through transitivity
+  and boundary cancellation, but two equal-piece concatenations with
+  different piece ordering or unrelated boundaries were not proved from equal
+  components. For example, `requires s == t; ensures s + t == t + s` and
+  `requires s == t; requires t == u; ensures s + t == t + u` stayed `unknown`
+  even though equal components make the concatenated contents equal.
+- **Semantics and soundness:** for two flattened concatenation cores with the
+  same number of pieces, corresponding piece-content equality implies equal
+  concatenated content. `Fresh::push_concat_congruence` emits that forward
+  implication once per canonical compared pair; literal-equal pieces are
+  dropped from the antecedent, literal-mismatched pieces skip the axiom, and
+  the implication is skipped when all pieces are identical. The converse is
+  unsound because equal concatenations can split literal/unknown content at
+  different boundaries (for example `s + u == t + v` with different split
+  lengths), so no reverse direction is emitted.
+- **Transitivity closure scope:** to avoid multiplying every atomic-origin
+  triple by new concatenation origins (which exceeded the solver DNF cube
+  cap on modest functions), concatenation origins are no longer enrolled in
+  the twelve-origin global transitivity closure; atomic and literal origins
+  keep D086 behavior. When a comparison is between a concatenation origin and
+  an atomic/literal origin, `Fresh::push_concat_transitivity` emits transitive
+  clauses between that concatenation and every pair of enrolled origins
+  (once per triple), preserving chains such as `requires s + t == u;
+  requires u == v; ensures s + t == v` without the global blowup. Chains
+  relying only on transitivity through multiple concatenation origins remain
+  outside this slice, and the D082 opaque-counterexample downgrade is
+  unchanged.
+- **Precision changes:** proved cases include `s == t` implying
+  `s + t == t + s`, `s + t + "!" == t + s + "!"` (after suffix
+  cancellation), `s == t` and `t == u` implying `s + t == t + u` (two
+  distinct component premises), and the preserved concat-to-atomic
+  transitivity chain. A concatenation comparison with one unrelated component
+  pair (`s == t` but unknown `u`/`v` in `s + u == t + v`) remains `unknown`;
+  no existing prove fixture verdict changed.
+- **Implementation:** `crates/compiler/src/prove.rs` adds the
+  `congruence` and `concat_transitivity` caches, `push_concat_congruence`,
+  and `push_concat_transitivity`; `register_origin` leaves `Concat` origins
+  out of the global closure, and the module doc comment describes the split.
+  No HIR/MIR/LLVM/interpreter/resolver/borrow changes.
+- **Tests (measured 2026-12-25):** `str_eq_proved` adds five concatenation
+  congruence/transitivity cases (72 proved total); `str_eq_unknown` adds one
+  partial-component congruence case (14 unknown total); `str_eq_failed` is
+  unchanged (11 failed total). Full workspace suite and
+  `cargo fmt --all -- --check` pass (host `clang-19`: 75 compiler unit tests,
+  97 UI cases, 20 run cases, 35 oracle cases, 19 trace cases, 94 prove cases).
+- **Deferred:** transitivity through multiple concatenation origins,
+  concatenation reasoning when piece partitions differ or literals split
+  differently, content reasoning beyond the established origin/congruence/
+  cancellation/empty-literal fragment, string indexing/lexicographic ordering
+  if added, and the existing proof-lite/language/ABI/CI deferred items.

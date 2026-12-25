@@ -129,7 +129,7 @@ M3.36/D064, proof-lite struct parameter-list elements in M3.37/D065, and
 proof-lite division/modulo by constant `±1` in M3.38/D066, and proof-lite
 non-negative length axioms in M3.39/D067, and tagged universal length
 non-negativity in M3.40/D068, and proof-lite nested struct-element fields in
-M3.41/D069, and proof-lite field-list elements in M3.42/D070, and the proof-lite field-path encoding fix in M3.43/D071, and proof-lite depth-2 nested-list elements in M3.44/D072, and proof-lite nested-list depth paths in M3.45/D073, and the front-end no-panic corpus test in M3.46/D074, and proof-lite unified mixed struct/list path symbols in M3.47/D075, and proof-lite constant-index bounds assumptions in M3.48/D076, and proof-lite constant-divisor `/`/`%` modeling in M3.49/D077, and proof-lite integer inequality tightening in M3.50/D078, and reverse binary operator fallback for compound assignment on built-in local targets in M3.51/D079, and proof-lite string content origins for unknown-content equality in M3.52/D080, and proof-lite flattened string concatenation origins in M3.53/D081, and proof-lite length-aware unknown-content string equality in M3.54/D082, deterministic symmetric opaque string predicates in M3.55/D083, short-circuit reverse boolean operator calls in M3.56/D084, proof-lite literal-content conflict axioms for string origins in M3.57/D085, and proof-lite string-origin equality congruence/transitivity in M3.58/D086, short-circuit reverse boolean calls with ref-Bool operands in M3.59/D087, proof-lite literal prefix/suffix string-origin cancellation in M3.60/D088, proof-lite exact empty-string equality by length in M3.61/D089, and proof-lite non-literal origin-piece cancellation in M3.62/D090, and proof-lite empty-string equality after origin cancellation in M3.63/D091; closures
+M3.41/D069, and proof-lite field-list elements in M3.42/D070, and the proof-lite field-path encoding fix in M3.43/D071, and proof-lite depth-2 nested-list elements in M3.44/D072, and proof-lite nested-list depth paths in M3.45/D073, and the front-end no-panic corpus test in M3.46/D074, and proof-lite unified mixed struct/list path symbols in M3.47/D075, and proof-lite constant-index bounds assumptions in M3.48/D076, and proof-lite constant-divisor `/`/`%` modeling in M3.49/D077, and proof-lite integer inequality tightening in M3.50/D078, and reverse binary operator fallback for compound assignment on built-in local targets in M3.51/D079, and proof-lite string content origins for unknown-content equality in M3.52/D080, and proof-lite flattened string concatenation origins in M3.53/D081, and proof-lite length-aware unknown-content string equality in M3.54/D082, deterministic symmetric opaque string predicates in M3.55/D083, short-circuit reverse boolean operator calls in M3.56/D084, proof-lite literal-content conflict axioms for string origins in M3.57/D085, and proof-lite string-origin equality congruence/transitivity in M3.58/D086, short-circuit reverse boolean calls with ref-Bool operands in M3.59/D087, proof-lite literal prefix/suffix string-origin cancellation in M3.60/D088, proof-lite exact empty-string equality by length in M3.61/D089, and proof-lite non-literal origin-piece cancellation in M3.62/D090, and proof-lite empty-string equality after origin cancellation in M3.63/D091, and proof-lite concatenation congruence and targeted concat transitivity in M3.64/D092; closures
 remain deferred), as do user generics.
 
 ## M3 — Contracts and proof-lite (complete, 2026-12-24)
@@ -1482,6 +1482,27 @@ an empty core.
   reasoning beyond the established origin/congruence/cancellation/empty-
   literal fragment, string indexing/lexicographic ordering if added, and the
   existing proof-lite/language/ABI/CI deferred items.
+
+## M3.64 — Proof-lite concatenation congruence and targeted concat transitivity (D092) — complete
+
+Goal: prove equal concatenations from equal components while keeping the
+transitivity closure bounded.
+
+- The forward component-wise concatenation implication is emitted for
+  compared equal-piece-count `Concat` origins; concatenation origins leave the
+  global twelve-origin transitivity closure, and targeted concat-to-atomic
+  transitivity clauses preserve chains such as `s + t == u; u == v` →
+  `s + t == v`. Unrelated component pairs stay `unknown`, and no existing
+  prove verdict changed.
+- Exit (measured 2026-12-25): `str_eq_proved` (72 proved), `str_eq_unknown`
+  (14 unknown), `str_eq_failed` (11 failed); host `clang-19`: 75 compiler
+  unit tests, 97 UI cases, 20 run cases, 35 oracle cases, 19 trace cases, 94
+  prove cases.
+- Canonical details/tests: `docs/decisions.md` D092. Deferred: transitivity
+  through multiple concatenation origins, differing piece partitions/literal
+  splitting, content reasoning beyond the established origin/congruence/
+  cancellation/empty-literal fragment, string indexing/lexicographic ordering
+  if added, and the existing proof-lite/language/ABI/CI deferred items.
 
 ## M4 — Packaging and polish
 

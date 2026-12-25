@@ -402,19 +402,23 @@ def main():
   suffix characters and matching non-literal origin pieces from both sides
   so repeated and symmetric comparisons share one predicate and shared-
   literal or shared-origin boundaries cancel (D083/D088/D090), equality
-  congruence/transitivity axioms over up to twelve enrolled core origins
-  propagate chains and shared-literal equalities and subsume literal-conflict
-  implications (D085/D086), `failed` counterexamples
+  congruence/transitivity axioms over up to twelve enrolled atomic/literal
+  core origins propagate chains and shared-literal equalities and subsume
+  literal-conflict implications (D085/D086), compared equal-piece-count
+  concatenation origins outside that closure use a forward component-wise
+  congruence implication plus targeted concat-to-atomic transitivity (D092),
+  `failed` counterexamples
   that still depend on an opaque content predicate are conservatively
   reported `unknown`, comparisons with the empty literal reduce exactly to
   length equality because the empty string is the unique length-zero string
   (D089), cancellation that exposes an empty core also reduces to length
   equality (D091), and missing origins/out-of-fragment comparisons stay out
-  of fragment (D062/D080/D081/D082/D083/D085/D086/D088/D089/D090/D091). Loops
+  of fragment
+  (D062/D080/D081/D082/D083/D085/D086/D088/D089/D090/D091/D092). Loops
   without invariants, calls, non-linear multiplication, variable or zero
   `/`/`%` divisors (D066/D077), unknown-content string equality beyond
-  D082/D086/D088/D089/D090/D091 length/origin/congruence/cancellation/empty-
-  literal reasoning, symbolic list
+  D082/D086/D088/D089/D090/D091/D092
+  length/origin/congruence/cancellation/empty-literal reasoning, symbolic list
   indexing, and paths outside the D075 path bounds (or unmodeled out-of-range
   indices) are out of fragment and yield `unknown`; obligations beyond the
   solver's expansion/node limits or needing reasoning beyond single-row

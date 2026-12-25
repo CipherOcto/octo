@@ -61,6 +61,11 @@ def assumed_origin_mismatch_eq(s: Str, t: Str, u: Str, v: Str) -> Bool:
     ensures result == True
     return s == u
 
+def concat_congruence_partial_eq(s: Str, t: Str, u: Str, v: Str) -> Bool:
+    requires s == t
+    ensures result == True
+    return s + u == t + v
+
 def main():
     print(param_eq("abc"))
     print(distinct_param_eq("abc", "def"))
@@ -75,3 +80,4 @@ def main():
     print(assumed_concat_no_boundary_eq("abc", "abc"))
     print(nonempty_same_len_eq("a"))
     print(assumed_origin_mismatch_eq("a", "b", "c", "d"))
+    print(concat_congruence_partial_eq("a", "a", "b", "c"))

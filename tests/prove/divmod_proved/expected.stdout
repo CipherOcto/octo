@@ -1,0 +1,7 @@
+div_one: ensures `result == x`: proved
+mod_one: ensures `result == 0`: proved
+div_neg: ensures `result == -x`: proved
+mod_neg: ensures `result == 0`: proved
+cancel_div_neg: ensures `result == 0`: proved
+literal_div: ensures `result == 5`: proved
+summary: 6 proved, 0 failed, 0 unknown

@@ -1,0 +1,31 @@
+def div_one(x: Int) -> Int:
+    ensures result == x
+    return x / 1
+
+def mod_one(x: Int) -> Int:
+    ensures result == 0
+    return x % 1
+
+def div_neg(x: Int) -> Int:
+    ensures result == -x
+    return x / -1
+
+def mod_neg(x: Int) -> Int:
+    ensures result == 0
+    return x % -1
+
+def cancel_div_neg(x: Int) -> Int:
+    ensures result == 0
+    return x / -1 + x
+
+def literal_div() -> Int:
+    ensures result == 5
+    return 5 / 1
+
+def main():
+    print(div_one(3))
+    print(mod_one(3))
+    print(div_neg(3))
+    print(mod_neg(3))
+    print(cancel_div_neg(3))
+    print(literal_div())

@@ -125,8 +125,9 @@ proof-lite `.clone()` evaluation in M3.31/D059, and proof-lite string
 lengths/concatenation in M3.32/D060, and proof-lite parameter-list element
 reads in M3.33/D061, and proof-lite string literal contents/equality in
 M3.34/D062, and proof-lite parameter-list element writes in M3.35/D063, and proof-lite enum/`Option`/`Result` parameter-list elements in
-M3.36/D064, and proof-lite struct parameter-list elements in M3.37/D065;
-closures remain deferred), as do user generics.
+M3.36/D064, proof-lite struct parameter-list elements in M3.37/D065, and
+proof-lite division/modulo by constant `±1` in M3.38/D066; closures remain
+deferred), as do user generics.
 
 ## M3 — Contracts and proof-lite (complete, 2026-12-24)
 
@@ -984,6 +985,22 @@ types using deterministic field symbols and override-aware field writes.
   cases, 16 trace cases, 67 prove cases.
 - Deferred: nested struct/list element types, symbolic-index elements, bounds
   reasoning, length non-negativity axioms, and user-call effects.
+
+## M3.38 — Proof-lite division and modulo by constant `±1` (D066) — complete
+
+Goal: model `Int` `/` and `%` only for constant `±1` divisors as exact linear
+operations without modeling general division.
+
+- Division by `1` is identity, by `-1` is negation, and modulo by `±1` is
+  zero; other constant, zero, and variable divisors stay `unknown`. Canonical
+  details/tests: `docs/decisions.md` D066.
+- Exit (measured 2026-12-25): prove fixtures `divmod_proved`,
+  `divmod_failed`, `divmod_unknown`; full gate (host `clang-19`): 72 compiler
+  unit tests, 92 UI cases, 17 run cases, 32 oracle cases, 16 trace cases,
+  70 prove cases.
+- Deferred: other `/`/`%` divisors, bounds reasoning, length non-negativity
+  axioms, symbolic-index and nested struct/list elements, and user-call
+  effects.
 
 ## M4 — Packaging and polish
 

@@ -31,7 +31,8 @@ and concatenation (D060), M3.33 proof-lite parameter-list element reads
 (D061), M3.34 proof-lite string literal contents/equality (D062), and M3.35
 proof-lite parameter-list element writes (D063), and M3.36 proof-lite
 enum/`Option`/`Result` parameter-list element reads/writes (D064), and M3.37
-proof-lite struct parameter-list element reads/writes (D065).**
+proof-lite struct parameter-list element reads/writes (D065), and M3.38
+proof-lite division/modulo by constant `±1` (D066).**
 The compiler handles the core typed
 language, structs, enums, `match`, prelude `Option`/`Result`, `List[T]`, owned
 `Str`, moves/`.clone()`, `ref`/`mut ref` parameter borrowing, struct and enum
@@ -52,7 +53,7 @@ host-compatible runtime archive, and native Rust ABI interop through
 from the same textual IR (`--library --target wasm32-unknown-unknown`). It
 compiles natively via textual LLVM IR and also runs on a MIR trace/oracle
 interpreter. See `docs/decisions.md` for the decision audit trail
-(D001–D065).
+(D001–D066).
 
 ## Where we left off
 
@@ -747,6 +748,12 @@ typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
   struct/list elements, symbolic indices, and large indices stay `unknown`.
   Canonical details/tests: `docs/decisions.md` D065.
 
+### Proof-lite constant `±1` division/modulo slice (D066)
+
+- Proof-lite models `Int` `/` by constant `1`/`-1` (identity/negation) and `%`
+  by constant `±1` (zero); other constant, zero, and variable divisors stay
+  `unknown`. Canonical details/tests: `docs/decisions.md` D066.
+
 ### M3 additions
 
 - **Front end** (`diag.rs`, `lexer.rs`, `ast.rs`, `parser.rs`):
@@ -1244,9 +1251,9 @@ design/plan/handover in the same change.
   generics (D037–D065). Proof-lite still treats symbolic-index and
   nested struct/list elements, match scrutinees on calls, enum
   equality/discriminant inspection, symbolic-index places, unknown-content
-  string equality, `/`/`%`/non-linear arithmetic, and user-call effects as out
-  of fragment
-  (D048/D049/D051/D052/D054/D055/D056/D057/D058/D059/D060/D061/D062/D063/D064/D065).
+  string equality, `/`/`%` with non-`±1` divisors/non-linear arithmetic, and
+  user-call effects as out of fragment
+  (D048/D049/D051/D052/D054/D055/D056/D057/D058/D059/D060/D061/D062/D063/D064/D065/D066).
 - User-defined generics and monomorphization.
 - Separate CFG MIR (deferred past M3; structured MIR + `Check` suffices).
 - Module object cache (needs module boundaries). Native executable
@@ -1269,8 +1276,9 @@ design/plan/handover in the same change.
   constant-index updates (D058), and proof-lite `.clone()` evaluation (D059), and proof-lite string lengths/concatenation
   (D060), and proof-lite parameter-list element reads (D061), and proof-lite string literal
   contents/equality (D062), and proof-lite parameter-list element writes
-  (D063), and proof-lite enum-like parameter-list elements (D064), and proof-lite struct
-  parameter-list elements (D065) are done.
+  (D063), and proof-lite enum-like parameter-list elements (D064), proof-lite
+  struct parameter-list elements (D065), and proof-lite constant `±1`
+  division/modulo (D066) are done.
 - CI follow-ups: Windows/macOS runners, sanitizers, coverage, Cargo/apt
   caching, aarch64, and running the workflow on a hosted remote (no remote
   exists here).

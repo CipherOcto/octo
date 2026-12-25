@@ -9,9 +9,10 @@
 //! Fragment and honesty rules:
 //! - Only `Int` and `Bool` locals/parameters/literals, unary `-`/`not`,
 //!   linear `+`/`-` (and multiplication by a constant), comparisons,
-//!   `and`/`or` are modeled. Calls, non-linear multiplication, `/`, `%`,
-//!   string contents of unknown values, and user-call effects are out of
-//!   fragment; string values model byte length and concatenation (D060), and
+//!   `and`/`or`, and division/modulo by constant `±1` are modeled (D066).
+//!   Calls, non-linear multiplication, other `/`/`%` divisors, string
+//!   contents of unknown values, and user-call effects are out of fragment;
+//!   string values model byte length and concatenation (D060), and
 //!   literal-backed contents prove equality/inequality on literal strings
 //!   (D062). Constant-index reads of parameter lists produce deterministic
 //!   arbitrary element symbols for modeled scalar element types (D061),
@@ -667,7 +668,21 @@ fn eval_binary(op: BinOp, left: Sym, right: Sym) -> Option<Sym> {
             }
             _ => None,
         },
-        BinOp::Div | BinOp::Mod => None,
+        BinOp::Div => match (left, right) {
+            (Sym::Int(a), Sym::Int(b)) => match b.constant_value()? {
+                1 => Some(Sym::Int(a)),
+                -1 => Some(Sym::Int(a.neg()?)),
+                _ => None,
+            },
+            _ => None,
+        },
+        BinOp::Mod => match (left, right) {
+            (Sym::Int(_), Sym::Int(b)) => match b.constant_value()? {
+                1 | -1 => Some(Sym::Int(Lin::constant(0))),
+                _ => None,
+            },
+            _ => None,
+        },
         BinOp::And => match (left, right) {
             (Sym::Bool(a), Sym::Bool(b)) => Some(Sym::Bool(bf_and(vec![a, b]))),
             _ => None,

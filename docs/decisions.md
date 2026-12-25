@@ -2488,3 +2488,31 @@ Solution implemented in the driver/compiler:
   92 UI cases, 17 run cases, 32 oracle cases, 16 trace cases, 67 prove cases).
 - **Deferred:** nested struct/list element types, symbolic-index elements,
   bounds reasoning, length non-negativity axioms, and user-call effects.
+
+## D066 — Proof-lite division and modulo by constant `±1` — 2026-12-25 — accepted, measured
+
+- **Surface/fragment:** `Int` division (`/`) and modulo (`%`) are modeled
+  only when the divisor is a constant `1` or `-1`. Division by `1` is the
+  identity, division by `-1` is linear negation, and modulo by `±1` is the
+  constant `0`; all other divisors (any other constant, zero, or a variable)
+  remain out of fragment and yield `unknown`. General division/modulo is
+  never modeled as linear arithmetic.
+- **Semantics:** the modeled results match the compiler/runtime truncating
+  division semantics for these divisors (`x / 1 == x`, `x / -1 == -x`,
+  `x % ±1 == 0`), including the linear combination through negation allowing
+  cancellation such as `x / -1 + x == 0`. The result reuses the existing
+  linear `Lin` representation, so no new solver machinery or trap reasoning is
+  added; division-by-zero and non-unit divisors stay `unknown`.
+- **Implementation:** `prove.rs` `eval_binary` handles `BinOp::Div` for a
+  constant `1`/`-1` divisor and `BinOp::Mod` for constant `±1` using
+  `Lin::constant_value`/`Lin::neg`; the module header fragment summary is
+  updated. No HIR/MIR/LLVM/interpreter/borrow-checker changes.
+- **Tests (measured 2026-12-25):** prove fixtures `divmod_proved` (identity,
+  negation, zero modulo, cancellation, literal), `divmod_failed` (wrong
+  division and modulo verdicts), and `divmod_unknown` (other constant
+  divisors, variable divisor, zero divisor); full workspace suite and
+  `cargo fmt --all -- --check` pass (host `clang-19`: 72 compiler unit tests,
+  92 UI cases, 17 run cases, 32 oracle cases, 16 trace cases, 70 prove cases).
+- **Deferred:** other `/`/`%` divisors, bounds reasoning, length
+  non-negativity axioms, symbolic-index and nested struct/list elements, and
+  user-call effects.

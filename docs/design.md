@@ -330,8 +330,9 @@ def main():
   visible verdicts `proved`, `unknown`, or `failed` for `ensures` clauses;
   `requires` clauses are assumptions. The bounded fragment covers `Int`/`Bool`
   locals and parameters, literals, unary `-`/`not`, linear `+`/`-`,
-  multiplication by a constant, comparisons (including `Bool ==`/`!=`),
-  `and`/`or`, and path conditions from `if`/`return`. `while`,
+  multiplication by a constant, division/modulo by constant `±1` (D066),
+  comparisons (including `Bool ==`/`!=`), `and`/`or`, and path conditions
+  from `if`/`return`. `while`,
   range-`for`, and `for ... in list` loops are analyzed only with explicit
   invariants (entry and preservation obligations, invariant assumed at loop
   exit); range-`for` models once-evaluated bounds and the hidden iteration
@@ -357,9 +358,10 @@ def main():
   values model byte length plus concatenation (`len`, `+`, `+=`, D060), and
   `==`/`!=` is proved for literal-backed string contents while unknown
   contents stay out of fragment (D062). Loops without invariants, calls,
-  non-linear multiplication, `/`, `%`, unknown-content string equality,
-  symbolic list indexing, and nested struct/list element reads/writes are out
-  of fragment and yield `unknown`.
+  non-linear multiplication, `/`/`%` with any divisor other than constant
+  `±1` (D066), unknown-content string equality, symbolic list indexing, and
+  nested struct/list element reads/writes are out of fragment and yield
+  `unknown`.
   The solver is in-tree
   and deterministic (exact rational Fourier–Motzkin elimination plus
   branch-and-bound integer search with `i64` variable bounds, checked `i128`

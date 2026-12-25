@@ -1,0 +1,63 @@
+enum Shape:
+    Circle(Int)
+    Rect(Int, Int)
+    Empty
+
+enum Token:
+    Word(Str)
+    End
+
+def Shape.area(self: ref Shape) -> Int:
+    match self:
+        case Shape.Circle(r):
+            return r * r
+        case Shape.Rect(w, h):
+            return w * h
+        case Shape.Empty:
+            return 0
+
+def Shape.scaled_area(self: Shape, k: Int) -> Int:
+    return self.area() * k
+
+def Shape.mag(self: Shape) -> Int:
+    return self.area()
+
+def Shape.reset(self: mut ref Shape):
+    self = Shape.Empty
+
+def Shape.checked(self: ref Shape) -> Int:
+    requires self.area() >= 0
+    ensures result == self.area()
+    return self.area()
+
+def Token.describe(self: ref Token) -> Str:
+    match self.clone():
+        case Token.Word(s):
+            return s.clone() + "!"
+        case Token.End:
+            return "end"
+
+def Token.describe_value(self: Token) -> Str:
+    match self:
+        case Token.Word(s):
+            return s + "?"
+        case Token.End:
+            return "end!"
+
+def main():
+    s = Shape.Circle(3)
+    print(s.area())
+    print(s.scaled_area(2))
+    print(Shape.Circle(4).mag())
+    print(s.checked())
+    s.reset()
+    print(s.area())
+    r = Shape.Rect(2, 5)
+    print(r.area())
+    t = Token.Word("hi" + "")
+    print(t.describe())
+    print(t.describe_value())
+    e = Shape.Empty
+    print(e.area())
+    done = Token.End
+    print(done.describe())

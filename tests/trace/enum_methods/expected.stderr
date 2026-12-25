@@ -1,0 +1,7 @@
+call main() | locals: (none)
+assign s = Shape.Circle(3) | locals: s=Shape.Circle(3)
+  call Shape.area(Shape.Circle(3)) | locals: self=Shape.Circle(3)
+  assign r = 3 | locals: self=Shape.Circle(3), r=3
+  return 9 | locals: self=Shape.Circle(3), r=3
+print 9
+return | locals: s=Shape.Circle(3)

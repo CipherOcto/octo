@@ -39,19 +39,19 @@ manifest (`name`/`entry`, D033), a canonical formatter (`snake fmt`, D034),
 the Clang/LLVM CI matrix (`scripts/ci.sh`, `.github/workflows/ci.yml`, D035),
 C-ABI scalar list transfers (`List[Int]`/`List[Bool]`, D036), struct
 methods (`def Type.method(self: ...)`, D037), field/list-element place
-assignment (`p.x = v`, `xs[i] = v`, `self.x = v`, D038), and compound
-assignment (`+=`, `-=`, `*=`, `/=`, `%=`, D039). M4
+assignment (`p.x = v`, `xs[i] = v`, `self.x = v`, D038), compound
+assignment (`+=`, `-=`, `*=`, `/=`, `%=`, D039), and enum methods (D040). M4
 packaging and polish is complete; deferred work is tracked in
 [docs/plan.md](docs/plan.md) and [docs/handover.md](docs/handover.md).
 
 Measured on the current host (2026-12-25): `cargo test --workspace` passes
-(60 compiler unit tests, 5 `interop.rs` tests, 2 `rust_to_snake.rs` tests, 3
+(61 compiler unit tests, 5 `interop.rs` tests, 2 `rust_to_snake.rs` tests, 3
 `rust_native.rs` tests, 3 `wasm.rs` tests, 5 CLI `cache.rs` tests, 6 CLI
 `strip.rs` tests, 5 CLI `manifest.rs` tests, 7 CLI `fmt.rs` tests, 7 CLI
-`m0.rs` integration tests, 1 oracle suite test over 22 cases, 1 trace suite
-test over 6 cases, 1 prove suite test over 8 cases, 5 test-runner tests over 2
+`m0.rs` integration tests, 1 oracle suite test over 23 cases, 1 trace suite
+test over 7 cases, 1 prove suite test over 9 cases, 5 test-runner tests over 2
 golden cases plus `--list`/`-k`/no-match/usage coverage); `cargo fmt --all --
---check` is clean. Fixtures: 39 UI cases, 7
+--check` is clean. Fixtures: 43 UI cases, 8
 run cases, native snake->Rust interop goldens (including the two-bridge
 fixture), Rust->snake host + library IR fixtures, native Rust ABI fixtures,
 and freestanding wasm fixtures with a Node 22 host (`tests/wasm/`). Baseline
@@ -207,10 +207,10 @@ lines include the clause text and function name). Affine values (`Str`,
 `List`, structs/enums containing owners) move on assignment/return/argument
 passing; use `.clone()` on a place or pass a variable to a `ref`/`mut ref`
 parameter. Function parameters bind references with `x: ref T` or
-`x: mut ref T`, and calls pass the variable directly. Struct methods are
+`x: mut ref T`, and calls pass the variable directly. Struct and enum methods are
 declared top-level as `def Type.method(self: Type | ref Type | mut ref Type,
 ...):` and called as `value.method(...)`; they desugar to ordinary function
-calls with the receiver first (D037). Place assignment targets field and
+calls with the receiver first (D037, D040). Place assignment targets field and
 list-element chains rooted in a local or reference parameter (`p.x = v`,
 `xs[i] = v`, `b.nums[1] = v`, `self.x = v`); the RHS is evaluated before
 target index expressions, old affine values are dropped before the new value
@@ -231,7 +231,7 @@ snake prelude. Full decisions are in
    post-M4 directions.
 3. [docs/design.md](docs/design.md) — language, pipeline, toolchain, and
    deliberate non-goals.
-4. [docs/decisions.md](docs/decisions.md) — decision audit trail (D001–D039).
+4. [docs/decisions.md](docs/decisions.md) — decision audit trail (D001–D040).
 5. [docs/plan.md](docs/plan.md) — milestones with exit criteria.
 6. [docs/research-notes.md](docs/research-notes.md) — what was learned from the
    Blood, Rattle, Ahsare, and Rust sibling exploration that shaped the design.

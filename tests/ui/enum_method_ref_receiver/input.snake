@@ -1,0 +1,12 @@
+enum Shape:
+    Empty
+
+def Shape.reset(self: mut ref Shape):
+    self = Shape.Empty
+
+def outer(s: ref Shape):
+    s.reset()
+
+def main():
+    s = Shape.Empty
+    outer(s)

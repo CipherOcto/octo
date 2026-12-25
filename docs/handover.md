@@ -10,11 +10,12 @@ selection/listing (D031), M4.4 explicit check stripping (D032), M4.5 the
 minimal snake.toml manifest (D033), M4.6 the canonical formatter (D034),
 M4.7 the Clang/LLVM CI matrix (D035), post-M4 M3.8 C-ABI scalar lists
 (`List[Int]`/`List[Bool]`, D036), M3.9 struct methods (D037), M3.10
-field/list-element place assignment (D038), and M3.11 compound assignment
-(D039).** The
+field/list-element place assignment (D038), M3.11 compound assignment
+(D039), and M3.12 enum methods (D040).** The
 compiler handles the core typed
 language, structs, enums, `match`, prelude `Option`/`Result`, `List[T]`, owned
-`Str`, moves/`.clone()`, `ref`/`mut ref` parameter borrowing, struct methods, field/list-element place
+`Str`, moves/`.clone()`, `ref`/`mut ref` parameter borrowing, struct and enum
+methods, field/list-element place
 assignment, compound assignment, deterministic drops, source-located
 bounds/arithmetic traps, contracts
 (`requires`/`ensures`), loop `invariant`s, `assert`, `test` blocks, relative
@@ -28,7 +29,7 @@ host-compatible runtime archive, and native Rust ABI interop through
 from the same textual IR (`--library --target wasm32-unknown-unknown`). It
 compiles natively via textual LLVM IR and also runs on a MIR trace/oracle
 interpreter. See `docs/decisions.md` for the decision audit trail
-(D001–D039).
+(D001–D040).
 
 ## Where we left off
 
@@ -254,9 +255,9 @@ typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
   receivers require a variable (or reference parameter) and reuse
   call-scoped borrow checking. A `mut ref` method may reassign `self`; field
   and list-element place assignment was added later in D038. No runtime
-  method table, dynamic dispatch, static or enum methods, closures, or traits
-  exist. Contracts, trace, proof-lite, drops, and interpreter paths needed no
-  method-specific changes.
+  method table, dynamic dispatch, static methods, closures, or traits exist
+  (enum methods were added later in D040). Contracts, trace, proof-lite,
+  drops, and interpreter paths needed no method-specific changes.
 - **Tests/examples:** parser test for dotted declarations; resolver tests for
   receiver modes/call desugaring and invalid declarations/calls;
   `tests/run/methods` and `tests/oracle/methods` (value/ref/mut-ref receivers,
@@ -330,6 +331,33 @@ typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
   exact IR snapshot `tests/ui/ir_compound_assign`; trace golden
   `tests/trace/compound_assign`; prove golden `tests/prove/compound_unknown`;
   formatter sweep covers the fixtures.
+
+### Enum method slice (D040)
+
+- **Surface:** top-level `def Enum.method(self: Enum | ref Enum |
+  mut ref Enum, ...):` declarations on user enums, using the same rules as
+  D037 methods: first param named `self` with the owner enum type, no export,
+  `.clone()` reserved, duplicates per enum rejected, owner must be a declared
+  struct or enum. Calls are `receiver.method(args)` and desugar to ordinary
+  function calls with the receiver first (HIR `Enum.method`, LLVM
+  `@snake_fn_Enum.method`); value receivers copy/move, `ref`/`mut ref`
+  receivers require a variable or reference parameter and reuse call-scoped
+  borrowing, and a `mut ref` receiver may reassign `self`. Variant
+  construction `Enum.Variant(args)` is unchanged.
+- **Semantics:** existing match/move rules apply: a `ref` affine enum cannot be
+  matched by value directly (`match self.clone():` is required), while copy
+  enums match through `ref`. No lowering, codegen, or interpreter changes
+  were needed; contracts, trace, proof-lite, and drops are shared. Diagnostics
+  say "unknown type" for unknown owners and name the owner kind for missing
+  enum methods (`enum Shape has no method ...`).
+- **Tests/examples (measured 2026-12-25):** resolver test for enum receiver
+  modes and invalid receiver/duplicate/missing-method/export diagnostics;
+  `tests/run/enum_methods` and `tests/oracle/enum_methods`; UI
+  `enum_method_signature`, `enum_method_unknown`,
+  `enum_method_ref_receiver`, exact IR snapshot `tests/ui/ir_enum_methods`;
+  trace golden `tests/trace/enum_methods`; prove golden
+  `tests/prove/enum_method_proved`; formatter fixture sweep covers the
+  fixtures.
 
 ### M3 additions
 
@@ -444,22 +472,24 @@ rustc --edition=2024 examples/rust_host.rs \
 /tmp/snake_example/host    # prints "rust host: ok"
 ```
 
-Measured: `cargo test --workspace` passes 60 compiler unit tests (45 + 5
+Measured: `cargo test --workspace` passes 61 compiler unit tests (45 + 5
 formatter + parser/resolver method tests + 1 C-ABI scalar-list resolver
 test + parser/resolver place-assignment tests + lexer/parser/resolver/
-formatter compound-assignment tests), 5 `interop.rs` tests, 2
+formatter compound-assignment tests + enum-method resolver test), 5
+`interop.rs` tests, 2
 `rust_to_snake.rs` tests, 3 `rust_native.rs` tests, 3 `wasm.rs` tests, 5
 `cache.rs` tests, 6 `strip.rs` tests, 5 `manifest.rs` tests, 7 `fmt.rs`
-tests, 7 CLI `m0.rs` tests, 1 oracle suite test (22 cases), 1 trace suite test
-(6 cases), 1 prove suite test (8 cases), and 5 test-runner tests (2 golden
+tests, 7 CLI `m0.rs` tests, 1 oracle suite test (23 cases), 1 trace suite test
+(7 cases), 1 prove suite test (9 cases), and 5 test-runner tests (2 golden
 cases plus `--list`/`-k`/no-match/usage coverage); `cargo fmt --all --
---check` is clean. Fixtures: 39 UI cases (including `extern_list_move`,
+--check` is clean. Fixtures: 43 UI cases (including `extern_list_move`,
 `ir_cabi_list`, `method_signature`, `method_unknown`, `method_ref_receiver`,
 `ir_methods`, `place_assign_immutable`, `place_assign_borrow`,
 `place_assign_type`, `place_assign_target`, `ir_place_assign`,
 `compound_assign_immutable`, `compound_assign_borrow`,
 `compound_assign_type`, `compound_assign_target`, `compound_assign_moved`,
-and `ir_compound_assign`), 7 run
+`ir_compound_assign`, `enum_method_signature`, `enum_method_unknown`,
+`enum_method_ref_receiver`, and `ir_enum_methods`), 8 run
 cases, native snake->Rust interop goldens (including
 the two-bridge fixture and D036 list transfers), Rust->snake host/IR fixtures
 under `tests/rust_to_snake/` (including `List[Int]`/`List[Bool]` both
@@ -475,9 +505,9 @@ assertions); recorded timings (2026-12-25, debug binary, 9 samples on
 `examples/fib.snake`): check ~0.99 ms median, emit-ir ~1.06 ms, cold
 build/run ~81/83 ms, warm build/run ~18 ms (see `docs/benchmarks.md`). No
 performance budgets are enforced. The Clang/LLVM matrix measured green on
-host `clang-19` 19.1.7 (current D039 suite) and in a Debian bookworm
+host `clang-19` 19.1.7 (current D040 suite) and in a Debian bookworm
 container with `clang-20` 20.1.8 and `clang-23` 23.1.9 (last re-measured
-after D036; not re-run since D037–D039 — see `docs/ci-matrix.md`);
+after D036; not re-run since D037–D040 — see `docs/ci-matrix.md`);
 `.github/workflows/ci.yml` was linted with `actionlint 1.7.7`
 and has not run on a hosted GitHub remote (none configured) — see
 `docs/ci-matrix.md`.
@@ -499,14 +529,16 @@ and has not run on a hosted GitHub remote (none configured) — see
 - **Ref syntax:** parameters are `name: ref T` / `name: mut ref T`; calls pass
   a variable directly (`bump(n)`), not `bump(ref n)`. Ref args must be a local
   variable or another ref parameter.
-- **Struct methods (D037):** declarations are top-level
-  `def Type.method(self: ..., ...):` on structs only; first param is `self`
-  of the owner type, methods cannot be exported, and `.clone()` is reserved.
-  Calls desugar to `Callee::Function` with receiver first; HIR/LLVM names are
-  `Type.method` / `@snake_fn_Type.method`. `ref`/`mut ref` receivers require a
-  variable like ordinary ref arguments (no chained temporary receivers for
-  those modes). Do not add static/enum methods or dynamic dispatch without a
-  new decision/tests.
+- **Struct and enum methods (D037, D040):** declarations are top-level
+  `def Type.method(self: ..., ...):` on structs or enums only; first param is
+  `self` of the owner type, methods cannot be exported, and `.clone()` is
+  reserved. Calls desugar to `Callee::Function` with receiver first;
+  HIR/LLVM names are `Type.method` / `@snake_fn_Type.method`. `ref`/`mut ref`
+  receivers require a variable like ordinary ref arguments (no chained
+  temporary receivers for those modes). Enum methods reuse existing match/move
+  rules: matching a `ref` affine enum by value is rejected, so use
+  `match self.clone():`. Do not add static/associated methods or dynamic
+  dispatch without a new decision/tests.
 - **Place assignment (D038):** target chains are rooted in a local or
   reference parameter (`p.x`, `p.inner.x`, `xs[i]`, `b.nums[1]`,
   `xs[i].field`, `self.x`); temporaries/call results and non-place targets
@@ -732,7 +764,8 @@ stripping, D032), M4.5 (minimal snake.toml manifest, D033), M4.6 (canonical
 formatter, D034), and M4.7 (Clang/LLVM CI matrix, D035) are done, as is the
 post-M4 C-ABI scalar list slice (D036: `List[Int]`/`List[Bool]` ownership
 transfer), struct methods (D037), field/list-element place assignment
-(D038), and compound assignment (D039). Re-run `./scripts/ci.sh` after changes;
+(D038), compound assignment (D039), and enum methods (D040). Re-run
+`./scripts/ci.sh` after changes;
 keep module object caching
 deferred until real module boundaries exist. The freestanding wasm32 exporter
 is done (D029): keep it library mode/zero-import unless a new decision extends
@@ -741,21 +774,21 @@ reporting intact. Rust interop is at M3.5–M3.8 (D016–D028, D036); do not
 silently widen its ABI or automate Cargo without a new recorded decision and
 tests. The native Rust ABI stays pinned to the measured rustc profile until a
 new decision says otherwise. Pick the next slice from the deferred list
-below, record a new decision (D040+) with tests, and update
+below, record a new decision (D041+) with tests, and update
 design/plan/handover in the same change.
 
 ## Deferred items
 
-- Closures; associated/static methods, enum methods, traits, operator
-  overloading, and destructuring/swap (D037–D039).
+- Closures; associated/static methods, traits, operator overloading, and
+  destructuring/swap (D037–D040).
 - User-defined generics and monomorphization.
 - Separate CFG MIR (deferred past M3; structured MIR + `Check` suffices).
 - Module object cache (needs module boundaries). Native executable
   caching/baseline (D030), filtered/listed tests (D031), explicit check
   stripping (D032), the entry manifest (D033), the canonical formatter
   (D034), the Clang/LLVM CI matrix (D035), C-ABI scalar lists (D036),
-  struct methods (D037), place assignment (D038), and compound assignment
-  (D039) are done.
+  struct methods (D037), place assignment (D038), compound assignment (D039),
+  and enum methods (D040) are done.
 - CI follow-ups: Windows/macOS runners, sanitizers, coverage, Cargo/apt
   caching, aarch64, and running the workflow on a hosted remote (no remote
   exists here).

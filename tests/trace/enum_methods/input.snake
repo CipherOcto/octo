@@ -1,0 +1,14 @@
+enum Shape:
+    Circle(Int)
+    Empty
+
+def Shape.area(self: ref Shape) -> Int:
+    match self:
+        case Shape.Circle(r):
+            return r * r
+        case Shape.Empty:
+            return 0
+
+def main():
+    s = Shape.Circle(3)
+    print(s.area())

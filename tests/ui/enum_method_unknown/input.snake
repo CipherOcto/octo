@@ -1,0 +1,9 @@
+enum Shape:
+    Empty
+
+def Shape.area(self: ref Shape) -> Int:
+    return 0
+
+def main():
+    s = Shape.Empty
+    print(s.missing())

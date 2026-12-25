@@ -34,16 +34,18 @@ silently drift.
 - **One canonical pipeline:**
   `tokens → AST → resolve/types → typed HIR → borrow → owner lowering →
   structured MIR (with contract Checks) → LLVM IR text → clang-19 → executable`.
-- **Struct methods (D037):** top-level
+- **Struct and enum methods (D037, D040):** top-level
   `def Type.method(self: Type | ref Type | mut ref Type, ...):` on user
-  structs only; first parameter must be `self` with the receiver struct type,
-  methods cannot be exported, and `.clone()` is a reserved method name. Calls
-  are `value.method(args)` and desugar to ordinary function calls with the
-  receiver as the first argument (HIR `Type.method`, LLVM
+  structs or enums only; first parameter must be `self` with the receiver
+  struct/enum type, methods cannot be exported, and `.clone()` is a reserved
+  method name. Calls are `value.method(args)` and desugar to ordinary function
+  calls with the receiver as the first argument (HIR `Type.method`, LLVM
   `@snake_fn_Type.method`); value receivers copy/move, `ref`/`mut ref`
-  receivers require a variable and reuse call-scoped borrowing. Do not add
-  static/enum methods, traits, closures, or dynamic dispatch without a new
-  recorded decision and tests.
+  receivers require a variable and reuse call-scoped borrowing, and a
+  `mut ref` receiver may reassign `self`. Enum methods reuse existing match
+  and move rules (matching a `ref` affine enum requires `.clone()` first).
+  Do not add static/associated methods, traits, closures, or dynamic dispatch
+  without a new recorded decision and tests.
 - **Places and assignment (D038):** `target = value` accepts field and
   list-element place chains rooted in a local or reference parameter
   (`p.x`, `p.inner.x`, `xs[i]`, `b.nums[1]`, `xs[i].field`, `self.x`).

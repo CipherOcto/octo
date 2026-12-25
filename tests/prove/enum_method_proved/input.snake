@@ -1,0 +1,11 @@
+enum Shape:
+    Circle(Int)
+    Empty
+
+def Shape.one(self: Shape) -> Int:
+    ensures result == 1
+    return 1
+
+def main():
+    s = Shape.Circle(2)
+    print(s.one())

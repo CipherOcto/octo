@@ -2,8 +2,8 @@
 
 Status: M0–M3, bidirectional Rust-interop slices (C ABI and pinned native
 Rust ABI, including a generated native Rust crate), freestanding wasm32,
-M4 packaging/polish, struct methods, place assignment, and compound
-assignment implemented (2026-12-25). This
+M4 packaging/polish, struct and enum methods, place assignment, and
+compound assignment implemented (2026-12-25). This
 document is normative for the prototype; decisions that settle open questions
 are recorded in `docs/decisions.md` and summarized in `docs/handover.md`.
 
@@ -115,10 +115,11 @@ def main():
 - Expressions support postfix `.field`, `[index]`, `.clone()`, and struct
   method calls `value.method(args)`, plus list literals `[...]`. `.clone()` is
   a compiler-recognized method restricted to place expressions (variable,
-  field, or element chain). Struct methods (D037) are declared top-level as
-  `def Type.method(self: Type | ref Type | mut ref Type, ...):` on a user
-  struct; the first parameter must be named `self` with the receiver struct
-  type, methods cannot be exported, and `.clone()` is a reserved method name.
+  field, or element chain). Struct and enum methods (D037, D040) are declared
+  top-level as `def Type.method(self: Type | ref Type | mut ref Type, ...):`
+  on a user struct or enum; the first parameter must be named `self` with the
+  receiver struct or enum type, methods cannot be exported, and `.clone()` is
+  a reserved method name.
   Receiver modes reuse value/`ref`/`mut ref` rules (a `ref`/`mut ref` receiver
   requires a variable at the call site), and methods desugar to ordinary
   function calls with the receiver as the first argument. Reading fields and
@@ -135,7 +136,7 @@ def main():
   are evaluated once, the old affine value is dropped after the new value is
   computed and before it is stored, and RHS operands are read non-moving like
   binary operands. Destructuring/swap, closures, associated/static methods,
-  enum methods, and traits are deferred beyond M3.
+  and traits are deferred beyond M3.
 
 ### 3.2 Types and values
 
@@ -184,8 +185,8 @@ def main():
   and drops the previous value. `for x in xs` holds an immutable borrow of a
   local list for the loop body. No references escape calls, cannot be
   returned, and have no surface lifetime syntax (D012).
-- Struct methods (D037) desugar to ordinary function calls with the receiver
-  as the first argument (HIR name `Type.method`, LLVM symbol
+- Struct and enum methods (D037, D040) desugar to ordinary function calls
+  with the receiver as the first argument (HIR name `Type.method`, LLVM symbol
   `@snake_fn_Type.method`); diagnostics, trace output, contracts, proof-lite,
   borrow checking, and drops are therefore shared with functions. A value
   receiver copies or moves like a normal argument; a `ref`/`mut ref` receiver
@@ -666,8 +667,8 @@ path in trap strings) and snapshotted exactly.
 - Async, traits/macros, rich stdlib, package registry, formatter reflow/config
   polish, general C FFI beyond the narrow Rust/C-ABI and pinned native Rust ABI bridge
   in §3.5, GPU/AI features; user-defined generics, closures, traits,
-  associated/static or enum methods, operator overloading, destructuring/swap
-  syntax, and custom indexing. WASI, standalone
+  associated/static methods, operator overloading, destructuring/swap syntax,
+  and custom indexing. WASI, standalone
   wasm executables/`@main`/stdout, host
   imports or wasm-bindgen-style JS glue, multi-value/SIMD/LTO wasm tuning,
   and the native Rust ABI on wasm are deferred beyond the freestanding wasm32
@@ -831,8 +832,11 @@ Resolved during the post-M4 struct method slice (rationale in
   mut ref Type, ...):` declarations on user structs, called as
   `value.method(args)`, desugaring to ordinary function calls with the
   receiver first; receiver modes reuse value/ref/mut-ref borrowing rules;
-  methods cannot be exported, `.clone()` is reserved, and static/enum methods,
+  methods cannot be exported, `.clone()` is reserved, and static methods,
   closures, and traits remain deferred (D037).
+- Enum methods extend the same declaration/call rules to user enums (D040);
+  receiver modes reuse value/ref/mut-ref borrowing and existing match/move
+  rules, with no codegen or interpreter changes.
 
 Resolved during the post-M4 place-assignment slice (rationale in
 `docs/decisions.md`):
@@ -860,8 +864,8 @@ Still open for later milestones:
 
 - Closures.
 - User-defined generics and monomorphization (deferred beyond M3).
-- Associated/static methods, enum methods, traits, operator overloading,
-  destructuring/swap, and custom indexing.
+- Associated/static methods, traits, operator overloading, destructuring/swap,
+  and custom indexing.
 - Separate CFG MIR and module object cache (needs module boundaries).
 - M4 packaging/polish items are complete; see `docs/plan.md` §M4.
 - WASI, standalone wasm executables, wasm host imports/JS glue, and wasm

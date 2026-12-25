@@ -1538,3 +1538,39 @@ Solution implemented in the driver/compiler:
 - **Deferred:** destructuring/swap, operator overloading, custom indexing,
   compound operators on other types only if their binary operator is defined
   later, and compound assignment through temporaries/call results.
+
+## D040 — Enum methods — 2026-12-25 — accepted, measured
+
+- **Surface:** methods extend from D037 structs to user enums: top-level
+  `def Enum.method(self: Enum | ref Enum | mut ref Enum, ...):` declarations.
+  The existing method restrictions apply unchanged: the first parameter must
+  be named `self` with the owner enum type (optionally `ref`/`mut ref`),
+  methods cannot be exported, `.clone()` is reserved, duplicate methods per
+  enum are rejected, and the owner must be a declared struct or enum.
+  `value.method(args)` desugars to an ordinary function call with the receiver
+  first (HIR `Enum.method`, LLVM `@snake_fn_Enum.method`); value receivers
+  copy/move like normal arguments, while `ref`/`mut ref` receivers require a
+  variable or reference parameter and reuse call-scoped borrowing. A `mut ref`
+  receiver may reassign `self`. `Type.Variant(args)` remains variant
+  construction; enum methods are called on values, and static/associated
+  methods remain unsupported.
+- **Semantics:** enum methods reuse existing ref/move and pattern-matching
+  rules. Matching a `ref` receiver of an affine enum directly is rejected by
+  the existing move check (clone it first, e.g. `match self.clone():`); copy
+  enums can be matched through a `ref` receiver. Contracts, trace,
+  proof-lite, drops, and the interpreter need no enum-specific changes.
+  Declaration diagnostics now say "unknown type" / "receiver struct or enum
+  type"; missing-method diagnostics name the owner kind (`enum Shape has no
+  method ...`), while struct messages are unchanged.
+- **Tests (measured 2026-12-25):** resolver test for value/ref/mut-ref enum
+  methods plus invalid receiver, duplicate, missing-method, and export
+  diagnostics; `tests/run/enum_methods` and `tests/oracle/enum_methods`
+  (match through `ref`, copy and affine enums, `self.clone()`, value receiver
+  on a literal, `mut ref` receiver reassigning `self`, contracts, nested
+  method calls, native/interpreter parity); UI `enum_method_signature`,
+  `enum_method_unknown`, `enum_method_ref_receiver`, and exact IR snapshot
+  `tests/ui/ir_enum_methods`; trace golden `tests/trace/enum_methods`; prove
+  golden `tests/prove/enum_method_proved`; formatter fixture sweep covers the
+  new fixtures; full workspace tests and `cargo fmt --all -- --check` pass.
+- **Deferred:** static/associated methods, traits, dynamic dispatch, and
+  matching an affine enum through a reference without cloning.

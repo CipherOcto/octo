@@ -1,0 +1,8 @@
+enum Shape:
+    A
+
+def Shape.bad(self: ref Int) -> Int:
+    return 0
+
+def main():
+    print(0)

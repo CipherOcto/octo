@@ -108,7 +108,7 @@ aborts on live allocations at normal `main` exit. Exit criteria are covered by
 `tests/ui/ownership_move_field`, `tests/ui/match_non_exhaustive`,
 `tests/oracle/m2_data`, `tests/oracle/m2_drops`, and
 `tests/oracle/m2_bounds`; heap cases exit 0 under the runtime leak counter.
-Struct methods and closures were deferred beyond M2 (methods were later added in M3.9/D037; closures remain deferred), as do user generics.
+Struct methods and closures were deferred beyond M2 (struct methods were added in M3.9/D037, enum methods in M3.12/D040; closures remain deferred), as do user generics.
 
 ## M3 — Contracts and proof-lite (complete, 2026-12-24)
 
@@ -292,9 +292,9 @@ machinery without introducing a second semantics or dynamic dispatch.
   `method_ref_receiver`, exact IR snapshot `tests/ui/ir_methods`, formatter
   fixture sweep, and full workspace tests pass; `cargo fmt --all -- --check`
   is clean.
-- Deferred: closures, associated/static methods, enum methods, traits,
-  operator overloading, and user generics (field/index assignment was added
-  in M3.10/D038; compound assignment was added in M3.11/D039).
+- Deferred: closures, associated/static methods, traits, operator overloading,
+  and user generics (field/index assignment was added in M3.10/D038, compound
+  assignment in M3.11/D039, and enum methods in M3.12/D040).
 
 ## M3.10 — Field and list-element place assignment (D038) — complete
 
@@ -357,6 +357,35 @@ or ownership path.
   sweep, and full workspace tests pass; `cargo fmt --all -- --check` is clean.
 - Deferred: destructuring/swap, operator overloading, custom indexing, and
   compound assignment through temporaries/call results.
+
+## M3.12 — Enum methods (D040) — complete
+
+Goal: extend D037 methods to user enums without new lowering, codegen, or
+interpreter paths.
+
+- Top-level `def Enum.method(self: Enum | ref Enum | mut ref Enum, ...):`
+  declarations; first param must be named `self` with the owner enum type,
+  methods cannot be exported, `.clone()` is reserved, duplicates per enum are
+  rejected, and owner lookup accepts declared structs or enums. Calls are
+  `value.method(args)` and desugar to ordinary function calls with the
+  receiver first (HIR `Enum.method`, LLVM `@snake_fn_Enum.method`); value
+  receivers copy/move, `ref`/`mut ref` receivers require a variable and reuse
+  call-scoped borrowing, and a `mut ref` receiver may reassign `self`.
+- Semantics reuse existing match/move rules: matching a `ref` affine enum
+  directly is rejected by the move check (use `match self.clone():`); copy
+  enums match through `ref`. Diagnostics: unknown owner type; ownership
+  diagnostics name the owner kind (`enum Shape has no method ...`);
+  struct messages are unchanged. Contracts, trace, proof-lite, drops, and the
+  interpreter are shared with functions.
+- Exit (measured 2026-12-25): resolver test for enum receivers and invalid
+  declarations/calls; `tests/run/enum_methods` and
+  `tests/oracle/enum_methods`; UI `enum_method_signature`,
+  `enum_method_unknown`, `enum_method_ref_receiver`, exact IR snapshot
+  `tests/ui/ir_enum_methods`, trace golden `tests/trace/enum_methods`, prove
+  golden `tests/prove/enum_method_proved`, formatter fixture sweep, and full
+  workspace tests pass; `cargo fmt --all -- --check` is clean.
+- Deferred: static/associated methods, traits, dynamic dispatch, and matching
+  an affine enum through a reference without cloning.
 
 ## M4 — Packaging and polish
 

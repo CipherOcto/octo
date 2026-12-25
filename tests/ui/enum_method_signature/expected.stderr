@@ -1,0 +1,3 @@
+error[E0004]: receiver `self` of method `Shape.bad` must have type `Shape` (or `ref Shape` / `mut ref Shape`), found `Int`
+  --> tests/ui/enum_method_signature/input.snake:4:15
+  help: methods can only be declared on their receiver struct or enum type

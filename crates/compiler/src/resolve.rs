@@ -197,14 +197,16 @@ pub fn resolve(program: &Program, sources: &[String]) -> Result<hir::Program, Ve
     for (index, function) in program.functions.iter().enumerate() {
         if let Some(owner) = &function.method_of {
             let mut accepted = true;
-            if !struct_names.contains(owner) {
+            if !struct_names.contains(owner) && !enum_names.contains(owner) {
                 diags.push(
                     Diagnostic::new(
                         Code::Name,
                         function.name_span,
-                        format!("unknown struct `{owner}` for method `{}`", function.name),
+                        format!("unknown type `{owner}` for method `{}`", function.name),
                     )
-                    .with_hint("methods are declared on structs with `def Type.name(self: ...):`"),
+                    .with_hint(
+                        "methods are declared on structs or enums with `def Type.name(self: ...):`",
+                    ),
                 );
                 accepted = false;
             }
@@ -244,7 +246,7 @@ pub fn resolve(program: &Program, sources: &[String]) -> Result<hir::Program, Ve
                         function.name_span,
                         format!("duplicate method `{}`", function.name),
                     )
-                    .with_hint("method names must be unique per struct"),
+                    .with_hint("method names must be unique per struct or enum"),
                 );
                 accepted = false;
             }
@@ -599,7 +601,10 @@ pub fn resolve(program: &Program, sources: &[String]) -> Result<hir::Program, Ve
                     );
                     false
                 }
-                Some(first) if first.ty != Ty::Struct(owner.clone()) => {
+                Some(first)
+                    if first.ty != Ty::Struct(owner.clone())
+                        && first.ty != Ty::Enum(owner.clone()) =>
+                {
                     diags.push(
                         Diagnostic::new(
                             Code::Type,
@@ -610,7 +615,9 @@ pub fn resolve(program: &Program, sources: &[String]) -> Result<hir::Program, Ve
                                 first.ty.display()
                             ),
                         )
-                        .with_hint("methods can only be declared on their receiver struct type"),
+                        .with_hint(
+                            "methods can only be declared on their receiver struct or enum type",
+                        ),
                     );
                     false
                 }
@@ -2517,8 +2524,9 @@ impl<'a> FnCtx<'a> {
         }
 
         let receiver_hir = self.resolve_expr(receiver, None)?;
-        let owner = match &receiver_hir.ty {
-            Ty::Struct(name) => name.clone(),
+        let (owner, owner_kind) = match &receiver_hir.ty {
+            Ty::Struct(name) => (name.clone(), "struct"),
+            Ty::Enum(name) => (name.clone(), "enum"),
             other => {
                 self.diags.push(
                     Diagnostic::new(
@@ -2526,7 +2534,9 @@ impl<'a> FnCtx<'a> {
                         method_span,
                         format!("type `{}` has no methods", other.display()),
                     )
-                    .with_hint("methods are declared on structs with `def Type.name(self: ...):`"),
+                    .with_hint(
+                        "methods are declared on structs or enums with `def Type.name(self: ...):`",
+                    ),
                 );
                 return None;
             }
@@ -2536,7 +2546,7 @@ impl<'a> FnCtx<'a> {
                 Diagnostic::new(
                     Code::Name,
                     method_span,
-                    format!("struct `{owner}` has no method `{method}`"),
+                    format!("{owner_kind} `{owner}` has no method `{method}`"),
                 )
                 .with_hint(format!(
                     "define `def {owner}.{method}(self: ref {owner}, ...):` or check the spelling"
@@ -3982,7 +3992,7 @@ mod tests {
         assert!(
             diags
                 .iter()
-                .any(|d| d.code == Code::Name && d.message.contains("unknown struct `Point`"))
+                .any(|d| d.code == Code::Name && d.message.contains("unknown type `Point`"))
         );
 
         let diags = resolve_str(
@@ -4063,6 +4073,77 @@ mod tests {
             diags
                 .iter()
                 .any(|d| d.code == Code::Name && d.message.contains("has no methods"))
+        );
+    }
+
+    #[test]
+    fn resolves_enum_methods_and_rejects_invalid() {
+        let hir = resolve_str(
+            "enum Shape:\n    Circle(Int)\n    Empty\n\ndef Shape.area(self: ref Shape) -> Int:\n    match self:\n        case Shape.Circle(r):\n            return r\n        case Shape.Empty:\n            return 0\n\ndef Shape.reset(self: mut ref Shape):\n    self = Shape.Empty\n\ndef Shape.mag(self: Shape) -> Int:\n    return 7\n\ndef main():\n    s = Shape.Circle(2)\n    print(s.area())\n    print(s.mag())\n    s.reset()\n    print(s.area())\n",
+        )
+        .unwrap();
+        let area = hir
+            .functions
+            .iter()
+            .find(|f| f.name == "Shape.area")
+            .expect("Shape.area lowered");
+        assert!(matches!(
+            area.locals[0].kind,
+            LocalKind::ParamRef { mutable: false }
+        ));
+        let reset = hir
+            .functions
+            .iter()
+            .find(|f| f.name == "Shape.reset")
+            .expect("Shape.reset lowered");
+        assert!(matches!(
+            reset.locals[0].kind,
+            LocalKind::ParamRef { mutable: true }
+        ));
+        let mag = hir
+            .functions
+            .iter()
+            .find(|f| f.name == "Shape.mag")
+            .expect("Shape.mag lowered");
+        assert_eq!(mag.locals[0].kind, LocalKind::ParamValue);
+
+        let diags = resolve_str(
+            "enum Shape:\n    A\n\ndef Shape.bad(self: ref Int) -> Int:\n    return 0\n\ndef main():\n    print(0)\n",
+        )
+        .unwrap_err();
+        assert!(
+            diags
+                .iter()
+                .any(|d| d.code == Code::Type && d.message.contains("receiver `self`"))
+        );
+
+        let diags = resolve_str(
+            "enum Shape:\n    A\n\ndef Shape.bad(self: ref Shape) -> Int:\n    return 0\n\ndef Shape.bad(self: ref Shape) -> Int:\n    return 1\n\ndef main():\n    print(0)\n",
+        )
+        .unwrap_err();
+        assert!(
+            diags
+                .iter()
+                .any(|d| d.code == Code::Name && d.message.contains("duplicate method"))
+        );
+
+        let diags = resolve_str(
+            "enum Shape:\n    A\n\ndef Shape.ok(self: ref Shape) -> Int:\n    return 0\n\ndef main():\n    s = Shape.A\n    print(s.missing())\n",
+        )
+        .unwrap_err();
+        assert!(
+            diags.iter().any(|d| d.code == Code::Name
+                && d.message.contains("enum `Shape` has no method `missing`"))
+        );
+
+        let diags = resolve_str(
+            "enum Shape:\n    A\n\nexport \"C\" def Shape.bad(self: Shape) -> Int:\n    return 0\n\ndef main():\n    print(0)\n",
+        )
+        .unwrap_err();
+        assert!(
+            diags
+                .iter()
+                .any(|d| d.code == Code::Extern && d.message.contains("cannot be exported"))
         );
     }
 

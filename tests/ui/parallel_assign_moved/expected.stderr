@@ -1,0 +1,3 @@
+error[E0006]: use of moved value `b`
+  --> tests/ui/parallel_assign_moved/input.snake:11:5
+  help: clone it before moving: `b.clone()`, or pass it by reference with `ref`

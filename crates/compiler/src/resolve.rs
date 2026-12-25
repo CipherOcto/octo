@@ -1510,6 +1510,92 @@ impl<'a> FnCtx<'a> {
                     span: *span,
                 })
             }
+            Stmt::ParallelAssign {
+                targets,
+                values,
+                span,
+            } => {
+                let mut target_hirs = Vec::with_capacity(targets.len());
+                for target in targets {
+                    let target_hir = self.resolve_expr(target, None)?;
+                    let Some(root_id) = target_hir.place_root_local() else {
+                        self.diags.push(
+                            Diagnostic::new(
+                                Code::Type,
+                                target.span(),
+                                "parallel assignment target must be a variable, field, or list element",
+                            )
+                            .with_hint("write `p1, p2 = e1, e2`"),
+                        );
+                        return None;
+                    };
+                    let root = target_hir.place_root().expect("place root checked above");
+                    let root_local = self.locals[root_id as usize].clone();
+                    if matches!(root_local.kind, LocalKind::ParamRef { mutable: false }) {
+                        self.diags.push(
+                            Diagnostic::new(
+                                Code::Ownership,
+                                root.span,
+                                format!(
+                                    "cannot assign to `{}`: it is an immutable reference",
+                                    root_local.name
+                                ),
+                            )
+                            .with_hint("declare the parameter as `mut ref T`"),
+                        );
+                        return None;
+                    }
+                    if target_hir.ty == Ty::None {
+                        self.diags.push(
+                            Diagnostic::new(
+                                Code::Type,
+                                target.span(),
+                                "cannot assign to a value of type None",
+                            )
+                            .with_hint("call statements returning None cannot be used as values"),
+                        );
+                        return None;
+                    }
+                    target_hirs.push(target_hir);
+                }
+                let mut value_hirs = Vec::with_capacity(values.len());
+                for (value, target_hir) in values.iter().zip(target_hirs.iter()) {
+                    let target_ty = target_hir.ty.clone();
+                    let value_hir = self.resolve_expr(value, Some(&target_ty))?;
+                    if value_hir.ty == Ty::None {
+                        self.diags.push(
+                            Diagnostic::new(
+                                Code::Type,
+                                value_hir.span,
+                                "cannot assign a value of type None",
+                            )
+                            .with_hint("call statements returning None cannot be used as values"),
+                        );
+                        return None;
+                    }
+                    if value_hir.ty != target_ty {
+                        self.diags.push(
+                            Diagnostic::new(
+                                Code::Type,
+                                value_hir.span,
+                                format!(
+                                    "cannot assign `{}` to target of type `{}`",
+                                    value_hir.ty.display(),
+                                    target_ty.display()
+                                ),
+                            )
+                            .with_hint("variables have a fixed type once declared"),
+                        );
+                        return None;
+                    }
+                    value_hirs.push(value_hir);
+                }
+                Some(hir::Stmt::ParallelAssign {
+                    targets: target_hirs,
+                    values: value_hirs,
+                    span: *span,
+                })
+            }
             Stmt::Expr(expr) => Some(hir::Stmt::Expr(self.resolve_expr(expr, None)?)),
             Stmt::Return { value, span } => match self.ret_ty.clone() {
                 Ty::None => {
@@ -4573,6 +4659,49 @@ mod tests {
 
         let diags = resolve_str(
             "struct Point:\n    x: Int\n\ndef f(p: ref Point):\n    y = 1\n    p.x, y = y, p.x\n\ndef main():\n    p = Point(1)\n    f(p)\n    print(p.x)\n",
+        )
+        .unwrap_err();
+        assert!(
+            diags
+                .iter()
+                .any(|d| d.code == Code::Ownership && d.message.contains("immutable reference"))
+        );
+    }
+
+    #[test]
+    fn resolves_parallel_assignment_and_rejects_invalid_targets() {
+        let hir = resolve_str(
+            "struct Point:\n    x: Int\n\ndef f(a: Int, b: Int, c: Int) -> Int:\n    a, b, c = c, a, b\n    return a + b + c\n\ndef main():\n    x = 1\n    y = 2\n    x, y = y, x + 1\n    p = Point(3)\n    p.x, x = x + 1, p.x\n    print(x + y + p.x + f(1, 2, 3))\n",
+        )
+        .unwrap();
+        fn count_parallel(stmts: &[hir::Stmt]) -> usize {
+            stmts
+                .iter()
+                .map(|stmt| match stmt {
+                    hir::Stmt::ParallelAssign { .. } => 1,
+                    hir::Stmt::Block { body, .. }
+                    | hir::Stmt::If {
+                        then_body: body, ..
+                    } => count_parallel(body),
+                    _ => 0,
+                })
+                .sum()
+        }
+        let f = hir.functions.iter().find(|f| f.name == "f").unwrap();
+        assert_eq!(count_parallel(&f.body), 1);
+        let main = hir.functions.iter().find(|f| f.name == "main").unwrap();
+        assert_eq!(count_parallel(&main.body), 2);
+
+        let diags = resolve_str("def main():\n    a = 1\n    b = 2\n    a, b = b, \"x\" + \"\"\n")
+            .unwrap_err();
+        assert!(
+            diags
+                .iter()
+                .any(|d| d.code == Code::Type && d.message.contains("cannot assign `Str`"))
+        );
+
+        let diags = resolve_str(
+            "struct Point:\n    x: Int\n\ndef f(p: ref Point):\n    y = 1\n    p.x, y = y, y\n\ndef main():\n    p = Point(1)\n    f(p)\n    print(p.x)\n",
         )
         .unwrap_err();
         assert!(

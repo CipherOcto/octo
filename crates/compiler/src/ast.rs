@@ -163,6 +163,13 @@ pub enum Stmt {
         second: Expr,
         span: Span,
     },
+    /// Parallel assignment `p1, p2, ... = e1, e2, ...` (D042/D043). The
+    /// exact reversed two-place form is parsed as `Swap`.
+    ParallelAssign {
+        targets: Vec<Expr>,
+        values: Vec<Expr>,
+        span: Span,
+    },
     /// Expression statement. The parser admits only calls.
     Expr(Expr),
     Return {

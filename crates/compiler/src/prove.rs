@@ -575,6 +575,27 @@ impl<'a> ExecCtx<'a> {
                     ..Flow::default()
                 }
             }
+            Stmt::ParallelAssign { targets, .. } => {
+                let roots: Vec<Option<u32>> = targets.iter().map(Expr::place_root_local).collect();
+                let normal = states
+                    .into_iter()
+                    .map(|mut state| {
+                        if !state.ok {
+                            return state;
+                        }
+                        for root in &roots {
+                            if let Some(id) = root {
+                                state.env.remove(id);
+                            }
+                        }
+                        state.unknown()
+                    })
+                    .collect();
+                Flow {
+                    normal,
+                    ..Flow::default()
+                }
+            }
             Stmt::Expr(expr) => {
                 let mut normal = Vec::new();
                 let harmless = match &expr.kind {
@@ -893,6 +914,13 @@ fn collect_modified_stmts(stmts: &[Stmt], out: &mut BTreeSet<u32>) {
                 }
                 if let Some(local) = second.place_root_local() {
                     out.insert(local);
+                }
+            }
+            Stmt::ParallelAssign { targets, .. } => {
+                for target in targets {
+                    if let Some(local) = target.place_root_local() {
+                        out.insert(local);
+                    }
                 }
             }
             Stmt::If {

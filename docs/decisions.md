@@ -1639,11 +1639,50 @@ Solution implemented in the driver/compiler:
   forms and syntax rejections; resolver test for swap lowering plus type and
   immutable-ref diagnostics; `tests/run/swap` and `tests/oracle/swap` (locals,
   struct/list fields, affine `Str`, list elements, self-swap, interpreter vs
-  native parity); UI `swap_form`, `swap_target`, `swap_type`,
-  `swap_immutable`, `swap_moved`, `swap_borrow`, and exact IR snapshot
+  native parity); UI `swap_target`, `swap_type`, `swap_immutable`,
+  `swap_moved`, `swap_borrow` (`swap_form` was later replaced by
+  `parallel_assign_count` when D043 lifted the general parallel-assignment
+  restriction), and exact IR snapshot
   `tests/ui/ir_swap`; trace golden `tests/trace/swap`; prove golden
   `tests/prove/swap_unknown`; formatter fixture sweep covers the new
   fixtures; full workspace tests and `cargo fmt --all -- --check` pass.
 - **Deferred:** general destructuring/parallel assignment, multiple targets,
   swap expressions/values (swap is statement-only and requires the reversed
   place form), and custom indexing.
+
+## D043 — Multi-target parallel assignment — 2026-12-25 — accepted, measured
+
+- **Surface:** `p1, p2, ... = e1, e2, ...` assigns existing locals and D038
+  place chains in parallel; one RHS expression is required per target
+  (`E0001` count diagnostic). The exact reversed two-place form still parses
+  as D042 `Swap`; all other forms parse as `ParallelAssign`. Tuple/pattern
+  destructuring and assignment-declaring new locals remain unsupported.
+  Targets must be places rooted in a local or reference parameter; immutable
+  `ref`, borrowed, and moved chain roots are `E0006`; per-pair type mismatches
+  are `E0004`; `None` values/targets are rejected like other assignments.
+- **Semantics/lowering:** all RHS expressions are evaluated left-to-right into
+  hidden temporaries first, then all target index expressions are evaluated
+  left-to-right, then targets store left-to-right through ordinary assignment
+  semantics. This preserves D038's RHS-before-index rule, evaluates each index
+  once, drops old affine target values before storing, moves affine RHS values
+  (clearing source drop flags), lets whole-local targets overwrite a
+  previously moved local, and leaves chain targets rooted in moved locals
+  rejected. HIR `Stmt::ParallelAssign` lowers to existing MIR `Assign`/
+  `AssignPlace` statements with hidden temps (no new MIR opcode); LLVM,
+  interpreter, drops, and trace reuse those statements (trace logs each target
+  assignment in order). Proof-lite reports `unknown` and havocs all target
+  roots.
+- **Tests (measured 2026-12-25):** parser test for two- and three-target
+  parallel statements and count/target syntax diagnostics; resolver test for
+  local/field/multi-target lowering plus type and immutable-ref diagnostics;
+  `tests/run/parallel_assign` and `tests/oracle/parallel_assign` (3-way
+  rotation, affine string rotation, field/index targets, RHS-before-index
+  ordering, interpreter/native parity); UI `parallel_assign_count`,
+  `parallel_assign_type`, `parallel_assign_immutable`,
+  `parallel_assign_moved`, `parallel_assign_borrow`, updated `swap_target`,
+  and exact IR snapshot `tests/ui/ir_parallel_assign`; trace golden
+  `tests/trace/parallel_assign`; prove golden `tests/prove/parallel_unknown`;
+  formatter fixture sweep covers the fixtures; full workspace tests and
+  `cargo fmt --all -- --check` pass.
+- **Deferred:** tuple/pattern destructuring, assignment that declares new
+  locals, swap expressions, and custom indexing.

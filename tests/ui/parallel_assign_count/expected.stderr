@@ -1,0 +1,3 @@
+error[E0001]: parallel assignment expects 2 value(s), found 1
+  --> tests/ui/parallel_assign_count/input.snake:4:12
+  help: provide one expression per target; tuple destructuring is not supported

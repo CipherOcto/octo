@@ -270,6 +270,13 @@ pub enum Stmt {
         second: Expr,
         span: Span,
     },
+    /// Multi-target parallel assignment (`a, b, ph = b, ph, a`, D043).
+    /// Lowered to hidden temporaries plus ordinary assignment statements.
+    ParallelAssign {
+        targets: Vec<Expr>,
+        values: Vec<Expr>,
+        span: Span,
+    },
     /// Expression statement (a call whose result is discarded).
     Expr(Expr),
     Return {

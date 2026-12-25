@@ -108,7 +108,7 @@ aborts on live allocations at normal `main` exit. Exit criteria are covered by
 `tests/ui/ownership_move_field`, `tests/ui/match_non_exhaustive`,
 `tests/oracle/m2_data`, `tests/oracle/m2_drops`, and
 `tests/oracle/m2_bounds`; heap cases exit 0 under the runtime leak counter.
-Struct methods and closures were deferred beyond M2 (struct methods were added in M3.9/D037, enum methods in M3.12/D040, associated functions in M3.13/D041, and swap statements in M3.14/D042; closures remain deferred), as do user generics.
+Struct methods and closures were deferred beyond M2 (struct methods were added in M3.9/D037, enum methods in M3.12/D040, associated functions in M3.13/D041, swap statements in M3.14/D042, and parallel assignment in M3.15/D043; closures remain deferred), as do user generics.
 
 ## M3 — Contracts and proof-lite (complete, 2026-12-24)
 
@@ -295,7 +295,8 @@ machinery without introducing a second semantics or dynamic dispatch.
 - Deferred: closures, traits, operator overloading, and user generics
   (field/index assignment was added in M3.10/D038, compound assignment in
   M3.11/D039, enum methods in M3.12/D040, associated functions in
-  M3.13/D041, and swap statements in M3.14/D042).
+  M3.13/D041, swap statements in M3.14/D042, and parallel assignment in
+  M3.15/D043).
 
 ## M3.10 — Field and list-element place assignment (D038) — complete
 
@@ -323,8 +324,9 @@ without adding compound assignment or a second execution path.
   golden `tests/trace/place_assign`, prove golden `place_unknown`, formatter
   sweep, and full workspace tests pass; `cargo fmt --all -- --check` is clean.
 - Deferred: compound assignment (added in M3.11/D039), swap statements (added
-  in M3.14/D042), general destructuring/parallel assignment, mutation through
-  temporaries/call results, custom containers/indexing.
+  in M3.14/D042), parallel assignment (added in M3.15/D043), tuple/pattern
+  destructuring, mutation through temporaries/call results, custom
+  containers/indexing.
 
 ## M3.11 — Compound assignment (D039) — complete
 
@@ -357,9 +359,9 @@ or ownership path.
   exact IR snapshot `tests/ui/ir_compound_assign`, trace golden
   `tests/trace/compound_assign`, prove golden `compound_unknown`, formatter
   sweep, and full workspace tests pass; `cargo fmt --all -- --check` is clean.
-- Deferred: general destructuring/parallel assignment (swap statements were
-  added in M3.14/D042), operator overloading, custom indexing, and compound
-  assignment through temporaries/call results.
+- Deferred: tuple/pattern destructuring (swap statements were added in
+  M3.14/D042 and parallel assignment in M3.15/D043), operator overloading,
+  custom indexing, and compound assignment through temporaries/call results.
 
 ## M3.12 — Enum methods (D040) — complete
 
@@ -440,13 +442,43 @@ general destructuring or parallel assignment.
   `swap <left> <-> <right> | locals: ...`; proof-lite reports `unknown` and
   havocs both roots; the formatter fixture sweep covers the syntax.
 - Exit (measured 2026-12-25): parser and resolver swap tests;
-  `tests/run/swap` and `tests/oracle/swap`; UI `swap_form`, `swap_target`,
-  `swap_type`, `swap_immutable`, `swap_moved`, `swap_borrow`, exact IR
+  `tests/run/swap` and `tests/oracle/swap`; UI `swap_target`, `swap_type`,
+  `swap_immutable`, `swap_moved`, `swap_borrow` (`swap_form` was replaced by
+  `parallel_assign_count` in D043), exact IR
   snapshot `tests/ui/ir_swap`; trace golden `tests/trace/swap`; prove golden
   `tests/prove/swap_unknown`; formatter fixture sweep and full workspace tests
   pass; `cargo fmt --all -- --check` is clean.
-- Deferred: general destructuring/parallel assignment, multi-target swap,
+- Deferred: tuple/pattern destructuring, assignment that declares locals,
   swap expressions, and custom indexing.
+
+## M3.15 — Multi-target parallel assignment (D043) — complete
+
+Goal: extend D042's swap surface to general parallel assignment without new
+MIR opcodes or ownership paths.
+
+- `p1, p2, ... = e1, e2, ...` assigns existing locals and place chains with
+  one RHS expression per target; the exact reversed two-place form still
+  parses as D042 `Swap`. Count mismatches and non-place targets are `E0001`,
+  target type mismatches `E0004`, and immutable-ref/borrowed/moved chain roots
+  `E0006`.
+- All RHS expressions evaluate left-to-right into hidden temporaries, then
+  target indices evaluate left-to-right, then stores run left-to-right
+  through ordinary `Assign`/`AssignPlace` semantics: old affine targets drop
+  before storing, affine RHS values move, whole-local targets become live
+  again, and each index is evaluated once. Proof-lite reports `unknown` and
+  havocs all target roots; trace logs each target assignment in order.
+- Exit (measured 2026-12-25): parser/resolver parallel-assignment tests;
+  `tests/run/parallel_assign` and `tests/oracle/parallel_assign` (3-way
+  rotation, affine string rotation, field/index targets, RHS-before-index
+  ordering, interpreter/native parity); UI `parallel_assign_count`,
+  `parallel_assign_type`, `parallel_assign_immutable`,
+  `parallel_assign_moved`, `parallel_assign_borrow`, updated `swap_target`,
+  exact IR snapshot `tests/ui/ir_parallel_assign`; trace golden
+  `tests/trace/parallel_assign`; prove golden `tests/prove/parallel_unknown`;
+  formatter fixture sweep and full workspace tests pass; `cargo fmt --all --
+  --check` is clean.
+- Deferred: tuple/pattern destructuring, assignment declaring new locals, swap
+  expressions, and custom indexing.
 
 ## M4 — Packaging and polish
 

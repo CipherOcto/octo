@@ -667,6 +667,57 @@ impl<'a> Lowerer<'a> {
         out.push(Stmt::Swap { left, right, ty });
     }
 
+    fn lower_parallel_assign(&mut self, targets: &[Expr], values: &[Expr], out: &mut Vec<Stmt>) {
+        // Evaluate all RHS expressions left-to-right into hidden temps (D043).
+        let mut temps = Vec::with_capacity(values.len());
+        for (target, value) in targets.iter().zip(values.iter()) {
+            let ty = target.ty.clone();
+            let lowered = self.lower_expr(value, out);
+            let rv = if self.is_copy(&ty) {
+                RValue::Copy(self.into_copy(lowered))
+            } else {
+                match self.into_owned(lowered) {
+                    OwnedVal::Local(id) => RValue::MoveLocal(id),
+                    OwnedVal::StrLit(value) => RValue::StrLit(value),
+                }
+            };
+            let temp = self.scoped_temp(ty.clone(), value.span);
+            out.push(Stmt::Assign {
+                local: temp,
+                value: rv,
+            });
+            temps.push((temp, ty));
+        }
+        // Compute all target destinations left-to-right after the RHS.
+        enum Dest {
+            Local(LocalId),
+            Place(Place, Ty),
+        }
+        let mut dests = Vec::with_capacity(targets.len());
+        for target in targets {
+            match &target.kind {
+                ExprKind::Local(id) => dests.push(Dest::Local(*id)),
+                _ => {
+                    let place = self.lower_place(target, out);
+                    dests.push(Dest::Place(place, target.ty.clone()));
+                }
+            }
+        }
+        // Store left-to-right through ordinary assignment semantics, which
+        // drops old affine values and clears moved temp drop flags.
+        for (dest, (temp, ty)) in dests.into_iter().zip(temps) {
+            let value = if self.is_copy(&ty) {
+                RValue::Copy(Operand::Local(temp))
+            } else {
+                RValue::MoveLocal(temp)
+            };
+            match dest {
+                Dest::Local(id) => out.push(Stmt::Assign { local: id, value }),
+                Dest::Place(place, ty) => out.push(Stmt::AssignPlace { place, ty, value }),
+            }
+        }
+    }
+
     fn lower_compound_assign(
         &mut self,
         target: &Expr,
@@ -973,6 +1024,9 @@ impl<'a> Lowerer<'a> {
                 span,
             } => self.lower_compound_assign(target, *op, value, *span, out),
             HirStmt::Swap { first, second, .. } => self.lower_swap(first, second, out),
+            HirStmt::ParallelAssign {
+                targets, values, ..
+            } => self.lower_parallel_assign(targets, values, out),
             HirStmt::Expr(expr) => {
                 let _ = self.lower_expr(expr, out);
             }

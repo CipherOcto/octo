@@ -69,10 +69,16 @@ listed above through `./scripts/ci.sh clang-19`; the Clang 20/23 container
 legs have not been re-measured since D036.
 
 After D042 (swap statements), the host `clang-19` 19.1.7 leg was
-re-measured green with 64 compiler unit tests, 54 UI cases, 10 run cases,
+re-measured green with 64 compiler unit tests, 55 UI cases, 10 run cases,
 oracle (25 cases), trace (9 cases), prove (11 cases), plus the same CLI suites
 listed above through `./scripts/ci.sh clang-19`; the Clang 20/23 container
 legs have not been re-measured since D036.
+
+After D043 (parallel assignment), the host `clang-19` 19.1.7 leg was
+re-measured green with 66 compiler unit tests, 60 UI cases, 11 run cases,
+oracle (26 cases), trace (10 cases), prove (12 cases), plus the same CLI
+suites listed above through `./scripts/ci.sh clang-19`; the Clang 20/23
+container legs have not been re-measured since D036.
 
 `.github/workflows/ci.yml` runs the same gate on `ubuntu-24.04` with
 `apt.llvm.org/noble` packages for Clang 19, 20, and 23, Rust 1.96.0 with the

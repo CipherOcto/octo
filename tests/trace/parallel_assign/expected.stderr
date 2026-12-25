@@ -1,0 +1,46 @@
+call main() | locals: (none)
+assign a = 1 | locals: a=1
+assign b = 2 | locals: a=1, b=2
+assign c = 3 | locals: a=1, b=2, c=3
+assign a = 3 | locals: a=3, b=2, c=3
+assign b = 1 | locals: a=3, b=1, c=3
+assign c = 2 | locals: a=3, b=1, c=2
+print 3
+print 1
+print 2
+assign s = "one" | locals: a=3, b=1, c=2, s="one"
+assign t = "two" | locals: a=3, b=1, c=2, s="one", t="two"
+assign u = "three" | locals: a=3, b=1, c=2, s="one", t="two", u="three"
+assign s = "three" | locals: a=3, b=1, c=2, s="three"
+assign t = "one" | locals: a=3, b=1, c=2, s="three", t="one"
+assign u = "two" | locals: a=3, b=1, c=2, s="three", t="one", u="two"
+print "three"
+print "one"
+print "two"
+assign p = Point(1, 2) | locals: a=3, b=1, c=2, s="three", t="one", u="two", p=Point(1, 2)
+assign xs = [10, 20, 30] | locals: a=3, b=1, c=2, s="three", t="one", u="two", p=Point(1, 2), xs=[10, 20, 30]
+assign i = 0 | locals: a=3, b=1, c=2, s="three", t="one", u="two", p=Point(1, 2), xs=[10, 20, 30], i=0
+assign p.x = 7 | locals: a=3, b=1, c=2, s="three", t="one", u="two", p=Point(7, 2), xs=[10, 20, 30], i=0
+assign xs[0] = 9 | locals: a=3, b=1, c=2, s="three", t="one", u="two", p=Point(7, 2), xs=[9, 20, 30], i=0
+assign a = 4 | locals: a=4, b=1, c=2, s="three", t="one", u="two", p=Point(7, 2), xs=[9, 20, 30], i=0
+print 7
+print 9
+print 4
+assign xs[0] = 29 | locals: a=4, b=1, c=2, s="three", t="one", u="two", p=Point(7, 2), xs=[29, 20, 30], i=0
+assign xs[1] = 9 | locals: a=4, b=1, c=2, s="three", t="one", u="two", p=Point(7, 2), xs=[29, 9, 30], i=0
+print 29
+print 9
+assign j = 0 | locals: a=4, b=1, c=2, s="three", t="one", u="two", p=Point(7, 2), xs=[29, 9, 30], i=0, j=0
+assign ys = [100, 200] | locals: a=4, b=1, c=2, s="three", t="one", u="two", p=Point(7, 2), xs=[29, 9, 30], i=0, j=0, ys=[100, 200]
+  call bump_value(0) | locals: i=0
+  assign i = 1 | locals: i=1
+  return 55 | locals: i=1
+assign ys[1] = 55 | locals: a=4, b=1, c=2, s="three", t="one", u="two", p=Point(7, 2), xs=[29, 9, 30], i=0, j=1, ys=[100, 55]
+assign j = 9 | locals: a=4, b=1, c=2, s="three", t="one", u="two", p=Point(7, 2), xs=[29, 9, 30], i=0, j=9, ys=[100, 55]
+print 100
+print 55
+print 9
+  call cycle(1, 2, 3) | locals: a=1, b=2, c=3
+  print 123
+  return | locals: a=1, b=2, c=3
+return | locals: a=4, b=1, c=2, p=Point(7, 2), i=0, j=9

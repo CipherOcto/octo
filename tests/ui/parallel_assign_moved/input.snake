@@ -1,0 +1,11 @@
+struct Bag:
+    label: Str
+
+def take(b: Bag):
+    print(b.label)
+
+def main():
+    b = Bag("x" + "")
+    x = 1
+    take(b)
+    b.label, x = "y" + "", 2

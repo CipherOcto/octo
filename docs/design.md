@@ -3,7 +3,8 @@
 Status: M0–M3, bidirectional Rust-interop slices (C ABI and pinned native
 Rust ABI, including a generated native Rust crate), freestanding wasm32,
 M4 packaging/polish, struct and enum methods, associated functions, place
-assignment, compound assignment, and swap statements implemented (2026-12-25). This
+assignment, compound assignment, swap statements, and multi-target parallel
+assignment implemented (2026-12-25). This
 document is normative for the prototype; decisions that settle open questions
 are recorded in `docs/decisions.md` and summarized in `docs/handover.md`.
 
@@ -141,9 +142,13 @@ def main():
   binary operands. Swap statements (D042) accept the exact reversed-place
   form `a, b = b, a` for locals and place chains; each target place is
   evaluated once (left then right), values exchange without drops or move-state
-  changes, and swapping the same place is a no-op. General destructuring and
-  parallel assignment, closures, traits, and dynamic dispatch are deferred
-  beyond M3.
+  changes, and swapping the same place is a no-op. Multi-target parallel
+  assignment (D043) accepts `p1, p2, ... = e1, e2, ...` on existing locals and
+  place chains; all RHS expressions are evaluated first into hidden temps,
+  then target indices are evaluated left-to-right, then stores run
+  left-to-right with ordinary drop/move semantics. Tuple/pattern
+  destructuring, closures, traits, and dynamic dispatch are deferred beyond
+  M3.
 
 ### 3.2 Types and values
 
@@ -228,6 +233,15 @@ def main():
   LLVM loads both places then stores them swapped, the interpreter exchanges
   shared slots and logs `swap <left> <-> <right>`, and proof-lite reports
   `unknown` and havocs both roots.
+- Parallel assignment (D043) accepts `p1, p2, ... = e1, e2, ...` on existing
+  locals/places with one value per target; the exact reversed two-place form
+  remains D042 `Swap`. All RHS expressions evaluate left-to-right into hidden
+  temporaries, then target indices evaluate left-to-right, then stores run
+  left-to-right through ordinary `Assign`/`AssignPlace` semantics (old affine
+  targets drop before storing, affine RHS values move, whole-local targets
+  become live again). HIR `Stmt::ParallelAssign` lowers to existing MIR
+  statements with no new opcode; trace logs each target assignment in order,
+  and proof-lite reports `unknown` and havocs all target roots.
 - No GC. Drop of owned values is deterministic at scope exit in reverse
   declaration order, including early `return`, `break`, and `continue`; match
   bindings drop at arm exit; moved-from locals do not drop again; value
@@ -686,8 +700,7 @@ path in trap strings) and snapshotted exactly.
 - Async, traits/macros, rich stdlib, package registry, formatter reflow/config
   polish, general C FFI beyond the narrow Rust/C-ABI and pinned native Rust ABI bridge
   in §3.5, GPU/AI features; user-defined generics, closures, traits,
-  operator overloading, general destructuring/parallel assignment, and custom
-  indexing. WASI,
+  operator overloading, tuple/pattern destructuring, and custom indexing. WASI,
   standalone
   wasm executables/`@main`/stdout, host
   imports or wasm-bindgen-style JS glue, multi-value/SIMD/LTO wasm tuning,
@@ -896,12 +909,22 @@ Resolved during the post-M4 swap slice (rationale in `docs/decisions.md`):
   MIR `Stmt::Swap` with LLVM/interpreter support and proof-lite `unknown`
   (D042).
 
+Resolved during the post-M4 parallel-assignment slice (rationale in
+`docs/decisions.md`):
+
+- Multi-target parallel assignment accepts `p1, p2, ... = e1, e2, ...` on
+  existing locals/places; RHS expressions evaluate into hidden temporaries
+  before target indices and left-to-right stores reuse ordinary
+  `Assign`/`AssignPlace` drop/move semantics. The reversed two-place form
+  stays D042 `Swap`; proof-lite reports `unknown` and havocs all target roots
+  (D043).
+
 Still open for later milestones:
 
 - Closures.
 - User-defined generics and monomorphization (deferred beyond M3).
-- Traits, dynamic dispatch, operator overloading, general
-  destructuring/parallel assignment, and custom indexing.
+- Traits, dynamic dispatch, operator overloading, tuple/pattern
+  destructuring, and custom indexing.
 - Separate CFG MIR and module object cache (needs module boundaries).
 - M4 packaging/polish items are complete; see `docs/plan.md` §M4.
 - WASI, standalone wasm executables, wasm host imports/JS glue, and wasm

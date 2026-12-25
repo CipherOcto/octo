@@ -1,0 +1,43 @@
+struct Point:
+    x: Int
+    y: Int
+
+def bump_value(i: mut ref Int) -> Int:
+    i = i + 1
+    return 55
+
+def cycle(a: Int, b: Int, c: Int):
+    print(a * 100 + b * 10 + c)
+
+def main():
+    a = 1
+    b = 2
+    c = 3
+    a, b, c = c, a, b
+    print(a)
+    print(b)
+    print(c)
+    s = "one" + ""
+    t = "two" + ""
+    u = "three" + ""
+    s, t, u = u, s, t
+    print(s)
+    print(t)
+    print(u)
+    p = Point(1, 2)
+    xs = [10, 20, 30]
+    i = 0
+    p.x, xs[i], a = 7, 9, 4
+    print(p.x)
+    print(xs[0])
+    print(a)
+    xs[0], xs[1] = xs[1] + xs[0], xs[0]
+    print(xs[0])
+    print(xs[1])
+    j = 0
+    ys = [100, 200]
+    ys[j], j = bump_value(j), 9
+    print(ys[0])
+    print(ys[1])
+    print(j)
+    cycle(1, 2, 3)

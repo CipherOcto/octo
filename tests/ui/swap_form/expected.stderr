@@ -1,3 +1,0 @@
-error[E0001]: only swap form `a, b = b, a` is supported
-  --> tests/ui/swap_form/input.snake:4:12
-  help: destructuring and general parallel assignment are not implemented

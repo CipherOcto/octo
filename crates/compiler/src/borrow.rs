@@ -321,6 +321,58 @@ impl Checker<'_> {
         }
     }
 
+    fn check_parallel_assign(&mut self, targets: &[Expr], values: &[Expr], state: &mut State) {
+        // Target roots must be writable before evaluating RHS expressions.
+        for target in targets {
+            let Some(root) = target.place_root() else {
+                continue;
+            };
+            if let ExprKind::Local(id) = &root.kind {
+                let local = self.function.locals[*id as usize].clone();
+                if matches!(local.kind, LocalKind::ParamRef { mutable: false }) {
+                    self.err(
+                        Code::Ownership,
+                        root.span,
+                        format!(
+                            "cannot assign to `{}`: it is an immutable reference",
+                            local.name
+                        ),
+                        "declare the parameter as `mut ref T`",
+                    );
+                } else if !local.kind.is_ref()
+                    && (state.imm[*id as usize] > 0 || state.mutb[*id as usize] > 0)
+                {
+                    self.err(
+                        Code::Ownership,
+                        root.span,
+                        format!("cannot assign to `{}` while it is borrowed", local.name),
+                        "finish the borrow first",
+                    );
+                }
+            }
+        }
+        // Evaluate all RHS expressions left-to-right before any store; each
+        // affine RHS moves according to its target type.
+        for (target, value) in targets.iter().zip(values.iter()) {
+            let moving = !self.defs.is_copy(&target.ty);
+            self.check_expr(value, state, moving);
+        }
+        // Target index expressions and chain roots are read after the RHS;
+        // whole-local targets are then overwritten and become live again.
+        for target in targets {
+            if matches!(target.kind, ExprKind::Local(_)) {
+                if let Some(root) = target.place_root()
+                    && let ExprKind::Local(id) = &root.kind
+                    && !self.function.locals[*id as usize].kind.is_ref()
+                {
+                    state.moved[*id as usize] = false;
+                }
+            } else {
+                self.check_place_target(target, state);
+            }
+        }
+    }
+
     fn check_compound_assign(&mut self, target: &Expr, value: &Expr, state: &mut State) {
         // The target place is read and written; a moved local cannot supply
         // the old value, and an immutable/borrowed root cannot be written.
@@ -508,6 +560,13 @@ impl Checker<'_> {
             Stmt::Swap { first, second, .. } => {
                 let mut state = state;
                 self.check_swap(first, second, &mut state);
+                Outcome::normal(state)
+            }
+            Stmt::ParallelAssign {
+                targets, values, ..
+            } => {
+                let mut state = state;
+                self.check_parallel_assign(targets, values, &mut state);
                 Outcome::normal(state)
             }
             Stmt::Expr(expr) => {

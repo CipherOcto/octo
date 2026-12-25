@@ -1,0 +1,7 @@
+def parallel_unknown(a: Int, b: Int) -> Int:
+    ensures result == a
+    a, b = b, a + 1
+    return a
+
+def main():
+    print(parallel_unknown(1, 2))

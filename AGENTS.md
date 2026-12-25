@@ -71,9 +71,16 @@ silently drift.
   non-place/non-reversed forms `E0001`; HIR `Stmt::Swap` lowers to one MIR
   `Stmt::Swap`, LLVM loads both places then stores them swapped, the
   interpreter logs `swap <left> <-> <right>`, and proof-lite reports
-  `unknown`. Do not add general destructuring/parallel assignment, swap
-  expressions, annotation on place targets, custom indexing, or assignment
-  through temporaries/call results without a new recorded decision and tests.
+  `unknown`. Multi-target parallel assignment (D043) accepts
+  `p1, p2, ... = e1, e2, ...` on existing locals and D038 place chains with
+  one value per target; all RHS expressions lower to hidden temporaries
+  left-to-right, then target indices left-to-right, then stores left-to-right
+  through ordinary `Assign`/`AssignPlace` drop/move semantics (no new MIR
+  opcode), while the reversed two-place form stays D042 `Swap`. Proof-lite
+  reports `unknown` and havocs all target roots. Do not add tuple/pattern
+  destructuring, swap expressions, annotation on place targets, custom
+  indexing, or assignment through temporaries/call results without a new
+  recorded decision and tests.
 - **Compound assignment (D039):** `target op= value` supports `+=`, `-=`,
   `*=`, `/=`, `%=` on locals and D038 place chains (`Int` all five, `Str`
   `+=` only). RHS is evaluated before target index expressions, target
@@ -85,9 +92,9 @@ silently drift.
   `E0006`; non-place targets are `E0001`. Lowering emits MIR
   `Stmt::CompoundAssign { place, ty, op, value, span }`; LLVM reuses the
   binary operation path; the interpreter logs local/place assignment events;
-  proof-lite reports `unknown`. Do not add general destructuring/parallel
-  assignment, operator overloading, custom indexing, or compound assignment
-  through temporaries/call results without a new recorded decision and tests.
+  proof-lite reports `unknown`. Do not add tuple/pattern destructuring,
+  operator overloading, custom indexing, or compound assignment through
+  temporaries/call results without a new recorded decision and tests.
 - **One LLVM backend.** LLVM IR is emitted as text and compiled by
   `clang-19` (or `SNAKE_CLANG`). Do not add inkwell/llvm-sys, Cranelift, a JIT,
   or a C99 backend. The freestanding wasm32 library target is part of the

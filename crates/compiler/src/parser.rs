@@ -14,7 +14,7 @@
 //!             | IDENT "=" expr NEWLINE
 //!             | place "=" expr NEWLINE
 //!             | place ("+=" | "-=" | "*=" | "/=" | "%=") expr NEWLINE
-//!             | place "," place "=" place "," place NEWLINE  (swap only)
+//!             | place ("," place)+ "=" expr ("," expr)+ NEWLINE
 //!             | call NEWLINE | methodcall NEWLINE
 //!             | "return" expr? NEWLINE
 //!             | "if" expr ":" block ("elif" expr ":" block)* ("else" ":" block)?
@@ -848,53 +848,63 @@ impl<'a> Parser<'a> {
                         return Err(Diagnostic::new(
                             Code::Syntax,
                             expr.span(),
-                            "swap target must be a variable, field, or list element",
+                            "parallel assignment target must be a variable, field, or list element",
                         )
-                        .with_hint("write `a, b = b, a`"));
+                        .with_hint("write `a, b = b, a` or `p1, p2 = e1, e2`"));
                     }
-                    self.bump(); // `,`
-                    let second = self.parse_expr()?;
-                    if !second.is_place() {
-                        return Err(Diagnostic::new(
-                            Code::Syntax,
-                            second.span(),
-                            "swap target must be a variable, field, or list element",
-                        )
-                        .with_hint("write `a, b = b, a`"));
+                    let mut targets = vec![expr];
+                    while self.at(&TokenKind::Comma) {
+                        self.bump(); // `,`
+                        let target = self.parse_expr()?;
+                        if !target.is_place() {
+                            return Err(Diagnostic::new(
+                                Code::Syntax,
+                                target.span(),
+                                "parallel assignment target must be a variable, field, or list element",
+                            )
+                            .with_hint("write `a, b = b, a` or `p1, p2 = e1, e2`"));
+                        }
+                        targets.push(target);
                     }
                     let span = self
-                        .expect_kind(TokenKind::Assign, "`=` in swap statement")
-                        .map_err(|d| d.with_hint("write `a, b = b, a`"))?;
-                    let first_value = self.parse_expr()?;
-                    if !self.at(&TokenKind::Comma) {
-                        return Err(Diagnostic::new(
-                            Code::Syntax,
-                            first_value.span(),
-                            "only swap form `a, b = b, a` is supported",
-                        )
-                        .with_hint(
-                            "destructuring and general parallel assignment are not implemented",
-                        ));
+                        .expect_kind(TokenKind::Assign, "`=` in parallel assignment")
+                        .map_err(|d| d.with_hint("write `p1, p2 = e1, e2`"))?;
+                    let mut values = vec![self.parse_expr()?];
+                    while self.at(&TokenKind::Comma) {
+                        self.bump(); // `,`
+                        values.push(self.parse_expr()?);
                     }
-                    self.bump(); // `,`
-                    let second_value = self.parse_expr()?;
                     if !self.at(&TokenKind::Newline) {
-                        return Err(self.unexpected("newline after swap statement"));
+                        return Err(self.unexpected("newline after parallel assignment"));
                     }
                     self.bump();
-                    if !expr_same(&first_value, &second) || !expr_same(&second_value, &expr) {
+                    if targets.len() != values.len() {
                         return Err(Diagnostic::new(
                             Code::Syntax,
-                            first_value.span(),
-                            "only swap form `a, b = b, a` is supported",
+                            values[0].span(),
+                            format!(
+                                "parallel assignment expects {} value(s), found {}",
+                                targets.len(),
+                                values.len()
+                            ),
                         )
-                        .with_hint(
-                            "destructuring and general parallel assignment are not implemented",
-                        ));
+                        .with_hint("provide one expression per target; tuple destructuring is not supported"));
                     }
-                    return Ok(Stmt::Swap {
-                        first: expr,
-                        second,
+                    if targets.len() == 2
+                        && expr_same(&values[0], &targets[1])
+                        && expr_same(&values[1], &targets[0])
+                    {
+                        let second = targets.pop().expect("two targets");
+                        let first = targets.pop().expect("one target");
+                        return Ok(Stmt::Swap {
+                            first,
+                            second,
+                            span,
+                        });
+                    }
+                    return Ok(Stmt::ParallelAssign {
+                        targets,
+                        values,
                         span,
                     });
                 }
@@ -1548,18 +1558,36 @@ mod tests {
             } if field == "x"
         ));
 
-        let err = parse_str("def main():\n    a = 1\n    b = 2\n    a, b = a, b\n").unwrap_err();
-        assert_eq!(err.code, Code::Syntax);
-        assert!(err.message.contains("only swap form"));
-
         let err = parse_str("def main():\n    a = 1\n    b = 2\n    a, b = b\n").unwrap_err();
         assert_eq!(err.code, Code::Syntax);
-        assert!(err.message.contains("only swap form"));
+        assert!(
+            err.message
+                .contains("parallel assignment expects 2 value(s), found 1")
+        );
 
         let err = parse_str("def f() -> Int:\n    return 1\n\ndef main():\n    f(), 1 = 1, f()\n")
             .unwrap_err();
         assert_eq!(err.code, Code::Syntax);
-        assert!(err.message.contains("swap target"));
+        assert!(err.message.contains("parallel assignment target"));
+    }
+
+    #[test]
+    fn parses_parallel_assignment_statements() {
+        let program = parse_str(
+            "def main():\n    a = 1\n    b = 2\n    c = 3\n    a, b = a + 1, b + 1\n    a, b, c = c, a, b\n", 
+        )
+        .unwrap();
+        let body = &program.functions[0].body;
+        assert!(matches!(
+            &body[3],
+            Stmt::ParallelAssign { targets, values, .. }
+                if targets.len() == 2 && values.len() == 2
+        ));
+        assert!(matches!(
+            &body[4],
+            Stmt::ParallelAssign { targets, values, .. }
+                if targets.len() == 3 && values.len() == 3
+        ));
     }
 
     #[test]

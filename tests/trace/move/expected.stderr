@@ -1,0 +1,10 @@
+call main() | locals: (none)
+assign a = "hi" | locals: a="hi"
+assign b = "hi" | locals: a="hi", b="hi"
+print "hihi"
+assign n = 4 | locals: a="hi", b="hi", n=4
+  call bump(4) | locals: x=4
+  assign x = 5 | locals: x=5
+  return | locals: x=5
+print 5
+return | locals: n=5

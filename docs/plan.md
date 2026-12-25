@@ -83,7 +83,7 @@ concatenation; trace mode is `snake trace <file>` with events + locals on
 stderr; decisions and semantics are recorded in `docs/decisions.md` D007–D010.
 M1 string concatenation allocates but does not free yet (M2 adds drops).
 
-## M2 — Data and ownership
+## M2 — Data and ownership (complete, 2026-12-24)
 
 - `struct`, `enum`, `match`; `Option[T]` and `Result[T, E]`.
 - `Str` and `List[T]` as owned heap values with runtime allocation/free.
@@ -96,6 +96,19 @@ M1 string concatenation allocates but does not free yet (M2 adds drops).
 - Exit: a moved-value error and a borrow conflict each produce precise
   diagnostics with a suggested fix; heap-backed programs run without leaks in
   the test suite (valgrind/ASan where available or runtime counters).
+
+Implementation notes: structs/enums/match, prelude `Option`/`Result`, local
+type annotations, list literals/indexing/`len`, `ref`/`mut ref` parameters,
+and `.clone()` are implemented (D011). Ownership, flow-sensitive borrow checks,
+and deterministic drops on scope exit/early return/break/continue are lowered
+through structured MIR consumed by both LLVM and the interpreter (D012–D013).
+The runtime allocates/frees string and list buffers and `@snake_runtime_finish`
+aborts on live allocations at normal `main` exit. Exit criteria are covered by
+`tests/ui/ownership_move`, `tests/ui/ownership_borrow`,
+`tests/ui/ownership_move_field`, `tests/ui/match_non_exhaustive`,
+`tests/oracle/m2_data`, `tests/oracle/m2_drops`, and
+`tests/oracle/m2_bounds`; heap cases exit 0 under the runtime leak counter.
+Struct methods/closures and user generics remain deferred.
 
 ## M3 — Contracts and proof-lite
 

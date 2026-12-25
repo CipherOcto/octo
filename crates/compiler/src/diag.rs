@@ -21,6 +21,8 @@ impl Span {
 /// - `E0003`: name resolution error (missing `main`, duplicate or unknown name)
 /// - `E0004`: type error (argument count or argument type)
 /// - `E0005`: control-flow placement error (`break`/`continue` outside a loop)
+/// - `E0006`: ownership/borrow error (use after move, borrow conflict)
+/// - `E0007`: match pattern error (duplicate or non-exhaustive arms)
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Code {
     Syntax,
@@ -28,6 +30,8 @@ pub enum Code {
     Name,
     Type,
     Control,
+    Ownership,
+    Match,
 }
 
 impl Code {
@@ -38,6 +42,8 @@ impl Code {
             Code::Name => "E0003",
             Code::Type => "E0004",
             Code::Control => "E0005",
+            Code::Ownership => "E0006",
+            Code::Match => "E0007",
         }
     }
 }

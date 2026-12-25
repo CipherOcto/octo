@@ -1,14 +1,21 @@
-//! Typed-HIR trace/oracle interpreter.
+//! MIR trace/oracle interpreter.
 //!
-//! The interpreter consumes the same typed HIR as LLVM codegen and performs
-//! the same runtime checks (trapping `Int` arithmetic, division/remainder by
-//! zero and `INT64_MIN / -1`). Trap messages are formatted with the shared
-//! [`Trap::message`] helper, so native and interpreted failures match exactly.
+//! The interpreter consumes the same ownership-lowered MIR as LLVM codegen and
+//! performs the same runtime checks (trapping `Int` arithmetic, division and
+//! remainder by zero, `INT64_MIN / -1`, and list bounds). Trap messages are
+//! formatted with the shared [`Trap::message`] helper, so native and
+//! interpreted failures match exactly.
 //!
 //! Native execution is authoritative. The interpreter exists for `--trace`
-//! (the `snake trace` subcommand) and differential oracle tests.
+//! (the `snake trace` subcommand) and differential oracle tests. It does not
+//! reproduce the native runtime's allocation-leak check; ownership correctness
+//! is validated by the native leak test instead.
 
-use crate::hir::{self, BinOp, Callee, Expr, ExprKind, Function, FunctionId, Stmt, Ty, UnaryOp};
+use std::cell::RefCell;
+use std::rc::Rc;
+
+use crate::hir::{BinOp, Callee, FunctionId, LocalKind, Ty, TypeDefs, UnaryOp};
+use crate::mir::{self, Arm, CallArg, Init, Operand, OwnedVal, Place, RValue, Stmt};
 use crate::trap::{Trap, TrapKind};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -16,11 +23,21 @@ pub enum Value {
     Int(i64),
     Bool(bool),
     Str(String),
+    List(Vec<Value>),
+    Struct {
+        name: String,
+        fields: Vec<Value>,
+    },
+    Enum {
+        ty: Ty,
+        variant: u32,
+        fields: Vec<Value>,
+    },
     None,
 }
 
 impl Value {
-    fn display_trace(&self) -> String {
+    fn display_trace(&self, defs: TypeDefs<'_>) -> String {
         match self {
             Value::Int(value) => value.to_string(),
             Value::Bool(value) => {
@@ -31,6 +48,41 @@ impl Value {
                 }
             }
             Value::Str(value) => format!("{value:?}"),
+            Value::List(items) => {
+                let parts: Vec<String> = items.iter().map(|v| v.display_trace(defs)).collect();
+                format!("[{}]", parts.join(", "))
+            }
+            Value::Struct { name, fields } => {
+                let parts: Vec<String> = fields.iter().map(|v| v.display_trace(defs)).collect();
+                format!("{name}({})", parts.join(", "))
+            }
+            Value::Enum {
+                ty,
+                variant,
+                fields,
+            } => {
+                let variant_name = defs
+                    .variants(ty)
+                    .and_then(|variants| variants.get(*variant as usize).map(|v| v.0.clone()))
+                    .unwrap_or_else(|| format!("?{variant}"));
+                let parts: Vec<String> = fields.iter().map(|v| v.display_trace(defs)).collect();
+                match ty {
+                    Ty::Option(_) | Ty::Result(_, _) => {
+                        if parts.is_empty() {
+                            variant_name
+                        } else {
+                            format!("{variant_name}({})", parts.join(", "))
+                        }
+                    }
+                    _ => {
+                        if parts.is_empty() {
+                            format!("{}.{}", ty.display(), variant_name)
+                        } else {
+                            format!("{}.{}({})", ty.display(), variant_name, parts.join(", "))
+                        }
+                    }
+                }
+            }
             Value::None => "None".to_string(),
         }
     }
@@ -58,9 +110,10 @@ impl RunResult {
 }
 
 /// Run the program silently, capturing program stdout and any runtime trap.
-pub fn run(program: &hir::Program) -> RunResult {
+pub fn run(program: &mir::Program) -> RunResult {
     let mut interpreter = Interpreter {
         program,
+        defs: program.defs(),
         stdout: String::new(),
         trap: None,
         trace: None,
@@ -70,9 +123,10 @@ pub fn run(program: &hir::Program) -> RunResult {
 }
 
 /// Run the program and also return the trace text (events + locals).
-pub fn run_with_trace(program: &hir::Program) -> (RunResult, String) {
+pub fn run_with_trace(program: &mir::Program) -> (RunResult, String) {
     let mut interpreter = Interpreter {
         program,
+        defs: program.defs(),
         stdout: String::new(),
         trap: None,
         trace: Some(String::new()),
@@ -105,8 +159,16 @@ enum Flow {
     Continue,
 }
 
+type Slot = Rc<RefCell<Option<Value>>>;
+
+enum RuntimeArg {
+    Value(Value),
+    Slot(Slot),
+}
+
 struct Interpreter<'a> {
-    program: &'a hir::Program,
+    program: &'a mir::Program,
+    defs: TypeDefs<'a>,
     stdout: String,
     trap: Option<Trap>,
     trace: Option<String>,
@@ -131,11 +193,15 @@ impl<'a> Interpreter<'a> {
         "  ".repeat(depth)
     }
 
-    fn format_locals(function: &Function, env: &[Option<Value>]) -> String {
+    fn format_locals(&self, function: &mir::Function, env: &[Slot]) -> String {
         let mut parts = Vec::new();
         for (id, local) in function.locals.iter().enumerate() {
-            if let Some(value) = env.get(id).and_then(|slot| slot.as_ref()) {
-                parts.push(format!("{}={}", local.name, value.display_trace()));
+            if local.hidden {
+                continue;
+            }
+            let value = env.get(id).and_then(|slot| slot.borrow().clone());
+            if let Some(value) = value {
+                parts.push(format!("{}={}", local.name, value.display_trace(self.defs)));
             }
         }
         if parts.is_empty() {
@@ -145,13 +211,18 @@ impl<'a> Interpreter<'a> {
         }
     }
 
-    fn log_assign(&mut self, function: &Function, env: &[Option<Value>], local: u32, depth: usize) {
-        let name = function.locals[local as usize].name.clone();
+    fn log_assign(&mut self, function: &mir::Function, env: &[Slot], local: u32, depth: usize) {
+        let local_def = &function.locals[local as usize];
+        if local_def.hidden {
+            return;
+        }
+        let name = local_def.name.clone();
         let value = env[local as usize]
+            .borrow()
             .as_ref()
-            .map(Value::display_trace)
+            .map(|v| v.display_trace(self.defs))
             .unwrap_or_else(|| "?".to_string());
-        let locals = Self::format_locals(function, env);
+        let locals = self.format_locals(function, env);
         let line = format!(
             "{}assign {name} = {value} | locals: {locals}",
             Self::indent(depth)
@@ -159,25 +230,55 @@ impl<'a> Interpreter<'a> {
         self.trace_line(&line);
     }
 
+    fn read_local(&self, env: &[Slot], id: u32) -> Value {
+        env[id as usize].borrow().clone().unwrap_or(Value::None)
+    }
+
+    fn take_local(&mut self, env: &[Slot], id: u32) -> Value {
+        env[id as usize].borrow_mut().take().unwrap_or(Value::None)
+    }
+
     fn call_function(
         &mut self,
         function_id: FunctionId,
-        args: Vec<Value>,
+        args: Vec<RuntimeArg>,
         depth: usize,
     ) -> Result<Value, Trap> {
         let program = self.program;
         let function = &program.functions[function_id as usize];
-        let mut env: Vec<Option<Value>> = vec![None; function.locals.len()];
-        for (param, arg) in function.params.iter().zip(args.iter()) {
-            env[*param as usize] = Some(arg.clone());
+        let mut env: Vec<Slot> = (0..function.locals.len())
+            .map(|_| Rc::new(RefCell::new(None)))
+            .collect();
+        let mut arg_display = Vec::with_capacity(args.len());
+        for arg in &args {
+            match arg {
+                RuntimeArg::Value(value) => arg_display.push(value.clone()),
+                RuntimeArg::Slot(slot) => {
+                    arg_display.push(slot.borrow().clone().unwrap_or(Value::None))
+                }
+            }
+        }
+        for (param, param_def_id) in function.params.iter().enumerate() {
+            let Some(arg) = args.get(param) else {
+                break;
+            };
+            let _ = param_def_id;
+            match arg {
+                RuntimeArg::Slot(slot) => {
+                    env[param as usize] = slot.clone();
+                }
+                RuntimeArg::Value(value) => {
+                    env[param as usize] = Rc::new(RefCell::new(Some(value.clone())));
+                }
+            }
         }
 
-        let args_text = args
+        let args_text = arg_display
             .iter()
-            .map(Value::display_trace)
+            .map(|v| v.display_trace(self.defs))
             .collect::<Vec<_>>()
             .join(", ");
-        let locals = Self::format_locals(function, &env);
+        let locals = self.format_locals(function, &env);
         let call_line = format!(
             "{}call {}({args_text}) | locals: {locals}",
             Self::indent(depth),
@@ -192,14 +293,14 @@ impl<'a> Interpreter<'a> {
             Flow::Break | Flow::Continue => Value::None,
         };
 
-        let locals = Self::format_locals(function, &env);
+        let locals = self.format_locals(function, &env);
         let return_line = if result == Value::None {
             format!("{}return | locals: {locals}", Self::indent(depth))
         } else {
             format!(
                 "{}return {} | locals: {locals}",
                 Self::indent(depth),
-                result.display_trace()
+                result.display_trace(self.defs)
             )
         };
         self.trace_line(&return_line);
@@ -209,8 +310,8 @@ impl<'a> Interpreter<'a> {
     fn exec_stmts(
         &mut self,
         stmts: &'a [Stmt],
-        function: &'a Function,
-        env: &mut Vec<Option<Value>>,
+        function: &'a mir::Function,
+        env: &mut Vec<Slot>,
         depth: usize,
     ) -> Result<Flow, Trap> {
         for stmt in stmts {
@@ -225,28 +326,44 @@ impl<'a> Interpreter<'a> {
     fn exec_stmt(
         &mut self,
         stmt: &'a Stmt,
-        function: &'a Function,
-        env: &mut Vec<Option<Value>>,
+        function: &'a mir::Function,
+        env: &mut Vec<Slot>,
         depth: usize,
     ) -> Result<Flow, Trap> {
         match stmt {
-            Stmt::Assign { local, expr } => {
-                let value = self.eval_expr(expr, function, env, depth)?;
-                env[*local as usize] = Some(value);
+            Stmt::Assign { local, value } => {
+                let result = self.eval_rvalue(value, function, env, depth)?;
+                *env[*local as usize].borrow_mut() = Some(result);
                 if self.trace.is_some() {
                     self.log_assign(function, env, *local, depth);
                 }
                 Ok(Flow::Normal)
             }
-            Stmt::Expr(expr) => {
-                let _ = self.eval_expr(expr, function, env, depth)?;
+            Stmt::Expr(value) => {
+                let _ = self.eval_rvalue(value, function, env, depth)?;
                 Ok(Flow::Normal)
             }
-            Stmt::Return { value, .. } => {
+            Stmt::Drop(local) => {
+                let dropped = env[*local as usize].borrow_mut().take();
+                let _ = dropped;
+                Ok(Flow::Normal)
+            }
+            Stmt::Return { value, span } => {
                 let result = match value {
-                    Some(expr) => self.eval_expr(expr, function, env, depth)?,
+                    Some(operand) => {
+                        let ret_ty = function.ret_ty.clone();
+                        if self.defs.is_copy(&ret_ty) {
+                            self.eval_operand(operand, env)?
+                        } else {
+                            match operand {
+                                Operand::Local(id) => self.take_local(env, *id),
+                                other => self.eval_operand(other, env)?,
+                            }
+                        }
+                    }
                     None => Value::None,
                 };
+                let _ = span;
                 Ok(Flow::Return(result))
             }
             Stmt::If {
@@ -254,45 +371,34 @@ impl<'a> Interpreter<'a> {
                 then_body,
                 else_body,
             } => {
-                let condition = self.eval_expr(cond, function, env, depth)?;
+                let condition = self.eval_operand(cond, env)?;
                 match condition {
                     Value::Bool(true) => self.exec_stmts(then_body, function, env, depth),
-                    Value::Bool(false) => match else_body {
-                        Some(body) => self.exec_stmts(body, function, env, depth),
-                        None => Ok(Flow::Normal),
-                    },
+                    Value::Bool(false) => self.exec_stmts(else_body, function, env, depth),
                     _ => Ok(Flow::Normal),
                 }
             }
-            Stmt::While { cond, body } => {
-                loop {
-                    let condition = self.eval_expr(cond, function, env, depth)?;
-                    match condition {
-                        Value::Bool(true) => {}
-                        _ => break,
-                    }
-                    match self.exec_stmts(body, function, env, depth)? {
-                        Flow::Normal | Flow::Continue => {}
-                        Flow::Break => break,
-                        Flow::Return(value) => return Ok(Flow::Return(value)),
-                    }
+            Stmt::Loop { body } => loop {
+                match self.exec_stmts(body, function, env, depth)? {
+                    Flow::Normal | Flow::Continue => {}
+                    Flow::Break => return Ok(Flow::Normal),
+                    Flow::Return(value) => return Ok(Flow::Return(value)),
                 }
-                Ok(Flow::Normal)
-            }
-            Stmt::For {
+            },
+            Stmt::ForRange {
                 var,
                 start,
                 end,
                 body,
                 ..
             } => {
-                let start_value = self.eval_expr(start, function, env, depth)?;
-                let end_value = self.eval_expr(end, function, env, depth)?;
+                let start_value = self.eval_operand(start, env)?;
+                let end_value = self.eval_operand(end, env)?;
                 let (Value::Int(mut index), Value::Int(end)) = (start_value, end_value) else {
                     return Ok(Flow::Normal);
                 };
                 while index < end {
-                    env[*var as usize] = Some(Value::Int(index));
+                    *env[*var as usize].borrow_mut() = Some(Value::Int(index));
                     if self.trace.is_some() {
                         self.log_assign(function, env, *var, depth);
                     }
@@ -301,111 +407,325 @@ impl<'a> Interpreter<'a> {
                         Flow::Break => break,
                         Flow::Return(value) => return Ok(Flow::Return(value)),
                     }
-                    index += 1;
+                    index = index.wrapping_add(1);
                 }
                 Ok(Flow::Normal)
+            }
+            Stmt::ForList {
+                var, list, body, ..
+            } => {
+                let list_value = self.read_local(env, *list);
+                let Value::List(items) = list_value else {
+                    return Ok(Flow::Normal);
+                };
+                for item in items {
+                    *env[*var as usize].borrow_mut() = Some(item);
+                    if self.trace.is_some() {
+                        self.log_assign(function, env, *var, depth);
+                    }
+                    match self.exec_stmts(body, function, env, depth)? {
+                        Flow::Normal | Flow::Continue => {}
+                        Flow::Break => break,
+                        Flow::Return(value) => return Ok(Flow::Return(value)),
+                    }
+                }
+                Ok(Flow::Normal)
+            }
+            Stmt::Match {
+                scrutinee,
+                ty,
+                arms,
+                span,
+            } => {
+                let value = self.read_local(env, *scrutinee);
+                let Value::Enum {
+                    variant, fields, ..
+                } = value
+                else {
+                    let _ = (ty, span);
+                    return Ok(Flow::Normal);
+                };
+                let Some(arm) = arms.iter().find(|arm| arm.variant == variant) else {
+                    let _ = span;
+                    return Ok(Flow::Normal);
+                };
+                for (binding, field) in arm.bindings.iter().zip(fields.into_iter()) {
+                    *env[*binding as usize].borrow_mut() = Some(field);
+                    if self.trace.is_some() {
+                        self.log_assign(function, env, *binding, depth);
+                    }
+                }
+                self.exec_arm(arm, function, env, depth)
             }
             Stmt::Break(_) => Ok(Flow::Break),
             Stmt::Continue(_) => Ok(Flow::Continue),
         }
     }
 
-    fn eval_expr(
+    fn exec_arm(
         &mut self,
-        expr: &'a Expr,
-        function: &'a Function,
-        env: &mut Vec<Option<Value>>,
+        arm: &'a Arm,
+        function: &'a mir::Function,
+        env: &mut Vec<Slot>,
+        depth: usize,
+    ) -> Result<Flow, Trap> {
+        self.exec_stmts(&arm.body, function, env, depth)
+    }
+
+    fn eval_operand(&mut self, operand: &Operand, env: &[Slot]) -> Result<Value, Trap> {
+        match operand {
+            Operand::Int(value) => Ok(Value::Int(*value)),
+            Operand::Bool(value) => Ok(Value::Bool(*value)),
+            Operand::StrLit(value) => Ok(Value::Str(value.clone())),
+            Operand::Local(id) => Ok(self.read_local(env, *id)),
+            Operand::Unit => Ok(Value::None),
+        }
+    }
+
+    fn eval_owned(&mut self, owned: &OwnedVal, env: &[Slot]) -> Value {
+        match owned {
+            OwnedVal::Local(id) => self.take_local(env, *id),
+            OwnedVal::StrLit(value) => Value::Str(value.clone()),
+        }
+    }
+
+    fn eval_init(&mut self, init: &Init, env: &[Slot]) -> Result<Value, Trap> {
+        match init {
+            Init::Copy(operand) => self.eval_operand(operand, env),
+            Init::Owned(owned) => Ok(self.eval_owned(owned, env)),
+        }
+    }
+
+    fn eval_place(&mut self, place: &Place, env: &[Slot]) -> Result<Value, Trap> {
+        match place {
+            Place::Local(id) => Ok(self.read_local(env, *id)),
+            Place::Field { base, field, .. } => {
+                let base_value = self.eval_place(base, env)?;
+                match base_value {
+                    Value::Struct { fields, .. } => {
+                        Ok(fields.get(*field).cloned().unwrap_or(Value::None))
+                    }
+                    other => Ok(other),
+                }
+            }
+            Place::Index {
+                base,
+                index,
+                elem_ty,
+                span,
+                ..
+            } => {
+                let base_value = self.eval_place(base, env)?;
+                let index_value = self.eval_operand(index, env)?;
+                let Value::Int(index) = index_value else {
+                    return Err(Trap::new(TrapKind::IndexOutOfBounds, *span));
+                };
+                let Value::List(items) = base_value else {
+                    return Err(Trap::new(TrapKind::IndexOutOfBounds, *span));
+                };
+                if index < 0 || (index as usize) >= items.len() {
+                    return Err(Trap::new(TrapKind::IndexOutOfBounds, *span));
+                }
+                let _ = elem_ty;
+                Ok(items[index as usize].clone())
+            }
+        }
+    }
+
+    fn eval_rvalue(
+        &mut self,
+        rv: &'a RValue,
+        function: &'a mir::Function,
+        env: &mut Vec<Slot>,
         depth: usize,
     ) -> Result<Value, Trap> {
-        let span = expr.span;
-        match &expr.kind {
-            ExprKind::Int(value) => Ok(Value::Int(*value)),
-            ExprKind::Bool(value) => Ok(Value::Bool(*value)),
-            ExprKind::Str(value) => Ok(Value::Str(value.clone())),
-            ExprKind::Local(local) => Ok(env[*local as usize].clone().unwrap_or(Value::None)),
-            ExprKind::Unary { op, expr: inner } => {
-                let value = self.eval_expr(inner, function, env, depth)?;
+        match rv {
+            RValue::Copy(operand) => self.eval_operand(operand, env),
+            RValue::StrLit(value) => Ok(Value::Str(value.clone())),
+            RValue::MoveLocal(id) => Ok(self.take_local(env, *id)),
+            RValue::Clone { place, .. } => self.eval_place(place, env),
+            RValue::Unary { op, operand, span } => {
+                let value = self.eval_operand(operand, env)?;
                 match (op, value) {
                     (UnaryOp::Not, Value::Bool(flag)) => Ok(Value::Bool(!flag)),
                     (UnaryOp::Neg, Value::Int(number)) => number
                         .checked_neg()
                         .map(Value::Int)
-                        .ok_or_else(|| Trap::new(TrapKind::OverflowNeg, span)),
+                        .ok_or_else(|| Trap::new(TrapKind::OverflowNeg, *span)),
                     _ => Ok(Value::None),
                 }
             }
-            ExprKind::Binary { op, lhs, rhs } => {
-                self.eval_binary(*op, lhs, rhs, span, function, env, depth)
+            RValue::Binary {
+                op, lhs, rhs, span, ..
+            } => {
+                let left = self.eval_operand(lhs, env)?;
+                let right = self.eval_operand(rhs, env)?;
+                self.eval_binary(*op, left, right, *span)
             }
-            ExprKind::Call { callee, args } => match callee {
-                Callee::Print => {
-                    let value = self.eval_expr(&args[0], function, env, depth)?;
-                    match &value {
-                        Value::Int(number) => {
-                            self.stdout.push_str(&number.to_string());
-                        }
-                        Value::Bool(flag) => {
-                            self.stdout.push_str(if *flag { "true" } else { "false" });
-                        }
-                        Value::Str(text) => self.stdout.push_str(text),
-                        Value::None => {}
-                    }
-                    self.stdout.push('\n');
-                    let line = format!("{}print {}", Self::indent(depth), value.display_trace());
-                    self.trace_line(&line);
-                    Ok(Value::None)
+            RValue::Call { callee, args, .. } => self.eval_call(callee, args, function, env, depth),
+            RValue::Print { arg } => {
+                let value = self.eval_operand(arg, env)?;
+                match &value {
+                    Value::Int(number) => self.stdout.push_str(&number.to_string()),
+                    Value::Bool(flag) => self.stdout.push_str(if *flag { "true" } else { "false" }),
+                    Value::Str(text) => self.stdout.push_str(text),
+                    _ => {}
                 }
-                Callee::Function(function_id) => {
-                    let mut call_args = Vec::with_capacity(args.len());
-                    for arg in args {
-                        call_args.push(self.eval_expr(arg, function, env, depth)?);
-                    }
-                    self.call_function(*function_id, call_args, depth + 1)
+                self.stdout.push('\n');
+                let line = format!(
+                    "{}print {}",
+                    Self::indent(depth),
+                    value.display_trace(self.defs)
+                );
+                self.trace_line(&line);
+                Ok(Value::None)
+            }
+            RValue::Len { operand } => {
+                let value = self.eval_operand(operand, env)?;
+                match value {
+                    Value::Str(text) => Ok(Value::Int(text.len() as i64)),
+                    Value::List(items) => Ok(Value::Int(items.len() as i64)),
+                    _ => Ok(Value::Int(0)),
                 }
-            },
+            }
+            RValue::ListLit { elems, .. } => {
+                let mut items = Vec::with_capacity(elems.len());
+                for init in elems {
+                    items.push(self.eval_init(init, env)?);
+                }
+                Ok(Value::List(items))
+            }
+            RValue::StructLit {
+                struct_name,
+                fields,
+            } => {
+                let mut values = Vec::with_capacity(fields.len());
+                for init in fields {
+                    values.push(self.eval_init(init, env)?);
+                }
+                Ok(Value::Struct {
+                    name: struct_name.clone(),
+                    fields: values,
+                })
+            }
+            RValue::EnumLit {
+                ty,
+                variant,
+                fields,
+            } => {
+                let mut values = Vec::with_capacity(fields.len());
+                for init in fields {
+                    values.push(self.eval_init(init, env)?);
+                }
+                Ok(Value::Enum {
+                    ty: ty.clone(),
+                    variant: *variant,
+                    fields: values,
+                })
+            }
+            RValue::Field { base, field, .. } => {
+                let base_value = self.eval_place(base, env)?;
+                match base_value {
+                    Value::Struct { fields, .. } => {
+                        Ok(fields.get(*field).cloned().unwrap_or(Value::None))
+                    }
+                    other => Ok(other),
+                }
+            }
+            RValue::Index {
+                base, index, span, ..
+            } => {
+                let base_value = self.eval_place(base, env)?;
+                let index_value = self.eval_operand(index, env)?;
+                let Value::Int(index) = index_value else {
+                    return Err(Trap::new(TrapKind::IndexOutOfBounds, *span));
+                };
+                let Value::List(items) = base_value else {
+                    return Err(Trap::new(TrapKind::IndexOutOfBounds, *span));
+                };
+                if index < 0 || (index as usize) >= items.len() {
+                    return Err(Trap::new(TrapKind::IndexOutOfBounds, *span));
+                }
+                Ok(items[index as usize].clone())
+            }
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
+    fn eval_call(
+        &mut self,
+        callee: &Callee,
+        args: &[CallArg],
+        function: &'a mir::Function,
+        env: &mut Vec<Slot>,
+        depth: usize,
+    ) -> Result<Value, Trap> {
+        match callee {
+            Callee::Function(function_id) => {
+                let mut runtime_args = Vec::with_capacity(args.len());
+                for arg in args {
+                    match arg {
+                        CallArg::Value(operand) => {
+                            runtime_args.push(RuntimeArg::Value(self.eval_operand(operand, env)?));
+                        }
+                        CallArg::Owned(owned) => {
+                            runtime_args.push(RuntimeArg::Value(self.eval_owned(owned, env)));
+                        }
+                        CallArg::Ref { local, .. } => {
+                            runtime_args.push(RuntimeArg::Slot(env[*local as usize].clone()));
+                        }
+                    }
+                }
+                let _ = function;
+                self.call_function(*function_id, runtime_args, depth + 1)
+            }
+            Callee::Print => {
+                if let Some(arg) = args.first() {
+                    let value = match arg {
+                        CallArg::Value(operand) => self.eval_operand(operand, env)?,
+                        CallArg::Owned(owned) => self.eval_owned(owned, env),
+                        CallArg::Ref { local, .. } => self.read_local(env, *local),
+                    };
+                    match &value {
+                        Value::Int(number) => self.stdout.push_str(&number.to_string()),
+                        Value::Bool(flag) => {
+                            self.stdout.push_str(if *flag { "true" } else { "false" })
+                        }
+                        Value::Str(text) => self.stdout.push_str(text),
+                        _ => {}
+                    }
+                    self.stdout.push('\n');
+                    let line = format!(
+                        "{}print {}",
+                        Self::indent(depth),
+                        value.display_trace(self.defs)
+                    );
+                    self.trace_line(&line);
+                }
+                Ok(Value::None)
+            }
+            Callee::Len => {
+                let value = match args.first() {
+                    Some(CallArg::Value(operand)) => self.eval_operand(operand, env)?,
+                    Some(CallArg::Owned(owned)) => self.eval_owned(owned, env),
+                    Some(CallArg::Ref { local, .. }) => self.read_local(env, *local),
+                    None => Value::None,
+                };
+                match value {
+                    Value::Str(text) => Ok(Value::Int(text.len() as i64)),
+                    Value::List(items) => Ok(Value::Int(items.len() as i64)),
+                    _ => Ok(Value::Int(0)),
+                }
+            }
+        }
+    }
+
     fn eval_binary(
         &mut self,
         op: BinOp,
-        lhs: &'a Expr,
-        rhs: &'a Expr,
+        left: Value,
+        right: Value,
         span: crate::diag::Span,
-        function: &'a Function,
-        env: &mut Vec<Option<Value>>,
-        depth: usize,
     ) -> Result<Value, Trap> {
-        // Short-circuit operators evaluate the right side conditionally.
-        match op {
-            BinOp::And => {
-                let left = self.eval_expr(lhs, function, env, depth)?;
-                return match left {
-                    Value::Bool(false) => Ok(Value::Bool(false)),
-                    Value::Bool(true) => {
-                        let right = self.eval_expr(rhs, function, env, depth)?;
-                        Ok(right)
-                    }
-                    _ => Ok(Value::Bool(false)),
-                };
-            }
-            BinOp::Or => {
-                let left = self.eval_expr(lhs, function, env, depth)?;
-                return match left {
-                    Value::Bool(true) => Ok(Value::Bool(true)),
-                    Value::Bool(false) => {
-                        let right = self.eval_expr(rhs, function, env, depth)?;
-                        Ok(right)
-                    }
-                    _ => Ok(Value::Bool(false)),
-                };
-            }
-            _ => {}
-        }
-
-        let left = self.eval_expr(lhs, function, env, depth)?;
-        let right = self.eval_expr(rhs, function, env, depth)?;
         match op {
             BinOp::Add => match (left, right) {
                 (Value::Int(a), Value::Int(b)) => a
@@ -467,13 +787,13 @@ impl<'a> Interpreter<'a> {
                 })),
                 _ => Ok(Value::Bool(false)),
             },
-            BinOp::And | BinOp::Or => unreachable!(),
+            BinOp::And | BinOp::Or => unreachable!("short-circuit ops are lowered to If"),
         }
     }
 }
 
 #[allow(dead_code)]
-fn _ty_marker(_: Ty) {}
+fn _ty_marker(_: Ty, _: LocalKind) {}
 
 #[cfg(test)]
 mod tests {
@@ -481,11 +801,14 @@ mod tests {
     use crate::lexer;
     use crate::parser;
     use crate::resolve;
+    use crate::{borrow, lower};
 
-    fn compile(source: &str) -> hir::Program {
+    fn compile(source: &str) -> mir::Program {
         let tokens = lexer::lex(source).unwrap();
         let program = parser::parse(&tokens).unwrap();
-        resolve::resolve(&program, "<test>").unwrap()
+        let hir = resolve::resolve(&program, "<test>").unwrap();
+        borrow::check(&hir).unwrap();
+        lower::lower(&hir)
     }
 
     #[test]
@@ -554,5 +877,32 @@ mod tests {
         assert!(trace.contains("assign x = 5 | locals: x=5"));
         assert!(trace.contains("print 5"));
         assert!(trace.contains("return 5 | locals: a=2, b=3"));
+    }
+
+    #[test]
+    fn interprets_lists_structs_enums_and_match() {
+        let program = compile(
+            "struct Point:\n    x: Int\n    y: Int\n\nenum Shape:\n    Dot\n    Line(Int, Int)\n\ndef main():\n    p = Point(1, 2)\n    print(p.x + p.y)\n    xs: List[Int] = [3, 4, 5]\n    total = 0\n    for x in xs:\n        total = total + x\n    print(total)\n    print(len(xs))\n    s = Shape.Line(7, 8)\n    match s:\n        case Shape.Dot:\n            print(0)\n        case Shape.Line(a, b):\n            print(a + b)\n    o: Option[Int] = Some(9)\n    match o:\n        case Some(v):\n            print(v)\n        case None:\n            print(0)\n",
+        );
+        let result = run(&program);
+        assert_eq!(result.stdout(), "3\n12\n3\n15\n9\n");
+        assert!(result.trap().is_none());
+    }
+
+    #[test]
+    fn mut_ref_writes_through_and_clone_copies() {
+        let program = compile(
+            "def bump(x: mut ref Int):\n    x = x + 1\n\ndef main():\n    n = 4\n    bump(n)\n    print(n)\n    a = \"hi\"\n    b = a.clone()\n    print(a + b)\n",
+        );
+        let result = run(&program);
+        assert_eq!(result.stdout(), "5\nhihi\n");
+    }
+
+    #[test]
+    fn traps_on_list_bounds() {
+        let program = compile("def main():\n    xs: List[Int] = [1, 2]\n    print(xs[2])\n");
+        let result = run(&program);
+        let trap = result.trap().expect("bounds trap");
+        assert_eq!(trap.kind, TrapKind::IndexOutOfBounds);
     }
 }

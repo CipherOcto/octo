@@ -5,12 +5,12 @@ use std::process::{Command, ExitCode};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use snake_compiler::driver;
-use snake_compiler::hir::Program;
 use snake_compiler::interp;
-use snake_compiler::{compile_to_hir, emit_ll};
+use snake_compiler::mir::Program;
+use snake_compiler::{compile_to_mir, emit_ll};
 
 const HELP: &str = "\
-snake — Python-ish systems language prototype (M0)
+snake — Python-ish systems language prototype (M2)
 
 Usage:
   snake <command> [options]
@@ -19,12 +19,12 @@ Commands:
   check <file>              Parse and type-check a .snake file
   build <file> [-o <path>]  Compile a native executable (default output: a.out)
   run <file>                Compile and run a native executable
-  trace <file>              Run the typed-HIR interpreter; trace events go to stderr
+  trace <file>              Run the MIR interpreter; trace events go to stderr
   emit <file> --emit=ll     Print LLVM IR text and stop
 
 Options:
   -o <path>       Output path for `build`
-  --emit=ll       Stage to emit for `emit` (only `ll` is supported in M0)
+  --emit=ll       Stage to emit for `emit` (only `ll` is supported in M2)
   -h, --help      Show this help
 
 Environment:
@@ -79,7 +79,7 @@ fn cmd_emit(args: &[String]) -> ExitCode {
         if arg == "--emit=ll" {
             emit_ll_flag = true;
         } else if let Some(stage) = arg.strip_prefix("--emit=") {
-            eprintln!("error: unsupported --emit stage `{stage}`; only `ll` is supported in M0");
+            eprintln!("error: unsupported --emit stage `{stage}`; only `ll` is supported in M2");
             return ExitCode::from(2);
         } else if arg.starts_with('-') {
             eprintln!("error: unknown option `{arg}`");
@@ -239,7 +239,7 @@ fn read_source(path: &str) -> Result<String, ExitCode> {
 
 fn load_and_check(path: &str) -> Result<Program, ExitCode> {
     let source = read_source(path)?;
-    compile_to_hir(&source, path).map_err(|diagnostics| {
+    compile_to_mir(&source, path).map_err(|diagnostics| {
         for diagnostic in diagnostics {
             eprint!("{}", diagnostic.render(path));
         }

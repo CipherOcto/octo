@@ -83,6 +83,9 @@ Stable codes for M0:
 | `E0002` | indentation error (mixed tabs/spaces, inconsistent dedent) |
 | `E0003` | name error (missing `main`, duplicate/builtin/unknown names) |
 | `E0004` | type error (argument count/type) |
+| `E0005` | control-flow placement error (`break`/`continue` outside a loop) (D010) |
+| `E0006` | ownership/borrow error (use-after-move, move out of place, borrow conflict) (D011, D012) |
+| `E0007` | match error (non-exhaustive or duplicate arm) (D011) |
 
 Lexer and parser stop at the first error. Resolution collects all diagnostics
 and sorts them by source span, then code.
@@ -250,3 +253,132 @@ library. Unit tests live next to lexer/parser/resolver/IR code.
 - Measured 2026-12-24: `cargo test` passes 33 compiler unit tests, 7 CLI
   `m0.rs` integration tests, 1 oracle suite test (7 cases), and 1 trace suite
   test (2 cases). Timings were not recorded.
+
+
+## D011 — M2 declarations, types, and matching — 2026-12-24 — accepted
+
+- **Declarations:** top-level `struct Name:` with indented `field: Type`
+  entries and `enum Name:` with indented variants (`Variant` or
+  `Variant(Type, ...)`) may appear in any order alongside `def`. Structs are
+  constructed positionally (`Point(1, 2)`). User enum variants are qualified
+  (`Color.Red`, `Shape.Line(1, 2)`), with `()` optional for zero-field
+  variants. Namespaces are checked for duplicate struct/enum/function names,
+  duplicate fields, duplicate variants, and collisions with reserved prelude
+  names (`E0003`/`E0004`).
+- **Prelude types:** `Option[T]` (`Some(x)`, `None`) and
+  `Result[T, E]` (`Ok(x)`, `Err(e)`) are built-in enum-like types and use
+  unqualified patterns/constructors. `Some(x)` infers `Option[T]` from `x`;
+  `None`, `Ok`, `Err`, and empty list literals require an expected type
+  (annotation, return type, or argument type). Other generic declarations
+  are deferred past M2; only `List[T]`, `Option[T]`, and `Result[T, E]`
+  instantiations are accepted, and unknown generic names/arity errors are
+  `E0004`.
+- **Local annotations:** `name: Type = expr` declares a local with an
+  explicit type; `name = expr` keeps M1 inference. Annotation is not a cast
+  and does not allow re-declaring an existing name. Types are checked for
+  infinite-size value cycles (`struct Node: next: Option[Node]` is rejected
+  with an E0004 recursive-type diagnostic, since enums are represented inline
+  without indirection).
+- **Expressions:** postfix `.field`, `[index]`, and `.clone()`; list literals
+  `[a, b]`; `len(x)` for `List[T]` and `Str` returning `Int`. Indexing is
+  read-only in M2 and requires a `List[T]` and an `Int` index; there is no
+  field/index assignment syntax. `.clone()` is a builtin method restricted to
+  place expressions (a variable, field, or list-element chain). `for x in xs`
+  iterates a list by value only when the element type is `Copy`; affine
+  elements must be reached with a range and `xs[i].clone()`.
+- **`match`:** statement-only (`match expr:` with `case Pattern:` arms).
+  Patterns cover all variants of the scrutinee type: `Some(x)`, `None`,
+  `Ok(v)`, `Err(e)`, `Enum.Variant(bindings)`, and `Enum.Unit`;
+  `_` is a discard binding. Non-exhaustive matches and duplicate arms are
+  `E0007`; pattern arity/type/binding errors are `E0004`. Bindings are
+  by-value locals scoped to the arm, and matching an affine scrutinee moves
+  it. Struct methods and closures are deferred beyond M2.
+- **Codes:** `E0006` covers ownership/borrow diagnostics and `E0007` covers
+  match diagnostics, appended to the D004 table.
+
+## D012 — M2 ownership, borrowing, drops, and memory representation — 2026-12-24 — accepted
+
+- **Copy vs affine:** `Int`, `Bool`, and `None` copy. `Str` and `List[T]`
+  are always affine (even `List[Copy]`). A `struct` copies iff every field
+  copies; an `enum`, `Option[T]`, or `Result[T, E]` copies iff every variant
+  field copies. Affine values move by default on assignment, argument
+  passing, return, aggregate construction, and match; reuse after a move is
+  `E0006` with a `.clone()` or `ref` hint. Reading a field or list element
+  whose type is affine in a non-owning context (print/len/comparison) is a
+  borrowed read view; moving such a value requires `.clone()` (`E0006`).
+- **References:** `name: ref T` and `name: mut ref T` (with `mut` in the type
+  annotation) are allowed only on function parameters. The call site passes a
+  variable directly (no call-site `ref` keyword), and that argument must be a
+  local variable or another `ref` parameter. Borrows are call-scoped:
+  conflicting borrows in one call (mutable alongside any other borrow of the
+  same variable) are `E0006`, as are moves/assignments while borrowed.
+  Assigning to an immutable `ref` parameter is `E0006`; assigning to a
+  `mut ref` parameter stores through the reference, dropping the old value.
+  `for x in xs` holds an immutable borrow of a local list for the loop body.
+  Branch merges union moved/borrow state and loop analysis uses a conservative
+  fixed point. References do not escape calls, cannot be returned, and have no
+  surface lifetime syntax.
+- **Drops:** owned locals are dropped deterministically in reverse
+  declaration order at scope exit, including early `return`, `break`, and
+  `continue` paths that leave the scope. Match bindings drop at arm exit;
+  moved-from locals are not dropped again; value parameters drop at function
+  exit; `ref`/`mut ref` parameters are never dropped. Lowered temporaries are
+  hidden locals scoped to the enclosing block and drop at that scope's exit
+  unless moved out.
+- **Representation and runtime:** `Str` is `%T.Str = { ptr, i64, i1 }`; the
+  `i1` flag marks whether the buffer is owned. String literals are static
+  with `owned = false`; concatenation and `.clone()` allocate through
+  `snake_alloc` (via `snake_str_concat`/`snake_str_clone`) with
+  `owned = true`. `List[T]` is `{ ptr, i64 }` over a `snake_alloc` buffer,
+  including zero-length lists, freed by `snake_free`. Structs are LLVM
+  aggregates; enums are `{ i64 tag, payload0, ... }` with one identified
+  payload struct per variant and no heap payload. Drop/clone recursively
+  release/copy `Str`, list buffers, and aggregate fields; there are no
+  user-defined destructors.
+- **Runtime ABI/checks:** added `snake_alloc(i64) -> ptr`,
+  `snake_free(ptr)`, `snake_str_clone(ptr, i64) -> ptr`, and
+  `snake_runtime_finish()`. The runtime tracks live allocations with an
+  atomic counter (`snake_str_concat` is tracked too), ignores null frees,
+  and aborts on negative allocation size, double free, or any leak reported
+  by `snake_runtime_finish` after the user `main` returns normally
+  (`snake runtime: memory leak detected`). List indexing traps with
+  `IndexOutOfBounds` (`list index out of bounds`) when the span covers the `[`
+  token and the index is `< 0` or `>= len`; native and interpreter use the
+  shared trap formatter. Traps abort before the leak check runs.
+- **Interpreter parity:** the interpreter consumes the same MIR and models
+  moves, drops, references (ref parameters alias the caller's slot), clone
+  copies, bounds traps, and arithmetic traps. It does not reproduce the
+  native leak counter; native execution remains authoritative and the oracle
+  suite runs both sides.
+
+## D013 — M2 MIR pipeline, LLVM helpers, tests, and snapshots — 2026-12-24 — accepted
+
+- **Pipeline:** M2 adds `borrow::check` and `lower::lower`, producing a
+  structured ownership MIR (`mir.rs`) with explicit temporaries, moves, and
+  `Drop` statements. Both LLVM codegen and the interpreter consume this MIR.
+  Contracts and a separate CFG MIR remain M3 work; `compile_to_mir` is the
+  new library entry point and `compile_source_to_ll`/`emit_ll` operate on MIR.
+- **LLVM IR:** type definitions use `%T.Str`, `%T.L_<key>` for lists,
+  `%T.S_<name>` for structs, `%T.E_<name>` plus `%T.P_<key>_<variant>` for
+  enums/Option/Result. Each non-Copy type gets generated
+  `@snake_drop_<key>`/`@snake_clone_<key>` helpers. Drop flags are hidden
+  `%d<id>` i1 allocas; loop counters are `%fl<loop_id>` allocas for both
+  range and list loops. User functions stay `@snake_fn_<name>`; `@main`
+  calls the user main body, then `@snake_runtime_finish`, and returns 0.
+  Bounds checks compare against list length and branch to a source-located
+  `snake_abort` trap block.
+- **Trace:** hidden compiler/pattern temps are excluded from trace `locals`
+  and `assign` events, preserving the M1 `basic`/`trap` goldens. New M2
+  values render as `Point(1, 2)`, `[1, 2]`, `Some(7)`, `None`, `Ok(1)`,
+  `Err("x")`, and `Enum.Variant(...)`; ref parameters display the aliased
+  value at call/return and mutation logs the assignment in the callee.
+- **Tests:** measured on this host: `cargo test` passes 30 compiler unit
+  tests, 7 CLI `m0.rs` tests, 1 oracle suite test with 10 cases, and 1 trace
+  suite test with 3 cases; `cargo fmt --check` is clean. New UI cases:
+  `ownership_move`, `ownership_borrow`, `ownership_move_field`,
+  `match_non_exhaustive` (diagnostic goldens) and `ir_m2` (IR snapshot);
+  `ir_hello`/`ir_arith` snapshots were deliberately updated for the M2
+  module header, `@snake_fn_main` wrapper, and temporaries. New oracle cases:
+  `m2_data`, `m2_drops`, `m2_bounds`; new trace case: `move`. Heap cases
+  exit 0 under the runtime leak counter, satisfying the M2 leak-free
+  criterion without valgrind/ASan. No performance timings were recorded.

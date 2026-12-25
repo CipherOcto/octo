@@ -1,0 +1,27 @@
+struct Point:
+    x: Int
+    y: Int
+
+enum Maybe:
+    Nothing
+    Something(Int)
+
+def bump(x: mut ref Int):
+    x = x + 1
+
+def main():
+    p = Point(1, 2)
+    n = p.x + p.y
+    bump(n)
+    o = Maybe.Something(n)
+    match o:
+        case Maybe.Nothing:
+            print(0)
+        case Maybe.Something(v):
+            print(v)
+    xs: List[Int] = [n, 2]
+    print(len(xs))
+    print(xs[0] + xs[1])
+    s = "a" + "b"
+    t = s.clone()
+    print(t)

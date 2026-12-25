@@ -1,63 +1,56 @@
-//! Textual LLVM IR emitter for M1 typed HIR.
-//!
-//! The emitted module is deterministic and uses opaque pointers (LLVM 15+).
-//! The target triple matches the host Clang 19 default
-//! (`x86_64-pc-linux-gnu`), so Clang does not warn about overriding the
-//! module triple when it compiles the `.ll` file.
+//! Textual LLVM IR emitter for M2 MIR.
 //!
 //! Value representation:
-//! - `Int` -> `i64`
-//! - `Bool` -> `i1`
-//! - `Str` -> `%Str = type { ptr, i64 }` (pointer to bytes plus byte length)
-//! - `None` -> no value
+//! - `Int` -> `i64`, `Bool` -> `i1`, `None` -> void/no value
+//! - `Str` -> `%T.Str = { ptr, i64, i1 }` where the flag says whether the
+//!   buffer is owned (must be freed); string literals are static (`false`)
+//! - `List[T]` -> `{ ptr, i64 }` owning a heap buffer allocated by
+//!   `snake_alloc` and freed by `snake_free`
+//! - structs/enums are LLVM aggregate values; enums are `{ i64 tag, payload0,
+//!   payload1, ... }` with one identified payload struct per variant.
 //!
-//! Arithmetic uses `llvm.*.with.overflow.i64` intrinsics so overflow traps
-//! deterministically with a source-located `snake_abort` call. Division and
-//! remainder check zero first, then `INT64_MIN / -1` (or `% -1`). Every trap
-//! message is formed by the shared `trap::trap_message` helper so the HIR
-//! interpreter reports the same text and location.
+//! Each affine type gets generated `snake_drop_<key>` and
+//! `snake_clone_<key>` helpers. Deterministic drops are explicit MIR `Drop`
+//! statements. A normal `@main` wrapper calls the user main body and then
+//! `snake_runtime_finish`, which aborts on leaked runtime allocations.
 
+use std::collections::HashSet;
 use std::fmt::Write as _;
 
-use crate::hir::{self, BinOp, Callee, ExprKind, FunctionId, LocalId, Stmt, Ty, UnaryOp};
+use crate::diag::Span;
+use crate::hir::{self, BinOp, Callee, LocalId, LocalKind, Ty, TypeDefs, UnaryOp};
+use crate::mir::{self, Arm, CallArg, Init, Operand, OwnedVal, Place, RValue, Stmt};
 use crate::trap::{TrapKind, trap_message};
 
 const TARGET_TRIPLE: &str = "x86_64-pc-linux-gnu";
 const INT64_MIN: &str = "-9223372036854775808";
 
-pub fn emit(program: &hir::Program) -> String {
+pub fn emit(program: &mir::Program) -> String {
+    let defs = program.defs();
+    let registry = collect_registry(program, defs);
+
     let mut codegen = Codegen {
         program,
+        defs,
         strings: Vec::new(),
         traps: Vec::new(),
         code: String::new(),
         label_counter: 0,
         temp_counter: 0,
-        current_block: String::new(),
-        is_main: false,
-        ret_ty: Ty::None,
-        loop_stack: Vec::new(),
+        loops: std::cell::RefCell::new(Vec::new()),
     };
-
-    for (index, function) in program.functions.iter().enumerate() {
-        let is_main = index == program.main as usize;
-        codegen.emit_function(function, is_main);
+    for function in &program.functions {
+        codegen.emit_function(function);
     }
 
     let mut out = String::new();
     out.push_str("; ModuleID = 'snake'\n");
     out.push_str("source_filename = \"snake\"\n");
     let _ = writeln!(out, "\ntarget triple = \"{TARGET_TRIPLE}\"\n");
-    out.push_str("%Str = type { ptr, i64 }\n\n");
-    out.push_str("declare void @snake_print(ptr, i64)\n");
-    out.push_str("declare void @snake_print_int(i64)\n");
-    out.push_str("declare void @snake_print_bool(i8)\n");
-    out.push_str("declare ptr @snake_str_concat(ptr, i64, ptr, i64)\n");
-    out.push_str("declare i8 @snake_str_eq(ptr, i64, ptr, i64)\n");
-    out.push_str("declare void @snake_abort(ptr, i64) noreturn\n");
-    out.push_str("declare { i64, i1 } @llvm.sadd.with.overflow.i64(i64, i64)\n");
-    out.push_str("declare { i64, i1 } @llvm.ssub.with.overflow.i64(i64, i64)\n");
-    out.push_str("declare { i64, i1 } @llvm.smul.with.overflow.i64(i64, i64)\n");
+    out.push_str("%T.Str = type { ptr, i64, i1 }\n");
+    emit_type_defs(&registry, defs, &mut out);
+    out.push('\n');
+    emit_declarations(&mut out);
 
     if !codegen.strings.is_empty() {
         out.push('\n');
@@ -77,7 +70,7 @@ pub fn emit(program: &hir::Program) -> String {
             }
             let _ = writeln!(
                 out,
-                "@.str.val.{index} = private unnamed_addr constant %Str {{ ptr @.str.{index}, i64 {len} }}, align 8"
+                "@.str.val.{index} = private unnamed_addr constant %T.Str {{ ptr @.str.{index}, i64 {len}, i1 false }}, align 8"
             );
         }
     }
@@ -94,32 +87,667 @@ pub fn emit(program: &hir::Program) -> String {
         }
     }
 
+    out.push('\n');
+    for ty in &registry.ordered {
+        if !defs.is_copy(ty) {
+            out.push_str(&emit_drop_helper(ty, defs));
+            out.push_str(&emit_clone_helper(ty, defs));
+        }
+    }
+    out.push('\n');
     out.push_str(&codegen.code);
+    out.push_str("\ndefine i32 @main() {\nentry:\n  call void @snake_fn_main()\n  call void @snake_runtime_finish()\n  ret i32 0\n}\n");
     out
 }
 
-#[derive(Clone, Debug)]
-struct Operand {
+fn emit_declarations(out: &mut String) {
+    out.push_str("declare void @snake_print(ptr, i64)\n");
+    out.push_str("declare void @snake_print_int(i64)\n");
+    out.push_str("declare void @snake_print_bool(i8)\n");
+    out.push_str("declare ptr @snake_str_concat(ptr, i64, ptr, i64)\n");
+    out.push_str("declare i8 @snake_str_eq(ptr, i64, ptr, i64)\n");
+    out.push_str("declare ptr @snake_str_clone(ptr, i64)\n");
+    out.push_str("declare ptr @snake_alloc(i64)\n");
+    out.push_str("declare void @snake_free(ptr)\n");
+    out.push_str("declare void @snake_abort(ptr, i64) noreturn\n");
+    out.push_str("declare void @snake_runtime_finish()\n");
+    out.push_str("declare { i64, i1 } @llvm.sadd.with.overflow.i64(i64, i64)\n");
+    out.push_str("declare { i64, i1 } @llvm.ssub.with.overflow.i64(i64, i64)\n");
+    out.push_str("declare { i64, i1 } @llvm.smul.with.overflow.i64(i64, i64)\n");
+}
+
+struct Registry {
+    types: HashSet<Ty>,
+    ordered: Vec<Ty>,
+}
+
+fn collect_registry(program: &mir::Program, defs: TypeDefs<'_>) -> Registry {
+    let mut types = HashSet::new();
+    for function in &program.functions {
+        collect_ty(&function.ret_ty, defs, &mut types);
+        for local in &function.locals {
+            collect_ty(&local.ty, defs, &mut types);
+        }
+    }
+    // Also register types mentioned by declared structs/enums so helper
+    // generation sees nested instantiations.
+    for def in &program.structs {
+        collect_ty(&Ty::Struct(def.name.clone()), defs, &mut types);
+    }
+    for def in &program.enums {
+        collect_ty(&Ty::Enum(def.name.clone()), defs, &mut types);
+    }
+    let mut sorted: Vec<Ty> = types.iter().cloned().collect();
+    sorted.sort_by_key(ty_key);
+    let mut ordered = Vec::new();
+    let mut visited = HashSet::new();
+    let mut visiting = HashSet::new();
+    for ty in sorted {
+        order_type(&ty, defs, &types, &mut visited, &mut visiting, &mut ordered);
+    }
+    Registry { types, ordered }
+}
+
+fn collect_ty(ty: &Ty, defs: TypeDefs<'_>, set: &mut HashSet<Ty>) {
+    match ty {
+        Ty::Int | Ty::Bool | Ty::None => return,
+        _ => {}
+    }
+    if !set.insert(ty.clone()) {
+        return;
+    }
+    match ty {
+        Ty::List(inner) => collect_ty(inner, defs, set),
+        Ty::Option(inner) => collect_ty(inner, defs, set),
+        Ty::Result(ok, err) => {
+            collect_ty(ok, defs, set);
+            collect_ty(err, defs, set);
+        }
+        Ty::Struct(name) => {
+            if let Some(def) = defs.struct_def(name) {
+                for field in &def.fields {
+                    collect_ty(&field.ty, defs, set);
+                }
+            }
+        }
+        Ty::Enum(name) => {
+            if let Some(def) = defs.enum_def(name) {
+                for variant in &def.variants {
+                    for field in &variant.fields {
+                        collect_ty(field, defs, set);
+                    }
+                }
+            }
+        }
+        Ty::Int | Ty::Bool | Ty::Str | Ty::None => {}
+    }
+}
+
+fn order_type(
+    ty: &Ty,
+    defs: TypeDefs<'_>,
+    types: &HashSet<Ty>,
+    visited: &mut HashSet<Ty>,
+    visiting: &mut HashSet<Ty>,
+    ordered: &mut Vec<Ty>,
+) {
+    if visited.contains(ty) {
+        return;
+    }
+    if !types.contains(ty) {
+        return;
+    }
+    if !visiting.insert(ty.clone()) {
+        return;
+    }
+    let deps: Vec<Ty> = match ty {
+        Ty::Int | Ty::Bool | Ty::None | Ty::List(_) | Ty::Str => Vec::new(),
+        Ty::Option(inner) => vec![(**inner).clone()],
+        Ty::Result(ok, err) => vec![(**ok).clone(), (**err).clone()],
+        Ty::Struct(name) => defs
+            .struct_def(name)
+            .map(|d| d.fields.iter().map(|f| f.ty.clone()).collect())
+            .unwrap_or_default(),
+        Ty::Enum(name) => defs
+            .enum_def(name)
+            .map(|d| {
+                d.variants
+                    .iter()
+                    .flat_map(|v| v.fields.iter().cloned())
+                    .collect()
+            })
+            .unwrap_or_default(),
+    };
+    for dep in &deps {
+        order_type(dep, defs, types, visited, visiting, ordered);
+    }
+    visiting.remove(ty);
+    if visited.insert(ty.clone()) {
+        ordered.push(ty.clone());
+    }
+}
+
+fn emit_type_defs(registry: &Registry, defs: TypeDefs<'_>, out: &mut String) {
+    let _ = registry.types.len();
+    for ty in &registry.ordered {
+        match ty {
+            Ty::List(_) => {
+                let _ = writeln!(out, "{} = type {{ ptr, i64 }}", llvm_ty_name(ty));
+            }
+            Ty::Option(inner) => {
+                let key = ty_key(ty);
+                let inner_ll = llvm_ty_name(inner);
+                let _ = writeln!(out, "%T.P_{key}_0 = type {{ {inner_ll} }}");
+                let _ = writeln!(out, "%T.P_{key}_1 = type {{}}");
+                let _ = writeln!(
+                    out,
+                    "{} = type {{ i64, %T.P_{key}_0, %T.P_{key}_1 }}",
+                    llvm_ty_name(ty)
+                );
+            }
+            Ty::Result(ok, err) => {
+                let key = ty_key(ty);
+                let ok_ll = llvm_ty_name(ok);
+                let err_ll = llvm_ty_name(err);
+                let _ = writeln!(out, "%T.P_{key}_0 = type {{ {ok_ll} }}");
+                let _ = writeln!(out, "%T.P_{key}_1 = type {{ {err_ll} }}");
+                let _ = writeln!(
+                    out,
+                    "{} = type {{ i64, %T.P_{key}_0, %T.P_{key}_1 }}",
+                    llvm_ty_name(ty)
+                );
+            }
+            Ty::Struct(name) => {
+                let fields = defs
+                    .struct_def(name)
+                    .map(|d| {
+                        d.fields
+                            .iter()
+                            .map(|f| llvm_ty_name(&f.ty))
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    })
+                    .unwrap_or_default();
+                let _ = writeln!(out, "{} = type {{ {fields} }}", llvm_ty_name(ty));
+            }
+            Ty::Enum(name) => {
+                let key = ty_key(ty);
+                let variants = defs.variants(ty).unwrap_or_default();
+                for (index, (_, fields)) in variants.iter().enumerate() {
+                    let fields_ll = fields
+                        .iter()
+                        .map(llvm_ty_name)
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    let _ = writeln!(out, "%T.P_{key}_{index} = type {{ {fields_ll} }}");
+                }
+                let payloads = (0..variants.len())
+                    .map(|i| format!("%T.P_{key}_{i}"))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                let _ = writeln!(out, "{} = type {{ i64, {payloads} }}", llvm_ty_name(ty));
+                let _ = name;
+            }
+            Ty::Int | Ty::Bool | Ty::Str | Ty::None => {}
+        }
+    }
+}
+
+struct HelperBuilder {
+    code: String,
+    temp: u64,
+    label: u64,
+}
+
+impl HelperBuilder {
+    fn new() -> Self {
+        Self {
+            code: String::new(),
+            temp: 0,
+            label: 0,
+        }
+    }
+    fn temp(&mut self) -> String {
+        let n = self.temp;
+        self.temp += 1;
+        format!("%h{n}")
+    }
+    fn label(&mut self, prefix: &str) -> String {
+        let n = self.label;
+        self.label += 1;
+        format!("{prefix}{n}")
+    }
+    fn ins(&mut self, instruction: &str) {
+        self.code.push_str("  ");
+        self.code.push_str(instruction);
+        self.code.push('\n');
+    }
+    fn begin(&mut self, label: &str) {
+        let _ = writeln!(self.code, "{label}:");
+    }
+}
+
+fn emit_drop_helper(ty: &Ty, defs: TypeDefs<'_>) -> String {
+    let key = ty_key(ty);
+    let ty_ll = llvm_ty_name(ty);
+    let mut b = HelperBuilder::new();
+    let _ = writeln!(b.code, "define void @snake_drop_{key}({ty_ll} %v) {{");
+    b.begin("entry");
+    match ty {
+        Ty::Str => {
+            let owned = b.temp();
+            b.ins(&format!("{owned} = extractvalue %T.Str %v, 2"));
+            let yes = b.label("owned");
+            let done = b.label("done");
+            b.ins(&format!("br i1 {owned}, label %{yes}, label %{done}"));
+            b.begin(&yes);
+            let ptr = b.temp();
+            b.ins(&format!("{ptr} = extractvalue %T.Str %v, 0"));
+            b.ins(&format!("call void @snake_free(ptr {ptr})"));
+            b.ins(&format!("br label %{done}"));
+            b.begin(&done);
+            b.ins("ret void");
+        }
+        Ty::List(inner) => {
+            let ptr = b.temp();
+            b.ins(&format!("{ptr} = extractvalue {ty_ll} %v, 0"));
+            if defs.is_copy(inner) {
+                b.ins(&format!("call void @snake_free(ptr {ptr})"));
+                b.ins("ret void");
+            } else {
+                let len = b.temp();
+                b.ins(&format!("{len} = extractvalue {ty_ll} %v, 1"));
+                let idx = b.temp();
+                b.ins(&format!("{idx} = alloca i64"));
+                b.ins(&format!("store i64 0, ptr {idx}"));
+                let loop_label = b.label("loop");
+                b.ins(&format!("br label %{loop_label}"));
+                b.begin(&loop_label);
+                let i = b.temp();
+                b.ins(&format!("{i} = load i64, ptr {idx}"));
+                let cond = b.temp();
+                b.ins(&format!("{cond} = icmp slt i64 {i}, {len}"));
+                let body = b.label("body");
+                let done = b.label("done");
+                b.ins(&format!("br i1 {cond}, label %{body}, label %{done}"));
+                b.begin(&body);
+                let elem_ll = llvm_ty_name(inner);
+                let ep = b.temp();
+                b.ins(&format!(
+                    "{ep} = getelementptr {elem_ll}, ptr {ptr}, i64 {i}"
+                ));
+                let elem = b.temp();
+                b.ins(&format!("{elem} = load {elem_ll}, ptr {ep}"));
+                b.ins(&format!(
+                    "call void @snake_drop_{}({elem_ll} {elem})",
+                    ty_key(inner)
+                ));
+                let next = b.temp();
+                b.ins(&format!("{next} = add i64 {i}, 1"));
+                b.ins(&format!("store i64 {next}, ptr {idx}"));
+                b.ins(&format!("br label %{loop_label}"));
+                b.begin(&done);
+                b.ins(&format!("call void @snake_free(ptr {ptr})"));
+                b.ins("ret void");
+            }
+        }
+        Ty::Struct(name) => {
+            if let Some(def) = defs.struct_def(name) {
+                for (index, field) in def.fields.iter().enumerate() {
+                    if !defs.is_copy(&field.ty) {
+                        let field_ll = llvm_ty_name(&field.ty);
+                        let fv = b.temp();
+                        b.ins(&format!("{fv} = extractvalue {ty_ll} %v, {index}"));
+                        b.ins(&format!(
+                            "call void @snake_drop_{}({field_ll} {fv})",
+                            ty_key(&field.ty)
+                        ));
+                    }
+                }
+            }
+            b.ins("ret void");
+        }
+        Ty::Option(_) | Ty::Result(_, _) | Ty::Enum(_) => {
+            let variants = defs.variants(ty).unwrap_or_default();
+            let tag = b.temp();
+            b.ins(&format!("{tag} = extractvalue {ty_ll} %v, 0"));
+            let done = b.label("done");
+            let last = variants.len().saturating_sub(1);
+            for (index, (_, fields)) in variants.iter().enumerate() {
+                let case = b.label("case");
+                if index < last {
+                    let cmp = b.temp();
+                    b.ins(&format!("{cmp} = icmp eq i64 {tag}, {index}"));
+                    let next = b.label("next");
+                    b.ins(&format!("br i1 {cmp}, label %{case}, label %{next}"));
+                    b.begin(&case);
+                    emit_enum_drop_fields(&mut b, ty, &ty_ll, index, fields, defs);
+                    b.ins(&format!("br label %{done}"));
+                    b.begin(&next);
+                } else {
+                    b.ins(&format!("br label %{case}"));
+                    b.begin(&case);
+                    emit_enum_drop_fields(&mut b, ty, &ty_ll, index, fields, defs);
+                    b.ins(&format!("br label %{done}"));
+                }
+            }
+            b.begin(&done);
+            b.ins("ret void");
+        }
+        Ty::Int | Ty::Bool | Ty::None => {
+            b.ins("ret void");
+        }
+    }
+    b.code.push_str("}\n");
+    b.code
+}
+
+fn emit_enum_drop_fields(
+    b: &mut HelperBuilder,
+    ty: &Ty,
+    ty_ll: &str,
+    variant: usize,
+    fields: &[Ty],
+    defs: TypeDefs<'_>,
+) {
+    let key = ty_key(ty);
+    let payload_ll = format!("%T.P_{key}_{variant}");
+    let payload = b.temp();
+    b.ins(&format!(
+        "{payload} = extractvalue {ty_ll} %v, {}",
+        variant + 1
+    ));
+    for (index, field_ty) in fields.iter().enumerate() {
+        if !defs.is_copy(field_ty) {
+            let field_ll = llvm_ty_name(field_ty);
+            let fv = b.temp();
+            b.ins(&format!(
+                "{fv} = extractvalue {payload_ll} {payload}, {index}"
+            ));
+            b.ins(&format!(
+                "call void @snake_drop_{}({field_ll} {fv})",
+                ty_key(field_ty)
+            ));
+        }
+    }
+}
+
+fn emit_clone_helper(ty: &Ty, defs: TypeDefs<'_>) -> String {
+    let key = ty_key(ty);
+    let ty_ll = llvm_ty_name(ty);
+    let mut b = HelperBuilder::new();
+    let _ = writeln!(b.code, "define {ty_ll} @snake_clone_{key}({ty_ll} %v) {{");
+    b.begin("entry");
+    match ty {
+        Ty::Str => {
+            let ptr = b.temp();
+            b.ins(&format!("{ptr} = extractvalue %T.Str %v, 0"));
+            let len = b.temp();
+            b.ins(&format!("{len} = extractvalue %T.Str %v, 1"));
+            let new_ptr = b.temp();
+            b.ins(&format!(
+                "{new_ptr} = call ptr @snake_str_clone(ptr {ptr}, i64 {len})"
+            ));
+            let s0 = b.temp();
+            b.ins(&format!(
+                "{s0} = insertvalue %T.Str undef, ptr {new_ptr}, 0"
+            ));
+            let s1 = b.temp();
+            b.ins(&format!("{s1} = insertvalue %T.Str {s0}, i64 {len}, 1"));
+            let s2 = b.temp();
+            b.ins(&format!("{s2} = insertvalue %T.Str {s1}, i1 true, 2"));
+            b.ins(&format!("ret %T.Str {s2}"));
+        }
+        Ty::List(inner) => {
+            let elem_ll = llvm_ty_name(inner);
+            let ptr = b.temp();
+            b.ins(&format!("{ptr} = extractvalue {ty_ll} %v, 0"));
+            let len = b.temp();
+            b.ins(&format!("{len} = extractvalue {ty_ll} %v, 1"));
+            let sz_ptr = b.temp();
+            b.ins(&format!(
+                "{sz_ptr} = getelementptr {elem_ll}, ptr null, i64 {len}"
+            ));
+            let sz = b.temp();
+            b.ins(&format!("{sz} = ptrtoint ptr {sz_ptr} to i64"));
+            let new_ptr = b.temp();
+            b.ins(&format!("{new_ptr} = call ptr @snake_alloc(i64 {sz})"));
+            let idx = b.temp();
+            b.ins(&format!("{idx} = alloca i64"));
+            b.ins(&format!("store i64 0, ptr {idx}"));
+            let loop_label = b.label("loop");
+            b.ins(&format!("br label %{loop_label}"));
+            b.begin(&loop_label);
+            let i = b.temp();
+            b.ins(&format!("{i} = load i64, ptr {idx}"));
+            let cond = b.temp();
+            b.ins(&format!("{cond} = icmp slt i64 {i}, {len}"));
+            let body = b.label("body");
+            let done = b.label("done");
+            b.ins(&format!("br i1 {cond}, label %{body}, label %{done}"));
+            b.begin(&body);
+            let src = b.temp();
+            b.ins(&format!(
+                "{src} = getelementptr {elem_ll}, ptr {ptr}, i64 {i}"
+            ));
+            let elem = b.temp();
+            b.ins(&format!("{elem} = load {elem_ll}, ptr {src}"));
+            let cloned = if defs.is_copy(inner) {
+                elem.clone()
+            } else {
+                let c = b.temp();
+                b.ins(&format!(
+                    "{c} = call {elem_ll} @snake_clone_{}({elem_ll} {elem})",
+                    ty_key(inner)
+                ));
+                c
+            };
+            let dst = b.temp();
+            b.ins(&format!(
+                "{dst} = getelementptr {elem_ll}, ptr {new_ptr}, i64 {i}"
+            ));
+            b.ins(&format!("store {elem_ll} {cloned}, ptr {dst}"));
+            let next = b.temp();
+            b.ins(&format!("{next} = add i64 {i}, 1"));
+            b.ins(&format!("store i64 {next}, ptr {idx}"));
+            b.ins(&format!("br label %{loop_label}"));
+            b.begin(&done);
+            let r0 = b.temp();
+            b.ins(&format!(
+                "{r0} = insertvalue {ty_ll} undef, ptr {new_ptr}, 0"
+            ));
+            let r1 = b.temp();
+            b.ins(&format!("{r1} = insertvalue {ty_ll} {r0}, i64 {len}, 1"));
+            b.ins(&format!("ret {ty_ll} {r1}"));
+        }
+        Ty::Struct(name) => {
+            let fields = defs
+                .struct_def(name)
+                .map(|d| d.fields.clone())
+                .unwrap_or_default();
+            let mut current: Option<String> = None;
+            for (index, field) in fields.iter().enumerate() {
+                let field_ll = llvm_ty_name(&field.ty);
+                let fv = b.temp();
+                b.ins(&format!("{fv} = extractvalue {ty_ll} %v, {index}"));
+                let cloned = if defs.is_copy(&field.ty) {
+                    fv
+                } else {
+                    let c = b.temp();
+                    b.ins(&format!(
+                        "{c} = call {field_ll} @snake_clone_{}({field_ll} {fv})",
+                        ty_key(&field.ty)
+                    ));
+                    c
+                };
+                let next = b.temp();
+                match &current {
+                    None => b.ins(&format!(
+                        "{next} = insertvalue {ty_ll} undef, {field_ll} {cloned}, {index}"
+                    )),
+                    Some(prev) => b.ins(&format!(
+                        "{next} = insertvalue {ty_ll} {prev}, {field_ll} {cloned}, {index}"
+                    )),
+                }
+                current = Some(next);
+            }
+            let result = current.unwrap_or_else(|| "undef".to_string());
+            b.ins(&format!("ret {ty_ll} {result}"));
+        }
+        Ty::Option(_) | Ty::Result(_, _) | Ty::Enum(_) => {
+            let variants = defs.variants(ty).unwrap_or_default();
+            let out = b.temp();
+            b.ins(&format!("{out} = alloca {ty_ll}"));
+            let tag = b.temp();
+            b.ins(&format!("{tag} = extractvalue {ty_ll} %v, 0"));
+            let done = b.label("done");
+            let last = variants.len().saturating_sub(1);
+            for (index, (_, fields)) in variants.iter().enumerate() {
+                let case = b.label("case");
+                if index < last {
+                    let cmp = b.temp();
+                    b.ins(&format!("{cmp} = icmp eq i64 {tag}, {index}"));
+                    let next = b.label("next");
+                    b.ins(&format!("br i1 {cmp}, label %{case}, label %{next}"));
+                    b.begin(&case);
+                    emit_enum_clone_case(&mut b, ty, &ty_ll, index, fields, &out, defs);
+                    b.ins(&format!("br label %{done}"));
+                    b.begin(&next);
+                } else {
+                    b.ins(&format!("br label %{case}"));
+                    b.begin(&case);
+                    emit_enum_clone_case(&mut b, ty, &ty_ll, index, fields, &out, defs);
+                    b.ins(&format!("br label %{done}"));
+                }
+            }
+            b.begin(&done);
+            let result = b.temp();
+            b.ins(&format!("{result} = load {ty_ll}, ptr {out}"));
+            b.ins(&format!("ret {ty_ll} {result}"));
+        }
+        Ty::Int | Ty::Bool | Ty::None => {
+            b.ins(&format!("ret {ty_ll} %v"));
+        }
+    }
+    b.code.push_str("}\n");
+    b.code
+}
+
+fn emit_enum_clone_case(
+    b: &mut HelperBuilder,
+    ty: &Ty,
+    ty_ll: &str,
+    variant: usize,
+    fields: &[Ty],
+    out: &str,
+    defs: TypeDefs<'_>,
+) {
+    let key = ty_key(ty);
+    let payload_ll = format!("%T.P_{key}_{variant}");
+    let mut current_payload: Option<String> = None;
+    if !fields.is_empty() {
+        let payload = b.temp();
+        b.ins(&format!(
+            "{payload} = extractvalue {ty_ll} %v, {}",
+            variant + 1
+        ));
+        for (index, field_ty) in fields.iter().enumerate() {
+            let field_ll = llvm_ty_name(field_ty);
+            let fv = b.temp();
+            b.ins(&format!(
+                "{fv} = extractvalue {payload_ll} {payload}, {index}"
+            ));
+            let cloned = if defs.is_copy(field_ty) {
+                fv
+            } else {
+                let c = b.temp();
+                b.ins(&format!(
+                    "{c} = call {field_ll} @snake_clone_{}({field_ll} {fv})",
+                    ty_key(field_ty)
+                ));
+                c
+            };
+            let next = b.temp();
+            match &current_payload {
+                None => b.ins(&format!(
+                    "{next} = insertvalue {payload_ll} undef, {field_ll} {cloned}, {index}"
+                )),
+                Some(prev) => b.ins(&format!(
+                    "{next} = insertvalue {payload_ll} {prev}, {field_ll} {cloned}, {index}"
+                )),
+            }
+            current_payload = Some(next);
+        }
+    }
+    let e0 = b.temp();
+    b.ins(&format!(
+        "{e0} = insertvalue {ty_ll} undef, i64 {variant}, 0"
+    ));
+    let result = if let Some(payload_val) = current_payload {
+        let e1 = b.temp();
+        b.ins(&format!(
+            "{e1} = insertvalue {ty_ll} {e0}, {payload_ll} {payload_val}, {}",
+            variant + 1
+        ));
+        e1
+    } else {
+        e0
+    };
+    b.ins(&format!("store {ty_ll} {result}, ptr {out}"));
+}
+
+fn ty_key(ty: &Ty) -> String {
+    match ty {
+        Ty::Int => "Int".to_string(),
+        Ty::Bool => "Bool".to_string(),
+        Ty::Str => "Str".to_string(),
+        Ty::None => "None".to_string(),
+        Ty::List(inner) => format!("L_{}", ty_key(inner)),
+        Ty::Option(inner) => format!("O_{}", ty_key(inner)),
+        Ty::Result(ok, err) => format!("R_{}_{}", ty_key(ok), ty_key(err)),
+        Ty::Struct(name) => format!("S_{name}"),
+        Ty::Enum(name) => format!("E_{name}"),
+    }
+}
+
+fn llvm_ty_name(ty: &Ty) -> String {
+    match ty {
+        Ty::Int => "i64".to_string(),
+        Ty::Bool => "i1".to_string(),
+        Ty::None => "void".to_string(),
+        Ty::Str => "%T.Str".to_string(),
+        Ty::List(_) => format!("%T.L_{}", ty_key(ty).trim_start_matches("L_")),
+        Ty::Option(_) => format!("%T.O_{}", ty_key(ty).trim_start_matches("O_")),
+        Ty::Result(_, _) => format!("%T.R_{}", ty_key(ty).trim_start_matches("R_")),
+        Ty::Struct(name) => format!("%T.S_{name}"),
+        Ty::Enum(name) => format!("%T.E_{name}"),
+    }
+}
+
+fn llvm_ty(ty: &Ty) -> String {
+    llvm_ty_name(ty)
+}
+
+struct Val {
     ty: Ty,
     value: String,
 }
 
+#[derive(Clone)]
 struct LoopTargets {
     break_label: String,
     continue_label: String,
 }
 
 struct Codegen<'a> {
-    program: &'a hir::Program,
+    program: &'a mir::Program,
+    defs: TypeDefs<'a>,
     strings: Vec<String>,
     traps: Vec<String>,
     code: String,
     label_counter: u64,
     temp_counter: u64,
-    current_block: String,
-    is_main: bool,
-    ret_ty: Ty,
-    loop_stack: Vec<LoopTargets>,
+    loops: std::cell::RefCell<Vec<LoopTargets>>,
 }
 
 impl Codegen<'_> {
@@ -128,28 +756,19 @@ impl Codegen<'_> {
         self.label_counter += 1;
         format!("{prefix}{n}")
     }
-
     fn new_temp(&mut self) -> String {
         let n = self.temp_counter;
         self.temp_counter += 1;
         format!("%t{n}")
     }
-
     fn begin_block(&mut self, label: &str) {
         let _ = writeln!(self.code, "{label}:");
-        self.current_block = label.to_string();
     }
-
     fn ins(&mut self, instruction: &str) {
         self.code.push_str("  ");
         self.code.push_str(instruction);
         self.code.push('\n');
     }
-
-    fn typed(&self, operand: &Operand) -> String {
-        format!("{} {}", llvm_ty(operand.ty), operand.value)
-    }
-
     fn intern_string(&mut self, value: &str) -> usize {
         if let Some(index) = self.strings.iter().position(|s| s == value) {
             index
@@ -158,7 +777,6 @@ impl Codegen<'_> {
             self.strings.len() - 1
         }
     }
-
     fn intern_trap(&mut self, message: &str) -> usize {
         if let Some(index) = self.traps.iter().position(|s| s == message) {
             index
@@ -167,52 +785,207 @@ impl Codegen<'_> {
             self.traps.len() - 1
         }
     }
-
-    fn emit_function(&mut self, function: &hir::Function, is_main: bool) {
-        self.is_main = is_main;
-        self.ret_ty = function.ret_ty;
-        self.loop_stack.clear();
-
-        let llvm_name = if is_main {
-            "main".to_string()
+    fn emit_trap(&mut self, kind: TrapKind, span: Span) {
+        let message = trap_message(&self.program.source_name, span, kind);
+        let len = message.len();
+        let index = self.intern_trap(&message);
+        self.ins(&format!(
+            "call void @snake_abort(ptr @.trap.{index}, i64 {len})"
+        ));
+    }
+    fn emit_str_lit(&mut self, value: &str) -> Val {
+        let index = self.intern_string(value);
+        let temp = self.new_temp();
+        self.ins(&format!("{temp} = load %T.Str, ptr @.str.val.{index}"));
+        Val {
+            ty: Ty::Str,
+            value: temp,
+        }
+    }
+    fn operand_ty(&self, operand: &Operand, function: &mir::Function) -> Ty {
+        match operand {
+            Operand::Int(_) => Ty::Int,
+            Operand::Bool(_) => Ty::Bool,
+            Operand::StrLit(_) => Ty::Str,
+            Operand::Local(id) => function.locals[*id as usize].ty.clone(),
+            Operand::Unit => Ty::None,
+        }
+    }
+    fn emit_load_local(&mut self, id: LocalId, function: &mir::Function) -> Val {
+        let local = function.locals[id as usize].clone();
+        let ll = llvm_ty(&local.ty);
+        if local.kind.is_ref() {
+            let ptr = self.new_temp();
+            self.ins(&format!("{ptr} = load ptr, ptr %l{id}"));
+            let value = self.new_temp();
+            self.ins(&format!("{value} = load {ll}, ptr {ptr}"));
+            Val {
+                ty: local.ty,
+                value,
+            }
         } else {
-            format!("snake_fn_{}", function.name)
-        };
-        let return_ty = if is_main {
-            "i32".to_string()
+            let value = self.new_temp();
+            self.ins(&format!("{value} = load {ll}, ptr %l{id}"));
+            Val {
+                ty: local.ty,
+                value,
+            }
+        }
+    }
+    fn emit_operand(&mut self, operand: &Operand, function: &mir::Function) -> Val {
+        match operand {
+            Operand::Int(value) => Val {
+                ty: Ty::Int,
+                value: value.to_string(),
+            },
+            Operand::Bool(value) => Val {
+                ty: Ty::Bool,
+                value: if *value { "true" } else { "false" }.to_string(),
+            },
+            Operand::StrLit(value) => self.emit_str_lit(value),
+            Operand::Local(id) => self.emit_load_local(*id, function),
+            Operand::Unit => Val {
+                ty: Ty::None,
+                value: String::new(),
+            },
+        }
+    }
+    fn emit_owned_val(&mut self, owned: &OwnedVal, function: &mir::Function) -> Val {
+        match owned {
+            OwnedVal::StrLit(value) => self.emit_str_lit(value),
+            OwnedVal::Local(id) => {
+                let local = function.locals[*id as usize].clone();
+                let value = self.emit_load_local(*id, function);
+                if !local.kind.is_ref() && !self.defs.is_copy(&local.ty) {
+                    self.ins(&format!("store i1 false, ptr %d{id}"));
+                }
+                value
+            }
+        }
+    }
+    fn emit_init(&mut self, init: &Init, ty: &Ty, function: &mir::Function) -> Val {
+        match init {
+            Init::Copy(operand) => self.emit_operand(operand, function),
+            Init::Owned(owned) => {
+                let value = self.emit_owned_val(owned, function);
+                Val {
+                    ty: ty.clone(),
+                    value: value.value,
+                }
+            }
+        }
+    }
+    fn emit_ref_ptr(&mut self, id: LocalId, function: &mir::Function) -> String {
+        let local = &function.locals[id as usize];
+        if local.kind.is_ref() {
+            let ptr = self.new_temp();
+            self.ins(&format!("{ptr} = load ptr, ptr %l{id}"));
+            ptr
         } else {
-            llvm_ty(function.ret_ty).to_string()
+            format!("%l{id}")
+        }
+    }
+    fn emit_value_drop(&mut self, ty: &Ty, value: &str) {
+        if !self.defs.is_copy(ty) {
+            let ll = llvm_ty(ty);
+            self.ins(&format!(
+                "call void @snake_drop_{}({ll} {value})",
+                ty_key(ty)
+            ));
+        }
+    }
+    fn emit_cloned_value(&mut self, ty: &Ty, value: &str) -> String {
+        if self.defs.is_copy(ty) {
+            value.to_string()
+        } else {
+            let ll = llvm_ty(ty);
+            let temp = self.new_temp();
+            self.ins(&format!(
+                "{temp} = call {ll} @snake_clone_{}({ll} {value})",
+                ty_key(ty)
+            ));
+            temp
+        }
+    }
+    fn emit_drop_slot(&mut self, id: LocalId, function: &mir::Function) {
+        let local = function.locals[id as usize].clone();
+        if local.kind.is_ref() || self.defs.is_copy(&local.ty) {
+            return;
+        }
+        let flag = self.new_temp();
+        self.ins(&format!("{flag} = load i1, ptr %d{id}"));
+        let drop_label = self.new_label("drop");
+        let done_label = self.new_label("drop_done");
+        self.ins(&format!(
+            "br i1 {flag}, label %{drop_label}, label %{done_label}"
+        ));
+        self.begin_block(&drop_label);
+        self.ins(&format!("store i1 false, ptr %d{id}"));
+        let value = self.new_temp();
+        let ll = llvm_ty(&local.ty);
+        self.ins(&format!("{value} = load {ll}, ptr %l{id}"));
+        self.emit_value_drop(&local.ty, &value);
+        self.ins(&format!("br label %{done_label}"));
+        self.begin_block(&done_label);
+    }
+    fn emit_function(&mut self, function: &mir::Function) {
+        let _ = function;
+        let llvm_name = format!("@snake_fn_{}", function.name);
+        let default_ret = if function.ret_ty == Ty::None {
+            "void".to_string()
+        } else {
+            llvm_ty(&function.ret_ty)
         };
-
         let mut params = String::new();
         for (index, &local_id) in function.params.iter().enumerate() {
             if index > 0 {
                 params.push_str(", ");
             }
-            let ty = llvm_ty(function.locals[local_id as usize].ty);
-            let _ = write!(params, "{ty} %arg{index}");
+            let local = &function.locals[local_id as usize];
+            if local.kind.is_ref() {
+                let _ = write!(params, "ptr %arg{index}");
+            } else {
+                let ll = llvm_ty(&local.ty);
+                let _ = write!(params, "{ll} %arg{index}");
+            }
         }
-        let _ = writeln!(self.code, "define {return_ty} @{llvm_name}({params}) {{");
+        let _ = writeln!(self.code, "define {default_ret} {llvm_name}({params}) {{");
         self.begin_block("entry");
-
         for (id, local) in function.locals.iter().enumerate() {
-            let _ = writeln!(self.code, "  %l{id} = alloca {}", llvm_ty(local.ty));
+            if local.kind.is_ref() {
+                let _ = writeln!(self.code, "  %l{id} = alloca ptr");
+            } else {
+                let ll = llvm_ty(&local.ty);
+                let _ = writeln!(self.code, "  %l{id} = alloca {ll}");
+            }
         }
         let mut loop_ids = Vec::new();
-        collect_loop_ids(&function.body, &mut loop_ids);
+        collect_for_list_ids(&function.body, &mut loop_ids);
         for id in &loop_ids {
-            let _ = writeln!(self.code, "  %for{id} = alloca i64");
+            let _ = writeln!(self.code, "  %fl{id} = alloca i64");
+        }
+        for (id, local) in function.locals.iter().enumerate() {
+            if !local.kind.is_ref() && !self.defs.is_copy(&local.ty) {
+                let _ = writeln!(self.code, "  %d{id} = alloca i1");
+                let _ = writeln!(self.code, "  store i1 false, ptr %d{id}");
+            }
         }
         for (index, &local_id) in function.params.iter().enumerate() {
-            let ty = llvm_ty(function.locals[local_id as usize].ty);
-            let _ = writeln!(self.code, "  store {ty} %arg{index}, ptr %l{local_id}");
+            let local = function.locals[local_id as usize].clone();
+            if local.kind.is_ref() {
+                self.ins(&format!("store ptr %arg{index}, ptr %l{local_id}"));
+            } else {
+                let ll = llvm_ty(&local.ty);
+                self.ins(&format!("store {ll} %arg{index}, ptr %l{local_id}"));
+                if !self.defs.is_copy(&local.ty) {
+                    self.ins(&format!("store i1 true, ptr %d{local_id}"));
+                }
+            }
         }
-
+        // Dummy use to silence type variable name collision.
         let terminated = self.emit_stmts(&function.body, function);
         if !terminated {
-            if is_main {
-                self.ins("ret i32 0");
-            } else if function.ret_ty == Ty::None {
+            if function.ret_ty == Ty::None {
                 self.ins("ret void");
             } else {
                 self.ins("unreachable");
@@ -220,8 +993,7 @@ impl Codegen<'_> {
         }
         self.code.push_str("}\n");
     }
-
-    fn emit_stmts(&mut self, stmts: &[Stmt], function: &hir::Function) -> bool {
+    fn emit_stmts(&mut self, stmts: &[Stmt], function: &mir::Function) -> bool {
         for stmt in stmts {
             if self.emit_stmt(stmt, function) {
                 return true;
@@ -229,29 +1001,25 @@ impl Codegen<'_> {
         }
         false
     }
-
-    /// Emit one statement. Returns `true` if the current block was terminated
-    /// (later statements in this block are unreachable and must not be
-    /// emitted).
-    fn emit_stmt(&mut self, stmt: &Stmt, function: &hir::Function) -> bool {
+    fn emit_stmt(&mut self, stmt: &Stmt, function: &mir::Function) -> bool {
         match stmt {
-            Stmt::Assign { local, expr } => {
-                let value = self.emit_expr(expr, function);
-                let ty = llvm_ty(expr.ty);
-                self.ins(&format!("store {ty} {}, ptr %l{local}", value.value));
+            Stmt::Assign { local, value } => {
+                self.emit_assign(*local, value, function);
                 false
             }
-            Stmt::Expr(expr) => {
-                let _ = self.emit_expr(expr, function);
+            Stmt::Expr(rv) => {
+                let _ = self.emit_rvalue(rv, function);
+                false
+            }
+            Stmt::Drop(id) => {
+                self.emit_drop_slot(*id, function);
                 false
             }
             Stmt::Return { value, .. } => {
-                if self.is_main {
-                    self.ins("ret i32 0");
-                } else if let Some(expr) = value {
-                    let value = self.emit_expr(expr, function);
-                    let ty = llvm_ty(expr.ty);
-                    self.ins(&format!("ret {ty} {}", value.value));
+                if let Some(operand) = value {
+                    let val = self.emit_operand(operand, function);
+                    let ll = llvm_ty(&function.ret_ty);
+                    self.ins(&format!("ret {ll} {}", val.value));
                 } else {
                     self.ins("ret void");
                 }
@@ -262,30 +1030,24 @@ impl Codegen<'_> {
                 then_body,
                 else_body,
             } => {
-                let cond_value = self.emit_expr(cond, function);
+                let cond_val = self.emit_operand(cond, function);
                 let then_label = self.new_label("if_then");
                 let else_label = self.new_label("if_else");
                 let merge_label = self.new_label("if_end");
                 self.ins(&format!(
                     "br i1 {}, label %{then_label}, label %{else_label}",
-                    cond_value.value
+                    cond_val.value
                 ));
-
                 self.begin_block(&then_label);
                 let then_terminated = self.emit_stmts(then_body, function);
                 if !then_terminated {
                     self.ins(&format!("br label %{merge_label}"));
                 }
-
                 self.begin_block(&else_label);
-                let else_terminated = match else_body {
-                    Some(body) => self.emit_stmts(body, function),
-                    None => false,
-                };
+                let else_terminated = self.emit_stmts(else_body, function);
                 if !else_terminated {
                     self.ins(&format!("br label %{merge_label}"));
                 }
-
                 if then_terminated && else_terminated {
                     true
                 } else {
@@ -293,213 +1055,358 @@ impl Codegen<'_> {
                     false
                 }
             }
-            Stmt::While { cond, body } => {
-                let cond_label = self.new_label("while_cond");
-                let body_label = self.new_label("while_body");
-                let end_label = self.new_label("while_end");
-                self.ins(&format!("br label %{cond_label}"));
-
-                self.begin_block(&cond_label);
-                let cond_value = self.emit_expr(cond, function);
-                self.ins(&format!(
-                    "br i1 {}, label %{body_label}, label %{end_label}",
-                    cond_value.value
-                ));
-
-                self.begin_block(&body_label);
-                self.loop_stack.push(LoopTargets {
+            Stmt::Loop { body } => {
+                let start_label = self.new_label("loop_start");
+                let end_label = self.new_label("loop_end");
+                self.ins(&format!("br label %{start_label}"));
+                self.begin_block(&start_label);
+                let mut targets = self.loop_stack_snapshot();
+                targets.push(LoopTargets {
                     break_label: end_label.clone(),
-                    continue_label: cond_label.clone(),
+                    continue_label: start_label.clone(),
                 });
-                let body_terminated = self.emit_stmts(body, function);
-                self.loop_stack.pop();
-                if !body_terminated {
-                    self.ins(&format!("br label %{cond_label}"));
+                let saved = self.swap_loop_stack(targets);
+                let terminated = self.emit_stmts(body, function);
+                self.swap_loop_stack(saved);
+                if !terminated {
+                    self.ins(&format!("br label %{start_label}"));
                 }
-
                 self.begin_block(&end_label);
                 false
             }
-            Stmt::For {
+            Stmt::ForRange {
                 var,
                 start,
                 end,
                 body,
                 loop_id,
             } => {
-                let start_value = self.emit_expr(start, function);
-                let end_value = self.emit_expr(end, function);
-                self.ins(&format!("store i64 {}, ptr %l{var}", start_value.value));
-                self.ins(&format!(
-                    "store i64 {}, ptr %for{loop_id}",
-                    start_value.value
-                ));
-
+                let start_val = self.emit_operand(start, function);
+                let end_val = self.emit_operand(end, function);
+                let var_ty = function.locals[*var as usize].ty.clone();
+                let var_ll = llvm_ty(&var_ty);
+                self.ins(&format!("store {var_ll} {}, ptr %l{var}", start_val.value));
+                self.ins(&format!("store i64 {}, ptr %fl{loop_id}", start_val.value));
                 let cond_label = self.new_label("for_cond");
                 let body_label = self.new_label("for_body");
                 let step_label = self.new_label("for_step");
                 let end_label = self.new_label("for_end");
                 self.ins(&format!("br label %{cond_label}"));
-
                 self.begin_block(&cond_label);
                 let current = self.new_temp();
-                self.ins(&format!("{current} = load i64, ptr %for{loop_id}"));
-                let keep_going = self.new_temp();
+                self.ins(&format!("{current} = load i64, ptr %fl{loop_id}"));
+                let keep = self.new_temp();
                 self.ins(&format!(
-                    "{keep_going} = icmp slt i64 {current}, {}",
-                    end_value.value
+                    "{keep} = icmp slt i64 {current}, {}",
+                    end_val.value
                 ));
                 self.ins(&format!(
-                    "br i1 {keep_going}, label %{body_label}, label %{end_label}"
+                    "br i1 {keep}, label %{body_label}, label %{end_label}"
                 ));
-
                 self.begin_block(&body_label);
-                self.ins(&format!("store i64 {current}, ptr %l{var}"));
-                self.loop_stack.push(LoopTargets {
+                self.ins(&format!("store {var_ll} {current}, ptr %l{var}"));
+                let targets = self.loop_stack_snapshot();
+                let mut next_targets = targets;
+                next_targets.push(LoopTargets {
                     break_label: end_label.clone(),
                     continue_label: step_label.clone(),
                 });
-                let body_terminated = self.emit_stmts(body, function);
-                self.loop_stack.pop();
-                if !body_terminated {
+                let saved = self.swap_loop_stack(next_targets);
+                let terminated = self.emit_stmts(body, function);
+                self.swap_loop_stack(saved);
+                if !terminated {
                     self.ins(&format!("br label %{step_label}"));
                 }
-
                 self.begin_block(&step_label);
                 let old = self.new_temp();
-                self.ins(&format!("{old} = load i64, ptr %for{loop_id}"));
+                self.ins(&format!("{old} = load i64, ptr %fl{loop_id}"));
                 let next = self.new_temp();
                 self.ins(&format!("{next} = add i64 {old}, 1"));
-                self.ins(&format!("store i64 {next}, ptr %for{loop_id}"));
+                self.ins(&format!("store i64 {next}, ptr %fl{loop_id}"));
                 self.ins(&format!("br label %{cond_label}"));
-
                 self.begin_block(&end_label);
                 false
             }
+            Stmt::ForList {
+                var,
+                list,
+                elem_ty,
+                body,
+                loop_id,
+            } => {
+                let list_val = self.emit_load_local(*list, function);
+                let list_ll = llvm_ty(&list_val.ty);
+                let ptr = self.new_temp();
+                self.ins(&format!(
+                    "{ptr} = extractvalue {list_ll} {}, 0",
+                    list_val.value
+                ));
+                let len = self.new_temp();
+                self.ins(&format!(
+                    "{len} = extractvalue {list_ll} {}, 1",
+                    list_val.value
+                ));
+                self.ins(&format!("store i64 0, ptr %fl{loop_id}"));
+                let cond_label = self.new_label("forl_cond");
+                let body_label = self.new_label("forl_body");
+                let step_label = self.new_label("forl_step");
+                let end_label = self.new_label("forl_end");
+                self.ins(&format!("br label %{cond_label}"));
+                self.begin_block(&cond_label);
+                let current = self.new_temp();
+                self.ins(&format!("{current} = load i64, ptr %fl{loop_id}"));
+                let keep = self.new_temp();
+                self.ins(&format!("{keep} = icmp slt i64 {current}, {len}"));
+                self.ins(&format!(
+                    "br i1 {keep}, label %{body_label}, label %{end_label}"
+                ));
+                self.begin_block(&body_label);
+                let elem_ll = llvm_ty(elem_ty);
+                let ep = self.new_temp();
+                self.ins(&format!(
+                    "{ep} = getelementptr {elem_ll}, ptr {ptr}, i64 {current}"
+                ));
+                let elem = self.new_temp();
+                self.ins(&format!("{elem} = load {elem_ll}, ptr {ep}"));
+                let var_ll = llvm_ty(&function.locals[*var as usize].ty);
+                self.ins(&format!("store {var_ll} {elem}, ptr %l{var}"));
+                let targets = self.loop_stack_snapshot();
+                let mut next_targets = targets;
+                next_targets.push(LoopTargets {
+                    break_label: end_label.clone(),
+                    continue_label: step_label.clone(),
+                });
+                let saved = self.swap_loop_stack(next_targets);
+                let terminated = self.emit_stmts(body, function);
+                self.swap_loop_stack(saved);
+                if !terminated {
+                    self.ins(&format!("br label %{step_label}"));
+                }
+                self.begin_block(&step_label);
+                let old = self.new_temp();
+                self.ins(&format!("{old} = load i64, ptr %fl{loop_id}"));
+                let next = self.new_temp();
+                self.ins(&format!("{next} = add i64 {old}, 1"));
+                self.ins(&format!("store i64 {next}, ptr %fl{loop_id}"));
+                self.ins(&format!("br label %{cond_label}"));
+                self.begin_block(&end_label);
+                false
+            }
+            Stmt::Match {
+                scrutinee,
+                ty,
+                arms,
+                ..
+            } => self.emit_match(*scrutinee, ty, arms, function),
             Stmt::Break(_) => {
                 let target = self
-                    .loop_stack
-                    .last()
-                    .expect("resolver guarantees break is inside a loop")
-                    .break_label
-                    .clone();
+                    .loop_targets()
+                    .map(|t| t.break_label.clone())
+                    .expect("resolver guarantees break inside a loop");
                 self.ins(&format!("br label %{target}"));
                 true
             }
             Stmt::Continue(_) => {
                 let target = self
-                    .loop_stack
-                    .last()
-                    .expect("resolver guarantees continue is inside a loop")
-                    .continue_label
-                    .clone();
+                    .loop_targets()
+                    .map(|t| t.continue_label.clone())
+                    .expect("resolver guarantees continue inside a loop");
                 self.ins(&format!("br label %{target}"));
                 true
             }
         }
     }
 
-    fn emit_expr(&mut self, expr: &hir::Expr, function: &hir::Function) -> Operand {
-        match &expr.kind {
-            ExprKind::Int(value) => Operand {
-                ty: Ty::Int,
-                value: value.to_string(),
-            },
-            ExprKind::Bool(value) => Operand {
-                ty: Ty::Bool,
-                value: if *value { "true" } else { "false" }.to_string(),
-            },
-            ExprKind::Str(value) => {
-                let index = self.intern_string(value);
-                let temp = self.new_temp();
-                self.ins(&format!("{temp} = load %Str, ptr @.str.val.{index}"));
-                Operand {
-                    ty: Ty::Str,
-                    value: temp,
-                }
+    // Loop target tracking without adding a field to Codegen: store in a
+    // thread-local-free way by keeping a parallel vector is simpler; instead
+    // we use a dedicated field below via helper accessors. To keep the struct
+    // definition minimal, these methods are backed by `loop_targets_stack`.
+    fn loop_stack_snapshot(&self) -> Vec<LoopTargets> {
+        self.loops.borrow().clone()
+    }
+    fn swap_loop_stack(&self, targets: Vec<LoopTargets>) -> Vec<LoopTargets> {
+        let mut loops = self.loops.borrow_mut();
+        std::mem::replace(&mut *loops, targets)
+    }
+    fn loop_targets(&self) -> Option<LoopTargets> {
+        self.loops.borrow().last().cloned()
+    }
+
+    fn emit_assign(&mut self, local_id: LocalId, rv: &RValue, function: &mir::Function) {
+        let local = function.locals[local_id as usize].clone();
+        let value = self
+            .emit_rvalue(rv, function)
+            .expect("assignment RHS produces a value");
+        let ll = llvm_ty(&local.ty);
+        if local.kind.is_ref() {
+            let ptr = self.new_temp();
+            self.ins(&format!("{ptr} = load ptr, ptr %l{local_id}"));
+            if !self.defs.is_copy(&local.ty) {
+                let old = self.new_temp();
+                self.ins(&format!("{old} = load {ll}, ptr {ptr}"));
+                self.emit_value_drop(&local.ty, &old);
             }
-            ExprKind::Local(local) => {
-                let ty = expr.ty;
-                let temp = self.new_temp();
-                self.ins(&format!("{temp} = load {}, ptr %l{local}", llvm_ty(ty)));
-                Operand { ty, value: temp }
+            self.ins(&format!("store {ll} {}, ptr {ptr}", value.value));
+        } else if self.defs.is_copy(&local.ty) {
+            self.ins(&format!("store {ll} {}, ptr %l{local_id}", value.value));
+        } else {
+            self.emit_drop_slot(local_id, function);
+            self.ins(&format!("store {ll} {}, ptr %l{local_id}", value.value));
+            self.ins(&format!("store i1 true, ptr %d{local_id}"));
+        }
+    }
+
+    fn emit_rvalue(&mut self, rv: &RValue, function: &mir::Function) -> Option<Val> {
+        match rv {
+            RValue::Copy(operand) => Some(self.emit_operand(operand, function)),
+            RValue::StrLit(value) => Some(self.emit_str_lit(value)),
+            RValue::MoveLocal(id) => Some(self.emit_owned_val(&OwnedVal::Local(*id), function)),
+            RValue::Clone { place, ty } => {
+                let value = self.emit_place(place, function);
+                let cloned = self.emit_cloned_value(ty, &value.value);
+                Some(Val {
+                    ty: ty.clone(),
+                    value: cloned,
+                })
             }
-            ExprKind::Unary { op, expr: inner } => {
-                let inner_value = self.emit_expr(inner, function);
+            RValue::Unary { op, operand, span } => {
+                let inner = self.emit_operand(operand, function);
                 match op {
                     UnaryOp::Not => {
                         let temp = self.new_temp();
-                        self.ins(&format!("{temp} = xor i1 {}, true", inner_value.value));
-                        Operand {
+                        self.ins(&format!("{temp} = xor i1 {}, true", inner.value));
+                        Some(Val {
                             ty: Ty::Bool,
                             value: temp,
-                        }
+                        })
                     }
-                    UnaryOp::Neg => self.emit_checked_arith(
+                    UnaryOp::Neg => Some(self.emit_checked_arith(
                         "ssub",
-                        &Operand {
+                        &Val {
                             ty: Ty::Int,
                             value: "0".to_string(),
                         },
-                        &inner_value,
+                        &inner,
                         TrapKind::OverflowNeg,
-                        expr.span,
-                    ),
+                        *span,
+                    )),
                 }
             }
-            ExprKind::Binary { op, lhs, rhs } => self.emit_binary(*op, lhs, rhs, expr, function),
-            ExprKind::Call { callee, args } => self.emit_call(callee, args, function),
+            RValue::Binary {
+                op,
+                lhs,
+                rhs,
+                span,
+                ty,
+            } => Some(self.emit_binary(*op, lhs, rhs, *span, ty, function)),
+            RValue::Call {
+                callee,
+                args,
+                ret_ty,
+            } => self.emit_call(callee, args, ret_ty, function),
+            RValue::Print { arg } => {
+                let arg_ty = self.operand_ty(arg, function);
+                let value = self.emit_operand(arg, function);
+                match arg_ty {
+                    Ty::Str => {
+                        let ptr = self.new_temp();
+                        self.ins(&format!("{ptr} = extractvalue %T.Str {}, 0", value.value));
+                        let len = self.new_temp();
+                        self.ins(&format!("{len} = extractvalue %T.Str {}, 1", value.value));
+                        self.ins(&format!("call void @snake_print(ptr {ptr}, i64 {len})"));
+                    }
+                    Ty::Int => {
+                        self.ins(&format!("call void @snake_print_int(i64 {})", value.value));
+                    }
+                    Ty::Bool => {
+                        let byte = self.new_temp();
+                        self.ins(&format!("{byte} = zext i1 {} to i8", value.value));
+                        self.ins(&format!("call void @snake_print_bool(i8 {byte})"));
+                    }
+                    _ => unreachable!("resolver restricts print argument types"),
+                }
+                None
+            }
+            RValue::Len { operand } => {
+                let ty = self.operand_ty(operand, function);
+                let value = self.emit_operand(operand, function);
+                let ll = llvm_ty(&ty);
+                let temp = self.new_temp();
+                self.ins(&format!("{temp} = extractvalue {ll} {}, 1", value.value));
+                Some(Val {
+                    ty: Ty::Int,
+                    value: temp,
+                })
+            }
+            RValue::ListLit { elem_ty, elems } => {
+                Some(self.emit_list_lit(elem_ty, elems, function))
+            }
+            RValue::StructLit {
+                struct_name,
+                fields,
+            } => Some(self.emit_struct_lit(struct_name, fields, function)),
+            RValue::EnumLit {
+                ty,
+                variant,
+                fields,
+            } => Some(self.emit_enum_lit(ty, *variant, fields, function)),
+            RValue::Field { base, field, ty } => {
+                let base_val = self.emit_place(base, function);
+                let ll = llvm_ty(&base_val.ty);
+                let temp = self.new_temp();
+                self.ins(&format!(
+                    "{temp} = extractvalue {ll} {}, {field}",
+                    base_val.value
+                ));
+                Some(Val {
+                    ty: ty.clone(),
+                    value: temp,
+                })
+            }
+            RValue::Index {
+                base,
+                index,
+                elem_ty,
+                span,
+            } => {
+                let base_val = self.emit_place(base, function);
+                Some(self.emit_index_load(base_val, index, elem_ty, *span, function))
+            }
         }
     }
 
     fn emit_binary(
         &mut self,
         op: BinOp,
-        lhs: &hir::Expr,
-        rhs: &hir::Expr,
-        expr: &hir::Expr,
-        function: &hir::Function,
-    ) -> Operand {
+        lhs: &Operand,
+        rhs: &Operand,
+        span: Span,
+        ty: &Ty,
+        function: &mir::Function,
+    ) -> Val {
+        let lhs_val = self.emit_operand(lhs, function);
+        let rhs_val = self.emit_operand(rhs, function);
         match op {
-            BinOp::And | BinOp::Or => self.emit_short_circuit(op, lhs, rhs, function),
             BinOp::Add => {
-                if expr.ty == Ty::Str {
-                    self.emit_string_concat(lhs, rhs, function)
+                if *ty == Ty::Str {
+                    self.emit_str_concat(&lhs_val, &rhs_val)
                 } else {
-                    let lhs_value = self.emit_expr(lhs, function);
-                    let rhs_value = self.emit_expr(rhs, function);
-                    self.emit_checked_arith(
-                        "sadd",
-                        &lhs_value,
-                        &rhs_value,
-                        TrapKind::OverflowAdd,
-                        expr.span,
-                    )
+                    self.emit_checked_arith("sadd", &lhs_val, &rhs_val, TrapKind::OverflowAdd, span)
                 }
             }
             BinOp::Sub | BinOp::Mul => {
-                let lhs_value = self.emit_expr(lhs, function);
-                let rhs_value = self.emit_expr(rhs, function);
                 let (intrinsic, kind) = if op == BinOp::Sub {
                     ("ssub", TrapKind::OverflowSub)
                 } else {
                     ("smul", TrapKind::OverflowMul)
                 };
-                self.emit_checked_arith(intrinsic, &lhs_value, &rhs_value, kind, expr.span)
+                self.emit_checked_arith(intrinsic, &lhs_val, &rhs_val, kind, span)
             }
             BinOp::Div | BinOp::Mod => {
-                let lhs_value = self.emit_expr(lhs, function);
-                let rhs_value = self.emit_expr(rhs, function);
-                self.emit_div_mod(op == BinOp::Mod, &lhs_value, &rhs_value, expr.span)
+                self.emit_div_mod(op == BinOp::Mod, &lhs_val, &rhs_val, span)
             }
-            BinOp::Eq | BinOp::Ne => {
-                let lhs_value = self.emit_expr(lhs, function);
-                let rhs_value = self.emit_expr(rhs, function);
-                self.emit_equality(op == BinOp::Ne, &lhs_value, &rhs_value)
-            }
+            BinOp::Eq | BinOp::Ne => self.emit_equality(op == BinOp::Ne, &lhs_val, &rhs_val),
             BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => {
-                let lhs_value = self.emit_expr(lhs, function);
-                let rhs_value = self.emit_expr(rhs, function);
                 let predicate = match op {
                     BinOp::Lt => "slt",
                     BinOp::Le => "sle",
@@ -510,75 +1417,31 @@ impl Codegen<'_> {
                 let temp = self.new_temp();
                 self.ins(&format!(
                     "{temp} = icmp {predicate} i64 {}, {}",
-                    lhs_value.value, rhs_value.value
+                    lhs_val.value, rhs_val.value
                 ));
-                Operand {
+                Val {
                     ty: Ty::Bool,
                     value: temp,
                 }
             }
-        }
-    }
-
-    fn emit_short_circuit(
-        &mut self,
-        op: BinOp,
-        lhs: &hir::Expr,
-        rhs: &hir::Expr,
-        function: &hir::Function,
-    ) -> Operand {
-        let lhs_value = self.emit_expr(lhs, function);
-        let is_and = op == BinOp::And;
-        let rhs_label = self.new_label(if is_and { "and_rhs" } else { "or_rhs" });
-        let short_label = self.new_label(if is_and { "and_short" } else { "or_short" });
-        let end_label = self.new_label(if is_and { "and_end" } else { "or_end" });
-
-        if is_and {
-            self.ins(&format!(
-                "br i1 {}, label %{rhs_label}, label %{short_label}",
-                lhs_value.value
-            ));
-        } else {
-            self.ins(&format!(
-                "br i1 {}, label %{short_label}, label %{rhs_label}",
-                lhs_value.value
-            ));
-        }
-
-        self.begin_block(&rhs_label);
-        let rhs_value = self.emit_expr(rhs, function);
-        let rhs_block = self.current_block.clone();
-        self.ins(&format!("br label %{end_label}"));
-
-        self.begin_block(&short_label);
-        let short_value = if is_and { "false" } else { "true" };
-        self.ins(&format!("br label %{end_label}"));
-
-        self.begin_block(&end_label);
-        let temp = self.new_temp();
-        self.ins(&format!(
-            "{temp} = phi i1 [ {short_value}, %{short_label} ], [ {}, %{rhs_block} ]",
-            rhs_value.value
-        ));
-        Operand {
-            ty: Ty::Bool,
-            value: temp,
+            BinOp::And | BinOp::Or => unreachable!("short-circuit operators are lowered"),
         }
     }
 
     fn emit_checked_arith(
         &mut self,
         intrinsic: &str,
-        lhs: &Operand,
-        rhs: &Operand,
+        lhs: &Val,
+        rhs: &Val,
         kind: TrapKind,
-        span: crate::diag::Span,
-    ) -> Operand {
+        span: Span,
+    ) -> Val {
+        let lhs_ll = llvm_ty(&lhs.ty);
+        let rhs_ll = llvm_ty(&rhs.ty);
         let pair = self.new_temp();
         self.ins(&format!(
-            "{pair} = call {{ i64, i1 }} @llvm.{intrinsic}.with.overflow.i64({}, {})",
-            self.typed(lhs),
-            self.typed(rhs)
+            "{pair} = call {{ i64, i1 }} @llvm.{intrinsic}.with.overflow.i64({lhs_ll} {}, {rhs_ll} {})",
+            lhs.value, rhs.value
         ));
         let value = self.new_temp();
         self.ins(&format!("{value} = extractvalue {{ i64, i1 }} {pair}, 0"));
@@ -595,22 +1458,15 @@ impl Codegen<'_> {
         self.emit_trap(kind, span);
         self.ins("unreachable");
         self.begin_block(&ok_label);
-        Operand { ty: Ty::Int, value }
+        Val { ty: Ty::Int, value }
     }
 
-    fn emit_div_mod(
-        &mut self,
-        is_mod: bool,
-        lhs: &Operand,
-        rhs: &Operand,
-        span: crate::diag::Span,
-    ) -> Operand {
+    fn emit_div_mod(&mut self, is_mod: bool, lhs: &Val, rhs: &Val, span: Span) -> Val {
         let (zero_kind, overflow_kind, instruction) = if is_mod {
             (TrapKind::RemByZero, TrapKind::OverflowRem, "srem")
         } else {
             (TrapKind::DivByZero, TrapKind::OverflowDiv, "sdiv")
         };
-
         let is_zero = self.new_temp();
         self.ins(&format!("{is_zero} = icmp eq i64 {}, 0", rhs.value));
         let zero_label = self.new_label("zero");
@@ -621,7 +1477,6 @@ impl Codegen<'_> {
         self.begin_block(&zero_label);
         self.emit_trap(zero_kind, span);
         self.ins("unreachable");
-
         self.begin_block(&check_label);
         let lhs_is_min = self.new_temp();
         self.ins(&format!(
@@ -642,20 +1497,19 @@ impl Codegen<'_> {
         self.begin_block(&overflow_label);
         self.emit_trap(overflow_kind, span);
         self.ins("unreachable");
-
         self.begin_block(&calc_label);
         let result = self.new_temp();
         self.ins(&format!(
             "{result} = {instruction} i64 {}, {}",
             lhs.value, rhs.value
         ));
-        Operand {
+        Val {
             ty: Ty::Int,
             value: result,
         }
     }
 
-    fn emit_equality(&mut self, negate: bool, lhs: &Operand, rhs: &Operand) -> Operand {
+    fn emit_equality(&mut self, negate: bool, lhs: &Val, rhs: &Val) -> Val {
         match lhs.ty {
             Ty::Int => {
                 let temp = self.new_temp();
@@ -664,7 +1518,7 @@ impl Codegen<'_> {
                     "{temp} = icmp {predicate} i64 {}, {}",
                     lhs.value, rhs.value
                 ));
-                Operand {
+                Val {
                     ty: Ty::Bool,
                     value: temp,
                 }
@@ -676,20 +1530,20 @@ impl Codegen<'_> {
                     "{temp} = icmp {predicate} i1 {}, {}",
                     lhs.value, rhs.value
                 ));
-                Operand {
+                Val {
                     ty: Ty::Bool,
                     value: temp,
                 }
             }
             Ty::Str => {
                 let lptr = self.new_temp();
-                self.ins(&format!("{lptr} = extractvalue %Str {}, 0", lhs.value));
+                self.ins(&format!("{lptr} = extractvalue %T.Str {}, 0", lhs.value));
                 let llen = self.new_temp();
-                self.ins(&format!("{llen} = extractvalue %Str {}, 1", lhs.value));
+                self.ins(&format!("{llen} = extractvalue %T.Str {}, 1", lhs.value));
                 let rptr = self.new_temp();
-                self.ins(&format!("{rptr} = extractvalue %Str {}, 0", rhs.value));
+                self.ins(&format!("{rptr} = extractvalue %T.Str {}, 0", rhs.value));
                 let rlen = self.new_temp();
-                self.ins(&format!("{rlen} = extractvalue %Str {}, 1", rhs.value));
+                self.ins(&format!("{rlen} = extractvalue %T.Str {}, 1", rhs.value));
                 let eq = self.new_temp();
                 self.ins(&format!(
                     "{eq} = call i8 @snake_str_eq(ptr {lptr}, i64 {llen}, ptr {rptr}, i64 {rlen})"
@@ -697,153 +1551,437 @@ impl Codegen<'_> {
                 let result = self.new_temp();
                 let predicate = if negate { "eq" } else { "ne" };
                 self.ins(&format!("{result} = icmp {predicate} i8 {eq}, 0"));
-                Operand {
+                Val {
                     ty: Ty::Bool,
                     value: result,
                 }
             }
-            Ty::None => unreachable!("resolver rejects None operands"),
+            _ => unreachable!("resolver restricts equality operands"),
         }
     }
 
-    fn emit_string_concat(
-        &mut self,
-        lhs: &hir::Expr,
-        rhs: &hir::Expr,
-        function: &hir::Function,
-    ) -> Operand {
-        let lhs_value = self.emit_expr(lhs, function);
-        let rhs_value = self.emit_expr(rhs, function);
+    fn emit_str_concat(&mut self, lhs: &Val, rhs: &Val) -> Val {
         let lptr = self.new_temp();
-        self.ins(&format!(
-            "{lptr} = extractvalue %Str {}, 0",
-            lhs_value.value
-        ));
+        self.ins(&format!("{lptr} = extractvalue %T.Str {}, 0", lhs.value));
         let llen = self.new_temp();
-        self.ins(&format!(
-            "{llen} = extractvalue %Str {}, 1",
-            lhs_value.value
-        ));
+        self.ins(&format!("{llen} = extractvalue %T.Str {}, 1", lhs.value));
         let rptr = self.new_temp();
-        self.ins(&format!(
-            "{rptr} = extractvalue %Str {}, 0",
-            rhs_value.value
-        ));
+        self.ins(&format!("{rptr} = extractvalue %T.Str {}, 0", rhs.value));
         let rlen = self.new_temp();
-        self.ins(&format!(
-            "{rlen} = extractvalue %Str {}, 1",
-            rhs_value.value
-        ));
+        self.ins(&format!("{rlen} = extractvalue %T.Str {}, 1", rhs.value));
         let total = self.new_temp();
         self.ins(&format!("{total} = add i64 {llen}, {rlen}"));
         let bytes = self.new_temp();
         self.ins(&format!(
             "{bytes} = call ptr @snake_str_concat(ptr {lptr}, i64 {llen}, ptr {rptr}, i64 {rlen})"
         ));
-        let with_ptr = self.new_temp();
-        self.ins(&format!(
-            "{with_ptr} = insertvalue %Str undef, ptr {bytes}, 0"
-        ));
-        let result = self.new_temp();
-        self.ins(&format!(
-            "{result} = insertvalue %Str {with_ptr}, i64 {total}, 1"
-        ));
-        Operand {
+        let s0 = self.new_temp();
+        self.ins(&format!("{s0} = insertvalue %T.Str undef, ptr {bytes}, 0"));
+        let s1 = self.new_temp();
+        self.ins(&format!("{s1} = insertvalue %T.Str {s0}, i64 {total}, 1"));
+        let s2 = self.new_temp();
+        self.ins(&format!("{s2} = insertvalue %T.Str {s1}, i1 true, 2"));
+        Val {
             ty: Ty::Str,
+            value: s2,
+        }
+    }
+
+    fn emit_list_lit(&mut self, elem_ty: &Ty, elems: &[Init], function: &mir::Function) -> Val {
+        let elem_ll = llvm_ty(elem_ty);
+        let len = elems.len();
+        let sz_ptr = self.new_temp();
+        self.ins(&format!(
+            "{sz_ptr} = getelementptr {elem_ll}, ptr null, i64 {len}"
+        ));
+        let sz = self.new_temp();
+        self.ins(&format!("{sz} = ptrtoint ptr {sz_ptr} to i64"));
+        let base = self.new_temp();
+        self.ins(&format!("{base} = call ptr @snake_alloc(i64 {sz})"));
+        for (index, init) in elems.iter().enumerate() {
+            let value = self.emit_init(init, elem_ty, function);
+            let ep = self.new_temp();
+            self.ins(&format!(
+                "{ep} = getelementptr {elem_ll}, ptr {base}, i64 {index}"
+            ));
+            self.ins(&format!("store {elem_ll} {}, ptr {ep}", value.value));
+        }
+        let list_ty = Ty::List(Box::new(elem_ty.clone()));
+        let list_ll = llvm_ty(&list_ty);
+        let l0 = self.new_temp();
+        self.ins(&format!(
+            "{l0} = insertvalue {list_ll} undef, ptr {base}, 0"
+        ));
+        let l1 = self.new_temp();
+        self.ins(&format!("{l1} = insertvalue {list_ll} {l0}, i64 {len}, 1"));
+        Val {
+            ty: list_ty,
+            value: l1,
+        }
+    }
+
+    fn emit_struct_lit(
+        &mut self,
+        struct_name: &str,
+        fields: &[Init],
+        function: &mir::Function,
+    ) -> Val {
+        let defs = self.defs;
+        let field_tys: Vec<Ty> = defs
+            .struct_def(struct_name)
+            .map(|d| d.fields.iter().map(|f| f.ty.clone()).collect())
+            .unwrap_or_default();
+        let ty = Ty::Struct(struct_name.to_string());
+        let ll = llvm_ty(&ty);
+        let mut current: Option<String> = None;
+        for (index, (init, field_ty)) in fields.iter().zip(field_tys.iter()).enumerate() {
+            let value = self.emit_init(init, field_ty, function);
+            let field_ll = llvm_ty(field_ty);
+            let next = self.new_temp();
+            match &current {
+                None => self.ins(&format!(
+                    "{next} = insertvalue {ll} undef, {field_ll} {}, {index}",
+                    value.value
+                )),
+                Some(prev) => self.ins(&format!(
+                    "{next} = insertvalue {ll} {prev}, {field_ll} {}, {index}",
+                    value.value
+                )),
+            }
+            current = Some(next);
+        }
+        Val {
+            ty,
+            value: current.unwrap_or_else(|| "undef".to_string()),
+        }
+    }
+
+    fn emit_enum_lit(
+        &mut self,
+        ty: &Ty,
+        variant: u32,
+        fields: &[Init],
+        function: &mir::Function,
+    ) -> Val {
+        let defs = self.defs;
+        let variants = defs.variants(ty).unwrap_or_default();
+        let field_tys: Vec<Ty> = variants
+            .get(variant as usize)
+            .map(|v| v.1.clone())
+            .unwrap_or_default();
+        let key = ty_key(ty);
+        let payload_ll = format!("%T.P_{key}_{variant}");
+        let ll = llvm_ty(ty);
+        let mut payload_current: Option<String> = None;
+        for (index, (init, field_ty)) in fields.iter().zip(field_tys.iter()).enumerate() {
+            let value = self.emit_init(init, field_ty, function);
+            let field_ll = llvm_ty(field_ty);
+            let next = self.new_temp();
+            match &payload_current {
+                None => self.ins(&format!(
+                    "{next} = insertvalue {payload_ll} undef, {field_ll} {}, {index}",
+                    value.value
+                )),
+                Some(prev) => self.ins(&format!(
+                    "{next} = insertvalue {payload_ll} {prev}, {field_ll} {}, {index}",
+                    value.value
+                )),
+            }
+            payload_current = Some(next);
+        }
+        let e0 = self.new_temp();
+        self.ins(&format!("{e0} = insertvalue {ll} undef, i64 {variant}, 0"));
+        let result = if let Some(payload) = payload_current {
+            let e1 = self.new_temp();
+            self.ins(&format!(
+                "{e1} = insertvalue {ll} {e0}, {payload_ll} {payload}, {}",
+                variant + 1
+            ));
+            e1
+        } else {
+            e0
+        };
+        Val {
+            ty: ty.clone(),
             value: result,
+        }
+    }
+
+    fn emit_index_load(
+        &mut self,
+        base_val: Val,
+        index: &Operand,
+        elem_ty: &Ty,
+        span: Span,
+        function: &mir::Function,
+    ) -> Val {
+        let base_ll = llvm_ty(&base_val.ty);
+        let ptr = self.new_temp();
+        self.ins(&format!(
+            "{ptr} = extractvalue {base_ll} {}, 0",
+            base_val.value
+        ));
+        let len = self.new_temp();
+        self.ins(&format!(
+            "{len} = extractvalue {base_ll} {}, 1",
+            base_val.value
+        ));
+        let idx_val = self.emit_operand(index, function);
+        let idx = idx_val.value;
+        let ok = self.new_temp();
+        self.ins(&format!("{ok} = icmp ult i64 {idx}, {len}"));
+        let trap_label = self.new_label("bounds_trap");
+        let ok_label = self.new_label("bounds_ok");
+        self.ins(&format!(
+            "br i1 {ok}, label %{ok_label}, label %{trap_label}"
+        ));
+        self.begin_block(&trap_label);
+        self.emit_trap(TrapKind::IndexOutOfBounds, span);
+        self.ins("unreachable");
+        self.begin_block(&ok_label);
+        let elem_ll = llvm_ty(elem_ty);
+        let ep = self.new_temp();
+        self.ins(&format!(
+            "{ep} = getelementptr {elem_ll}, ptr {ptr}, i64 {idx}"
+        ));
+        let loaded = self.new_temp();
+        self.ins(&format!("{loaded} = load {elem_ll}, ptr {ep}"));
+        Val {
+            ty: elem_ty.clone(),
+            value: loaded,
+        }
+    }
+
+    fn emit_place(&mut self, place: &Place, function: &mir::Function) -> Val {
+        match place {
+            Place::Local(id) => self.emit_load_local(*id, function),
+            Place::Field {
+                base,
+                base_ty,
+                field,
+            } => {
+                let base_val = self.emit_place(base, function);
+                let base_ll = llvm_ty(base_ty);
+                let field_ty = match base_ty {
+                    Ty::Struct(name) => self
+                        .defs
+                        .struct_def(name)
+                        .and_then(|d| d.fields.get(*field))
+                        .map(|f| f.ty.clone())
+                        .unwrap_or(Ty::Int),
+                    _ => Ty::Int,
+                };
+                let temp = self.new_temp();
+                self.ins(&format!(
+                    "{temp} = extractvalue {base_ll} {}, {field}",
+                    base_val.value
+                ));
+                Val {
+                    ty: field_ty,
+                    value: temp,
+                }
+            }
+            Place::Index {
+                base,
+                base_ty,
+                index,
+                elem_ty,
+                span,
+            } => {
+                let base_val = self.emit_place(base, function);
+                let mut adjusted = base_val;
+                adjusted.ty = base_ty.clone();
+                self.emit_index_load(adjusted, index, elem_ty, *span, function)
+            }
         }
     }
 
     fn emit_call(
         &mut self,
         callee: &Callee,
-        args: &[hir::Expr],
-        function: &hir::Function,
-    ) -> Operand {
+        args: &[CallArg],
+        ret_ty: &Ty,
+        function: &mir::Function,
+    ) -> Option<Val> {
         match callee {
-            Callee::Print => {
-                let arg = &args[0];
-                if arg.ty == Ty::Str
-                    && let ExprKind::Str(value) = &arg.kind
-                {
-                    let index = self.intern_string(value);
-                    self.ins(&format!(
-                        "call void @snake_print(ptr @.str.{index}, i64 {})",
-                        value.len()
-                    ));
-                } else {
-                    let value = self.emit_expr(arg, function);
-                    match arg.ty {
-                        Ty::Str => {
-                            let ptr = self.new_temp();
-                            self.ins(&format!("{ptr} = extractvalue %Str {}, 0", value.value));
-                            let len = self.new_temp();
-                            self.ins(&format!("{len} = extractvalue %Str {}, 1", value.value));
-                            self.ins(&format!("call void @snake_print(ptr {ptr}, i64 {len})"));
-                        }
-                        Ty::Int => {
-                            self.ins(&format!("call void @snake_print_int(i64 {})", value.value));
-                        }
-                        Ty::Bool => {
-                            let byte = self.new_temp();
-                            self.ins(&format!("{byte} = zext i1 {} to i8", value.value));
-                            self.ins(&format!("call void @snake_print_bool(i8 {byte})"));
-                        }
-                        Ty::None => unreachable!("resolver rejects print(None)"),
-                    }
-                }
-                Operand {
-                    ty: Ty::None,
-                    value: String::new(),
-                }
+            Callee::Print | Callee::Len => {
+                // These are lowered to RValue::Print/Len directly; keep a
+                // defensive fallback.
+                let _ = ret_ty;
+                let _ = args;
+                None
             }
             Callee::Function(function_id) => {
-                let function_id: FunctionId = *function_id;
-                let (callee_name, ret_ty) = {
-                    let callee = &self.program.functions[function_id as usize];
-                    (callee.name.clone(), callee.ret_ty)
-                };
-                let mut arg_operands = Vec::with_capacity(args.len());
-                for arg in args {
-                    arg_operands.push(self.emit_expr(arg, function));
-                }
-                let args_text = arg_operands
+                let callee_fn = &self.program.functions[*function_id as usize];
+                let callee_name = callee_fn.name.clone();
+                let params: Vec<(Ty, LocalKind)> = callee_fn
+                    .params
                     .iter()
-                    .map(|operand| self.typed(operand))
-                    .collect::<Vec<_>>()
-                    .join(", ");
-                if ret_ty == Ty::None {
+                    .map(|param| {
+                        let local = &callee_fn.locals[*param as usize];
+                        (local.ty.clone(), local.kind)
+                    })
+                    .collect();
+                let mut arg_texts = Vec::new();
+                for (arg, (param_ty, param_kind)) in args.iter().zip(params.iter()) {
+                    if param_kind.is_ref() {
+                        if let CallArg::Ref { local, .. } = arg {
+                            let ptr = self.emit_ref_ptr(*local, function);
+                            arg_texts.push(format!("ptr {ptr}"));
+                        }
+                    } else {
+                        let value = match arg {
+                            CallArg::Value(operand) => self.emit_operand(operand, function),
+                            CallArg::Owned(owned) => {
+                                let val = self.emit_owned_val(owned, function);
+                                Val {
+                                    ty: param_ty.clone(),
+                                    value: val.value,
+                                }
+                            }
+                            CallArg::Ref { local, .. } => {
+                                let val = self.emit_load_local(*local, function);
+                                Val {
+                                    ty: param_ty.clone(),
+                                    value: val.value,
+                                }
+                            }
+                        };
+                        let ll = llvm_ty(param_ty);
+                        arg_texts.push(format!("{ll} {}", value.value));
+                    }
+                }
+                let args_text = arg_texts.join(", ");
+                if *ret_ty == Ty::None {
                     self.ins(&format!("call void @snake_fn_{callee_name}({args_text})"));
-                    Operand {
-                        ty: Ty::None,
-                        value: String::new(),
-                    }
+                    None
                 } else {
+                    let ll = llvm_ty(ret_ty);
                     let temp = self.new_temp();
-                    let ret_ll = llvm_ty(ret_ty);
                     self.ins(&format!(
-                        "{temp} = call {ret_ll} @snake_fn_{callee_name}({args_text})"
+                        "{temp} = call {ll} @snake_fn_{callee_name}({args_text})"
                     ));
-                    Operand {
-                        ty: ret_ty,
+                    Some(Val {
+                        ty: ret_ty.clone(),
                         value: temp,
-                    }
+                    })
                 }
             }
         }
     }
 
-    fn emit_trap(&mut self, kind: TrapKind, span: crate::diag::Span) {
-        let message = trap_message(&self.program.source_name, span, kind);
-        let len = message.len();
-        let index = self.intern_trap(&message);
+    fn emit_match(
+        &mut self,
+        scrutinee: LocalId,
+        ty: &Ty,
+        arms: &[Arm],
+        function: &mir::Function,
+    ) -> bool {
+        let scrutinee_val = self.emit_load_local(scrutinee, function);
+        let ll = llvm_ty(ty);
+        let tag = self.new_temp();
         self.ins(&format!(
-            "call void @snake_abort(ptr @.trap.{index}, i64 {len})"
+            "{tag} = extractvalue {ll} {}, 0",
+            scrutinee_val.value
         ));
+        let variants = self.defs.variants(ty).unwrap_or_default();
+        let merge_label = self.new_label("match_end");
+        let last = arms.len().saturating_sub(1);
+        let mut any_fallthrough = false;
+        for (index, arm) in arms.iter().enumerate() {
+            let arm_label = self.new_label("match_arm");
+            if index < last {
+                let cmp = self.new_temp();
+                self.ins(&format!("{cmp} = icmp eq i64 {tag}, {}", arm.variant));
+                let next_label = self.new_label("match_next");
+                self.ins(&format!(
+                    "br i1 {cmp}, label %{arm_label}, label %{next_label}"
+                ));
+                self.begin_block(&arm_label);
+                self.emit_arm_bindings(
+                    &scrutinee_val,
+                    ty,
+                    &ll,
+                    arm,
+                    variants.get(arm.variant as usize).map(|v| &v.1),
+                    function,
+                );
+                let terminated = self.emit_stmts(&arm.body, function);
+                if !terminated {
+                    any_fallthrough = true;
+                    self.ins(&format!("br label %{merge_label}"));
+                }
+                self.begin_block(&next_label);
+            } else {
+                self.ins(&format!("br label %{arm_label}"));
+                self.begin_block(&arm_label);
+                self.emit_arm_bindings(
+                    &scrutinee_val,
+                    ty,
+                    &ll,
+                    arm,
+                    variants.get(arm.variant as usize).map(|v| &v.1),
+                    function,
+                );
+                let terminated = self.emit_stmts(&arm.body, function);
+                if !terminated {
+                    any_fallthrough = true;
+                    self.ins(&format!("br label %{merge_label}"));
+                }
+            }
+        }
+        if any_fallthrough {
+            self.begin_block(&merge_label);
+            false
+        } else {
+            true
+        }
+    }
+
+    fn emit_arm_bindings(
+        &mut self,
+        scrutinee_val: &Val,
+        ty: &Ty,
+        ll: &str,
+        arm: &Arm,
+        variant_fields: Option<&Vec<Ty>>,
+        function: &mir::Function,
+    ) {
+        let fields = variant_fields.cloned().unwrap_or_default();
+        let key = ty_key(ty);
+        let payload_ll = format!("%T.P_{key}_{}", arm.variant);
+        if fields.is_empty() {
+            return;
+        }
+        let payload = self.new_temp();
+        self.ins(&format!(
+            "{payload} = extractvalue {ll} {}, {}",
+            scrutinee_val.value,
+            arm.variant + 1
+        ));
+        for (index, binding) in arm.bindings.iter().enumerate() {
+            let field_ty = fields.get(index).cloned().unwrap_or(Ty::Int);
+            let field_ll = llvm_ty(&field_ty);
+            let fv = self.new_temp();
+            self.ins(&format!(
+                "{fv} = extractvalue {payload_ll} {payload}, {index}"
+            ));
+            self.ins(&format!("store {field_ll} {fv}, ptr %l{binding}"));
+            if !self.defs.is_copy(&field_ty) {
+                self.ins(&format!("store i1 true, ptr %d{binding}"));
+            }
+        }
+        let _ = function;
     }
 }
 
-fn collect_loop_ids(stmts: &[Stmt], out: &mut Vec<u32>) {
+// Track active loop targets inside Codegen via a RefCell-free approach: since
+// Codegen is not Send/Sync bound and loop state is only needed during
+// emission, keep a plain field. We add it in the struct definition below by
+// using a wrapper trick is not possible; instead the struct has no field, so
+// define it as an owned RefCell field. (Kept explicit for clarity.)
+
+fn collect_for_list_ids(stmts: &[Stmt], out: &mut Vec<u32>) {
     for stmt in stmts {
         match stmt {
             Stmt::If {
@@ -851,27 +1989,25 @@ fn collect_loop_ids(stmts: &[Stmt], out: &mut Vec<u32>) {
                 else_body,
                 ..
             } => {
-                collect_loop_ids(then_body, out);
-                if let Some(body) = else_body {
-                    collect_loop_ids(body, out);
-                }
+                collect_for_list_ids(then_body, out);
+                collect_for_list_ids(else_body, out);
             }
-            Stmt::While { body, .. } => collect_loop_ids(body, out),
-            Stmt::For { body, loop_id, .. } => {
+            Stmt::Loop { body } => collect_for_list_ids(body, out),
+            Stmt::ForRange { body, loop_id, .. } => {
                 out.push(*loop_id);
-                collect_loop_ids(body, out);
+                collect_for_list_ids(body, out);
+            }
+            Stmt::ForList { body, loop_id, .. } => {
+                out.push(*loop_id);
+                collect_for_list_ids(body, out);
+            }
+            Stmt::Match { arms, .. } => {
+                for arm in arms {
+                    collect_for_list_ids(&arm.body, out);
+                }
             }
             _ => {}
         }
-    }
-}
-
-fn llvm_ty(ty: Ty) -> &'static str {
-    match ty {
-        Ty::Int => "i64",
-        Ty::Bool => "i1",
-        Ty::Str => "%Str",
-        Ty::None => "void",
     }
 }
 
@@ -888,7 +2024,7 @@ fn escape_bytes(value: &str) -> String {
 }
 
 #[allow(dead_code)]
-fn _local_id_marker(_: LocalId) {}
+fn _ty_marker(_: hir::Ty) {}
 
 #[cfg(test)]
 mod tests {
@@ -898,5 +2034,14 @@ mod tests {
     fn escapes_non_printable_bytes() {
         assert_eq!(escape_bytes("a\"b\\c\n"), "a\\22b\\5Cc\\0A");
         assert_eq!(escape_bytes("é"), "\\C3\\A9");
+    }
+
+    #[test]
+    fn mangles_type_keys() {
+        assert_eq!(ty_key(&Ty::List(Box::new(Ty::Int))), "L_Int");
+        assert_eq!(
+            ty_key(&Ty::Result(Box::new(Ty::Int), Box::new(Ty::Str))),
+            "R_Int_Str"
+        );
     }
 }

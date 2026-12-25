@@ -1,0 +1,605 @@
+//! M2 ownership and borrow checker v0.
+//!
+//! Checks move-by-default owner values, function-parameter `ref`/`mut ref`
+//! aliasing, and use-after-move with simple flow-sensitive dataflow. Moves are
+//! monotonically tracked; branches merge by unioning moved flags, and loops
+//! are analyzed to a fixed point. Borrows are call-scoped, except that
+//! `for x in xs` keeps `xs` immutably borrowed for the loop body.
+
+use crate::diag::{Code, Diagnostic, Span};
+use crate::hir::{self, BinOp, Callee, Expr, ExprKind, Function, LocalKind, Stmt, Ty, TypeDefs};
+
+/// Run the borrow/ownership checks. On success the program can be lowered.
+pub fn check(program: &hir::Program) -> Result<(), Vec<Diagnostic>> {
+    let defs = program.defs();
+    let mut diags = Vec::new();
+    for function in &program.functions {
+        let mut checker = Checker {
+            program,
+            function,
+            defs,
+            diags: &mut diags,
+            emit: true,
+        };
+        let state = State::new(function.locals.len());
+        let _ = checker.stmts_outcome(&function.body, state);
+    }
+    if diags.is_empty() {
+        Ok(())
+    } else {
+        diags.sort_by_key(|d| (d.span, d.code.as_str()));
+        Err(diags)
+    }
+}
+
+#[derive(Clone, Debug)]
+struct State {
+    moved: Vec<bool>,
+    imm: Vec<u32>,
+    mutb: Vec<u32>,
+}
+
+impl State {
+    fn new(locals: usize) -> Self {
+        Self {
+            moved: vec![false; locals],
+            imm: vec![0; locals],
+            mutb: vec![0; locals],
+        }
+    }
+}
+
+fn merge(a: &State, b: &State) -> State {
+    let n = a.moved.len();
+    State {
+        moved: (0..n).map(|i| a.moved[i] || b.moved[i]).collect(),
+        imm: (0..n).map(|i| a.imm[i].max(b.imm[i])).collect(),
+        mutb: (0..n).map(|i| a.mutb[i].max(b.mutb[i])).collect(),
+    }
+}
+
+fn states_equal(a: &State, b: &State) -> bool {
+    a.moved == b.moved && a.imm == b.imm && a.mutb == b.mutb
+}
+
+struct Outcome {
+    /// `Some` when the path can complete normally; `None` when every path
+    /// terminated (return/break/continue).
+    normal: Option<State>,
+    breaks: Vec<State>,
+    continues: Vec<State>,
+}
+
+impl Outcome {
+    fn normal(state: State) -> Self {
+        Self {
+            normal: Some(state),
+            breaks: Vec::new(),
+            continues: Vec::new(),
+        }
+    }
+}
+
+struct Checker<'a> {
+    program: &'a hir::Program,
+    function: &'a Function,
+    defs: TypeDefs<'a>,
+    diags: &'a mut Vec<Diagnostic>,
+    emit: bool,
+}
+
+impl Checker<'_> {
+    fn err(&mut self, code: Code, span: Span, message: impl Into<String>, hint: &str) {
+        if self.emit {
+            self.diags
+                .push(Diagnostic::new(code, span, message).with_hint(hint.to_string()));
+        }
+    }
+
+    fn local_name(&self, id: u32) -> String {
+        self.function.locals[id as usize].name.clone()
+    }
+
+    /// Read or move a local. `moving == true` consumes an affine value.
+    fn check_local_read(&mut self, id: u32, state: &mut State, span: Span, moving: bool) {
+        let local = self.function.locals[id as usize].clone();
+        let idx = id as usize;
+        if state.moved[idx] {
+            self.err(
+                Code::Ownership,
+                span,
+                format!("use of moved value `{}`", local.name),
+                &format!(
+                    "clone it before moving: `{}.clone()`, or pass it by reference with `ref`",
+                    local.name
+                ),
+            );
+            return;
+        }
+        if state.mutb[idx] > 0 {
+            if moving {
+                self.err(
+                    Code::Ownership,
+                    span,
+                    format!("cannot move `{}` while it is mutably borrowed", local.name),
+                    "finish the mutable borrow first",
+                );
+            } else {
+                self.err(
+                    Code::Ownership,
+                    span,
+                    format!("cannot use `{}` while it is mutably borrowed", local.name),
+                    "finish the mutable borrow first",
+                );
+            }
+            return;
+        }
+        if moving && !self.defs.is_copy(&local.ty) {
+            if local.kind.is_ref() {
+                self.err(
+                    Code::Ownership,
+                    span,
+                    format!("cannot move out of reference `{}`", local.name),
+                    &format!("use `{}.clone()` or pass it by reference", local.name),
+                );
+                return;
+            }
+            if state.imm[idx] > 0 {
+                self.err(
+                    Code::Ownership,
+                    span,
+                    format!("cannot move `{}` while it is borrowed", local.name),
+                    "finish the borrow first, or use `.clone()`",
+                );
+                return;
+            }
+            state.moved[idx] = true;
+        }
+    }
+
+    fn take_borrow(&mut self, id: u32, mutable: bool, state: &mut State, span: Span) -> bool {
+        let name = self.local_name(id);
+        let idx = id as usize;
+        if state.moved[idx] {
+            self.err(
+                Code::Ownership,
+                span,
+                format!("use of moved value `{name}`"),
+                &format!("clone it before borrowing: `{name}.clone()`, or pass it by reference"),
+            );
+            return false;
+        }
+        if mutable {
+            if state.imm[idx] > 0 || state.mutb[idx] > 0 {
+                self.err(
+                    Code::Ownership,
+                    span,
+                    format!("cannot borrow `{name}` as mutable while it is already borrowed"),
+                    "only one mutable borrow is allowed, and not alongside a shared borrow",
+                );
+                return false;
+            }
+            state.mutb[idx] += 1;
+        } else {
+            if state.mutb[idx] > 0 {
+                self.err(
+                    Code::Ownership,
+                    span,
+                    format!("cannot borrow `{name}` as immutable while it is mutably borrowed"),
+                    "finish the mutable borrow first",
+                );
+                return false;
+            }
+            state.imm[idx] += 1;
+        }
+        true
+    }
+
+    fn release_borrow(&self, id: u32, mutable: bool, state: &mut State) {
+        let idx = id as usize;
+        if mutable {
+            if state.mutb[idx] > 0 {
+                state.mutb[idx] -= 1;
+            }
+        } else if state.imm[idx] > 0 {
+            state.imm[idx] -= 1;
+        }
+    }
+
+    fn check_assign(&mut self, target: u32, expr: &Expr, span: Span, state: &mut State) {
+        let local = self.function.locals[target as usize].clone();
+        let idx = target as usize;
+        if matches!(local.kind, LocalKind::ParamRef { mutable: false }) {
+            self.err(
+                Code::Ownership,
+                span,
+                format!(
+                    "cannot assign to `{}`: it is an immutable reference",
+                    local.name
+                ),
+                "declare the parameter as `mut ref T`",
+            );
+        }
+        if !local.kind.is_ref() && (state.imm[idx] > 0 || state.mutb[idx] > 0) {
+            self.err(
+                Code::Ownership,
+                span,
+                format!("cannot assign to `{}` while it is borrowed", local.name),
+                "finish the borrow first",
+            );
+        }
+        let moving = !self.defs.is_copy(&local.ty);
+        self.check_expr(expr, state, moving);
+        if !local.kind.is_ref() {
+            state.moved[idx] = false;
+        }
+    }
+
+    fn check_call(&mut self, callee: &Callee, args: &[Expr], state: &mut State) {
+        match callee {
+            Callee::Print | Callee::Len => {
+                for arg in args {
+                    self.check_expr(arg, state, false);
+                }
+            }
+            Callee::Function(function_id) => {
+                let callee_fn = &self.program.functions[*function_id as usize];
+                let params: Vec<(Ty, LocalKind)> = callee_fn
+                    .params
+                    .iter()
+                    .map(|param| {
+                        let local = &callee_fn.locals[*param as usize];
+                        (local.ty.clone(), local.kind)
+                    })
+                    .collect();
+                let mut borrowed = Vec::new();
+                for (arg, (param_ty, param_kind)) in args.iter().zip(params.iter()) {
+                    match param_kind {
+                        LocalKind::ParamValue => {
+                            let moving = !self.defs.is_copy(param_ty);
+                            self.check_expr(arg, state, moving);
+                        }
+                        LocalKind::ParamRef { mutable } => {
+                            if let ExprKind::Local(id) = &arg.kind {
+                                if self.take_borrow(*id, *mutable, state, arg.span) {
+                                    borrowed.push((*id, *mutable));
+                                }
+                            } else {
+                                self.check_expr(arg, state, false);
+                            }
+                        }
+                        LocalKind::Local => {}
+                    }
+                }
+                for (id, mutable) in borrowed.into_iter().rev() {
+                    self.release_borrow(id, mutable, state);
+                }
+            }
+        }
+    }
+
+    fn check_expr(&mut self, expr: &Expr, state: &mut State, moving: bool) {
+        match &expr.kind {
+            ExprKind::Int(_) | ExprKind::Bool(_) | ExprKind::Str(_) => {}
+            ExprKind::Local(id) => {
+                self.check_local_read(*id, state, expr.span, moving);
+            }
+            ExprKind::Unary { expr, .. } => {
+                self.check_expr(expr, state, false);
+            }
+            ExprKind::Binary { op, lhs, rhs } => {
+                // Short-circuit operands are Bool; conservatively evaluate
+                // both for move effects (calls inside can move locals).
+                let _ = op;
+                self.check_expr(lhs, state, false);
+                self.check_expr(rhs, state, false);
+            }
+            ExprKind::Call { callee, args } => {
+                self.check_call(callee, args, state);
+            }
+            ExprKind::Clone { expr } => {
+                self.check_expr(expr, state, false);
+            }
+            ExprKind::Field { base, .. } => {
+                self.check_expr(base, state, false);
+                if moving && !self.defs.is_copy(&expr.ty) {
+                    self.err(
+                        Code::Ownership,
+                        expr.span,
+                        "cannot move a value out of a field",
+                        "call `.clone()` on the field instead",
+                    );
+                }
+            }
+            ExprKind::Index { base, index } => {
+                self.check_expr(base, state, false);
+                self.check_expr(index, state, false);
+                if moving && !self.defs.is_copy(&expr.ty) {
+                    self.err(
+                        Code::Ownership,
+                        expr.span,
+                        "cannot move a value out of a List element",
+                        "use `xs[i].clone()` instead",
+                    );
+                }
+            }
+            ExprKind::ListLit(items) => {
+                for item in items {
+                    let moving = !self.defs.is_copy(&item.ty);
+                    self.check_expr(item, state, moving);
+                }
+            }
+            ExprKind::StructLit { fields, .. } | ExprKind::EnumLit { fields, .. } => {
+                for field in fields {
+                    let moving = !self.defs.is_copy(&field.ty);
+                    self.check_expr(field, state, moving);
+                }
+            }
+        }
+    }
+
+    fn stmts_outcome(&mut self, stmts: &[Stmt], state: State) -> Outcome {
+        let mut current = Some(state);
+        let mut breaks = Vec::new();
+        let mut continues = Vec::new();
+        for stmt in stmts {
+            let Some(state) = current.take() else {
+                break;
+            };
+            let out = self.stmt_outcome(stmt, state);
+            breaks.extend(out.breaks);
+            continues.extend(out.continues);
+            current = out.normal;
+        }
+        Outcome {
+            normal: current,
+            breaks,
+            continues,
+        }
+    }
+
+    fn stmt_outcome(&mut self, stmt: &Stmt, state: State) -> Outcome {
+        match stmt {
+            Stmt::Block { body, .. } => self.stmts_outcome(body, state),
+            Stmt::Assign { local, expr, span } => {
+                let mut state = state;
+                self.check_assign(*local, expr, *span, &mut state);
+                Outcome::normal(state)
+            }
+            Stmt::Expr(expr) => {
+                let mut state = state;
+                self.check_expr(expr, &mut state, false);
+                Outcome::normal(state)
+            }
+            Stmt::Return { value, .. } => {
+                let mut state = state;
+                if let Some(expr) = value {
+                    let moving = !self.defs.is_copy(&self.function.ret_ty);
+                    self.check_expr(expr, &mut state, moving);
+                }
+                Outcome {
+                    normal: None,
+                    breaks: Vec::new(),
+                    continues: Vec::new(),
+                }
+            }
+            Stmt::If {
+                cond,
+                then_body,
+                else_body,
+            } => {
+                let mut state = state;
+                self.check_expr(cond, &mut state, false);
+                let then_out = self.stmts_outcome(then_body, state.clone());
+                let else_out = match else_body {
+                    Some(body) => self.stmts_outcome(body, state),
+                    None => Outcome::normal(state),
+                };
+                let normal = match (then_out.normal, else_out.normal) {
+                    (Some(a), Some(b)) => Some(merge(&a, &b)),
+                    (Some(a), None) => Some(a),
+                    (None, Some(b)) => Some(b),
+                    (None, None) => None,
+                };
+                let mut breaks = then_out.breaks;
+                breaks.extend(else_out.breaks);
+                let mut continues = then_out.continues;
+                continues.extend(else_out.continues);
+                Outcome {
+                    normal,
+                    breaks,
+                    continues,
+                }
+            }
+            Stmt::While { cond, body } => self.check_while(cond, body, state),
+            Stmt::For {
+                start, end, body, ..
+            } => {
+                let mut state = state;
+                self.check_expr(start, &mut state, false);
+                self.check_expr(end, &mut state, false);
+                self.check_loop_body(body, state)
+            }
+            Stmt::ForList { iterable, body, .. } => self.check_for_list(iterable, body, state),
+            Stmt::Match {
+                scrutinee,
+                arms,
+                span,
+            } => self.check_match(scrutinee, arms, *span, state),
+            Stmt::Break(span) => {
+                let _ = span;
+                Outcome {
+                    normal: None,
+                    breaks: vec![state],
+                    continues: Vec::new(),
+                }
+            }
+            Stmt::Continue(span) => {
+                let _ = span;
+                Outcome {
+                    normal: None,
+                    breaks: Vec::new(),
+                    continues: vec![state],
+                }
+            }
+        }
+    }
+
+    fn check_while(&mut self, cond: &Expr, body: &[Stmt], state: State) -> Outcome {
+        let saved_emit = self.emit;
+        self.emit = false;
+        let mut entry = state.clone();
+        loop {
+            let mut cstate = entry.clone();
+            self.check_expr(cond, &mut cstate, false);
+            let body_out = self.stmts_outcome(body, cstate.clone());
+            let mut next = merge(&entry, &cstate);
+            if let Some(s) = &body_out.normal {
+                next = merge(&next, s);
+            }
+            for s in &body_out.continues {
+                next = merge(&next, s);
+            }
+            if states_equal(&next, &entry) {
+                entry = next;
+                break;
+            }
+            entry = next;
+        }
+        self.emit = saved_emit;
+        let mut cstate = entry.clone();
+        self.check_expr(cond, &mut cstate, false);
+        let body_out = self.stmts_outcome(body, cstate.clone());
+        let mut after = merge(&entry, &cstate);
+        if let Some(s) = &body_out.normal {
+            after = merge(&after, s);
+        }
+        for s in &body_out.continues {
+            after = merge(&after, s);
+        }
+        for s in &body_out.breaks {
+            after = merge(&after, s);
+        }
+        Outcome::normal(after)
+    }
+
+    fn check_loop_body(&mut self, body: &[Stmt], state: State) -> Outcome {
+        let saved_emit = self.emit;
+        self.emit = false;
+        let mut entry = state.clone();
+        loop {
+            let body_out = self.stmts_outcome(body, entry.clone());
+            let mut next = entry.clone();
+            if let Some(s) = &body_out.normal {
+                next = merge(&next, s);
+            }
+            for s in &body_out.continues {
+                next = merge(&next, s);
+            }
+            if states_equal(&next, &entry) {
+                entry = next;
+                break;
+            }
+            entry = next;
+        }
+        self.emit = saved_emit;
+        let body_out = self.stmts_outcome(body, entry.clone());
+        let mut after = entry;
+        if let Some(s) = &body_out.normal {
+            after = merge(&after, s);
+        }
+        for s in &body_out.continues {
+            after = merge(&after, s);
+        }
+        for s in &body_out.breaks {
+            after = merge(&after, s);
+        }
+        Outcome::normal(after)
+    }
+
+    fn check_for_list(&mut self, iterable: &Expr, body: &[Stmt], state: State) -> Outcome {
+        let mut state = state;
+        let mut borrowed_list: Option<u32> = None;
+        if let ExprKind::Local(id) = &iterable.kind {
+            if self.take_borrow(*id, false, &mut state, iterable.span) {
+                borrowed_list = Some(*id);
+            }
+        } else {
+            self.check_expr(iterable, &mut state, true);
+        }
+        let saved_emit = self.emit;
+        self.emit = false;
+        let mut entry = state.clone();
+        loop {
+            let body_out = self.stmts_outcome(body, entry.clone());
+            let mut next = entry.clone();
+            if let Some(s) = &body_out.normal {
+                next = merge(&next, s);
+            }
+            for s in &body_out.continues {
+                next = merge(&next, s);
+            }
+            if states_equal(&next, &entry) {
+                entry = next;
+                break;
+            }
+            entry = next;
+        }
+        self.emit = saved_emit;
+        let body_out = self.stmts_outcome(body, entry.clone());
+        let mut after = merge(&state, &entry);
+        if let Some(s) = &body_out.normal {
+            after = merge(&after, s);
+        }
+        for s in &body_out.continues {
+            after = merge(&after, s);
+        }
+        for s in &body_out.breaks {
+            after = merge(&after, s);
+        }
+        if let Some(id) = borrowed_list {
+            self.release_borrow(id, false, &mut after);
+        }
+        Outcome::normal(after)
+    }
+
+    fn check_match(
+        &mut self,
+        scrutinee: &Expr,
+        arms: &[hir::MatchArm],
+        _span: Span,
+        state: State,
+    ) -> Outcome {
+        let mut state = state;
+        let moving = !self.defs.is_copy(&scrutinee.ty);
+        self.check_expr(scrutinee, &mut state, moving);
+        let base = state;
+        let mut normal_states = Vec::new();
+        let mut breaks = Vec::new();
+        let mut continues = Vec::new();
+        for arm in arms {
+            let mut arm_state = base.clone();
+            for binding in &arm.bindings {
+                let idx = *binding as usize;
+                arm_state.moved[idx] = false;
+                arm_state.imm[idx] = 0;
+                arm_state.mutb[idx] = 0;
+            }
+            let out = self.stmts_outcome(&arm.body, arm_state);
+            if let Some(s) = out.normal {
+                normal_states.push(s);
+            }
+            breaks.extend(out.breaks);
+            continues.extend(out.continues);
+        }
+        let normal = normal_states.into_iter().reduce(|a, b| merge(&a, &b));
+        Outcome {
+            normal,
+            breaks,
+            continues,
+        }
+    }
+}
+
+#[allow(dead_code)]
+fn _binop_marker(_: BinOp) {}

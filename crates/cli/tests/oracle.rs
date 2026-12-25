@@ -2,7 +2,7 @@
 //!
 //! Each `tests/oracle/<name>/` contains `input.snake`, `expected.stdout`,
 //! `expected.exit`, and optional `expected.stderr`. The test compiles the
-//! source once to typed HIR, runs the interpreter on that HIR, and runs the
+//! source once to ownership-lowered MIR, runs the interpreter on that HIR, and runs the
 //! native `snake run` path; both must match the expected stdout/stderr/exit
 //! exactly. Runtime traps therefore agree on failure description and source
 //! location as well as exit status.
@@ -11,7 +11,7 @@ use std::fs;
 use std::path::PathBuf;
 use std::process::Command;
 
-use snake_compiler::compile_to_hir;
+use snake_compiler::compile_to_mir;
 use snake_compiler::interp;
 
 fn repo_root() -> PathBuf {
@@ -55,7 +55,7 @@ fn oracle_suite_interpreter_agrees_with_native() {
         let relative = format!("tests/oracle/{name}/input.snake");
         let source = fs::read_to_string(root.join(&relative))
             .unwrap_or_else(|error| panic!("cannot read `{relative}`: {error}"));
-        let program = compile_to_hir(&source, &relative).unwrap_or_else(|diagnostics| {
+        let program = compile_to_mir(&source, &relative).unwrap_or_else(|diagnostics| {
             let rendered: String = diagnostics
                 .iter()
                 .map(|diagnostic| diagnostic.render(&relative))

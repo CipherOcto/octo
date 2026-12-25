@@ -1,10 +1,43 @@
-//! M1 abstract syntax tree.
+//! M2 abstract syntax tree.
 
 use crate::diag::Span;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Program {
+    pub structs: Vec<StructDecl>,
+    pub enums: Vec<EnumDecl>,
     pub functions: Vec<Function>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StructDecl {
+    pub name: String,
+    pub name_span: Span,
+    pub fields: Vec<FieldDecl>,
+    pub span: Span,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FieldDecl {
+    pub name: String,
+    pub name_span: Span,
+    pub ty: TypeAnn,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct EnumDecl {
+    pub name: String,
+    pub name_span: Span,
+    pub variants: Vec<VariantDecl>,
+    pub span: Span,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct VariantDecl {
+    pub name: String,
+    pub name_span: Span,
+    pub fields: Vec<TypeAnn>,
+    pub span: Span,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -26,8 +59,15 @@ pub struct Param {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TypeAnn {
-    pub name: String,
+    pub kind: TypeAnnKind,
     pub span: Span,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum TypeAnnKind {
+    Name(String),
+    Generic { name: String, args: Vec<TypeAnn> },
+    Ref { mutable: bool, inner: Box<TypeAnn> },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -35,9 +75,10 @@ pub enum Stmt {
     Assign {
         name: String,
         name_span: Span,
+        annotation: Option<TypeAnn>,
         value: Expr,
     },
-    /// Expression statement. The parser admits only function calls.
+    /// Expression statement. The parser admits only calls.
     Expr(Expr),
     Return {
         value: Option<Expr>,
@@ -52,15 +93,50 @@ pub enum Stmt {
         cond: Expr,
         body: Vec<Stmt>,
     },
-    For {
+    ForRange {
         var: String,
         var_span: Span,
         start: Expr,
         end: Expr,
         body: Vec<Stmt>,
     },
+    ForList {
+        var: String,
+        var_span: Span,
+        iterable: Expr,
+        body: Vec<Stmt>,
+    },
+    Match {
+        scrutinee: Expr,
+        arms: Vec<MatchArm>,
+        span: Span,
+    },
     Break(Span),
     Continue(Span),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MatchArm {
+    pub pattern: Pattern,
+    pub body: Vec<Stmt>,
+    pub span: Span,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Pattern {
+    /// `Some(x)` / `None` have no qualifier; `Shape.Circle(r)` has
+    /// `qualifier = Some("Shape")`.
+    pub qualifier: Option<String>,
+    pub name: String,
+    pub name_span: Span,
+    pub bindings: Vec<Binding>,
+    pub span: Span,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Binding {
+    pub name: String,
+    pub span: Span,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -104,6 +180,30 @@ pub enum Expr {
         rhs: Box<Expr>,
     },
     Call(Call),
+    /// A method-style call `receiver.name(args)`. Used for `.clone()` and
+    /// enum variant construction `Enum.Variant(args)`.
+    MethodCall {
+        receiver: Box<Expr>,
+        method: String,
+        method_span: Span,
+        args: Vec<Expr>,
+        span: Span,
+    },
+    Field {
+        base: Box<Expr>,
+        field: String,
+        field_span: Span,
+        span: Span,
+    },
+    Index {
+        base: Box<Expr>,
+        index: Box<Expr>,
+        span: Span,
+    },
+    ListLit {
+        items: Vec<Expr>,
+        span: Span,
+    },
 }
 
 impl Expr {
@@ -116,6 +216,21 @@ impl Expr {
             | Expr::Unary { op_span: s, .. }
             | Expr::Binary { op_span: s, .. } => *s,
             Expr::Call(call) => call.span,
+            Expr::MethodCall { span, .. }
+            | Expr::Field { span, .. }
+            | Expr::Index { span, .. }
+            | Expr::ListLit { span, .. } => *span,
+        }
+    }
+
+    /// True when this expression denotes a place (variable, field, or index
+    /// chain) that may be borrowed, cloned, or indexed.
+    pub fn is_place(&self) -> bool {
+        match self {
+            Expr::Ident(_, _) => true,
+            Expr::Field { base, .. } => base.is_place(),
+            Expr::Index { base, .. } => base.is_place(),
+            _ => false,
         }
     }
 }

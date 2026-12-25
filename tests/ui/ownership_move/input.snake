@@ -1,0 +1,4 @@
+def main():
+    a = "hello" + "!"
+    b = a
+    print(a)

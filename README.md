@@ -10,23 +10,23 @@ cheaply before the language stabilizes.
 
 ## Status
 
-**M1 core typed language is complete** on top of the M0 walking skeleton:
-locals with inference and mutation, `Int`/`Bool`/`Str`, operators and
-comparisons, typed functions with recursion, `if`/`elif`/`else`, `while`,
-`for i in start..end`, `break`/`continue`, trapping overflow/division/remainder
-with source locations, native LLVM execution, and a typed-HIR trace/oracle
-interpreter (`snake trace`). `struct`/`enum`/`List`/ownership/contracts are
-upcoming milestones (see [docs/plan.md](docs/plan.md)).
+**M2 data and ownership is complete** on top of the M0/M1 core:
+`struct`/`enum`/`match`, prelude `Option[T]`/`Result[T, E]`, owned `Str` and
+`List[T]` with runtime allocation/free and leak checking, move-by-default with
+explicit `.clone()`, `ref`/`mut ref` parameters with a borrow checker,
+deterministic drops (including early `return`/`break`/`continue`), list bounds
+traps, and a MIR trace/oracle interpreter (`snake trace`). Contracts and
+proof-lite (M3) are next (see [docs/plan.md](docs/plan.md)).
 
-Measured on the current host (2026-12-24): `cargo test` passes (33 compiler
-unit tests, 7 CLI `m0.rs` integration tests, 1 oracle suite test covering 7
-cases, 1 trace suite test covering 2 cases). No performance timings are
-recorded yet.
+Measured on the current host (2026-12-24): `cargo test --workspace` passes
+(30 compiler unit tests, 7 CLI `m0.rs` integration tests, 1 oracle suite test
+covering 10 cases, 1 trace suite test covering 3 cases); `cargo fmt --check`
+is clean. No performance timings are recorded yet.
 
 ## Quick start
 
 ```sh
-cargo test
+cargo test --workspace
 cargo run -p snake-cli -- check examples/hello.snake
 cargo run -p snake-cli -- run examples/hello.snake      # prints hello
 cargo run -p snake-cli -- run examples/fib.snake        # 0 1 1 2 3 5 8 13 21 34
@@ -37,35 +37,41 @@ cargo run -p snake-cli -- build examples/hello.snake -o hello
 ```
 
 `snake run` compiles a native executable through LLVM IR + Clang and runs it;
-`snake trace` runs the same typed HIR in the interpreter (stdout is program
+`snake trace` runs the same lowered MIR in the interpreter (stdout is program
 output, stderr is trace events plus any trap line); `check` and `build` are
 silent on success. `print` appends a newline.
 
-M1 semantics in brief: `/` and `%` truncate toward zero (`-7 / 2 == -3`),
+M2 semantics in brief: `/` and `%` truncate toward zero (`-7 / 2 == -3`),
 comparisons do not chain (use `and`), `Str` concatenation uses `+`, and
-overflows/division failures abort with
-`path:line:col: runtime error: <description>`. Full decisions are in
+overflows, division-by-zero, and list bounds failures abort with
+`path:line:col: runtime error: <description>`. Affine values (`Str`, `List`,
+structs/enums containing owners) move on assignment/return/argument passing;
+use `.clone()` on a place or pass a variable to a `ref`/`mut ref` parameter.
+Function parameters bind references with `x: ref T` or `x: mut ref T`, and
+calls pass the variable directly. Full decisions are in
 [docs/decisions.md](docs/decisions.md).
 
 ## Start here
 
 1. [AGENTS.md](AGENTS.md) — rules and invariants for agent sessions.
-2. [docs/handover.md](docs/handover.md) — current state and the next task
-   (M2).
+2. [docs/handover.md](docs/handover.md) — current state, pitfalls, and the
+   next task (M3).
 3. [docs/design.md](docs/design.md) — language, pipeline, toolchain, and
    deliberate non-goals.
-4. [docs/decisions.md](docs/decisions.md) — decision audit trail (D001–D010).
+4. [docs/decisions.md](docs/decisions.md) — decision audit trail (D001–D013).
 5. [docs/plan.md](docs/plan.md) — milestones with exit criteria.
 6. [docs/research-notes.md](docs/research-notes.md) — what was learned from the
    Blood, Rattle, and Ahsare exploration that shaped the design.
 
-## Repository layout (M1)
+## Repository layout (M2)
 
-- `crates/compiler` — lexer, parser, AST, resolver + types, typed HIR, shared
-  trap formatting, LLVM IR text emitter, Clang driver, typed-HIR interpreter.
-  `build.rs` compiles and embeds the runtime staticlib.
+- `crates/compiler` — lexer, parser, AST, resolver + types, typed HIR, borrow
+  checker, owner lowering, structured MIR, shared trap formatting, LLVM IR
+  text emitter, Clang driver, MIR interpreter. `build.rs` compiles and embeds
+  the runtime staticlib.
 - `crates/runtime` — `#![no_std]` Rust staticlib with C ABI (`snake_print`,
   `snake_print_int`, `snake_print_bool`, `snake_str_concat`, `snake_str_eq`,
+  `snake_str_clone`, `snake_alloc`, `snake_free`, `snake_runtime_finish`,
   `snake_abort`).
 - `crates/cli` — the `snake` binary (`check`, `build`, `run`, `trace`,
   `emit --emit=ll`) and integration test harnesses (`m0.rs`, `oracle.rs`,

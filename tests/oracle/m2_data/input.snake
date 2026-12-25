@@ -1,0 +1,69 @@
+struct Point:
+    x: Int
+    y: Int
+
+struct Named:
+    label: Str
+    value: Int
+
+enum Shape:
+    Dot
+    Line(Int, Int)
+    Tag(Str, Int)
+
+def add_one(x: mut ref Int):
+    x = x + 1
+
+def read_val(x: ref Int) -> Int:
+    return x + 10
+
+def make_point(a: Int, b: Int) -> Point:
+    p = Point(a, b)
+    return p
+
+def join(a: Str, b: Str) -> Str:
+    return a + b
+
+def main():
+    p = make_point(3, 4)
+    print(p.x + p.y)
+    n = 5
+    add_one(n)
+    print(read_val(n))
+    print(n)
+    nums: List[Int] = [10, 20]
+    print(len(nums))
+    for v in nums:
+        print(v)
+    names: List[Str] = ["a", "b"]
+    for i in 0..len(names):
+        print(names[i].clone())
+    o: Option[Int] = Some(7)
+    match o:
+        case Some(v):
+            print(v)
+        case None:
+            print(0)
+    e: Result[Int, Str] = Err("bad")
+    match e:
+        case Ok(v):
+            print(v)
+        case Err(msg):
+            print(msg)
+    sh = Shape.Line(8, 9)
+    match sh:
+        case Shape.Dot:
+            print(0)
+        case Shape.Line(a, b):
+            print(a + b)
+        case Shape.Tag(t, k):
+            print(k)
+    nm = Named("hi", 2)
+    print(nm.label)
+    other = Named("x", nm.value)
+    print(other.label + "!")
+    a = join("hello", " ")
+    b = a.clone()
+    print(b + "world")
+    xs: List[Int] = [1, 2, 3]
+    print(xs[0] + xs[len(xs) - 1])

@@ -15,6 +15,7 @@ pub enum TrapKind {
     RemByZero,
     OverflowDiv,
     OverflowRem,
+    IndexOutOfBounds,
 }
 
 impl TrapKind {
@@ -28,6 +29,7 @@ impl TrapKind {
             TrapKind::RemByZero => "remainder by zero",
             TrapKind::OverflowDiv => "integer overflow in `/`",
             TrapKind::OverflowRem => "integer overflow in `%`",
+            TrapKind::IndexOutOfBounds => "list index out of bounds",
         }
     }
 }

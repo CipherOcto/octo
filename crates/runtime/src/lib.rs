@@ -1,22 +1,31 @@
 //! snake runtime: a `#![no_std]` Rust staticlib with a C ABI.
 //!
 //! Linked by Clang into every native executable produced by `snake`.
-//! M1 exposes printing for `Str`/`Int`/`Bool`, string concatenation and
-//! equality, and the source-located abort path used by arithmetic traps.
+//! Exposes printing for `Str`/`Int`/`Bool`, string concatenation, equality,
+//! cloning, allocation/free with leak tracking, and the source-located abort
+//! path used by arithmetic, bounds, and ownership traps.
 //!
-//! String concatenation allocates with libc `malloc` and is intentionally not
-//! freed in M1; deterministic ownership/drop of heap values arrives in M2.
+//! Heap buffers allocated by `snake_alloc`/`snake_str_concat`/`snake_str_clone`
+//! are owned by the generated program and released through `snake_free`.
+//! `snake_runtime_finish` runs after the user `main` returns and aborts if any
+//! allocation is still live.
 
 #![no_std]
 
 use core::panic::PanicInfo;
 use core::ptr;
+use core::sync::atomic::{AtomicIsize, Ordering};
 
 unsafe extern "C" {
     fn write(fd: i32, buf: *const u8, count: usize) -> isize;
     fn _exit(status: i32) -> !;
     fn malloc(size: usize) -> *mut u8;
+    fn free(ptr: *mut u8);
 }
+
+/// Number of live heap allocations. Single-threaded generated programs, but
+/// atomics keep the runtime sound without `unsafe` mutable statics.
+static LIVE_ALLOCATIONS: AtomicIsize = AtomicIsize::new(0);
 
 /// Write `bytes` to `fd`, retrying short writes.
 unsafe fn write_all(fd: i32, bytes: *const u8, len: usize) {
@@ -100,10 +109,44 @@ pub extern "C" fn snake_print_bool(flag: u8) {
     }
 }
 
-/// Allocate a new byte buffer containing `a` followed by `b`.
+/// Allocate `size` bytes (at least one so the returned pointer is non-null)
+/// and track the allocation for leak checking.
 ///
-/// The returned pointer is non-null for zero-length results. The caller owns
-/// the allocation; M1 never frees it (M2 adds deterministic drops).
+/// # Safety
+/// The caller owns the returned buffer and must pass it to [`snake_free`].
+#[unsafe(no_mangle)]
+pub extern "C" fn snake_alloc(size: i64) -> *mut u8 {
+    if size < 0 {
+        abort_static(b"snake runtime: negative allocation size");
+    }
+    let requested = usize::try_from(size).unwrap_or(usize::MAX);
+    let alloc = if requested == 0 { 1 } else { requested };
+    let out = unsafe { malloc(alloc) };
+    if out.is_null() {
+        abort_static(b"snake runtime: out of memory");
+    }
+    LIVE_ALLOCATIONS.fetch_add(1, Ordering::Relaxed);
+    out
+}
+
+/// Release a buffer previously returned by [`snake_alloc`],
+/// [`snake_str_concat`], or [`snake_str_clone`]. A null pointer is ignored.
+#[unsafe(no_mangle)]
+pub extern "C" fn snake_free(ptr: *mut u8) {
+    if ptr.is_null() {
+        return;
+    }
+    unsafe {
+        free(ptr);
+    }
+    let previous = LIVE_ALLOCATIONS.fetch_sub(1, Ordering::Relaxed);
+    if previous <= 0 {
+        abort_static(b"snake runtime: double free");
+    }
+}
+
+/// Allocate a new byte buffer containing `a` followed by `b` and track it for
+/// leak checking. The caller owns the returned buffer.
 #[unsafe(no_mangle)]
 pub extern "C" fn snake_str_concat(
     a_ptr: *const u8,
@@ -114,12 +157,8 @@ pub extern "C" fn snake_str_concat(
     let Some(total) = a_len.checked_add(b_len) else {
         abort_static(b"snake runtime: string length overflow");
     };
-    let alloc = if total == 0 { 1 } else { total };
-    // SAFETY: malloc returns either null or a pointer valid for `alloc` bytes.
-    let out = unsafe { malloc(alloc) };
-    if out.is_null() {
-        abort_static(b"snake runtime: out of memory");
-    }
+    let total_i64 = i64::try_from(total).unwrap_or(i64::MAX);
+    let out = snake_alloc(total_i64);
     if a_len > 0 {
         unsafe {
             ptr::copy_nonoverlapping(a_ptr, out, a_len);
@@ -128,6 +167,19 @@ pub extern "C" fn snake_str_concat(
     if b_len > 0 {
         unsafe {
             ptr::copy_nonoverlapping(b_ptr, out.add(a_len), b_len);
+        }
+    }
+    out
+}
+
+/// Allocate a copy of `len` bytes from `ptr` and track it for leak checking.
+#[unsafe(no_mangle)]
+pub extern "C" fn snake_str_clone(ptr: *const u8, len: usize) -> *mut u8 {
+    let len_i64 = i64::try_from(len).unwrap_or(i64::MAX);
+    let out = snake_alloc(len_i64);
+    if len > 0 {
+        unsafe {
+            ptr::copy_nonoverlapping(ptr, out, len);
         }
     }
     out
@@ -154,6 +206,15 @@ pub extern "C" fn snake_str_eq(
         index += 1;
     }
     1
+}
+
+/// Called by the `@main` wrapper after the user's main body returns normally.
+/// Aborts when any tracked allocation is still live.
+#[unsafe(no_mangle)]
+pub extern "C" fn snake_runtime_finish() {
+    if LIVE_ALLOCATIONS.load(Ordering::Relaxed) != 0 {
+        abort_static(b"snake runtime: memory leak detected");
+    }
 }
 
 #[panic_handler]

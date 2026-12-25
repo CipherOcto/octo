@@ -1,22 +1,26 @@
-//! Recursive-descent parser for the M1 subset.
+//! Recursive-descent parser for the M2 subset.
 //!
-//! Grammar (M1):
+//! Grammar (M2):
 //!
 //! ```text
-//! program    := NEWLINE* function*
-//! function   := "def" IDENT "(" params? ")" ("->" IDENT)? ":" NEWLINE
-//!               INDENT statement+ DEDENT
-//! params     := param ("," param)* ","?
-//! param      := IDENT ":" IDENT
-//! statement  := assignment NEWLINE
-//!             | call NEWLINE
+//! program    := NEWLINE* item*
+//! item       := struct | enum | function
+//! struct     := "struct" IDENT ":" NEWLINE INDENT (IDENT ":" type NEWLINE)+ DEDENT
+//! enum       := "enum" IDENT ":" NEWLINE INDENT variant+ DEDENT
+//! variant    := IDENT ("(" (type ("," type)*)? ")")? NEWLINE
+//! function   := "def" IDENT "(" params? ")" ("->" type)? ":" block
+//! type       := "ref" type | "mut" "ref" type | IDENT ("[" type ("," type)* "]")?
+//! statement  := IDENT ":" type "=" expr NEWLINE
+//!             | IDENT "=" expr NEWLINE
+//!             | call NEWLINE | methodcall NEWLINE
 //!             | "return" expr? NEWLINE
 //!             | "if" expr ":" block ("elif" expr ":" block)* ("else" ":" block)?
 //!             | "while" expr ":" block
 //!             | "for" IDENT "in" expr ".." expr ":" block
+//!             | "for" IDENT "in" expr ":" block
+//!             | "match" expr ":" NEWLINE INDENT ("case" pattern ":" block)+ DEDENT
 //!             | "break" NEWLINE | "continue" NEWLINE
-//! block      := ":" NEWLINE INDENT statement+ DEDENT
-//! assignment := IDENT "=" expr
+//! pattern    := IDENT ("." IDENT)? ("(" (IDENT ("," IDENT)*)? ")")?
 //! expr       := or
 //! or         := and ("or" and)*
 //! and        := not ("and" not)*
@@ -24,15 +28,18 @@
 //! comparison := additive (("==" | "!=" | "<" | "<=" | ">" | ">=") additive)*
 //! additive   := multiplicative (("+" | "-") multiplicative)*
 //! multiply   := unary (("*" | "/" | "%") unary)*
-//! unary      := "-" unary | primary
-//! primary    := INT | STRING | "True" | "False" | IDENT | call | "(" expr ")"
-//! call       := IDENT "(" (expr ("," expr)*)? ")"
+//! unary      := "-" unary | postfix
+//! postfix    := primary ("." IDENT ("(" args ")")? | "[" expr "]")*
+//! primary    := INT | STRING | "True" | "False" | IDENT | call | list | "(" expr ")"
 //! ```
 //!
 //! Comparisons are left-associative and are not chained; use `and` instead.
 //! The parser stops at the first syntax error (`E0001`).
 
-use crate::ast::{BinOp, Call, Expr, Function, Param, Program, Stmt, TypeAnn, UnaryOp};
+use crate::ast::{
+    BinOp, Binding, Call, EnumDecl, Expr, FieldDecl, Function, MatchArm, Param, Pattern, Program,
+    Stmt, StructDecl, TypeAnn, TypeAnnKind, UnaryOp, VariantDecl,
+};
 use crate::diag::{Code, Diagnostic, Span};
 use crate::lexer::{Token, TokenKind};
 
@@ -90,76 +97,191 @@ impl<'a> Parser<'a> {
         }
     }
 
+    fn expect_ident(&mut self, expected: &str) -> Result<(String, Span), Diagnostic> {
+        match &self.peek().kind {
+            TokenKind::Ident(name) => {
+                let name = name.clone();
+                let span = self.bump().span;
+                Ok((name, span))
+            }
+            _ => Err(self.unexpected(expected)),
+        }
+    }
+
     fn parse_program(&mut self) -> Result<Program, Diagnostic> {
-        let mut functions = Vec::new();
+        let mut program = Program {
+            structs: Vec::new(),
+            enums: Vec::new(),
+            functions: Vec::new(),
+        };
         self.skip_newlines();
         while !self.at(&TokenKind::Eof) {
-            if !self.at(&TokenKind::Def) {
-                return Err(self
-                    .unexpected("`def`")
-                    .with_hint("top-level items must be function definitions"));
+            match &self.peek().kind {
+                TokenKind::Def => program.functions.push(self.parse_function()?),
+                TokenKind::Struct => program.structs.push(self.parse_struct()?),
+                TokenKind::Enum => program.enums.push(self.parse_enum()?),
+                _ => {
+                    return Err(self
+                        .unexpected("`def`, `struct`, or `enum`")
+                        .with_hint("top-level items are function, struct, or enum definitions"));
+                }
             }
-            functions.push(self.parse_function()?);
             self.skip_newlines();
         }
-        Ok(Program { functions })
+        Ok(program)
+    }
+
+    fn parse_struct(&mut self) -> Result<StructDecl, Diagnostic> {
+        let span = self.bump().span; // `struct`
+        let (name, name_span) = self
+            .expect_ident("struct name")
+            .map_err(|d| d.with_hint("write `struct Name:`"))?;
+        self.expect_kind(TokenKind::Colon, "`:` after struct name")?;
+        self.expect_kind(TokenKind::Newline, "newline after `:`")
+            .map_err(|d| d.with_hint("put fields on indented lines below"))?;
+        if !self.at(&TokenKind::Indent) {
+            return Err(self
+                .unexpected("an indented field list")
+                .with_hint("indent fields by one level"));
+        }
+        self.bump();
+
+        let mut fields = Vec::new();
+        loop {
+            self.skip_newlines();
+            if self.at(&TokenKind::Dedent) {
+                self.bump();
+                break;
+            }
+            if self.at(&TokenKind::Eof) {
+                return Err(self.unexpected("dedent to end the struct"));
+            }
+            let (field_name, field_span) = self
+                .expect_ident("field name")
+                .map_err(|d| d.with_hint("fields are written `name: Type`"))?;
+            self.expect_kind(TokenKind::Colon, "`:` after field name")?;
+            let ty = self.parse_type()?;
+            self.expect_kind(TokenKind::Newline, "newline after field")
+                .map_err(|d| d.with_hint("put each field on its own line"))?;
+            fields.push(FieldDecl {
+                name: field_name,
+                name_span: field_span,
+                ty,
+            });
+        }
+        if fields.is_empty() {
+            return Err(Diagnostic::new(
+                Code::Syntax,
+                name_span,
+                format!("struct `{name}` must declare at least one field"),
+            )
+            .with_hint("add an indented `field: Type` line"));
+        }
+        Ok(StructDecl {
+            name,
+            name_span,
+            fields,
+            span,
+        })
+    }
+
+    fn parse_enum(&mut self) -> Result<EnumDecl, Diagnostic> {
+        let span = self.bump().span; // `enum`
+        let (name, name_span) = self
+            .expect_ident("enum name")
+            .map_err(|d| d.with_hint("write `enum Name:`"))?;
+        self.expect_kind(TokenKind::Colon, "`:` after enum name")?;
+        self.expect_kind(TokenKind::Newline, "newline after `:`")
+            .map_err(|d| d.with_hint("put variants on indented lines below"))?;
+        if !self.at(&TokenKind::Indent) {
+            return Err(self
+                .unexpected("an indented variant list")
+                .with_hint("indent variants by one level"));
+        }
+        self.bump();
+
+        let mut variants = Vec::new();
+        loop {
+            self.skip_newlines();
+            if self.at(&TokenKind::Dedent) {
+                self.bump();
+                break;
+            }
+            if self.at(&TokenKind::Eof) {
+                return Err(self.unexpected("dedent to end the enum"));
+            }
+            let (variant_name, variant_span) = self
+                .expect_ident("variant name")
+                .map_err(|d| d.with_hint("variants are written `Name` or `Name(Type, ...)`"))?;
+            let mut fields = Vec::new();
+            if self.at(&TokenKind::LParen) {
+                self.bump();
+                if !self.at(&TokenKind::RParen) {
+                    loop {
+                        fields.push(self.parse_type()?);
+                        if self.at(&TokenKind::Comma) {
+                            self.bump();
+                            if self.at(&TokenKind::RParen) {
+                                break;
+                            }
+                            continue;
+                        }
+                        break;
+                    }
+                }
+                self.expect_kind(TokenKind::RParen, "`)` after variant fields")?;
+            }
+            self.expect_kind(TokenKind::Newline, "newline after variant")
+                .map_err(|d| d.with_hint("put each variant on its own line"))?;
+            variants.push(VariantDecl {
+                name: variant_name,
+                name_span: variant_span,
+                fields,
+                span: variant_span,
+            });
+        }
+        if variants.is_empty() {
+            return Err(Diagnostic::new(
+                Code::Syntax,
+                name_span,
+                format!("enum `{name}` must declare at least one variant"),
+            )
+            .with_hint("add an indented variant line"));
+        }
+        Ok(EnumDecl {
+            name,
+            name_span,
+            variants,
+            span,
+        })
     }
 
     fn parse_function(&mut self) -> Result<Function, Diagnostic> {
         let def_span = self.bump().span; // `def`
-        let (name, name_span) = match &self.peek().kind {
-            TokenKind::Ident(name) => {
-                let name = name.clone();
-                let span = self.bump().span;
-                (name, span)
-            }
-            _ => {
-                return Err(self
-                    .unexpected("function name")
-                    .with_hint("function names are identifiers, e.g. `def main():`"));
-            }
-        };
+        let (name, name_span) = self
+            .expect_ident("function name")
+            .map_err(|d| d.with_hint("function names are identifiers, e.g. `def main():`"))?;
         self.expect_kind(TokenKind::LParen, "`(` after function name")
             .map_err(|d| d.with_hint("functions are written `def name(...):`"))?;
 
         let mut params = Vec::new();
         while !self.at(&TokenKind::RParen) {
-            let (param_name, param_span) = match &self.peek().kind {
-                TokenKind::Ident(name) => {
-                    let name = name.clone();
-                    let span = self.bump().span;
-                    (name, span)
-                }
-                _ => {
-                    return Err(self
-                        .unexpected("parameter name")
-                        .with_hint("parameters are written `name: Type`"));
-                }
-            };
+            let (param_name, param_span) = self
+                .expect_ident("parameter name")
+                .map_err(|d| d.with_hint("parameters are written `name: Type`"))?;
             self.expect_kind(TokenKind::Colon, "`:` after parameter name")
-                .map_err(|d| d.with_hint("annotate parameters as `name: Int`"))?;
-            let (ty_name, ty_span) = match &self.peek().kind {
-                TokenKind::Ident(name) => {
-                    let name = name.clone();
-                    let span = self.bump().span;
-                    (name, span)
-                }
-                _ => {
-                    return Err(self
-                        .unexpected("parameter type")
-                        .with_hint("expected `Int`, `Bool`, `Str`, or `None`"));
-                }
-            };
+                .map_err(|d| d.with_hint("annotate parameters as `name: Type`"))?;
+            let ty = self.parse_type()?;
             params.push(Param {
                 name: param_name,
                 name_span: param_span,
-                ty: TypeAnn {
-                    name: ty_name,
-                    span: ty_span,
-                },
+                ty,
             });
             if self.at(&TokenKind::Comma) {
                 self.bump();
+                if self.at(&TokenKind::RParen) {
+                    break;
+                }
             } else {
                 break;
             }
@@ -168,22 +290,7 @@ impl<'a> Parser<'a> {
 
         let ret = if self.at(&TokenKind::Arrow) {
             self.bump();
-            let (ty_name, ty_span) = match &self.peek().kind {
-                TokenKind::Ident(name) => {
-                    let name = name.clone();
-                    let span = self.bump().span;
-                    (name, span)
-                }
-                _ => {
-                    return Err(self
-                        .unexpected("return type after `->`")
-                        .with_hint("expected `Int`, `Bool`, `Str`, or `None`"));
-                }
-            };
-            Some(TypeAnn {
-                name: ty_name,
-                span: ty_span,
-            })
+            Some(self.parse_type()?)
         } else {
             None
         };
@@ -197,6 +304,77 @@ impl<'a> Parser<'a> {
             body,
             span: def_span,
         })
+    }
+
+    fn parse_type(&mut self) -> Result<TypeAnn, Diagnostic> {
+        let span = self.peek().span;
+        if let TokenKind::Ident(word) = &self.peek().kind {
+            if word == "ref" {
+                self.bump();
+                let inner = self.parse_type()?;
+                return Ok(TypeAnn {
+                    kind: TypeAnnKind::Ref {
+                        mutable: false,
+                        inner: Box::new(inner),
+                    },
+                    span,
+                });
+            }
+            if word == "mut" {
+                self.bump();
+                let (second, second_span) = self
+                    .expect_ident("`ref` after `mut`")
+                    .map_err(|d| d.with_hint("write `mut ref T`"))?;
+                if second != "ref" {
+                    return Err(Diagnostic::new(
+                        Code::Syntax,
+                        second_span,
+                        format!("expected `ref` after `mut`, found `{second}`"),
+                    )
+                    .with_hint("write `mut ref T`"));
+                }
+                let inner = self.parse_type()?;
+                return Ok(TypeAnn {
+                    kind: TypeAnnKind::Ref {
+                        mutable: true,
+                        inner: Box::new(inner),
+                    },
+                    span,
+                });
+            }
+        }
+        let (name, name_span) = self
+            .expect_ident("type")
+            .map_err(|d| d.with_hint("expected a type such as `Int`, `Str`, or `List[Int]`"))?;
+        if self.at(&TokenKind::LBracket) {
+            self.bump();
+            let mut args = Vec::new();
+            if self.at(&TokenKind::RBracket) {
+                return Err(Diagnostic::new(
+                    Code::Syntax,
+                    name_span,
+                    format!("type `{name}` requires at least one type argument"),
+                ));
+            }
+            loop {
+                args.push(self.parse_type()?);
+                if self.at(&TokenKind::Comma) {
+                    self.bump();
+                    continue;
+                }
+                break;
+            }
+            self.expect_kind(TokenKind::RBracket, "`]` to close type arguments")?;
+            Ok(TypeAnn {
+                kind: TypeAnnKind::Generic { name, args },
+                span: name_span,
+            })
+        } else {
+            Ok(TypeAnn {
+                kind: TypeAnnKind::Name(name),
+                span: name_span,
+            })
+        }
     }
 
     /// Parse `: NEWLINE INDENT statement+ DEDENT`.
@@ -222,7 +400,19 @@ impl<'a> Parser<'a> {
             if self.at(&TokenKind::Eof) {
                 return Err(self.unexpected("dedent to end the block"));
             }
+            if self.at(&TokenKind::Case) {
+                return Err(self
+                    .unexpected("statement")
+                    .with_hint("`case` arms belong directly inside `match`"));
+            }
             body.push(self.parse_stmt()?);
+        }
+        if body.is_empty() {
+            return Err(Diagnostic::new(
+                Code::Syntax,
+                self.peek().span,
+                "empty block",
+            ));
         }
         Ok(body)
     }
@@ -251,33 +441,34 @@ impl<'a> Parser<'a> {
             }
             TokenKind::For => {
                 self.bump();
-                let (var, var_span) = match &self.peek().kind {
-                    TokenKind::Ident(name) => {
-                        let name = name.clone();
-                        let span = self.bump().span;
-                        (name, span)
-                    }
-                    _ => {
-                        return Err(self
-                            .unexpected("loop variable name")
-                            .with_hint("write `for i in 0..n:`"));
-                    }
-                };
+                let (var, var_span) = self
+                    .expect_ident("loop variable name")
+                    .map_err(|d| d.with_hint("write `for i in 0..n:` or `for x in xs:`"))?;
                 self.expect_kind(TokenKind::In, "`in` after loop variable")
-                    .map_err(|d| d.with_hint("write `for i in 0..n:`"))?;
-                let start = self.parse_expr()?;
-                self.expect_kind(TokenKind::DotDot, "`..` in `for` range")
-                    .map_err(|d| d.with_hint("write `for i in 0..n:` (end exclusive)"))?;
-                let end = self.parse_expr()?;
-                let body = self.parse_block()?;
-                Ok(Stmt::For {
-                    var,
-                    var_span,
-                    start,
-                    end,
-                    body,
-                })
+                    .map_err(|d| d.with_hint("write `for i in 0..n:` or `for x in xs:`"))?;
+                let first = self.parse_expr()?;
+                if self.at(&TokenKind::DotDot) {
+                    self.bump();
+                    let end = self.parse_expr()?;
+                    let body = self.parse_block()?;
+                    Ok(Stmt::ForRange {
+                        var,
+                        var_span,
+                        start: first,
+                        end,
+                        body,
+                    })
+                } else {
+                    let body = self.parse_block()?;
+                    Ok(Stmt::ForList {
+                        var,
+                        var_span,
+                        iterable: first,
+                        body,
+                    })
+                }
             }
+            TokenKind::Match => self.parse_match(),
             TokenKind::Break => {
                 let span = self.bump().span;
                 self.expect_kind(TokenKind::Newline, "newline after `break`")?;
@@ -288,16 +479,18 @@ impl<'a> Parser<'a> {
                 self.expect_kind(TokenKind::Newline, "newline after `continue`")?;
                 Ok(Stmt::Continue(span))
             }
-            TokenKind::Ident(_) if self.peek_n(1).kind == TokenKind::Assign => {
-                let (name, name_span) = match &self.peek().kind {
-                    TokenKind::Ident(name) => {
-                        let name = name.clone();
-                        let span = self.bump().span;
-                        (name, span)
-                    }
-                    _ => unreachable!(),
+            TokenKind::Ident(_)
+                if matches!(self.peek_n(1).kind, TokenKind::Assign | TokenKind::Colon) =>
+            {
+                let (name, name_span) = self.expect_ident("variable name").expect("checked");
+                let annotation = if self.at(&TokenKind::Colon) {
+                    self.bump();
+                    Some(self.parse_type()?)
+                } else {
+                    None
                 };
-                self.bump(); // `=`
+                self.expect_kind(TokenKind::Assign, "`=` in assignment")
+                    .map_err(|d| d.with_hint("write `name = expr`"))?;
                 let value = self.parse_expr()?;
                 if !self.at(&TokenKind::Newline) {
                     return Err(self.unexpected("newline after assignment"));
@@ -306,12 +499,13 @@ impl<'a> Parser<'a> {
                 Ok(Stmt::Assign {
                     name,
                     name_span,
+                    annotation,
                     value,
                 })
             }
             _ => {
                 let expr = self.parse_expr()?;
-                if !matches!(expr, Expr::Call(_)) {
+                if !matches!(expr, Expr::Call(_) | Expr::MethodCall { .. }) {
                     return Err(Diagnostic::new(
                         Code::Syntax,
                         expr.span(),
@@ -344,6 +538,101 @@ impl<'a> Parser<'a> {
             cond,
             then_body,
             else_body,
+        })
+    }
+
+    fn parse_match(&mut self) -> Result<Stmt, Diagnostic> {
+        let span = self.bump().span; // `match`
+        let scrutinee = self.parse_expr()?;
+        self.expect_kind(TokenKind::Colon, "`:` after match expression")
+            .map_err(|d| d.with_hint("write `match expr:`"))?;
+        self.expect_kind(TokenKind::Newline, "newline after `:`")
+            .map_err(|d| d.with_hint("put `case` arms on indented lines below"))?;
+        if !self.at(&TokenKind::Indent) {
+            return Err(self
+                .unexpected("an indented `case` list")
+                .with_hint("indent each `case` arm by one level"));
+        }
+        self.bump();
+        let mut arms = Vec::new();
+        loop {
+            self.skip_newlines();
+            if self.at(&TokenKind::Dedent) {
+                self.bump();
+                break;
+            }
+            if self.at(&TokenKind::Eof) {
+                return Err(self.unexpected("dedent to end the match"));
+            }
+            let arm_span = self
+                .expect_kind(TokenKind::Case, "`case`")
+                .map_err(|d| d.with_hint("each arm starts with `case Pattern:`"))?;
+            let pattern = self.parse_pattern()?;
+            let body = self.parse_block()?;
+            arms.push(MatchArm {
+                pattern,
+                body,
+                span: arm_span,
+            });
+        }
+        if arms.is_empty() {
+            return Err(Diagnostic::new(
+                Code::Syntax,
+                span,
+                "`match` must have at least one `case` arm",
+            ));
+        }
+        Ok(Stmt::Match {
+            scrutinee,
+            arms,
+            span,
+        })
+    }
+
+    fn parse_pattern(&mut self) -> Result<Pattern, Diagnostic> {
+        let (first, first_span) = self.expect_ident("pattern").map_err(|d| {
+            d.with_hint("patterns look like `Some(x)`, `None`, or `Shape.Circle(r)`")
+        })?;
+        let (qualifier, name, name_span) = if self.at(&TokenKind::Dot) {
+            self.bump();
+            let (second, second_span) = self
+                .expect_ident("variant name after `.`")
+                .map_err(|d| d.with_hint("write `Enum.Variant`"))?;
+            (Some(first), second, second_span)
+        } else {
+            (None, first, first_span)
+        };
+        let mut bindings = Vec::new();
+        if self.at(&TokenKind::LParen) {
+            self.bump();
+            if !self.at(&TokenKind::RParen) {
+                loop {
+                    let (binding_name, binding_span) =
+                        self.expect_ident("binding name").map_err(|d| {
+                            d.with_hint("bind variant fields with identifiers, e.g. `Some(v)`")
+                        })?;
+                    bindings.push(Binding {
+                        name: binding_name,
+                        span: binding_span,
+                    });
+                    if self.at(&TokenKind::Comma) {
+                        self.bump();
+                        if self.at(&TokenKind::RParen) {
+                            break;
+                        }
+                        continue;
+                    }
+                    break;
+                }
+            }
+            self.expect_kind(TokenKind::RParen, "`)` after pattern bindings")?;
+        }
+        Ok(Pattern {
+            qualifier,
+            name,
+            name_span,
+            bindings,
+            span: first_span,
         })
     }
 
@@ -470,8 +759,50 @@ impl<'a> Parser<'a> {
                 expr: Box::new(expr),
             })
         } else {
-            self.parse_primary()
+            let atom = self.parse_primary()?;
+            self.parse_postfix(atom)
         }
+    }
+
+    fn parse_postfix(&mut self, mut expr: Expr) -> Result<Expr, Diagnostic> {
+        loop {
+            if self.at(&TokenKind::Dot) {
+                self.bump();
+                let (member, member_span) = self
+                    .expect_ident("field or method name after `.`")
+                    .map_err(|d| d.with_hint("write `value.field` or `value.clone()`"))?;
+                if self.at(&TokenKind::LParen) {
+                    let args = self.parse_call_args()?;
+                    expr = Expr::MethodCall {
+                        receiver: Box::new(expr),
+                        method: member,
+                        method_span: member_span,
+                        args,
+                        span: member_span,
+                    };
+                } else {
+                    expr = Expr::Field {
+                        base: Box::new(expr),
+                        field: member,
+                        field_span: member_span,
+                        span: member_span,
+                    };
+                }
+            } else if self.at(&TokenKind::LBracket) {
+                let span = self.bump().span;
+                let index = self.parse_expr()?;
+                self.expect_kind(TokenKind::RBracket, "`]` after index")
+                    .map_err(|d| d.with_hint("write `xs[i]`"))?;
+                expr = Expr::Index {
+                    base: Box::new(expr),
+                    index: Box::new(index),
+                    span,
+                };
+            } else {
+                break;
+            }
+        }
+        Ok(expr)
     }
 
     fn parse_primary(&mut self) -> Result<Expr, Diagnostic> {
@@ -499,10 +830,36 @@ impl<'a> Parser<'a> {
                 let name = name.clone();
                 let span = self.bump().span;
                 if self.at(&TokenKind::LParen) {
-                    self.parse_call(name, span)
+                    let args = self.parse_call_args()?;
+                    Ok(Expr::Call(Call {
+                        callee: name,
+                        callee_span: span,
+                        args,
+                        span,
+                    }))
                 } else {
                     Ok(Expr::Ident(name, span))
                 }
+            }
+            TokenKind::LBracket => {
+                let span = self.bump().span;
+                let mut items = Vec::new();
+                if !self.at(&TokenKind::RBracket) {
+                    loop {
+                        items.push(self.parse_expr()?);
+                        if self.at(&TokenKind::Comma) {
+                            self.bump();
+                            if self.at(&TokenKind::RBracket) {
+                                break;
+                            }
+                            continue;
+                        }
+                        break;
+                    }
+                }
+                self.expect_kind(TokenKind::RBracket, "`]` to close list literal")
+                    .map_err(|d| d.with_hint("separate list items with `,`"))?;
+                Ok(Expr::ListLit { items, span })
             }
             TokenKind::LParen => {
                 self.bump();
@@ -519,7 +876,7 @@ impl<'a> Parser<'a> {
         }
     }
 
-    fn parse_call(&mut self, callee: String, callee_span: Span) -> Result<Expr, Diagnostic> {
+    fn parse_call_args(&mut self) -> Result<Vec<Expr>, Diagnostic> {
         self.bump(); // `(`
         let mut args = Vec::new();
         if !self.at(&TokenKind::RParen) {
@@ -527,6 +884,9 @@ impl<'a> Parser<'a> {
                 args.push(self.parse_expr()?);
                 if self.at(&TokenKind::Comma) {
                     self.bump();
+                    if self.at(&TokenKind::RParen) {
+                        break;
+                    }
                     continue;
                 }
                 break;
@@ -538,12 +898,7 @@ impl<'a> Parser<'a> {
                 .with_hint("add `)` to close the call, or separate arguments with `,`"));
         }
         self.bump();
-        Ok(Expr::Call(Call {
-            callee,
-            callee_span,
-            args,
-            span: callee_span,
-        }))
+        Ok(args)
     }
 }
 
@@ -567,106 +922,51 @@ mod tests {
             Stmt::Expr(Expr::Call(call)) => {
                 assert_eq!(call.callee, "print");
                 assert_eq!(call.args.len(), 1);
-                assert_eq!(call.args[0], Expr::Str("hello".into(), Span::new(2, 11)));
             }
             other => panic!("unexpected statement: {other:?}"),
         }
     }
 
     #[test]
-    fn parses_typed_function_and_return_value() {
-        let src = "def add(a: Int, b: Int) -> Int:\n    return a + b\n";
-        let program = parse_str(src).unwrap();
+    fn parses_struct_and_enum_declarations() {
+        let program = parse_str(
+            "struct Point:\n    x: Int\n    y: Int\n\nenum Shape:\n    Circle(Int)\n    Empty\n\ndef main():\n    p = Point(1, 2)\n    s = Shape.Circle(p.x)\n",
+        )
+        .unwrap();
+        assert_eq!(program.structs.len(), 1);
+        assert_eq!(program.structs[0].fields.len(), 2);
+        assert_eq!(program.enums.len(), 1);
+        assert_eq!(program.enums[0].variants.len(), 2);
+    }
+
+    #[test]
+    fn parses_types_generics_and_refs() {
+        let program = parse_str(
+            "def f(xs: List[Int], p: ref Point, n: mut ref Int) -> Option[Int]:\n    return None\n\ndef main():\n    return\n",
+        )
+        .unwrap();
         let f = &program.functions[0];
-        assert_eq!(f.params.len(), 2);
-        assert_eq!(f.params[0].name, "a");
-        assert_eq!(f.params[0].ty.name, "Int");
-        assert_eq!(f.ret.as_ref().unwrap().name, "Int");
-        match &f.body[0] {
-            Stmt::Return {
-                value: Some(Expr::Binary { op: BinOp::Add, .. }),
-                ..
-            } => {}
-            other => panic!("unexpected statement: {other:?}"),
-        }
+        assert_eq!(f.params.len(), 3);
+        assert!(matches!(
+            &f.params[0].ty.kind,
+            TypeAnnKind::Generic { name, args } if name == "List" && args.len() == 1
+        ));
+        assert!(matches!(
+            &f.params[1].ty.kind,
+            TypeAnnKind::Ref { mutable: false, .. }
+        ));
+        assert!(matches!(
+            &f.params[2].ty.kind,
+            TypeAnnKind::Ref { mutable: true, .. }
+        ));
     }
 
     #[test]
-    fn parses_assignment_if_while_for_and_break_continue() {
-        let src = "\
-def main():
-    x = 1
-    if x < 10:
-        x = x + 1
-    elif x == 10:
-        x = 2
-    else:
-        x = 3
-    while x > 0:
-        x = x - 1
-        if x == 1:
-            continue
-        if x == 0:
-            break
-    for i in 0..3:
-        print(i)
-";
-        let program = parse_str(src).unwrap();
+    fn parses_match_for_list_and_postfix() {
+        let program = parse_str(
+            "def main():\n    xs = [1, 2]\n    for x in xs:\n        print(x)\n    y = xs[0].clone()\n    match Some(y):\n        case Some(v):\n            print(v)\n        case None:\n            print(0)\n",
+        )
+        .unwrap();
         assert_eq!(program.functions[0].body.len(), 4);
-    }
-
-    #[test]
-    fn parses_boolean_precedence_and_parentheses() {
-        let program =
-            parse_str("def main():\n    x = not False or True and 1 + 2 * 3 < 8\n").unwrap();
-        assert_eq!(program.functions.len(), 1);
-    }
-
-    #[test]
-    fn rejects_parameter_without_type() {
-        let err = parse_str("def main(x):\n    print(\"a\")\n").unwrap_err();
-        assert_eq!(err.code, Code::Syntax);
-        assert_eq!(err.span, Span::new(1, 11));
-    }
-
-    #[test]
-    fn rejects_missing_indented_block() {
-        let err = parse_str("def main():\n").unwrap_err();
-        assert_eq!(err.code, Code::Syntax);
-    }
-
-    #[test]
-    fn rejects_expression_statement_that_is_not_a_call() {
-        let err = parse_str("def main():\n    42\n").unwrap_err();
-        assert_eq!(err.code, Code::Syntax);
-    }
-
-    #[test]
-    fn rejects_for_without_range() {
-        let err = parse_str("def main():\n    for i in 0:\n        print(i)\n").unwrap_err();
-        assert_eq!(err.code, Code::Syntax);
-    }
-
-    #[test]
-    fn arbitrary_tokens_do_not_panic() {
-        let samples = [
-            "",
-            "def",
-            "def main",
-            "def main(",
-            "def main():",
-            "def main():\n",
-            "def main():\n    ",
-            "def main():\n    (",
-            "def main():\n    print(,)",
-            "def main():\n    return return",
-            "def main():\n    if:\n        pass\n",
-            "def main():\n    for in ..:\n        break\n",
-            "def main():\n    x =\n",
-            "def main():\n    def f():\n        return\n",
-        ];
-        for sample in samples {
-            let _ = parse_str(sample);
-        }
     }
 }

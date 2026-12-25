@@ -1,0 +1,7 @@
+struct Box:
+    label: Str
+
+def main():
+    b = Box("hi")
+    t = b.label
+    print(t)

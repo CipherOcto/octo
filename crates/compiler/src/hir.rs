@@ -1,10 +1,10 @@
-//! M1 typed HIR: the resolved, checked form consumed by LLVM emission and
-//! the trace interpreter.
+//! M2 typed HIR: the resolved, checked form before borrow checking and
+//! ownership lowering.
 //!
 //! Every expression carries its static type and source span. Locals and
-//! functions are addressed by numeric IDs, so later stages never re-resolve
-//! names. Short-circuit `and`/`or` are represented explicitly and must be
-//! evaluated lazily by both backends.
+//! functions are addressed by numeric IDs. Blocks carry their declared local
+//! IDs so the borrow checker and drop lowerer know scope-exit drops without
+//! re-resolving names.
 
 use crate::diag::Span;
 
@@ -16,8 +16,104 @@ pub struct Program {
     /// Source path used in runtime trap messages (exactly as passed to the
     /// compiler).
     pub source_name: String,
+    pub structs: Vec<StructDef>,
+    pub enums: Vec<EnumDef>,
     pub functions: Vec<Function>,
     pub main: FunctionId,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StructDef {
+    pub name: String,
+    pub fields: Vec<FieldDef>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FieldDef {
+    pub name: String,
+    pub ty: Ty,
+    pub span: Span,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct EnumDef {
+    pub name: String,
+    pub variants: Vec<VariantDef>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct VariantDef {
+    pub name: String,
+    pub fields: Vec<Ty>,
+    pub span: Span,
+}
+
+#[derive(Clone, Copy)]
+pub struct TypeDefs<'a> {
+    pub structs: &'a [StructDef],
+    pub enums: &'a [EnumDef],
+}
+
+impl Program {
+    pub fn defs(&self) -> TypeDefs<'_> {
+        TypeDefs {
+            structs: &self.structs,
+            enums: &self.enums,
+        }
+    }
+}
+
+impl<'a> TypeDefs<'a> {
+    pub fn struct_def(&self, name: &str) -> Option<&'a StructDef> {
+        self.structs.iter().find(|s| s.name == name)
+    }
+
+    pub fn enum_def(&self, name: &str) -> Option<&'a EnumDef> {
+        self.enums.iter().find(|e| e.name == name)
+    }
+
+    /// True when values of `ty` copy on assignment instead of moving.
+    pub fn is_copy(&self, ty: &Ty) -> bool {
+        match ty {
+            Ty::Int | Ty::Bool | Ty::None => true,
+            Ty::Str | Ty::List(_) => false,
+            Ty::Option(inner) => self.is_copy(inner),
+            Ty::Result(ok, err) => self.is_copy(ok) && self.is_copy(err),
+            Ty::Struct(name) => self
+                .struct_def(name)
+                .map(|def| def.fields.iter().all(|f| self.is_copy(&f.ty)))
+                .unwrap_or(false),
+            Ty::Enum(name) => self
+                .enum_def(name)
+                .map(|def| {
+                    def.variants
+                        .iter()
+                        .all(|v| v.fields.iter().all(|t| self.is_copy(t)))
+                })
+                .unwrap_or(false),
+        }
+    }
+
+    /// Variant names and field types for enum-like types.
+    pub fn variants(&self, ty: &Ty) -> Option<Vec<(String, Vec<Ty>)>> {
+        match ty {
+            Ty::Option(inner) => Some(vec![
+                ("Some".to_string(), vec![(**inner).clone()]),
+                ("None".to_string(), Vec::new()),
+            ]),
+            Ty::Result(ok, err) => Some(vec![
+                ("Ok".to_string(), vec![(**ok).clone()]),
+                ("Err".to_string(), vec![(**err).clone()]),
+            ]),
+            Ty::Enum(name) => self.enum_def(name).map(|def| {
+                def.variants
+                    .iter()
+                    .map(|v| (v.name.clone(), v.fields.clone()))
+                    .collect()
+            }),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -32,37 +128,75 @@ pub struct Function {
     pub body: Vec<Stmt>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LocalKind {
+    Local,
+    ParamValue,
+    ParamRef { mutable: bool },
+}
+
+impl LocalKind {
+    pub fn is_ref(self) -> bool {
+        matches!(self, LocalKind::ParamRef { .. })
+    }
+
+    pub fn is_mut_ref(self) -> bool {
+        matches!(self, LocalKind::ParamRef { mutable: true })
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Local {
     pub name: String,
     pub ty: Ty,
     pub span: Span,
+    /// Hidden compiler/pattern local (`_` pattern binding); excluded from
+    /// trace output.
+    pub hidden: bool,
+    pub kind: LocalKind,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Ty {
     Int,
     Bool,
     Str,
     None,
+    List(Box<Ty>),
+    Option(Box<Ty>),
+    Result(Box<Ty>, Box<Ty>),
+    Struct(String),
+    Enum(String),
 }
 
 impl Ty {
-    pub const fn name(self) -> &'static str {
+    pub fn display(&self) -> String {
         match self {
-            Ty::Int => "Int",
-            Ty::Bool => "Bool",
-            Ty::Str => "Str",
-            Ty::None => "None",
+            Ty::Int => "Int".to_string(),
+            Ty::Bool => "Bool".to_string(),
+            Ty::Str => "Str".to_string(),
+            Ty::None => "None".to_string(),
+            Ty::List(inner) => format!("List[{}]", inner.display()),
+            Ty::Option(inner) => format!("Option[{}]", inner.display()),
+            Ty::Result(ok, err) => format!("Result[{}, {}]", ok.display(), err.display()),
+            Ty::Struct(name) | Ty::Enum(name) => name.clone(),
         }
     }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Stmt {
+    /// A lexical block with the locals declared directly in it. Dropped in
+    /// reverse declaration order at normal scope exit (and before return,
+    /// break, or continue through enclosing blocks).
+    Block {
+        locals: Vec<LocalId>,
+        body: Vec<Stmt>,
+    },
     Assign {
         local: LocalId,
         expr: Expr,
+        span: Span,
     },
     /// Expression statement (a call whose result is discarded).
     Expr(Expr),
@@ -89,8 +223,29 @@ pub enum Stmt {
         /// by codegen so mutating `var` in the body cannot affect iteration.
         loop_id: u32,
     },
+    ForList {
+        var: LocalId,
+        iterable: Expr,
+        body: Vec<Stmt>,
+        loop_id: u32,
+    },
+    Match {
+        scrutinee: Expr,
+        arms: Vec<MatchArm>,
+        span: Span,
+    },
     Break(Span),
     Continue(Span),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MatchArm {
+    /// Variant index in the scrutinee enum.
+    pub variant: u32,
+    /// Binding locals for the variant's fields, in order.
+    pub bindings: Vec<LocalId>,
+    pub body: Vec<Stmt>,
+    pub span: Span,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -98,7 +253,7 @@ pub struct Expr {
     pub kind: ExprKind,
     pub ty: Ty,
     /// For binary/unary expressions this is the operator's span (used by
-    /// runtime traps); for literals/names/calls it is the token span.
+    /// runtime traps); for indexing it is the `[` span.
     pub span: Span,
 }
 
@@ -120,6 +275,27 @@ pub enum ExprKind {
     Call {
         callee: Callee,
         args: Vec<Expr>,
+    },
+    Clone {
+        expr: Box<Expr>,
+    },
+    Field {
+        base: Box<Expr>,
+        field: usize,
+    },
+    Index {
+        base: Box<Expr>,
+        index: Box<Expr>,
+    },
+    ListLit(Vec<Expr>),
+    StructLit {
+        struct_name: String,
+        fields: Vec<Expr>,
+    },
+    EnumLit {
+        ty: Ty,
+        variant: u32,
+        fields: Vec<Expr>,
     },
 }
 
@@ -169,5 +345,6 @@ impl BinOp {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Callee {
     Print,
+    Len,
     Function(FunctionId),
 }

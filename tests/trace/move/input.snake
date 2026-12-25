@@ -1,0 +1,10 @@
+def bump(x: mut ref Int):
+    x = x + 1
+
+def main():
+    a = "hi"
+    b = a.clone()
+    print(a + b)
+    n = 4
+    bump(n)
+    print(n)

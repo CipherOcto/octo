@@ -1,0 +1,836 @@
+//! M2 owner lowering: typed HIR -> structured MIR with explicit moves,
+//! clones, temporaries, and deterministic drops.
+//!
+//! The borrow checker runs first. This pass assumes the program is
+//! ownership-valid and follows the same rules: affine values move by default,
+//! Copy values copy, `.clone()` allocates a deep copy, and every affine local
+//! is dropped on scope exit (including early `return`, `break`, and
+//! `continue`).
+
+use crate::diag::Span;
+use crate::hir::{
+    self, BinOp, Callee, Expr, ExprKind, LocalId, LocalKind, Stmt as HirStmt, Ty, TypeDefs,
+};
+use crate::mir::{self, Arm, CallArg, Init, Operand, OwnedVal, Place, RValue, Stmt};
+
+pub fn lower(program: &hir::Program) -> mir::Program {
+    let functions = program
+        .functions
+        .iter()
+        .map(|function| lower_function(function, program))
+        .collect();
+    mir::Program {
+        source_name: program.source_name.clone(),
+        structs: program.structs.clone(),
+        enums: program.enums.clone(),
+        functions,
+        main: program.main,
+    }
+}
+
+fn lower_function(function: &hir::Function, program: &hir::Program) -> mir::Function {
+    let locals = function
+        .locals
+        .iter()
+        .map(|local| mir::Local {
+            name: local.name.clone(),
+            ty: local.ty.clone(),
+            span: local.span,
+            hidden: local.hidden,
+            kind: local.kind,
+        })
+        .collect();
+    let mut lowerer = Lowerer {
+        program,
+        defs: program.defs(),
+        ret_ty: function.ret_ty.clone(),
+        locals,
+        scopes: Vec::new(),
+        loop_stack: Vec::new(),
+    };
+    let mut body = Vec::new();
+    lowerer.lower_stmts(&function.body, &mut body);
+    mir::Function {
+        name: function.name.clone(),
+        params: function.params.clone(),
+        ret_ty: function.ret_ty.clone(),
+        locals: lowerer.locals,
+        body,
+    }
+}
+
+enum Lowered {
+    Copy(Operand),
+    Owned(OwnedVal),
+    NoneVal,
+}
+
+struct ScopeCtx {
+    /// Affine owning locals in declaration order; dropped in reverse.
+    drops: Vec<LocalId>,
+}
+
+struct LoopCtx {
+    break_boundary: usize,
+    continue_boundary: usize,
+}
+
+struct Lowerer<'a> {
+    program: &'a hir::Program,
+    defs: TypeDefs<'a>,
+    ret_ty: Ty,
+    locals: Vec<mir::Local>,
+    scopes: Vec<ScopeCtx>,
+    loop_stack: Vec<LoopCtx>,
+}
+
+impl<'a> Lowerer<'a> {
+    fn is_copy(&self, ty: &Ty) -> bool {
+        self.defs.is_copy(ty)
+    }
+
+    fn owns(&self, ty: &Ty) -> bool {
+        !self.is_copy(ty)
+    }
+
+    fn new_local(&mut self, ty: Ty, span: Span, hidden: bool, register: bool) -> LocalId {
+        let id = self.locals.len() as LocalId;
+        let name = format!("_t{id}");
+        let owning = self.owns(&ty);
+        self.locals.push(mir::Local {
+            name,
+            ty,
+            span,
+            hidden,
+            kind: LocalKind::Local,
+        });
+        if register
+            && owning
+            && let Some(scope) = self.scopes.last_mut()
+        {
+            scope.drops.push(id);
+        }
+        id
+    }
+
+    fn scoped_temp(&mut self, ty: Ty, span: Span) -> LocalId {
+        self.new_local(ty, span, true, true)
+    }
+
+    fn hidden_temp(&mut self, ty: Ty, span: Span) -> LocalId {
+        self.new_local(ty, span, true, false)
+    }
+
+    fn push_scope_locals(&mut self, locals: &[LocalId]) {
+        let mut drops = Vec::new();
+        for &id in locals {
+            if let Some(local) = self.locals.get(id as usize)
+                && !local.kind.is_ref()
+                && self.defs.is_copy(&local.ty) == false
+            {
+                drops.push(id);
+            }
+        }
+        self.scopes.push(ScopeCtx { drops });
+    }
+
+    fn push_raw_scope(&mut self, drops: Vec<LocalId>) {
+        self.scopes.push(ScopeCtx { drops });
+    }
+
+    fn pop_scope_into(&mut self, out: &mut Vec<Stmt>) {
+        let scope = self.scopes.pop().expect("scope stack nonempty");
+        for id in scope.drops.into_iter().rev() {
+            out.push(Stmt::Drop(id));
+        }
+    }
+
+    fn emit_drops_from(&mut self, out: &mut Vec<Stmt>, start: usize) {
+        for index in (start..self.scopes.len()).rev() {
+            for &id in self.scopes[index].drops.iter().rev() {
+                out.push(Stmt::Drop(id));
+            }
+        }
+    }
+
+    fn as_operand(&self, lowered: Lowered) -> Operand {
+        match lowered {
+            Lowered::Copy(op) => op,
+            Lowered::Owned(OwnedVal::Local(id)) => Operand::Local(id),
+            Lowered::Owned(OwnedVal::StrLit(value)) => Operand::StrLit(value),
+            Lowered::NoneVal => Operand::Unit,
+        }
+    }
+
+    fn into_copy(&self, lowered: Lowered) -> Operand {
+        self.as_operand(lowered)
+    }
+
+    fn into_owned(&self, lowered: Lowered) -> OwnedVal {
+        match lowered {
+            Lowered::Owned(value) => value,
+            Lowered::Copy(Operand::Local(id)) => OwnedVal::Local(id),
+            Lowered::Copy(Operand::StrLit(value)) => OwnedVal::StrLit(value),
+            _ => OwnedVal::StrLit(String::new()),
+        }
+    }
+
+    fn lowered_from_temp(&self, id: LocalId, ty: &Ty) -> Lowered {
+        if self.is_copy(ty) {
+            Lowered::Copy(Operand::Local(id))
+        } else {
+            Lowered::Owned(OwnedVal::Local(id))
+        }
+    }
+
+    fn lower_place(&mut self, expr: &Expr, out: &mut Vec<Stmt>) -> Place {
+        match &expr.kind {
+            ExprKind::Local(id) => Place::Local(*id),
+            ExprKind::Field { base, field } => {
+                let base_ty = base.ty.clone();
+                let lowered_base = self.lower_place(base, out);
+                Place::Field {
+                    base: Box::new(lowered_base),
+                    base_ty,
+                    field: *field,
+                }
+            }
+            ExprKind::Index { base, index } => {
+                let base_ty = base.ty.clone();
+                let elem_ty = expr.ty.clone();
+                let lowered_base = self.lower_place(base, out);
+                let index_lowered = self.lower_expr(index, out);
+                let index_operand = self.into_copy(index_lowered);
+                Place::Index {
+                    base: Box::new(lowered_base),
+                    base_ty,
+                    index: index_operand,
+                    elem_ty,
+                    span: expr.span,
+                }
+            }
+            _ => unreachable!("resolver restricts places to locals, fields, and indexes"),
+        }
+    }
+
+    fn lower_expr(&mut self, expr: &Expr, out: &mut Vec<Stmt>) -> Lowered {
+        let span = expr.span;
+        match &expr.kind {
+            ExprKind::Int(value) => Lowered::Copy(Operand::Int(*value)),
+            ExprKind::Bool(value) => Lowered::Copy(Operand::Bool(*value)),
+            ExprKind::Str(value) => Lowered::Owned(OwnedVal::StrLit(value.clone())),
+            ExprKind::Local(id) => self.lowered_from_temp(*id, &expr.ty),
+            ExprKind::Unary { op, expr: inner } => {
+                let inner_lowered = self.lower_expr(inner, out);
+                let operand = self.as_operand(inner_lowered);
+                let ty = expr.ty.clone();
+                let temp = self.scoped_temp(ty.clone(), span);
+                out.push(Stmt::Assign {
+                    local: temp,
+                    value: RValue::Unary {
+                        op: *op,
+                        operand,
+                        span,
+                    },
+                });
+                self.lowered_from_temp(temp, &ty)
+            }
+            ExprKind::Binary { op, lhs, rhs } => {
+                if matches!(op, BinOp::And | BinOp::Or) {
+                    return self.lower_short_circuit(*op, lhs, rhs, expr, out);
+                }
+                let lhs_lowered = self.lower_expr(lhs, out);
+                let lhs_op = self.as_operand(lhs_lowered);
+                let rhs_lowered = self.lower_expr(rhs, out);
+                let rhs_op = self.as_operand(rhs_lowered);
+                let ty = expr.ty.clone();
+                let temp = self.scoped_temp(ty.clone(), span);
+                out.push(Stmt::Assign {
+                    local: temp,
+                    value: RValue::Binary {
+                        op: *op,
+                        lhs: lhs_op,
+                        rhs: rhs_op,
+                        span,
+                        ty: ty.clone(),
+                    },
+                });
+                self.lowered_from_temp(temp, &ty)
+            }
+            ExprKind::Call { callee, args } => self.lower_call(callee, args, expr, out),
+            ExprKind::Clone { expr: inner } => {
+                let place = self.lower_place(inner, out);
+                let ty = expr.ty.clone();
+                let temp = self.scoped_temp(ty.clone(), span);
+                out.push(Stmt::Assign {
+                    local: temp,
+                    value: RValue::Clone {
+                        place,
+                        ty: ty.clone(),
+                    },
+                });
+                self.lowered_from_temp(temp, &ty)
+            }
+            ExprKind::Field { base, field } => {
+                let place = self.lower_place(base, out);
+                let ty = expr.ty.clone();
+                // A non-copy field may only be read by non-owning expressions
+                // (print/len/comparison); the borrow checker rejects moving it
+                // without `.clone()`. Keep the read view unregistered so it is
+                // never dropped as if it owned a copy.
+                let temp = if self.is_copy(&ty) {
+                    self.scoped_temp(ty.clone(), span)
+                } else {
+                    self.hidden_temp(ty.clone(), span)
+                };
+                out.push(Stmt::Assign {
+                    local: temp,
+                    value: RValue::Field {
+                        base: place,
+                        field: *field,
+                        ty: ty.clone(),
+                    },
+                });
+                self.lowered_from_temp(temp, &ty)
+            }
+            ExprKind::Index { base, index } => {
+                let place = self.lower_place(base, out);
+                let index_lowered = self.lower_expr(index, out);
+                let index_operand = self.into_copy(index_lowered);
+                let ty = expr.ty.clone();
+                let temp = if self.is_copy(&ty) {
+                    self.scoped_temp(ty.clone(), span)
+                } else {
+                    self.hidden_temp(ty.clone(), span)
+                };
+                out.push(Stmt::Assign {
+                    local: temp,
+                    value: RValue::Index {
+                        base: place,
+                        index: index_operand,
+                        elem_ty: ty.clone(),
+                        span,
+                    },
+                });
+                self.lowered_from_temp(temp, &ty)
+            }
+            ExprKind::ListLit(items) => {
+                let elem_ty = match &expr.ty {
+                    Ty::List(inner) => (**inner).clone(),
+                    _ => Ty::Int,
+                };
+                let mut elems = Vec::with_capacity(items.len());
+                for item in items {
+                    let lowered = self.lower_expr(item, out);
+                    if self.is_copy(&elem_ty) {
+                        elems.push(Init::Copy(self.into_copy(lowered)));
+                    } else {
+                        elems.push(Init::Owned(self.into_owned(lowered)));
+                    }
+                }
+                let ty = expr.ty.clone();
+                let temp = self.scoped_temp(ty.clone(), span);
+                out.push(Stmt::Assign {
+                    local: temp,
+                    value: RValue::ListLit { elem_ty, elems },
+                });
+                self.lowered_from_temp(temp, &ty)
+            }
+            ExprKind::StructLit {
+                struct_name,
+                fields,
+            } => {
+                let field_tys: Vec<Ty> = self
+                    .defs
+                    .struct_def(struct_name)
+                    .map(|def| def.fields.iter().map(|f| f.ty.clone()).collect())
+                    .unwrap_or_default();
+                let mut inits = Vec::with_capacity(fields.len());
+                for (field_expr, field_ty) in fields.iter().zip(field_tys.iter()) {
+                    let lowered = self.lower_expr(field_expr, out);
+                    if self.is_copy(field_ty) {
+                        inits.push(Init::Copy(self.into_copy(lowered)));
+                    } else {
+                        inits.push(Init::Owned(self.into_owned(lowered)));
+                    }
+                }
+                let ty = expr.ty.clone();
+                let temp = self.scoped_temp(ty.clone(), span);
+                out.push(Stmt::Assign {
+                    local: temp,
+                    value: RValue::StructLit {
+                        struct_name: struct_name.clone(),
+                        fields: inits,
+                    },
+                });
+                self.lowered_from_temp(temp, &ty)
+            }
+            ExprKind::EnumLit {
+                ty,
+                variant,
+                fields,
+            } => {
+                let variants = self.defs.variants(ty).unwrap_or_default();
+                let field_tys: Vec<Ty> = variants
+                    .get(*variant as usize)
+                    .map(|v| v.1.clone())
+                    .unwrap_or_default();
+                let mut inits = Vec::with_capacity(fields.len());
+                for (field_expr, field_ty) in fields.iter().zip(field_tys.iter()) {
+                    let lowered = self.lower_expr(field_expr, out);
+                    if self.is_copy(field_ty) {
+                        inits.push(Init::Copy(self.into_copy(lowered)));
+                    } else {
+                        inits.push(Init::Owned(self.into_owned(lowered)));
+                    }
+                }
+                let temp = self.scoped_temp(ty.clone(), span);
+                out.push(Stmt::Assign {
+                    local: temp,
+                    value: RValue::EnumLit {
+                        ty: ty.clone(),
+                        variant: *variant,
+                        fields: inits,
+                    },
+                });
+                self.lowered_from_temp(temp, ty)
+            }
+        }
+    }
+
+    fn lower_short_circuit(
+        &mut self,
+        op: BinOp,
+        lhs: &Expr,
+        rhs: &Expr,
+        expr: &Expr,
+        out: &mut Vec<Stmt>,
+    ) -> Lowered {
+        let result = self.scoped_temp(Ty::Bool, expr.span);
+        let initial = op == BinOp::Or;
+        out.push(Stmt::Assign {
+            local: result,
+            value: RValue::Copy(Operand::Bool(initial)),
+        });
+        let lhs_lowered = self.lower_expr(lhs, out);
+        let lhs_op = self.into_copy(lhs_lowered);
+        let mut branch = Vec::new();
+        self.push_raw_scope(Vec::new());
+        let rhs_lowered = self.lower_expr(rhs, &mut branch);
+        let rhs_op = self.into_copy(rhs_lowered);
+        branch.push(Stmt::Assign {
+            local: result,
+            value: RValue::Copy(rhs_op),
+        });
+        self.pop_scope_into(&mut branch);
+        if op == BinOp::And {
+            out.push(Stmt::If {
+                cond: lhs_op,
+                then_body: branch,
+                else_body: Vec::new(),
+            });
+        } else {
+            out.push(Stmt::If {
+                cond: lhs_op,
+                then_body: Vec::new(),
+                else_body: branch,
+            });
+        }
+        Lowered::Copy(Operand::Local(result))
+    }
+
+    fn lower_call(
+        &mut self,
+        callee: &Callee,
+        args: &[Expr],
+        expr: &Expr,
+        out: &mut Vec<Stmt>,
+    ) -> Lowered {
+        match callee {
+            Callee::Print => {
+                let lowered = self.lower_expr(&args[0], out);
+                let arg = self.as_operand(lowered);
+                out.push(Stmt::Expr(RValue::Print { arg }));
+                Lowered::NoneVal
+            }
+            Callee::Len => {
+                let lowered = self.lower_expr(&args[0], out);
+                let operand = self.as_operand(lowered);
+                let temp = self.scoped_temp(Ty::Int, expr.span);
+                out.push(Stmt::Assign {
+                    local: temp,
+                    value: RValue::Len { operand },
+                });
+                Lowered::Copy(Operand::Local(temp))
+            }
+            Callee::Function(function_id) => {
+                let callee_fn = &self.program.functions[*function_id as usize];
+                let params: Vec<(Ty, LocalKind)> = callee_fn
+                    .params
+                    .iter()
+                    .map(|param| {
+                        let local = &callee_fn.locals[*param as usize];
+                        (local.ty.clone(), local.kind)
+                    })
+                    .collect();
+                let mut call_args = Vec::with_capacity(args.len());
+                for (arg, (param_ty, param_kind)) in args.iter().zip(params.iter()) {
+                    match param_kind {
+                        LocalKind::ParamValue => {
+                            let lowered = self.lower_expr(arg, out);
+                            if self.is_copy(param_ty) {
+                                call_args.push(CallArg::Value(self.into_copy(lowered)));
+                            } else {
+                                call_args.push(CallArg::Owned(self.into_owned(lowered)));
+                            }
+                        }
+                        LocalKind::ParamRef { mutable } => {
+                            let id = match &arg.kind {
+                                ExprKind::Local(id) => *id,
+                                _ => unreachable!("resolver requires a variable for ref params"),
+                            };
+                            call_args.push(CallArg::Ref {
+                                local: id,
+                                mutable: *mutable,
+                            });
+                        }
+                        LocalKind::Local => {}
+                    }
+                }
+                let ty = expr.ty.clone();
+                if ty == Ty::None {
+                    out.push(Stmt::Expr(RValue::Call {
+                        callee: callee.clone(),
+                        args: call_args,
+                        ret_ty: Ty::None,
+                    }));
+                    Lowered::NoneVal
+                } else {
+                    let temp = self.scoped_temp(ty.clone(), expr.span);
+                    out.push(Stmt::Assign {
+                        local: temp,
+                        value: RValue::Call {
+                            callee: callee.clone(),
+                            args: call_args,
+                            ret_ty: ty.clone(),
+                        },
+                    });
+                    self.lowered_from_temp(temp, &ty)
+                }
+            }
+        }
+    }
+
+    fn lower_condition(&mut self, cond: &Expr, out: &mut Vec<Stmt>) -> Operand {
+        self.push_raw_scope(Vec::new());
+        let lowered = self.lower_expr(cond, out);
+        let operand = self.into_copy(lowered);
+        let temp = self.hidden_temp(Ty::Bool, cond.span);
+        out.push(Stmt::Assign {
+            local: temp,
+            value: RValue::Copy(operand),
+        });
+        self.pop_scope_into(out);
+        Operand::Local(temp)
+    }
+
+    fn lower_assign(&mut self, target: LocalId, expr: &Expr, out: &mut Vec<Stmt>) {
+        let target_ty = self.locals[target as usize].ty.clone();
+        let lowered = self.lower_expr(expr, out);
+        let value = if self.is_copy(&target_ty) {
+            RValue::Copy(self.into_copy(lowered))
+        } else {
+            match self.into_owned(lowered) {
+                OwnedVal::Local(id) => RValue::MoveLocal(id),
+                OwnedVal::StrLit(value) => RValue::StrLit(value),
+            }
+        };
+        out.push(Stmt::Assign {
+            local: target,
+            value,
+        });
+    }
+
+    fn lower_return(&mut self, value: Option<&Expr>, span: Span, out: &mut Vec<Stmt>) {
+        if let Some(expr) = value {
+            self.push_raw_scope(Vec::new());
+            let lowered = self.lower_expr(expr, out);
+            let ret_ty = self.ret_ty.clone();
+            let ret_tmp = self.hidden_temp(ret_ty.clone(), span);
+            let rv = if self.is_copy(&ret_ty) {
+                RValue::Copy(self.into_copy(lowered))
+            } else {
+                match self.into_owned(lowered) {
+                    OwnedVal::Local(id) => RValue::MoveLocal(id),
+                    OwnedVal::StrLit(value) => RValue::StrLit(value),
+                }
+            };
+            out.push(Stmt::Assign {
+                local: ret_tmp,
+                value: rv,
+            });
+            self.pop_scope_into(out);
+            self.emit_drops_from(out, 0);
+            out.push(Stmt::Return {
+                value: Some(Operand::Local(ret_tmp)),
+                span,
+            });
+        } else {
+            self.emit_drops_from(out, 0);
+            out.push(Stmt::Return { value: None, span });
+        }
+    }
+
+    fn lower_while(&mut self, cond: &Expr, body: &[HirStmt], out: &mut Vec<Stmt>) {
+        let boundary = self.scopes.len();
+        self.push_raw_scope(Vec::new());
+        self.loop_stack.push(LoopCtx {
+            break_boundary: boundary,
+            continue_boundary: boundary + 1,
+        });
+        let mut loop_body = Vec::new();
+        let cond_op = self.lower_condition(cond, &mut loop_body);
+        let neg = self.hidden_temp(Ty::Bool, cond.span);
+        loop_body.push(Stmt::Assign {
+            local: neg,
+            value: RValue::Unary {
+                op: hir::UnaryOp::Not,
+                operand: cond_op,
+                span: cond.span,
+            },
+        });
+        loop_body.push(Stmt::If {
+            cond: Operand::Local(neg),
+            then_body: vec![Stmt::Break(cond.span)],
+            else_body: Vec::new(),
+        });
+        self.lower_stmts(body, &mut loop_body);
+        self.loop_stack.pop();
+        out.push(Stmt::Loop { body: loop_body });
+        self.pop_scope_into(out);
+    }
+
+    fn lower_for_range(
+        &mut self,
+        var: LocalId,
+        start: &Expr,
+        end: &Expr,
+        body: &[HirStmt],
+        loop_id: u32,
+        out: &mut Vec<Stmt>,
+    ) {
+        self.push_raw_scope(Vec::new());
+        let start_lowered = self.lower_expr(start, out);
+        let start_op = self.into_copy(start_lowered);
+        let start_tmp = self.hidden_temp(Ty::Int, start.span);
+        out.push(Stmt::Assign {
+            local: start_tmp,
+            value: RValue::Copy(start_op),
+        });
+        let end_lowered = self.lower_expr(end, out);
+        let end_op = self.into_copy(end_lowered);
+        let end_tmp = self.hidden_temp(Ty::Int, end.span);
+        out.push(Stmt::Assign {
+            local: end_tmp,
+            value: RValue::Copy(end_op),
+        });
+        self.pop_scope_into(out);
+
+        let boundary = self.scopes.len();
+        self.push_raw_scope(Vec::new());
+        self.loop_stack.push(LoopCtx {
+            break_boundary: boundary,
+            continue_boundary: boundary + 1,
+        });
+        let mut body_mir = Vec::new();
+        self.lower_stmts(body, &mut body_mir);
+        self.loop_stack.pop();
+        out.push(Stmt::ForRange {
+            var,
+            start: Operand::Local(start_tmp),
+            end: Operand::Local(end_tmp),
+            body: body_mir,
+            loop_id,
+        });
+        self.pop_scope_into(out);
+    }
+
+    fn lower_for_list(
+        &mut self,
+        var: LocalId,
+        iterable: &Expr,
+        body: &[HirStmt],
+        loop_id: u32,
+        out: &mut Vec<Stmt>,
+    ) {
+        let elem_ty = match &iterable.ty {
+            Ty::List(inner) => (**inner).clone(),
+            _ => Ty::Int,
+        };
+        let mut loop_drops = Vec::new();
+        let list = if let ExprKind::Local(id) = &iterable.kind {
+            *id
+        } else {
+            let temp = self.hidden_temp(iterable.ty.clone(), iterable.span);
+            self.push_raw_scope(Vec::new());
+            let lowered = self.lower_expr(iterable, out);
+            let value = match self.into_owned(lowered) {
+                OwnedVal::Local(id) => RValue::MoveLocal(id),
+                OwnedVal::StrLit(value) => RValue::StrLit(value),
+            };
+            out.push(Stmt::Assign { local: temp, value });
+            self.pop_scope_into(out);
+            loop_drops.push(temp);
+            temp
+        };
+
+        let boundary = self.scopes.len();
+        self.push_raw_scope(loop_drops);
+        self.loop_stack.push(LoopCtx {
+            break_boundary: boundary,
+            continue_boundary: boundary + 1,
+        });
+        let mut body_mir = Vec::new();
+        self.lower_stmts(body, &mut body_mir);
+        self.loop_stack.pop();
+        out.push(Stmt::ForList {
+            var,
+            list,
+            elem_ty,
+            body: body_mir,
+            loop_id,
+        });
+        self.pop_scope_into(out);
+    }
+
+    fn lower_match(
+        &mut self,
+        scrutinee: &Expr,
+        arms: &[hir::MatchArm],
+        span: Span,
+        out: &mut Vec<Stmt>,
+    ) {
+        let scrutinee_tmp = self.hidden_temp(scrutinee.ty.clone(), span);
+        self.push_raw_scope(Vec::new());
+        let lowered = self.lower_expr(scrutinee, out);
+        let value = if self.is_copy(&scrutinee.ty) {
+            RValue::Copy(self.into_copy(lowered))
+        } else {
+            match self.into_owned(lowered) {
+                OwnedVal::Local(id) => RValue::MoveLocal(id),
+                OwnedVal::StrLit(value) => RValue::StrLit(value),
+            }
+        };
+        out.push(Stmt::Assign {
+            local: scrutinee_tmp,
+            value,
+        });
+        self.pop_scope_into(out);
+
+        let mut arms_mir = Vec::with_capacity(arms.len());
+        for arm in arms {
+            let mut binding_drops = Vec::new();
+            for &binding in &arm.bindings {
+                if let Some(local) = self.locals.get(binding as usize)
+                    && !local.kind.is_ref()
+                    && self.owns(&local.ty)
+                {
+                    binding_drops.push(binding);
+                }
+            }
+            self.push_raw_scope(binding_drops);
+            let mut arm_body = Vec::new();
+            self.lower_stmts(&arm.body, &mut arm_body);
+            self.pop_scope_into(&mut arm_body);
+            arms_mir.push(Arm {
+                variant: arm.variant,
+                bindings: arm.bindings.clone(),
+                body: arm_body,
+            });
+        }
+        out.push(Stmt::Match {
+            scrutinee: scrutinee_tmp,
+            ty: scrutinee.ty.clone(),
+            arms: arms_mir,
+            span,
+        });
+    }
+
+    fn lower_stmts(&mut self, stmts: &[HirStmt], out: &mut Vec<Stmt>) {
+        for stmt in stmts {
+            self.lower_stmt(stmt, out);
+        }
+    }
+
+    fn lower_stmt(&mut self, stmt: &HirStmt, out: &mut Vec<Stmt>) {
+        match stmt {
+            HirStmt::Block { locals, body } => {
+                self.push_scope_locals(locals);
+                self.lower_stmts(body, out);
+                self.pop_scope_into(out);
+            }
+            HirStmt::Assign { local, expr, .. } => self.lower_assign(*local, expr, out),
+            HirStmt::Expr(expr) => {
+                let _ = self.lower_expr(expr, out);
+            }
+            HirStmt::Return { value, span } => {
+                self.lower_return(value.as_ref(), *span, out);
+            }
+            HirStmt::If {
+                cond,
+                then_body,
+                else_body,
+            } => {
+                let cond_op = self.lower_condition(cond, out);
+                let mut then_mir = Vec::new();
+                self.lower_stmts(then_body, &mut then_mir);
+                let mut else_mir = Vec::new();
+                if let Some(body) = else_body {
+                    self.lower_stmts(body, &mut else_mir);
+                }
+                out.push(Stmt::If {
+                    cond: cond_op,
+                    then_body: then_mir,
+                    else_body: else_mir,
+                });
+            }
+            HirStmt::While { cond, body } => self.lower_while(cond, body, out),
+            HirStmt::For {
+                var,
+                start,
+                end,
+                body,
+                loop_id,
+            } => self.lower_for_range(*var, start, end, body, *loop_id, out),
+            HirStmt::ForList {
+                var,
+                iterable,
+                body,
+                loop_id,
+            } => self.lower_for_list(*var, iterable, body, *loop_id, out),
+            HirStmt::Match {
+                scrutinee,
+                arms,
+                span,
+            } => self.lower_match(scrutinee, arms, *span, out),
+            HirStmt::Break(span) => {
+                let boundary = self
+                    .loop_stack
+                    .last()
+                    .map(|ctx| ctx.break_boundary)
+                    .unwrap_or(0);
+                self.emit_drops_from(out, boundary);
+                out.push(Stmt::Break(*span));
+            }
+            HirStmt::Continue(span) => {
+                let boundary = self
+                    .loop_stack
+                    .last()
+                    .map(|ctx| ctx.continue_boundary)
+                    .unwrap_or(0);
+                self.emit_drops_from(out, boundary);
+                out.push(Stmt::Continue(*span));
+            }
+        }
+    }
+}

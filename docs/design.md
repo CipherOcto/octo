@@ -1,6 +1,6 @@
 # Design: snake (working name)
 
-Status: M0 and M1 implemented (2026-12-24). This document is normative for the
+Status: M0–M2 implemented (2026-12-24). This document is normative for the
 prototype; decisions that settle open questions are recorded in
 `docs/decisions.md` and summarized in `docs/handover.md`.
 
@@ -37,9 +37,18 @@ The prototype is deliberately narrower than any of the four.
 ### 3.1 Surface syntax
 
 Python-style indentation, `def`, `if`/`elif`/`else`, `while`, `for`, `struct`,
-`enum`, `match`, and `#` comments. Example:
+`enum`, `match`, and `#` comments. Example (contracts shown for the M3 syntax
+target; M2 does not parse `requires`/`ensures` yet):
 
 ```python
+struct Point:
+    x: Int
+    y: Int
+
+enum Shape:
+    Dot
+    Line(Int, Int)
+
 def clamp(x: Int, lo: Int, hi: Int) -> Int:
     requires lo <= hi
     ensures lo <= result and result <= hi
@@ -50,8 +59,14 @@ def clamp(x: Int, lo: Int, hi: Int) -> Int:
     else:
         return x
 
+def bump(x: mut ref Int):
+    x = x + 1
+
 def main():
-    print(clamp(7, 0, 5))
+    p = Point(clamp(7, 0, 5), 2)
+    match p:
+        case _:
+            print(p.x + p.y)
 ```
 
 - Working file extension: `.snake` (placeholder).
@@ -61,18 +76,33 @@ def main():
 - Function signatures require parameter annotations (`name: Type`); the return
   annotation is optional and defaults to `None`. `main` takes no parameters and
   returns `None`; calling `main` from a program is rejected (D007).
-- Local variable types are inferred from their first assignment. Local
-  bindings are mutable by default using assignment (`x = x + 1`), for
-  Python-ish ergonomics; assigning a visible outer variable reassigns it and
-  types never change after declaration. Borrow checking still protects
-  references (M2).
-- `if`/`elif`/`else`, `while`, and `for i in start..end` (half-open, bounds
-  evaluated once) are implemented in M1; `for` ranges are the M1 form (lists
-  arrive in M2). Comparisons are not chained (`a < b < c` does not mean a
-  range test; use `and`).
+- Top-level declarations (`def`, `struct`, `enum`) may appear in any order.
+  `struct Name:` has indented `field: Type` lines; `enum Name:` has indented
+  variants `Name` or `Name(Type, ...)`. Structs are constructed positionally;
+  user enum variants are qualified (`Shape.Line(1, 2)`).
+- Locals are inferred from first assignment (`x = expr`) or declared with an
+  annotation (`x: Type = expr`). Annotations enable deferred construction
+  such as `x: Option[Int] = None` and `xs: List[Int] = []`. Local bindings are
+  mutable by default; assigning a visible outer variable reassigns it and
+  types never change after declaration. Local shadowing is not allowed (loop
+  variables and pattern bindings introduce fresh scopes).
+- `if`/`elif`/`else`, `while`, `for i in start..end` (half-open, bounds
+  evaluated once), `break`, `continue`, and `for x in xs` over `List[T]` are
+  implemented. Value iteration requires a `Copy` element type; affine
+  elements use a range plus `xs[i].clone()`. Comparisons are not chained
+  (`a < b < c` does not mean a range test; use `and`).
+- `match expr:` is statement-only, with `case Pattern:` arms. Patterns are
+  `Some(x)`, `None`, `Ok(v)`, `Err(e)`, `Enum.Variant(bindings)`,
+  `Enum.Unit`, and `_` discard bindings; all variants must be covered
+  (`E0007`). Matching an affine scrutinee moves it.
 - No exceptions. `return`, `break`, and `continue` are the only non-local
   control flow in the first slice; `break`/`continue` outside a loop is
   diagnosed (`E0005`).
+- Expressions support postfix `.field`, `[index]`, and `.clone()`, plus list
+  literals `[...]`. `.clone()` is a compiler-recognized method restricted to
+  place expressions (variable, field, or element chain). Indexing and field
+  reads are read-only in M2; there is no field/index assignment syntax.
+  Struct methods and closures are deferred beyond M2.
 
 ### 3.2 Types and values
 
@@ -81,46 +111,67 @@ def main():
   zero (Rust/C semantics, not Python floor division). No arbitrary precision;
   explicit wrapping operations come later if needed.
 - `Bool`, `Str` (owned UTF-8 string), `List[T]`.
-- `Str` supports `+` concatenation (the M1 choice instead of interpolation)
-  and byte-wise `==`/`!=`; `Bool` and `Str` have no ordering comparisons and
-  there are no implicit conversions (D007).
+- `Str` supports `+` concatenation and byte-wise `==`/`!=`; `len(s)` returns
+  the byte length. `Bool` and `Str` have no ordering comparisons, and there
+  are no implicit conversions (D007).
 - `None`/unit for functions without a result.
-- `Option[T]` and `Result[T, E]` as prelude enums.
-- User-defined `struct`s and `enum`s with `match` in M2.
-- Generics: deferred to M2/M3; monomorphization is the intended approach, with
-  prelude generic types first.
+- `Option[T]` and `Result[T, E]` are prelude enum-like types with unqualified
+  constructors/patterns `Some`/`None` and `Ok`/`Err`. `Some(x)` infers its
+  payload type; `None`, `Ok`, `Err`, and empty list literals need an expected
+  type from an annotation, return type, or argument.
+- User-defined `struct`s and `enum`s with `match`; enum values are inline
+  aggregates, so recursive value types of infinite size are rejected.
+- Generics beyond the built-in `List`/`Option`/`Result` are deferred past
+  M2; monomorphization is the intended approach when user generics arrive.
 - `print` is a builtin intrinsic, resolved by the checker and lowered to
   runtime calls. It takes exactly one `Int`, `Bool`, or `Str` argument and
   appends a trailing newline; `Bool` prints as `true`/`false` (D002, D009).
-  It may move into a prelude layer later.
+  `len` is a builtin intrinsic for `List[T]` and `Str`. They may move into a
+  prelude layer later.
 
 ### 3.3 Memory model
 
-- Scalars (`Int`, `Bool`, `None`) are `Copy`.
-- Heap owners (`Str`, `List[T]`, structs/enums containing owners) are affine:
-  assignment or passing by value moves ownership; reuse after a move is a
-  compile error with a suggested fix (`.clone()` or pass a reference).
-- `.clone()` is explicit deep copy for owners.
-- References: `ref T` and `mut ref T` are allowed on function parameters only
-  in the initial borrow model. Calls are checked for aliasing and liveness; no
-  references escape the call, no returning references, no surface lifetime
-  annotations. Expand only after this works.
-- No GC. Drop of owned buffers is deterministic at scope exit. User-defined
-  destructors are out of scope for the first prototype; implicit drop covers
-  built-in heap owners.
-- Bounds checks on `List` indexing; overflow checks on `Int` arithmetic.
-  Failures abort with a source-located message.
-- M1 note: `Str` concatenation allocates with libc `malloc` and is not freed
-  yet; deterministic drop of heap owners lands in M2 (D009). M1 makes no
-  leak-free claim. The HIR interpreter models strings as Rust `String` values.
+- Scalars (`Int`, `Bool`, `None`) are `Copy`. `Str` and `List[T]` are always
+  affine. A `struct` copies iff all fields copy; `enum`, `Option[T]`, and
+  `Result[T, E]` copy iff all variant payload fields copy.
+- Affine values move by default on assignment, passing by value, return,
+  aggregate construction, and `match`. Reuse after a move is `E0006` with a
+  suggested fix (`.clone()` or pass a reference). Reading an affine field or
+  list element in a non-owning context (print/len/comparison) is a borrowed
+  read; moving it out requires `.clone()` (`E0006`).
+- `.clone()` is explicit deep copy for owners, allowed only on place
+  expressions (variables, fields, list elements). `.clone()` on a local
+  `List[Str]` copies the buffer and every owned element.
+- References: `name: ref T` and `name: mut ref T` (with `mut` in the type
+  annotation) are allowed on function parameters only. The call site passes a
+  variable directly; the argument must be a local variable or another `ref`
+  parameter. Borrows are call-scoped; conflicting borrows in one call and
+  moves/assignments while borrowed are `E0006`. Assigning to an immutable
+  `ref` is rejected; assigning to a `mut ref` stores through the reference
+  and drops the previous value. `for x in xs` holds an immutable borrow of a
+  local list for the loop body. No references escape calls, cannot be
+  returned, and have no surface lifetime syntax (D012).
+- No GC. Drop of owned values is deterministic at scope exit in reverse
+  declaration order, including early `return`, `break`, and `continue`; match
+  bindings drop at arm exit; moved-from locals do not drop again; value
+  parameters drop at function exit; `ref` parameters are not dropped.
+  Temporaries are hidden locals dropped with their enclosing scope unless
+  moved out. There are no user-defined destructors in the prototype.
+- `Str` is `{ ptr, len, owned }`; literals are static and non-owning, while
+  concatenation and `.clone()` allocate through the runtime and are owned.
+  `List[T]` owns a runtime-allocated buffer (including empty lists) and frees
+  it on drop. Heap operations use `snake_alloc`/`snake_free`; the runtime
+  counts live allocations and `snake_runtime_finish` aborts on a leak after a
+  normal `main` return. Bounds checks on `List` indexing and overflow checks
+  on `Int` arithmetic abort with source-located messages; a bounds trap's span
+  is the `[` token (D012).
 
 ### 3.4 Contracts and proof-lite
 
 - `requires` and `ensures` clauses appear at the top of a function body before
   executable statements. `result` names the return value in `ensures`.
-- Contracts enter the grammar in M3; M0–M2 do not need to parse them. When
-  enforced, failures abort with the contract clause, function name, and source
-  location.
+- Contracts enter the grammar in M3; M0–M2 do not parse them. When enforced,
+  failures abort with the contract clause, function name, and source location.
 - M3: static proof-lite for a bounded fragment: `Int`/`Bool`, arithmetic and
   comparisons, path conditions from `if`/`return`, function-call-free or
   inlined straight-line code, and loops only when annotated with an explicit
@@ -138,25 +189,30 @@ source
   → name resolution + type checking
   → typed HIR
   → ownership/borrow checking
-  → contract lowering / obligation generation
-  → CFG MIR
+  → owner lowering (moves, temporaries, explicit drops)
+  → structured MIR
+  → contract lowering / obligation generation   (M3)
+  → CFG MIR                                      (M3)
   → LLVM IR text
   → clang-19
   → executable
 ```
 
-- `check` runs through contracts/obligations and stops before codegen.
-- `--emit=ast|hir|mir|ll` exposes each stage as text for debugging and
-  snapshot tests. Emitting an intermediate stage never runs later stages.
-  M1 implements only `--emit=ll`; other stages are rejected and not
-  advertised in `--help`.
+- M2 implements through structured MIR, consumed by both LLVM IR emission and
+  the trace interpreter. Contracts and a separate CFG MIR remain M3 work.
+- `check` runs the front end, resolver, borrow checker, and lowering, and
+  stops before codegen.
+- `--emit=ast|hir|mir|ll` is the intended stage-emission surface. Only
+  `--emit=ll` is implemented and advertised in M1/M2; other stages are
+  rejected and not listed in `--help`.
 - Diagnostics carry a stable code, a source span, a primary message, and a
   short fix hint where the compiler knows one. The exact format and codes
-  (`E0001`–`E0005`) are recorded in D004 and D010.
-- The trace interpreter consumes the same typed HIR and performs the same
-  runtime checks as native code. Native execution is authoritative.
-  Differential tests compare observable behavior: stdout, exit status, and
-  failure kind/source location.
+  (`E0001`–`E0007`) are recorded in D004 and D010–D012.
+- The trace interpreter consumes the same MIR as native code and performs the
+  same arithmetic and bounds runtime checks. Native execution is
+  authoritative. Differential tests compare observable behavior: stdout, exit
+  status, and failure kind/source location. The interpreter does not emulate
+  the native leak counter; native oracle runs check leak freedom.
 
 ## 5. LLVM and toolchain
 
@@ -173,46 +229,53 @@ source
   Ubuntu's default `clang` on this host is 10 and is not used.
 - Driver resolution order: `SNAKE_CLANG`, then `clang-19`, then a clear
   error. A future LLVM version is selected through the same variable and must
-  pass the IR test suite. Do not chase newer LLVM versions before M1 is green.
+  pass the IR test suite.
 - Default compile modes: development uses `-O0 -g`; release uses `-O2` (or
   `-O3` once measured). Linking flags are hidden behind the driver.
 - First target: Linux x86-64 GNU only. M0 emits the host Clang triple
   `x86_64-pc-linux-gnu` (conceptually the same target as
   `x86_64-unknown-linux-gnu`) to avoid `-Woverride-module`; see D003. WASM
-  (`wasm32` via `wasm-ld-19`) is a deferred M4+ option, not an M0
-  requirement.
+  (`wasm32` via `wasm-ld-19`) is a deferred M4+ option.
 - Debugging in M0–M2: source locations for runtime failures are passed as
   constants by the compiler, so useful errors do not depend on DWARF. Rich
   DWARF line tables are a later milestone; the trace interpreter covers
   line-level tracing meanwhile.
+- M2 IR shape: `%T.Str = { ptr, i64, i1 }`; `%T.L_<key>` for lists,
+  `%T.S_<name>` for structs, `%T.E_<name>` plus `%T.P_<key>_<variant>` for
+  enums; non-Copy types get `@snake_drop_<key>`/`@snake_clone_<key>` helpers;
+  hidden `%d<id>` drop flags and `%fl<loop_id>` loop counters; user functions
+  are `@snake_fn_<name>` and `@main` calls the user main, runs
+  `@snake_runtime_finish`, and returns 0 (D013).
 
 ## 6. Bootstrap and runtime
 
 - Compiler host: Rust 1.96.0, Cargo workspace, Rust 2024 edition. No Bazel.
 - Crates:
-  - `snake-compiler`: lexer, parser, resolver/types, HIR, borrow, contracts,
-    MIR, LLVM IR text emitter, driver.
+  - `snake-compiler`: lexer, parser, resolver/types, HIR, borrow checker,
+    owner lowering, MIR, LLVM IR text emitter, driver, interpreter.
   - `snake-cli`: the `snake` binary and subcommands.
   - `snake-runtime`: `#![no_std]` Rust staticlib, `panic = "abort"`, C ABI.
 - Runtime responsibilities:
   - `print`/stdout writing for `Str`, `Int`, and `Bool`;
-  - `Str` concatenation and byte-wise equality (M1 uses libc `malloc`;
-    freeing arrives with M2 ownership/drop);
-  - abort paths for overflow/division/contract failures with a
+  - `Str` concatenation, byte-wise equality, and allocation-backed clone;
+  - `snake_alloc`/`snake_free` for string and list buffers with live-allocation
+    counting, leak detection in `snake_runtime_finish`, and double-free/negative
+    size guards;
+  - abort paths for overflow/division/bounds/contract failures with a
     source-location string (`snake_abort`);
   - process exit codes (0 success, nonzero failure).
-- The runtime is linked by Clang as a static archive. M0 measured link
-  command: `clang-19 -O0 -g <module.ll> <libsnake_runtime.a> -o <out>`
-  (D003). The runtime archive is compiled from `crates/runtime/src/lib.rs`
-  by `crates/compiler/build.rs` and embedded in the compiler binary; the
-  driver materializes it to a temporary file for the link, and
-  `SNAKE_RUNTIME` overrides the embedded archive. The runtime defines a
-  no-op `rust_eh_personality` shim so the toolchain's unwinding-built
-  `core` objects link under `panic = "abort"`.
+- The runtime is linked by Clang as a static archive. Measured link command:
+  `clang-19 -O0 -g <module.ll> <libsnake_runtime.a> -o <out>` (D003). The
+  runtime archive is compiled from `crates/runtime/src/lib.rs` by
+  `crates/compiler/build.rs` and embedded in the compiler binary; the driver
+  materializes it to a temporary file for the link, and `SNAKE_RUNTIME`
+  overrides the embedded archive. The runtime defines a no-op
+  `rust_eh_personality` shim so the toolchain's unwinding-built `core` objects
+  link under `panic = "abort"`.
 - Self-hosting is explicitly out of scope for the prototype. Port the runtime
   to the new language later only after the surface language is stable.
 - Do not implement a Cranelift/JIT path. LLVM native compilation is fast
-  enough at prototype scale, and the HIR interpreter covers fast tracing and
+  enough at prototype scale, and the MIR interpreter covers fast tracing and
   testing.
 
 ## 7. Target repository layout
@@ -231,7 +294,7 @@ source
       build.rs                  # compiles + embeds the runtime staticlib
       src/
         lexer.rs  parser.rs  ast.rs  diag.rs
-        resolve.rs  hir.rs  trap.rs
+        resolve.rs  hir.rs  borrow.rs  lower.rs  mir.rs  trap.rs
         interp.rs  llvm_ir.rs  driver.rs  lib.rs
     runtime/
       src/lib.rs                # no_std Rust staticlib (test = false)
@@ -246,9 +309,9 @@ source
     decisions.md                # decision audit trail
 ```
 
-M1 implements the core typed language through the trace interpreter and
-native LLVM path. Still to arrive in later milestones: `types.rs` split,
-`borrow.rs`, `contracts.rs`, `mir.rs`, `lib/`, `tests/budget/`. The
+M2 implements data types and ownership through structured MIR, the trace
+interpreter, and native LLVM. Still to arrive in later milestones:
+`contracts.rs`, CFG MIR, `types.rs` split, `lib/`, `tests/budget/`. The
 generated IR is deterministic (fixed `source_filename`,
 `x86_64-pc-linux-gnu` triple, stable temporary numbering, embedded source
 path in trap strings) and snapshotted exactly.
@@ -263,7 +326,8 @@ path in trap strings) and snapshotted exactly.
 - Bazel, multiple compilers, a JIT, or a C99/AOT fallback path.
 - Self-hosting the compiler or runtime early.
 - Async, traits/macros, rich stdlib, package registry, formatter polish,
-  C FFI, WASM, GPU/AI features.
+  C FFI, WASM, GPU/AI features; user-defined generics, struct methods, and
+  closures in M2.
 
 ## 9. Open decisions
 
@@ -286,11 +350,21 @@ Resolved during M1 (rationale in `docs/decisions.md`):
 - `E0005` control-flow code, oracle/trace test conventions, and exact IR
   snapshot contents (D010).
 
+Resolved during M2 (rationale in `docs/decisions.md`):
+
+- `struct`/`enum`/`match` syntax, prelude `Option`/`Result` rules, local
+  annotations, list/clone/indexing rules, and match exhaustiveness (D011).
+- Copy/affine rules, `ref`/`mut ref` parameter model and borrow checking,
+  deterministic drops on all exits, `Str`/`List`/aggregate representation, and
+  runtime allocation/leak ABI (D012).
+- Structured ownership MIR consumed by LLVM and interpreter, IR helpers and
+  wrappers, trace rendering, and M2 fixture/snapshot scope (D013).
+
 Still open for later milestones:
 
-- Exact syntax for struct methods and closures (deferred until M2).
+- Struct method syntax and closures (deferred beyond M2).
+- User-defined generics and monomorphization (deferred beyond M2).
 - Whether proof-lite uses an in-tree linear solver or an optional external
   SMT process (M3; prefer in-tree for the bounded fragment; no unverified
   dependency).
-- Deterministic drop/ownership details for heap-backed `Str` and future
-  `List[T]` (M2).
+- Package manifest, caching, formatter, and stripping proven checks (M4).

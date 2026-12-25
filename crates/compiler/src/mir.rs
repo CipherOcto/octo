@@ -1,0 +1,214 @@
+//! M2 structured MIR with explicit ownership operations and drops.
+//!
+//! The owner-lowering pass converts typed HIR into this form. Every
+//! expression with runtime work is flattened into an `Assign` to a local;
+//! affine temporaries are ordinary locals with explicit `Drop` statements on
+//! every exit path (scope end, `return`, `break`, `continue`). Both the LLVM
+//! emitter and the interpreter consume this same MIR.
+
+use crate::diag::Span;
+use crate::hir::{
+    self, BinOp, Callee, EnumDef, FunctionId, LocalId, LocalKind, StructDef, Ty, TypeDefs, UnaryOp,
+};
+
+pub struct Program {
+    pub source_name: String,
+    pub structs: Vec<StructDef>,
+    pub enums: Vec<EnumDef>,
+    pub functions: Vec<Function>,
+    pub main: FunctionId,
+}
+
+impl Program {
+    pub fn defs(&self) -> TypeDefs<'_> {
+        TypeDefs {
+            structs: &self.structs,
+            enums: &self.enums,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Function {
+    pub name: String,
+    pub params: Vec<LocalId>,
+    pub ret_ty: Ty,
+    pub locals: Vec<Local>,
+    pub body: Vec<Stmt>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Local {
+    pub name: String,
+    pub ty: Ty,
+    pub span: Span,
+    pub hidden: bool,
+    pub kind: LocalKind,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Operand {
+    Int(i64),
+    Bool(bool),
+    StrLit(String),
+    Local(LocalId),
+    Unit,
+}
+
+/// An owned value source. `Local` transfers ownership (clears the source's
+/// drop flag); `StrLit` is a static, non-owning string value.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum OwnedVal {
+    Local(LocalId),
+    StrLit(String),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Init {
+    Copy(Operand),
+    Owned(OwnedVal),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum CallArg {
+    Value(Operand),
+    Owned(OwnedVal),
+    Ref { local: LocalId, mutable: bool },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Place {
+    Local(LocalId),
+    Field {
+        base: Box<Place>,
+        base_ty: Ty,
+        field: usize,
+    },
+    Index {
+        base: Box<Place>,
+        base_ty: Ty,
+        index: Operand,
+        elem_ty: Ty,
+        span: Span,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum RValue {
+    Copy(Operand),
+    StrLit(String),
+    MoveLocal(LocalId),
+    Clone {
+        place: Place,
+        ty: Ty,
+    },
+    Unary {
+        op: UnaryOp,
+        operand: Operand,
+        span: Span,
+    },
+    Binary {
+        op: BinOp,
+        lhs: Operand,
+        rhs: Operand,
+        span: Span,
+        ty: Ty,
+    },
+    Call {
+        callee: Callee,
+        args: Vec<CallArg>,
+        ret_ty: Ty,
+    },
+    Print {
+        arg: Operand,
+    },
+    Len {
+        operand: Operand,
+    },
+    ListLit {
+        elem_ty: Ty,
+        elems: Vec<Init>,
+    },
+    StructLit {
+        struct_name: String,
+        fields: Vec<Init>,
+    },
+    EnumLit {
+        ty: Ty,
+        variant: u32,
+        fields: Vec<Init>,
+    },
+    Field {
+        base: Place,
+        field: usize,
+        ty: Ty,
+    },
+    Index {
+        base: Place,
+        index: Operand,
+        elem_ty: Ty,
+        span: Span,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Stmt {
+    Assign {
+        local: LocalId,
+        value: RValue,
+    },
+    Expr(RValue),
+    Drop(LocalId),
+    Return {
+        value: Option<Operand>,
+        span: Span,
+    },
+    If {
+        cond: Operand,
+        then_body: Vec<Stmt>,
+        else_body: Vec<Stmt>,
+    },
+    Loop {
+        body: Vec<Stmt>,
+    },
+    ForRange {
+        var: LocalId,
+        start: Operand,
+        end: Operand,
+        body: Vec<Stmt>,
+        loop_id: u32,
+    },
+    ForList {
+        var: LocalId,
+        list: LocalId,
+        elem_ty: Ty,
+        body: Vec<Stmt>,
+        loop_id: u32,
+    },
+    Match {
+        scrutinee: LocalId,
+        ty: Ty,
+        arms: Vec<Arm>,
+        span: Span,
+    },
+    Break(Span),
+    Continue(Span),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Arm {
+    pub variant: u32,
+    pub bindings: Vec<LocalId>,
+    pub body: Vec<Stmt>,
+}
+
+pub fn function_param_kind(function: &Function, param: LocalId) -> LocalKind {
+    function.locals[param as usize].kind
+}
+
+pub fn variants<'a>(defs: TypeDefs<'a>, ty: &Ty) -> Option<Vec<(String, Vec<Ty>)>> {
+    defs.variants(ty)
+}
+
+#[allow(dead_code)]
+fn _ty_marker(_: hir::Ty) {}

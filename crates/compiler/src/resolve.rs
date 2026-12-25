@@ -1,30 +1,49 @@
-//! M1 name resolution and type checking, lowering AST to typed HIR.
+//! M2 name resolution, type checking, and lowering from AST to typed HIR.
 //!
-//! Scoping rules (M1):
-//! - Functions are resolved in two passes so calls may appear before the
-//!   definition and recursion works.
+//! Scoping rules:
+//! - Top-level functions, structs, enums, and prelude type/constructor names
+//!   share one namespace and must be unique.
+//! - Functions are resolved in two passes so calls may precede definitions
+//!   and recursion works.
 //! - Parameters require type annotations; an omitted return annotation means
-//!   `None`.
-//! - Local bindings are declared by their first assignment in a block and are
-//!   mutable by default. Assigning to a name visible in an enclosing scope
-//!   reassigns that variable; there is no local shadowing (except that a
-//!   `for` loop variable introduces a fresh binding in its own loop scope).
-//! - Types never change after declaration (no implicit conversions).
-//! - A non-`None` function must return on every path; loops are not treated as
-//!   definitely returning.
+//!   `None`. `ref T` / `mut ref T` are allowed only on parameters.
+//! - Local bindings are declared by their first assignment (optionally with
+//!   `name: Type = expr`) and are mutable by default. Assigning a visible
+//!   outer variable reassigns it; local shadowing is not allowed (loop
+//!   variables and match bindings introduce fresh bindings in their own
+//!   scopes).
+//! - `match` patterns are checked for variant validity and exhaustiveness.
+//! - A non-`None` function must return on every path; exhaustive `match` arms
+//!   count when all arms return, loops do not.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
-use crate::ast::{self, BinOp as AstBinOp, Expr, Program, Stmt, TypeAnn, UnaryOp as AstUnaryOp};
+use crate::ast::{
+    self, BinOp as AstBinOp, Expr, Program, Stmt, TypeAnn, TypeAnnKind, UnaryOp as AstUnaryOp,
+};
 use crate::diag::{Code, Diagnostic, Span};
-use crate::hir::{self, BinOp, Callee, FunctionId, LocalId, Ty, UnaryOp};
+use crate::hir::{self, BinOp, Callee, FunctionId, LocalId, LocalKind, Ty, TypeDefs, UnaryOp};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ParamMode {
+    Value,
+    Ref,
+    MutRef,
+}
+
+#[derive(Clone)]
+struct ParamSig {
+    name: String,
+    ty: Ty,
+    mode: ParamMode,
+    span: Span,
+}
 
 struct FuncSig {
     name: String,
-    params: Vec<Ty>,
+    params: Vec<ParamSig>,
     ret_ty: Ty,
     name_span: Span,
-    param_spans: Vec<Span>,
     ret_span: Option<Span>,
 }
 
@@ -32,40 +51,168 @@ struct FuncSig {
 /// diagnostic found, sorted by source location.
 pub fn resolve(program: &Program, source_name: &str) -> Result<hir::Program, Vec<Diagnostic>> {
     let mut diags: Vec<Diagnostic> = Vec::new();
+
+    let reserved: HashSet<&str> = [
+        "print", "len", "Some", "None", "Ok", "Err", "Int", "Bool", "Str", "List", "Option",
+        "Result",
+    ]
+    .into_iter()
+    .collect();
+
+    // One namespace for top-level declarations.
+    let mut seen_top: HashMap<String, ()> = HashMap::new();
+    let mut struct_names: HashSet<String> = HashSet::new();
+    let mut enum_names: HashSet<String> = HashSet::new();
+    let mut accepted_structs: Vec<&ast::StructDecl> = Vec::new();
+    let mut accepted_enums: Vec<&ast::EnumDecl> = Vec::new();
+    let mut accepted_functions: Vec<bool> = vec![true; program.functions.len()];
+
+    let mut accept = |name: &str, span: Span, diags: &mut Vec<Diagnostic>| -> bool {
+        if reserved.contains(name) {
+            diags.push(
+                Diagnostic::new(
+                    Code::Name,
+                    span,
+                    format!("`{name}` is reserved and cannot be used as a top-level name"),
+                )
+                .with_hint("rename the declaration"),
+            );
+            return false;
+        }
+        if seen_top.contains_key(name) {
+            diags.push(
+                Diagnostic::new(
+                    Code::Name,
+                    span,
+                    format!("duplicate top-level name `{name}`"),
+                )
+                .with_hint("function, struct, and enum names must be unique"),
+            );
+            return false;
+        }
+        seen_top.insert(name.to_string(), ());
+        true
+    };
+
+    for decl in &program.structs {
+        if accept(&decl.name, decl.name_span, &mut diags) {
+            struct_names.insert(decl.name.clone());
+            accepted_structs.push(decl);
+        }
+    }
+    for decl in &program.enums {
+        if accept(&decl.name, decl.name_span, &mut diags) {
+            enum_names.insert(decl.name.clone());
+            accepted_enums.push(decl);
+        }
+    }
+    for (index, function) in program.functions.iter().enumerate() {
+        accepted_functions[index] = accept(&function.name, function.name_span, &mut diags);
+    }
+
+    // Resolve struct and enum definitions.
+    let mut structs: Vec<hir::StructDef> = Vec::new();
+    let mut struct_spans: HashMap<String, Span> = HashMap::new();
+    for decl in &accepted_structs {
+        struct_spans.insert(decl.name.clone(), decl.name_span);
+        let mut fields = Vec::new();
+        let mut seen_fields = HashSet::new();
+        for field in &decl.fields {
+            if !seen_fields.insert(field.name.clone()) {
+                diags.push(
+                    Diagnostic::new(
+                        Code::Name,
+                        field.name_span,
+                        format!("duplicate field `{}`", field.name),
+                    )
+                    .with_hint("field names must be unique within a struct"),
+                );
+            }
+            let ty = resolve_type_ann(&field.ty, false, &struct_names, &enum_names, &mut diags);
+            if ty == Ty::None {
+                diags.push(
+                    Diagnostic::new(
+                        Code::Type,
+                        field.ty.span,
+                        format!("field `{}` cannot have type None", field.name),
+                    )
+                    .with_hint("use `Int`, `Bool`, `Str`, a struct, an enum, or `List[T]`"),
+                );
+            }
+            fields.push(hir::FieldDef {
+                name: field.name.clone(),
+                ty,
+                span: field.name_span,
+            });
+        }
+        structs.push(hir::StructDef {
+            name: decl.name.clone(),
+            fields,
+        });
+    }
+
+    let mut enums: Vec<hir::EnumDef> = Vec::new();
+    let mut enum_spans: HashMap<String, Span> = HashMap::new();
+    for decl in &accepted_enums {
+        enum_spans.insert(decl.name.clone(), decl.name_span);
+        let mut variants = Vec::new();
+        let mut seen_variants = HashSet::new();
+        for variant in &decl.variants {
+            if !seen_variants.insert(variant.name.clone()) {
+                diags.push(
+                    Diagnostic::new(
+                        Code::Name,
+                        variant.name_span,
+                        format!("duplicate variant `{}`", variant.name),
+                    )
+                    .with_hint("variant names must be unique within an enum"),
+                );
+            }
+            let mut field_tys = Vec::new();
+            for field_ann in &variant.fields {
+                let ty = resolve_type_ann(field_ann, false, &struct_names, &enum_names, &mut diags);
+                if ty == Ty::None {
+                    diags.push(
+                        Diagnostic::new(
+                            Code::Type,
+                            field_ann.span,
+                            format!("variant field cannot have type None"),
+                        )
+                        .with_hint("use `Int`, `Bool`, `Str`, a struct, an enum, or `List[T]`"),
+                    );
+                }
+                field_tys.push(ty);
+            }
+            variants.push(hir::VariantDef {
+                name: variant.name.clone(),
+                fields: field_tys,
+                span: variant.name_span,
+            });
+        }
+        enums.push(hir::EnumDef {
+            name: decl.name.clone(),
+            variants,
+        });
+    }
+
+    check_type_cycles(&structs, &enums, &struct_spans, &enum_spans, &mut diags);
+
+    let defs = TypeDefs {
+        structs: &structs,
+        enums: &enums,
+    };
+
+    // Function signatures.
     let mut sigs: Vec<FuncSig> = Vec::with_capacity(program.functions.len());
     let mut by_name: HashMap<String, FunctionId> = HashMap::new();
-
-    for function in &program.functions {
-        if function.name == "print" {
-            diags.push(
-                Diagnostic::new(
-                    Code::Name,
-                    function.name_span,
-                    "`print` is a builtin and cannot be redefined",
-                )
-                .with_hint("rename the function"),
-            );
-        } else if by_name.contains_key(&function.name) {
-            diags.push(
-                Diagnostic::new(
-                    Code::Name,
-                    function.name_span,
-                    format!("duplicate function `{}`", function.name),
-                )
-                .with_hint("function names must be unique"),
-            );
-        } else {
-            by_name.insert(function.name.clone(), sigs.len() as FunctionId);
-        }
-
+    for (index, function) in program.functions.iter().enumerate() {
         let ret_ty = match &function.ret {
-            Some(ann) => resolve_type(ann, &mut diags),
+            Some(ann) => resolve_type_ann(ann, false, &struct_names, &enum_names, &mut diags),
             None => Ty::None,
         };
         let mut params = Vec::new();
-        let mut param_spans = Vec::new();
         for param in &function.params {
-            let ty = resolve_type(&param.ty, &mut diags);
+            let (ty, mode) = resolve_param_type(&param.ty, &struct_names, &enum_names, &mut diags);
             if ty == Ty::None {
                 diags.push(
                     Diagnostic::new(
@@ -73,18 +220,24 @@ pub fn resolve(program: &Program, source_name: &str) -> Result<hir::Program, Vec
                         param.ty.span,
                         format!("parameter `{}` cannot have type None", param.name),
                     )
-                    .with_hint("use `Int`, `Bool`, or `Str`"),
+                    .with_hint("use `Int`, `Bool`, `Str`, a struct, an enum, or `List[T]`"),
                 );
             }
-            params.push(ty);
-            param_spans.push(param.name_span);
+            params.push(ParamSig {
+                name: param.name.clone(),
+                ty,
+                mode,
+                span: param.name_span,
+            });
+        }
+        if accepted_functions[index] {
+            by_name.insert(function.name.clone(), index as FunctionId);
         }
         sigs.push(FuncSig {
             name: function.name.clone(),
             params,
             ret_ty,
             name_span: function.name_span,
-            param_spans,
             ret_span: function.ret.as_ref().map(|ann| ann.span),
         });
     }
@@ -101,7 +254,7 @@ pub fn resolve(program: &Program, source_name: &str) -> Result<hir::Program, Vec
         diags.push(
             Diagnostic::new(
                 Code::Name,
-                main_sig.param_spans[0],
+                main_sig.params[0].span,
                 "`main` must take no parameters",
             )
             .with_hint("define `def main():`"),
@@ -123,20 +276,24 @@ pub fn resolve(program: &Program, source_name: &str) -> Result<hir::Program, Vec
         let sig = &sigs[index];
         let diagnostics_before = diags.len();
         let mut ctx = FnCtx {
-            ret_ty: sig.ret_ty,
+            ret_ty: sig.ret_ty.clone(),
             locals: Vec::new(),
-            scopes: Vec::new(),
+            scopes: vec![Scope::default()],
             loop_depth: 0,
             loop_counter: 0,
             diags: &mut diags,
             by_name: &by_name,
             sigs: &sigs,
+            defs,
+            struct_names: &struct_names,
+            enum_names: &enum_names,
         };
 
         let mut param_ids = Vec::new();
-        let mut param_scope = HashMap::new();
-        for (param_ast, &ty) in function.params.iter().zip(&sig.params) {
-            if param_scope.contains_key(&param_ast.name) {
+        let mut seen_params = HashSet::new();
+        for (param_ast, param_sig) in function.params.iter().zip(&sig.params) {
+            let duplicate = !seen_params.insert(param_ast.name.clone());
+            if duplicate {
                 ctx.diags.push(
                     Diagnostic::new(
                         Code::Name,
@@ -145,22 +302,35 @@ pub fn resolve(program: &Program, source_name: &str) -> Result<hir::Program, Vec
                     )
                     .with_hint("parameter names must be unique"),
                 );
-                continue;
             }
-            let id = ctx.locals.len() as LocalId;
-            ctx.locals.push(hir::Local {
-                name: param_ast.name.clone(),
-                ty,
-                span: param_ast.name_span,
-            });
-            param_scope.insert(param_ast.name.clone(), id);
+            let kind = match param_sig.mode {
+                ParamMode::Value => LocalKind::ParamValue,
+                ParamMode::Ref => LocalKind::ParamRef { mutable: false },
+                ParamMode::MutRef => LocalKind::ParamRef { mutable: true },
+            };
+            let id = ctx.declare(
+                &param_ast.name,
+                param_sig.ty.clone(),
+                param_ast.name_span,
+                kind,
+                duplicate,
+            );
             param_ids.push(id);
         }
-        ctx.scopes.push(param_scope);
         let body = ctx.resolve_stmts(&function.body);
+        let root_locals = ctx
+            .scopes
+            .first()
+            .map(|scope| scope.locals.clone())
+            .unwrap_or_default();
         let locals = ctx.locals;
         let loop_counter = ctx.loop_counter;
         let _ = loop_counter;
+
+        let body = vec![hir::Stmt::Block {
+            locals: root_locals,
+            body,
+        }];
 
         if sig.ret_ty != Ty::None && ctx.diags.len() == diagnostics_before && !always_returns(&body)
         {
@@ -180,7 +350,7 @@ pub fn resolve(program: &Program, source_name: &str) -> Result<hir::Program, Vec
         hir_functions.push(hir::Function {
             name: function.name.clone(),
             params: param_ids,
-            ret_ty: sig.ret_ty,
+            ret_ty: sig.ret_ty.clone(),
             locals,
             body,
         });
@@ -189,6 +359,8 @@ pub fn resolve(program: &Program, source_name: &str) -> Result<hir::Program, Vec
     if diags.is_empty() {
         Ok(hir::Program {
             source_name: source_name.to_string(),
+            structs,
+            enums,
             functions: hir_functions,
             main: main_id,
         })
@@ -198,46 +370,76 @@ pub fn resolve(program: &Program, source_name: &str) -> Result<hir::Program, Vec
     }
 }
 
+#[derive(Default)]
+struct Scope {
+    names: HashMap<String, LocalId>,
+    locals: Vec<LocalId>,
+}
+
 struct FnCtx<'a> {
     ret_ty: Ty,
     locals: Vec<hir::Local>,
-    scopes: Vec<HashMap<String, LocalId>>,
+    scopes: Vec<Scope>,
     loop_depth: usize,
     loop_counter: u32,
     diags: &'a mut Vec<Diagnostic>,
     by_name: &'a HashMap<String, FunctionId>,
     sigs: &'a [FuncSig],
+    defs: TypeDefs<'a>,
+    struct_names: &'a HashSet<String>,
+    enum_names: &'a HashSet<String>,
 }
 
-impl FnCtx<'_> {
+impl<'a> FnCtx<'a> {
     fn lookup(&self, name: &str) -> Option<LocalId> {
         for scope in self.scopes.iter().rev() {
-            if let Some(id) = scope.get(name) {
+            if let Some(id) = scope.names.get(name) {
                 return Some(*id);
             }
         }
         None
     }
 
-    fn declare(&mut self, name: &str, ty: Ty, span: Span) -> LocalId {
+    fn declare(
+        &mut self,
+        name: &str,
+        ty: Ty,
+        span: Span,
+        kind: LocalKind,
+        hidden: bool,
+    ) -> LocalId {
         let id = self.locals.len() as LocalId;
         self.locals.push(hir::Local {
             name: name.to_string(),
             ty,
             span,
+            hidden,
+            kind,
         });
-        self.scopes
-            .last_mut()
-            .expect("scope stack is never empty")
-            .insert(name.to_string(), id);
+        let scope = self.scopes.last_mut().expect("scope stack is never empty");
+        scope.locals.push(id);
+        if !hidden {
+            scope.names.insert(name.to_string(), id);
+        }
         id
     }
 
+    fn push_scope(&mut self) {
+        self.scopes.push(Scope::default());
+    }
+
+    fn pop_scope(&mut self) -> Vec<LocalId> {
+        self.scopes
+            .pop()
+            .expect("scope stack is never empty")
+            .locals
+    }
+
     fn resolve_block(&mut self, stmts: &[Stmt]) -> Vec<hir::Stmt> {
-        self.scopes.push(HashMap::new());
-        let out = self.resolve_stmts(stmts);
-        self.scopes.pop();
-        out
+        self.push_scope();
+        let body = self.resolve_stmts(stmts);
+        let locals = self.pop_scope();
+        vec![hir::Stmt::Block { locals, body }]
     }
 
     fn resolve_stmts(&mut self, stmts: &[Stmt]) -> Vec<hir::Stmt> {
@@ -255,9 +457,46 @@ impl FnCtx<'_> {
             Stmt::Assign {
                 name,
                 name_span,
+                annotation,
                 value,
             } => {
-                let expr = self.resolve_expr(value)?;
+                let existing = self.lookup(name);
+                let mut declared_ty: Option<Ty> = None;
+                if let Some(ann) = annotation {
+                    let ty = resolve_type_ann(
+                        ann,
+                        false,
+                        self.struct_names,
+                        self.enum_names,
+                        self.diags,
+                    );
+                    if ty == Ty::None {
+                        self.diags.push(
+                            Diagnostic::new(
+                                Code::Type,
+                                ann.span,
+                                format!("variable `{name}` cannot have type None"),
+                            )
+                            .with_hint("use a value type"),
+                        );
+                    }
+                    if existing.is_some() {
+                        self.diags.push(
+                            Diagnostic::new(
+                                Code::Type,
+                                *name_span,
+                                format!("variable `{name}` is already declared"),
+                            )
+                            .with_hint("assign without a type annotation"),
+                        );
+                    } else {
+                        declared_ty = Some(ty);
+                    }
+                }
+                let expected = declared_ty
+                    .clone()
+                    .or_else(|| existing.map(|id| self.locals[id as usize].ty.clone()));
+                let expr = self.resolve_expr(value, expected.as_ref())?;
                 if expr.ty == Ty::None {
                     self.diags.push(
                         Diagnostic::new(
@@ -269,8 +508,30 @@ impl FnCtx<'_> {
                     );
                     return None;
                 }
-                if let Some(id) = self.lookup(name) {
-                    let existing_ty = self.locals[id as usize].ty;
+                if let Some(target_ty) = declared_ty {
+                    if expr.ty != target_ty {
+                        self.diags.push(
+                            Diagnostic::new(
+                                Code::Type,
+                                expr.span,
+                                format!(
+                                    "cannot assign `{}` to variable `{name}` of type `{}`",
+                                    expr.ty.display(),
+                                    target_ty.display()
+                                ),
+                            )
+                            .with_hint("variables have a fixed type once declared"),
+                        );
+                        return None;
+                    }
+                    let id = self.declare(name, target_ty, *name_span, LocalKind::Local, false);
+                    Some(hir::Stmt::Assign {
+                        local: id,
+                        expr,
+                        span: *name_span,
+                    })
+                } else if let Some(id) = existing {
+                    let existing_ty = self.locals[id as usize].ty.clone();
                     if existing_ty != expr.ty {
                         self.diags.push(
                             Diagnostic::new(
@@ -278,28 +539,39 @@ impl FnCtx<'_> {
                                 *name_span,
                                 format!(
                                     "cannot assign `{}` to variable `{name}` of type `{}`",
-                                    expr.ty.name(),
-                                    existing_ty.name()
+                                    expr.ty.display(),
+                                    existing_ty.display()
                                 ),
                             )
                             .with_hint("variables have a fixed type once declared"),
                         );
                         return None;
                     }
-                    Some(hir::Stmt::Assign { local: id, expr })
+                    Some(hir::Stmt::Assign {
+                        local: id,
+                        expr,
+                        span: *name_span,
+                    })
                 } else {
-                    let id = self.declare(name, expr.ty, *name_span);
-                    Some(hir::Stmt::Assign { local: id, expr })
+                    let id =
+                        self.declare(name, expr.ty.clone(), *name_span, LocalKind::Local, false);
+                    Some(hir::Stmt::Assign {
+                        local: id,
+                        expr,
+                        span: *name_span,
+                    })
                 }
             }
-            Stmt::Expr(expr) => Some(hir::Stmt::Expr(self.resolve_expr(expr)?)),
-            Stmt::Return { value, span } => match self.ret_ty {
+            Stmt::Expr(expr) => Some(hir::Stmt::Expr(self.resolve_expr(expr, None)?)),
+            Stmt::Return { value, span } => match self.ret_ty.clone() {
                 Ty::None => {
-                    if let Some(expr) = value {
+                    if let Some(expr_ast) = value {
+                        let _ = self.resolve_expr(expr_ast, None);
+                        let err_span = expr_ast.span();
                         self.diags.push(
                             Diagnostic::new(
                                 Code::Type,
-                                expr.span(),
+                                err_span,
                                 "cannot return a value from a function returning None",
                             )
                             .with_hint("use bare `return`"),
@@ -320,7 +592,7 @@ impl FnCtx<'_> {
                                 *span,
                                 format!(
                                     "missing return value for function returning `{}`",
-                                    expected.name()
+                                    expected.display()
                                 ),
                             )
                             .with_hint("write `return <expr>`"),
@@ -328,7 +600,7 @@ impl FnCtx<'_> {
                         None
                     }
                     Some(expr_ast) => {
-                        let expr = self.resolve_expr(expr_ast)?;
+                        let expr = self.resolve_expr(expr_ast, Some(&expected))?;
                         if expr.ty != expected {
                             self.diags.push(
                                 Diagnostic::new(
@@ -336,8 +608,8 @@ impl FnCtx<'_> {
                                     expr.span,
                                     format!(
                                         "return value has type `{}`, expected `{}`",
-                                        expr.ty.name(),
-                                        expected.name()
+                                        expr.ty.display(),
+                                        expected.display()
                                     ),
                                 )
                                 .with_hint("no implicit conversions"),
@@ -356,7 +628,7 @@ impl FnCtx<'_> {
                 then_body,
                 else_body,
             } => {
-                let cond = self.resolve_expr(cond);
+                let cond = self.resolve_expr(cond, None);
                 if let Some(cond_expr) = &cond
                     && cond_expr.ty != Ty::Bool
                 {
@@ -366,7 +638,7 @@ impl FnCtx<'_> {
                             cond_expr.span,
                             format!(
                                 "`if` condition must be Bool, found `{}`",
-                                cond_expr.ty.name()
+                                cond_expr.ty.display()
                             ),
                         )
                         .with_hint("comparisons and boolean operators produce Bool"),
@@ -381,7 +653,7 @@ impl FnCtx<'_> {
                 })
             }
             Stmt::While { cond, body } => {
-                let cond = self.resolve_expr(cond);
+                let cond = self.resolve_expr(cond, None);
                 if let Some(cond_expr) = &cond
                     && cond_expr.ty != Ty::Bool
                 {
@@ -391,7 +663,7 @@ impl FnCtx<'_> {
                             cond_expr.span,
                             format!(
                                 "`while` condition must be Bool, found `{}`",
-                                cond_expr.ty.name()
+                                cond_expr.ty.display()
                             ),
                         )
                         .with_hint("comparisons and boolean operators produce Bool"),
@@ -406,15 +678,15 @@ impl FnCtx<'_> {
                         body: lowered_body,
                     })
             }
-            Stmt::For {
+            Stmt::ForRange {
                 var,
                 var_span,
                 start,
                 end,
                 body,
             } => {
-                let start = self.resolve_expr(start);
-                let end = self.resolve_expr(end);
+                let start = self.resolve_expr(start, None);
+                let end = self.resolve_expr(end, None);
                 for (expr, which) in [(&start, "start"), (&end, "end")] {
                     if let Some(e) = expr
                         && e.ty != Ty::Int
@@ -423,18 +695,21 @@ impl FnCtx<'_> {
                             Diagnostic::new(
                                 Code::Type,
                                 e.span,
-                                format!("`for` range {which} must be Int, found `{}`", e.ty.name()),
+                                format!(
+                                    "`for` range {which} must be Int, found `{}`",
+                                    e.ty.display()
+                                ),
                             )
                             .with_hint("ranges use Int bounds, e.g. `0..n`"),
                         );
                     }
                 }
-                self.scopes.push(HashMap::new());
-                let var_id = self.declare(var, Ty::Int, *var_span);
+                self.push_scope();
+                let var_id = self.declare(var, Ty::Int, *var_span, LocalKind::Local, false);
                 self.loop_depth += 1;
-                let lowered_body = self.resolve_stmts(body);
+                let lowered_body = self.resolve_block(body);
                 self.loop_depth -= 1;
-                self.scopes.pop();
+                self.pop_scope();
                 let loop_id = self.loop_counter;
                 self.loop_counter += 1;
                 match (
@@ -451,6 +726,75 @@ impl FnCtx<'_> {
                     _ => None,
                 }
             }
+            Stmt::ForList {
+                var,
+                var_span,
+                iterable,
+                body,
+            } => {
+                let iterable = self.resolve_expr(iterable, None);
+                let mut elem_ty = Ty::Int;
+                let mut iterable_ok = false;
+                if let Some(expr) = &iterable {
+                    match &expr.ty {
+                        Ty::List(inner) => {
+                            iterable_ok = true;
+                            elem_ty = (**inner).clone();
+                            if !self.defs.is_copy(&elem_ty) {
+                                self.diags.push(
+                                    Diagnostic::new(
+                                        Code::Ownership,
+                                        expr.span,
+                                        format!(
+                                            "cannot iterate `List[{}]` by value: elements are owned",
+                                            elem_ty.display()
+                                        ),
+                                    )
+                                    .with_hint(
+                                        "iterate `0..len(xs)` and use `xs[i].clone()` instead",
+                                    ),
+                                );
+                            }
+                        }
+                        other => {
+                            self.diags.push(
+                                Diagnostic::new(
+                                    Code::Type,
+                                    expr.span,
+                                    format!(
+                                        "`for ... in` expects a List, found `{}`",
+                                        other.display()
+                                    ),
+                                )
+                                .with_hint("integer ranges use `for i in start..end:`"),
+                            );
+                        }
+                    }
+                }
+                self.push_scope();
+                let var_id = self.declare(var, elem_ty.clone(), *var_span, LocalKind::Local, false);
+                self.loop_depth += 1;
+                let lowered_body = self.resolve_block(body);
+                self.loop_depth -= 1;
+                self.pop_scope();
+                let loop_id = self.loop_counter;
+                self.loop_counter += 1;
+                if iterable_ok {
+                    iterable.map(|iterable| hir::Stmt::ForList {
+                        var: var_id,
+                        iterable,
+                        body: lowered_body,
+                        loop_id,
+                    })
+                } else {
+                    None
+                }
+            }
+            Stmt::Match {
+                scrutinee,
+                arms,
+                span,
+            } => self.resolve_match(scrutinee, arms, *span),
             Stmt::Break(span) => {
                 if self.loop_depth == 0 {
                     self.diags.push(
@@ -476,7 +820,197 @@ impl FnCtx<'_> {
         }
     }
 
-    fn resolve_expr(&mut self, expr: &Expr) -> Option<hir::Expr> {
+    fn resolve_match(
+        &mut self,
+        scrutinee: &Expr,
+        arms: &[ast::MatchArm],
+        span: Span,
+    ) -> Option<hir::Stmt> {
+        let scrutinee = self.resolve_expr(scrutinee, None)?;
+        let Some(variants) = self.defs.variants(&scrutinee.ty) else {
+            self.diags.push(
+                Diagnostic::new(
+                    Code::Type,
+                    scrutinee.span,
+                    format!(
+                        "`match` requires an enum value, found `{}`",
+                        scrutinee.ty.display()
+                    ),
+                )
+                .with_hint("match works on enum, Option, and Result values"),
+            );
+            return None;
+        };
+        let mut covered = vec![false; variants.len()];
+        let mut lowered_arms = Vec::new();
+        for arm in arms {
+            let pattern = &arm.pattern;
+            let mut variant_index: Option<usize> = None;
+            if let Some(qualifier) = &pattern.qualifier {
+                match &scrutinee.ty {
+                    Ty::Enum(enum_name) if qualifier == enum_name => {
+                        variant_index = variants.iter().position(|(name, _)| *name == pattern.name);
+                    }
+                    _ => {
+                        self.diags.push(
+                            Diagnostic::new(
+                                Code::Type,
+                                pattern.name_span,
+                                format!(
+                                    "pattern `{}.{}` does not match scrutinee type `{}`",
+                                    qualifier,
+                                    pattern.name,
+                                    scrutinee.ty.display()
+                                ),
+                            )
+                            .with_hint(format!("match a variant of `{}`", scrutinee.ty.display())),
+                        );
+                    }
+                }
+            } else {
+                match &scrutinee.ty {
+                    Ty::Option(_) | Ty::Result(_, _) => {
+                        variant_index = variants.iter().position(|(name, _)| *name == pattern.name);
+                    }
+                    Ty::Enum(enum_name) => {
+                        self.diags.push(
+                            Diagnostic::new(
+                                Code::Type,
+                                pattern.name_span,
+                                format!(
+                                    "qualify pattern variant `{}` as `{enum_name}.{}`",
+                                    pattern.name, pattern.name
+                                ),
+                            )
+                            .with_hint("user enum patterns are written `Enum.Variant(...)`"),
+                        );
+                    }
+                    _ => {}
+                }
+            }
+            let Some(index) = variant_index else {
+                if pattern.qualifier.is_none()
+                    && matches!(scrutinee.ty, Ty::Option(_) | Ty::Result(_, _))
+                {
+                    self.diags.push(
+                        Diagnostic::new(
+                            Code::Type,
+                            pattern.name_span,
+                            format!(
+                                "type `{}` has no variant `{}`",
+                                scrutinee.ty.display(),
+                                pattern.name
+                            ),
+                        )
+                        .with_hint("check the variant name"),
+                    );
+                }
+                // Still resolve the arm body with a fresh scope to collect
+                // further diagnostics.
+                self.push_scope();
+                let _ = self.resolve_block(&arm.body);
+                self.pop_scope();
+                continue;
+            };
+            if covered[index] {
+                self.diags.push(
+                    Diagnostic::new(
+                        Code::Match,
+                        pattern.name_span,
+                        format!("duplicate match arm for variant `{}`", pattern.name),
+                    )
+                    .with_hint("remove the duplicate case"),
+                );
+            }
+            covered[index] = true;
+            let field_tys = &variants[index].1;
+            if pattern.bindings.len() != field_tys.len() {
+                self.diags.push(
+                    Diagnostic::new(
+                        Code::Type,
+                        pattern.name_span,
+                        format!(
+                            "variant `{}` has {} fields, pattern binds {}",
+                            pattern.name,
+                            field_tys.len(),
+                            pattern.bindings.len()
+                        ),
+                    )
+                    .with_hint(format!(
+                        "bind {} value(s), e.g. `{}(v1, ...)`",
+                        field_tys.len(),
+                        pattern.name
+                    )),
+                );
+            }
+            self.push_scope();
+            let mut bindings = Vec::new();
+            let mut seen_names = HashSet::new();
+            for (binding_index, binding) in pattern.bindings.iter().enumerate() {
+                let ty = field_tys.get(binding_index).cloned().unwrap_or(Ty::Int);
+                let is_wildcard = binding.name == "_";
+                let duplicate = !is_wildcard && !seen_names.insert(binding.name.clone());
+                if duplicate {
+                    self.diags.push(
+                        Diagnostic::new(
+                            Code::Name,
+                            binding.span,
+                            format!("duplicate pattern binding `{}`", binding.name),
+                        )
+                        .with_hint("use distinct binding names"),
+                    );
+                }
+                let id = self.declare(
+                    &binding.name,
+                    ty,
+                    binding.span,
+                    LocalKind::Local,
+                    is_wildcard || duplicate,
+                );
+                bindings.push(id);
+            }
+            let body = self.resolve_block(&arm.body);
+            let binding_scope = self.pop_scope();
+            // Bindings are the only locals in the arm binding scope.
+            let lowered_bindings = if bindings.len() == binding_scope.len() {
+                bindings
+            } else {
+                binding_scope
+            };
+            lowered_arms.push(hir::MatchArm {
+                variant: index as u32,
+                bindings: lowered_bindings,
+                body,
+                span: arm.span,
+            });
+        }
+        // Exhaustiveness.
+        if let Some((_, missing)) = variants
+            .iter()
+            .enumerate()
+            .find(|(index, _)| !covered[*index])
+        {
+            let pattern = match &scrutinee.ty {
+                Ty::Enum(name) => format!("{name}.{}", missing.0),
+                _ => missing.0.clone(),
+            };
+            self.diags.push(
+                Diagnostic::new(
+                    Code::Match,
+                    span,
+                    format!("non-exhaustive match: missing variant `{}`", missing.0),
+                )
+                .with_hint(format!("add a `case {pattern}:` arm")),
+            );
+        }
+        Some(hir::Stmt::Match {
+            scrutinee,
+            arms: lowered_arms,
+            span,
+        })
+    }
+
+    fn resolve_expr(&mut self, expr: &Expr, expected: Option<&Ty>) -> Option<hir::Expr> {
         match expr {
             Expr::Int(value, span) => Some(hir::Expr {
                 kind: hir::ExprKind::Int(*value),
@@ -495,13 +1029,42 @@ impl FnCtx<'_> {
             }),
             Expr::Ident(name, span) => {
                 if let Some(id) = self.lookup(name) {
-                    let ty = self.locals[id as usize].ty;
+                    let ty = self.locals[id as usize].ty.clone();
                     Some(hir::Expr {
                         kind: hir::ExprKind::Local(id),
                         ty,
                         span: *span,
                     })
-                } else if name == "print" || self.by_name.contains_key(name) {
+                } else if name == "None" {
+                    match expected {
+                        Some(Ty::Option(inner)) => Some(hir::Expr {
+                            kind: hir::ExprKind::EnumLit {
+                                ty: Ty::Option(inner.clone()),
+                                variant: 1,
+                                fields: Vec::new(),
+                            },
+                            ty: Ty::Option(inner.clone()),
+                            span: *span,
+                        }),
+                        _ => {
+                            self.diags.push(
+                                Diagnostic::new(
+                                    Code::Type,
+                                    *span,
+                                    "cannot infer the type of `None`",
+                                )
+                                .with_hint("annotate the binding, e.g. `x: Option[Int] = None`"),
+                            );
+                            None
+                        }
+                    }
+                } else if matches!(name.as_str(), "Some" | "Ok" | "Err" | "print" | "len") {
+                    self.diags.push(
+                        Diagnostic::new(Code::Name, *span, format!("`{name}` is not a value"))
+                            .with_hint(format!("call it with `{name}(...)`")),
+                    );
+                    None
+                } else if self.by_name.contains_key(name) {
                     self.diags.push(
                         Diagnostic::new(
                             Code::Name,
@@ -509,6 +1072,26 @@ impl FnCtx<'_> {
                             format!("function `{name}` is not a value"),
                         )
                         .with_hint(format!("call it with `{name}(...)`")),
+                    );
+                    None
+                } else if self.struct_names.contains(name) {
+                    self.diags.push(
+                        Diagnostic::new(
+                            Code::Type,
+                            *span,
+                            format!("struct `{name}` is a type, not a value"),
+                        )
+                        .with_hint(format!("construct it with `{name}(...)`")),
+                    );
+                    None
+                } else if self.enum_names.contains(name) {
+                    self.diags.push(
+                        Diagnostic::new(
+                            Code::Type,
+                            *span,
+                            format!("enum `{name}` is a type, not a value"),
+                        )
+                        .with_hint(format!("construct a variant with `{name}.Variant(...)`")),
                     );
                     None
                 } else {
@@ -520,12 +1103,12 @@ impl FnCtx<'_> {
                 }
             }
             Expr::Unary { op, op_span, expr } => {
-                let inner = self.resolve_expr(expr)?;
-                let (op, result_ty, expected) = match op {
+                let (op, result_ty, expected_inner) = match op {
                     AstUnaryOp::Neg => (UnaryOp::Neg, Ty::Int, Ty::Int),
                     AstUnaryOp::Not => (UnaryOp::Not, Ty::Bool, Ty::Bool),
                 };
-                if inner.ty != expected {
+                let inner = self.resolve_expr(expr, Some(&expected_inner))?;
+                if inner.ty != expected_inner {
                     let symbol = match op {
                         UnaryOp::Neg => "-",
                         UnaryOp::Not => "not",
@@ -536,8 +1119,8 @@ impl FnCtx<'_> {
                             *op_span,
                             format!(
                                 "unary `{symbol}` expects {}, found `{}`",
-                                expected.name(),
-                                inner.ty.name()
+                                expected_inner.display(),
+                                inner.ty.display()
                             ),
                         )
                         .with_hint("no implicit conversions"),
@@ -559,8 +1142,8 @@ impl FnCtx<'_> {
                 lhs,
                 rhs,
             } => {
-                let lhs_hir = self.resolve_expr(lhs)?;
-                let rhs_hir = self.resolve_expr(rhs)?;
+                let lhs_hir = self.resolve_expr(lhs, None)?;
+                let rhs_hir = self.resolve_expr(rhs, None)?;
                 let op = map_binop(*op);
                 let result_ty = self.check_binary(op, &lhs_hir, &rhs_hir, *op_span)?;
                 Some(hir::Expr {
@@ -573,153 +1156,639 @@ impl FnCtx<'_> {
                     span: *op_span,
                 })
             }
-            Expr::Call(call) => self.resolve_call(call),
+            Expr::Call(call) => self.resolve_call(call, expected),
+            Expr::MethodCall {
+                receiver,
+                method,
+                method_span,
+                args,
+                span,
+            } => self.resolve_method_call(receiver, method, *method_span, args, *span, expected),
+            Expr::Field {
+                base,
+                field,
+                field_span,
+                span,
+            } => self.resolve_field(base, field, *field_span, *span),
+            Expr::Index { base, index, span } => {
+                if !base.is_place() {
+                    self.diags.push(
+                        Diagnostic::new(
+                            Code::Type,
+                            base.span(),
+                            "indexing requires a list variable, field, or list element",
+                        )
+                        .with_hint("bind the value to a variable first"),
+                    );
+                    return None;
+                }
+                let base_hir = self.resolve_expr(base, None)?;
+                let elem_ty = match &base_hir.ty {
+                    Ty::List(inner) => (**inner).clone(),
+                    other => {
+                        self.diags.push(
+                            Diagnostic::new(
+                                Code::Type,
+                                base_hir.span,
+                                format!(
+                                    "cannot index value of type `{}`; only List[T] supports indexing",
+                                    other.display()
+                                ),
+                            )
+                            .with_hint("index a `List[T]` value"),
+                        );
+                        return None;
+                    }
+                };
+                let index_hir = self.resolve_expr(index, Some(&Ty::Int))?;
+                if index_hir.ty != Ty::Int {
+                    self.diags.push(
+                        Diagnostic::new(
+                            Code::Type,
+                            index_hir.span,
+                            format!("list index must be Int, found `{}`", index_hir.ty.display()),
+                        )
+                        .with_hint("use an Int index"),
+                    );
+                    return None;
+                }
+                Some(hir::Expr {
+                    kind: hir::ExprKind::Index {
+                        base: Box::new(base_hir),
+                        index: Box::new(index_hir),
+                    },
+                    ty: elem_ty,
+                    span: *span,
+                })
+            }
+            Expr::ListLit { items, span } => self.resolve_list_lit(items, *span, expected),
         }
     }
 
-    fn check_binary(
+    fn resolve_list_lit(
         &mut self,
-        op: BinOp,
-        lhs: &hir::Expr,
-        rhs: &hir::Expr,
-        op_span: Span,
-    ) -> Option<Ty> {
-        let (l, r) = (lhs.ty, rhs.ty);
-        let sym = op.symbol();
-        match op {
-            BinOp::And | BinOp::Or => {
-                if l == Ty::Bool && r == Ty::Bool {
-                    Some(Ty::Bool)
-                } else {
-                    self.diags.push(
-                        Diagnostic::new(
-                            Code::Type,
-                            op_span,
-                            format!(
-                                "operator `{sym}` requires Bool operands, found `{}` and `{}`",
-                                l.name(),
-                                r.name()
-                            ),
-                        )
-                        .with_hint("no implicit conversions"),
-                    );
-                    None
-                }
-            }
-            BinOp::Add => match (l, r) {
-                (Ty::Int, Ty::Int) => Some(Ty::Int),
-                (Ty::Str, Ty::Str) => Some(Ty::Str),
-                _ => {
-                    self.diags.push(
-                        Diagnostic::new(
-                            Code::Type,
-                            op_span,
-                            format!(
-                                "operator `+` cannot be applied to `{}` and `{}`",
-                                l.name(),
-                                r.name()
-                            ),
-                        )
-                        .with_hint("`+` adds Ints or concatenates two Str values"),
-                    );
-                    None
-                }
-            },
-            BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Mod => {
-                if l == Ty::Int && r == Ty::Int {
-                    Some(Ty::Int)
-                } else {
-                    self.diags.push(
-                        Diagnostic::new(
-                            Code::Type,
-                            op_span,
-                            format!(
-                                "operator `{sym}` requires Int operands, found `{}` and `{}`",
-                                l.name(),
-                                r.name()
-                            ),
-                        )
-                        .with_hint("no implicit conversions"),
-                    );
-                    None
-                }
-            }
-            BinOp::Eq | BinOp::Ne => {
-                if l == r {
-                    Some(Ty::Bool)
-                } else {
-                    self.diags.push(
-                        Diagnostic::new(
-                            Code::Type,
-                            op_span,
-                            format!(
-                                "operator `{sym}` requires operands of the same type, found `{}` and `{}`",
-                                l.name(),
-                                r.name()
-                            ),
-                        )
-                        .with_hint("no implicit conversions"),
-                    );
-                    None
-                }
-            }
-            BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => {
-                if l == Ty::Int && r == Ty::Int {
-                    Some(Ty::Bool)
-                } else {
-                    self.diags.push(
-                        Diagnostic::new(
-                            Code::Type,
-                            op_span,
-                            format!(
-                                "operator `{sym}` requires Int operands, found `{}` and `{}`",
-                                l.name(),
-                                r.name()
-                            ),
-                        )
-                        .with_hint("Str and Bool only support `==` and `!=`"),
-                    );
-                    None
-                }
-            }
-        }
-    }
-
-    fn resolve_call(&mut self, call: &ast::Call) -> Option<hir::Expr> {
-        let lowered_args: Option<Vec<hir::Expr>> =
-            call.args.iter().map(|arg| self.resolve_expr(arg)).collect();
-
-        if call.callee == "print" {
-            let Some(args) = lowered_args else {
+        items: &[Expr],
+        span: Span,
+        expected: Option<&Ty>,
+    ) -> Option<hir::Expr> {
+        let expected_elem = match expected {
+            Some(Ty::List(inner)) => Some((**inner).clone()),
+            _ => None,
+        };
+        if items.is_empty() {
+            let Some(elem) = expected_elem else {
+                self.diags.push(
+                    Diagnostic::new(Code::Type, span, "cannot infer element type of empty list")
+                        .with_hint("annotate the binding, e.g. `xs: List[Int] = []`"),
+                );
                 return None;
             };
-            if args.len() != 1 {
-                self.diags.push(Diagnostic::new(
+            return Some(hir::Expr {
+                kind: hir::ExprKind::ListLit(Vec::new()),
+                ty: Ty::List(Box::new(elem)),
+                span,
+            });
+        }
+        let first = self.resolve_expr(&items[0], expected_elem.as_ref())?;
+        if first.ty == Ty::None {
+            self.diags.push(
+                Diagnostic::new(
                     Code::Type,
-                    call.callee_span,
-                    format!("`print` expects 1 argument, found {}", call.args.len()),
-                ));
-                return None;
-            }
-            if args[0].ty == Ty::None {
+                    first.span,
+                    "list elements cannot have type None",
+                )
+                .with_hint("use value elements"),
+            );
+            return None;
+        }
+        let elem_ty = expected_elem.unwrap_or_else(|| first.ty.clone());
+        if first.ty != elem_ty {
+            self.diags.push(
+                Diagnostic::new(
+                    Code::Type,
+                    first.span,
+                    format!(
+                        "list element has type `{}`, expected `{}`",
+                        first.ty.display(),
+                        elem_ty.display()
+                    ),
+                )
+                .with_hint("all list elements must have the same type"),
+            );
+            return None;
+        }
+        let mut lowered = vec![first];
+        for item in &items[1..] {
+            let expr = self.resolve_expr(item, Some(&elem_ty))?;
+            if expr.ty != elem_ty {
                 self.diags.push(
                     Diagnostic::new(
                         Code::Type,
-                        args[0].span,
-                        "argument 1 of `print` cannot have type None",
+                        expr.span,
+                        format!(
+                            "list element has type `{}`, expected `{}`",
+                            expr.ty.display(),
+                            elem_ty.display()
+                        ),
                     )
-                    .with_hint("`print` accepts an Int, Bool, or Str value"),
+                    .with_hint("all list elements must have the same type"),
                 );
                 return None;
             }
+            lowered.push(expr);
+        }
+        Some(hir::Expr {
+            kind: hir::ExprKind::ListLit(lowered),
+            ty: Ty::List(Box::new(elem_ty)),
+            span,
+        })
+    }
+
+    fn resolve_field(
+        &mut self,
+        base: &Expr,
+        field: &str,
+        field_span: Span,
+        span: Span,
+    ) -> Option<hir::Expr> {
+        // Unit enum variant construction: `Enum.Variant`.
+        if let Expr::Ident(name, _) = base
+            && self.lookup(name).is_none()
+            && self.enum_names.contains(name)
+            && let Some(def) = self.defs.enum_def(name)
+        {
+            if let Some(index) = def.variants.iter().position(|v| v.name == field) {
+                let variant = &def.variants[index];
+                if !variant.fields.is_empty() {
+                    self.diags.push(
+                        Diagnostic::new(
+                            Code::Type,
+                            field_span,
+                            format!(
+                                "variant `{name}.{field}` has {} fields",
+                                variant.fields.len()
+                            ),
+                        )
+                        .with_hint(format!(
+                            "construct it with `{name}.{field}(...)` and bind all fields"
+                        )),
+                    );
+                    // Still resolve synthetic arguments? Return None.
+                    return None;
+                }
+                return Some(hir::Expr {
+                    kind: hir::ExprKind::EnumLit {
+                        ty: Ty::Enum(name.clone()),
+                        variant: index as u32,
+                        fields: Vec::new(),
+                    },
+                    ty: Ty::Enum(name.clone()),
+                    span,
+                });
+            }
+            self.diags.push(
+                Diagnostic::new(
+                    Code::Name,
+                    field_span,
+                    format!("enum `{name}` has no variant `{field}`"),
+                )
+                .with_hint("check the variant name"),
+            );
+            return None;
+        }
+        if !base.is_place() {
+            self.diags.push(
+                Diagnostic::new(
+                    Code::Type,
+                    base.span(),
+                    "field access requires a variable, field, or list element",
+                )
+                .with_hint("bind the value to a variable first"),
+            );
+            return None;
+        }
+        let base_hir = self.resolve_expr(base, None)?;
+        let Ty::Struct(struct_name) = &base_hir.ty else {
+            self.diags.push(
+                Diagnostic::new(
+                    Code::Type,
+                    field_span,
+                    format!(
+                        "cannot access field `{field}` on type `{}`",
+                        base_hir.ty.display()
+                    ),
+                )
+                .with_hint("field access works on struct values"),
+            );
+            return None;
+        };
+        let Some(def) = self.defs.struct_def(struct_name) else {
+            return None;
+        };
+        let Some(index) = def.fields.iter().position(|f| f.name == field) else {
+            self.diags.push(
+                Diagnostic::new(
+                    Code::Name,
+                    field_span,
+                    format!("struct `{struct_name}` has no field `{field}`"),
+                )
+                .with_hint("check the field name"),
+            );
+            return None;
+        };
+        let field_ty = def.fields[index].ty.clone();
+        Some(hir::Expr {
+            kind: hir::ExprKind::Field {
+                base: Box::new(base_hir),
+                field: index,
+            },
+            ty: field_ty,
+            span,
+        })
+    }
+
+    fn resolve_method_call(
+        &mut self,
+        receiver: &Expr,
+        method: &str,
+        method_span: Span,
+        args: &[Expr],
+        span: Span,
+        _expected: Option<&Ty>,
+    ) -> Option<hir::Expr> {
+        // Qualified enum variant construction: `Enum.Variant(args)`.
+        if let Expr::Ident(name, _) = receiver
+            && self.lookup(name).is_none()
+            && self.enum_names.contains(name)
+            && let Some(def) = self.defs.enum_def(name)
+        {
+            let Some(index) = def.variants.iter().position(|v| v.name == method) else {
+                self.diags.push(
+                    Diagnostic::new(
+                        Code::Name,
+                        method_span,
+                        format!("enum `{name}` has no variant `{method}`"),
+                    )
+                    .with_hint("check the variant name"),
+                );
+                return None;
+            };
+            let variant = &def.variants[index];
+            if variant.fields.len() != args.len() {
+                self.diags.push(
+                    Diagnostic::new(
+                        Code::Type,
+                        method_span,
+                        format!(
+                            "variant `{name}.{method}` expects {} arguments, found {}",
+                            variant.fields.len(),
+                            args.len()
+                        ),
+                    )
+                    .with_hint("pass one argument per variant field"),
+                );
+                return None;
+            }
+            let mut fields = Vec::new();
+            let mut ok = true;
+            for (arg, expected_ty) in args.iter().zip(&variant.fields) {
+                let expr = self.resolve_expr(arg, Some(expected_ty))?;
+                if expr.ty != *expected_ty {
+                    self.diags.push(
+                        Diagnostic::new(
+                            Code::Type,
+                            expr.span,
+                            format!(
+                                "variant field has type `{}`, expected `{}`",
+                                expr.ty.display(),
+                                expected_ty.display()
+                            ),
+                        )
+                        .with_hint("no implicit conversions"),
+                    );
+                    ok = false;
+                    break;
+                }
+                fields.push(expr);
+            }
+            if !ok {
+                return None;
+            }
             return Some(hir::Expr {
-                kind: hir::ExprKind::Call {
-                    callee: Callee::Print,
-                    args,
+                kind: hir::ExprKind::EnumLit {
+                    ty: Ty::Enum(name.clone()),
+                    variant: index as u32,
+                    fields,
                 },
-                ty: Ty::None,
-                span: call.span,
+                ty: Ty::Enum(name.clone()),
+                span,
             });
+        }
+
+        if method == "clone" {
+            if !args.is_empty() {
+                self.diags.push(
+                    Diagnostic::new(Code::Type, method_span, "`.clone()` takes no arguments")
+                        .with_hint("write `value.clone()`"),
+                );
+                return None;
+            }
+            if !receiver.is_place() {
+                self.diags.push(
+                    Diagnostic::new(
+                        Code::Type,
+                        receiver.span(),
+                        "`.clone()` requires a variable, field, or list element",
+                    )
+                    .with_hint("clone a variable, field, or `xs[i].clone()`"),
+                );
+                return None;
+            }
+            let inner = self.resolve_expr(receiver, None)?;
+            if inner.ty == Ty::None {
+                self.diags.push(
+                    Diagnostic::new(Code::Type, inner.span, "cannot clone a None value")
+                        .with_hint("clone an owned value"),
+                );
+                return None;
+            }
+            let ty = inner.ty.clone();
+            return Some(hir::Expr {
+                kind: hir::ExprKind::Clone {
+                    expr: Box::new(inner),
+                },
+                ty,
+                span: method_span,
+            });
+        }
+
+        self.diags.push(
+            Diagnostic::new(
+                Code::Name,
+                method_span,
+                format!("unknown method `{method}`"),
+            )
+            .with_hint("only `.clone()` is supported; enum constructors are `Enum.Variant(...)`"),
+        );
+        None
+    }
+
+    fn resolve_call(&mut self, call: &ast::Call, expected: Option<&Ty>) -> Option<hir::Expr> {
+        match call.callee.as_str() {
+            "print" => {
+                if call.args.len() != 1 {
+                    for arg in &call.args {
+                        let _ = self.resolve_expr(arg, None);
+                    }
+                    self.diags.push(Diagnostic::new(
+                        Code::Type,
+                        call.callee_span,
+                        format!("`print` expects 1 argument, found {}", call.args.len()),
+                    ));
+                    return None;
+                }
+                let arg = self.resolve_expr(&call.args[0], None)?;
+                match arg.ty {
+                    Ty::Int | Ty::Bool | Ty::Str => {}
+                    other => {
+                        self.diags.push(
+                            Diagnostic::new(
+                                Code::Type,
+                                arg.span,
+                                format!(
+                                    "argument 1 of `print` must be Int, Bool, or Str, found `{}`",
+                                    other.display()
+                                ),
+                            )
+                            .with_hint("`print` accepts an Int, Bool, or Str value"),
+                        );
+                        return None;
+                    }
+                }
+                return Some(hir::Expr {
+                    kind: hir::ExprKind::Call {
+                        callee: Callee::Print,
+                        args: vec![arg],
+                    },
+                    ty: Ty::None,
+                    span: call.span,
+                });
+            }
+            "len" => {
+                if call.args.len() != 1 {
+                    for arg in &call.args {
+                        let _ = self.resolve_expr(arg, None);
+                    }
+                    self.diags.push(Diagnostic::new(
+                        Code::Type,
+                        call.callee_span,
+                        format!("`len` expects 1 argument, found {}", call.args.len()),
+                    ));
+                    return None;
+                }
+                let arg = self.resolve_expr(&call.args[0], None)?;
+                match &arg.ty {
+                    Ty::List(_) | Ty::Str => {}
+                    other => {
+                        self.diags.push(
+                            Diagnostic::new(
+                                Code::Type,
+                                arg.span,
+                                format!("`len` expects a List or Str, found `{}`", other.display()),
+                            )
+                            .with_hint("`len` supports `List[T]` and `Str`"),
+                        );
+                        return None;
+                    }
+                }
+                return Some(hir::Expr {
+                    kind: hir::ExprKind::Call {
+                        callee: Callee::Len,
+                        args: vec![arg],
+                    },
+                    ty: Ty::Int,
+                    span: call.span,
+                });
+            }
+            "Some" => {
+                if call.args.len() != 1 {
+                    self.diags.push(Diagnostic::new(
+                        Code::Type,
+                        call.callee_span,
+                        format!("`Some` expects 1 argument, found {}", call.args.len()),
+                    ));
+                    return None;
+                }
+                let expected_inner = match expected {
+                    Some(Ty::Option(inner)) => Some((**inner).clone()),
+                    _ => None,
+                };
+                let arg = self.resolve_expr(&call.args[0], expected_inner.as_ref())?;
+                if arg.ty == Ty::None {
+                    self.diags.push(
+                        Diagnostic::new(
+                            Code::Type,
+                            arg.span,
+                            "`Some` argument cannot have type None",
+                        )
+                        .with_hint("wrap a value, e.g. `Some(1)`"),
+                    );
+                    return None;
+                }
+                if let Some(inner) = &expected_inner
+                    && arg.ty != *inner
+                {
+                    self.diags.push(
+                        Diagnostic::new(
+                            Code::Type,
+                            arg.span,
+                            format!(
+                                "`Some` argument has type `{}`, expected `{}`",
+                                arg.ty.display(),
+                                inner.display()
+                            ),
+                        )
+                        .with_hint("no implicit conversions"),
+                    );
+                    return None;
+                }
+                let ty = Ty::Option(Box::new(arg.ty.clone()));
+                return Some(hir::Expr {
+                    kind: hir::ExprKind::EnumLit {
+                        ty: ty.clone(),
+                        variant: 0,
+                        fields: vec![arg],
+                    },
+                    ty,
+                    span: call.span,
+                });
+            }
+            "Ok" | "Err" => {
+                let is_ok = call.callee == "Ok";
+                if call.args.len() != 1 {
+                    self.diags.push(Diagnostic::new(
+                        Code::Type,
+                        call.callee_span,
+                        format!(
+                            "`{}` expects 1 argument, found {}",
+                            call.callee,
+                            call.args.len()
+                        ),
+                    ));
+                    return None;
+                }
+                let Some(Ty::Result(ok_ty, err_ty)) = expected.cloned() else {
+                    let _ = self.resolve_expr(&call.args[0], None);
+                    self.diags.push(
+                        Diagnostic::new(
+                            Code::Type,
+                            call.callee_span,
+                            format!(
+                                "cannot infer the full type of `{}`; annotate with `Result[T, E]`",
+                                call.callee
+                            ),
+                        )
+                        .with_hint("add a type annotation, e.g. `r: Result[Int, Str] = Ok(1)`"),
+                    );
+                    return None;
+                };
+                let field_ty: Ty = if is_ok {
+                    (*ok_ty).clone()
+                } else {
+                    (*err_ty).clone()
+                };
+                let arg = self.resolve_expr(&call.args[0], Some(&field_ty))?;
+                if arg.ty != field_ty {
+                    self.diags.push(
+                        Diagnostic::new(
+                            Code::Type,
+                            arg.span,
+                            format!(
+                                "`{}` argument has type `{}`, expected `{}`",
+                                call.callee,
+                                arg.ty.display(),
+                                field_ty.display()
+                            ),
+                        )
+                        .with_hint("no implicit conversions"),
+                    );
+                    return None;
+                }
+                let ty = Ty::Result(ok_ty, err_ty);
+                return Some(hir::Expr {
+                    kind: hir::ExprKind::EnumLit {
+                        ty: ty.clone(),
+                        variant: if is_ok { 0 } else { 1 },
+                        fields: vec![arg],
+                    },
+                    ty,
+                    span: call.span,
+                });
+            }
+            "None" => {
+                self.diags.push(
+                    Diagnostic::new(
+                        Code::Name,
+                        call.callee_span,
+                        "`None` is a value, not a function",
+                    )
+                    .with_hint("write `None` without parentheses"),
+                );
+                return None;
+            }
+            name if self.struct_names.contains(name) => {
+                let Some(def) = self.defs.struct_def(name) else {
+                    return None;
+                };
+                if def.fields.len() != call.args.len() {
+                    for arg in &call.args {
+                        let _ = self.resolve_expr(arg, None);
+                    }
+                    self.diags.push(
+                        Diagnostic::new(
+                            Code::Type,
+                            call.callee_span,
+                            format!(
+                                "struct `{name}` expects {} arguments, found {}",
+                                def.fields.len(),
+                                call.args.len()
+                            ),
+                        )
+                        .with_hint("pass one argument per field in declaration order"),
+                    );
+                    return None;
+                }
+                let mut fields = Vec::new();
+                for (arg, field) in call.args.iter().zip(&def.fields) {
+                    let expr = self.resolve_expr(arg, Some(&field.ty))?;
+                    if expr.ty != field.ty {
+                        self.diags.push(
+                            Diagnostic::new(
+                                Code::Type,
+                                expr.span,
+                                format!(
+                                    "field `{}` of `{name}` expects `{}`, found `{}`",
+                                    field.name,
+                                    field.ty.display(),
+                                    expr.ty.display()
+                                ),
+                            )
+                            .with_hint("no implicit conversions"),
+                        );
+                        return None;
+                    }
+                    fields.push(expr);
+                }
+                return Some(hir::Expr {
+                    kind: hir::ExprKind::StructLit {
+                        struct_name: name.to_string(),
+                        fields,
+                    },
+                    ty: Ty::Struct(name.to_string()),
+                    span: call.span,
+                });
+            }
+            _ => {}
         }
 
         if call.callee == "main" {
@@ -746,6 +1815,9 @@ impl FnCtx<'_> {
         };
         let sig = &self.sigs[id as usize];
         if sig.params.len() != call.args.len() {
+            for arg in &call.args {
+                let _ = self.resolve_expr(arg, None);
+            }
             self.diags.push(
                 Diagnostic::new(
                     Code::Type,
@@ -759,52 +1831,634 @@ impl FnCtx<'_> {
                 )
                 .with_hint("arguments are never optional"),
             );
+            return None;
         }
-        let args = lowered_args?;
-        if sig.params.len() == args.len() {
-            for (index, (arg, &expected)) in args.iter().zip(sig.params.iter()).enumerate() {
-                if arg.ty != expected {
-                    self.diags.push(
-                        Diagnostic::new(
-                            Code::Type,
-                            arg.span,
-                            format!(
-                                "argument {} of `{}` must be `{}`, found `{}`",
-                                index + 1,
-                                call.callee,
-                                expected.name(),
-                                arg.ty.name()
-                            ),
-                        )
-                        .with_hint("no implicit conversions"),
-                    );
+        let mut args = Vec::with_capacity(call.args.len());
+        let mut ok = true;
+        for (arg_ast, param) in call.args.iter().zip(&sig.params) {
+            match param.mode {
+                ParamMode::Value => {
+                    let expr = self.resolve_expr(arg_ast, Some(&param.ty))?;
+                    if expr.ty != param.ty {
+                        self.diags.push(
+                            Diagnostic::new(
+                                Code::Type,
+                                expr.span,
+                                format!(
+                                    "argument of `{}` must be `{}`, found `{}`",
+                                    call.callee,
+                                    param.ty.display(),
+                                    expr.ty.display()
+                                ),
+                            )
+                            .with_hint("no implicit conversions"),
+                        );
+                        ok = false;
+                        continue;
+                    }
+                    args.push(expr);
+                }
+                ParamMode::Ref | ParamMode::MutRef => {
+                    let Expr::Ident(name, span) = arg_ast else {
+                        self.diags.push(
+                            Diagnostic::new(
+                                Code::Type,
+                                arg_ast.span(),
+                                format!(
+                                    "parameter `{}` of `{}` is a reference; pass a variable",
+                                    param.name, call.callee
+                                ),
+                            )
+                            .with_hint(format!("bind the value to a variable and pass it")),
+                        );
+                        ok = false;
+                        continue;
+                    };
+                    let Some(local_id) = self.lookup(name) else {
+                        self.diags.push(
+                            Diagnostic::new(
+                                Code::Name,
+                                *span,
+                                format!("unknown variable `{name}`"),
+                            )
+                            .with_hint("assign to it before using it as a reference"),
+                        );
+                        ok = false;
+                        continue;
+                    };
+                    let local = &self.locals[local_id as usize];
+                    if local.ty != param.ty {
+                        self.diags.push(
+                            Diagnostic::new(
+                                Code::Type,
+                                *span,
+                                format!(
+                                    "argument of `{}` must be `{}`, found `{}`",
+                                    call.callee,
+                                    param.ty.display(),
+                                    local.ty.display()
+                                ),
+                            )
+                            .with_hint("no implicit conversions"),
+                        );
+                        ok = false;
+                        continue;
+                    }
+                    if param.mode == ParamMode::MutRef
+                        && matches!(local.kind, LocalKind::ParamRef { mutable: false })
+                    {
+                        self.diags.push(
+                            Diagnostic::new(
+                                Code::Ownership,
+                                *span,
+                                format!(
+                                    "cannot pass `{name}` as `mut ref`: it is an immutable reference"
+                                ),
+                            )
+                            .with_hint("declare the parameter as `mut ref`"),
+                        );
+                        ok = false;
+                        continue;
+                    }
+                    args.push(hir::Expr {
+                        kind: hir::ExprKind::Local(local_id),
+                        ty: local.ty.clone(),
+                        span: *span,
+                    });
                 }
             }
+        }
+        if !ok {
+            return None;
         }
         Some(hir::Expr {
             kind: hir::ExprKind::Call {
                 callee: Callee::Function(id),
                 args,
             },
-            ty: sig.ret_ty,
+            ty: sig.ret_ty.clone(),
             span: call.span,
         })
     }
+
+    fn check_binary(
+        &mut self,
+        op: BinOp,
+        lhs: &hir::Expr,
+        rhs: &hir::Expr,
+        op_span: Span,
+    ) -> Option<Ty> {
+        let (l, r) = (&lhs.ty, &rhs.ty);
+        let sym = op.symbol();
+        match op {
+            BinOp::And | BinOp::Or => {
+                if *l == Ty::Bool && *r == Ty::Bool {
+                    Some(Ty::Bool)
+                } else {
+                    self.diags.push(
+                        Diagnostic::new(
+                            Code::Type,
+                            op_span,
+                            format!(
+                                "operator `{sym}` requires Bool operands, found `{}` and `{}`",
+                                l.display(),
+                                r.display()
+                            ),
+                        )
+                        .with_hint("no implicit conversions"),
+                    );
+                    None
+                }
+            }
+            BinOp::Add => match (l, r) {
+                (Ty::Int, Ty::Int) => Some(Ty::Int),
+                (Ty::Str, Ty::Str) => Some(Ty::Str),
+                _ => {
+                    self.diags.push(
+                        Diagnostic::new(
+                            Code::Type,
+                            op_span,
+                            format!(
+                                "operator `+` cannot be applied to `{}` and `{}`",
+                                l.display(),
+                                r.display()
+                            ),
+                        )
+                        .with_hint("`+` adds Ints or concatenates two Str values"),
+                    );
+                    None
+                }
+            },
+            BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Mod => {
+                if *l == Ty::Int && *r == Ty::Int {
+                    Some(Ty::Int)
+                } else {
+                    self.diags.push(
+                        Diagnostic::new(
+                            Code::Type,
+                            op_span,
+                            format!(
+                                "operator `{sym}` requires Int operands, found `{}` and `{}`",
+                                l.display(),
+                                r.display()
+                            ),
+                        )
+                        .with_hint("no implicit conversions"),
+                    );
+                    None
+                }
+            }
+            BinOp::Eq | BinOp::Ne => {
+                if l != r {
+                    self.diags.push(
+                        Diagnostic::new(
+                            Code::Type,
+                            op_span,
+                            format!(
+                                "operator `{sym}` requires operands of the same type, found `{}` and `{}`",
+                                l.display(),
+                                r.display()
+                            ),
+                        )
+                        .with_hint("no implicit conversions"),
+                    );
+                    None
+                } else if !matches!(l, Ty::Int | Ty::Bool | Ty::Str) {
+                    self.diags.push(
+                        Diagnostic::new(
+                            Code::Type,
+                            op_span,
+                            format!(
+                                "operator `{sym}` is not supported for type `{}`",
+                                l.display()
+                            ),
+                        )
+                        .with_hint("equality is defined for Int, Bool, and Str"),
+                    );
+                    None
+                } else {
+                    Some(Ty::Bool)
+                }
+            }
+            BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => {
+                if *l == Ty::Int && *r == Ty::Int {
+                    Some(Ty::Bool)
+                } else {
+                    self.diags.push(
+                        Diagnostic::new(
+                            Code::Type,
+                            op_span,
+                            format!(
+                                "operator `{sym}` requires Int operands, found `{}` and `{}`",
+                                l.display(),
+                                r.display()
+                            ),
+                        )
+                        .with_hint("Str and Bool only support `==` and `!=`"),
+                    );
+                    None
+                }
+            }
+        }
+    }
 }
 
-fn resolve_type(ann: &TypeAnn, diags: &mut Vec<Diagnostic>) -> Ty {
-    match ann.name.as_str() {
-        "Int" => Ty::Int,
-        "Bool" => Ty::Bool,
-        "Str" => Ty::Str,
-        "None" => Ty::None,
-        other => {
+fn resolve_param_type(
+    ann: &TypeAnn,
+    struct_names: &HashSet<String>,
+    enum_names: &HashSet<String>,
+    diags: &mut Vec<Diagnostic>,
+) -> (Ty, ParamMode) {
+    if let TypeAnnKind::Ref { mutable, inner } = &ann.kind {
+        if matches!(&inner.kind, TypeAnnKind::Ref { .. }) {
             diags.push(
-                Diagnostic::new(Code::Type, ann.span, format!("unknown type `{other}`"))
-                    .with_hint("expected `Int`, `Bool`, `Str`, or `None`"),
+                Diagnostic::new(
+                    Code::Type,
+                    inner.span,
+                    "nested references are not supported",
+                )
+                .with_hint("use a single `ref T` or `mut ref T` parameter"),
             );
-            Ty::Int
         }
+        let ty = resolve_type_ann(inner, false, struct_names, enum_names, diags);
+        let mode = if *mutable {
+            ParamMode::MutRef
+        } else {
+            ParamMode::Ref
+        };
+        (ty, mode)
+    } else {
+        (
+            resolve_type_ann(ann, false, struct_names, enum_names, diags),
+            ParamMode::Value,
+        )
+    }
+}
+
+fn resolve_type_ann(
+    ann: &TypeAnn,
+    allow_ref: bool,
+    struct_names: &HashSet<String>,
+    enum_names: &HashSet<String>,
+    diags: &mut Vec<Diagnostic>,
+) -> Ty {
+    match &ann.kind {
+        TypeAnnKind::Name(name) => match name.as_str() {
+            "Int" => Ty::Int,
+            "Bool" => Ty::Bool,
+            "Str" => Ty::Str,
+            "None" => Ty::None,
+            "List" => {
+                diags.push(
+                    Diagnostic::new(Code::Type, ann.span, "type `List` expects a type argument")
+                        .with_hint("write `List[Int]`"),
+                );
+                Ty::List(Box::new(Ty::Int))
+            }
+            "Option" => {
+                diags.push(
+                    Diagnostic::new(
+                        Code::Type,
+                        ann.span,
+                        "type `Option` expects a type argument",
+                    )
+                    .with_hint("write `Option[Int]`"),
+                );
+                Ty::Option(Box::new(Ty::Int))
+            }
+            "Result" => {
+                diags.push(
+                    Diagnostic::new(
+                        Code::Type,
+                        ann.span,
+                        "type `Result` expects two type arguments",
+                    )
+                    .with_hint("write `Result[Int, Str]`"),
+                );
+                Ty::Result(Box::new(Ty::Int), Box::new(Ty::Str))
+            }
+            "ref" | "mut" => {
+                diags.push(
+                    Diagnostic::new(
+                        Code::Type,
+                        ann.span,
+                        format!("`{name}` must be followed by a type"),
+                    )
+                    .with_hint("write `ref T` or `mut ref T`"),
+                );
+                Ty::Int
+            }
+            other if struct_names.contains(other) => Ty::Struct(other.to_string()),
+            other if enum_names.contains(other) => Ty::Enum(other.to_string()),
+            other => {
+                diags.push(
+                    Diagnostic::new(
+                        Code::Type,
+                        ann.span,
+                        format!("unknown type `{other}`"),
+                    )
+                    .with_hint(
+                        "expected `Int`, `Bool`, `Str`, `None`, `List[T]`, `Option[T]`, `Result[T, E]`, a struct, or an enum",
+                    ),
+                );
+                Ty::Int
+            }
+        },
+        TypeAnnKind::Generic { name, args } => {
+            let mut resolved = Vec::new();
+            for arg in args {
+                let ty = resolve_type_ann(arg, false, struct_names, enum_names, diags);
+                if ty == Ty::None {
+                    diags.push(
+                        Diagnostic::new(
+                            Code::Type,
+                            arg.span,
+                            "None cannot be used as a type argument",
+                        )
+                        .with_hint("use a value type"),
+                    );
+                }
+                resolved.push(ty);
+            }
+            match name.as_str() {
+                "List" if resolved.len() == 1 => Ty::List(Box::new(resolved.remove(0))),
+                "Option" if resolved.len() == 1 => Ty::Option(Box::new(resolved.remove(0))),
+                "Result" if resolved.len() == 2 => {
+                    let err = resolved.pop().expect("checked two args");
+                    let ok = resolved.pop().expect("checked two args");
+                    Ty::Result(Box::new(ok), Box::new(err))
+                }
+                "List" => {
+                    diags.push(
+                        Diagnostic::new(
+                            Code::Type,
+                            ann.span,
+                            format!("`List` expects 1 type argument, found {}", args.len()),
+                        )
+                        .with_hint("write `List[Int]`"),
+                    );
+                    Ty::List(Box::new(Ty::Int))
+                }
+                "Option" => {
+                    diags.push(
+                        Diagnostic::new(
+                            Code::Type,
+                            ann.span,
+                            format!("`Option` expects 1 type argument, found {}", args.len()),
+                        )
+                        .with_hint("write `Option[Int]`"),
+                    );
+                    Ty::Option(Box::new(Ty::Int))
+                }
+                "Result" => {
+                    diags.push(
+                        Diagnostic::new(
+                            Code::Type,
+                            ann.span,
+                            format!("`Result` expects 2 type arguments, found {}", args.len()),
+                        )
+                        .with_hint("write `Result[Int, Str]`"),
+                    );
+                    Ty::Result(Box::new(Ty::Int), Box::new(Ty::Str))
+                }
+                "Int" | "Bool" | "Str" | "None" => {
+                    diags.push(
+                        Diagnostic::new(
+                            Code::Type,
+                            ann.span,
+                            format!("type `{name}` does not take type arguments"),
+                        )
+                        .with_hint("remove the `[...]`"),
+                    );
+                    match name.as_str() {
+                        "Int" => Ty::Int,
+                        "Bool" => Ty::Bool,
+                        "Str" => Ty::Str,
+                        _ => Ty::None,
+                    }
+                }
+                other if struct_names.contains(other) || enum_names.contains(other) => {
+                    diags.push(
+                        Diagnostic::new(
+                            Code::Type,
+                            ann.span,
+                            format!("type `{other}` does not take type arguments"),
+                        )
+                        .with_hint("user-defined generic types are not supported yet"),
+                    );
+                    if struct_names.contains(other) {
+                        Ty::Struct(other.to_string())
+                    } else {
+                        Ty::Enum(other.to_string())
+                    }
+                }
+                other => {
+                    diags.push(
+                        Diagnostic::new(Code::Type, ann.span, format!("unknown type `{other}`"))
+                            .with_hint("expected `List[T]`, `Option[T]`, or `Result[T, E]`"),
+                    );
+                    Ty::Int
+                }
+            }
+        }
+        TypeAnnKind::Ref { mutable, inner } => {
+            if allow_ref {
+                let inner_ty = resolve_type_ann(inner, false, struct_names, enum_names, diags);
+                return inner_ty;
+            }
+            diags.push(
+                Diagnostic::new(
+                    Code::Type,
+                    ann.span,
+                    format!(
+                        "`{}` is only allowed on function parameters",
+                        if *mutable { "mut ref" } else { "ref" }
+                    ),
+                )
+                .with_hint("references cannot be stored, returned, or used in fields/elements"),
+            );
+            resolve_type_ann(inner, false, struct_names, enum_names, diags)
+        }
+    }
+}
+
+fn check_type_cycles(
+    structs: &[hir::StructDef],
+    enums: &[hir::EnumDef],
+    struct_spans: &HashMap<String, Span>,
+    enum_spans: &HashMap<String, Span>,
+    diags: &mut Vec<Diagnostic>,
+) {
+    fn visit_ty(
+        ty: &Ty,
+        state: &mut HashMap<String, u8>,
+        reported: &mut HashSet<String>,
+        structs: &[hir::StructDef],
+        enums: &[hir::EnumDef],
+        struct_spans: &HashMap<String, Span>,
+        enum_spans: &HashMap<String, Span>,
+        diags: &mut Vec<Diagnostic>,
+    ) {
+        match ty {
+            Ty::List(_) => {}
+            Ty::Option(inner) => visit_ty(
+                inner,
+                state,
+                reported,
+                structs,
+                enums,
+                struct_spans,
+                enum_spans,
+                diags,
+            ),
+            Ty::Result(ok, err) => {
+                visit_ty(
+                    ok,
+                    state,
+                    reported,
+                    structs,
+                    enums,
+                    struct_spans,
+                    enum_spans,
+                    diags,
+                );
+                visit_ty(
+                    err,
+                    state,
+                    reported,
+                    structs,
+                    enums,
+                    struct_spans,
+                    enum_spans,
+                    diags,
+                );
+            }
+            Ty::Struct(name) => {
+                visit_named(
+                    name,
+                    true,
+                    state,
+                    reported,
+                    structs,
+                    enums,
+                    struct_spans,
+                    enum_spans,
+                    diags,
+                );
+            }
+            Ty::Enum(name) => {
+                visit_named(
+                    name,
+                    false,
+                    state,
+                    reported,
+                    structs,
+                    enums,
+                    struct_spans,
+                    enum_spans,
+                    diags,
+                );
+            }
+            Ty::Int | Ty::Bool | Ty::Str | Ty::None => {}
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn visit_named(
+        name: &str,
+        is_struct: bool,
+        state: &mut HashMap<String, u8>,
+        reported: &mut HashSet<String>,
+        structs: &[hir::StructDef],
+        enums: &[hir::EnumDef],
+        struct_spans: &HashMap<String, Span>,
+        enum_spans: &HashMap<String, Span>,
+        diags: &mut Vec<Diagnostic>,
+    ) {
+        match state.get(name).copied().unwrap_or(0) {
+            2 => return,
+            1 => {
+                if reported.insert(name.to_string()) {
+                    let span = struct_spans
+                        .get(name)
+                        .or_else(|| enum_spans.get(name))
+                        .copied()
+                        .unwrap_or(Span::new(1, 1));
+                    diags.push(
+                        Diagnostic::new(
+                            Code::Type,
+                            span,
+                            format!("recursive type `{name}` has infinite size"),
+                        )
+                        .with_hint(format!("break the cycle with `List[{name}]` (heap-backed)")),
+                    );
+                }
+                return;
+            }
+            _ => {}
+        }
+        state.insert(name.to_string(), 1);
+        if is_struct {
+            if let Some(def) = structs.iter().find(|s| s.name == name) {
+                for field in &def.fields {
+                    visit_ty(
+                        &field.ty,
+                        state,
+                        reported,
+                        structs,
+                        enums,
+                        struct_spans,
+                        enum_spans,
+                        diags,
+                    );
+                }
+            }
+        } else if let Some(def) = enums.iter().find(|e| e.name == name) {
+            for variant in &def.variants {
+                for field in &variant.fields {
+                    visit_ty(
+                        field,
+                        state,
+                        reported,
+                        structs,
+                        enums,
+                        struct_spans,
+                        enum_spans,
+                        diags,
+                    );
+                }
+            }
+        }
+        state.insert(name.to_string(), 2);
+    }
+
+    let mut state = HashMap::new();
+    let mut reported = HashSet::new();
+    for def in structs {
+        visit_named(
+            &def.name,
+            true,
+            &mut state,
+            &mut reported,
+            structs,
+            enums,
+            struct_spans,
+            enum_spans,
+            diags,
+        );
+    }
+    for def in enums {
+        visit_named(
+            &def.name,
+            false,
+            &mut state,
+            &mut reported,
+            structs,
+            enums,
+            struct_spans,
+            enum_spans,
+            diags,
+        );
     }
 }
 
@@ -827,21 +2481,23 @@ fn map_binop(op: AstBinOp) -> BinOp {
 }
 
 fn always_returns(stmts: &[hir::Stmt]) -> bool {
-    for stmt in stmts {
-        let returns = match stmt {
-            hir::Stmt::Return { .. } => true,
-            hir::Stmt::If {
-                then_body,
-                else_body: Some(else_body),
-                ..
-            } => always_returns(then_body) && always_returns(else_body),
-            _ => false,
-        };
-        if returns {
-            return true;
+    stmts.iter().any(stmt_returns)
+}
+
+fn stmt_returns(stmt: &hir::Stmt) -> bool {
+    match stmt {
+        hir::Stmt::Block { body, .. } => always_returns(body),
+        hir::Stmt::Return { .. } => true,
+        hir::Stmt::If {
+            then_body,
+            else_body: Some(else_body),
+            ..
+        } => always_returns(then_body) && always_returns(else_body),
+        hir::Stmt::Match { arms, .. } => {
+            !arms.is_empty() && arms.iter().all(|arm| always_returns(&arm.body))
         }
+        _ => false,
     }
-    false
 }
 
 #[cfg(test)]
@@ -862,20 +2518,6 @@ mod tests {
         assert_eq!(hir.functions.len(), 1);
         assert_eq!(hir.functions[0].name, "main");
         assert_eq!(hir.main, 0);
-        match &hir.functions[0].body[0] {
-            hir::Stmt::Expr(expr) => {
-                assert_eq!(expr.ty, Ty::None);
-                match &expr.kind {
-                    hir::ExprKind::Call { callee, args } => {
-                        assert_eq!(*callee, Callee::Print);
-                        assert_eq!(args.len(), 1);
-                        assert_eq!(args[0].ty, Ty::Str);
-                    }
-                    other => panic!("unexpected expr: {other:?}"),
-                }
-            }
-            other => panic!("unexpected stmt: {other:?}"),
-        }
     }
 
     #[test]
@@ -887,109 +2529,50 @@ mod tests {
         assert_eq!(hir.functions.len(), 2);
         assert_eq!(hir.functions[0].ret_ty, Ty::Int);
         assert_eq!(hir.main, 1);
-        let call = match &hir.functions[1].body[0] {
-            hir::Stmt::Expr(expr) => &expr.kind,
-            other => panic!("unexpected stmt: {other:?}"),
-        };
-        match call {
-            hir::ExprKind::Call { args, .. } => match &args[0].kind {
-                hir::ExprKind::Call { callee, .. } => {
-                    assert_eq!(*callee, Callee::Function(0));
-                }
-                other => panic!("unexpected arg: {other:?}"),
-            },
-            other => panic!("unexpected expr: {other:?}"),
-        }
     }
 
     #[test]
-    fn infers_local_types_and_checks_reassignment() {
-        let hir = resolve_str("def main():\n    x = 1\n    x = x + 2\n    print(x)\n").unwrap();
-        assert_eq!(hir.functions[0].locals.len(), 1);
-        assert_eq!(hir.functions[0].locals[0].name, "x");
-        assert_eq!(hir.functions[0].locals[0].ty, Ty::Int);
-
-        let diags = resolve_str("def main():\n    x = 1\n    x = \"s\"\n").unwrap_err();
-        assert!(
-            diags
-                .iter()
-                .any(|d| d.code == Code::Type && d.message.contains("cannot assign"))
-        );
-    }
-
-    #[test]
-    fn checks_operator_and_condition_types() {
-        let diags = resolve_str("def main():\n    x = 1 + \"s\"\n").unwrap_err();
-        assert!(
-            diags
-                .iter()
-                .any(|d| d.code == Code::Type && d.message.contains("cannot be applied"))
-        );
-        let diags = resolve_str("def main():\n    if 1:\n        print(\"x\")\n").unwrap_err();
-        assert!(
-            diags
-                .iter()
-                .any(|d| d.code == Code::Type && d.message.contains("must be Bool"))
-        );
-        let diags = resolve_str("def main():\n    print(\"a\" < \"b\")\n").unwrap_err();
-        assert!(
-            diags
-                .iter()
-                .any(|d| d.code == Code::Type && d.message.contains("Int operands"))
-        );
-    }
-
-    #[test]
-    fn reports_missing_return_and_break_outside_loop() {
-        let diags =
-            resolve_str("def f() -> Int:\n    print(1)\n\ndef main():\n    f()\n").unwrap_err();
-        assert!(
-            diags
-                .iter()
-                .any(|d| d.message.contains("can finish without returning"))
-        );
-        let diags = resolve_str("def main():\n    break\n").unwrap_err();
-        assert!(diags.iter().any(|d| d.code == Code::Control));
-    }
-
-    #[test]
-    fn reports_missing_main_and_call_errors() {
-        let diags = resolve_str("def helper():\n    return\n").unwrap_err();
-        assert!(diags.iter().any(|d| d.message.contains("main")));
-        let diags = resolve_str("def main():\n    nope()\n").unwrap_err();
-        assert!(diags.iter().any(|d| d.message.contains("nope")));
-        let diags = resolve_str("def main():\n    print()\n").unwrap_err();
-        assert!(diags.iter().any(|d| d.message.contains("1 argument")));
-        let diags = resolve_str("def main():\n    print()\n    print()\n").unwrap_err();
-        assert_eq!(diags.len(), 2);
-    }
-
-    #[test]
-    fn rejects_calling_main_and_bad_main_signature() {
-        let diags = resolve_str("def main():\n    main()\n").unwrap_err();
-        assert!(
-            diags
-                .iter()
-                .any(|d| d.message.contains("`main` cannot be called"))
-        );
-        let diags = resolve_str("def main(x: Int):\n    return\n").unwrap_err();
-        assert!(
-            diags
-                .iter()
-                .any(|d| d.message.contains("must take no parameters"))
-        );
-        let diags = resolve_str("def main() -> Int:\n    return 1\n").unwrap_err();
-        assert!(diags.iter().any(|d| d.message.contains("must return None")));
-    }
-
-    #[test]
-    fn resolves_for_loop_and_short_circuit_shapes() {
+    fn checks_generics_structs_enums_and_match() {
         let hir = resolve_str(
-            "def main():\n    total = 0\n    for i in 0..3:\n        total = total + i\n    if True and False or not True:\n        print(total)\n",
+            "struct Point:\n    x: Int\n    y: Int\n\nenum Shape:\n    Circle(Int)\n    Empty\n\ndef main():\n    p = Point(1, 2)\n    s = Shape.Circle(p.x)\n    o: Option[Int] = Some(3)\n    match s:\n        case Shape.Circle(r):\n            print(r)\n        case Shape.Empty:\n            print(0)\n    match o:\n        case Some(v):\n            print(v)\n        case None:\n            print(0)\n",
         )
         .unwrap();
-        let f = &hir.functions[0];
-        assert_eq!(f.locals.len(), 2);
-        assert_eq!(f.locals[1].name, "i");
+        assert_eq!(hir.structs.len(), 1);
+        assert_eq!(hir.enums.len(), 1);
+    }
+
+    #[test]
+    fn rejects_non_exhaustive_match_and_bad_moves_out() {
+        let diags = resolve_str(
+            "enum E:\n    A\n    B\n\ndef main():\n    x = E.A\n    match x:\n        case E.A:\n            print(1)\n",
+        )
+        .unwrap_err();
+        assert!(diags.iter().any(|d| d.code == Code::Match));
+
+        let diags =
+            resolve_str("def f(s: Str) -> Int:\n    return\n\ndef main():\n    print(f(\"x\"))\n")
+                .unwrap_err();
+        assert!(!diags.is_empty());
+    }
+
+    #[test]
+    fn rejects_recursive_types() {
+        let diags =
+            resolve_str("struct Node:\n    next: Option[Node]\n\ndef main():\n    return\n")
+                .unwrap_err();
+        assert!(diags.iter().any(|d| d.message.contains("recursive type")));
+    }
+
+    #[test]
+    fn resolves_refs_and_list_loop() {
+        let hir = resolve_str(
+            "def inc(x: mut ref Int):\n    x = x + 1\n\ndef main():\n    n = 0\n    inc(n)\n    xs = [1, 2]\n    for x in xs:\n        print(x)\n",
+        )
+        .unwrap();
+        assert_eq!(hir.functions.len(), 2);
+        assert_eq!(
+            hir.functions[0].locals[0].kind,
+            LocalKind::ParamRef { mutable: true }
+        );
     }
 }

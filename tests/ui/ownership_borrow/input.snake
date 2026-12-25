@@ -1,0 +1,6 @@
+def touch(a: mut ref Int, b: mut ref Int):
+    a = 1
+
+def main():
+    n = 1
+    touch(n, n)

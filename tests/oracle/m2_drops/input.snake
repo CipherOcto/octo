@@ -1,0 +1,48 @@
+enum Maybe:
+    Nothing
+    Thing(Str)
+    Pair(Str, Int)
+
+def early(flag: Bool) -> Str:
+    if flag:
+        tmp = "inner" + "!"
+        return tmp
+    return "outer"
+
+def main():
+    total = 0
+    for i in 0..10:
+        if i % 2 == 0:
+            s = "even" + "x"
+            print(s)
+            continue
+        if i > 7:
+            t = "late" + "!"
+            print(t)
+            break
+        total = total + i
+    print(total)
+    m = Maybe.Thing("payload")
+    match m:
+        case Maybe.Nothing:
+            print(0)
+        case Maybe.Thing(s):
+            print(s)
+        case Maybe.Pair(s, k):
+            print(k)
+    p = Maybe.Pair("ab", 3)
+    match p:
+        case Maybe.Nothing:
+            print(0)
+        case Maybe.Thing(s):
+            print(s)
+        case Maybe.Pair(s, k):
+            print(s)
+            print(k)
+    labels: List[Str] = ["one", "two"]
+    first = labels[0].clone()
+    print(first + "!")
+    copied = labels.clone()
+    print(copied[1].clone())
+    print(early(True))
+    print(early(False))

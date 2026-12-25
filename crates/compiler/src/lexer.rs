@@ -14,6 +14,8 @@ use crate::diag::{Code, Diagnostic, Span};
 pub enum TokenKind {
     // Keywords
     Def,
+    Struct,
+    Enum,
     Return,
     If,
     Elif,
@@ -21,6 +23,8 @@ pub enum TokenKind {
     While,
     For,
     In,
+    Match,
+    Case,
     Break,
     Continue,
     And,
@@ -35,8 +39,11 @@ pub enum TokenKind {
     // Punctuation and operators
     LParen,
     RParen,
+    LBracket,
+    RBracket,
     Colon,
     Comma,
+    Dot,
     Assign,
     Eq,
     Ne,
@@ -63,6 +70,8 @@ impl TokenKind {
     pub fn describe(&self) -> String {
         match self {
             TokenKind::Def => "`def`".to_string(),
+            TokenKind::Struct => "`struct`".to_string(),
+            TokenKind::Enum => "`enum`".to_string(),
             TokenKind::Return => "`return`".to_string(),
             TokenKind::If => "`if`".to_string(),
             TokenKind::Elif => "`elif`".to_string(),
@@ -70,6 +79,8 @@ impl TokenKind {
             TokenKind::While => "`while`".to_string(),
             TokenKind::For => "`for`".to_string(),
             TokenKind::In => "`in`".to_string(),
+            TokenKind::Match => "`match`".to_string(),
+            TokenKind::Case => "`case`".to_string(),
             TokenKind::Break => "`break`".to_string(),
             TokenKind::Continue => "`continue`".to_string(),
             TokenKind::And => "`and`".to_string(),
@@ -82,8 +93,11 @@ impl TokenKind {
             TokenKind::Str(_) => "string literal".to_string(),
             TokenKind::LParen => "`(`".to_string(),
             TokenKind::RParen => "`)`".to_string(),
+            TokenKind::LBracket => "`[`".to_string(),
+            TokenKind::RBracket => "`]`".to_string(),
             TokenKind::Colon => "`:`".to_string(),
             TokenKind::Comma => "`,`".to_string(),
+            TokenKind::Dot => "`.`".to_string(),
             TokenKind::Assign => "`=`".to_string(),
             TokenKind::Eq => "`==`".to_string(),
             TokenKind::Ne => "`!=`".to_string(),
@@ -281,6 +295,20 @@ fn lex_content(
                 });
                 i += 1;
             }
+            '[' => {
+                tokens.push(Token {
+                    kind: TokenKind::LBracket,
+                    span: span_at(line_no, col_offset, i),
+                });
+                i += 1;
+            }
+            ']' => {
+                tokens.push(Token {
+                    kind: TokenKind::RBracket,
+                    span: span_at(line_no, col_offset, i),
+                });
+                i += 1;
+            }
             ':' => {
                 tokens.push(Token {
                     kind: TokenKind::Colon,
@@ -407,12 +435,11 @@ fn lex_content(
                     });
                     i += 2;
                 } else {
-                    return Err(Diagnostic::new(
-                        Code::Syntax,
-                        span_at(line_no, col_offset, i),
-                        "invalid character `.`",
-                    )
-                    .with_hint("ranges use `..`, for example `0..n`"));
+                    tokens.push(Token {
+                        kind: TokenKind::Dot,
+                        span: span_at(line_no, col_offset, i),
+                    });
+                    i += 1;
                 }
             }
             '"' => {
@@ -497,6 +524,8 @@ fn lex_content(
                 }
                 let kind = match text.as_str() {
                     "def" => TokenKind::Def,
+                    "struct" => TokenKind::Struct,
+                    "enum" => TokenKind::Enum,
                     "return" => TokenKind::Return,
                     "if" => TokenKind::If,
                     "elif" => TokenKind::Elif,
@@ -504,6 +533,8 @@ fn lex_content(
                     "while" => TokenKind::While,
                     "for" => TokenKind::For,
                     "in" => TokenKind::In,
+                    "match" => TokenKind::Match,
+                    "case" => TokenKind::Case,
                     "break" => TokenKind::Break,
                     "continue" => TokenKind::Continue,
                     "and" => TokenKind::And,

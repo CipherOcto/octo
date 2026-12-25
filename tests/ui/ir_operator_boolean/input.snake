@@ -1,0 +1,13 @@
+struct Gate:
+    open: Bool
+
+def Gate.op_and(self: ref Gate, other: Bool) -> Bool:
+    return self.open and other
+
+def Gate.op_or(self: ref Gate, other: Bool) -> Bool:
+    return self.open or other
+
+def main():
+    g = Gate(True)
+    print(g and False)
+    print(g or True)

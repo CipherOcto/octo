@@ -1,0 +1,9 @@
+struct Point:
+    x: Int
+
+def Point.op_and(self: ref Point, other: Bool) -> Int:
+    return 1
+
+def main():
+    p = Point(1)
+    print(p and True)

@@ -133,10 +133,13 @@ def main():
   applicable forward method, a user struct/enum right operand may supply
   reverse methods `op_radd`, `op_rsub`, `op_rmul`, `op_rdiv`, `op_rmod`,
   `op_req`, `op_rne`, `op_rlt`, `op_rle`, `op_rgt`, and `op_rge` dispatch on
-  the right type (`4 * vec`, D045). Built-in Int/Bool/Str rules take
-  precedence, `and`/`or` are not overloadable, binary operator methods take
-  self plus one operand, unary methods take self only, and comparison
-  methods must return `Bool`. For a user struct/enum target, `+=`, `-=`,
+  the right type (`4 * vec`, D045). `and`/`or` overload through `op_and`/
+  `op_or` on a user left operand with a `Bool` return, no reverse forms, and
+  ordinary call lowering so both operands evaluate left-to-right without
+  short-circuit (D050). Built-in Int/Bool/Str rules take precedence, binary
+  operator methods take self plus one operand, unary methods take self only,
+  and comparison plus boolean operator methods must return `Bool`. For a user
+  struct/enum target, `+=`, `-=`,
   `*=`, `/=`, `%=` dispatch to in-place instance methods `op_iadd`,
   `op_isub`, `op_imul`, `op_idiv`, `op_imod` taking `self: mut ref T` plus
   one operand and returning `None`; those user-type compound targets must be
@@ -976,13 +979,15 @@ Resolved during the post-M4 parallel-assignment slice (rationale in
 Resolved during the post-M4 operator-overloading slice (rationale in
 `docs/decisions.md`):
 
-- User structs/enums overload `+ - * / % == != < <= > >=` and unary `-`/`not`
-  through `op_*` instance methods; dispatch applies only when the left/unary
-  operand is a user type and resolves to an ordinary HIR function call with
-  receiver-first arguments. Comparison methods must return `Bool`, binary
-  methods take self plus one operand, unary methods take self only, and
-  `and`/`or`/built-ins are not overloadable (compound operator methods were
-  added later in D046).
+- User structs/enums overload `+ - * / % == != < <= > >=`, `and`/`or`, and
+  unary `-`/`not` through `op_*` instance methods; dispatch applies only when
+  the left/unary operand is a user type and resolves to an ordinary HIR
+  function call with receiver-first arguments. Comparison and boolean
+  (`op_and`/`op_or`) methods must return `Bool`, binary methods take self plus
+  one operand, unary methods take self only, and built-in types are not
+  overloadable (compound operator methods were added later in D046; boolean
+  operators in D050, where overloaded calls do not short-circuit and have no
+  reverse forms).
 
 Resolved during the post-M4 reverse-operator slice (rationale in
 `docs/decisions.md`):

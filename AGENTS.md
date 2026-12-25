@@ -25,6 +25,12 @@ silently drift.
   or interpreter-vs-native differential tests.
 - Do not add an unimplemented CLI flag to `--help`.
 - Record measured timings before enforcing any performance budget.
+- Keep each fact in one canonical home and reference/summarize sparingly
+  elsewhere: decision rationale in `docs/decisions.md`, language semantics in
+  `docs/design.md`, milestone history in `docs/plan.md`, current state and
+  pitfalls in `docs/handover.md`, matrix measurements in
+  `docs/ci-matrix.md`, timings in `docs/benchmarks.md`. Do not copy full
+  descriptions into every doc when a short link/summary suffices.
 
 ## Normative language and architecture decisions
 
@@ -49,14 +55,16 @@ silently drift.
   receivers require a variable and reuse call-scoped borrowing, and a `mut
   ref` receiver may reassign `self`. Enum methods reuse existing match and
   move rules (matching a `ref` affine enum requires `.clone()` first).
-  User structs/enums may overload `+ - * / % == != < <= > >=` and unary
-  `-`/`not` through ordinary instance methods named `op_add`, `op_sub`,
-  `op_mul`, `op_div`, `op_mod`, `op_eq`, `op_ne`, `op_lt`, `op_le`, `op_gt`,
-  `op_ge`, `op_neg`, and `op_not` (D044). Dispatch applies only when the
-  left/unary operand is a user struct/enum and the method exists; built-in
-  Int/Bool/Str rules take precedence, `and`/`or` are not overloadable, binary
+  User structs/enums may overload `+ - * / % == != < <= > >=`, `and`/`or`,
+  and unary `-`/`not` through ordinary instance methods named `op_add`,
+  `op_sub`, `op_mul`, `op_div`, `op_mod`, `op_eq`, `op_ne`, `op_lt`, `op_le`,
+  `op_gt`, `op_ge`, `op_and`, `op_or`, `op_neg`, and `op_not` (D044, D050).
+  Dispatch applies only when the left/unary operand is a user struct/enum and
+  the method exists; built-in Int/Bool/Str rules take precedence, binary
   methods take self plus one operand, unary methods take self only, and
-  comparison methods must return `Bool`. Reverse
+  comparison and boolean (`and`/`or`) methods must return `Bool`. Overloaded
+  `and`/`or` lower to ordinary calls, so they do not short-circuit and there
+  are no reverse `and`/`or` methods (D050). Reverse
   instance methods `op_radd`, `op_rsub`, `op_rmul`, `op_rdiv`, `op_rmod`,
   `op_req`, `op_rne`, `op_rlt`, `op_rle`, `op_rgt`, and `op_rge` dispatch on
   a user struct/enum right operand after built-in and forward dispatch
@@ -78,8 +86,9 @@ silently drift.
   MIR/codegen path); missing methods are `E0004` with a
   `def Type.op_name(...)` hint. Do not add traits, closures, dynamic
   dispatch, reverse in-place operators, field/list-element targets for
-  overloaded compound operators, reverse unary operators, or built-in
-  operator overloading without a new recorded decision and tests.
+  overloaded compound operators, reverse boolean or reverse unary operators,
+  short-circuit user `and`/`or`, or built-in operator overloading without a
+  new recorded decision and tests.
 - **Places and assignment (D038):** `target = value` accepts field and
   list-element place chains rooted in a local or reference parameter
   (`p.x`, `p.inner.x`, `xs[i]`, `b.nums[1]`, `xs[i].field`, `self.x`).

@@ -1,0 +1,53 @@
+struct Gate:
+    open: Bool
+
+enum Mode:
+    On
+    Off
+
+def Gate.op_and(self: Gate, other: Bool) -> Bool:
+    print("AND")
+    return self.open and other
+
+def Gate.op_or(self: Gate, other: Bool) -> Bool:
+    print("OR")
+    return self.open or other
+
+def Mode.op_and(self: Mode, other: Bool) -> Bool:
+    match self:
+        case Mode.On:
+            return other
+        case Mode.Off:
+            return False
+
+def Mode.op_or(self: Mode, other: Bool) -> Bool:
+    match self:
+        case Mode.On:
+            return True
+        case Mode.Off:
+            return other
+
+def make_gate(open: Bool) -> Gate:
+    print("G")
+    return Gate(open)
+
+def right(value: Bool) -> Bool:
+    print("R")
+    return value
+
+def main():
+    g = Gate(True)
+    f = Gate(False)
+    print(g and True)
+    print(g and False)
+    print(g or False)
+    print(f or True)
+    print(f and True)
+    print(make_gate(False) and right(True))
+    print(make_gate(True) or right(False))
+    print(False and right(True))
+    print(True or right(False))
+    print(Mode.On and True)
+    print(Mode.Off or False)
+    print(Mode.On or False)
+    print(Mode.Off and True)

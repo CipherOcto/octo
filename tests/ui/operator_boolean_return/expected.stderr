@@ -1,0 +1,3 @@
+error[E0004]: operator `and` method `Point.op_and` must return `Bool`, found `Int`
+  --> tests/ui/operator_boolean_return/input.snake:9:13
+  help: boolean operator methods must return Bool

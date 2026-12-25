@@ -113,7 +113,8 @@ reverse operator dispatch plus automatic `!=` in M3.17/D045, and in-place
 compound operator methods in M3.18/D046, compound-assignment binary
 fallback in M3.19/D047, and proof-lite whole-local compound/swap modeling in
 M3.20/D048, proof-lite whole-local parallel-assignment modeling in
-M3.21/D049; closures remain deferred), as do user generics.
+M3.21/D049, and boolean operator overloading in M3.22/D050; closures remain
+deferred), as do user generics.
 
 ## M3 — Contracts and proof-lite (complete, 2026-12-24)
 
@@ -530,9 +531,10 @@ operators without adding a new IR node or codegen path.
   `tests/prove/operator_unknown`; formatter fixture sweep and full workspace
   tests pass; `cargo fmt --all -- --check` is clean.
 - Deferred at M3.16 (rhs/cross-type dispatch and automatic `!=` were completed
-  in M3.17/D045, compound-assignment overloading in M3.18/D046, and
-  compound-assignment binary fallback in M3.19/D047): overloadable `and`/`or`,
-  overloading built-in types, and traits/dynamic dispatch.
+  in M3.17/D045, compound-assignment overloading in M3.18/D046,
+  compound-assignment binary fallback in M3.19/D047, and overloadable
+  `and`/`or` in M3.22/D050): overloading built-in types and
+  traits/dynamic dispatch.
 
 ## M3.17 — Reverse operator dispatch and automatic `!=` (D045) — complete
 
@@ -690,6 +692,28 @@ existing linear fragment while preserving conservative havoc for place chains.
   84 UI cases, 15 run cases, 30 oracle cases, 14 trace cases, 23 prove cases).
 - Deferred: proof-lite modeling of field/index place updates, `/`/`%`/
   non-linear arithmetic, strings/structs/enums, and user-call effects.
+
+## M3.22 — Boolean operator overloading (D050) — complete
+
+Goal: let user structs/enums overload `and`/`or` via `op_and`/`op_or` while
+keeping built-in Bool short-circuit semantics and ordinary call lowering.
+
+- Overloaded boolean operators are 2-parameter instance methods returning
+  `Bool`, dispatch only on a user left operand, have no reverse forms, and
+  desugar to ordinary HIR calls (no short-circuit). Details and diagnostics:
+  see `docs/decisions.md` D050.
+- Exit (measured 2026-12-25): resolver test
+  `resolves_boolean_operator_overloading_and_rejects_invalid_methods`;
+  `tests/run/operator_boolean`, `tests/oracle/operator_boolean`,
+  `tests/trace/operator_boolean`; UI `operator_boolean_missing`,
+  `operator_boolean_return`, `operator_boolean_arity`, exact IR snapshot
+  `tests/ui/ir_operator_boolean`; prove golden
+  `tests/prove/operator_boolean_unknown`; full gate (host `clang-19`):
+  71 compiler unit tests, 88 UI cases, 16 run cases, 31 oracle cases, 15 trace
+  cases, 24 prove cases.
+- Deferred: reverse `and`/`or`, short-circuit user boolean operators,
+  overloadable built-in types, reverse unary operators, traits/dynamic
+  dispatch.
 
 ## M4 — Packaging and polish
 

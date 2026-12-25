@@ -1697,9 +1697,9 @@ Solution implemented in the driver/compiler:
   Dispatch happens only when the left operand (or unary operand) has a user
   struct/enum type and the corresponding instance method exists; built-in
   Int/Bool/Str rules take precedence, so `2 * v` remains a built-in Int error.
-  `and`/`or`, compound assignment (`+=` etc.), indexing, and built-in type
-  operators are not overloadable, and there is no rhs/cross-type dispatch or
-  automatic `!=` from `==`.
+  `and`/`or` (completed later in D050), compound assignment (`+=` etc.),
+  indexing, and built-in type operators are not overloadable, and there is no
+  rhs/cross-type dispatch or automatic `!=` from `==`.
 - **Method rules:** operator methods are normal methods (leading `self` with
   the owner type, `.clone()` reservation, shared `(Type, name)` namespace).
   A binary operator method must take exactly 2 parameters (`self` plus one
@@ -1731,8 +1731,8 @@ Solution implemented in the driver/compiler:
   full workspace tests and `cargo fmt --all -- --check` pass.
 - **Deferred:** compound-assignment overloading (completed in D046),
   rhs/cross-type dispatch (completed in D045), automatic `!=` from `==`
-  (completed in D045), overloadable `and`/`or`, overloading built-in types,
-  and traits/dynamic dispatch.
+  (completed in D045), overloadable `and`/`or` (completed in D050),
+  overloading built-in types, and traits/dynamic dispatch.
 
 ## D045 — Reverse operator dispatch and automatic `!=` — 2026-12-25 — accepted, measured
 
@@ -1942,3 +1942,42 @@ Solution implemented in the driver/compiler:
   cases, 14 trace cases, 23 prove cases).
 - **Deferred:** proof-lite modeling of field/index place updates, `/`/`%`/
   non-linear arithmetic, strings/structs/enums, and user-call effects.
+
+## D050 — Boolean operator overloading via `op_and`/`op_or` — 2026-12-25 — accepted, measured
+
+- **Surface:** user structs/enums may overload `and` and `or` through ordinary
+  instance methods named `op_and` and `op_or`. Dispatch applies only when the
+  left operand is a user struct/enum and the method exists; built-in Bool
+  `and`/`or` rules (including short-circuiting) keep precedence. There are no
+  reverse `op_rand`/`op_ror` methods.
+- **Method rules:** boolean operator methods are ordinary binary methods
+  taking exactly 2 parameters (`self` plus one operand) and must return
+  `Bool`; receiver/operand modes reuse ordinary method rules (value copies/
+  moves, `ref`/`mut ref` require variables and call-scoped borrowing). A
+  non-`Bool` return is `E0004` naming `Type.op_and`/`Type.op_or` with a
+  boolean-operator hint; wrong arity uses the shared binary-operator
+  diagnostic; operand mismatches reuse method argument diagnostics (the method
+  chooses the operand type). Missing methods are `E0004` `operator \`and\` is
+  not defined for \`T\`` with a `def T.op_and(...)` hint.
+- **Semantics/lowering:** the resolver desugars an overloaded `and`/`or` to an
+  ordinary HIR `Callee::Function` call with arguments `[receiver, operand]`.
+  Unlike built-in Bool `and`/`or`, overloaded calls do **not** short-circuit:
+  both the receiver and operand evaluate left-to-right before the method runs.
+  No HIR/MIR/LLVM/interpreter/proof-lite changes are added; trace shows the
+  desugared call and proof-lite reports `unknown`.
+- **Tests (measured 2026-12-25):** resolver test
+  `resolves_boolean_operator_overloading_and_rejects_invalid_methods`
+  (desugaring count and no `Binary` `and`/`or`, missing method, `Bool` return
+  diagnostic/hint, arity, built-in precedence/no reverse); `tests/run/operator_boolean`
+  and `tests/oracle/operator_boolean` (struct and enum `op_and`/`op_or`,
+  non-short-circuit evaluation order, built-in Bool short-circuit unchanged);
+  `tests/trace/operator_boolean`; UI `operator_boolean_missing`,
+  `operator_boolean_return`, `operator_boolean_arity`, and exact IR snapshot
+  `tests/ui/ir_operator_boolean`; prove golden
+  `tests/prove/operator_boolean_unknown`; formatter fixture sweep covers the
+  fixtures; full workspace suite and `cargo fmt --all -- --check` pass (host
+  `clang-19`: 71 compiler unit tests, 88 UI cases, 16 run cases, 31 oracle
+  cases, 15 trace cases, 24 prove cases).
+- **Deferred:** reverse `and`/`or` methods, short-circuiting user boolean
+  operators, overloadable built-in types, reverse unary operators, and
+  traits/dynamic dispatch.

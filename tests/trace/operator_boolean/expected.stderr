@@ -1,0 +1,58 @@
+call main() | locals: (none)
+assign g = Gate(true) | locals: g=Gate(true)
+assign f = Gate(false) | locals: g=Gate(true), f=Gate(false)
+  call Gate.op_and(Gate(true), true) | locals: self=Gate(true), other=true
+  print "AND"
+  return true | locals: self=Gate(true), other=true
+print true
+  call Gate.op_and(Gate(true), false) | locals: self=Gate(true), other=false
+  print "AND"
+  return false | locals: self=Gate(true), other=false
+print false
+  call Gate.op_or(Gate(true), false) | locals: self=Gate(true), other=false
+  print "OR"
+  return true | locals: self=Gate(true), other=false
+print true
+  call Gate.op_or(Gate(false), true) | locals: self=Gate(false), other=true
+  print "OR"
+  return true | locals: self=Gate(false), other=true
+print true
+  call Gate.op_and(Gate(false), true) | locals: self=Gate(false), other=true
+  print "AND"
+  return false | locals: self=Gate(false), other=true
+print false
+  call make_gate(false) | locals: open=false
+  print "G"
+  return Gate(false) | locals: open=false
+  call right(true) | locals: value=true
+  print "R"
+  return true | locals: value=true
+  call Gate.op_and(Gate(false), true) | locals: self=Gate(false), other=true
+  print "AND"
+  return false | locals: self=Gate(false), other=true
+print false
+  call make_gate(true) | locals: open=true
+  print "G"
+  return Gate(true) | locals: open=true
+  call right(false) | locals: value=false
+  print "R"
+  return false | locals: value=false
+  call Gate.op_or(Gate(true), false) | locals: self=Gate(true), other=false
+  print "OR"
+  return true | locals: self=Gate(true), other=false
+print true
+print false
+print true
+  call Mode.op_and(Mode.On, true) | locals: self=Mode.On, other=true
+  return true | locals: self=Mode.On, other=true
+print true
+  call Mode.op_or(Mode.Off, false) | locals: self=Mode.Off, other=false
+  return false | locals: self=Mode.Off, other=false
+print false
+  call Mode.op_or(Mode.On, false) | locals: self=Mode.On, other=false
+  return true | locals: self=Mode.On, other=false
+print true
+  call Mode.op_and(Mode.Off, true) | locals: self=Mode.Off, other=true
+  return false | locals: self=Mode.Off, other=true
+print false
+return | locals: g=Gate(true), f=Gate(false)

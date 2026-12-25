@@ -2983,7 +2983,14 @@ impl<'a> FnCtx<'a> {
             op,
             BinOp::Eq | BinOp::Ne | BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge
         );
-        if is_comparison && ret_ty != Ty::Bool {
+        let is_boolean = matches!(op, BinOp::And | BinOp::Or);
+        let requires_bool = is_comparison || is_boolean;
+        if requires_bool && ret_ty != Ty::Bool {
+            let hint = if is_boolean {
+                "boolean operator methods must return Bool"
+            } else {
+                "comparison operator methods must return Bool"
+            };
             self.diags.push(
                 Diagnostic::new(
                     Code::Type,
@@ -2993,11 +3000,11 @@ impl<'a> FnCtx<'a> {
                         ret_ty.display()
                     ),
                 )
-                .with_hint("comparison operator methods must return Bool"),
+                .with_hint(hint),
             );
             return None;
         }
-        if !is_comparison && ret_ty == Ty::None {
+        if !requires_bool && ret_ty == Ty::None {
             self.diags.push(
                 Diagnostic::new(
                     Code::Type,
@@ -4448,7 +4455,8 @@ fn operator_method(op: BinOp) -> Option<&'static str> {
         BinOp::Le => Some("op_le"),
         BinOp::Gt => Some("op_gt"),
         BinOp::Ge => Some("op_ge"),
-        BinOp::And | BinOp::Or => None,
+        BinOp::And => Some("op_and"),
+        BinOp::Or => Some("op_or"),
     }
 }
 
@@ -5704,6 +5712,124 @@ mod tests {
             d.code == Code::Type
                 && d.message
                     .contains("operator `not` method `Flag.op_not` must return a value")
+        }));
+    }
+
+    #[test]
+    fn resolves_boolean_operator_overloading_and_rejects_invalid_methods() {
+        let hir = resolve_str(
+            "struct Point:\n    x: Int\n\ndef Point.op_and(self: ref Point, other: Bool) -> Bool:\n    return self.x > 0 and other\n\ndef Point.op_or(self: ref Point, other: Bool) -> Bool:\n    return self.x > 0 or other\n\ndef main():\n    p = Point(1)\n    print(p and True)\n    print(p or False)\n",
+        )
+        .unwrap();
+        fn count_calls(expr: &hir::Expr) -> usize {
+            match &expr.kind {
+                hir::ExprKind::Call { callee, args } => {
+                    let own = matches!(callee, Callee::Function(_)) as usize;
+                    own + args.iter().map(count_calls).sum::<usize>()
+                }
+                hir::ExprKind::Unary { expr, .. } | hir::ExprKind::Clone { expr } => {
+                    count_calls(expr)
+                }
+                hir::ExprKind::Binary { lhs, rhs, .. } => count_calls(lhs) + count_calls(rhs),
+                hir::ExprKind::Field { base, .. } => count_calls(base),
+                hir::ExprKind::Index { base, index, .. } => count_calls(base) + count_calls(index),
+                hir::ExprKind::ListLit(items) => items.iter().map(count_calls).sum(),
+                hir::ExprKind::StructLit { fields, .. } | hir::ExprKind::EnumLit { fields, .. } => {
+                    fields.iter().map(count_calls).sum()
+                }
+                _ => 0,
+            }
+        }
+        fn count_bool_binary(expr: &hir::Expr) -> usize {
+            match &expr.kind {
+                hir::ExprKind::Binary { op, lhs, rhs } => {
+                    matches!(op, BinOp::And | BinOp::Or) as usize
+                        + count_bool_binary(lhs)
+                        + count_bool_binary(rhs)
+                }
+                hir::ExprKind::Call { args, .. } => args.iter().map(count_bool_binary).sum(),
+                hir::ExprKind::Unary { expr, .. } | hir::ExprKind::Clone { expr } => {
+                    count_bool_binary(expr)
+                }
+                hir::ExprKind::Field { base, .. } => count_bool_binary(base),
+                hir::ExprKind::Index { base, index, .. } => {
+                    count_bool_binary(base) + count_bool_binary(index)
+                }
+                hir::ExprKind::ListLit(items) => items.iter().map(count_bool_binary).sum(),
+                hir::ExprKind::StructLit { fields, .. } | hir::ExprKind::EnumLit { fields, .. } => {
+                    fields.iter().map(count_bool_binary).sum()
+                }
+                _ => 0,
+            }
+        }
+        fn main_calls(stmts: &[hir::Stmt]) -> usize {
+            stmts
+                .iter()
+                .map(|stmt| match stmt {
+                    hir::Stmt::Expr(expr) => count_calls(expr),
+                    hir::Stmt::Return { value, .. } => value.as_ref().map(count_calls).unwrap_or(0),
+                    hir::Stmt::Block { body, .. } => main_calls(body),
+                    _ => 0,
+                })
+                .sum()
+        }
+        fn main_bool_binary(stmts: &[hir::Stmt]) -> usize {
+            stmts
+                .iter()
+                .map(|stmt| match stmt {
+                    hir::Stmt::Expr(expr) => count_bool_binary(expr),
+                    hir::Stmt::Return { value, .. } => {
+                        value.as_ref().map(count_bool_binary).unwrap_or(0)
+                    }
+                    hir::Stmt::Block { body, .. } => main_bool_binary(body),
+                    _ => 0,
+                })
+                .sum()
+        }
+        let main = hir.functions.iter().find(|f| f.name == "main").unwrap();
+        assert_eq!(main_calls(&main.body), 2);
+        assert_eq!(main_bool_binary(&main.body), 0);
+
+        let diags = resolve_str(
+            "struct Point:\n    x: Int\n\ndef main():\n    p = Point(1)\n    print(p and True)\n",
+        )
+        .unwrap_err();
+        assert!(diags.iter().any(|d| {
+            d.code == Code::Type
+                && d.message
+                    .contains("operator `and` is not defined for `Point`")
+        }));
+
+        let diags = resolve_str(
+            "struct Point:\n    x: Int\n\ndef Point.op_and(self: ref Point, other: Bool) -> Int:\n    return 1\n\ndef main():\n    p = Point(1)\n    print(p and True)\n",
+        )
+        .unwrap_err();
+        assert!(diags.iter().any(|d| {
+            d.code == Code::Type
+                && d.message.contains(
+                    "operator `and` method `Point.op_and` must return `Bool`, found `Int`",
+                )
+                && d.hint
+                    .as_deref()
+                    .is_some_and(|hint| hint.contains("boolean operator methods must return Bool"))
+        }));
+
+        let diags = resolve_str(
+            "struct Point:\n    x: Int\n\ndef Point.op_or(self: ref Point) -> Bool:\n    return True\n\ndef main():\n    p = Point(1)\n    print(p or False)\n",
+        )
+        .unwrap_err();
+        assert!(
+            diags
+                .iter()
+                .any(|d| { d.code == Code::Type && d.message.contains("must take 2 parameters") })
+        );
+
+        let diags = resolve_str(
+            "struct Point:\n    x: Int\n\ndef Point.op_and(self: ref Point, other: Bool) -> Bool:\n    return True\n\ndef main():\n    p = Point(1)\n    print(True and p)\n",
+        )
+        .unwrap_err();
+        assert!(diags.iter().any(|d| {
+            d.code == Code::Type && d.message.contains("operator `and` requires Bool operands")
         }));
     }
 

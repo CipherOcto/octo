@@ -1,0 +1,6 @@
+struct Gate:
+    open: Bool
+
+def main():
+    g = Gate(True)
+    print(True and g)

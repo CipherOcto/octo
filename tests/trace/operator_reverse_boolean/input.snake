@@ -1,0 +1,54 @@
+struct Gate:
+    open: Bool
+
+enum Mode:
+    On
+    Off
+
+def Gate.op_rand(self: Gate, left: Bool) -> Bool:
+    print("RAND")
+    return left and self.open
+
+def Gate.op_ror(self: Gate, left: Bool) -> Bool:
+    print("ROR")
+    return left or self.open
+
+def Mode.op_rand(self: Mode, left: Bool) -> Bool:
+    print("MRAND")
+    match self:
+        case Mode.On:
+            return left
+        case Mode.Off:
+            return False
+
+def Mode.op_ror(self: Mode, left: Bool) -> Bool:
+    print("MROR")
+    match self:
+        case Mode.On:
+            return True
+        case Mode.Off:
+            return left
+
+def left(v: Bool) -> Bool:
+    print("L")
+    return v
+
+def make_gate(open: Bool) -> Gate:
+    print("G")
+    return Gate(open)
+
+def main():
+    g = Gate(True)
+    print(True and g)
+    print(False or g)
+    print(True or g)
+    print(False and g)
+    print(left(True) and make_gate(True))
+    print(left(False) or make_gate(False))
+    print(left(False) and make_gate(True))
+    print(False and left(True))
+    print(True or left(False))
+    print(True and Mode.On)
+    print(False and Mode.Off)
+    print(False or Mode.Off)
+    print(True or Mode.Off)

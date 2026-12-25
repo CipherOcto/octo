@@ -1,0 +1,13 @@
+struct Gate:
+    open: Bool
+
+def Gate.op_rand(self: ref Gate, left: Bool) -> Bool:
+    return left and self.open
+
+def combine(g: Gate) -> Bool:
+    ensures result == True
+    return True and g
+
+def main():
+    g = Gate(True)
+    print(combine(g))

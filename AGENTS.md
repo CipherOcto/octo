@@ -63,12 +63,14 @@ silently drift.
   the method exists; built-in Int/Bool/Str rules take precedence, binary
   methods take self plus one operand, unary methods take self only, and
   comparison and boolean (`and`/`or`) methods must return `Bool`. Overloaded
-  `and`/`or` lower to ordinary calls, so they do not short-circuit and there
-  are no reverse `and`/`or` methods (D050). Reverse
+  `and`/`or` lower to ordinary calls, so they do not short-circuit (D050);
+  reverse `op_rand`/`op_ror` handle a user right operand with a `Bool` left
+  operand (D053). Reverse
   instance methods `op_radd`, `op_rsub`, `op_rmul`, `op_rdiv`, `op_rmod`,
-  `op_req`, `op_rne`, `op_rlt`, `op_rle`, `op_rgt`, and `op_rge` dispatch on
+  `op_req`, `op_rne`, `op_rlt`, `op_rle`, `op_rgt`, `op_rge`, `op_rand`, and
+  `op_ror` dispatch on
   a user struct/enum right operand after built-in and forward dispatch
-  (D045); HIR `ReverseCall` evaluates the left operand before the right
+  (D045, D053); HIR `ReverseCall` evaluates the left operand before the right
   receiver while the lowered MIR call passes receiver first, and a missing
   `!=` automatically negates an existing `op_eq`/`op_req` call (explicit
   `op_ne`/`op_rne` wins; forward `op_eq` fallback precedes reverse dispatch).

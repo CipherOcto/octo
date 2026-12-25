@@ -134,9 +134,10 @@ def main():
   reverse methods `op_radd`, `op_rsub`, `op_rmul`, `op_rdiv`, `op_rmod`,
   `op_req`, `op_rne`, `op_rlt`, `op_rle`, `op_rgt`, and `op_rge` dispatch on
   the right type (`4 * vec`, D045). `and`/`or` overload through `op_and`/
-  `op_or` on a user left operand with a `Bool` return, no reverse forms, and
-  ordinary call lowering so both operands evaluate left-to-right without
-  short-circuit (D050). Built-in Int/Bool/Str rules take precedence, binary
+  `op_or` on a user left operand with a `Bool` return, and reverse `op_rand`/
+  `op_ror` on a user right operand when the left is `Bool`, all with ordinary
+  call lowering so both operands evaluate left-to-right without short-circuit
+  (D050, D053). Built-in Int/Bool/Str rules take precedence, binary
   operator methods take self plus one operand, unary methods take self only,
   and comparison plus boolean operator methods must return `Bool`. For a user
   struct/enum target, `+=`, `-=`,
@@ -990,8 +991,8 @@ Resolved during the post-M4 operator-overloading slice (rationale in
   (`op_and`/`op_or`) methods must return `Bool`, binary methods take self plus
   one operand, unary methods take self only, and built-in types are not
   overloadable (compound operator methods were added later in D046; boolean
-  operators in D050, where overloaded calls do not short-circuit and have no
-  reverse forms).
+  operators in D050 with reverse `op_rand`/`op_ror` added in D053, where
+  overloaded calls do not short-circuit).
 
 Resolved during the post-M4 reverse-operator slice (rationale in
 `docs/decisions.md`):
@@ -1052,6 +1053,14 @@ Resolved during the post-M4 proof-lite `for ... in list` slice (rationale in
   explicit invariants using an arbitrary fresh `Int`/`Bool` element each
   iteration; element values, indexing, and loops without invariants remain
   `unknown` (D052).
+
+Resolved during the post-M4 reverse-boolean slice (rationale in
+`docs/decisions.md`):
+
+- `Bool and value` / `Bool or value` dispatch to reverse `op_rand`/`op_ror`
+  methods on a user right type after built-in and forward dispatch, using
+  HIR `ReverseCall` (left operand evaluates first), `Bool` returns, and no
+  short-circuiting for overloaded calls (D053).
 
 Still open for later milestones:
 

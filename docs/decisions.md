@@ -1949,8 +1949,8 @@ Solution implemented in the driver/compiler:
 - **Surface:** user structs/enums may overload `and` and `or` through ordinary
   instance methods named `op_and` and `op_or`. Dispatch applies only when the
   left operand is a user struct/enum and the method exists; built-in Bool
-  `and`/`or` rules (including short-circuiting) keep precedence. There are no
-  reverse `op_rand`/`op_ror` methods.
+  `and`/`or` rules (including short-circuiting) keep precedence. Reverse
+  `op_rand`/`op_ror` methods were added later in D053.
 - **Method rules:** boolean operator methods are ordinary binary methods
   taking exactly 2 parameters (`self` plus one operand) and must return
   `Bool`; receiver/operand modes reuse ordinary method rules (value copies/
@@ -1979,9 +1979,53 @@ Solution implemented in the driver/compiler:
   fixtures; full workspace suite and `cargo fmt --all -- --check` pass (host
   `clang-19`: 71 compiler unit tests, 88 UI cases, 16 run cases, 31 oracle
   cases, 15 trace cases, 24 prove cases).
-- **Deferred:** reverse `and`/`or` methods, short-circuiting user boolean
-  operators, overloadable built-in types, reverse unary operators, and
-  traits/dynamic dispatch.
+- **Deferred:** reverse `and`/`or` methods (completed in D053),
+  short-circuiting user boolean operators, overloadable built-in types,
+  reverse unary operators, and traits/dynamic dispatch.
+
+## D053 — Reverse boolean operator methods `op_rand`/`op_ror` — 2026-12-25 — accepted, measured
+
+- **Surface/dispatch:** user structs/enums may define reverse boolean methods
+  `op_rand` and `op_ror` so a `Bool` left operand with a user right operand
+  (`True and gate`, `False or gate`) dispatches to the right type's method.
+  Dispatch order remains built-in Bool/Bool `and`/`or` (including
+  short-circuiting), then forward `op_and`/`op_or` on a user left type, then
+  reverse `op_rand`/`op_ror` on a user right type, then the existing
+  diagnostic. There are no reverse-in-place or reverse unary methods.
+- **Method rules:** reverse boolean methods are ordinary binary methods with
+  exactly 2 parameters (`self` on the right-hand user type plus one `Bool`
+  operand) and must return `Bool`; receiver/operand modes reuse ordinary
+  method rules (value copy/move, `ref`/`mut ref` require variables and
+  call-scoped borrows). Non-`Bool` returns are `E0004` naming
+  `Type.op_rand`/`Type.op_ror` with a boolean-operator hint; wrong arity uses
+  the shared binary-operator diagnostic. A missing reverse method with a user
+  right operand reports `operator \`and\`/\`or\` requires Bool operands, found
+  \`Bool\` and \`T\`` with a `def T.op_rand/op_ror(self: ..., other: Bool):`
+  hint.
+- **Semantics/lowering:** reverse calls resolve through the D045 HIR
+  `ReverseCall` node with `[receiver, operand]`: source evaluation order is
+  the left `Bool` operand then the right user receiver, and the lowered call
+  still passes receiver first. Overloaded `and`/`or` calls do not
+  short-circuit (matching D050); built-in Bool `and`/`or` short-circuiting is
+  unchanged. No MIR/LLVM/interpreter/proof-lite changes are added; trace
+  shows the desugared call and proof-lite reports `unknown`.
+- **Tests (measured 2026-12-25):** resolver test
+  `resolves_reverse_boolean_operators_and_rejects_invalid_methods`
+  (`ReverseCall` desugaring without bool `Binary`, missing-method hint,
+  `Bool` return diagnostic, arity); `tests/run/operator_reverse_boolean`,
+  `tests/oracle/operator_reverse_boolean`, and
+  `tests/trace/operator_reverse_boolean` (struct/enum reverse boolean ops,
+  left-before-receiver evaluation order, no short-circuit on overloaded
+  calls, built-in Bool short-circuit unchanged); UI
+  `operator_reverse_boolean_return`, `operator_reverse_boolean_missing`,
+  `operator_reverse_boolean_arity`, exact IR snapshot
+  `tests/ui/ir_operator_reverse_boolean`; prove golden
+  `tests/prove/operator_reverse_boolean_unknown`; formatter fixture sweep
+  covers the fixtures; full workspace suite and `cargo fmt --all -- --check`
+  pass (host `clang-19`: 72 compiler unit tests, 92 UI cases, 17 run cases,
+  32 oracle cases, 16 trace cases, 31 prove cases).
+- **Deferred:** short-circuiting user boolean operators, reverse unary/in-place
+  methods, overloadable built-in types, and traits/dynamic dispatch.
 
 ## D051 — Proof-lite range-`for` loop invariants — 2026-12-25 — accepted, measured
 

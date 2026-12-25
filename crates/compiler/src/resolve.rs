@@ -3862,6 +3862,12 @@ impl<'a> FnCtx<'a> {
                 if *l == Ty::Bool && *r == Ty::Bool {
                     Some(Ty::Bool)
                 } else {
+                    let hint = match (user_owner(r), reverse_operator_method(op)) {
+                        (Some(owner), Some(method)) => format!(
+                            "define `def {owner}.{method}(self: ..., other: Bool):` or use a named method"
+                        ),
+                        _ => "no implicit conversions".to_string(),
+                    };
                     self.diags.push(
                         Diagnostic::new(
                             Code::Type,
@@ -3872,7 +3878,7 @@ impl<'a> FnCtx<'a> {
                                 r.display()
                             ),
                         )
-                        .with_hint("no implicit conversions"),
+                        .with_hint(hint),
                     );
                     None
                 }
@@ -4427,7 +4433,8 @@ fn reverse_operator_method(op: BinOp) -> Option<&'static str> {
         BinOp::Le => Some("op_rle"),
         BinOp::Gt => Some("op_rgt"),
         BinOp::Ge => Some("op_rge"),
-        BinOp::And | BinOp::Or => None,
+        BinOp::And => Some("op_rand"),
+        BinOp::Or => Some("op_ror"),
     }
 }
 
@@ -5831,6 +5838,144 @@ mod tests {
         assert!(diags.iter().any(|d| {
             d.code == Code::Type && d.message.contains("operator `and` requires Bool operands")
         }));
+    }
+
+    #[test]
+    fn resolves_reverse_boolean_operators_and_rejects_invalid_methods() {
+        let hir = resolve_str(
+            "struct Gate:\n    open: Bool\n\ndef Gate.op_rand(self: ref Gate, left: Bool) -> Bool:\n    return left and self.open\n\ndef Gate.op_ror(self: ref Gate, left: Bool) -> Bool:\n    return left or self.open\n\ndef main():\n    g = Gate(True)\n    print(True and g)\n    print(False or g)\n",
+        )
+        .unwrap();
+        fn count_expr(expr: &hir::Expr) -> (usize, usize) {
+            match &expr.kind {
+                hir::ExprKind::ReverseCall {
+                    receiver, operand, ..
+                } => {
+                    let (r, b) = count_expr(receiver);
+                    let (o, ob) = count_expr(operand);
+                    (1 + r + o, b + ob)
+                }
+                hir::ExprKind::Binary { op, lhs, rhs } => {
+                    let (l, lb) = count_expr(lhs);
+                    let (r, rb) = count_expr(rhs);
+                    let is_bool = matches!(op, BinOp::And | BinOp::Or) as usize;
+                    (l + r, lb + rb + is_bool)
+                }
+                hir::ExprKind::Call { args, .. } => {
+                    let mut calls = 0;
+                    let mut bools = 0;
+                    for arg in args {
+                        let (c, b) = count_expr(arg);
+                        calls += c;
+                        bools += b;
+                    }
+                    (calls, bools)
+                }
+                hir::ExprKind::Unary { expr, .. } | hir::ExprKind::Clone { expr } => {
+                    count_expr(expr)
+                }
+                hir::ExprKind::Field { base, .. } => count_expr(base),
+                hir::ExprKind::Index { base, index } => {
+                    let (a, ab) = count_expr(base);
+                    let (b, bb) = count_expr(index);
+                    (a + b, ab + bb)
+                }
+                hir::ExprKind::ListLit(items) => {
+                    let mut calls = 0;
+                    let mut bools = 0;
+                    for item in items {
+                        let (c, b) = count_expr(item);
+                        calls += c;
+                        bools += b;
+                    }
+                    (calls, bools)
+                }
+                hir::ExprKind::StructLit { fields, .. } | hir::ExprKind::EnumLit { fields, .. } => {
+                    let mut calls = 0;
+                    let mut bools = 0;
+                    for field in fields {
+                        let (c, b) = count_expr(field);
+                        calls += c;
+                        bools += b;
+                    }
+                    (calls, bools)
+                }
+                _ => (0, 0),
+            }
+        }
+        fn count_stmts(stmts: &[hir::Stmt]) -> (usize, usize) {
+            let mut calls = 0;
+            let mut bools = 0;
+            for stmt in stmts {
+                match stmt {
+                    hir::Stmt::Assign { expr, .. } => {
+                        let (c, b) = count_expr(expr);
+                        calls += c;
+                        bools += b;
+                    }
+                    hir::Stmt::Expr(expr) => {
+                        let (c, b) = count_expr(expr);
+                        calls += c;
+                        bools += b;
+                    }
+                    hir::Stmt::Block { body, .. } => {
+                        let (c, b) = count_stmts(body);
+                        calls += c;
+                        bools += b;
+                    }
+                    hir::Stmt::Return { value, .. } => {
+                        if let Some(expr) = value {
+                            let (c, b) = count_expr(expr);
+                            calls += c;
+                            bools += b;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            (calls, bools)
+        }
+        let main = hir.functions.iter().find(|f| f.name == "main").unwrap();
+        let (reverse_calls, bool_binaries) = count_stmts(&main.body);
+        assert_eq!(reverse_calls, 2);
+        assert_eq!(bool_binaries, 0);
+
+        let diags = resolve_str(
+            "struct Gate:\n    open: Bool\n\ndef main():\n    g = Gate(True)\n    print(True and g)\n",
+        )
+        .unwrap_err();
+        assert!(diags.iter().any(|d| {
+            d.code == Code::Type
+                && d.message
+                    .contains("requires Bool operands, found `Bool` and `Gate`")
+                && d.hint
+                    .as_deref()
+                    .is_some_and(|hint| hint.contains("Gate.op_rand"))
+        }));
+
+        let diags = resolve_str(
+            "struct Gate:\n    open: Bool\n\ndef Gate.op_rand(self: ref Gate, left: Bool) -> Int:\n    return 1\n\ndef main():\n    g = Gate(True)\n    print(True and g)\n",
+        )
+        .unwrap_err();
+        assert!(diags.iter().any(|d| {
+            d.code == Code::Type
+                && d.message.contains(
+                    "operator `and` method `Gate.op_rand` must return `Bool`, found `Int`",
+                )
+                && d.hint
+                    .as_deref()
+                    .is_some_and(|hint| hint.contains("boolean operator methods must return Bool"))
+        }));
+
+        let diags = resolve_str(
+            "struct Gate:\n    open: Bool\n\ndef Gate.op_ror(self: ref Gate) -> Bool:\n    return True\n\ndef main():\n    g = Gate(True)\n    print(False or g)\n",
+        )
+        .unwrap_err();
+        assert!(
+            diags
+                .iter()
+                .any(|d| { d.code == Code::Type && d.message.contains("must take 2 parameters") })
+        );
     }
 
     #[test]

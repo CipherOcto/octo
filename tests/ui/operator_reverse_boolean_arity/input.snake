@@ -1,0 +1,9 @@
+struct Gate:
+    open: Bool
+
+def Gate.op_ror(self: ref Gate) -> Bool:
+    return True
+
+def main():
+    g = Gate(True)
+    print(False or g)

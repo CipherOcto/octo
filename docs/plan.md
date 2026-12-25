@@ -115,8 +115,8 @@ fallback in M3.19/D047, and proof-lite whole-local compound/swap modeling in
 M3.20/D048, proof-lite whole-local parallel-assignment modeling in
 M3.21/D049, boolean operator overloading in M3.22/D050, and proof-lite
 range-`for` invariant modeling in M3.23/D051, and proof-lite `for ... in list`
-list-length/invariant modeling in M3.24/D052; closures remain deferred), as
-do user generics.
+list-length/invariant modeling in M3.24/D052, and reverse boolean operator
+methods in M3.25/D053; closures remain deferred), as do user generics.
 
 ## M3 — Contracts and proof-lite (complete, 2026-12-24)
 
@@ -753,6 +753,28 @@ fragment.
   cases, 30 prove cases.
 - Deferred: list element values/indexing, `match`, field/index place updates,
   `/`/`%`/non-linear arithmetic, strings/structs/enums, user-call effects.
+
+## M3.25 — Reverse boolean operator methods (D053) — complete
+
+Goal: complete reverse operator dispatch for `and`/`or` on a user right
+operand with a `Bool` left operand, reusing the D045 `ReverseCall` path.
+
+- `op_rand`/`op_ror` are 2-parameter instance methods returning `Bool`, with
+  left-before-receiver evaluation and no short-circuit; missing methods get
+  an `op_rand`/`op_ror` hint. Canonical details/tests: `docs/decisions.md`
+  D053.
+- Exit (measured 2026-12-25): resolver test
+  `resolves_reverse_boolean_operators_and_rejects_invalid_methods`;
+  `tests/run/operator_reverse_boolean`,
+  `tests/oracle/operator_reverse_boolean`,
+  `tests/trace/operator_reverse_boolean`; UI
+  `operator_reverse_boolean_return`/`_missing`/`_arity`, exact IR snapshot
+  `tests/ui/ir_operator_reverse_boolean`; prove golden
+  `tests/prove/operator_reverse_boolean_unknown`; full gate (host
+  `clang-19`): 72 compiler unit tests, 92 UI cases, 17 run cases, 32 oracle
+  cases, 16 trace cases, 31 prove cases.
+- Deferred: short-circuit user boolean operators, reverse unary/in-place
+  methods, built-in overloading, traits/dynamic dispatch.
 
 ## M4 — Packaging and polish
 

@@ -1,0 +1,3 @@
+error[E0004]: operator `==` method `Wrap.op_req` must return `Bool`, found `Int`
+  --> tests/ui/operator_reverse_return/input.snake:9:13
+  help: comparison operator methods must return Bool

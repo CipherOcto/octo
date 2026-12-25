@@ -108,7 +108,9 @@ aborts on live allocations at normal `main` exit. Exit criteria are covered by
 `tests/ui/ownership_move_field`, `tests/ui/match_non_exhaustive`,
 `tests/oracle/m2_data`, `tests/oracle/m2_drops`, and
 `tests/oracle/m2_bounds`; heap cases exit 0 under the runtime leak counter.
-Struct methods and closures were deferred beyond M2 (struct methods were added in M3.9/D037, enum methods in M3.12/D040, associated functions in M3.13/D041, swap statements in M3.14/D042, parallel assignment in M3.15/D043, and operator overloading in M3.16/D044; closures remain deferred), as do user generics.
+Struct methods and closures were deferred beyond M2 (struct methods were added in M3.9/D037, enum methods in M3.12/D040, associated functions in M3.13/D041, swap statements in M3.14/D042, parallel assignment in M3.15/D043, operator overloading in M3.16/D044, and
+reverse operator dispatch plus automatic `!=` in M3.17/D045; closures remain
+deferred), as do user generics.
 
 ## M3 — Contracts and proof-lite (complete, 2026-12-24)
 
@@ -295,8 +297,9 @@ machinery without introducing a second semantics or dynamic dispatch.
 - Deferred: closures, traits, and user generics (field/index assignment was
   added in M3.10/D038, compound assignment in M3.11/D039, enum methods in
   M3.12/D040, associated functions in M3.13/D041, swap statements in
-  M3.14/D042, parallel assignment in M3.15/D043, and operator overloading in
-  M3.16/D044; compound-assignment/rhs/cross-type overloads remain deferred).
+  M3.14/D042, parallel assignment in M3.15/D043, operator overloading in
+  M3.16/D044, and reverse operator dispatch plus automatic `!=` in
+  M3.17/D045; compound-assignment overloads remain deferred).
 
 ## M3.10 — Field and list-element place assignment (D038) — complete
 
@@ -361,7 +364,8 @@ or ownership path.
   sweep, and full workspace tests pass; `cargo fmt --all -- --check` is clean.
 - Deferred: tuple/pattern destructuring (swap statements were added in
   M3.14/D042 and parallel assignment in M3.15/D043; operator overloading was
-  added in M3.16/D044 but compound-assignment overloading remains deferred),
+  added in M3.16/D044 and reverse dispatch/automatic `!=` in M3.17/D045, but
+  compound-assignment overloading remains deferred),
   custom indexing, and compound assignment through temporaries/call results.
 
 ## M3.12 — Enum methods (D040) — complete
@@ -423,7 +427,8 @@ method rule and shared function pipeline.
   tests pass; `cargo fmt --all -- --check` is clean.
 - Deferred: traits, closures, dynamic dispatch, user generics, and function
   values (calls require parentheses; export through top-level wrappers;
-  operator overloading was added in M3.16/D044).
+  operator overloading was added in M3.16/D044 and reverse dispatch plus
+  automatic `!=` in M3.17/D045).
 
 ## M3.14 — Swap statements (D042) — complete
 
@@ -516,9 +521,49 @@ operators without adding a new IR node or codegen path.
   `tests/trace/operator_overloading`; prove golden
   `tests/prove/operator_unknown`; formatter fixture sweep and full workspace
   tests pass; `cargo fmt --all -- --check` is clean.
-- Deferred: compound-assignment overloading, rhs/cross-type dispatch,
-  automatic `!=` from `==`, overloadable `and`/`or`, overloading built-in
-  types, and traits/dynamic dispatch.
+- Deferred at M3.16 (rhs/cross-type dispatch and automatic `!=` were completed
+  in M3.17/D045): compound-assignment overloading, overloadable `and`/`or`,
+  overloading built-in types, and traits/dynamic dispatch.
+
+## M3.17 — Reverse operator dispatch and automatic `!=` (D045) — complete
+
+Goal: extend D044 operator overloading to mixed operands whose right side is
+the user type, and remove the need to write `op_ne` when `op_eq` exists,
+without adding a codegen path.
+
+- User structs/enums may define reverse instance methods `op_radd`, `op_rsub`,
+  `op_rmul`, `op_rdiv`, `op_rmod`, `op_req`, `op_rne`, `op_rlt`, `op_rle`,
+  `op_rgt`, and `op_rge`; there are no reverse unary methods. Dispatch order:
+  built-in Int/Bool/Str rules first, then a forward `op_*` on the left user
+  type, then a reverse `op_r*` on the right user type, then the existing
+  missing-operator diagnostic. `and`/`or`, compound assignment, indexing, and
+  built-in types stay non-overloadable.
+- A missing `!=` uses `not (op_eq call)` automatically (forward `op_eq` or
+  reverse `op_req`); an explicit `op_ne`/`op_rne` wins. Forward `op_eq`
+  fallback runs before reverse dispatch.
+- Reverse calls preserve source evaluation order: the left operand is
+  evaluated first and the right receiver second, including side effects.
+  HIR adds `ExprKind::ReverseCall { callee, receiver, operand }`; the borrow
+  checker checks operand then receiver in source order (releasing borrows in
+  reverse), while lowered MIR call arguments are `[receiver, operand]`.
+  LLVM, the interpreter, trace, and proof-lite reuse the ordinary call path;
+  proof-lite reports `unknown`.
+- Reverse methods use the same validation and `E0004` diagnostics as forward
+  methods (arity 2, comparison returns `Bool`, arithmetic non-`None`; errors
+  name `Type.op_r*`), and receiver/operand modes reuse ordinary method rules.
+- Exit (measured 2026-12-25): resolver test
+  `resolves_reverse_operators_and_automatic_ne`; `tests/run/operator_reverse`,
+  `tests/oracle/operator_reverse`, and `tests/trace/operator_reverse` (reverse
+  `4 * vec`, automatic `!=`, forward precedence, explicit `op_ne` preference,
+  source-order evaluation); UI `operator_reverse_arity`,
+  `operator_reverse_return`, `operator_reverse_receiver_ref`,
+  `operator_auto_ne_return`, exact IR snapshot
+  `tests/ui/ir_operator_reverse`; prove golden `tests/prove/reverse_unknown`;
+  formatter fixture sweep and full workspace tests pass; `cargo fmt --all --
+  --check` is clean.
+- Deferred: compound-assignment overloading, overloadable `and`/`or`,
+  overloading built-in types, reverse unary operators, and
+  traits/dynamic dispatch.
 
 ## M4 — Packaging and polish
 

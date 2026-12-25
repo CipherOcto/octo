@@ -1,0 +1,12 @@
+struct Wrap:
+    v: Int
+
+def Wrap.op_radd(self: Wrap, left: Int) -> Int:
+    return self.v + left
+
+def add_reverse(w: Wrap) -> Int:
+    ensures result == 2
+    return 1 + w
+
+def main():
+    print(add_reverse(Wrap(1)))

@@ -1,0 +1,50 @@
+call main() | locals: (none)
+assign v = Vec2(2, 3) | locals: v=Vec2(2, 3)
+  call Vec2.op_rmul(Vec2(2, 3), 4) | locals: self=Vec2(2, 3), k=4
+  return Vec2(8, 12) | locals: self=Vec2(2, 3), k=4
+assign w = Vec2(8, 12) | locals: v=Vec2(2, 3), w=Vec2(8, 12)
+print 8
+print 12
+assign a = Vec2(1, 2) | locals: v=Vec2(2, 3), w=Vec2(8, 12), a=Vec2(1, 2)
+assign b = Vec2(1, 2) | locals: v=Vec2(2, 3), w=Vec2(8, 12), a=Vec2(1, 2), b=Vec2(1, 2)
+assign c = Vec2(3, 4) | locals: v=Vec2(2, 3), w=Vec2(8, 12), a=Vec2(1, 2), b=Vec2(1, 2), c=Vec2(3, 4)
+  call Vec2.op_eq(Vec2(1, 2), Vec2(1, 2)) | locals: self=Vec2(1, 2), other=Vec2(1, 2)
+  return true | locals: self=Vec2(1, 2), other=Vec2(1, 2)
+print true
+  call Vec2.op_eq(Vec2(1, 2), Vec2(1, 2)) | locals: self=Vec2(1, 2), other=Vec2(1, 2)
+  return true | locals: self=Vec2(1, 2), other=Vec2(1, 2)
+print false
+  call Vec2.op_eq(Vec2(1, 2), Vec2(3, 4)) | locals: self=Vec2(1, 2), other=Vec2(3, 4)
+  return false | locals: self=Vec2(1, 2), other=Vec2(3, 4)
+print true
+assign n = Num(7) | locals: v=Vec2(2, 3), w=Vec2(8, 12), a=Vec2(1, 2), b=Vec2(1, 2), c=Vec2(3, 4), n=Num(7)
+  call Num.op_req(Num(7), 7) | locals: self=Num(7), left=7
+  return true | locals: self=Num(7), left=7
+print true
+  call Num.op_req(Num(7), 7) | locals: self=Num(7), left=7
+  return true | locals: self=Num(7), left=7
+print false
+  call Num.op_req(Num(7), 8) | locals: self=Num(7), left=8
+  return false | locals: self=Num(7), left=8
+print true
+assign both = Both(0) | locals: v=Vec2(2, 3), w=Vec2(8, 12), a=Vec2(1, 2), b=Vec2(1, 2), c=Vec2(3, 4), n=Num(7), both=Both(0)
+  call Both.op_add(Both(0), Both(0)) | locals: self=Both(0), other=Both(0)
+  return 1 | locals: self=Both(0), other=Both(0)
+print 1
+assign f = WithNe(0) | locals: v=Vec2(2, 3), w=Vec2(8, 12), a=Vec2(1, 2), b=Vec2(1, 2), c=Vec2(3, 4), n=Num(7), both=Both(0), f=WithNe(0)
+  call WithNe.op_ne(WithNe(0), WithNe(0)) | locals: self=WithNe(0), other=WithNe(0)
+  return false | locals: self=WithNe(0), other=WithNe(0)
+print false
+assign counter = 0 | locals: v=Vec2(2, 3), w=Vec2(8, 12), a=Vec2(1, 2), b=Vec2(1, 2), c=Vec2(3, 4), n=Num(7), both=Both(0), f=WithNe(0), counter=0
+  call make_lhs(0) | locals: counter=0
+  assign counter = 1 | locals: counter=1
+  return 1 | locals: counter=1
+  call make_wrap(1) | locals: counter=1
+  assign counter = 12 | locals: counter=12
+  return Wrap(5) | locals: counter=12
+  call Wrap.op_radd(Wrap(5), 1) | locals: self=Wrap(5), left=1
+  return 6 | locals: self=Wrap(5), left=1
+assign r = 6 | locals: v=Vec2(2, 3), w=Vec2(8, 12), a=Vec2(1, 2), b=Vec2(1, 2), c=Vec2(3, 4), n=Num(7), both=Both(0), f=WithNe(0), counter=12, r=6
+print 6
+print 12
+return | locals: v=Vec2(2, 3), w=Vec2(8, 12), a=Vec2(1, 2), b=Vec2(1, 2), c=Vec2(3, 4), n=Num(7), both=Both(0), f=WithNe(0), counter=12, r=6

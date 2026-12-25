@@ -381,6 +381,15 @@ pub enum ExprKind {
         callee: Callee,
         args: Vec<Expr>,
     },
+    /// Reverse operator call `lhs op rhs` desugared to
+    /// `rhs.op_r*(lhs)` (D045). Source evaluation order is `operand` (the
+    /// left operand) first, then `receiver` (the right operand); the MIR call
+    /// receives `[receiver, operand]` in method parameter order.
+    ReverseCall {
+        callee: FunctionId,
+        receiver: Box<Expr>,
+        operand: Box<Expr>,
+    },
     Clone {
         expr: Box<Expr>,
     },

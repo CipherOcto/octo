@@ -9,7 +9,8 @@
 
 use crate::diag::Span;
 use crate::hir::{
-    self, BinOp, Callee, Expr, ExprKind, LocalId, LocalKind, Stmt as HirStmt, Ty, TypeDefs,
+    self, BinOp, Callee, Expr, ExprKind, FunctionId, LocalId, LocalKind, Stmt as HirStmt, Ty,
+    TypeDefs,
 };
 use crate::mir::{
     self, Arm, CallArg, Check, CheckKind, Init, Operand, OwnedVal, Place, RValue, Stmt,
@@ -304,6 +305,11 @@ impl<'a> Lowerer<'a> {
                 self.lowered_from_temp(temp, &ty)
             }
             ExprKind::Call { callee, args } => self.lower_call(callee, args, expr, out),
+            ExprKind::ReverseCall {
+                callee,
+                receiver,
+                operand,
+            } => self.lower_reverse_call(*callee, receiver, operand, expr, out),
             ExprKind::Clone { expr: inner } => {
                 let place = self.lower_place(inner, out);
                 let ty = expr.ty.clone();
@@ -604,6 +610,78 @@ impl<'a> Lowerer<'a> {
                     self.lowered_from_temp(temp, &ty)
                 }
             }
+        }
+    }
+
+    fn lower_function_arg(
+        &mut self,
+        arg: &Expr,
+        param_ty: &Ty,
+        param_kind: LocalKind,
+        out: &mut Vec<Stmt>,
+    ) -> Option<CallArg> {
+        match param_kind {
+            LocalKind::ParamValue => {
+                let lowered = self.lower_expr(arg, out);
+                if self.is_copy(param_ty) {
+                    Some(CallArg::Value(self.into_copy(lowered)))
+                } else {
+                    Some(CallArg::Owned(self.into_owned(lowered)))
+                }
+            }
+            LocalKind::ParamRef { mutable } => {
+                let id = match &arg.kind {
+                    ExprKind::Local(id) => *id,
+                    _ => unreachable!("resolver requires a variable for ref params"),
+                };
+                Some(CallArg::Ref { local: id, mutable })
+            }
+            LocalKind::Local => None,
+        }
+    }
+
+    fn lower_reverse_call(
+        &mut self,
+        callee: FunctionId,
+        receiver: &Expr,
+        operand: &Expr,
+        expr: &Expr,
+        out: &mut Vec<Stmt>,
+    ) -> Lowered {
+        let callee_fn = &self.program.functions[callee as usize];
+        let params: Vec<(Ty, LocalKind)> = callee_fn
+            .params
+            .iter()
+            .map(|param| {
+                let local = &callee_fn.locals[*param as usize];
+                (local.ty.clone(), local.kind)
+            })
+            .collect();
+        // Preserve source order: left operand first, then right receiver.
+        let operand_arg = self.lower_function_arg(operand, &params[1].0, params[1].1, out);
+        let receiver_arg = self.lower_function_arg(receiver, &params[0].0, params[0].1, out);
+        let mut args = Vec::with_capacity(2);
+        args.push(receiver_arg.expect("receiver parameter is not a local"));
+        args.push(operand_arg.expect("operand parameter is not a local"));
+        let ty = expr.ty.clone();
+        if ty == Ty::None {
+            out.push(Stmt::Expr(RValue::Call {
+                callee: Callee::Function(callee),
+                args,
+                ret_ty: Ty::None,
+            }));
+            Lowered::NoneVal
+        } else {
+            let temp = self.scoped_temp(ty.clone(), expr.span);
+            out.push(Stmt::Assign {
+                local: temp,
+                value: RValue::Call {
+                    callee: Callee::Function(callee),
+                    args,
+                    ret_ty: ty.clone(),
+                },
+            });
+            self.lowered_from_temp(temp, &ty)
         }
     }
 

@@ -1,0 +1,9 @@
+struct Point:
+    x: Int
+
+def Point.op_eq(self: ref Point, other: ref Point) -> Int:
+    return 1
+
+def main():
+    p = Point(1)
+    print(p != p)

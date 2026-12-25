@@ -1728,6 +1728,57 @@ Solution implemented in the driver/compiler:
   `tests/trace/operator_overloading`; prove golden
   `tests/prove/operator_unknown`; formatter fixture sweep covers the fixtures;
   full workspace tests and `cargo fmt --all -- --check` pass.
-- **Deferred:** compound-assignment overloading, rhs/cross-type dispatch,
-  automatic `!=` from `==`, overloadable `and`/`or`, overloading built-in
-  types, and traits/dynamic dispatch.
+- **Deferred:** compound-assignment overloading, rhs/cross-type dispatch
+  (completed in D045), automatic `!=` from `==` (completed in D045),
+  overloadable `and`/`or`, overloading built-in types, and traits/dynamic
+  dispatch.
+
+## D045 — Reverse operator dispatch and automatic `!=` — 2026-12-25 — accepted, measured
+
+- **Surface:** in addition to D044 forward `op_*` methods, user structs/enums
+  may define reverse operator methods `op_radd`, `op_rsub`, `op_rmul`,
+  `op_rdiv`, `op_rmod`, `op_req`, `op_rne`, `op_rlt`, `op_rle`, `op_rgt`, and
+  `op_rge` so a mixed expression whose right operand has a user struct/enum
+  type can dispatch to that type (`4 * vec`, `7 == num`). There are no reverse
+  unary methods. When a user type defines `op_eq` but not `op_ne`, `a != b`
+  automatically desugars to `not (a.op_eq(b))`; the same fallback applies to
+  a reverse `op_req` when `op_rne` is absent. An explicit `op_ne`/`op_rne`
+  always wins over automatic negation.
+- **Dispatch order:** built-in Int/Bool/Str rules take precedence (so
+  `2 * v` with `Int` and a user type stays a built-in type error); otherwise a
+  forward `op_*` method on the left user type is used; then a reverse `op_r*`
+  method on the right user type; otherwise the existing missing-operator
+  diagnostic applies (for a user LHS the `!=` hint now also mentions `op_eq`
+  automatic fallback). `and`/`or`, compound assignment, indexing, and built-in
+  types remain non-overloadable.
+- **Evaluation order/lowering:** source evaluation order is preserved for
+  side effects: for a reverse call, the left operand is evaluated first and
+  the right receiver second (`make_lhs() + make_wrap()` evaluates `make_lhs`
+  first). HIR adds `ExprKind::ReverseCall { callee, receiver, operand }`;
+  the borrow checker checks the operand then the receiver in source order
+  (releasing any borrows in reverse) while the lowered MIR `RValue::Call`
+  passes `[receiver, operand]` in method parameter order. LLVM, the
+  interpreter, trace, and proof-lite reuse the ordinary call path; trace shows
+  the desugared call and proof-lite reports `unknown`.
+- **Validation:** reverse methods use the same rules and `E0004` diagnostics
+  as forward operator methods (binary arity 2, comparisons return `Bool`,
+  arithmetic must return a non-`None` type; wrong arity/return are
+  `E0004` naming `Type.op_r*`), and receiver/operand modes reuse ordinary
+  method argument rules (value copies/moves, `ref`/`mut ref` require a
+  variable and call-scoped borrow).
+- **Tests (measured 2026-12-25):** resolver test
+  `resolves_reverse_operators_and_automatic_ne` (reverse dispatch counts,
+  forward precedence over reverse, arity/return/operand-ref errors, and
+  automatic `!=` fallback via a bad-return `op_eq` diagnostic);
+  `tests/run/operator_reverse`, `tests/oracle/operator_reverse`, and
+  `tests/trace/operator_reverse` (reverse `4 * vec`, automatic `!=`,
+  reverse `==`/`!=`, forward precedence, explicit `op_ne` preference, and
+  source-order evaluation); UI `operator_reverse_arity`,
+  `operator_reverse_return`, `operator_reverse_receiver_ref`,
+  `operator_auto_ne_return`, and exact IR snapshot
+  `tests/ui/ir_operator_reverse`; prove golden `tests/prove/reverse_unknown`;
+  formatter fixture sweep covers the fixtures; full workspace tests and
+  `cargo fmt --all -- --check` pass (host `clang-19`).
+- **Deferred:** compound-assignment overloading, overloadable `and`/`or`,
+  overloading built-in types, traits/dynamic dispatch, and reverse unary
+  operators.

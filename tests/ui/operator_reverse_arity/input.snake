@@ -1,0 +1,9 @@
+struct Wrap:
+    v: Int
+
+def Wrap.op_radd(self: ref Wrap) -> Int:
+    return 1
+
+def main():
+    w = Wrap(5)
+    print(1 + w)

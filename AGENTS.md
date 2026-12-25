@@ -56,12 +56,19 @@ silently drift.
   left/unary operand is a user struct/enum and the method exists; built-in
   Int/Bool/Str rules take precedence, `and`/`or` and compound assignment are
   not overloadable, binary methods take self plus one operand, unary methods
-  take self only, and comparison methods must return `Bool`. Operators
-  desugar to ordinary HIR calls with receiver first (no new MIR/codegen
-  path); missing methods are `E0004` with a `def Type.op_name(...)` hint.
-  Do not add traits, closures, dynamic dispatch, compound-assignment
-  overloading, rhs/cross-type dispatch, or built-in operator overloading
-  without a new recorded decision and tests.
+  take self only, and comparison methods must return `Bool`. Reverse
+  instance methods `op_radd`, `op_rsub`, `op_rmul`, `op_rdiv`, `op_rmod`,
+  `op_req`, `op_rne`, `op_rlt`, `op_rle`, `op_rgt`, and `op_rge` dispatch on
+  a user struct/enum right operand after built-in and forward dispatch
+  (D045); HIR `ReverseCall` evaluates the left operand before the right
+  receiver while the lowered MIR call passes receiver first, and a missing
+  `!=` automatically negates an existing `op_eq`/`op_req` call (explicit
+  `op_ne`/`op_rne` wins; forward `op_eq` fallback precedes reverse dispatch).
+  Operators desugar to ordinary HIR calls with receiver first (no new
+  MIR/codegen path); missing methods are `E0004` with a
+  `def Type.op_name(...)` hint. Do not add traits, closures, dynamic
+  dispatch, compound-assignment overloading, reverse unary operators, or
+  built-in operator overloading without a new recorded decision and tests.
 - **Places and assignment (D038):** `target = value` accepts field and
   list-element place chains rooted in a local or reference parameter
   (`p.x`, `p.inner.x`, `xs[i]`, `b.nums[1]`, `xs[i].field`, `self.x`).

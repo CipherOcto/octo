@@ -7,7 +7,9 @@
 //! `for x in xs` keeps `xs` immutably borrowed for the loop body.
 
 use crate::diag::{Code, Diagnostic, Span};
-use crate::hir::{self, BinOp, Callee, Expr, ExprKind, Function, LocalKind, Stmt, Ty, TypeDefs};
+use crate::hir::{
+    self, BinOp, Callee, Expr, ExprKind, Function, FunctionId, LocalKind, Stmt, Ty, TypeDefs,
+};
 
 /// Run the borrow/ownership checks. On success the program can be lowered.
 pub fn check(program: &hir::Program) -> Result<(), Vec<Diagnostic>> {
@@ -459,6 +461,47 @@ impl Checker<'_> {
         }
     }
 
+    fn check_reverse_call(
+        &mut self,
+        callee: FunctionId,
+        receiver: &Expr,
+        operand: &Expr,
+        state: &mut State,
+    ) {
+        let callee_fn = &self.program.functions[callee as usize];
+        let params: Vec<(Ty, LocalKind)> = callee_fn
+            .params
+            .iter()
+            .map(|param| {
+                let local = &callee_fn.locals[*param as usize];
+                (local.ty.clone(), local.kind)
+            })
+            .collect();
+        let mut borrowed = Vec::new();
+        // Source evaluation order is left operand first, then right receiver.
+        for (arg, (param_ty, param_kind)) in [(operand, &params[1]), (receiver, &params[0])] {
+            match param_kind {
+                LocalKind::ParamValue => {
+                    let moving = !self.defs.is_copy(param_ty);
+                    self.check_expr(arg, state, moving);
+                }
+                LocalKind::ParamRef { mutable } => {
+                    if let ExprKind::Local(id) = &arg.kind {
+                        if self.take_borrow(*id, *mutable, state, arg.span) {
+                            borrowed.push((*id, *mutable));
+                        }
+                    } else {
+                        self.check_expr(arg, state, false);
+                    }
+                }
+                LocalKind::Local => {}
+            }
+        }
+        for (id, mutable) in borrowed.into_iter().rev() {
+            self.release_borrow(id, mutable, state);
+        }
+    }
+
     fn check_expr(&mut self, expr: &Expr, state: &mut State, moving: bool) {
         match &expr.kind {
             ExprKind::Int(_) | ExprKind::Bool(_) | ExprKind::Str(_) => {}
@@ -477,6 +520,13 @@ impl Checker<'_> {
             }
             ExprKind::Call { callee, args } => {
                 self.check_call(callee, args, state);
+            }
+            ExprKind::ReverseCall {
+                callee,
+                receiver,
+                operand,
+            } => {
+                self.check_reverse_call(*callee, receiver, operand, state);
             }
             ExprKind::Clone { expr } => {
                 self.check_expr(expr, state, false);

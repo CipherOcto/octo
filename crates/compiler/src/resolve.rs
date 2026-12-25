@@ -2259,23 +2259,85 @@ impl<'a> FnCtx<'a> {
                             op, method, &owner, id, lhs, lhs_hir, rhs, *op_span,
                         );
                     }
-                    let _ = self.resolve_expr(rhs, None)?;
+                    if op == BinOp::Ne {
+                        let eq_method = operator_method(BinOp::Eq).expect("eq method");
+                        if let Some(&id) = self.methods.get(&(owner.clone(), eq_method.to_string()))
+                        {
+                            let call = self.resolve_binary_operator(
+                                BinOp::Eq,
+                                eq_method,
+                                &owner,
+                                id,
+                                lhs,
+                                lhs_hir,
+                                rhs,
+                                *op_span,
+                            )?;
+                            return Some(negate_operator_call(call, *op_span));
+                        }
+                    }
+                }
+                let rhs_hir = self.resolve_expr(rhs, None)?;
+                if let Some(result_ty) = builtin_binary_result(op, &lhs_hir.ty, &rhs_hir.ty) {
+                    return Some(hir::Expr {
+                        kind: hir::ExprKind::Binary {
+                            op,
+                            lhs: Box::new(lhs_hir),
+                            rhs: Box::new(rhs_hir),
+                        },
+                        ty: result_ty,
+                        span: *op_span,
+                    });
+                }
+                if let Some(method) = reverse_operator_method(op)
+                    && let Some(owner) = user_owner(&rhs_hir.ty)
+                {
+                    if let Some(&id) = self.methods.get(&(owner.clone(), method.to_string())) {
+                        return self.resolve_reverse_binary_operator(
+                            op, method, &owner, id, lhs, lhs_hir, rhs, rhs_hir, *op_span,
+                        );
+                    }
+                    if op == BinOp::Ne {
+                        let eq_method = reverse_operator_method(BinOp::Eq).expect("req method");
+                        if let Some(&id) = self.methods.get(&(owner.clone(), eq_method.to_string()))
+                        {
+                            let call = self.resolve_reverse_binary_operator(
+                                BinOp::Eq,
+                                eq_method,
+                                &owner,
+                                id,
+                                lhs,
+                                lhs_hir,
+                                rhs,
+                                rhs_hir,
+                                *op_span,
+                            )?;
+                            return Some(negate_operator_call(call, *op_span));
+                        }
+                    }
+                }
+                if let Some(method) = operator_method(op)
+                    && let Some(owner) = user_owner(&lhs_hir.ty)
+                {
+                    let hint = if op == BinOp::Ne {
+                        format!(
+                            "define `def {owner}.op_ne(self: ..., other: ...):` or `op_eq` for automatic !=, or use a named method"
+                        )
+                    } else {
+                        format!(
+                            "define `def {owner}.{method}(self: ..., other: ...):` or use a named method"
+                        )
+                    };
                     self.diags.push(
                         Diagnostic::new(
                             Code::Type,
                             *op_span,
-                            format!(
-                                "operator `{}` is not defined for `{owner}`",
-                                op.symbol()
-                            ),
+                            format!("operator `{}` is not defined for `{owner}`", op.symbol()),
                         )
-                        .with_hint(format!(
-                            "define `def {owner}.{method}(self: ..., other: ...):` or use a named method"
-                        )),
+                        .with_hint(hint),
                     );
                     return None;
                 }
-                let rhs_hir = self.resolve_expr(rhs, None)?;
                 let result_ty = self.check_binary(op, &lhs_hir, &rhs_hir, *op_span, op.symbol())?;
                 Some(hir::Expr {
                     kind: hir::ExprKind::Binary {
@@ -2674,6 +2736,66 @@ impl<'a> FnCtx<'a> {
         })
     }
 
+    fn validate_binary_operator(
+        &mut self,
+        op: BinOp,
+        method: &str,
+        owner: &str,
+        id: FunctionId,
+        op_span: Span,
+    ) -> Option<()> {
+        let (sig_name, params_len, ret_ty) = {
+            let sig = &self.sigs[id as usize];
+            (sig.name.clone(), sig.params.len(), sig.ret_ty.clone())
+        };
+        let sym = op.symbol();
+        if params_len != 2 {
+            self.diags.push(
+                Diagnostic::new(
+                    Code::Type,
+                    op_span,
+                    format!(
+                        "operator `{sym}` method `{sig_name}` must take 2 parameters (self and one operand), found {params_len}"
+                    ),
+                )
+                .with_hint(format!(
+                    "define `def {owner}.{method}(self: ..., other: ...):`"
+                )),
+            );
+            return None;
+        }
+        let is_comparison = matches!(
+            op,
+            BinOp::Eq | BinOp::Ne | BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge
+        );
+        if is_comparison && ret_ty != Ty::Bool {
+            self.diags.push(
+                Diagnostic::new(
+                    Code::Type,
+                    op_span,
+                    format!(
+                        "operator `{sym}` method `{sig_name}` must return `Bool`, found `{}`",
+                        ret_ty.display()
+                    ),
+                )
+                .with_hint("comparison operator methods must return Bool"),
+            );
+            return None;
+        }
+        if !is_comparison && ret_ty == Ty::None {
+            self.diags.push(
+                Diagnostic::new(
+                    Code::Type,
+                    op_span,
+                    format!("operator `{sym}` method `{sig_name}` must return a value"),
+                )
+                .with_hint("add a return type other than None"),
+            );
+            return None;
+        }
+        Some(())
+    }
+
     fn resolve_binary_operator(
         &mut self,
         op: BinOp,
@@ -2685,59 +2807,8 @@ impl<'a> FnCtx<'a> {
         rhs_ast: &Expr,
         op_span: Span,
     ) -> Option<hir::Expr> {
+        self.validate_binary_operator(op, method, owner, id, op_span)?;
         let sig = &self.sigs[id as usize];
-        let sym = op.symbol();
-        if sig.params.len() != 2 {
-            self.diags.push(
-                Diagnostic::new(
-                    Code::Type,
-                    op_span,
-                    format!(
-                        "operator `{sym}` method `{}` must take 2 parameters (self and one operand), found {}",
-                        sig.name,
-                        sig.params.len()
-                    ),
-                )
-                .with_hint(format!(
-                    "define `def {owner}.{method}(self: ..., other: ...):`"
-                )),
-            );
-            return None;
-        }
-        if matches!(
-            op,
-            BinOp::Eq | BinOp::Ne | BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge
-        ) && sig.ret_ty != Ty::Bool
-        {
-            self.diags.push(
-                Diagnostic::new(
-                    Code::Type,
-                    op_span,
-                    format!(
-                        "operator `{sym}` method `{}` must return `Bool`, found `{}`",
-                        sig.name,
-                        sig.ret_ty.display()
-                    ),
-                )
-                .with_hint("comparison operator methods must return Bool"),
-            );
-            return None;
-        }
-        if !matches!(
-            op,
-            BinOp::Eq | BinOp::Ne | BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge
-        ) && sig.ret_ty == Ty::None
-        {
-            self.diags.push(
-                Diagnostic::new(
-                    Code::Type,
-                    op_span,
-                    format!("operator `{sym}` method `{}` must return a value", sig.name),
-                )
-                .with_hint("add a return type other than None"),
-            );
-            return None;
-        }
         let receiver_param = &sig.params[0];
         let receiver_arg = if receiver_param.mode == ParamMode::Value {
             if lhs_hir.ty != receiver_param.ty {
@@ -2767,6 +2838,76 @@ impl<'a> FnCtx<'a> {
             kind: hir::ExprKind::Call {
                 callee: Callee::Function(id),
                 args: vec![receiver_arg, operand_arg],
+            },
+            ty: ret_ty,
+            span: op_span,
+        })
+    }
+
+    fn resolve_reverse_binary_operator(
+        &mut self,
+        op: BinOp,
+        method: &str,
+        owner: &str,
+        id: FunctionId,
+        lhs_ast: &Expr,
+        lhs_hir: hir::Expr,
+        rhs_ast: &Expr,
+        rhs_hir: hir::Expr,
+        op_span: Span,
+    ) -> Option<hir::Expr> {
+        self.validate_binary_operator(op, method, owner, id, op_span)?;
+        let sig = &self.sigs[id as usize];
+        let receiver_param = &sig.params[0];
+        let receiver_arg = if receiver_param.mode == ParamMode::Value {
+            if rhs_hir.ty != receiver_param.ty {
+                self.diags.push(
+                    Diagnostic::new(
+                        Code::Type,
+                        rhs_hir.span,
+                        format!(
+                            "receiver of method `{}` must be `{}`, found `{}`",
+                            sig.name,
+                            receiver_param.ty.display(),
+                            rhs_hir.ty.display()
+                        ),
+                    )
+                    .with_hint("no implicit conversions"),
+                );
+                return None;
+            }
+            rhs_hir
+        } else {
+            self.resolve_direct_arg(rhs_ast, receiver_param, &sig.name)?
+        };
+        let operand_param = &sig.params[1];
+        let operand_arg = if operand_param.mode == ParamMode::Value {
+            if lhs_hir.ty != operand_param.ty {
+                self.diags.push(
+                    Diagnostic::new(
+                        Code::Type,
+                        lhs_hir.span,
+                        format!(
+                            "argument of `{}` must be `{}`, found `{}`",
+                            sig.name,
+                            operand_param.ty.display(),
+                            lhs_hir.ty.display()
+                        ),
+                    )
+                    .with_hint("no implicit conversions"),
+                );
+                return None;
+            }
+            lhs_hir
+        } else {
+            self.resolve_direct_arg(lhs_ast, operand_param, &sig.name)?
+        };
+        let ret_ty = sig.ret_ty.clone();
+        Some(hir::Expr {
+            kind: hir::ExprKind::ReverseCall {
+                callee: id,
+                receiver: Box::new(receiver_arg),
+                operand: Box::new(operand_arg),
             },
             ty: ret_ty,
             span: op_span,
@@ -4013,6 +4154,72 @@ fn user_owner(ty: &Ty) -> Option<String> {
     }
 }
 
+fn builtin_binary_result(op: BinOp, l: &Ty, r: &Ty) -> Option<Ty> {
+    match op {
+        BinOp::And | BinOp::Or => {
+            if *l == Ty::Bool && *r == Ty::Bool {
+                Some(Ty::Bool)
+            } else {
+                None
+            }
+        }
+        BinOp::Add => match (l, r) {
+            (Ty::Int, Ty::Int) => Some(Ty::Int),
+            (Ty::Str, Ty::Str) => Some(Ty::Str),
+            _ => None,
+        },
+        BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Mod => {
+            if *l == Ty::Int && *r == Ty::Int {
+                Some(Ty::Int)
+            } else {
+                None
+            }
+        }
+        BinOp::Eq | BinOp::Ne => {
+            if l == r && matches!(l, Ty::Int | Ty::Bool | Ty::Str) {
+                Some(Ty::Bool)
+            } else {
+                None
+            }
+        }
+        BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => {
+            if *l == Ty::Int && *r == Ty::Int {
+                Some(Ty::Bool)
+            } else {
+                None
+            }
+        }
+    }
+}
+
+fn reverse_operator_method(op: BinOp) -> Option<&'static str> {
+    match op {
+        BinOp::Add => Some("op_radd"),
+        BinOp::Sub => Some("op_rsub"),
+        BinOp::Mul => Some("op_rmul"),
+        BinOp::Div => Some("op_rdiv"),
+        BinOp::Mod => Some("op_rmod"),
+        BinOp::Eq => Some("op_req"),
+        BinOp::Ne => Some("op_rne"),
+        BinOp::Lt => Some("op_rlt"),
+        BinOp::Le => Some("op_rle"),
+        BinOp::Gt => Some("op_rgt"),
+        BinOp::Ge => Some("op_rge"),
+        BinOp::And | BinOp::Or => None,
+    }
+}
+
+fn negate_operator_call(call: hir::Expr, span: Span) -> hir::Expr {
+    hir::Expr {
+        kind: hir::ExprKind::Unary {
+            op: UnaryOp::Not,
+            expr: Box::new(call),
+        },
+        ty: Ty::Bool,
+        span,
+    }
+}
+
 fn operator_method(op: BinOp) -> Option<&'static str> {
     match op {
         BinOp::Add => Some("op_add"),
@@ -5073,6 +5280,106 @@ mod tests {
             d.code == Code::Type
                 && d.message
                     .contains("operator `not` method `Flag.op_not` must return a value")
+        }));
+    }
+
+    #[test]
+    fn resolves_reverse_operators_and_automatic_ne() {
+        let hir = resolve_str(
+            "struct Vec2:\n    x: Int\n    y: Int\n\nstruct Wrap:\n    v: Int\n\ndef Vec2.op_rmul(self: ref Vec2, k: Int) -> Vec2:\n    return Vec2(self.x * k, self.y * k)\n\ndef Vec2.op_eq(self: ref Vec2, other: ref Vec2) -> Bool:\n    return self.x == other.x\n\ndef Wrap.op_radd(self: Wrap, left: Int) -> Int:\n    return self.v + left\n\ndef main():\n    v = Vec2(2, 3)\n    w = 4 * v\n    a = Vec2(1, 2)\n    b = Vec2(2, 3)\n    print(a != b)\n    print(1 + Wrap(5))\n",
+        )
+        .unwrap();
+        fn count_reverse_in_expr(expr: &hir::Expr) -> usize {
+            match &expr.kind {
+                hir::ExprKind::ReverseCall {
+                    receiver, operand, ..
+                } => 1 + count_reverse_in_expr(receiver) + count_reverse_in_expr(operand),
+                hir::ExprKind::Call { args, .. } => args.iter().map(count_reverse_in_expr).sum(),
+                hir::ExprKind::Unary { expr, .. } | hir::ExprKind::Clone { expr } => {
+                    count_reverse_in_expr(expr)
+                }
+                hir::ExprKind::Binary { lhs, rhs, .. } => {
+                    count_reverse_in_expr(lhs) + count_reverse_in_expr(rhs)
+                }
+                hir::ExprKind::Field { base, .. } => count_reverse_in_expr(base),
+                hir::ExprKind::Index { base, index, .. } => {
+                    count_reverse_in_expr(base) + count_reverse_in_expr(index)
+                }
+                hir::ExprKind::ListLit(items) => items.iter().map(count_reverse_in_expr).sum(),
+                hir::ExprKind::StructLit { fields, .. } | hir::ExprKind::EnumLit { fields, .. } => {
+                    fields.iter().map(count_reverse_in_expr).sum()
+                }
+                _ => 0,
+            }
+        }
+        fn count_reverse_stmts(stmts: &[hir::Stmt]) -> usize {
+            stmts
+                .iter()
+                .map(|stmt| match stmt {
+                    hir::Stmt::Assign { expr, .. } => count_reverse_in_expr(expr),
+                    hir::Stmt::Expr(expr) => count_reverse_in_expr(expr),
+                    hir::Stmt::Block { body, .. } => count_reverse_stmts(body),
+                    hir::Stmt::If {
+                        then_body,
+                        else_body,
+                        ..
+                    } => {
+                        count_reverse_stmts(then_body)
+                            + else_body.as_deref().map(count_reverse_stmts).unwrap_or(0)
+                    }
+                    _ => 0,
+                })
+                .sum()
+        }
+        let main = hir.functions.iter().find(|f| f.name == "main").unwrap();
+        assert_eq!(count_reverse_stmts(&main.body), 2);
+
+        // The forward method takes precedence when both exist.
+        let hir = resolve_str(
+            "struct Both:\n    x: Int\n\ndef Both.op_add(self: ref Both, other: ref Both) -> Int:\n    return 1\n\ndef Both.op_radd(self: ref Both, other: ref Both) -> Int:\n    return 2\n\ndef main():\n    b = Both(1)\n    print(b + b)\n",
+        )
+        .unwrap();
+        let main = hir.functions.iter().find(|f| f.name == "main").unwrap();
+        assert_eq!(count_reverse_stmts(&main.body), 0);
+
+        let diags = resolve_str(
+            "struct Wrap:\n    v: Int\n\ndef Wrap.op_radd(self: ref Wrap) -> Int:\n    return 1\n\ndef main():\n    print(1 + Wrap(5))\n",
+        )
+        .unwrap_err();
+        assert!(diags.iter().any(|d| {
+            d.code == Code::Type
+                && d.message
+                    .contains("operator `+` method `Wrap.op_radd` must take 2 parameters")
+        }));
+
+        let diags = resolve_str(
+            "struct Wrap:\n    v: Int\n\ndef Wrap.op_req(self: ref Wrap, left: Int) -> Int:\n    return 1\n\ndef main():\n    w = Wrap(5)\n    print(1 == w)\n",
+        )
+        .unwrap_err();
+        assert!(diags.iter().any(|d| {
+            d.code == Code::Type
+                && d.message
+                    .contains("operator `==` method `Wrap.op_req` must return `Bool`")
+        }));
+
+        let diags = resolve_str(
+            "struct Wrap:\n    v: Int\n\ndef Wrap.op_radd(self: ref Wrap, left: ref Int) -> Int:\n    return 1\n\ndef main():\n    w = Wrap(5)\n    print(1 + w)\n",
+        )
+        .unwrap_err();
+        assert!(diags.iter().any(|d| {
+            d.code == Code::Type
+                && d.message
+                    .contains("parameter `left` of `Wrap.op_radd` is a reference")
+        }));
+
+        let diags = resolve_str(
+            "struct Point:\n    x: Int\n\ndef Point.op_eq(self: ref Point, other: ref Point) -> Int:\n    return 1\n\ndef main():\n    p = Point(1)\n    print(p != p)\n",
+        )
+        .unwrap_err();
+        assert!(diags.iter().any(|d| {
+            d.code == Code::Type
+                && d.message
+                    .contains("operator `==` method `Point.op_eq` must return `Bool`")
         }));
     }
 

@@ -1,0 +1,71 @@
+struct Vec2:
+    x: Int
+    y: Int
+
+struct Wrap:
+    v: Int
+
+struct Num:
+    v: Int
+
+struct Both:
+    v: Int
+
+struct WithNe:
+    v: Int
+
+def Vec2.op_rmul(self: ref Vec2, k: Int) -> Vec2:
+    return Vec2(self.x * k, self.y * k)
+
+def Vec2.op_eq(self: ref Vec2, other: ref Vec2) -> Bool:
+    return self.x == other.x and self.y == other.y
+
+def Wrap.op_radd(self: Wrap, left: Int) -> Int:
+    return self.v + left
+
+def Num.op_req(self: ref Num, left: Int) -> Bool:
+    return self.v == left
+
+def Both.op_add(self: ref Both, other: ref Both) -> Int:
+    return 1
+
+def Both.op_radd(self: ref Both, other: ref Both) -> Int:
+    return 2
+
+def WithNe.op_eq(self: ref WithNe, other: ref WithNe) -> Bool:
+    return False
+
+def WithNe.op_ne(self: ref WithNe, other: ref WithNe) -> Bool:
+    return False
+
+def make_wrap(counter: mut ref Int) -> Wrap:
+    counter = counter * 10 + 2
+    return Wrap(5)
+
+def make_lhs(counter: mut ref Int) -> Int:
+    counter = counter * 10 + 1
+    return 1
+
+def main():
+    v = Vec2(2, 3)
+    w = 4 * v
+    print(w.x)
+    print(w.y)
+    a = Vec2(1, 2)
+    b = Vec2(1, 2)
+    c = Vec2(3, 4)
+    print(a == b)
+    print(a != b)
+    print(a != c)
+    n = Num(7)
+    print(7 == n)
+    print(7 != n)
+    print(8 != n)
+    both = Both(0)
+    print(both + both)
+    f = WithNe(0)
+    print(f != f)
+    counter = 0
+    r = make_lhs(counter) + make_wrap(counter)
+    print(r)
+    print(counter)

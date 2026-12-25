@@ -23,10 +23,11 @@
 //!   enum/Option/Result values splits paths by variant and binds modeled
 //!   payloads (D054). Struct literals and nested field reads/writes are
 //!   modeled with field-symbol structs (D055). Pure list literals retain
-//!   modeled element symbols for constant-index reads; parameter lists,
-//!   symbolic indices, and list-element writes remain out of fragment
-//!   (D052/D057); list-element places update literal-backed modeled lists at
-//!   constant in-bounds indices (D058).
+//!   modeled element symbols for constant-index reads (D057), and
+//!   constant-index places update literal-backed modeled lists (D058) and
+//!   parameter-list overrides (D063/D064/D065); symbolic indices remain out of
+//!   fragment. Modeled list/string lengths carry non-negativity axioms
+//!   (D067).
 //! - `Int` arithmetic is modeled as mathematical integers. `proved` therefore
 //!   means the clause cannot evaluate to false on any non-trapping execution
 //!   in the fragment; overflow traps are separately enforced at runtime.
@@ -36,8 +37,8 @@
 //!   environment and then stores them left-to-right. Field-chain place
 //!   assignment, compound assignment, swap, and parallel targets rooted at a
 //!   local update modeled struct fields and constant-index list elements
-//!   (D055/D056/D058); symbolic indices, `/`, `%`, and `Str` remain out of
-//!   fragment (`unknown`).
+//!   (D055/D056/D058); symbolic indices, `/`/`%` with divisors other than
+//!   constant `±1`, and user-call effects remain out of fragment (`unknown`).
 //! - `if`/`return` paths are split and tracked with path conditions.
 //! - `while`, range-`for`, and `for ... in list` loops are analyzed only with
 //!   explicit `invariant` clauses; entry and preservation obligations are
@@ -931,12 +932,28 @@ impl<'a> ExecCtx<'a> {
         id
     }
 
+    /// Register `0 <= len` as a function-wide assumption for a modeled list
+    /// or string length symbol (D067).
+    fn note_length(&mut self, len: &Lin) -> Lin {
+        if let Some(neg) = len.neg() {
+            let axiom = bf_le(neg);
+            let combined = bf_and(vec![self.requires_assumptions.clone(), axiom]);
+            self.requires_assumptions = combined;
+        }
+        len.clone()
+    }
+
+    fn fresh_length_var(&mut self) -> Lin {
+        let len = Lin::var(self.fresh_var());
+        self.note_length(&len)
+    }
+
     fn fresh_like(&mut self, sym: &Sym) -> Sym {
         match sym {
             Sym::Int(_) => Sym::Int(Lin::var(self.fresh_var())),
             Sym::Bool(_) => Sym::Bool(BF::Var(self.fresh_var())),
             Sym::List(list) => Sym::List(ListVal {
-                len: Lin::var(self.fresh_var()),
+                len: self.fresh_length_var(),
                 items: None,
                 elem_ty: list.elem_ty.clone(),
                 elem_struct_fields: list.elem_struct_fields.clone(),
@@ -952,7 +969,7 @@ impl<'a> ExecCtx<'a> {
                 Sym::Struct(StructVal { fields })
             }
             Sym::Str(_) => Sym::Str(StrVal {
-                len: Lin::var(self.fresh_var()),
+                len: self.fresh_length_var(),
                 content: None,
             }),
         }
@@ -972,7 +989,7 @@ impl<'a> ExecCtx<'a> {
             Ty::Int => Some(Sym::Int(Lin::var(self.fresh_var()))),
             Ty::Bool => Some(Sym::Bool(BF::Var(self.fresh_var()))),
             Ty::List(inner) => Some(Sym::List(ListVal {
-                len: Lin::var(self.fresh_var()),
+                len: self.fresh_length_var(),
                 items: None,
                 elem_ty: Some((**inner).clone()),
                 elem_struct_fields: struct_elem_fields(inner, self.defs),
@@ -980,7 +997,7 @@ impl<'a> ExecCtx<'a> {
             })),
             Ty::Option(_) | Ty::Result(_, _) | Ty::Enum(_) => Some(self.fresh_unknown_enum()),
             Ty::Str => Some(Sym::Str(StrVal {
-                len: Lin::var(self.fresh_var()),
+                len: self.fresh_length_var(),
                 content: None,
             })),
             Ty::Struct(name) => {
@@ -1927,10 +1944,12 @@ fn analyze_function<'a>(function: &'a Function, defs: TypeDefs<'a>) -> FunctionA
                 initial_env.insert(param, Sym::Bool(BF::Var(param)));
             }
             Ty::List(inner) => {
+                let len = Lin::var(LIST_LEN_BASE + param);
+                ctx.note_length(&len);
                 initial_env.insert(
                     param,
                     Sym::List(ListVal {
-                        len: Lin::var(LIST_LEN_BASE + param),
+                        len,
                         items: None,
                         elem_ty: Some((**inner).clone()),
                         elem_struct_fields: struct_elem_fields(inner, defs),
@@ -1939,13 +1958,9 @@ fn analyze_function<'a>(function: &'a Function, defs: TypeDefs<'a>) -> FunctionA
                 );
             }
             Ty::Str => {
-                initial_env.insert(
-                    param,
-                    Sym::Str(StrVal {
-                        len: Lin::var(STR_LEN_BASE + param),
-                        content: None,
-                    }),
-                );
+                let len = Lin::var(STR_LEN_BASE + param);
+                ctx.note_length(&len);
+                initial_env.insert(param, Sym::Str(StrVal { len, content: None }));
             }
             Ty::Option(_) | Ty::Result(_, _) | Ty::Enum(_) => {
                 initial_env.insert(
@@ -1973,7 +1988,7 @@ fn analyze_function<'a>(function: &'a Function, defs: TypeDefs<'a>) -> FunctionA
             assumptions = bf_and(vec![assumptions, bf]);
         }
     }
-    ctx.requires_assumptions = assumptions.clone();
+    ctx.requires_assumptions = bf_and(vec![ctx.requires_assumptions.clone(), assumptions]);
     let mut initial_states = Vec::new();
     // Initialize any directly declared root locals? They are unset until
     // assigned; symbolic reads of unset locals are out of fragment.

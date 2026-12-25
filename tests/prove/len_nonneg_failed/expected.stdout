@@ -1,0 +1,4 @@
+not_positive: ensures `len(xs) > 0`: failed
+negative_str: ensures `len(s) < 0`: failed
+negative_field: ensures `len(b.items) < 0`: failed
+summary: 0 proved, 3 failed, 0 unknown

@@ -344,7 +344,9 @@ def main():
   enum-like element types (`Option`/`Result`/enum) carry deterministic variant
   discriminants (D064), struct elements use deterministic field symbols
   (D065), and constant-index parameter-list places write per-list overrides
-  (D063/D064/D065); symbolic indices stay out of fragment. `match` on modeled
+  (D063/D064/D065), and modeled list/string lengths carry `len >= 0`
+  assumptions (D067; deterministic list-element field length symbols remain
+  unconstrained); symbolic indices stay out of fragment. `match` on modeled
   enum/`Option`/`Result` values executes
   a known variant's arm with modeled payload bindings, or splits unknown-
   variant matches into one path per arm with a discriminant equality

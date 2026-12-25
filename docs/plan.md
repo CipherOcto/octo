@@ -126,8 +126,9 @@ lengths/concatenation in M3.32/D060, and proof-lite parameter-list element
 reads in M3.33/D061, and proof-lite string literal contents/equality in
 M3.34/D062, and proof-lite parameter-list element writes in M3.35/D063, and proof-lite enum/`Option`/`Result` parameter-list elements in
 M3.36/D064, proof-lite struct parameter-list elements in M3.37/D065, and
-proof-lite division/modulo by constant `±1` in M3.38/D066; closures remain
-deferred), as do user generics.
+proof-lite division/modulo by constant `±1` in M3.38/D066, and proof-lite
+non-negative length axioms in M3.39/D067; closures remain deferred), as do
+user generics.
 
 ## M3 — Contracts and proof-lite (complete, 2026-12-24)
 
@@ -1001,6 +1002,22 @@ operations without modeling general division.
 - Deferred: other `/`/`%` divisors, bounds reasoning, length non-negativity
   axioms, symbolic-index and nested struct/list elements, and user-call
   effects.
+
+## M3.39 — Proof-lite non-negative list/string length axioms (D067) — complete
+
+Goal: assume `0 <= len` for modeled list/string length symbols so length
+clauses are provable/failed honestly without user-supplied lower bounds.
+
+- Parameter, fresh/havoc, and fresh struct-field list/string lengths carry the
+  axiom; deterministic list-element/field length symbols remain unconstrained.
+  Canonical details/tests: `docs/decisions.md` D067.
+- Exit (measured 2026-12-25): prove fixtures `len_nonneg_proved`,
+  `len_nonneg_failed`, `len_nonneg_unknown`; full gate (host `clang-19`):
+  72 compiler unit tests, 92 UI cases, 17 run cases, 32 oracle cases,
+  16 trace cases, 73 prove cases.
+- Deferred: deterministic element/field length axioms, bounds reasoning, other
+  `/`/`%` divisors, symbolic-index and nested struct/list elements, and
+  user-call effects.
 
 ## M4 — Packaging and polish
 

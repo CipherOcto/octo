@@ -2516,3 +2516,35 @@ Solution implemented in the driver/compiler:
 - **Deferred:** other `/`/`%` divisors, bounds reasoning, length
   non-negativity axioms, symbolic-index and nested struct/list elements, and
   user-call effects.
+
+## D067 — Proof-lite non-negative list/string length axioms — 2026-12-25 — accepted, measured
+
+- **Surface/fragment:** proof-lite assumes `0 <= len` for every modeled list or
+  string length symbol introduced for top-level list/string parameters, for
+  fresh/havoc list and string values (including match payloads and loop
+  iteration values), and for list/string fields of freshly modeled struct
+  values (including struct parameters and nested struct fields). The axiom is
+  added to the function-wide assumptions so it is available to `ensures`,
+  `assert`, and loop-invariant checks.
+- **Semantics:** list lengths and string byte lengths are always non-negative
+  at runtime, so `len(xs) >= 0`, `len(s) >= 0`, `len(s + t) >= len(s)`, and
+  `len(xs) + 1 > 0` become provable, while genuinely false clauses such as
+  `len(xs) > 0` or `len(s) < 0` are reported `failed` with a zero-length
+  counterexample. Non-negativity does not imply positivity or any upper bound.
+  Deterministic list-element/field length symbols (D061/D064/D065) do not carry
+  this axiom and remain unconstrained.
+- **Implementation:** `prove.rs` adds `ExecCtx::note_length` and
+  `fresh_length_var`, uses them for parameter, fresh/havoc, and fresh struct
+  field list/string lengths, and ANDs collected length axioms with `requires`
+  assumptions before execution. No HIR/MIR/LLVM/interpreter/borrow-checker
+  changes.
+- **Tests (measured 2026-12-25):** prove fixtures `len_nonneg_proved`
+  (parameter list/string, arithmetic consequence, concatenation, struct-field
+  list/string, cloned list), `len_nonneg_failed` (positivity, negative string,
+  negative field), and `len_nonneg_unknown` (non-`±1` modulo, symbolic list
+  index); full workspace suite and `cargo fmt --all -- --check` pass (host
+  `clang-19`: 72 compiler unit tests, 92 UI cases, 17 run cases, 32 oracle
+  cases, 16 trace cases, 73 prove cases).
+- **Deferred:** deterministic parameter-list element/field length axioms,
+  bounds reasoning, other `/`/`%` divisors, symbolic-index and nested
+  struct/list elements, and user-call effects.

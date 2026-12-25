@@ -1,0 +1,19 @@
+struct Bag:
+    items: List[Int]
+
+def not_positive(xs: List[Int]) -> Bool:
+    ensures len(xs) > 0
+    return True
+
+def negative_str(s: Str) -> Bool:
+    ensures len(s) < 0
+    return True
+
+def negative_field(b: Bag) -> Bool:
+    ensures len(b.items) < 0
+    return True
+
+def main():
+    print(not_positive([1]))
+    print(negative_str("x"))
+    print(negative_field(Bag([1])))

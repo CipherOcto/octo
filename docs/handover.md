@@ -32,7 +32,8 @@ and concatenation (D060), M3.33 proof-lite parameter-list element reads
 proof-lite parameter-list element writes (D063), and M3.36 proof-lite
 enum/`Option`/`Result` parameter-list element reads/writes (D064), and M3.37
 proof-lite struct parameter-list element reads/writes (D065), and M3.38
-proof-lite division/modulo by constant `±1` (D066).**
+proof-lite division/modulo by constant `±1` (D066), and M3.39 proof-lite
+non-negative list/string length axioms (D067).**
 The compiler handles the core typed
 language, structs, enums, `match`, prelude `Option`/`Result`, `List[T]`, owned
 `Str`, moves/`.clone()`, `ref`/`mut ref` parameter borrowing, struct and enum
@@ -53,7 +54,7 @@ host-compatible runtime archive, and native Rust ABI interop through
 from the same textual IR (`--library --target wasm32-unknown-unknown`). It
 compiles natively via textual LLVM IR and also runs on a MIR trace/oracle
 interpreter. See `docs/decisions.md` for the decision audit trail
-(D001–D066).
+(D001–D067).
 
 ## Where we left off
 
@@ -754,6 +755,13 @@ typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
   by constant `±1` (zero); other constant, zero, and variable divisors stay
   `unknown`. Canonical details/tests: `docs/decisions.md` D066.
 
+### Proof-lite non-negative length slice (D067)
+
+- Proof-lite assumes `0 <= len` for modeled parameter, fresh/havoc, and fresh
+  struct-field list/string lengths; deterministic list-element/field length
+  symbols remain unconstrained. Canonical details/tests: `docs/decisions.md`
+  D067.
+
 ### M3 additions
 
 - **Front end** (`diag.rs`, `lexer.rs`, `ast.rs`, `parser.rs`):
@@ -1253,7 +1261,7 @@ design/plan/handover in the same change.
   equality/discriminant inspection, symbolic-index places, unknown-content
   string equality, `/`/`%` with non-`±1` divisors/non-linear arithmetic, and
   user-call effects as out of fragment
-  (D048/D049/D051/D052/D054/D055/D056/D057/D058/D059/D060/D061/D062/D063/D064/D065/D066).
+  (D048/D049/D051/D052/D054/D055/D056/D057/D058/D059/D060/D061/D062/D063/D064/D065/D066/D067).
 - User-defined generics and monomorphization.
 - Separate CFG MIR (deferred past M3; structured MIR + `Check` suffices).
 - Module object cache (needs module boundaries). Native executable
@@ -1277,8 +1285,9 @@ design/plan/handover in the same change.
   (D060), and proof-lite parameter-list element reads (D061), and proof-lite string literal
   contents/equality (D062), and proof-lite parameter-list element writes
   (D063), and proof-lite enum-like parameter-list elements (D064), proof-lite
-  struct parameter-list elements (D065), and proof-lite constant `±1`
-  division/modulo (D066) are done.
+  struct parameter-list elements (D065), proof-lite constant `±1`
+  division/modulo (D066), and proof-lite non-negative length axioms (D067) are
+  done.
 - CI follow-ups: Windows/macOS runners, sanitizers, coverage, Cargo/apt
   caching, aarch64, and running the workflow on a hosted remote (no remote
   exists here).

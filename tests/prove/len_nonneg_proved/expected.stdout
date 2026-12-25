@@ -1,0 +1,7 @@
+list_len: ensures `len(xs) >= 0`: proved
+str_len: ensures `len(s) >= 0`: proved
+strict: ensures `len(xs) + 1 > 0`: proved
+concat_len: ensures `len(s + t) >= len(s)`: proved
+field_len: ensures `len(b.items) >= 0 and len(b.name) >= 0`: proved
+cloned_len: ensures `len(xs.clone()) >= 0`: proved
+summary: 6 proved, 0 failed, 0 unknown

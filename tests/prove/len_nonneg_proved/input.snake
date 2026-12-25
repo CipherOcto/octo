@@ -1,0 +1,35 @@
+struct Bag:
+    items: List[Int]
+    name: Str
+
+def list_len(xs: List[Int]) -> Bool:
+    ensures len(xs) >= 0
+    return True
+
+def str_len(s: Str) -> Bool:
+    ensures len(s) >= 0
+    return True
+
+def strict(xs: List[Int]) -> Bool:
+    ensures len(xs) + 1 > 0
+    return True
+
+def concat_len(s: Str, t: Str) -> Bool:
+    ensures len(s + t) >= len(s)
+    return True
+
+def field_len(b: Bag) -> Bool:
+    ensures len(b.items) >= 0 and len(b.name) >= 0
+    return True
+
+def cloned_len(xs: List[Int]) -> Bool:
+    ensures len(xs.clone()) >= 0
+    return True
+
+def main():
+    print(list_len([1, 2]))
+    print(str_len("abc"))
+    print(strict([1]))
+    print(concat_len("a", "bc"))
+    print(field_len(Bag([1], "x")))
+    print(cloned_len([1]))

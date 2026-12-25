@@ -3,15 +3,21 @@ def symbolic_assign(xs: List[Int], i: Int) -> Int:
     xs[i] = 5
     return 1
 
-struct Inner:
+struct Leaf:
     v: Int
 
-struct Outer:
-    inner: Inner
+struct L2:
+    leaf: Leaf
 
-def struct_assign(xs: List[Outer]) -> Int:
+struct L3:
+    l2: L2
+
+struct L4:
+    l3: L3
+
+def too_deep_assign(xs: List[L4]) -> Int:
     ensures result >= 0
-    xs[0] = Outer(Inner(5))
+    xs[0] = L4(L3(L2(Leaf(5))))
     return 1
 
 def nested_assign(xs: List[List[Int]]) -> Int:
@@ -26,6 +32,6 @@ def large_index_assign(xs: List[Int]) -> Int:
 
 def main():
     print(symbolic_assign([1], 0))
-    print(struct_assign([Outer(Inner(1))]))
+    print(too_deep_assign([L4(L3(L2(Leaf(1))))]))
     print(nested_assign([[1]]))
     print(large_index_assign([1]))

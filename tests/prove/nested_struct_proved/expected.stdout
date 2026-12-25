@@ -1,0 +1,7 @@
+nested_read: ensures `result == xs[0].mid.inner.v`: proved
+nested_consistency: ensures `result == 0`: proved
+nested_write: ensures `result == 7`: proved
+nested_swap_parallel: ensures `result == true`: proved
+nested_str: ensures `result == true`: proved
+nested_len: ensures `len(xs[0].nums) >= 0`: proved
+summary: 6 proved, 0 failed, 0 unknown

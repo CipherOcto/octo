@@ -1,0 +1,21 @@
+struct Inner:
+    v: Int
+
+struct Mid:
+    inner: Inner
+
+struct Outer:
+    mid: Mid
+    nums: List[Int]
+
+def symbolic_nested(xs: List[Outer], i: Int) -> Int:
+    ensures result >= 0
+    return xs[i].mid.inner.v
+
+def nested_list_read(xs: List[Outer]) -> Int:
+    ensures result >= 0
+    return xs[0].nums[0]
+
+def main():
+    print(symbolic_nested([Outer(Mid(Inner(1)), [1])], 0))
+    print(nested_list_read([Outer(Mid(Inner(1)), [1])]))

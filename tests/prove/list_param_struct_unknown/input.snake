@@ -1,22 +1,28 @@
-struct Inner:
+struct Leaf:
     v: Int
 
-struct Outer:
-    inner: Inner
+struct L2:
+    leaf: Leaf
 
-def nested_struct_elem(xs: List[Outer]) -> Int:
-    ensures result >= 0
-    return xs[0].inner.v
+struct L3:
+    l2: L2
 
-def symbolic_field(xs: List[Outer], i: Int) -> Int:
-    ensures result >= 0
-    return xs[i].inner.v
+struct L4:
+    l3: L3
 
-def large_index_field(xs: List[Outer]) -> Int:
+def too_deep_struct(xs: List[L4]) -> Int:
     ensures result >= 0
-    return xs[5000].inner.v
+    return xs[0].l3.l2.leaf.v
+
+def symbolic_field(xs: List[L4], i: Int) -> Int:
+    ensures result >= 0
+    return xs[i].l3.l2.leaf.v
+
+def large_index_field(xs: List[L4]) -> Int:
+    ensures result >= 0
+    return xs[5000].l3.l2.leaf.v
 
 def main():
-    print(nested_struct_elem([Outer(Inner(1))]))
-    print(symbolic_field([Outer(Inner(1))], 0))
-    print(large_index_field([Outer(Inner(1))]))
+    print(too_deep_struct([L4(L3(L2(Leaf(1))))]))
+    print(symbolic_field([L4(L3(L2(Leaf(1))))], 0))
+    print(large_index_field([L4(L3(L2(Leaf(1))))]))

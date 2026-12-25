@@ -343,8 +343,9 @@ def main():
   parameter lists yield deterministic arbitrary scalar element symbols (D061),
   enum-like element types (`Option`/`Result`/enum) carry deterministic variant
   discriminants (D064), struct elements use deterministic field symbols
-  (D065), and constant-index parameter-list places write per-list overrides
-  (D063/D064/D065), and modeled list/string lengths live in a tagged
+  including nested struct fields up to three field steps (D065/D069), and
+  constant-index parameter-list places write per-list overrides
+  (D063/D064/D065/D069), and modeled list/string lengths live in a tagged
   variable namespace with `len >= 0` enforced by the solver for parameter,
   fresh/havoc, and deterministic element/field lengths (D067/D068); symbolic
   indices stay out of fragment. `match` on modeled
@@ -355,8 +356,8 @@ def main():
   fragment scrutinees yield `unknown`. Struct literals, field reads, and
   field-chain place assignment/compound/swap/parallel targets on modeled
   fields are modeled with field-symbol structs (D055/D056); unmodeled fields
-  (nested structs, nested list elements) and out-of-fragment places stay
-  `unknown`; constant-index
+  (nested list elements, field paths deeper than three steps) and
+  out-of-fragment places stay `unknown`; constant-index
   list-element places update literal-backed lists (D058), `.clone()`
   preserves a modeled value for reads and `match` scrutinees (D059), string
   values model byte length plus concatenation (`len`, `+`, `+=`, D060), and

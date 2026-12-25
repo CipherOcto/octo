@@ -1,0 +1,49 @@
+struct Inner:
+    v: Int
+    flag: Bool
+
+struct Mid:
+    inner: Inner
+    tag: Str
+
+struct Outer:
+    mid: Mid
+    nums: List[Int]
+
+def nested_read(xs: List[Outer]) -> Int:
+    ensures result == xs[0].mid.inner.v
+    return xs[0].mid.inner.v
+
+def nested_consistency(xs: List[Outer]) -> Int:
+    ensures result == 0
+    return xs[0].mid.inner.v - xs[0].mid.inner.v
+
+def nested_write(xs: List[Outer]) -> Int:
+    ensures result == 7
+    xs[0].mid.inner.v = 3
+    xs[0].mid.inner.v += 4
+    return xs[0].mid.inner.v
+
+def nested_swap_parallel(xs: List[Outer]) -> Bool:
+    ensures result == True
+    xs[0].mid.inner.v = 5
+    xs[1].mid.inner.v = 9
+    xs[0].mid.inner.v, xs[1].mid.inner.v = xs[1].mid.inner.v, xs[0].mid.inner.v
+    return xs[0].mid.inner.v == 9 and xs[1].mid.inner.v == 5
+
+def nested_str(xs: List[Outer]) -> Bool:
+    ensures result == True
+    xs[0].mid.tag = "nested"
+    return xs[0].mid.tag == "nested"
+
+def nested_len(xs: List[Outer]) -> Bool:
+    ensures len(xs[0].nums) >= 0
+    return True
+
+def main():
+    print(nested_read([Outer(Mid(Inner(1, True), "a"), [1])]))
+    print(nested_consistency([Outer(Mid(Inner(1, True), "a"), [1])]))
+    print(nested_write([Outer(Mid(Inner(1, True), "a"), [1])]))
+    print(nested_swap_parallel([Outer(Mid(Inner(1, True), "a"), [1]), Outer(Mid(Inner(2, False), "b"), [2])]))
+    print(nested_str([Outer(Mid(Inner(1, True), "a"), [1])]))
+    print(nested_len([Outer(Mid(Inner(1, True), "a"), [1])]))

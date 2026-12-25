@@ -1,12 +1,6 @@
-struct Inner:
-    v: Int
-
-struct Outer:
-    inner: Inner
-
-def struct_elem(xs: List[Outer]) -> Int:
+def nested_enum_list(xs: List[List[Option[Int]]]) -> Int:
     ensures result >= 0
-    return xs[0].inner.v
+    return len(xs[0])
 
 def nested_list(xs: List[List[Int]]) -> Int:
     ensures result >= 0
@@ -21,6 +15,6 @@ def symbolic_option(xs: List[Option[Int]], i: Int) -> Int:
             return 0
 
 def main():
-    print(struct_elem([Outer(Inner(1))]))
+    print(nested_enum_list([[Some(1)]]))
     print(nested_list([[1]]))
     print(symbolic_option([Some(1)], 0))

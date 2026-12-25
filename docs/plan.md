@@ -128,7 +128,8 @@ M3.34/D062, and proof-lite parameter-list element writes in M3.35/D063, and proo
 M3.36/D064, proof-lite struct parameter-list elements in M3.37/D065, and
 proof-lite division/modulo by constant `±1` in M3.38/D066, and proof-lite
 non-negative length axioms in M3.39/D067, and tagged universal length
-non-negativity in M3.40/D068; closures remain deferred), as do user generics.
+non-negativity in M3.40/D068, and proof-lite nested struct-element fields in
+M3.41/D069; closures remain deferred), as do user generics.
 
 ## M3 — Contracts and proof-lite (complete, 2026-12-24)
 
@@ -1034,6 +1035,22 @@ variables, including deterministic parameter-list element and field lengths.
   16 trace cases, 76 prove cases.
 - Deferred: bounds reasoning, other `/`/`%` divisors, symbolic-index and nested
   struct/list elements, and user-call effects.
+
+## M3.41 — Proof-lite nested struct-element fields (D069) — complete
+
+Goal: model nested struct field paths (up to three field steps) on
+parameter-list struct elements with deterministic 64-bit field-path symbols.
+
+- Nested reads, writes, compound/swap/parallel targets, `Str` fields, and
+  list-field lengths are modeled up to depth 3; deeper paths, nested list
+  elements, and symbolic indices stay `unknown`. Canonical details/tests:
+  `docs/decisions.md` D069.
+- Exit (measured 2026-12-25): prove fixtures `nested_struct_proved`,
+  `nested_struct_failed`, `nested_struct_unknown`; full gate (host
+  `clang-19`): 72 compiler unit tests, 92 UI cases, 17 run cases, 32 oracle
+  cases, 16 trace cases, 79 prove cases.
+- Deferred: bounds reasoning, other `/`/`%` divisors, symbolic-index elements,
+  nested list elements, deeper struct paths, and user-call effects.
 
 ## M4 — Packaging and polish
 

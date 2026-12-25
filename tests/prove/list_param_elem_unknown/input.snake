@@ -1,12 +1,18 @@
-struct Inner:
+struct Leaf:
     v: Int
 
-struct Outer:
-    inner: Inner
+struct L2:
+    leaf: Leaf
 
-def struct_elem(xs: List[Outer]) -> Int:
+struct L3:
+    l2: L2
+
+struct L4:
+    l3: L3
+
+def too_deep_struct(xs: List[L4]) -> Int:
     ensures result >= 0
-    return xs[0].inner.v
+    return xs[0].l3.l2.leaf.v
 
 def nested_list(xs: List[List[Int]]) -> Int:
     ensures result >= 0
@@ -17,6 +23,6 @@ def symbolic_index(xs: List[Int], i: Int) -> Int:
     return xs[i] + 0
 
 def main():
-    print(struct_elem([Outer(Inner(1))]))
+    print(too_deep_struct([L4(L3(L2(Leaf(1))))]))
     print(nested_list([[1]]))
     print(symbolic_index([1], 0))

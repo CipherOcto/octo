@@ -63,7 +63,7 @@ contents/equality (D062), and proof-lite parameter-list element writes (D063), a
 parameter-list elements (D064), proof-lite struct parameter-list elements
 (D065), proof-lite division/modulo by constant `±1` (D066), proof-lite
 non-negative length axioms (D067), and proof-lite tagged universal length
-non-negativity (D068). M4
+non-negativity (D068), and proof-lite nested struct-element fields (D069). M4
 packaging and polish is complete; deferred work is tracked in
 [docs/plan.md](docs/plan.md) and [docs/handover.md](docs/handover.md).
 
@@ -72,7 +72,7 @@ Measured on the current host (2026-12-25): `cargo test --workspace` passes
 `rust_native.rs` tests, 3 `wasm.rs` tests, 5 CLI `cache.rs` tests, 6 CLI
 `strip.rs` tests, 5 CLI `manifest.rs` tests, 7 CLI `fmt.rs` tests, 7 CLI
 `m0.rs` integration tests, 1 oracle suite test over 32 cases, 1 trace suite
-test over 16 cases, 1 prove suite test over 76 cases, 5 test-runner tests over 2
+test over 16 cases, 1 prove suite test over 79 cases, 5 test-runner tests over 2
 golden cases plus `--list`/`-k`/no-match/usage coverage); `cargo fmt --all --
 --check` is clean. Fixtures: 92 UI cases, 17
 run cases, native snake->Rust interop goldens (including the two-bridge
@@ -287,7 +287,7 @@ snake prelude. Full decisions are in
    post-M4 directions.
 3. [docs/design.md](docs/design.md) — language, pipeline, toolchain, and
    deliberate non-goals.
-4. [docs/decisions.md](docs/decisions.md) — decision audit trail (D001–D068).
+4. [docs/decisions.md](docs/decisions.md) — decision audit trail (D001–D069).
 5. [docs/plan.md](docs/plan.md) — milestones with exit criteria.
 6. [docs/research-notes.md](docs/research-notes.md) — what was learned from the
    Blood, Rattle, Ahsare, and Rust sibling exploration that shaped the design.

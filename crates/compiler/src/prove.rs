@@ -18,15 +18,16 @@
 //!   arbitrary element symbols for modeled scalar element types (D061),
 //!   `Option`/`Result`/enum elements use deterministic variant
 //!   discriminants (D064), struct elements have deterministic field symbols
-//!   for directly supported fields (D065), and constant-index places write
-//!   per-list overrides for those elements (D063/D064/D065). `match` on modeled
+//!   for directly supported fields and nested struct fields up to three field
+//!   steps (D065/D069), and constant-index places write per-list overrides for
+//!   those elements (D063/D064/D065/D069). `match` on modeled
 //!   enum/Option/Result values splits paths by variant and binds modeled
 //!   payloads (D054). Struct literals and nested field reads/writes are
 //!   modeled with field-symbol structs (D055). Pure list literals retain
 //!   modeled element symbols for constant-index reads (D057), and
 //!   constant-index places update literal-backed modeled lists (D058) and
-//!   parameter-list overrides (D063/D064/D065); symbolic indices remain out of
-//!   fragment. Modeled list/string lengths live in a tagged variable namespace
+//!   parameter-list overrides (D063/D064/D065/D069); symbolic indices and
+//!   nested list elements remain out of fragment. Modeled list/string lengths live in a tagged variable namespace
 //!   where the solver enforces `0 <= len` for parameter, fresh/havoc, and
 //!   deterministic element/field lengths (D067/D068).
 //! - `Int` arithmetic is modeled as mathematical integers. `proved` therefore
@@ -225,8 +226,13 @@ struct FunctionAnalysis {
 /// tagged namespace where the solver enforces `0 <= x` (D068).
 type LinVar = u64;
 /// High bit marking a variable id as a modeled list/string length.
-const LENGTH_VAR_TAG: LinVar = 1 << 32;
-const LIN_VAR_MASK: LinVar = LENGTH_VAR_TAG - 1;
+const LENGTH_VAR_TAG: LinVar = 1 << 63;
+/// High bit marking a deterministic field-path symbol id (D069).
+const FIELD_VAR_TAG: LinVar = 1 << 62;
+/// Maximum number of field steps modeled in a deterministic struct-element
+/// field path (D069).
+const FIELD_PATH_MAX: usize = 3;
+const FIELD_INDEX_LIMIT: usize = 512;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Lin {
@@ -242,12 +248,12 @@ impl Lin {
         }
     }
 
-    fn var(id: u32) -> Self {
-        Self::var_id(id as LinVar)
+    fn var(id: impl Into<LinVar>) -> Self {
+        Self::var_id(id.into())
     }
 
-    fn length_var(id: u32) -> Self {
-        Self::var_id(LENGTH_VAR_TAG | id as LinVar)
+    fn length_var(id: impl Into<LinVar>) -> Self {
+        Self::var_id(LENGTH_VAR_TAG | id.into())
     }
 
     fn var_id(id: LinVar) -> Self {
@@ -322,7 +328,7 @@ impl Lin {
 #[derive(Clone, Debug)]
 enum BF {
     Const(bool),
-    Var(u32),
+    Var(LinVar),
     Le(Lin),
     And(Vec<BF>),
     Or(Vec<BF>),
@@ -398,6 +404,12 @@ const LIST_PARAM_MAX: u32 = 1024;
 const LIST_INDEX_MAX: u32 = 4096;
 
 #[derive(Clone, Debug)]
+enum FieldShape {
+    Leaf(Ty),
+    Struct(Vec<FieldShape>),
+}
+
+#[derive(Clone, Debug)]
 struct ListVal {
     /// Modeled list length.
     len: Lin,
@@ -407,9 +419,9 @@ struct ListVal {
     /// Element type for parameter-backed lists, used for deterministic
     /// constant-index element symbols (D061).
     elem_ty: Option<Ty>,
-    /// Direct field types when `elem_ty` is a supported struct element type
-    /// (D065); nested struct fields leave this `None`.
-    elem_struct_fields: Option<Vec<Ty>>,
+    /// Recursive field shape when `elem_ty` is a supported struct element
+    /// type (D065/D069); unsupported or too-deep shapes leave this `None`.
+    elem_struct: Option<FieldShape>,
     /// Constant-index override values stored into parameter-backed lists
     /// (D063); other indices keep their deterministic default symbols.
     writes: BTreeMap<usize, Sym>,
@@ -495,7 +507,7 @@ fn eval_expr(expr: &Expr, env: &BTreeMap<u32, Sym>) -> Option<Sym> {
                     len: Lin::constant(items.len() as i128),
                     items: Some(items.iter().map(|item| eval_expr(item, env)).collect()),
                     elem_ty,
-                    elem_struct_fields: None,
+                    elem_struct: None,
                     writes: BTreeMap::new(),
                 }))
             } else {
@@ -561,7 +573,7 @@ fn eval_expr(expr: &Expr, env: &BTreeMap<u32, Sym>) -> Option<Sym> {
     }
 }
 
-fn field_symbol_from_ty(ty: &Ty, var: u32) -> Option<Sym> {
+fn field_symbol_from_ty(ty: &Ty, var: LinVar) -> Option<Sym> {
     match ty {
         Ty::Int => Some(Sym::Int(Lin::var(var))),
         Ty::Bool => Some(Sym::Bool(BF::Var(var))),
@@ -573,7 +585,7 @@ fn field_symbol_from_ty(ty: &Ty, var: u32) -> Option<Sym> {
             len: Lin::length_var(var),
             items: None,
             elem_ty: Some((**inner).clone()),
-            elem_struct_fields: None,
+            elem_struct: None,
             writes: BTreeMap::new(),
         })),
         Ty::Option(_) | Ty::Result(_, _) | Ty::Enum(_) => Some(Sym::Enum(EnumVal {
@@ -585,58 +597,88 @@ fn field_symbol_from_ty(ty: &Ty, var: u32) -> Option<Sym> {
     }
 }
 
-fn struct_field_elem_var(parent_var: u32, field: usize) -> Option<u32> {
-    let offset = parent_var.checked_sub(LIST_ELEM_BASE)?;
-    if offset >= LIST_PARAM_MAX.checked_mul(LIST_INDEX_MAX)? {
+/// Deterministic field-path symbol id for a structured parameter-list element
+/// `(root element var, field path)` (D069). Paths deeper than
+/// `FIELD_PATH_MAX` or with large field indices return `None`.
+fn field_path_var(root_var: u32, path: &[usize]) -> Option<LinVar> {
+    if path.is_empty() {
+        return Some(root_var as LinVar);
+    }
+    if path.len() > FIELD_PATH_MAX {
         return None;
     }
-    let field = u32::try_from(field).ok()?;
-    if field >= 512 {
-        return None;
+    let mut encoded = root_var as LinVar;
+    for &field in path {
+        if field >= FIELD_INDEX_LIMIT {
+            return None;
+        }
+        encoded = encoded
+            .checked_mul(FIELD_INDEX_LIMIT as LinVar)?
+            .checked_add(field as LinVar)?;
+        if encoded & (LENGTH_VAR_TAG | FIELD_VAR_TAG) != 0 {
+            return None;
+        }
     }
-    let base = 0x8000_0000u32.checked_add(field.checked_mul(0x0040_0000)?)?;
-    base.checked_add(offset)
+    Some(FIELD_VAR_TAG | encoded)
 }
 
-fn struct_elem_fields(ty: &Ty, defs: TypeDefs<'_>) -> Option<Vec<Ty>> {
-    let Ty::Struct(name) = ty else {
+fn field_shape(ty: &Ty, defs: TypeDefs<'_>, budget: usize) -> Option<FieldShape> {
+    match ty {
+        Ty::Int
+        | Ty::Bool
+        | Ty::Str
+        | Ty::List(_)
+        | Ty::Option(_)
+        | Ty::Result(_, _)
+        | Ty::Enum(_) => Some(FieldShape::Leaf(ty.clone())),
+        Ty::Struct(name) => {
+            if budget == 0 {
+                return None;
+            }
+            let fields = defs
+                .struct_def(name)?
+                .fields
+                .iter()
+                .map(|field| field_shape(&field.ty, defs, budget - 1))
+                .collect::<Option<Vec<_>>>()?;
+            Some(FieldShape::Struct(fields))
+        }
+        _ => None,
+    }
+}
+
+fn struct_elem_shape(ty: &Ty, defs: TypeDefs<'_>) -> Option<FieldShape> {
+    let Ty::Struct(_) = ty else {
         return None;
     };
-    let fields: Vec<Ty> = defs
-        .struct_def(name)?
-        .fields
-        .iter()
-        .map(|field| field.ty.clone())
-        .collect();
-    let supported = fields.iter().all(|field| {
-        matches!(
-            field,
-            Ty::Int
-                | Ty::Bool
-                | Ty::Str
-                | Ty::List(_)
-                | Ty::Option(_)
-                | Ty::Result(_, _)
-                | Ty::Enum(_)
-        )
-    });
-    supported.then_some(fields)
+    field_shape(ty, defs, FIELD_PATH_MAX)
+}
+
+fn shape_elem_value(shape: &FieldShape, root_var: u32, path: &mut Vec<usize>) -> Option<Sym> {
+    match shape {
+        FieldShape::Leaf(ty) => field_symbol_from_ty(ty, field_path_var(root_var, path)?),
+        FieldShape::Struct(fields) => {
+            let mut out = Vec::with_capacity(fields.len());
+            for (index, field) in fields.iter().enumerate() {
+                path.push(index);
+                out.push(Some(shape_elem_value(field, root_var, path)?));
+                path.pop();
+            }
+            Some(Sym::Struct(StructVal { fields: out }))
+        }
+    }
 }
 
 fn list_param_elem_value(list: &ListVal, var: u32) -> Option<Sym> {
     let elem_ty = list.elem_ty.as_ref()?;
     match elem_ty {
         Ty::Int | Ty::Bool | Ty::Str | Ty::Option(_) | Ty::Result(_, _) | Ty::Enum(_) => {
-            field_symbol_from_ty(elem_ty, var)
+            field_symbol_from_ty(elem_ty, var as LinVar)
         }
         Ty::Struct(_) => {
-            let field_tys = list.elem_struct_fields.as_ref()?;
-            let mut fields = Vec::with_capacity(field_tys.len());
-            for (index, field_ty) in field_tys.iter().enumerate() {
-                let field_var = struct_field_elem_var(var, index)?;
-                fields.push(field_symbol_from_ty(field_ty, field_var));
-            }
-            Some(Sym::Struct(StructVal { fields }))
+            let shape = list.elem_struct.as_ref()?;
+            let mut path = Vec::new();
+            shape_elem_value(shape, var, &mut path)
         }
         _ => None,
     }
@@ -650,7 +692,7 @@ fn list_param_elem_var(len: &Lin, index: usize) -> Option<u32> {
     if coef != 1 || var_id & LENGTH_VAR_TAG == 0 {
         return None;
     }
-    let raw = u32::try_from(var_id & LIN_VAR_MASK).ok()?;
+    let raw = u32::try_from(var_id & !LENGTH_VAR_TAG).ok()?;
     let param = raw.checked_sub(LIST_LEN_BASE)?;
     if param >= LIST_PARAM_MAX {
         return None;
@@ -956,12 +998,12 @@ impl<'a> ExecCtx<'a> {
     fn fresh_like(&mut self, sym: &Sym) -> Sym {
         match sym {
             Sym::Int(_) => Sym::Int(Lin::var(self.fresh_var())),
-            Sym::Bool(_) => Sym::Bool(BF::Var(self.fresh_var())),
+            Sym::Bool(_) => Sym::Bool(BF::Var(self.fresh_var() as LinVar)),
             Sym::List(list) => Sym::List(ListVal {
                 len: self.fresh_length_var(),
                 items: None,
                 elem_ty: list.elem_ty.clone(),
-                elem_struct_fields: list.elem_struct_fields.clone(),
+                elem_struct: list.elem_struct.clone(),
                 writes: BTreeMap::new(),
             }),
             Sym::Enum(_) => self.fresh_unknown_enum(),
@@ -992,12 +1034,12 @@ impl<'a> ExecCtx<'a> {
     fn fresh_for_ty(&mut self, ty: &Ty) -> Option<Sym> {
         match ty {
             Ty::Int => Some(Sym::Int(Lin::var(self.fresh_var()))),
-            Ty::Bool => Some(Sym::Bool(BF::Var(self.fresh_var()))),
+            Ty::Bool => Some(Sym::Bool(BF::Var(self.fresh_var() as LinVar))),
             Ty::List(inner) => Some(Sym::List(ListVal {
                 len: self.fresh_length_var(),
                 items: None,
                 elem_ty: Some((**inner).clone()),
-                elem_struct_fields: struct_elem_fields(inner, self.defs),
+                elem_struct: struct_elem_shape(inner, self.defs),
                 writes: BTreeMap::new(),
             })),
             Ty::Option(_) | Ty::Result(_, _) | Ty::Enum(_) => Some(self.fresh_unknown_enum()),
@@ -1946,7 +1988,7 @@ fn analyze_function<'a>(function: &'a Function, defs: TypeDefs<'a>) -> FunctionA
                 initial_env.insert(param, Sym::Int(Lin::var(param)));
             }
             Ty::Bool => {
-                initial_env.insert(param, Sym::Bool(BF::Var(param)));
+                initial_env.insert(param, Sym::Bool(BF::Var(param as LinVar)));
             }
             Ty::List(inner) => {
                 let len = Lin::length_var(LIST_LEN_BASE + param);
@@ -1956,7 +1998,7 @@ fn analyze_function<'a>(function: &'a Function, defs: TypeDefs<'a>) -> FunctionA
                         len,
                         items: None,
                         elem_ty: Some((**inner).clone()),
-                        elem_struct_fields: struct_elem_fields(inner, defs),
+                        elem_struct: struct_elem_shape(inner, defs),
                         writes: BTreeMap::new(),
                     }),
                 );
@@ -2069,7 +2111,7 @@ enum SatResult {
 
 enum Nnf {
     Const(bool),
-    BoolLit(u32, bool),
+    BoolLit(LinVar, bool),
     Le(Lin),
     And(Vec<Nnf>),
     Or(Vec<Nnf>),
@@ -2112,7 +2154,7 @@ fn to_nnf(bf: &BF, negate: bool) -> Nnf {
 
 #[derive(Clone, Default)]
 struct Cube {
-    bools: BTreeMap<u32, bool>,
+    bools: BTreeMap<LinVar, bool>,
     lins: Vec<Lin>,
 }
 

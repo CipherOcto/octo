@@ -1,4 +1,4 @@
-nested_struct_elem: ensures `result >= 0`: unknown
+too_deep_struct: ensures `result >= 0`: unknown
 symbolic_field: ensures `result >= 0`: unknown
 large_index_field: ensures `result >= 0`: unknown
 summary: 0 proved, 0 failed, 3 unknown

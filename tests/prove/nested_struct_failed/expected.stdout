@@ -1,0 +1,3 @@
+wrong_nested: ensures `result == 1`: failed
+wrong_nested_write: ensures `result == 4`: failed
+summary: 0 proved, 2 failed, 0 unknown

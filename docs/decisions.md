@@ -2581,3 +2581,41 @@ Solution implemented in the driver/compiler:
   16 trace cases, 76 prove cases).
 - **Deferred:** bounds reasoning, other `/`/`%` divisors, symbolic-index and
   nested struct/list elements, and user-call effects.
+
+## D069 — Proof-lite nested struct fields for parameter-list elements — 2026-12-25 — accepted, measured
+
+- **Surface/fragment:** parameter-list elements whose struct type contains
+  nested struct fields are now modeled recursively up to three field steps
+  (for example `xs[0].mid.inner.v`), using deterministic 64-bit field-path
+  symbol ids (`FIELD_VAR_TAG`) derived from the element var and field indices.
+  Symbolic indices, indices outside the D061 range, nested list elements, and
+  field paths deeper than three steps remain `unknown`.
+- **Semantics:** nested field reads are deterministic and consistent across
+  repeated reads; whole-element writes, field-chain assignment/compound/
+  swap/parallel writes update only the addressed nested field while preserving
+  siblings; nested `Str` fields use the D060/D062 model and nested `List`
+  fields expose non-negative lengths via D068. Field paths are encoded
+  injectively up to the depth cap (`FIELD_PATH_MAX = 3`, field index
+  `< 512`); deeper paths are rejected as out of fragment rather than aliased.
+  The change is limited to proof-lite reasoning.
+- **Implementation:** `prove.rs` widens `BF::Var`/`Nnn::BoolLit`/`Cube.bools`
+  and `Lin::var`/`Lin::length_var` to the existing 64-bit `LinVar` space,
+  moves `LENGTH_VAR_TAG` to bit 63 and adds `FIELD_VAR_TAG` at bit 62, replaces
+  the flat `elem_struct_fields: Option<Vec<Ty>>` with a recursive
+  `FieldShape`, adds `field_shape`/`struct_elem_shape`/`field_path_var`/
+  `shape_elem_value`, and drops the old `struct_field_elem_var` encoding. No
+  HIR/MIR/LLVM/interpreter/borrow-checker changes.
+- **Tests (measured 2026-12-25):** prove fixtures `nested_struct_proved`
+  (nested read/consistency, write/compound, swap/parallel, `Str` field
+  equality, list-field length), `nested_struct_failed` (nested counterexamples
+  for read and write), and `nested_struct_unknown` (symbolic nested field and
+  field-list element read); `list_param_elem_unknown`,
+  `list_param_enum_unknown`, `list_param_struct_unknown`,
+  `list_param_mutate_unknown`, and `list_place_unknown` were retargeted to
+  too-deep struct paths and nested lists for out-of-fragment coverage; full
+  workspace suite and `cargo fmt --all -- --check` pass (host `clang-19`:
+  72 compiler unit tests, 92 UI cases, 17 run cases, 32 oracle cases,
+  16 trace cases, 79 prove cases).
+- **Deferred:** bounds reasoning, other `/`/`%` divisors, symbolic-index
+  elements, nested list elements, field paths deeper than three steps, and
+  user-call effects.

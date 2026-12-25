@@ -1,0 +1,21 @@
+struct Inner:
+    v: Int
+
+struct Mid:
+    inner: Inner
+
+struct Outer:
+    mid: Mid
+
+def wrong_nested(xs: List[Outer]) -> Int:
+    ensures result == 1
+    return xs[0].mid.inner.v
+
+def wrong_nested_write(xs: List[Outer]) -> Int:
+    ensures result == 4
+    xs[0].mid.inner.v = 3
+    return xs[0].mid.inner.v
+
+def main():
+    print(wrong_nested([Outer(Mid(Inner(1)))]))
+    print(wrong_nested_write([Outer(Mid(Inner(1)))]))

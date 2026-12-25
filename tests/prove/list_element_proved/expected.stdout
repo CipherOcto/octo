@@ -1,0 +1,6 @@
+first_elem: ensures `result == 5`: proved
+sum_elems: ensures `result == 9`: proved
+index_from_local: ensures `result == true`: proved
+bool_elem: ensures `result == true`: proved
+copied_list: ensures `result == 7`: proved
+summary: 5 proved, 0 failed, 0 unknown

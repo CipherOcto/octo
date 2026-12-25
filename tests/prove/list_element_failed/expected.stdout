@@ -1,0 +1,3 @@
+wrong_elem: ensures `result == 2`: failed
+wrong_index_var: ensures `result == 3`: failed
+summary: 0 proved, 2 failed, 0 unknown

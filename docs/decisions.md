@@ -2202,3 +2202,34 @@ Solution implemented in the driver/compiler:
 - **Deferred:** list-element/indexed swap and parallel targets, overlapping
   place aliasing beyond same-root field exchanges, strings, and user-call
   effects.
+
+## D057 — Proof-lite list element values for constant-index reads — 2026-12-25 — accepted, measured
+
+- **Surface/fragment:** proof-lite list symbols now carry an optional element
+  vector in addition to their length. Pure list literals (every element free
+  of user calls) retain modeled element symbols per position; `xs[i]` reads
+  the element when `xs` is such a literal and `i` evaluates to a constant
+  in-bounds `Int` (including local variables assigned constants). List
+  parameters, copied lists with unknown contents, symbolic indices,
+  out-of-bounds constants, unmodeled element values, and literals containing
+  user calls remain out of fragment (`unknown`).
+- **Semantics:** list length behavior is unchanged (`len`, loops, parameter
+  lengths). Indexed reads use the pre-statement element symbol; list-element
+  place writes/mutations (`xs[i] = v`, compound/swap/parallel) still remove
+  the root and make the state `unknown`. Loop iteration element values
+  remain arbitrary fresh symbols (D052), not literal elements.
+- **Implementation:** `prove.rs` replaces `Sym::List(Lin)` with
+  `Sym::List(ListVal { len, items })`, models pure literal elements, and adds
+  an `ExprKind::Index` constant-index read path; no HIR/MIR/LLVM/interpreter/
+  borrow-checker changes are involved.
+- **Tests (measured 2026-12-25):** prove fixtures `list_element_proved`
+  (literal reads, arithmetic on elements, local constant index, Bool element,
+  copied list), `list_element_failed` (wrong element/index counterexamples),
+  and `list_element_unknown` (parameter list, symbolic index, out-of-bounds
+  constant, user-call literal, list-element mutation); full workspace suite
+  and `cargo fmt --all -- --check` pass (host `clang-19`: 72 compiler unit
+  tests, 92 UI cases, 17 run cases, 32 oracle cases, 16 trace cases, 43 prove
+  cases).
+- **Deferred:** symbolic/parameter list element values, runtime bounds
+  reasoning, list-element place writes/compound/swap/parallel targets,
+  strings, and user-call effects.

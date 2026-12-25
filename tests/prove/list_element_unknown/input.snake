@@ -1,0 +1,35 @@
+def compute() -> Int:
+    return 3
+
+def param_elem(xs: List[Int], i: Int) -> Int:
+    ensures result >= 0
+    return xs[i]
+
+def symbolic_index(i: Int) -> Int:
+    requires i >= 0 and i < 2
+    ensures result >= 0
+    xs = [1, -2]
+    return xs[i]
+
+def out_of_bounds() -> Int:
+    ensures result >= 0
+    xs = [1]
+    return xs[3]
+
+def call_elem() -> Int:
+    ensures result == 3
+    xs = [compute()]
+    return xs[0]
+
+def mutate_elem() -> Int:
+    ensures result == 5
+    xs = [1, 2]
+    xs[0] = 5
+    return xs[0]
+
+def main():
+    print(param_elem([1], 0))
+    print(symbolic_index(0))
+    print(out_of_bounds())
+    print(call_elem())
+    print(mutate_elem())

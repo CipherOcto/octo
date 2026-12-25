@@ -1,0 +1,33 @@
+def first_elem() -> Int:
+    ensures result == 5
+    xs = [5, 6]
+    return xs[0]
+
+def sum_elems() -> Int:
+    ensures result == 9
+    xs = [4, 5]
+    return xs[0] + xs[1]
+
+def index_from_local() -> Bool:
+    ensures result == True
+    xs = [1, 2, 3]
+    i = 2
+    return xs[i] == 3
+
+def bool_elem() -> Bool:
+    ensures result == True
+    flags = [False, True]
+    return flags[1]
+
+def copied_list() -> Int:
+    ensures result == 7
+    xs = [7, 8]
+    ys = xs
+    return ys[0]
+
+def main():
+    print(first_elem())
+    print(sum_elems())
+    print(index_from_local())
+    print(bool_elem())
+    print(copied_list())

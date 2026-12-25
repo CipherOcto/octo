@@ -336,8 +336,10 @@ def main():
   invariants (entry and preservation obligations, invariant assumed at loop
   exit); range-`for` models once-evaluated bounds and the hidden iteration
   counter (D051), and `for ... in list` models list lengths with an arbitrary
-  fresh `Int`/`Bool` element per iteration (D052; list elements/indexing stay
-  out of fragment). `match` on modeled enum/`Option`/`Result` values executes
+  fresh `Int`/`Bool` element per iteration (D052). Pure list literals retain
+  modeled element symbols for constant-index reads (D057); parameter lists,
+  symbolic indices, and list-element writes stay out of fragment.
+  `match` on modeled enum/`Option`/`Result` values executes
   a known variant's arm with modeled payload bindings, or splits unknown-
   variant matches into one path per arm with a discriminant equality
   condition and arbitrary fresh modeled payload bindings (D054); out-of-
@@ -345,8 +347,9 @@ def main():
   field-chain place assignment/compound/swap/parallel targets on modeled
   fields are modeled with field-symbol structs (D055/D056); unmodeled fields
   (such as `Str`) and out-of-fragment places stay `unknown`. Loops without
-  invariants, calls, non-linear multiplication, `/`, `%`, strings, list
-  elements, and list-element places are out of fragment and yield `unknown`.
+  invariants, calls, non-linear multiplication, `/`, `%`, strings, symbolic
+  list indexing, and list-element places are out of fragment and yield
+  `unknown`.
   The solver is in-tree
   and deterministic (exact rational Fourier–Motzkin elimination plus
   branch-and-bound integer search with `i64` variable bounds, checked `i128`

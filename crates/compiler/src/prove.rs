@@ -10,10 +10,13 @@
 //! - Only `Int` and `Bool` locals/parameters/literals, unary `-`/`not`,
 //!   linear `+`/`-` (and multiplication by a constant), comparisons,
 //!   `and`/`or` are modeled. Calls, non-linear multiplication, `/`, `%`,
-//!   strings, list element values/indexing, and user-call effects are out of
-//!   fragment. `match` on modeled enum/Option/Result values splits paths by
-//!   variant and binds modeled payloads (D054). Struct literals and nested
-//!   field reads/writes are modeled with field-symbol structs (D055).
+//!   strings and user-call effects are out of fragment. `match` on modeled
+//!   enum/Option/Result values splits paths by variant and binds modeled
+//!   payloads (D054). Struct literals and nested field reads/writes are
+//!   modeled with field-symbol structs (D055). Pure list literals retain
+//!   modeled element symbols for constant-index reads; parameter lists,
+//!   symbolic indices, and list-element writes remain out of fragment
+//!   (D052/D057).
 //! - `Int` arithmetic is modeled as mathematical integers. `proved` therefore
 //!   means the clause cannot evaluate to false on any non-trapping execution
 //!   in the fragment; overflow traps are separately enforced at runtime.
@@ -32,7 +35,9 @@
 //!   the loop variable do not affect iteration). `for ... in list` models list
 //!   lengths (`len(list)`, list-literal lengths, and arbitrary parameter
 //!   lengths) with an arbitrary fresh `Int`/`Bool` element symbol each
-//!   iteration; list elements and indexing remain out of fragment. A loop
+//!   iteration; list elements/indexing are only modeled for pure list
+//!   literals at constant indices (D057), while loop element values remain
+//!   arbitrary. A loop
 //!   without invariants makes the function `unknown`. `match` on a known
 //!   variant executes only that arm with its modeled payload; matching an
 //!   unknown-variant enum splits one path per arm with a discriminant
@@ -358,6 +363,15 @@ const LIST_LEN_BASE: u32 = 0x3000_0000;
 const ENUM_DISC_BASE: u32 = 0x2000_0000;
 
 #[derive(Clone, Debug)]
+struct ListVal {
+    /// Modeled list length.
+    len: Lin,
+    /// Modeled element symbols for pure list literals; `None` when element
+    /// contents are unknown (parameters, havoc, out-of-fragment literals).
+    items: Option<Vec<Option<Sym>>>,
+}
+
+#[derive(Clone, Debug)]
 struct StructVal {
     /// Modeled fields; `None` entries are out-of-fragment field values.
     fields: Vec<Option<Sym>>,
@@ -380,9 +394,8 @@ struct EnumVal {
 enum Sym {
     Int(Lin),
     Bool(BF),
-    /// Only the list length is modeled; elements and indexing are out of
-    /// fragment (D052).
-    List(Lin),
+    /// List length plus optional modeled literal elements (D052/D057).
+    List(ListVal),
     /// Enum/Option/Result discriminant and (for known variants) payloads
     /// (D054).
     Enum(EnumVal),
@@ -398,7 +411,7 @@ fn eval_expr(expr: &Expr, env: &BTreeMap<u32, Sym>) -> Option<Sym> {
         ExprKind::Call { callee, args } => {
             if matches!(callee, Callee::Len) && args.len() == 1 {
                 return match eval_expr(&args[0], env)? {
-                    Sym::List(len) => Some(Sym::Int(len)),
+                    Sym::List(list) => Some(Sym::Int(list.len)),
                     _ => None,
                 };
             }
@@ -406,7 +419,10 @@ fn eval_expr(expr: &Expr, env: &BTreeMap<u32, Sym>) -> Option<Sym> {
         }
         ExprKind::ListLit(items) => {
             if items.iter().all(expr_has_no_user_call) {
-                Some(Sym::List(Lin::constant(items.len() as i128)))
+                Some(Sym::List(ListVal {
+                    len: Lin::constant(items.len() as i128),
+                    items: Some(items.iter().map(|item| eval_expr(item, env)).collect()),
+                }))
             } else {
                 None
             }
@@ -440,10 +456,22 @@ fn eval_expr(expr: &Expr, env: &BTreeMap<u32, Sym>) -> Option<Sym> {
             };
             value.fields.get(*field)?.clone()
         }
-        ExprKind::Str(_)
-        | ExprKind::ReverseCall { .. }
-        | ExprKind::Clone { .. }
-        | ExprKind::Index { .. } => None,
+        ExprKind::Index { base, index } => {
+            let Sym::List(list) = eval_expr(base, env)? else {
+                return None;
+            };
+            let items = list.items?;
+            let Sym::Int(value) = eval_expr(index, env)? else {
+                return None;
+            };
+            let index = value.constant_value()?;
+            if index < 0 {
+                return None;
+            }
+            let index = usize::try_from(index).ok()?;
+            items.get(index)?.clone()
+        }
+        ExprKind::Str(_) | ExprKind::ReverseCall { .. } | ExprKind::Clone { .. } => None,
     }
 }
 
@@ -633,7 +661,10 @@ impl<'a> ExecCtx<'a> {
         match sym {
             Sym::Int(_) => Sym::Int(Lin::var(self.fresh_var())),
             Sym::Bool(_) => Sym::Bool(BF::Var(self.fresh_var())),
-            Sym::List(_) => Sym::List(Lin::var(self.fresh_var())),
+            Sym::List(_) => Sym::List(ListVal {
+                len: Lin::var(self.fresh_var()),
+                items: None,
+            }),
             Sym::Enum(_) => self.fresh_unknown_enum(),
             Sym::Struct(value) => {
                 let fields = value
@@ -659,7 +690,10 @@ impl<'a> ExecCtx<'a> {
         match ty {
             Ty::Int => Some(Sym::Int(Lin::var(self.fresh_var()))),
             Ty::Bool => Some(Sym::Bool(BF::Var(self.fresh_var()))),
-            Ty::List(_) => Some(Sym::List(Lin::var(self.fresh_var()))),
+            Ty::List(_) => Some(Sym::List(ListVal {
+                len: Lin::var(self.fresh_var()),
+                items: None,
+            })),
             Ty::Option(_) | Ty::Result(_, _) | Ty::Enum(_) => Some(self.fresh_unknown_enum()),
             Ty::Struct(name) => {
                 let field_tys: Vec<Ty> = self
@@ -1265,10 +1299,11 @@ impl<'a> ExecCtx<'a> {
                         normal.push(state);
                         continue;
                     }
-                    let Some(Sym::List(len)) = eval_expr(iterable, &state.env) else {
+                    let Some(Sym::List(list)) = eval_expr(iterable, &state.env) else {
                         normal.push(state.unknown());
                         continue;
                     };
+                    let len = list.len;
                     let Some(element) = self.fresh_local(*var as u32) else {
                         normal.push(state.unknown());
                         continue;
@@ -1604,7 +1639,13 @@ fn analyze_function<'a>(function: &'a Function, defs: TypeDefs<'a>) -> FunctionA
                 initial_env.insert(param, Sym::Bool(BF::Var(param)));
             }
             Ty::List(_) => {
-                initial_env.insert(param, Sym::List(Lin::var(LIST_LEN_BASE + param)));
+                initial_env.insert(
+                    param,
+                    Sym::List(ListVal {
+                        len: Lin::var(LIST_LEN_BASE + param),
+                        items: None,
+                    }),
+                );
             }
             Ty::Option(_) | Ty::Result(_, _) | Ty::Enum(_) => {
                 initial_env.insert(

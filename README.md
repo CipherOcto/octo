@@ -51,8 +51,9 @@ binary operator method fallback (D047), proof-lite modeling of whole-local
 built-in compound assignment and swap (D048), proof-lite modeling of
 whole-local parallel assignment (D049), and boolean operator overloading via
 `op_and`/`op_or` (D050), and proof-lite range-`for` invariant modeling
-(D051), proof-lite `for ... in list` invariants/list lengths (D052), and
-reverse boolean operator methods `op_rand`/`op_ror` (D053). M4
+(D051), proof-lite `for ... in list` invariants/list lengths (D052),
+reverse boolean operator methods `op_rand`/`op_ror` (D053), and proof-lite
+`match` modeling (D054). M4
 packaging and polish is complete; deferred work is tracked in
 [docs/plan.md](docs/plan.md) and [docs/handover.md](docs/handover.md).
 
@@ -61,7 +62,7 @@ Measured on the current host (2026-12-25): `cargo test --workspace` passes
 `rust_native.rs` tests, 3 `wasm.rs` tests, 5 CLI `cache.rs` tests, 6 CLI
 `strip.rs` tests, 5 CLI `manifest.rs` tests, 7 CLI `fmt.rs` tests, 7 CLI
 `m0.rs` integration tests, 1 oracle suite test over 32 cases, 1 trace suite
-test over 16 cases, 1 prove suite test over 31 cases, 5 test-runner tests over 2
+test over 16 cases, 1 prove suite test over 34 cases, 5 test-runner tests over 2
 golden cases plus `--list`/`-k`/no-match/usage coverage); `cargo fmt --all --
 --check` is clean. Fixtures: 92 UI cases, 17
 run cases, native snake->Rust interop goldens (including the two-bridge
@@ -276,7 +277,7 @@ snake prelude. Full decisions are in
    post-M4 directions.
 3. [docs/design.md](docs/design.md) — language, pipeline, toolchain, and
    deliberate non-goals.
-4. [docs/decisions.md](docs/decisions.md) — decision audit trail (D001–D053).
+4. [docs/decisions.md](docs/decisions.md) — decision audit trail (D001–D054).
 5. [docs/plan.md](docs/plan.md) — milestones with exit criteria.
 6. [docs/research-notes.md](docs/research-notes.md) — what was learned from the
    Blood, Rattle, Ahsare, and Rust sibling exploration that shaped the design.

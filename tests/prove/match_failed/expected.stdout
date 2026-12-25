@@ -1,0 +1,3 @@
+wrong_mode: ensures `result == 1`: failed
+negative_payload: ensures `result >= 0`: failed
+summary: 0 proved, 2 failed, 0 unknown

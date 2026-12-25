@@ -10,7 +10,9 @@
 //! - Only `Int` and `Bool` locals/parameters/literals, unary `-`/`not`,
 //!   linear `+`/`-` (and multiplication by a constant), comparisons,
 //!   `and`/`or` are modeled. Calls, non-linear multiplication, `/`, `%`,
-//!   strings, lists, structs, enums, and `match` are out of fragment.
+//!   strings, lists, structs, and user-call effects are out of fragment.
+//!   `match` on modeled enum/Option/Result values splits paths by variant
+//!   and binds modeled payloads (D054).
 //! - `Int` arithmetic is modeled as mathematical integers. `proved` therefore
 //!   means the clause cannot evaluate to false on any non-trapping execution
 //!   in the fragment; overflow traps are separately enforced at runtime.
@@ -28,8 +30,11 @@
 //!   lengths (`len(list)`, list-literal lengths, and arbitrary parameter
 //!   lengths) with an arbitrary fresh `Int`/`Bool` element symbol each
 //!   iteration; list elements and indexing remain out of fragment. A loop
-//!   without invariants makes the function `unknown`. `match` is out of
-//!   fragment (`unknown`).
+//!   without invariants makes the function `unknown`. `match` on a known
+//!   variant executes only that arm with its modeled payload; matching an
+//!   unknown-variant enum splits one path per arm with a discriminant
+//!   equality condition and arbitrary fresh modeled payload bindings. An
+//!   out-of-fragment scrutinee makes the state `unknown`.
 //! - No external SMT solver and no floating point are used; constants and
 //!   coefficients use checked 128-bit integers and exact rationals. Solver
 //!   limits turn into `unknown` rather than an unsound answer.
@@ -345,6 +350,21 @@ fn bf_le(lin: Lin) -> BF {
 /// they never collide with HIR `LocalId`s (which start at 0) or havoc/fresh
 /// ids (which start at `0x4000_0000`).
 const LIST_LEN_BASE: u32 = 0x3000_0000;
+/// Symbolic discriminant ids for unknown-variant enum parameters (D054).
+const ENUM_DISC_BASE: u32 = 0x2000_0000;
+
+#[derive(Clone, Debug)]
+struct EnumVal {
+    /// Known variant index for enum literals; `None` when the variant is
+    /// arbitrary (parameter or fresh havoc symbol).
+    variant: Option<u32>,
+    /// Symbolic discriminant for an unknown variant, constrained per match
+    /// arm.
+    disc: Option<Lin>,
+    /// Modeled payload fields when the variant is known; `None` entries are
+    /// out-of-fragment field values.
+    fields: Vec<Option<Sym>>,
+}
 
 #[derive(Clone, Debug)]
 enum Sym {
@@ -353,6 +373,9 @@ enum Sym {
     /// Only the list length is modeled; elements and indexing are out of
     /// fragment (D052).
     List(Lin),
+    /// Enum/Option/Result discriminant and (for known variants) payloads
+    /// (D054).
+    Enum(EnumVal),
 }
 
 fn eval_expr(expr: &Expr, env: &BTreeMap<u32, Sym>) -> Option<Sym> {
@@ -389,13 +412,19 @@ fn eval_expr(expr: &Expr, env: &BTreeMap<u32, Sym>) -> Option<Sym> {
             let right = eval_expr(rhs, env)?;
             eval_binary(*op, left, right)
         }
+        ExprKind::EnumLit {
+            variant, fields, ..
+        } => Some(Sym::Enum(EnumVal {
+            variant: Some(*variant),
+            disc: None,
+            fields: fields.iter().map(|field| eval_expr(field, env)).collect(),
+        })),
         ExprKind::Str(_)
         | ExprKind::ReverseCall { .. }
         | ExprKind::Clone { .. }
         | ExprKind::Field { .. }
         | ExprKind::Index { .. }
-        | ExprKind::StructLit { .. }
-        | ExprKind::EnumLit { .. } => None,
+        | ExprKind::StructLit { .. } => None,
     }
 }
 
@@ -545,14 +574,115 @@ impl<'a> ExecCtx<'a> {
             Sym::Int(_) => Sym::Int(Lin::var(self.fresh_var())),
             Sym::Bool(_) => Sym::Bool(BF::Var(self.fresh_var())),
             Sym::List(_) => Sym::List(Lin::var(self.fresh_var())),
+            Sym::Enum(_) => self.fresh_unknown_enum(),
+        }
+    }
+
+    fn fresh_unknown_enum(&mut self) -> Sym {
+        let id = self.fresh_var();
+        Sym::Enum(EnumVal {
+            variant: None,
+            disc: Some(Lin::var(id)),
+            fields: Vec::new(),
+        })
+    }
+
+    fn fresh_for_ty(&mut self, ty: &Ty) -> Option<Sym> {
+        match ty {
+            Ty::Int => Some(Sym::Int(Lin::var(self.fresh_var()))),
+            Ty::Bool => Some(Sym::Bool(BF::Var(self.fresh_var()))),
+            Ty::List(_) => Some(Sym::List(Lin::var(self.fresh_var()))),
+            Ty::Option(_) | Ty::Result(_, _) | Ty::Enum(_) => Some(self.fresh_unknown_enum()),
+            _ => None,
         }
     }
 
     fn fresh_local(&mut self, id: u32) -> Option<Sym> {
-        match self.function.locals.get(id as usize)?.ty {
-            Ty::Int => Some(Sym::Int(Lin::var(self.fresh_var()))),
-            Ty::Bool => Some(Sym::Bool(BF::Var(self.fresh_var()))),
-            _ => None,
+        let ty = self.function.locals.get(id as usize)?.ty.clone();
+        self.fresh_for_ty(&ty)
+    }
+
+    fn bind_match_arm(
+        &mut self,
+        state: &mut State,
+        arm: &crate::hir::MatchArm,
+        payload: Option<&[Option<Sym>]>,
+    ) {
+        for (index, &binding) in arm.bindings.iter().enumerate() {
+            let sym = match payload {
+                Some(fields) => fields.get(index).and_then(|field| field.clone()),
+                None => match self.function.locals.get(binding as usize) {
+                    Some(local) => self.fresh_for_ty(&local.ty),
+                    None => None,
+                },
+            };
+            match sym {
+                Some(sym) => {
+                    state.env.insert(binding, sym);
+                }
+                None => {
+                    state.env.remove(&binding);
+                }
+            }
+        }
+    }
+
+    fn exec_match(
+        &mut self,
+        scrutinee: &Expr,
+        arms: &[crate::hir::MatchArm],
+        states: Vec<State>,
+    ) -> Flow {
+        let mut normal = Vec::new();
+        let mut breaks = Vec::new();
+        let mut continues = Vec::new();
+        for state in states {
+            if !state.ok {
+                normal.push(state.unknown());
+                continue;
+            }
+            let Some(Sym::Enum(value)) = eval_expr(scrutinee, &state.env) else {
+                normal.push(state.unknown());
+                continue;
+            };
+            match value.variant {
+                Some(variant) => {
+                    let Some(arm) = arms.iter().find(|arm| arm.variant == variant) else {
+                        normal.push(state.unknown());
+                        continue;
+                    };
+                    let mut arm_state = state;
+                    self.bind_match_arm(&mut arm_state, arm, Some(&value.fields));
+                    let flow = self.exec_stmts(&arm.body, vec![arm_state]);
+                    normal.extend(flow.normal);
+                    breaks.extend(flow.breaks);
+                    continues.extend(flow.continues);
+                }
+                None => {
+                    let Some(disc) = value.disc else {
+                        normal.push(state.unknown());
+                        continue;
+                    };
+                    for arm in arms {
+                        let Some(eq) = disc_eq(&disc, arm.variant) else {
+                            normal.push(state.clone().unknown());
+                            continue;
+                        };
+                        let mut arm_state = state.clone();
+                        arm_state.path = bf_and(vec![arm_state.path, eq]);
+                        self.bind_match_arm(&mut arm_state, arm, None);
+                        let flow = self.exec_stmts(&arm.body, vec![arm_state]);
+                        normal.extend(flow.normal);
+                        breaks.extend(flow.breaks);
+                        continues.extend(flow.continues);
+                    }
+                }
+            }
+        }
+        Flow {
+            normal,
+            breaks,
+            continues,
         }
     }
 
@@ -961,10 +1091,17 @@ impl<'a> ExecCtx<'a> {
                     ..Flow::default()
                 }
             }
-            Stmt::Match { .. } => Flow {
-                normal: states.into_iter().map(State::unknown).collect(),
-                ..Flow::default()
-            },
+            Stmt::Match {
+                scrutinee, arms, ..
+            } => {
+                if states.len() >= MAX_STATES {
+                    return Flow {
+                        normal: states.into_iter().map(State::unknown).collect(),
+                        ..Flow::default()
+                    };
+                }
+                self.exec_match(scrutinee, arms, states)
+            }
             Stmt::Break(_) => Flow {
                 breaks: states,
                 ..Flow::default()
@@ -1162,6 +1299,11 @@ impl<'a> ExecCtx<'a> {
     }
 }
 
+fn disc_eq(disc: &Lin, variant: u32) -> Option<BF> {
+    let diff = disc.add_const(-(variant as i128))?;
+    Some(bf_and(vec![bf_le(diff.clone()), bf_le(diff.neg()?)]))
+}
+
 fn expr_has_no_user_call(expr: &Expr) -> bool {
     match &expr.kind {
         ExprKind::Int(_) | ExprKind::Bool(_) | ExprKind::Str(_) | ExprKind::Local(_) => true,
@@ -1249,7 +1391,7 @@ fn analyze_function(function: &Function) -> FunctionAnalysis {
     let mut initial_env = BTreeMap::new();
     for &param in &function.params {
         let local = &function.locals[param as usize];
-        match local.ty {
+        match &local.ty {
             Ty::Int => {
                 initial_env.insert(param, Sym::Int(Lin::var(param)));
             }
@@ -1258,6 +1400,16 @@ fn analyze_function(function: &Function) -> FunctionAnalysis {
             }
             Ty::List(_) => {
                 initial_env.insert(param, Sym::List(Lin::var(LIST_LEN_BASE + param)));
+            }
+            Ty::Option(_) | Ty::Result(_, _) | Ty::Enum(_) => {
+                initial_env.insert(
+                    param,
+                    Sym::Enum(EnumVal {
+                        variant: None,
+                        disc: Some(Lin::var(ENUM_DISC_BASE + param)),
+                        fields: Vec::new(),
+                    }),
+                );
             }
             _ => {}
         }

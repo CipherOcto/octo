@@ -20,8 +20,8 @@ M3.20 proof-lite whole-local compound assignment and swap modeling (D048),
 M3.21 proof-lite whole-local parallel-assignment modeling (D049), and M3.22
 boolean operator overloading (D050), and M3.23 proof-lite range-`for`
 invariant modeling (D051), and M3.24 proof-lite `for ... in list` invariants
-and list lengths (D052), and M3.25 reverse boolean operator methods
-`op_rand`/`op_ror` (D053).**
+and list lengths (D052), M3.25 reverse boolean operator methods
+`op_rand`/`op_ror` (D053), and M3.26 proof-lite `match` modeling (D054).**
 The compiler handles the core typed
 language, structs, enums, `match`, prelude `Option`/`Result`, `List[T]`, owned
 `Str`, moves/`.clone()`, `ref`/`mut ref` parameter borrowing, struct and enum
@@ -42,7 +42,7 @@ host-compatible runtime archive, and native Rust ABI interop through
 from the same textual IR (`--library --target wasm32-unknown-unknown`). It
 compiles natively via textual LLVM IR and also runs on a MIR trace/oracle
 interpreter. See `docs/decisions.md` for the decision audit trail
-(D001–D053).
+(D001–D054).
 
 ## Where we left off
 
@@ -641,6 +641,15 @@ typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
   short-circuit; built-in Bool short-circuit unchanged. Canonical
   details/tests: `docs/decisions.md` D053.
 
+### Proof-lite `match` slice (D054)
+
+- Proof-lite models `match` on modeled enum/`Option`/`Result` values:
+  known-variant literals run only their arm with modeled payload bindings,
+  while unknown-variant values split one path per arm with a discriminant
+  equality condition and fresh modeled bindings; out-of-fragment scrutinees
+  and unmodeled bindings used by an arm remain `unknown`. Canonical
+  details/tests: `docs/decisions.md` D054.
+
 ### M3 additions
 
 - **Front end** (`diag.rs`, `lexer.rs`, `ast.rs`, `parser.rs`):
@@ -1113,9 +1122,9 @@ operator overloading (D044), reverse operator dispatch plus automatic `!=`
 compound-assignment binary operator fallback (D047), proof-lite whole-local
 compound/swap modeling (D048), proof-lite whole-local parallel-assignment
 modeling (D049), boolean operator overloading (D050), and proof-lite
-range-`for` invariant modeling (D051), and proof-lite `for ... in list`
-list-length/invariant modeling (D052), and reverse boolean operator methods
-(D053). Re-run
+range-`for` invariant modeling (D051), proof-lite `for ... in list`
+list-length/invariant modeling (D052), reverse boolean operator methods
+(D053), and proof-lite `match` modeling (D054). Re-run
 `./scripts/ci.sh` after changes;
 keep module object caching
 deferred until real module boundaries exist. The freestanding wasm32 exporter
@@ -1133,10 +1142,11 @@ design/plan/handover in the same change.
 - Closures; traits, reverse in-place/unary operators, field/list-element
   targets for overloaded compound operators, short-circuit user `and`/`or`,
   or overloading built-in types, tuple/pattern destructuring, and user
-  generics (D037–D053). Proof-lite still treats list element values/indexing,
-  `match`, field/index place updates, `/`/`%`/non-linear arithmetic,
-  strings/structs/enums, and user-call effects as out of fragment
-  (D048/D049/D051/D052).
+  generics (D037–D054). Proof-lite still treats list element values/indexing,
+  match scrutinees on fields/calls/`.clone()`, enum equality/discriminant
+  inspection, field/index place updates, `/`/`%`/non-linear arithmetic,
+  strings/structs, and user-call effects as out of fragment
+  (D048/D049/D051/D052/D054).
 - User-defined generics and monomorphization.
 - Separate CFG MIR (deferred past M3; structured MIR + `Check` suffices).
 - Module object cache (needs module boundaries). Native executable
@@ -1151,8 +1161,9 @@ design/plan/handover in the same change.
   proof-lite whole-local compound/swap modeling (D048), proof-lite
   whole-local parallel-assignment modeling (D049), boolean operator
   overloading (D050), proof-lite range-`for` invariant modeling (D051), and
-  proof-lite `for ... in list` invariants/list lengths (D052), and reverse
-  boolean operator methods (D053) are done.
+  proof-lite `for ... in list` invariants/list lengths (D052), reverse
+  boolean operator methods (D053), and proof-lite `match` modeling (D054)
+  are done.
 - CI follow-ups: Windows/macOS runners, sanitizers, coverage, Cargo/apt
   caching, aarch64, and running the workflow on a hosted remote (no remote
   exists here).

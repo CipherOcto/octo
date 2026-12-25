@@ -1,0 +1,8 @@
+classify_option: ensures `result >= 0`: proved
+classify_result: ensures `result >= 0`: proved
+assign_through: ensures `result >= 0`: proved
+literal_some: ensures `result == 5`: proved
+known_user_enum: ensures `result == true`: proved
+unknown_bool_payload: ensures `result == true`: proved
+str_err_payload: ensures `result == true`: proved
+summary: 7 proved, 0 failed, 0 unknown

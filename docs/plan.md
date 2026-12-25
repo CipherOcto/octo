@@ -115,8 +115,9 @@ fallback in M3.19/D047, and proof-lite whole-local compound/swap modeling in
 M3.20/D048, proof-lite whole-local parallel-assignment modeling in
 M3.21/D049, boolean operator overloading in M3.22/D050, and proof-lite
 range-`for` invariant modeling in M3.23/D051, and proof-lite `for ... in list`
-list-length/invariant modeling in M3.24/D052, and reverse boolean operator
-methods in M3.25/D053; closures remain deferred), as do user generics.
+list-length/invariant modeling in M3.24/D052, reverse boolean operator
+methods in M3.25/D053, and proof-lite `match` modeling in M3.26/D054;
+closures remain deferred), as do user generics.
 
 ## M3 — Contracts and proof-lite (complete, 2026-12-24)
 
@@ -775,6 +776,24 @@ operand with a `Bool` left operand, reusing the D045 `ReverseCall` path.
   cases, 16 trace cases, 31 prove cases.
 - Deferred: short-circuit user boolean operators, reverse unary/in-place
   methods, built-in overloading, traits/dynamic dispatch.
+
+## M3.26 — Proof-lite `match` modeling (D054) — complete
+
+Goal: model `match` on modeled enum/`Option`/`Result` values with variant
+tracking and path-sensitive arms while keeping out-of-fragment scrutinees and
+payloads `unknown`.
+
+- Known-variant literals execute only their arm with modeled payload
+  bindings; unknown-variant parameters split one path per arm using a
+  discriminant equality condition and arbitrary fresh payload bindings.
+  Unmodeled payload bindings and out-of-fragment scrutinees yield `unknown`.
+  Canonical details/tests: `docs/decisions.md` D054.
+- Exit (measured 2026-12-25): prove fixtures `match_proved`, `match_failed`,
+  `match_unknown`; full gate (host `clang-19`): 72 compiler unit tests, 92 UI
+  cases, 17 run cases, 32 oracle cases, 16 trace cases, 34 prove cases.
+- Deferred: matching on fields/calls/`.clone()`, enum equality/discriminant
+  inspection, payload preservation across repeated matches, affine-enum move
+  effects, nested enum payloads, and user-call effects.
 
 ## M4 — Packaging and polish
 

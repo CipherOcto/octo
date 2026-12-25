@@ -1,0 +1,23 @@
+enum Mode:
+    Fast
+    Slow(Int)
+
+def wrong_mode(m: Mode) -> Int:
+    ensures result == 1
+    match m:
+        case Mode.Fast:
+            return 1
+        case Mode.Slow(v):
+            return 2
+
+def negative_payload(o: Option[Int]) -> Int:
+    ensures result >= 0
+    match o:
+        case Some(v):
+            return v
+        case None:
+            return 0
+
+def main():
+    print(wrong_mode(Mode.Fast))
+    print(negative_payload(None))

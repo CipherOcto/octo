@@ -1,0 +1,75 @@
+enum Flag:
+    On(Bool)
+    Off
+
+def classify_option(o: Option[Int]) -> Int:
+    ensures result >= 0
+    match o:
+        case Some(v):
+            return v - v
+        case None:
+            return 0
+
+def classify_result(r: Result[Int, Bool]) -> Int:
+    ensures result >= 0
+    match r:
+        case Ok(v):
+            return v - v
+        case Err(flag):
+            if flag:
+                return 1
+            return 0
+
+def assign_through(o: Option[Int]) -> Int:
+    ensures result >= 0
+    x = -1
+    match o:
+        case Some(v):
+            x = v - v
+        case None:
+            x = 2
+    return x
+
+def literal_some() -> Int:
+    ensures result == 5
+    o = Some(5)
+    match o:
+        case Some(v):
+            return v
+        case None:
+            return 0
+
+def known_user_enum() -> Bool:
+    ensures result == True
+    f = Flag.On(False)
+    match f:
+        case Flag.On(b):
+            return not b
+        case Flag.Off:
+            return False
+
+def unknown_bool_payload(f: Flag) -> Bool:
+    ensures result == True
+    match f:
+        case Flag.On(b):
+            return b or not b
+        case Flag.Off:
+            return True
+
+def str_err_payload() -> Bool:
+    ensures result == True
+    r: Result[Int, Str] = Ok(3)
+    match r:
+        case Ok(v):
+            return v == 3
+        case Err(msg):
+            return False
+
+def main():
+    print(classify_option(Some(1)))
+    print(classify_result(Err(True)))
+    print(assign_through(None))
+    print(literal_some())
+    print(known_user_enum())
+    print(unknown_bool_payload(Flag.Off))
+    print(str_err_payload())

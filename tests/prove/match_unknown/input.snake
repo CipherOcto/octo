@@ -1,0 +1,25 @@
+def make_option(flag: Bool) -> Option[Int]:
+    if flag:
+        return Some(1)
+    return None
+
+def via_call(flag: Bool) -> Int:
+    ensures result >= 0
+    o = make_option(flag)
+    match o:
+        case Some(v):
+            return 1
+        case None:
+            return 0
+
+def err_payload(r: Result[Int, Str]) -> Bool:
+    ensures result == True
+    match r:
+        case Ok(v):
+            return True
+        case Err(msg):
+            return len(msg) == 0
+
+def main():
+    print(via_call(True))
+    print(err_payload(Ok(1)))

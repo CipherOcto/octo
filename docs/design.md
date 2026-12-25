@@ -337,9 +337,13 @@ def main():
   exit); range-`for` models once-evaluated bounds and the hidden iteration
   counter (D051), and `for ... in list` models list lengths with an arbitrary
   fresh `Int`/`Bool` element per iteration (D052; list elements/indexing stay
-  out of fragment). Loops without invariants, `match`, calls, non-linear
-  multiplication, `/`, `%`, strings, list elements, and aggregates are out of
-  fragment and yield `unknown`. The solver is in-tree
+  out of fragment). `match` on modeled enum/`Option`/`Result` values executes
+  a known variant's arm with modeled payload bindings, or splits unknown-
+  variant matches into one path per arm with a discriminant equality
+  condition and arbitrary fresh modeled payload bindings (D054); out-of-
+  fragment scrutinees yield `unknown`. Loops without invariants, calls,
+  non-linear multiplication, `/`, `%`, strings, list elements, and aggregates
+  are out of fragment and yield `unknown`. The solver is in-tree
   and deterministic (exact rational Fourier–Motzkin elimination plus
   branch-and-bound integer search with `i64` variable bounds, checked `i128`
   arithmetic, and expansion/node limits that return `unknown`).

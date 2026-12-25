@@ -2094,3 +2094,42 @@ Solution implemented in the driver/compiler:
 - **Deferred:** proof-lite modeling of list element values/indexing, `match`,
   field/index place updates, `/`/`%`/non-linear arithmetic,
   strings/structs/enums, and user-call effects.
+
+## D054 — Proof-lite `match` modeling — 2026-12-25 — accepted, measured
+
+- **Surface/fragment:** proof-lite now models `match` on `Option[T]`,
+  `Result[T, E]`, and user enums when the scrutinee evaluates to a modeled
+  enum value. Enum-like symbols carry either a known variant index with
+  optionally modeled payload fields (from `EnumLit`: `Some`/`None`, `Ok`/
+  `Err`, and enum constructors) or an unknown variant with a fresh symbolic
+  discriminant. Function parameters of enum/`Option`/`Result` type start as
+  unknown-variant symbols. An out-of-fragment scrutinee (for example a call
+  result, field access, or `.clone()`) leaves the state `unknown`.
+- **Semantics:** a known-variant scrutinee executes only the matching arm and
+  binds modeled payload fields to their symbols; a binding whose field type
+  is out of fragment (such as `Str`) is unmodeled. An unknown-variant
+  scrutinee splits into one path per arm with the discriminant equality
+  condition `disc == variant` and arbitrary fresh modeled payload bindings
+  per arm (a conservative over-approximation; repeated matches may use
+  independent binding symbols). Arm `return`/`break`/`continue` flows
+  propagate normally, and `match` statements remain included in loop
+  modification collection. Unmodeled payload bindings used by an arm make
+  that path `unknown`.
+- **Implementation:** `prove.rs` adds `Sym::Enum(EnumVal)`, enum-literal
+  evaluation, unknown-variant enum parameter symbols (reserved discriminant
+  ids `0x2000_0000 + LocalId`), `fresh_for_ty`/`bind_match_arm`/`exec_match`
+  and a `disc_eq` path-condition helper; no HIR/MIR/LLVM/interpreter/
+  borrow-checker changes are involved.
+- **Tests (measured 2026-12-25):** prove fixtures `match_proved` (Option/
+  Result/user-enum unknown variants, payload arithmetic, local mutation
+  through arms, known-variant literal extraction, Bool payload logic, known
+  `Ok` with an unmodeled `Str` `Err` field), `match_failed` (wrong variant
+  result and negative payload counterexamples), and `match_unknown` (call-
+  result scrutinee and unmodeled `Str` binding used by an arm); full
+  workspace suite and `cargo fmt --all -- --check` pass (host `clang-19`:
+  72 compiler unit tests, 92 UI cases, 17 run cases, 32 oracle cases, 16
+  trace cases, 34 prove cases).
+- **Deferred:** matching on fields/calls/`.clone()`, enum equality and
+  discriminant inspection, payload preservation across repeated matches,
+  affine-enum move effects, and nested enum payloads beyond fresh modeled
+  bindings.

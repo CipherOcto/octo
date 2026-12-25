@@ -1,0 +1,3 @@
+wrong_elem: ensures `result == 0`: failed
+wrong_distinct: ensures `result == 0`: failed
+summary: 0 proved, 2 failed, 0 unknown

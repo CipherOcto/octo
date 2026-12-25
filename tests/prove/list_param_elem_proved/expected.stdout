@@ -1,0 +1,7 @@
+same_elem: ensures `result == true`: proved
+cancel_elem: ensures `result == 0`: proved
+bool_elem: ensures `result == true`: proved
+distinct_elems: ensures `result == xs[0] + xs[1] - xs[0]`: proved
+str_elem_len: ensures `result == len(ss[0])`: proved
+literal_still_known: ensures `result == 5`: proved
+summary: 6 proved, 0 failed, 0 unknown

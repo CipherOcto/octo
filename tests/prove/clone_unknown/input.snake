@@ -7,11 +7,11 @@ def clone_call() -> Int:
     ys = xs.clone()
     return ys[0]
 
-def clone_param_elem(xs: List[Int]) -> Int:
-    ensures result >= 0
+def clone_param_elem(xs: List[Str]) -> Bool:
+    ensures result == True
     ys = xs.clone()
-    return ys[0]
+    return ys[0] == "a"
 
 def main():
     print(clone_call())
-    print(clone_param_elem([1]))
+    print(clone_param_elem(["a"]))

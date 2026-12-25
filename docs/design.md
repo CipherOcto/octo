@@ -337,10 +337,11 @@ def main():
   exit); range-`for` models once-evaluated bounds and the hidden iteration
   counter (D051), and `for ... in list` models list lengths with an arbitrary
   fresh `Int`/`Bool` element per iteration (D052). Pure list literals retain
-  modeled element symbols for constant-index reads (D057), and constant-index
-  places update literal-backed lists (D058); parameter lists and symbolic
-  indices stay out of fragment. `match` on modeled enum/`Option`/`Result`
-  values executes
+  modeled element symbols for constant-index reads (D057), constant-index
+  places update literal-backed lists (D058), and constant-index reads of
+  parameter lists yield deterministic arbitrary scalar element symbols (D061);
+  parameter-list writes and symbolic indices stay out of fragment. `match` on
+  modeled enum/`Option`/`Result` values executes
   a known variant's arm with modeled payload bindings, or splits unknown-
   variant matches into one path per arm with a discriminant equality
   condition and arbitrary fresh modeled payload bindings (D054); out-of-
@@ -352,8 +353,9 @@ def main():
   preserves a modeled value for reads and `match` scrutinees (D059), and
   string values model byte length plus concatenation (`len`, `+`, `+=`, D060)
   while string equality remains out of fragment. Loops without invariants,
-  calls, non-linear multiplication, `/`, `%`, string equality, and symbolic
-  list indexing are out of fragment and yield `unknown`.
+  calls, non-linear multiplication, `/`, `%`, string equality, symbolic list
+  indexing, and aggregate/nested list element reads are out of fragment and
+  yield `unknown`.
   The solver is in-tree
   and deterministic (exact rational Fourier–Motzkin elimination plus
   branch-and-bound integer search with `i64` variable bounds, checked `i128`

@@ -11,7 +11,9 @@
 //!   linear `+`/`-` (and multiplication by a constant), comparisons,
 //!   `and`/`or` are modeled. Calls, non-linear multiplication, `/`, `%`,
 //!   string equality, and user-call effects are out of fragment; string
-//!   values model byte length and concatenation (D060). `match` on modeled
+//!   values model byte length and concatenation (D060). Constant-index reads
+//!   of parameter lists produce deterministic arbitrary element symbols for
+//!   modeled scalar element types (D061). `match` on modeled
 //!   enum/Option/Result values splits paths by variant and binds modeled
 //!   payloads (D054). Struct literals and nested field reads/writes are
 //!   modeled with field-symbol structs (D055). Pure list literals retain
@@ -366,6 +368,11 @@ const LIST_LEN_BASE: u32 = 0x3000_0000;
 const ENUM_DISC_BASE: u32 = 0x2000_0000;
 /// Symbolic byte-length ids for string parameters (D060).
 const STR_LEN_BASE: u32 = 0x2800_0000;
+/// Deterministic element-symbol ids for constant-index reads of parameter
+/// lists (`LIST_ELEM_BASE + param * LIST_INDEX_MAX + index`, D061).
+const LIST_ELEM_BASE: u32 = 0x6000_0000;
+const LIST_PARAM_MAX: u32 = 1024;
+const LIST_INDEX_MAX: u32 = 4096;
 
 #[derive(Clone, Debug)]
 struct ListVal {
@@ -374,6 +381,9 @@ struct ListVal {
     /// Modeled element symbols for pure list literals; `None` when element
     /// contents are unknown (parameters, havoc, out-of-fragment literals).
     items: Option<Vec<Option<Sym>>>,
+    /// Element type for parameter-backed lists, used for deterministic
+    /// constant-index element symbols (D061).
+    elem_ty: Option<Ty>,
 }
 
 #[derive(Clone, Debug)]
@@ -427,9 +437,14 @@ fn eval_expr(expr: &Expr, env: &BTreeMap<u32, Sym>) -> Option<Sym> {
         }
         ExprKind::ListLit(items) => {
             if items.iter().all(expr_has_no_user_call) {
+                let elem_ty = match &expr.ty {
+                    Ty::List(inner) => Some((**inner).clone()),
+                    _ => None,
+                };
                 Some(Sym::List(ListVal {
                     len: Lin::constant(items.len() as i128),
                     items: Some(items.iter().map(|item| eval_expr(item, env)).collect()),
+                    elem_ty,
                 }))
             } else {
                 None
@@ -468,7 +483,6 @@ fn eval_expr(expr: &Expr, env: &BTreeMap<u32, Sym>) -> Option<Sym> {
             let Sym::List(list) = eval_expr(base, env)? else {
                 return None;
             };
-            let items = list.items?;
             let Sym::Int(value) = eval_expr(index, env)? else {
                 return None;
             };
@@ -477,12 +491,42 @@ fn eval_expr(expr: &Expr, env: &BTreeMap<u32, Sym>) -> Option<Sym> {
                 return None;
             }
             let index = usize::try_from(index).ok()?;
-            items.get(index)?.clone()
+            if let Some(items) = &list.items {
+                return items.get(index)?.clone();
+            }
+            let elem_ty = list.elem_ty.as_ref()?;
+            let var = list_param_elem_var(&list.len, index)?;
+            match elem_ty {
+                Ty::Int => Some(Sym::Int(Lin::var(var))),
+                Ty::Bool => Some(Sym::Bool(BF::Var(var))),
+                Ty::Str => Some(Sym::Str(Lin::var(var))),
+                _ => None,
+            }
         }
         ExprKind::Str(value) => Some(Sym::Str(Lin::constant(value.len() as i128))),
         ExprKind::Clone { expr } => eval_expr(expr, env),
         ExprKind::ReverseCall { .. } => None,
     }
+}
+
+fn list_param_elem_var(len: &Lin, index: usize) -> Option<u32> {
+    if len.constant != 0 || len.coeffs.len() != 1 {
+        return None;
+    }
+    let (&var_id, &coef) = len.coeffs.iter().next()?;
+    if coef != 1 {
+        return None;
+    }
+    let param = var_id.checked_sub(LIST_LEN_BASE)?;
+    if param >= LIST_PARAM_MAX {
+        return None;
+    }
+    let index = u32::try_from(index).ok()?;
+    if index >= LIST_INDEX_MAX {
+        return None;
+    }
+    let offset = param.checked_mul(LIST_INDEX_MAX)?.checked_add(index)?;
+    LIST_ELEM_BASE.checked_add(offset)
 }
 
 fn eval_binary(op: BinOp, left: Sym, right: Sym) -> Option<Sym> {
@@ -721,9 +765,10 @@ impl<'a> ExecCtx<'a> {
         match sym {
             Sym::Int(_) => Sym::Int(Lin::var(self.fresh_var())),
             Sym::Bool(_) => Sym::Bool(BF::Var(self.fresh_var())),
-            Sym::List(_) => Sym::List(ListVal {
+            Sym::List(list) => Sym::List(ListVal {
                 len: Lin::var(self.fresh_var()),
                 items: None,
+                elem_ty: list.elem_ty.clone(),
             }),
             Sym::Enum(_) => self.fresh_unknown_enum(),
             Sym::Struct(value) => {
@@ -751,9 +796,10 @@ impl<'a> ExecCtx<'a> {
         match ty {
             Ty::Int => Some(Sym::Int(Lin::var(self.fresh_var()))),
             Ty::Bool => Some(Sym::Bool(BF::Var(self.fresh_var()))),
-            Ty::List(_) => Some(Sym::List(ListVal {
+            Ty::List(inner) => Some(Sym::List(ListVal {
                 len: Lin::var(self.fresh_var()),
                 items: None,
+                elem_ty: Some((**inner).clone()),
             })),
             Ty::Option(_) | Ty::Result(_, _) | Ty::Enum(_) => Some(self.fresh_unknown_enum()),
             Ty::Str => Some(Sym::Str(Lin::var(self.fresh_var()))),
@@ -1700,12 +1746,13 @@ fn analyze_function<'a>(function: &'a Function, defs: TypeDefs<'a>) -> FunctionA
             Ty::Bool => {
                 initial_env.insert(param, Sym::Bool(BF::Var(param)));
             }
-            Ty::List(_) => {
+            Ty::List(inner) => {
                 initial_env.insert(
                     param,
                     Sym::List(ListVal {
                         len: Lin::var(LIST_LEN_BASE + param),
                         items: None,
+                        elem_ty: Some((**inner).clone()),
                     }),
                 );
             }

@@ -2324,3 +2324,36 @@ Solution implemented in the driver/compiler:
 - **Deferred:** string contents/equality/indexing, non-negativity axioms for
   lengths without `requires`, parameter/symbolic list elements, and user-call
   effects.
+
+## D061 — Proof-lite parameter-list element reads — 2026-12-25 — accepted, measured
+
+- **Surface/fragment:** constant-index reads of parameter-backed lists
+  (`xs[0]`) now yield arbitrary deterministic element symbols for modeled
+  scalar element types (`Int`, `Bool`, `Str` length). Repeated reads of the
+  same parameter and index share a symbol, while different indices/parameters
+  remain distinct. Pure list literals keep their D057 element symbols.
+  `List[Option[_]]`/nested-list elements, symbolic indices, writes to
+  parameter lists, and out-of-range deterministic ids stay `unknown`.
+- **Semantics:** the element symbol id is
+  `0x6000_0000 + param * 4096 + index` for `ListId` parameters (`param <
+  1024`, constant `index < 4096`); non-trapping semantics allows reads to
+  model arbitrary element values without a length-bound obligation. Element
+  type kinds follow the typed `List[T]` element type; mutating a parameter
+  list element still requires literal-backed contents (`items: Some`) and is
+  therefore `unknown`.
+- **Implementation:** `prove.rs` adds `ListVal::elem_ty`, deterministic
+  `list_param_elem_var`, and extends the `ExprKind::Index` read path; no
+  HIR/MIR/LLVM/interpreter/borrow-checker changes are involved.
+- **Tests (measured 2026-12-25):** prove fixtures `list_param_elem_proved`
+  (same-element reflexivity, cancellation, Bool law, distinct indices, `Str`
+  element length, literal reads unchanged), `list_param_elem_failed`
+  (arbitrary element and distinct-index counterexamples), and
+  `list_param_elem_unknown` (`Option` element match, nested lists, symbolic
+  index); the `clone_unknown/clone_param_elem` fixture was retargeted to
+  `List[Str]` element equality to keep out-of-fragment coverage; full
+  workspace suite and `cargo fmt --all -- --check` pass (host `clang-19`: 72
+  compiler unit tests, 92 UI cases, 17 run cases, 32 oracle cases, 16 trace
+  cases, 55 prove cases).
+- **Deferred:** symbolic-index list elements, nested/aggregate element types,
+  parameter-list element mutation, bounds reasoning, non-negativity axioms,
+  and user-call effects.

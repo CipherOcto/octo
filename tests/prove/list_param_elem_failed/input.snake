@@ -1,0 +1,11 @@
+def wrong_elem(xs: List[Int]) -> Int:
+    ensures result == 0
+    return xs[0]
+
+def wrong_distinct(xs: List[Int]) -> Int:
+    ensures result == 0
+    return xs[0] - xs[1]
+
+def main():
+    print(wrong_elem([1]))
+    print(wrong_distinct([1, 2]))

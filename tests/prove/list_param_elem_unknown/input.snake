@@ -1,0 +1,20 @@
+def option_elem(xs: List[Option[Int]]) -> Int:
+    ensures result >= 0
+    match xs[0]:
+        case Some(v):
+            return 1
+        case None:
+            return 0
+
+def nested_list(xs: List[List[Int]]) -> Int:
+    ensures result >= 0
+    return len(xs[0])
+
+def symbolic_index(xs: List[Int], i: Int) -> Int:
+    ensures result >= 0
+    return xs[i] + 0
+
+def main():
+    print(option_elem([Some(1)]))
+    print(nested_list([[1]]))
+    print(symbolic_index([1], 0))

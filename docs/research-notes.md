@@ -138,6 +138,27 @@ Python compatibility and multiple execution backends early.
   only explicit `extern "C"` symbols are stable cross-language entry points;
   everything else is private to the unit. No Rust compiler source was copied.
 
+## Native Rust ABI investigation (D026–D028)
+
+- Inspected rustc 1.96.0 LLVM IR for `#[unsafe(no_mangle)] pub fn` functions
+  (default Rust ABI) on x86-64 Linux: `i64` maps to `i64`, `bool` to
+  `zeroext i1`, borrowed `&str` to two arguments `(ptr, i64)`, and symbols are
+  unmangled. `unsafe extern "Rust" { #[link_name = "..."] fn ...; }` in a Rust
+  caller compiles and links against a Rust `cdylib` exporting those symbols.
+- Measured `#[repr(Rust)]` aggregates and `String` to judge scope: a 16-byte
+  struct was passed as two `i64`s, another 16-byte struct was passed by `ptr
+  align 8`, 16-byte returns used `ptr sret([16 x i8]) align 8`, `String` is
+  24 bytes, and `Option<i64>`/`Result<i64,i64>` are 16 bytes. Because these
+  conventions and the `String` allocator are compiler-version-specific, the
+  prototype native profile is pinned to Rust 1.96.0 x86-64 Linux and supports
+  only `Int`, `Bool`, and borrowed `Str` parameters with `Int`/`Bool`/`None`
+  returns. Owned `Str` returns remain on the stable C ABI.
+- The generated native crate uses `unsafe extern "Rust"` with `#[link_name]`
+  and public wrappers over the snake archive, so Rust consumers depend on it
+  as a normal Cargo path package without `extern "C"` or `#[repr(C)]` glue.
+  This is idea-level integration only; no Rust compiler source or std code was
+  copied.
+
 ## Synthesis that produced this design
 
 - Start with one front end, one typed IR, one native LLVM backend, and one HIR
@@ -150,10 +171,13 @@ Python compatibility and multiple execution backends early.
   a bounded fragment later, always with honest `proved`/`unknown`/`failed`.
 - Keep ownership simple: moves, explicit clones, parameter-only references, no
   lifetime annotations, no GC.
-- Keep FFI narrow: after M3, add only the stable-C-ABI Rust bridge in both
+- Keep FFI narrow: after M3, add the stable-C-ABI Rust bridge in both
   directions (D016–D024): `extern "C":`/`export "C"`, `Int`/`Bool`/`Str`,
   explicit `--link` for snake->Rust, and library-mode internal linkage plus a
-  host-compatible runtime archive for Rust->snake; defer Cargo automation,
-  callbacks, and richer ABI types.
+  host-compatible runtime archive for Rust->snake; then add a pinned native
+  Rust ABI (`export "Rust"`/`extern "Rust"`, D026–D028) with borrowed `&str`
+  and generated Rust crates, keeping the C ABI as the stable boundary for
+  owned strings and cross-version use; defer manifest-driven Cargo discovery,
+  callbacks, richer ABI types, and threads.
 - Defer everything else: proof assistant, Python compatibility, multiple
   backends, self-hosting, WASM, rich stdlib, async, general C FFI.

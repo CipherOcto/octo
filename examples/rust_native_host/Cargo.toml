@@ -1,0 +1,10 @@
+[package]
+name = "snake-rust-native-host"
+version = "0.0.1"
+edition = "2024"
+rust-version = "1.96"
+
+[dependencies]
+snake_rust_native_library = { path = "../rust_native_crate" }
+
+[workspace]

@@ -806,3 +806,129 @@ Solution implemented in the driver/compiler:
   `cdylib` shared library built with `panic = "abort"` and passed via
   `--link`; this decision narrows the executable's dynamic export surface, it
   does not add a new ABI or change `snake_*` runtime semantics.
+
+## D026 — Native Rust ABI mode: research findings and contract — 2026-12-25 — accepted, measured
+
+- Question: can snake and Rust interoperate through Rust's native calling
+  convention and plain Rust types without going through `extern "C"` /
+  `#[repr(C)]` / `SnakeStr` shims, in both directions?
+- Measured on the pinned host (Rust 1.96.0 `ac68faa20`, 2026-05-25, LLVM
+  22.1.2, `x86_64-unknown-linux-gnu`; Clang 19.1.7): with
+  `#[unsafe(no_mangle)] pub fn` (default Rust ABI) rustc emits unmangled
+  symbols and:
+  - `fn(i64, i64) -> i64` -> `define i64 @f(i64, i64)`;
+  - `fn(bool) -> bool` -> `define zeroext i1 @f(i1 zeroext)`;
+  - `fn(&str) -> i64` -> `define i64 @f(ptr, i64)` (two separate args, not a
+    struct argument);
+  - `unsafe extern "Rust" { #[link_name = "f"] fn f(...); }` compiles and
+    links directly against a `cdylib` exporting `f`, and calling `f` from a
+    Rust host works (measured `caller-ok`, exit 0).
+- Measured limits that keep the slice small: `#[repr(Rust)]` aggregate layout
+  and passing convention are not simple. On this host a 16-byte struct
+  `{i64, i64}` was passed as two `i64`s, a 16-byte `{bool, i64, bool}` was
+  passed as `ptr align 8`, 16-byte returns used `ptr sret([16 x i8]) align 8`,
+  `String` is 24 bytes, and `Option<i64>`/`Result<i64,i64>` are 16 bytes.
+  `String` ownership also depends on the Rust global allocator. Mapping
+  aggregates or owned Rust strings would couple snake to unstable layout and
+  allocator internals, so they are not in this slice.
+- Native Rust ABI contract (pinned profile
+  `rust-1.96.0-x86_64-unknown-linux-gnu`, recorded in generated crates as
+  `SNAKE_NATIVE_ABI`):
+  - `Int` <-> `i64`; `Bool` <-> `bool` with `zeroext i1`;
+  - `Str` is supported only as a borrowed parameter and maps to Rust `&str`,
+    lowered as two LLVM arguments `(ptr, i64)` in declaration/call/wrapper
+    signatures; a non-owned snake `%T.Str` is built from the borrowed view;
+  - return types are `Int`, `Bool`, or omitted/`None` (`()`); owned `Str`
+    returns are rejected with `E0009` ("use `export \"C\"`/`extern \"C\"` for
+    owned `Str` returns");
+  - `ref`/`mut ref` parameters and `List`, structs, enums, `Option`, `Result`
+    are rejected with `E0009`; `main`/`snake_`-prefixed export names remain
+    reserved. `export "Rust"` names that are Rust keywords are rejected so the
+    generated Rust crate has valid item names;
+  - Rust ABI declarations emit `declare ... @name(ptr, i64)` and calls pass
+    two arguments; Rust-only programs emit no `%T.CStr` type. The interpreter
+    and proof-lite boundaries for extern calls are unchanged (native execution
+    is authoritative; `trace`/`test` report the extern-call boundary).
+- Surface syntax reuses the existing forms with a new ABI string:
+  `extern "Rust":` blocks of bodyless `def` declarations and
+  `export "Rust" def name(...):` functions alongside the C forms. `"C"` and
+  `"Rust"` are the only accepted ABIs; an unsupported ABI remains `E0009`
+  (fixtures `extern_abi`/`export_abi` now use `"System"`). No `unsafe` is
+  introduced in snake programs beyond this declaration/export bridge.
+- Honest boundary: Rust's native ABI is not a stable cross-compiler ABI.
+  This mode is pinned to the measured host profile, not claimed stable across
+  rustc versions or targets. The C ABI (D016–D025) remains the stable,
+  version-independent recipe and the only path for owned `Str` returns.
+
+## D027 — `--rust-crate`: generated native Rust crate for snake exports — 2026-12-25 — accepted
+
+- `snake build <file> --rust-crate <dir>` (implies `--library`) emits a
+  self-contained native Rust package in `<dir>`:
+  - `Cargo.toml`: package `snake_<sanitized-stem>` (lowercase ASCII letters,
+    digits, `_`; always `snake_` prefixed), edition 2024, `rust-version =
+    "1.96"`, standalone `[workspace]`;
+  - `build.rs`: links `static=<package>` and `static=snake_runtime_host` from
+    `<crate>/lib/`;
+  - `src/lib.rs`: one `unsafe extern "Rust"` block with `#[link_name = "..."]`
+    declarations for the unmangled snake export symbols, public `#[inline]`
+    `pub fn` wrappers with plain Rust types (`i64`, `bool`, `&str`, `()`), and
+    `pub const SNAKE_NATIVE_ABI = "rust-1.96.0-x86_64-unknown-linux-gnu"`;
+  - `lib/lib<package>.a`: the library-mode snake archive (deterministic
+    `snake.o` member, internal snake symbols, D022) and
+    `lib/libsnake_runtime_host.a`: the host-compatible runtime archive.
+- Consumers use the generated crate like any Rust library:
+  `snake_library = { path = "..." }`, then
+  `snake_library::native_add(20, 22)`. There is no `extern "C"` or
+  `#[repr(C)]` shim in generated code. Two generated crates with colliding
+  internal snake helpers both link into one Cargo host without symbol
+  clashes; each crate carries the same host runtime archive, and the linker
+  extracts the single runtime object once (measured with `library.snake` and
+  `library_b.snake` in one host: `native-rust-ok`, exit 0).
+- Usage errors are explicit: `--rust-crate` cannot be combined with `-o` or
+  `--link` (exit 2); missing directory value is a usage error (exit 2); a file
+  with no `export "Rust"` functions fails with exit 1 and does not create the
+  crate directory. Only `export "Rust"` functions are bound in the generated
+  crate; `export "C"` functions remain in the archive for C-ABI consumers.
+  The compiler does not invoke Cargo or discover manifests (`--rust-crate` only
+  writes files); the test suite invokes `cargo` explicitly to validate the
+  generated package as a real path dependency.
+- Snake -> Rust native workflow: ordinary Rust functions annotated
+  `#[unsafe(no_mangle)]` with the Rust ABI are built as a `cdylib` with
+  `panic = "abort"` and passed to `snake build`/`run --link`; snake declares
+  them in `extern "Rust":`. Existing link/symbol hygiene (D018/D025) applies
+  unchanged: the executable exports only the runtime C ABI to the shared
+  library.
+
+## D028 — Native Rust ABI tests, examples, and measured verification — 2026-12-25 — accepted, measured
+
+- Examples: `examples/rust_native_library.snake` + `examples/rust_native_host/`
+  (Cargo host depending on `../rust_native_crate`, generated by
+  `snake build --rust-crate`; `examples/rust_native_crate/` is git-ignored);
+  `examples/rust_native_bridge/` (standalone Cargo `cdylib` with plain
+  `#[unsafe(no_mangle)] pub fn` items) + `examples/rust_native_interop.snake`
+  (`extern "Rust":`).
+- Fixtures/tests:
+  - `tests/rust_native/{library.snake,library_b.snake,extern_input.snake,
+    bridge.rs,expected.ll,extern_expected.ll,extern_expected.stdout}`;
+  - `crates/cli/tests/rust_native.rs`: snake calling the native Rust cdylib
+    (`run`, `build` + run from another directory, interpreter boundary),
+    generated crate consumed by a Cargo host depending on two generated
+    crates, exact library/extern IR snapshots (no `%T.CStr`), and
+    `--rust-crate` usage/error cases;
+  - parser/resolver unit tests for `"Rust"` declarations/exports, rejected
+    owned `Str` returns, Rust keyword export names, references, and
+    unsupported types; `rust_crate.rs` unit test for safe package names;
+  - UI diagnostics `rust_abi_str_return` and `rust_export_keyword`; the
+    existing `extern_abi`/`export_abi` fixtures now use `"System"` as the
+    unsupported ABI. `m0.rs` help expectations include `--rust-crate <dir>`.
+- Measured on this host (2026-12-25): `cargo test --workspace` passes 45
+  compiler unit tests, 5 `interop.rs` tests, 2 `rust_to_snake.rs` tests, 3
+  `rust_native.rs` tests, 7 `m0.rs` tests, 1 oracle suite (16 cases), 1 trace
+  suite (4 cases), 1 prove suite (6 cases), and 1 test-runner suite (2 cases);
+  UI cases are 22, run cases remain 4. Both native examples were run manually
+  (`42 / true / 11` from snake calling Rust; `native rust host: ok` from the
+  Cargo host consuming a generated crate). `cargo fmt --all -- --check` is
+  clean. No performance timings are recorded.
+- Still deferred: aggregates/enums/`Option`/`Result` in the native ABI,
+  owned `Str` returns on the native ABI, Rust version detection/refusal beyond
+  the documented profile, Cargo/manifest discovery, and callbacks/threads.

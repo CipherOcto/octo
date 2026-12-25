@@ -60,6 +60,56 @@ fn is_extern_abi_type(ty: &Ty) -> bool {
     matches!(ty, Ty::Int | Ty::Bool | Ty::Str)
 }
 
+/// Return types for the native Rust ABI mode (D026): owned `Str` returns are
+/// not mapped, because Rust `String` is allocator- and layout-bound.
+fn is_rust_abi_ret_type(ty: &Ty) -> bool {
+    matches!(ty, Ty::None | Ty::Int | Ty::Bool)
+}
+
+/// Rust keywords that cannot be used as generated crate item names.
+fn is_rust_keyword(name: &str) -> bool {
+    matches!(
+        name,
+        "as" | "async"
+            | "await"
+            | "break"
+            | "const"
+            | "continue"
+            | "crate"
+            | "dyn"
+            | "else"
+            | "enum"
+            | "extern"
+            | "false"
+            | "fn"
+            | "for"
+            | "if"
+            | "impl"
+            | "in"
+            | "let"
+            | "loop"
+            | "match"
+            | "mod"
+            | "move"
+            | "mut"
+            | "pub"
+            | "ref"
+            | "return"
+            | "self"
+            | "Self"
+            | "static"
+            | "struct"
+            | "super"
+            | "trait"
+            | "true"
+            | "type"
+            | "unsafe"
+            | "use"
+            | "where"
+            | "while"
+    )
+}
+
 /// Resolve names and check types, returning a typed HIR program or every
 /// diagnostic found, sorted by source location.
 pub fn resolve(program: &Program, sources: &[String]) -> Result<hir::Program, Vec<Diagnostic>> {
@@ -133,7 +183,7 @@ pub fn resolve(program: &Program, sources: &[String]) -> Result<hir::Program, Ve
     for (index, function) in program.functions.iter().enumerate() {
         let mut accepted = accept(&function.name, function.name_span, &mut diags);
         if let Some(export) = &function.export {
-            if export.abi != "C" {
+            if export.abi != "C" && export.abi != "Rust" {
                 diags.push(
                     Diagnostic::new(
                         Code::Extern,
@@ -141,19 +191,34 @@ pub fn resolve(program: &Program, sources: &[String]) -> Result<hir::Program, Ve
                         format!("unsupported export ABI `{}`", export.abi),
                     )
                     .with_hint(
-                        "only `export \"C\" def ...` is supported; Rust callers use the C ABI",
+                        "only `export \"C\"` and `export \"Rust\"` are supported; use `\"C\"` for C ABI or `\"Rust\"` for the native Rust ABI",
                     ),
                 );
                 accepted = false;
             }
-            if function.name == "main" {
+            if export.abi == "Rust" && is_rust_keyword(&function.name) {
                 diags.push(
                     Diagnostic::new(
                         Code::Extern,
                         function.name_span,
-                        "`main` cannot be exported as a C-ABI symbol",
+                        format!(
+                            "export name `{}` is a Rust keyword and cannot be a native Rust function name",
+                            function.name
+                        ),
                     )
-                    .with_hint("export a separate function and call it from the Rust host"),
+                    .with_hint("rename the snake function so generated Rust code is valid"),
+                );
+                accepted = false;
+            }
+            if function.name == "main" {
+                let message = if export.abi == "Rust" {
+                    "`main` cannot be exported as a native Rust symbol"
+                } else {
+                    "`main` cannot be exported as a C-ABI symbol"
+                };
+                diags.push(
+                    Diagnostic::new(Code::Extern, function.name_span, message)
+                        .with_hint("export a separate function and call it from the Rust host"),
                 );
                 accepted = false;
             } else if function.name.starts_with("snake_") {
@@ -204,7 +269,7 @@ pub fn resolve(program: &Program, sources: &[String]) -> Result<hir::Program, Ve
         accepted_externs[index] = accepted;
     }
     for block in &program.externs {
-        if block.abi != "C" {
+        if block.abi != "C" && block.abi != "Rust" {
             diags.push(
                 Diagnostic::new(
                     Code::Extern,
@@ -212,7 +277,7 @@ pub fn resolve(program: &Program, sources: &[String]) -> Result<hir::Program, Ve
                     format!("unsupported extern ABI `{}`", block.abi),
                 )
                 .with_hint(
-                    "only `extern \"C\":` is supported; wrap Rust functions in a C-ABI helper",
+                    "only `extern \"C\":` and `extern \"Rust\":` are supported; wrap other ABIs in a C-ABI helper",
                 ),
             );
         }
@@ -319,15 +384,36 @@ pub fn resolve(program: &Program, sources: &[String]) -> Result<hir::Program, Ve
             None => Ty::None,
         };
         let exported = function.export.is_some();
-        if exported && ret_ty != Ty::None && !is_extern_abi_type(&ret_ty) {
+        let rust_export = function
+            .export
+            .as_ref()
+            .is_some_and(|export| export.abi == "Rust");
+        let ret_span = function
+            .ret
+            .as_ref()
+            .map(|ann| ann.span)
+            .unwrap_or(function.name_span);
+        if exported && rust_export && ret_ty != Ty::None && !is_rust_abi_ret_type(&ret_ty) {
+            let (message, hint) = if ret_ty == Ty::Str {
+                (
+                    "export return type `Str` is not supported by the native Rust ABI",
+                    "return `Int` or `Bool`, or use `export \"C\"` for owned `Str` returns",
+                )
+            } else {
+                (
+                    &format!(
+                        "export return type `{}` is not supported by the native Rust ABI",
+                        ret_ty.display()
+                    )[..],
+                    "supported Rust ABI types are `Int`, `Bool`, and borrowed `Str` parameters",
+                )
+            };
+            diags.push(Diagnostic::new(Code::Extern, ret_span, message).with_hint(hint));
+        } else if exported && !rust_export && ret_ty != Ty::None && !is_extern_abi_type(&ret_ty) {
             diags.push(
                 Diagnostic::new(
                     Code::Extern,
-                    function
-                        .ret
-                        .as_ref()
-                        .map(|ann| ann.span)
-                        .unwrap_or(function.name_span),
+                    ret_span,
                     format!(
                         "export return type `{}` is not supported by the C ABI bridge",
                         ret_ty.display()
@@ -341,28 +427,41 @@ pub fn resolve(program: &Program, sources: &[String]) -> Result<hir::Program, Ve
             let (ty, mode) = resolve_param_type(&param.ty, &struct_names, &enum_names, &mut diags);
             if exported {
                 if mode != ParamMode::Value {
+                    let hint = if rust_export {
+                        "native Rust ABI exports pass values by value; copy or return a value instead"
+                    } else {
+                        "C ABI exports pass values by value; copy or return a value instead"
+                    };
                     diags.push(
                         Diagnostic::new(
                             Code::Extern,
                             param.ty.span,
                             format!("exported parameter `{}` cannot be a reference", param.name),
                         )
-                        .with_hint(
-                            "C ABI exports pass values by value; copy or return a value instead",
-                        ),
+                        .with_hint(hint),
                     );
                 } else if ty != Ty::None && !is_extern_abi_type(&ty) {
-                    diags.push(
-                        Diagnostic::new(
-                            Code::Extern,
-                            param.ty.span,
+                    let (message, hint) = if rust_export {
+                        (
+                            format!(
+                                "exported parameter `{}` has unsupported Rust ABI type `{}`",
+                                param.name,
+                                ty.display()
+                            ),
+                            "supported Rust ABI types are `Int`, `Bool`, and `Str`",
+                        )
+                    } else {
+                        (
                             format!(
                                 "exported parameter `{}` has unsupported C ABI type `{}`",
                                 param.name,
                                 ty.display()
                             ),
+                            "supported export types are `Int`, `Bool`, and `Str`",
                         )
-                        .with_hint("supported export types are `Int`, `Bool`, and `Str`"),
+                    };
+                    diags.push(
+                        Diagnostic::new(Code::Extern, param.ty.span, message).with_hint(hint),
                     );
                 }
             }
@@ -404,15 +503,33 @@ pub fn resolve(program: &Program, sources: &[String]) -> Result<hir::Program, Ve
             Some(ann) => resolve_type_ann(ann, false, &struct_names, &enum_names, &mut diags),
             None => Ty::None,
         };
-        if ret_ty != Ty::None && !is_extern_abi_type(&ret_ty) {
+        let rust_extern = block.abi == "Rust";
+        let ret_span = function
+            .ret
+            .as_ref()
+            .map(|ann| ann.span)
+            .unwrap_or(function.name_span);
+        if rust_extern && ret_ty != Ty::None && !is_rust_abi_ret_type(&ret_ty) {
+            let (message, hint) = if ret_ty == Ty::Str {
+                (
+                    "extern return type `Str` is not supported by the native Rust ABI".to_string(),
+                    "return `Int` or `Bool`, or use `extern \"C\"` for owned `Str` returns",
+                )
+            } else {
+                (
+                    format!(
+                        "extern return type `{}` is not supported by the native Rust ABI",
+                        ret_ty.display()
+                    ),
+                    "supported Rust ABI types are `Int`, `Bool`, and borrowed `Str` parameters",
+                )
+            };
+            diags.push(Diagnostic::new(Code::Extern, ret_span, message).with_hint(hint));
+        } else if !rust_extern && ret_ty != Ty::None && !is_extern_abi_type(&ret_ty) {
             diags.push(
                 Diagnostic::new(
                     Code::Extern,
-                    function
-                        .ret
-                        .as_ref()
-                        .map(|ann| ann.span)
-                        .unwrap_or(function.name_span),
+                    ret_span,
                     format!(
                         "extern return type `{}` is not supported by the C ABI bridge",
                         ret_ty.display()
@@ -425,27 +542,40 @@ pub fn resolve(program: &Program, sources: &[String]) -> Result<hir::Program, Ve
         for param in &function.params {
             let (ty, mode) = resolve_param_type(&param.ty, &struct_names, &enum_names, &mut diags);
             if mode != ParamMode::Value {
+                let hint = if rust_extern {
+                    "native Rust ABI passes values by value; copy or pass an owned aggregate"
+                } else {
+                    "pass values by value; use a Rust bridge for mutable state"
+                };
                 diags.push(
                     Diagnostic::new(
                         Code::Extern,
                         param.ty.span,
                         format!("extern parameter `{}` cannot be a reference", param.name),
                     )
-                    .with_hint("pass values by value; use a Rust bridge for mutable state"),
+                    .with_hint(hint),
                 );
             } else if !is_extern_abi_type(&ty) {
-                diags.push(
-                    Diagnostic::new(
-                        Code::Extern,
-                        param.ty.span,
+                let (message, hint) = if rust_extern {
+                    (
+                        format!(
+                            "extern parameter `{}` has unsupported Rust ABI type `{}`",
+                            param.name,
+                            ty.display()
+                        ),
+                        "supported Rust ABI types are `Int`, `Bool`, and `Str`",
+                    )
+                } else {
+                    (
                         format!(
                             "extern parameter `{}` has unsupported C ABI type `{}`",
                             param.name,
                             ty.display()
                         ),
+                        "supported extern types are `Int`, `Bool`, and `Str`",
                     )
-                    .with_hint("supported extern types are `Int`, `Bool`, and `Str`"),
-                );
+                };
+                diags.push(Diagnostic::new(Code::Extern, param.ty.span, message).with_hint(hint));
             }
             params.push(ParamSig {
                 name: param.name.clone(),
@@ -457,7 +587,6 @@ pub fn resolve(program: &Program, sources: &[String]) -> Result<hir::Program, Ve
         if accepted_externs[index] {
             extern_by_name.insert(function.name.clone(), index as ExternId);
         }
-        let _ = block;
         extern_sigs.push(ExternSig { params, ret_ty });
     }
 
@@ -3233,7 +3362,7 @@ mod tests {
     #[test]
     fn rejects_unsupported_exports() {
         let diags =
-            resolve_str("export \"Rust\" def f(x: Int) -> Int:\n    return x\n").unwrap_err();
+            resolve_str("export \"System\" def f(x: Int) -> Int:\n    return x\n").unwrap_err();
         assert!(
             diags
                 .iter()
@@ -3274,6 +3403,61 @@ mod tests {
         );
     }
 
+    #[test]
+    fn resolves_native_rust_abi_declarations_and_exports() {
+        let hir = resolve_str(
+            "extern \"Rust\":\n    def native_len(text: Str) -> Int\n\nexport \"Rust\" def native_not(flag: Bool) -> Bool:\n    return not flag\n",
+        )
+        .unwrap();
+        assert_eq!(hir.externs.len(), 1);
+        assert_eq!(hir.externs[0].abi, "Rust");
+        assert_eq!(hir.externs[0].params, vec![Ty::Str]);
+        assert_eq!(hir.externs[0].ret_ty, Ty::Int);
+        assert_eq!(hir.functions[0].export_abi.as_deref(), Some("Rust"));
+        assert_eq!(hir.functions[0].ret_ty, Ty::Bool);
+        assert!(
+            hir.functions.iter().any(|function| function.name == "main"),
+            "export-only Rust ABI file receives a synthetic main"
+        );
+    }
+
+    #[test]
+    fn rejects_unsupported_native_rust_abi_declarations() {
+        let diags = resolve_str(
+            "extern \"Rust\":\n    def bad(x: Str) -> Str\n\ndef main():\n    print(0)\n",
+        )
+        .unwrap_err();
+        assert!(diags.iter().any(|d| d.code == Code::Extern
+            && d.message.contains("not supported by the native Rust ABI")));
+        let diags = resolve_str("export \"Rust\" def bad(text: Str) -> Str:\n    return text\n")
+            .unwrap_err();
+        assert!(diags.iter().any(|d| d.code == Code::Extern
+            && d.message.contains("not supported by the native Rust ABI")));
+        let diags =
+            resolve_str("export \"Rust\" def fn(x: Int) -> Int:\n    return x\n").unwrap_err();
+        assert!(
+            diags
+                .iter()
+                .any(|d| d.code == Code::Extern && d.message.contains("Rust keyword"))
+        );
+        let diags = resolve_str(
+            "extern \"Rust\":\n    def bad(x: ref Int) -> Int\n\ndef main():\n    print(0)\n",
+        )
+        .unwrap_err();
+        assert!(
+            diags
+                .iter()
+                .any(|d| d.code == Code::Extern && d.message.contains("cannot be a reference"))
+        );
+        let diags = resolve_str("export \"Rust\" def bad(xs: List[Int]) -> Int:\n    return 0\n")
+            .unwrap_err();
+        assert!(
+            diags
+                .iter()
+                .any(|d| d.code == Code::Extern && d.message.contains("unsupported Rust ABI type"))
+        );
+    }
+
     fn resolves_extern_declarations_and_calls() {
         let hir = resolve_str(
             "extern \"C\":\n    def rs_add(a: Int, b: Int) -> Int\n    def rs_greet(name: Str) -> Str\n\ndef main():\n    print(rs_add(1, 2))\n    s = rs_greet(\"x\")\n    print(s)\n",
@@ -3291,7 +3475,7 @@ mod tests {
     #[test]
     fn rejects_unsupported_extern_declarations() {
         let diags =
-            resolve_str("extern \"Rust\":\n    def bad() -> Int\n\ndef main():\n    print(0)\n")
+            resolve_str("extern \"System\":\n    def bad() -> Int\n\ndef main():\n    print(0)\n")
                 .unwrap_err();
         assert!(
             diags

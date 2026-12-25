@@ -211,6 +211,39 @@ Explicitly deferred beyond this slice: automatic Cargo/manifest discovery, a
 published ABI helper crate, `List`/struct/enum ABI mappings, fallible
 error/status conventions, callbacks, and threads (D020/D024).
 
+## M3.7 — Native Rust ABI slice (complete, 2026-12-25)
+
+Goal: research and prototype native interop without the C ABI mechanism in
+both directions, while keeping the pinned-ABI risk explicit and auditable.
+
+- Research (D026): on Rust 1.96.0 x86-64 Linux, plain `#[unsafe(no_mangle)] pub
+  fn` functions use unmangled symbols and a native ABI where `i64`, `bool`
+  (`zeroext i1`), and borrowed `&str` (`ptr, i64`) are predictable, and
+  `unsafe extern "Rust"` declarations link directly without `extern "C"`.
+  `#[repr(Rust)]` aggregates use pointer/sret conventions and `String` is
+  allocator-bound, so those are excluded from the first slice.
+- `export "Rust"` and `extern "Rust":` surface forms with `E0009` validation:
+  `Int`/`Bool`, borrowed `Str` parameters, no owned `Str` returns, no
+  references/aggregates; Rust keyword export names rejected. IR uses
+  `(ptr, i64)` for borrowed `Str` and emits no `%T.CStr` for Rust-only code.
+- `snake build <file> --rust-crate <dir>` generates a self-contained native
+  Rust crate (`Cargo.toml`, `build.rs`, `src/lib.rs`, snake archive + host
+  runtime archive) exposing `export "Rust"` functions as ordinary Rust `pub
+  fn` items over `extern "Rust"` declarations (D027).
+- Exit: `cargo test --workspace` passes the native Rust ABI tests (snake ->
+  native Rust cdylib; generated crate consumed by a Cargo host depending on
+  two generated crates; exact IR snapshots; diagnostics), all prior suites
+  pass, both examples run manually, and `cargo fmt --all -- --check` is clean.
+  Measured 2026-12-25: 45 compiler unit tests, 5 `interop.rs` tests, 2
+  `rust_to_snake.rs` tests, 3 `rust_native.rs` tests, 7 `m0` tests, 22 UI
+  cases, 4 run cases, 16 oracle cases, 4 trace cases, 6 prove cases, 2
+  test-runner cases. No performance timings are recorded.
+
+Explicitly deferred beyond this slice: aggregates/enums/`Option`/`Result` and
+owned `Str` returns on the native ABI, exact rustc version refusal beyond the
+documented profile, manifest-driven Cargo discovery, callbacks, and threads.
+The C ABI remains the stable, version-independent interop boundary.
+
 ## M4 — Packaging and polish
 
 - Package manifest and module/object caching (keep it simple; measure first).

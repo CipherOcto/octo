@@ -1,0 +1,10 @@
+extern "Rust":
+    def native_add(a: Int, b: Int) -> Int
+    def native_not(flag: Bool) -> Bool
+    def native_len(text: Str) -> Int
+
+def main():
+    n = native_add(20, 22)
+    print(n)
+    print(native_not(False))
+    print(native_len("native rust"))

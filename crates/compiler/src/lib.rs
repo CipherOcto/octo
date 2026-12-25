@@ -24,6 +24,7 @@ pub mod mir;
 pub mod parser;
 pub mod prove;
 pub mod resolve;
+pub mod rust_crate;
 pub mod trap;
 
 use std::collections::HashMap;
@@ -106,6 +107,14 @@ pub fn emit_ll(program: &mir::Program) -> String {
 /// global (D021/D022).
 pub fn emit_library_ll(program: &mir::Program) -> String {
     llvm_ir::emit_library(program)
+}
+
+/// Generate a native Rust crate for `export "Rust"` functions (D026/D027).
+pub fn generate_rust_crate(
+    program: &mir::Program,
+    stem: &str,
+) -> Result<rust_crate::RustCrateFiles, String> {
+    rust_crate::generate_rust_crate(program, stem)
 }
 
 /// Convenience: source text straight to LLVM IR text.

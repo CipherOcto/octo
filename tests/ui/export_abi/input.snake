@@ -1,2 +1,2 @@
-export "Rust" def f(x: Int) -> Int:
+export "System" def f(x: Int) -> Int:
     return x

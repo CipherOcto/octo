@@ -1297,6 +1297,22 @@ mod tests {
         assert_eq!(err.code, Code::Syntax);
     }
 
+    #[test]
+    fn parses_native_rust_abi_declarations_and_exports() {
+        let program = parse_str(
+            "extern \"Rust\":\n    def native_add(a: Int, b: Int) -> Int\n    def native_len(text: Str) -> Int\n\nexport \"Rust\" def native_not(flag: Bool) -> Bool:\n    return not flag\n",
+        )
+        .unwrap();
+        assert_eq!(program.externs.len(), 1);
+        assert_eq!(program.externs[0].abi, "Rust");
+        assert_eq!(program.externs[0].functions.len(), 2);
+        assert_eq!(program.externs[0].functions[1].name, "native_len");
+        assert_eq!(program.functions.len(), 1);
+        let export = program.functions[0].export.as_ref().unwrap();
+        assert_eq!(export.abi, "Rust");
+        assert_eq!(program.functions[0].name, "native_not");
+    }
+
     fn parses_extern_block() {
         let program = parse_str(
             "extern \"C\":\n    def rs_add(a: Int, b: Int) -> Int\n    def rs_not(flag: Bool) -> Bool\n\ndef main():\n    print(rs_add(1, 2))\n",

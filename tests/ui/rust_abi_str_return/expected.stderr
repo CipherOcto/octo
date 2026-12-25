@@ -1,0 +1,6 @@
+error[E0009]: extern return type `Str` is not supported by the native Rust ABI
+  --> tests/ui/rust_abi_str_return/input.snake:2:31
+  help: return `Int` or `Bool`, or use `extern "C"` for owned `Str` returns
+error[E0009]: export return type `Str` is not supported by the native Rust ABI
+  --> tests/ui/rust_abi_str_return/input.snake:4:44
+  help: return `Int` or `Bool`, or use `export "C"` for owned `Str` returns

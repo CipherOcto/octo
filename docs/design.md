@@ -1,7 +1,7 @@
 # Design: snake (working name)
 
-Status: M0–M3 plus bidirectional Rust-interop slices (snake->Rust and
-Rust->snake) implemented (2026-12-25). This
+Status: M0–M3 plus bidirectional Rust-interop slices (C ABI and pinned native
+Rust ABI, including a generated native Rust crate) implemented (2026-12-25). This
 document is normative for the prototype; decisions that settle open questions
 are recorded in `docs/decisions.md` and summarized in `docs/handover.md`.
 
@@ -216,23 +216,33 @@ def main():
 
 ### 3.5 Rust interop boundary
 
-- **Direction and ABI:** both directions cross a stable C ABI only (D016,
-  D021). Rust exposes `#[unsafe(no_mangle)] pub extern "C"` wrappers; snake
-  exports `export "C" def ...` wrappers. `#[repr(Rust)]` and `extern "Rust"`
-  are never crossed. No unwinding, exceptions, callbacks, or threads cross the
-  boundary in this slice. Rust panics must abort (`panic = "abort"`), matching
-  snake's no-unwinding model.
-- **Snake -> Rust surface syntax:** top-level `extern "C":` blocks declare
-  bodyless functions (`def rs_add(a: Int, b: Int) -> Int`). The symbol name is
-  the declaration name verbatim; `main` and `snake_`-prefixed symbols are
-  rejected. `E0009` covers unsupported ABIs and ABI-incompatible
-  parameter/return types (D017).
+- **Direction and ABI:** two explicit ABI modes exist in both directions
+  (D016, D021, D026).
+  - **C ABI (stable recipe):** Rust exposes `#[unsafe(no_mangle)] pub extern
+    "C"` wrappers; snake uses `extern "C":` and `export "C" def ...`.
+  - **Native Rust ABI (pinned profile):** Rust exposes plain
+    `#[unsafe(no_mangle)] pub fn` items (the Rust calling convention, no
+    `#[repr(C)]` shim); snake uses `extern "Rust":` and `export "Rust" def
+    ...`. Rust's native ABI is not a stable cross-compiler ABI, so this mode is
+    pinned to the measured profile `rust-1.96.0-x86_64-unknown-linux-gnu`
+    (rustc 1.96.0, x86-64 Linux). It is not claimed stable across rustc
+    versions or targets; the C ABI remains the stable boundary and the only
+    path for owned `Str` returns.
+  No unwinding, exceptions, callbacks, or threads cross either boundary. Rust
+  panics must abort (`panic = "abort"`), matching snake's no-unwinding model.
+- **Snake -> Rust surface syntax:** top-level `extern "C":` / `extern
+  "Rust":` blocks declare bodyless functions (`def rs_add(a: Int, b: Int) ->
+  Int`). The symbol name is the declaration name verbatim; `main` and
+  `snake_`-prefixed symbols are rejected. `E0009` covers unsupported ABIs
+  (only `"C"` and `"Rust"` are accepted) and ABI-incompatible parameter/return
+  types (D017, D026).
 - **Rust -> snake surface syntax:** top-level `export "C" def name(params) ->
-  Type:` declares a normal snake function with a C-ABI wrapper using the
-  function name as the symbol (D021). Only `"C"` is accepted; `main` and
-  `snake_`-prefixed export names are rejected with `E0009`, as are reference
-  parameters and non-ABI types. Export-only files receive a synthetic empty
-  `main` for checking/executable mode; library artifacts omit `@main`.
+  Type:` and `export "Rust" def name(params) -> Type:` declare a normal snake
+  function plus an ABI wrapper using the function name as the symbol (D021,
+  D026). `main` and `snake_`-prefixed export names are rejected with `E0009`,
+  as are reference parameters and non-ABI types; native Rust export names that
+  are Rust keywords are also rejected. Export-only files receive a synthetic
+  empty `main` for checking/executable mode; library artifacts omit `@main`.
 - **Value mapping (D017, D021):** `Int` <-> `int64_t` / LLVM `i64`, `Bool`
   <-> C `bool` with `zeroext i1`, `None` return <-> `void`.
   - `Str` parameter in either direction is a borrowed `{ptr, len}` view
@@ -248,7 +258,18 @@ def main():
     returned buffer with `snake_free` and may call `snake_runtime_finish` after
     freeing all returns to check for snake leaks.
   Lists, structs, enums, `Option`, `Result`, and `ref`/`mut ref` parameters are
-  not ABI-mapped in this slice.
+  not ABI-mapped in either ABI mode.
+- **Native Rust ABI mapping (D026):** `Int` <-> Rust `i64`; `Bool` <-> Rust
+  `bool` (`zeroext i1`); a borrowed `Str` parameter <-> Rust `&str`, lowered as
+  two LLVM arguments `(ptr, i64)` in declarations, calls, and export wrappers
+  (no `%T.CStr`); `Str` returns are rejected (`E0009`) because Rust `String`
+  is allocator- and layout-bound; return/parameter types are otherwise limited
+  to `Int`, `Bool`, and borrowed `Str`. Rust `#[repr(Rust)]` aggregates,
+  enums, `Option`, `Result`, and `String` are deliberately out of this slice
+  after measuring their ABI lowering (`ptr`/sret conventions) on the pinned
+  compiler. Exported Rust ABI wrappers pass a non-owned snake `Str` for
+  borrowed `&str` inputs; no allocation or ownership transfer occurs in this
+  mode. Extern-call interpretation/proof boundaries are the same as for `"C"`.
 - **Linking snake -> Rust (D018, D025):** `snake build`/`snake run` accept
   repeatable `--link <library>` arguments after the snake object and before
   the runtime. Rust `cdylib` shared libraries are the supported recipe for
@@ -263,8 +284,8 @@ def main():
 - **Linking Rust -> snake (D022–D023):** `snake build <file> --library [-o
   <path>]` emits library-mode IR (no `@main`; all snake functions and
   drop/clone helpers `internal`; string/trap constants `private`; only explicit
-  `export "C"` wrappers global) and archives the single snake object as a
-  static archive (default `lib<stem>.a`). No runtime is bundled. `snake runtime
+  `export` wrappers global) and archives the single snake object as a static
+  archive (default `lib<stem>.a`). No runtime is bundled. `snake runtime
   --host -o <path>` writes the embedded host-compatible runtime archive built
   from the same `snake_*` implementation without the panic handler or
   `rust_eh_personality` shim. A Rust `std` host links snake library archives
@@ -272,6 +293,20 @@ def main():
   libraries and the host's own panic/unwind runtime coexist without symbol
   clashes and share one leak counter. `--library` cannot be combined with
   `--link`; `snake emit --emit=ll --library` prints the exact library-mode IR.
+- **Generated native Rust crate (D027):** `snake build <file> --rust-crate
+  <dir>` (implies `--library`) writes a self-contained Rust package for the
+  file's `export "Rust"` functions: `Cargo.toml` (package
+  `snake_<sanitized-stem>`, `rust-version = "1.96"`, standalone
+  `[workspace]`), `build.rs` linking the snake archive plus
+  `libsnake_runtime_host.a` from `<dir>/lib/`, and `src/lib.rs` with an
+  `unsafe extern "Rust"` block bound by `#[link_name]` to the unmangled snake
+  symbols, public `#[inline] pub fn` wrappers over plain Rust types, and
+  `pub const SNAKE_NATIVE_ABI = "rust-1.96.0-x86_64-unknown-linux-gnu"`. Rust
+  consumers add it as a Cargo path dependency and call
+  `snake_<stem>::name(...)` directly; no `extern "C"` or `#[repr(C)]` shim is
+  generated. `--rust-crate` rejects `-o`/`--link` and fails clearly when there
+  are no `export "Rust"` functions. The compiler writes files only and never
+  invokes Cargo or discovers manifests.
 - **Interpreter/proof boundary (D019):** native execution is authoritative.
   The MIR interpreter evaluates arguments and then reports a source-located
   `external function ... cannot be called by the interpreter; use native
@@ -280,13 +315,18 @@ def main():
   them remain `unknown` (`tests/prove/extern_unknown`); all snake runtime
   checks continue to run. Exported snake functions remain ordinary functions
   for the interpreter and proof-lite.
-- **Workflow (D020, D024):** `examples/rust_bridge/` is a standalone Cargo
-  `cdylib` example with a small `SnakeStr` ABI shim; `examples/rust_interop.snake`
-  calls it via `--link`. `examples/rust_library.snake` exports C-ABI functions
-  and `examples/rust_host.rs` is a standalone Rust `std` host using
-  `snake_free`/`snake_runtime_finish`. A first-party support crate, Cargo/
-  manifest automation, richer ABI types, and fallible error conventions remain
-  deferred.
+- **Workflow (D020, D024, D028):** `examples/rust_bridge/` is a standalone
+  Cargo `cdylib` example with a small `SnakeStr` ABI shim;
+  `examples/rust_interop.snake` calls it via `--link`.
+  `examples/rust_library.snake` exports C-ABI functions and
+  `examples/rust_host.rs` is a standalone Rust `std` host using
+  `snake_free`/`snake_runtime_finish`. Native Rust ABI examples:
+  `examples/rust_native_bridge/` + `examples/rust_native_interop.snake`, and
+  `examples/rust_native_library.snake` + `examples/rust_native_host/` (Cargo
+  host depending on the generated `examples/rust_native_crate/`, git-ignored).
+  A first-party support crate, manifest discovery, richer ABI types (including
+  owned `Str` returns on the native ABI), and fallible error conventions remain
+  deferred; the compiler does not invoke Cargo outside tests.
 
 ## 4. Pipeline
 
@@ -368,7 +408,11 @@ source(s) + imports/prelude
   signature calling the internal `@snake_fn_<name>` and converting borrowed/
   owned `Str` views (D021). Library-mode IR omits `@main`, marks every snake
   function and drop/clone helper `internal`, and leaves only export wrappers
-  and runtime C symbols visible (D022).
+  and runtime C symbols visible (D022). Native Rust ABI (`"Rust"`)
+  declarations use `zeroext i1` for `Bool` and expand borrowed `Str` to two
+  arguments `(ptr, i64)`; `export "Rust"` wrappers have that signature and
+  construct a non-owned `%T.Str` from the borrowed view; Rust-only programs
+  emit no `%T.CStr` (D026).
 
 ## 6. Bootstrap and runtime
 
@@ -423,13 +467,14 @@ source(s) + imports/prelude
       tests/prove.rs            # proof-lite verdict golden tests
       tests/runner.rs           # deterministic `snake test` golden tests
       tests/interop.rs          # native snake -> Rust cdylib bridge/ABI tests
-      tests/rust_to_snake.rs    # Rust std host + multi-library interop tests
+      tests/rust_to_snake.rs    # Rust std host + multi-library C-ABI tests
+      tests/rust_native.rs      # native Rust ABI cdylib + generated-crate tests
     compiler/
       build.rs                  # compiles + embeds full and host runtime archives
       src/
         lexer.rs  parser.rs  ast.rs  diag.rs
         resolve.rs  hir.rs  borrow.rs  lower.rs  mir.rs  trap.rs
-        prove.rs  interp.rs  llvm_ir.rs  driver.rs  lib.rs
+        prove.rs  interp.rs  llvm_ir.rs  driver.rs  rust_crate.rs  lib.rs
     runtime/
       src/lib.rs                # no_std staticlib: core + panic handler/shim
       src/host.rs               # host-compatible object (no panic handler)
@@ -440,6 +485,10 @@ source(s) + imports/prelude
   examples/rust_bridge/         # standalone Cargo cdylib ABI shim
   examples/rust_library.snake   # Rust -> snake exported C-ABI library example
   examples/rust_host.rs         # standalone Rust std host example
+  examples/rust_native_library.snake  # export "Rust" native crate example
+  examples/rust_native_host/    # Cargo host consuming generated native crate
+  examples/rust_native_bridge/  # cdylib with #[no_mangle] Rust ABI functions
+  examples/rust_native_interop.snake  # extern "Rust" example
   tests/
     run/<name>/                 # input.snake, expected.stdout/exit[/stderr]
     ui/<name>/                  # input.snake, expected.stderr or expected.ll
@@ -447,6 +496,7 @@ source(s) + imports/prelude
     trace/<name>/               # input.snake, expected.stdout/stderr/exit
     interop/                    # linked Rust-bridge native golden
     rust_to_snake/              # Rust host fixtures + library IR snapshot
+    rust_native/                # native Rust ABI fixtures + IR snapshots
   docs/
     decisions.md                # decision audit trail
 ```
@@ -472,10 +522,12 @@ path in trap strings) and snapshotted exactly.
 - Bazel, multiple compilers, a JIT, or a C99/AOT fallback path.
 - Self-hosting the compiler or runtime early.
 - Async, traits/macros, rich stdlib, package registry, formatter polish,
-  general C FFI beyond the narrow Rust/C-ABI bridge in §3.5, WASM, GPU/AI
-  features; user-defined generics, struct methods, and closures in M2.
-  Cargo/manifest automation, a first-party ABI crate, callbacks/threads,
-  fallible error conventions, and richer ABI types are deferred (D020, D024).
+  general C FFI beyond the narrow Rust/C-ABI and pinned native Rust ABI bridge
+  in §3.5, WASM, GPU/AI features; user-defined generics, struct methods, and
+  closures in M2. Manifest-driven Cargo automation, a first-party ABI crate,
+  callbacks/threads, fallible error conventions, and richer ABI types
+  (including aggregates or owned `Str` returns on the native Rust ABI) are
+  deferred (D020, D024, D026–D028).
 
 ## 9. Open decisions
 
@@ -545,6 +597,17 @@ Resolved during the reverse Rust->snake interop slice (rationale in
   measured test counts (D024).
 - snake->Rust executable dynamic export surface limited to the runtime C ABI
   via a version script, with multi-cdylib linking tests (D025).
+
+Resolved during the native Rust ABI slice (rationale in `docs/decisions.md`):
+
+- Native Rust ABI profile pinned to `rust-1.96.0-x86_64-unknown-linux-gnu`,
+  supported types (`Int`/`Bool`/borrowed `Str` parameters, no owned `Str`
+  returns), measured aggregate/`String` exclusions, and `export "Rust"` /
+  `extern "Rust"` validation (D026).
+- `snake build --rust-crate` generated crate layout/name/build script and
+  usage errors (D027).
+- Native ABI fixtures, Cargo host test, examples, and measured counts
+  (D028).
 
 Still open for later milestones:
 

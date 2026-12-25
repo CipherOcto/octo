@@ -1,0 +1,22 @@
+# Example snake library exported through the native Rust ABI (`export "Rust"`).
+#
+# Generate a native Rust crate and consume it as a normal path dependency:
+#   cargo run -q -p snake-cli -- build examples/rust_native_library.snake \
+#     --rust-crate examples/rust_native_crate
+#   cargo run --manifest-path examples/rust_native_host/Cargo.toml
+#
+# The generated crate exposes `snake_rust_native_library::native_add(...)`,
+# `native_not(...)`, and `native_len(...)` as ordinary Rust functions over
+# `extern "Rust"` declarations (no `extern "C"` or `#[repr(C)]`).
+
+def helper(x: Int) -> Int:
+    return x * 2
+
+export "Rust" def native_add(a: Int, b: Int) -> Int:
+    return helper(a) + b
+
+export "Rust" def native_not(flag: Bool) -> Bool:
+    return not flag
+
+export "Rust" def native_len(text: Str) -> Int:
+    return len(text)

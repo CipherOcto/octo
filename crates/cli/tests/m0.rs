@@ -225,6 +225,7 @@ fn help_lists_only_implemented_options() {
         "-o",
         "--link <library>",
         "--library",
+        "--rust-crate <dir>",
         "runtime --host",
     ] {
         assert!(

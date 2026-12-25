@@ -1,0 +1,5 @@
+extern "Rust":
+    def bad_extern(x: Str) -> Str
+
+export "Rust" def bad_export(text: Str) -> Str:
+    return text

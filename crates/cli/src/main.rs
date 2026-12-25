@@ -9,7 +9,9 @@ use snake_compiler::driver;
 use snake_compiler::interp;
 use snake_compiler::mir::Program;
 use snake_compiler::prove;
-use snake_compiler::{compile_to_hir, compile_to_mir, emit_library_ll, emit_ll};
+use snake_compiler::{
+    compile_to_hir, compile_to_mir, emit_library_ll, emit_ll, generate_rust_crate,
+};
 
 const HELP: &str = "\
 snake — Python-ish systems language prototype (M3 + Rust interop)
@@ -31,7 +33,9 @@ Options:
   -o <path>       Output path for `build` and `runtime`
   --link <library>  Link a static archive or shared library into `build`/`run` (repeatable)
   --library       With `build`/`emit`: library mode (no main, internal snake symbols,
-                  only explicit `export \"C\"` functions global; default output lib<stem>.a)
+                  only explicit `export` functions global; default output lib<stem>.a)
+  --rust-crate <dir>  With `build`: emit a native Rust crate (implies `--library`;
+                  binds `export \"Rust\"` functions; no `-o`/`--link`)
   --emit=ll       Stage to emit for `emit` (only `ll` is supported)
   -h, --help      Show this help
 
@@ -269,11 +273,23 @@ fn cmd_build(args: &[String]) -> ExitCode {
     let mut output: Option<PathBuf> = None;
     let mut links: Vec<PathBuf> = Vec::new();
     let mut library = false;
+    let mut rust_crate: Option<PathBuf> = None;
     let mut index = 0;
     while index < args.len() {
         let arg = args[index].as_str();
         if arg == "--library" {
             library = true;
+        } else if arg == "--rust-crate" {
+            index += 1;
+            let Some(value) = args.get(index) else {
+                eprintln!("error: `--rust-crate` requires a directory path");
+                return ExitCode::from(2);
+            };
+            if rust_crate.is_some() {
+                eprintln!("error: `--rust-crate` specified more than once");
+                return ExitCode::from(2);
+            }
+            rust_crate = Some(PathBuf::from(value));
         } else if arg == "-o" {
             index += 1;
             let Some(value) = args.get(index) else {
@@ -308,6 +324,15 @@ fn cmd_build(args: &[String]) -> ExitCode {
         eprintln!("error: `build` requires a source file");
         return ExitCode::from(2);
     };
+    if rust_crate.is_some() {
+        if output.is_some() {
+            eprintln!(
+                "error: `--rust-crate` writes the archive inside the crate directory; do not combine with `-o`"
+            );
+            return ExitCode::from(2);
+        }
+        library = true;
+    }
     if library && !links.is_empty() {
         eprintln!(
             "error: `--library` cannot be combined with `--link`; link snake libraries and the host runtime into the Rust host instead"
@@ -330,6 +355,13 @@ fn cmd_build(args: &[String]) -> ExitCode {
         Ok(program) => program,
         Err(code) => return code,
     };
+    if let Some(crate_dir) = rust_crate {
+        let stem = std::path::Path::new(path)
+            .file_stem()
+            .map(|stem| stem.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "library".to_string());
+        return build_rust_crate(&program, &stem, &crate_dir);
+    }
     let result = if library {
         let ir = emit_library_ll(&program);
         driver::compile_ll_to_library(&ir, &output)
@@ -344,6 +376,50 @@ fn cmd_build(args: &[String]) -> ExitCode {
             ExitCode::from(1)
         }
     }
+}
+
+fn build_rust_crate(program: &Program, stem: &str, crate_dir: &std::path::Path) -> ExitCode {
+    let generated = match generate_rust_crate(program, stem) {
+        Ok(generated) => generated,
+        Err(message) => {
+            eprintln!("error: {message}");
+            return ExitCode::from(1);
+        }
+    };
+    let lib_dir = crate_dir.join("lib");
+    let src_dir = crate_dir.join("src");
+    if let Err(error) =
+        std::fs::create_dir_all(&lib_dir).and_then(|()| std::fs::create_dir_all(&src_dir))
+    {
+        eprintln!(
+            "error: cannot create crate directory `{}`: {error}",
+            crate_dir.display()
+        );
+        return ExitCode::from(1);
+    }
+    let ir = emit_library_ll(program);
+    let archive = lib_dir.join(generated.archive_file_name());
+    if let Err(message) = driver::compile_ll_to_library(&ir, &archive) {
+        eprintln!("error: {message}");
+        return ExitCode::from(1);
+    }
+    if let Err(message) = driver::write_host_runtime(&lib_dir.join("libsnake_runtime_host.a")) {
+        eprintln!("error: {message}");
+        return ExitCode::from(1);
+    }
+    let files = [
+        ("Cargo.toml", &generated.cargo_toml),
+        ("build.rs", &generated.build_rs),
+        ("src/lib.rs", &generated.lib_rs),
+    ];
+    for (relative, contents) in files {
+        let path = crate_dir.join(relative);
+        if let Err(error) = std::fs::write(&path, contents) {
+            eprintln!("error: cannot write `{}`: {error}", path.display());
+            return ExitCode::from(1);
+        }
+    }
+    ExitCode::SUCCESS
 }
 
 fn cmd_run(args: &[String]) -> ExitCode {

@@ -3,7 +3,7 @@
 Date: 2026-12-25
 Repo: `/mnt/kingston/projects/tools/snake`
 State: **M0, M1, M2, and M3 complete and green, plus bidirectional post-M3
-Rust interop slices (D016–D024).** The compiler handles the core typed
+Rust interop slices (C ABI D016–D025 and pinned native Rust ABI D026–D028).** The compiler handles the core typed
 language, structs, enums, `match`, prelude `Option`/`Result`, `List[T]`, owned
 `Str`, moves/`.clone()`, `ref`/`mut ref` parameter borrowing, deterministic
 drops, source-located bounds/arithmetic traps, contracts
@@ -12,9 +12,11 @@ imports with an embedded snake prelude, runtime contract checks, in-tree
 proof-lite verdicts (`snake prove`), calling Rust `cdylib` bridges through
 `extern "C":` + `--link`, and exporting C-ABI snake functions to Rust `std`
 hosts through `export "C"` + library-mode static archives + the
-host-compatible runtime archive. It compiles natively via textual LLVM IR and
-also runs on a MIR trace/oracle interpreter. See `docs/decisions.md` for the
-decision audit trail (D001–D024).
+host-compatible runtime archive, and native Rust ABI interop through
+`export "Rust"` / `extern "Rust"` plus generated native Rust crates
+(`--rust-crate`). It compiles natively via textual LLVM IR and also runs on a
+MIR trace/oracle interpreter. See `docs/decisions.md` for the decision audit
+trail (D001–D028).
 
 ## Where we left off
 
@@ -100,6 +102,45 @@ typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
   fixtures `export_abi`, `export_reserved`, `export_types`; parser/resolver
   unit tests; `m0.rs` help checks updated. `libsnake_runtime_host.a` exports
   only `snake_*` symbols (no `rust_begin_unwind`/`rust_eh_personality`).
+
+### Native Rust ABI slice (D026–D028)
+
+- **Research/profile (D026):** measured on Rust 1.96.0 x86-64 Linux: plain
+  `#[unsafe(no_mangle)] pub fn` functions expose unmangled symbols with the
+  Rust ABI (`i64`; `bool` = `zeroext i1`; borrowed `&str` = two LLVM args
+  `ptr, i64`), and `unsafe extern "Rust"` declarations link directly to them.
+  `#[repr(Rust)]` structs use pointer/sret passing conventions and `String` is
+  allocator-bound, so the native ABI supports only `Int`, `Bool`, and borrowed
+  `Str` parameters with `Int`/`Bool`/`None` returns. The profile is pinned to
+  `rust-1.96.0-x86_64-unknown-linux-gnu` and is not claimed stable across
+  compilers/targets; owned `Str` returns stay on the C ABI.
+- **Surface/IR:** `extern "Rust":` blocks and `export "Rust" def ...` reuse
+  the existing syntax with `"Rust"` as a second accepted ABI (`"C"` and
+  `"Rust"`; unsupported ABIs remain `E0009`). Rust ABI declarations/wrappers
+  expand borrowed `Str` to `(ptr, i64)` and emit no `%T.CStr` for Rust-only
+  programs; export wrappers build a non-owned snake `Str` from the borrowed
+  view. `export "Rust"` validates Rust keyword names, rejects owned `Str`
+  returns, references, and non-ABI types. Interpreter/proof-limit behavior is
+  unchanged.
+- **Generated crate (D027):** `snake build <file> --rust-crate <dir>` (implies
+  `--library`) writes `Cargo.toml` (package `snake_<sanitized-stem>`,
+  `rust-version = "1.96"`, standalone `[workspace]`), `build.rs` (links the
+  snake archive + host runtime from `<dir>/lib/`), `src/lib.rs` (`unsafe
+  extern "Rust"` declarations with `#[link_name]`, public inline wrappers,
+  `SNAKE_NATIVE_ABI` const), `lib/lib<package>.a`, and
+  `lib/libsnake_runtime_host.a`. `-o`/`--link` conflicts, missing directory
+  values, and files with no `export "Rust"` functions fail clearly. The
+  compiler writes files only; no Cargo invocation in production paths.
+- **Examples/tests (D028):** `examples/rust_native_library.snake` +
+  `examples/rust_native_host/` (Cargo host depending on generated
+  `examples/rust_native_crate/`, git-ignored); `examples/rust_native_bridge/`
+  (standalone Cargo `cdylib` with plain `#[unsafe(no_mangle)] pub fn`) +
+  `examples/rust_native_interop.snake`; fixtures `tests/rust_native/`;
+  `crates/cli/tests/rust_native.rs` (native cdylib calls, generated crate used
+  by a Cargo host with two generated crates, exact IR snapshots with no
+  `%T.CStr`, usage errors); UI `rust_abi_str_return`, `rust_export_keyword`
+  (existing `extern_abi`/`export_abi` now use `"System"`); parser/resolver
+  unit tests; `rust_crate.rs` package-name test; `m0.rs` help check updated.
 
 ### M3 additions
 
@@ -190,6 +231,12 @@ cargo run -q -p snake-cli -- test tests/test/passing/input.snake
 cargo build --release --manifest-path examples/rust_bridge/Cargo.toml
 cargo run -q -p snake-cli -- run examples/rust_interop.snake \
   --link examples/rust_bridge/target/release/libsnake_bridge.so
+cargo build --release --manifest-path examples/rust_native_bridge/Cargo.toml
+cargo run -q -p snake-cli -- run examples/rust_native_interop.snake \
+  --link examples/rust_native_bridge/target/release/libsnake_native_bridge.so
+cargo run -q -p snake-cli -- build examples/rust_native_library.snake \
+  --rust-crate examples/rust_native_crate
+cargo run --manifest-path examples/rust_native_host/Cargo.toml
 mkdir -p /tmp/snake_example
 cargo run -q -p snake-cli -- build examples/rust_library.snake --library \
   -o /tmp/snake_example/libsnake_example.a
@@ -201,13 +248,14 @@ rustc --edition=2024 examples/rust_host.rs \
 /tmp/snake_example/host    # prints "rust host: ok"
 ```
 
-Measured: `cargo test --workspace` passes 41 compiler unit tests, 3
-`interop.rs` tests, 2 `rust_to_snake.rs` tests, 7 CLI `m0.rs` tests, 1 oracle
-suite test (16 cases), 1 trace suite test (4 cases), 1 prove suite test (6
-cases), and 1 test-runner suite test (2 cases); `cargo fmt --all -- --check`
-is clean. Fixtures: 20 UI cases, 4 run cases, native snake->Rust interop
-goldens (including the two-bridge fixture), and Rust->snake host/IR fixtures
-under `tests/rust_to_snake/`. The
+Measured: `cargo test --workspace` passes 45 compiler unit tests, 5
+`interop.rs` tests, 2 `rust_to_snake.rs` tests, 3 `rust_native.rs` tests, 7
+CLI `m0.rs` tests, 1 oracle suite test (16 cases), 1 trace suite test (4
+cases), 1 prove suite test (6 cases), and 1 test-runner suite test (2 cases);
+`cargo fmt --all -- --check` is clean. Fixtures: 22 UI cases, 4 run cases,
+native snake->Rust interop goldens (including the two-bridge fixture),
+Rust->snake host/IR fixtures under `tests/rust_to_snake/`, and native Rust ABI
+fixtures/snapshots under `tests/rust_native/`. The
 standalone Cargo bridge example builds as a `cdylib` and links/runs via
 `--link`; the Rust->snake example builds and runs manually with the commands
 above. Both test harnesses compile the Rust sources directly with `rustc`.
@@ -296,6 +344,20 @@ No performance timings are recorded yet.
   `snake_free`; call `snake_runtime_finish` after freeing all returns. Library
   builds require `-fPIC` for Rust PIE hosts and use deterministic archive
   member `snake.o`.
+- **Native Rust ABI pitfalls:** the Rust calling convention is not a stable
+  ABI. The native mode is pinned to `rust-1.96.0-x86_64-unknown-linux-gnu`;
+  do not add aggregates/enums/`String` without re-measuring the pinned
+  compiler and documenting the layout/ownership contract. `&str` is two LLVM
+  args `(ptr, i64)`, not a `%T.CStr` struct; `Bool` uses `zeroext i1`; owned
+  `Str` returns are rejected on `"Rust"` and stay on `"C"`. Exported Rust ABI
+  names are generated Rust item names, so Rust keywords are rejected. The
+  generated crate links both its snake archive and a copy of
+  `libsnake_runtime_host.a`; multiple generated crates in one Cargo host were
+  measured to link cleanly (archive extraction pulls one runtime object).
+  `--rust-crate` is standalone (`[workspace]`) and must not be nested inside
+  the consuming host's workspace directory (sibling path dependency works;
+  `examples/rust_native_crate/` is git-ignored). The compiler does not invoke
+  Cargo outside tests.
 - **Measured vs target:** counts above are measured; no timing budgets are
   set or measured. Do not state unmeasured claims.
 
@@ -306,8 +368,9 @@ then implement M4 per `docs/plan.md` §M4 (package manifest/module caching,
 `fmt`, explicit check-stripping switch, optional WASM through textual IR,
 CI/LLVM matrix, performance baseline). Measure before setting budgets; keep
 checks non-silent and honest proof reporting intact. Rust interop is at
-M3.5/M3.6 (D016–D024); do not silently widen its ABI or automate Cargo without
-a new recorded decision and tests.
+M3.5–M3.7 (D016–D028); do not silently widen its ABI or automate Cargo without
+a new recorded decision and tests. The native Rust ABI stays pinned to the
+measured rustc profile until a new decision says otherwise.
 
 ## Deferred items
 
@@ -316,9 +379,10 @@ a new recorded decision and tests.
 - Separate CFG MIR (deferred past M3; structured MIR + `Check` suffices).
 - Package manifest/module caching, formatter, strip-checks switch, WASM,
   CI matrix, performance baseline (M4).
-- Rust interop follow-ups: Cargo/manifest discovery, a first-party ABI helper
-  crate, `List`/struct/enum ABI mappings, fallible result/status conventions,
-  callbacks, and threads (D020/D024).
+- Rust interop follow-ups: manifest-driven Cargo discovery, a first-party ABI
+  helper crate, `List`/struct/enum ABI mappings (including the pinned native
+  Rust ABI aggregates), owned `Str` returns on the native ABI, fallible
+  result/status conventions, callbacks, and threads (D020/D024/D026–D028).
 
 ## Host and environment
 

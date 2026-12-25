@@ -1,0 +1,5 @@
+def helper(x: Int) -> Int:
+    return x + 100
+
+export "Rust" def second_add(a: Int, b: Int) -> Int:
+    return helper(a) + b

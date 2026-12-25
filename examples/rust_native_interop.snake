@@ -1,0 +1,19 @@
+# Example snake program calling a native Rust `cdylib` through `extern "Rust":`.
+#
+# Build the bridge first:
+#   cargo build --release --manifest-path examples/rust_native_bridge/Cargo.toml
+#   cargo run -q -p snake-cli -- run examples/rust_native_interop.snake \
+#     --link examples/rust_native_bridge/target/release/libsnake_native_bridge.so
+#
+# No `extern "C"` declarations or `#[repr(C)]` types are involved: the Rust
+# functions use the Rust calling convention and native Rust types.
+
+extern "Rust":
+    def native_add(a: Int, b: Int) -> Int
+    def native_not(flag: Bool) -> Bool
+    def native_len(text: Str) -> Int
+
+def main():
+    print(native_add(20, 22))
+    print(native_not(False))
+    print(native_len("native rust"))

@@ -1,0 +1,2 @@
+export "Rust" def fn(x: Int) -> Int:
+    return x

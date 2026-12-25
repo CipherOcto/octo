@@ -1,3 +1,7 @@
 /target/
 /scratch/
 /examples/rust_bridge/target/
+/examples/rust_native_bridge/target/
+/examples/rust_native_crate/
+/examples/rust_native_host/target/
+/examples/rust_native_host/Cargo.lock

@@ -1,4 +1,4 @@
-extern "Rust":
+extern "System":
     def rust_add(a: Int, b: Int) -> Int
 
 def main():

@@ -1,0 +1,14 @@
+def helper(x: Int) -> Int:
+    return x * 2
+
+export "Rust" def native_add(a: Int, b: Int) -> Int:
+    return helper(a) + b
+
+export "Rust" def native_not(flag: Bool) -> Bool:
+    return not flag
+
+export "Rust" def native_len(text: Str) -> Int:
+    return len(text)
+
+export "Rust" def native_noop():
+    return

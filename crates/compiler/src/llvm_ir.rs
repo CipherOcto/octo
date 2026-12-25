@@ -62,8 +62,10 @@ fn emit_mode(program: &mir::Program, mode: Mode) -> String {
         codegen.emit_function(function);
     }
     for function in &program.functions {
-        if function.export_abi.is_some() {
-            codegen.emit_export_wrapper(function);
+        if function.export_abi.as_deref() == Some("Rust") {
+            codegen.emit_export_wrapper_rust(function);
+        } else if function.export_abi.is_some() {
+            codegen.emit_export_wrapper_c(function);
         }
     }
 
@@ -72,11 +74,11 @@ fn emit_mode(program: &mir::Program, mode: Mode) -> String {
     out.push_str("source_filename = \"snake\"\n");
     let _ = writeln!(out, "\ntarget triple = \"{TARGET_TRIPLE}\"\n");
     out.push_str("%T.Str = type { ptr, i64, i1 }\n");
-    let has_cstr = !program.externs.is_empty()
+    let has_cstr = program.externs.iter().any(|function| function.abi == "C")
         || program
             .functions
             .iter()
-            .any(|function| function.export_abi.is_some());
+            .any(|function| function.export_abi.as_deref() == Some("C"));
     if has_cstr {
         out.push_str("%T.CStr = type { ptr, i64 }\n");
     }
@@ -170,20 +172,42 @@ fn extern_param_llvm(ty: &Ty) -> String {
     }
 }
 
+/// Parameter type entries for an ABI declaration.
+///
+/// C maps `Str` to a single `%T.CStr` aggregate; the measured native Rust ABI
+/// (rustc 1.96.0, x86-64 Linux) lowers `&str` to two separate arguments
+/// (`ptr`, `i64`) (D026).
+fn extern_param_entries(abi: &str, ty: &Ty) -> Vec<String> {
+    match abi {
+        "C" => vec![extern_param_llvm(ty)],
+        "Rust" => match ty {
+            Ty::Int => vec!["i64".to_string()],
+            Ty::Bool => vec!["i1 zeroext".to_string()],
+            Ty::Str => vec!["ptr".to_string(), "i64".to_string()],
+            _ => unreachable!("resolver restricts Rust ABI parameter types"),
+        },
+        _ => unreachable!("resolver restricts extern ABIs"),
+    }
+}
+
 fn emit_extern_declarations(out: &mut String, externs: &[mir::ExternFunction]) {
     if externs.is_empty() {
         return;
     }
     out.push('\n');
     for function in externs {
+        let abi = function.abi.as_str();
         let ret = extern_ret_llvm(&function.ret_ty);
-        let params = function
-            .params
-            .iter()
-            .map(extern_param_llvm)
-            .collect::<Vec<_>>()
-            .join(", ");
-        let _ = writeln!(out, "declare {ret} @{}({params})", function.name);
+        let mut params = Vec::new();
+        for ty in &function.params {
+            params.extend(extern_param_entries(abi, ty));
+        }
+        let _ = writeln!(
+            out,
+            "declare {ret} @{}({})",
+            function.name,
+            params.join(", ")
+        );
     }
 }
 
@@ -1089,7 +1113,7 @@ impl Codegen<'_> {
         }
         self.code.push_str("}\n");
     }
-    fn emit_export_wrapper(&mut self, function: &mir::Function) {
+    fn emit_export_wrapper_c(&mut self, function: &mir::Function) {
         let mut param_decls = Vec::new();
         for (index, &local_id) in function.params.iter().enumerate() {
             let ty = &function.locals[local_id as usize].ty;
@@ -1196,6 +1220,78 @@ impl Codegen<'_> {
                 self.ins(&format!("ret %T.CStr {v1}"));
             }
             _ => unreachable!("resolver restricts export return types"),
+        }
+        self.code.push_str("}\n");
+    }
+    fn emit_export_wrapper_rust(&mut self, function: &mir::Function) {
+        let mut param_decls = Vec::new();
+        for (index, &local_id) in function.params.iter().enumerate() {
+            let ty = &function.locals[local_id as usize].ty;
+            match ty {
+                Ty::Int => param_decls.push(format!("i64 %arg{index}")),
+                Ty::Bool => param_decls.push(format!("i1 zeroext %arg{index}")),
+                Ty::Str => {
+                    // Rust `&str` lowers to two arguments (ptr, len).
+                    param_decls.push(format!("ptr %argp{index}"));
+                    param_decls.push(format!("i64 %argl{index}"));
+                }
+                _ => unreachable!("resolver restricts Rust ABI export parameter types"),
+            }
+        }
+        let ret_decl = match &function.ret_ty {
+            Ty::None => "void".to_string(),
+            Ty::Int => "i64".to_string(),
+            Ty::Bool => "zeroext i1".to_string(),
+            _ => unreachable!("resolver restricts Rust ABI export return types"),
+        };
+        let _ = writeln!(
+            self.code,
+            "define {ret_decl} @{}({}) {{",
+            function.name,
+            param_decls.join(", ")
+        );
+        self.begin_block("entry");
+        let mut call_args = Vec::new();
+        for (index, &local_id) in function.params.iter().enumerate() {
+            let ty = &function.locals[local_id as usize].ty;
+            match ty {
+                Ty::Int => call_args.push(format!("i64 %arg{index}")),
+                Ty::Bool => call_args.push(format!("i1 %arg{index}")),
+                Ty::Str => {
+                    // Borrowed `&str` becomes a non-owned snake `Str`.
+                    let v0 = self.new_temp();
+                    self.ins(&format!(
+                        "{v0} = insertvalue %T.Str undef, ptr %argp{index}, 0"
+                    ));
+                    let v1 = self.new_temp();
+                    self.ins(&format!(
+                        "{v1} = insertvalue %T.Str {v0}, i64 %argl{index}, 1"
+                    ));
+                    let v2 = self.new_temp();
+                    self.ins(&format!("{v2} = insertvalue %T.Str {v1}, i1 false, 2"));
+                    call_args.push(format!("%T.Str {v2}"));
+                }
+                _ => unreachable!("resolver restricts Rust ABI export parameter types"),
+            }
+        }
+        let args_text = call_args.join(", ");
+        let inner = format!("@snake_fn_{}", function.name);
+        match &function.ret_ty {
+            Ty::None => {
+                self.ins(&format!("call void {inner}({args_text})"));
+                self.ins("ret void");
+            }
+            Ty::Int => {
+                let result = self.new_temp();
+                self.ins(&format!("{result} = call i64 {inner}({args_text})"));
+                self.ins(&format!("ret i64 {result}"));
+            }
+            Ty::Bool => {
+                let result = self.new_temp();
+                self.ins(&format!("{result} = call zeroext i1 {inner}({args_text})"));
+                self.ins(&format!("ret i1 {result}"));
+            }
+            _ => unreachable!("resolver restricts Rust ABI export return types"),
         }
         self.code.push_str("}\n");
     }
@@ -2101,6 +2197,7 @@ impl Codegen<'_> {
             Callee::Extern(extern_id) => {
                 let extern_fn = &self.program.externs[*extern_id as usize];
                 let extern_name = extern_fn.name.clone();
+                let abi = extern_fn.abi.clone();
                 let param_tys = extern_fn.params.clone();
                 let ret_ty = extern_fn.ret_ty.clone();
                 let ret_ll = extern_ret_llvm(&ret_ty);
@@ -2131,15 +2228,20 @@ impl Codegen<'_> {
                             self.ins(&format!("{ptr} = extractvalue %T.Str {}, 0", value.value));
                             let len = self.new_temp();
                             self.ins(&format!("{len} = extractvalue %T.Str {}, 1", value.value));
-                            let view0 = self.new_temp();
-                            self.ins(&format!(
-                                "{view0} = insertvalue %T.CStr undef, ptr {ptr}, 0"
-                            ));
-                            let view1 = self.new_temp();
-                            self.ins(&format!(
-                                "{view1} = insertvalue %T.CStr {view0}, i64 {len}, 1"
-                            ));
-                            arg_texts.push(format!("%T.CStr {view1}"));
+                            if abi == "Rust" {
+                                arg_texts.push(format!("ptr {ptr}"));
+                                arg_texts.push(format!("i64 {len}"));
+                            } else {
+                                let view0 = self.new_temp();
+                                self.ins(&format!(
+                                    "{view0} = insertvalue %T.CStr undef, ptr {ptr}, 0"
+                                ));
+                                let view1 = self.new_temp();
+                                self.ins(&format!(
+                                    "{view1} = insertvalue %T.CStr {view0}, i64 {len}, 1"
+                                ));
+                                arg_texts.push(format!("%T.CStr {view1}"));
+                            }
                         }
                         _ => unreachable!("resolver restricts extern parameter types"),
                     }
@@ -2159,6 +2261,9 @@ impl Codegen<'_> {
                             ty: ret_ty.clone(),
                             value: temp,
                         })
+                    }
+                    Ty::Str if abi == "Rust" => {
+                        unreachable!("resolver rejects owned Str returns for Rust ABI")
                     }
                     Ty::Str => {
                         // Extern-returned strings are owned by snake. The Rust

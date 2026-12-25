@@ -1345,3 +1345,67 @@ Solution implemented in the driver/compiler:
 - **Deferred:** Windows/macOS runners, ASan/UBSan jobs, coverage reports,
   caching of Cargo/apt on CI, aarch64, and running the workflow on a hosted
   GitHub remote (no remote exists here).
+
+## D036 — C-ABI mapping for scalar lists — 2026-12-25 — accepted, measured
+
+- **Motivation:** richer ABI types were deferred after D016–D028. `List[Int]`
+  and `List[Bool]` are heap buffers of Copy elements with an existing
+  `{ ptr, i64 }` representation, so they can cross the stable C ABI without a
+  second runtime ABI or element-drop contract. `List[Str]`, nested lists,
+  structs/enums/`Option`/`Result`, and the native Rust ABI stay out of this
+  slice.
+- **Surface/type validation:** C ABI `extern`/`export` parameters and returns
+  accept `List[Int]` and `List[Bool]` in addition to `Int`, `Bool`, `Str`;
+  `List[Str]`, `List[List[Int]]`, and other element types remain `E0009`.
+  The native Rust ABI still rejects all `List` types and owned `Str` returns.
+  `ref`/`mut ref` parameters remain rejected. The shared C ABI type predicate
+  keeps the two ABI modes independent.
+- **Representation and ownership:** `%T.CList = type { ptr, i64 }` is emitted
+  only when a C ABI declaration/export uses a list (existing IR snapshots
+  unchanged otherwise). `Int` elements are contiguous `i64`/`int64_t`; `Bool`
+  elements are one byte each with values `0`/`1` (LLVM `i1` in memory, Rust
+  `u8`/C `_Bool`). Unlike `Str`'s borrowed view, list **parameters and returns
+  transfer ownership**, matching snake's move semantics:
+  - snake -> Rust: passing a `List` to `extern "C"` moves the local in the
+    borrow checker, lowers as `CallArg::Owned` (clearing the drop flag), and
+    passes the `{ptr, len}` view in `%T.CList`. The bridge must copy/use the
+    elements and release the buffer with `snake_free`. A bridge returning a
+    list must allocate it with `snake_alloc`; snake receives an owning list
+    and frees it.
+  - Rust -> snake: an `export "C"` list parameter builds an owning snake list
+    from the incoming view, so snake drops/frees the buffer at normal scope
+    exit; the host transfers ownership and allocates non-empty buffers with
+    `snake_alloc` (an empty list may be `{null, 0}`; `snake_free` ignores null).
+    An exported list return is already caller-owned; the host frees it with
+    `snake_free` and may call `snake_runtime_finish` after freeing all returns.
+- **WebAssembly:** the same C-ABI wrappers apply to freestanding wasm32
+  `export "C"` functions. On wasm32 `%T.CList` parameters flatten like
+  `%T.CStr` to `(ptr i32, len i64)` and returns use a 16-byte sret out buffer;
+  JS hosts allocate through the exported `snake_alloc` and free returned
+  buffers with `snake_free`.
+- **Interpreter/proof:** unchanged: extern calls remain native-only (the
+  interpreter evaluates arguments then traps at the extern boundary), and
+  extern calls stay outside the proof-lite fragment.
+- **Tests/examples (measured 2026-12-25):**
+  - Resolver unit tests accept scalar lists and reject `List[Str]`/nested
+    lists in the C ABI while keeping Rust ABI rejections; `tests/ui/
+    extern_types` and `export_types` diagnostics updated; new UI fixture
+    `extern_list_move` verifies the move error; new exact IR snapshot
+    `tests/ui/ir_cabi_list`.
+  - `tests/interop/input.snake` + `examples/rust_bridge/src/lib.rs` exercise
+    `List[Int]` sum/doubling and `List[Bool]` counting/inversion in the
+    snake->Rust direction (with leak-checked frees).
+  - `tests/rust_to_snake/{a.snake,b.snake,host.rs,expected.ll}` and
+    `examples/rust_library.snake` + `examples/rust_host.rs` exercise both
+    directions for `List[Int]` and `List[Bool]`, including empty/null lists.
+  - `tests/wasm/library.snake` + `tests/wasm/host.mjs` +
+    `tests/wasm/expected.ll`/`expected.stdout` exercise wasm32 list exports
+    (`wasm_sum`, `wasm_twice`, `wasm_count_true`, `wasm_invert`).
+  - Full workspace tests pass (51 compiler unit tests, 24 UI cases, 5
+    interop, 2 `rust_to_snake`, 3 wasm, etc.); `./scripts/ci.sh` re-measured
+    green on host `clang-19` 19.1.7 and Debian container `clang-20` 20.1.8 /
+    `clang-23` 23.1.9 with Node 22.24.0 after the change (see
+    `docs/ci-matrix.md`).
+- **Deferred:** `List[Str]`/nested lists, struct/enum/`Option`/`Result` ABI
+  mapping, `ref`/`mut ref` across the boundary, native Rust ABI aggregates,
+  callbacks/threads, and automatic Cargo/manifest discovery.

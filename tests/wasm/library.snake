@@ -18,3 +18,22 @@ export "C" def wasm_eq(a: Str, b: Str) -> Bool:
 
 export "C" def wasm_overflow(a: Int) -> Int:
     return a + 1
+
+export "C" def wasm_sum(xs: List[Int]) -> Int:
+    total = 0
+    for x in xs:
+        total = total + x
+    return total
+
+export "C" def wasm_twice(xs: List[Int]) -> List[Int]:
+    return [xs[0] * 2, xs[1] * 2]
+
+export "C" def wasm_count_true(flags: List[Bool]) -> Int:
+    count = 0
+    for flag in flags:
+        if flag:
+            count = count + 1
+    return count
+
+export "C" def wasm_invert(flags: List[Bool]) -> List[Bool]:
+    return [not flags[0], not flags[1]]

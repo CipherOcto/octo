@@ -11,3 +11,9 @@ export "C" def add(a: Int, b: Int) -> Int:
 
 export "C" def flip(flag: Bool) -> Bool:
     return not flag
+
+export "C" def sum_ints(xs: List[Int]) -> Int:
+    total = 0
+    for x in xs:
+        total = total + x
+    return total

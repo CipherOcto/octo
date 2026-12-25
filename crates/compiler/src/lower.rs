@@ -515,15 +515,18 @@ impl<'a> Lowerer<'a> {
                 let mut call_args = Vec::with_capacity(args.len());
                 for (arg, param_ty) in args.iter().zip(param_tys.iter()) {
                     let lowered = self.lower_expr(arg, out);
-                    // `Str` crosses the C ABI as a borrowed (ptr, len) view.
-                    // The owning local/temporary stays in snake and drops at
-                    // its normal scope exit.
-                    let operand = if *param_ty == Ty::Str {
-                        self.as_operand(lowered)
+                    if *param_ty == Ty::Str {
+                        // `Str` crosses the C ABI as a borrowed (ptr, len)
+                        // view. The owning local/temporary stays in snake and
+                        // drops at its normal scope exit.
+                        call_args.push(CallArg::Value(self.as_operand(lowered)));
+                    } else if matches!(param_ty, Ty::List(_)) {
+                        // C-ABI list arguments transfer ownership (D036);
+                        // clear the drop flag just like a snake move.
+                        call_args.push(CallArg::Owned(self.into_owned(lowered)));
                     } else {
-                        self.into_copy(lowered)
-                    };
-                    call_args.push(CallArg::Value(operand));
+                        call_args.push(CallArg::Value(self.into_copy(lowered)));
+                    }
                 }
                 let ty = expr.ty.clone();
                 if ty == Ty::None {

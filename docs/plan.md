@@ -244,6 +244,33 @@ owned `Str` returns on the native ABI, exact rustc version refusal beyond the
 documented profile, manifest-driven Cargo discovery, callbacks, and threads.
 The C ABI remains the stable, version-independent interop boundary.
 
+## M3.8 — C-ABI scalar lists (D036) — complete
+
+Goal: extend the stable C ABI with the simplest heap-backed aggregate using
+existing `List` ownership and the runtime `snake_alloc`/`snake_free` pair.
+
+- `extern "C"`/`export "C"` parameters and returns accept `List[Int]` and
+  `List[Bool]`; `List[Str]`, nested lists, other aggregates, and the native
+  Rust ABI stay rejected (`E0009`). `%T.CList = { ptr, i64 }` is emitted only
+  when used.
+- Ownership transfer matches snake moves: snake->Rust moves a list argument
+  (bridge frees with `snake_free`, returns allocated via `snake_alloc`);
+  Rust->snake export takes ownership into a snake list that drops/frees at
+  scope exit; exported returns are caller-owned. Empty lists may be
+  `{null, 0}`; `snake_free` ignores null.
+- `Int` elements are contiguous `i64`; `Bool` elements are one byte (`0`/`1`).
+  The wrappers apply to freestanding wasm32 C exports too (flattened
+  `(ptr, len)` params, 16-byte sret returns; JS allocates via exported
+  `snake_alloc`).
+- Exit (measured 2026-12-25): resolver unit tests, updated `extern_types`/
+  `export_types` diagnostics, new `extern_list_move` UI case and
+  `ir_cabi_list` IR snapshot, snake->Rust interop fixture/example, Rust->snake
+  host/library fixtures + IR snapshot, and wasm Node host all pass; full
+  workspace tests pass (51 compiler unit tests, 24 UI cases, 5 interop, 2
+  `rust_to_snake`, 3 wasm, etc.); `cargo fmt --all -- --check` is clean.
+- Deferred: `List[Str]`/nested lists, struct/enum/`Option`/`Result` mapping,
+  references and callbacks/threads.
+
 ## M4 — Packaging and polish
 
 - Package manifest and module/object caching (keep it simple; measure first).

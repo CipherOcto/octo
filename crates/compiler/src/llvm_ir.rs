@@ -106,6 +106,21 @@ fn emit_mode(program: &mir::Program, mode: Mode, target: Target) -> String {
     if has_cstr {
         out.push_str("%T.CStr = type { ptr, i64 }\n");
     }
+    let has_clist = program.externs.iter().any(|function| {
+        function.abi == "C"
+            && (function.params.iter().any(|ty| matches!(ty, Ty::List(_)))
+                || matches!(function.ret_ty, Ty::List(_)))
+    }) || program.functions.iter().any(|function| {
+        function.export_abi.as_deref() == Some("C")
+            && (function
+                .params
+                .iter()
+                .any(|id| matches!(function.locals[*id as usize].ty, Ty::List(_)))
+                || matches!(function.ret_ty, Ty::List(_)))
+    });
+    if has_clist {
+        out.push_str("%T.CList = type { ptr, i64 }\n");
+    }
     emit_type_defs(&registry, defs, &mut out);
     out.push('\n');
     emit_declarations(&mut out);
@@ -204,6 +219,7 @@ fn extern_ret_llvm(ty: &Ty) -> String {
         Ty::Int => "i64".to_string(),
         Ty::Bool => "zeroext i1".to_string(),
         Ty::Str => "%T.CStr".to_string(),
+        Ty::List(_) => "%T.CList".to_string(),
         Ty::None => "void".to_string(),
         _ => unreachable!("resolver restricts extern return types"),
     }
@@ -214,6 +230,7 @@ fn extern_param_llvm(ty: &Ty) -> String {
         Ty::Int => "i64".to_string(),
         Ty::Bool => "i1 zeroext".to_string(),
         Ty::Str => "%T.CStr".to_string(),
+        Ty::List(_) => "%T.CList".to_string(),
         _ => unreachable!("resolver restricts extern parameter types"),
     }
 }
@@ -1168,6 +1185,7 @@ impl Codegen<'_> {
                 Ty::Int => format!("i64 %arg{index}"),
                 Ty::Bool => format!("i1 zeroext %arg{index}"),
                 Ty::Str => format!("%T.CStr %arg{index}"),
+                Ty::List(_) => format!("%T.CList %arg{index}"),
                 _ => unreachable!("resolver restricts export parameter types"),
             };
             param_decls.push(decl);
@@ -1177,6 +1195,7 @@ impl Codegen<'_> {
             Ty::Int => "i64".to_string(),
             Ty::Bool => "zeroext i1".to_string(),
             Ty::Str => "%T.CStr".to_string(),
+            Ty::List(_) => "%T.CList".to_string(),
             _ => unreachable!("resolver restricts export return types"),
         };
         let wasm_attr = match self.target {
@@ -1210,6 +1229,21 @@ impl Codegen<'_> {
                     let v2 = self.new_temp();
                     self.ins(&format!("{v2} = insertvalue %T.Str {v1}, i1 false, 2"));
                     call_args.push(format!("%T.Str {v2}"));
+                }
+                Ty::List(_) => {
+                    // Ownership of the C-ABI list transfers to snake (D036):
+                    // build an ordinary owning snake list from the view so
+                    // snake drops and frees it at normal scope exit.
+                    let list_ll = llvm_ty(ty);
+                    let ptr = self.new_temp();
+                    self.ins(&format!("{ptr} = extractvalue %T.CList %arg{index}, 0"));
+                    let len = self.new_temp();
+                    self.ins(&format!("{len} = extractvalue %T.CList %arg{index}, 1"));
+                    let v0 = self.new_temp();
+                    self.ins(&format!("{v0} = insertvalue {list_ll} undef, ptr {ptr}, 0"));
+                    let v1 = self.new_temp();
+                    self.ins(&format!("{v1} = insertvalue {list_ll} {v0}, i64 {len}, 1"));
+                    call_args.push(format!("{list_ll} {v1}"));
                 }
                 _ => unreachable!("resolver restricts export parameter types"),
             }
@@ -1269,6 +1303,22 @@ impl Codegen<'_> {
                 let v1 = self.new_temp();
                 self.ins(&format!("{v1} = insertvalue %T.CStr {v0}, i64 {len}, 1"));
                 self.ins(&format!("ret %T.CStr {v1}"));
+            }
+            Ty::List(_) => {
+                // Snake lists are always owning heap buffers, so an exported
+                // list return is already caller-owned (D036).
+                let list_ll = llvm_ty(&function.ret_ty);
+                let result = self.new_temp();
+                self.ins(&format!("{result} = call {list_ll} {inner}({args_text})"));
+                let ptr = self.new_temp();
+                self.ins(&format!("{ptr} = extractvalue {list_ll} {result}, 0"));
+                let len = self.new_temp();
+                self.ins(&format!("{len} = extractvalue {list_ll} {result}, 1"));
+                let v0 = self.new_temp();
+                self.ins(&format!("{v0} = insertvalue %T.CList undef, ptr {ptr}, 0"));
+                let v1 = self.new_temp();
+                self.ins(&format!("{v1} = insertvalue %T.CList {v0}, i64 {len}, 1"));
+                self.ins(&format!("ret %T.CList {v1}"));
             }
             _ => unreachable!("resolver restricts export return types"),
         }
@@ -2294,6 +2344,30 @@ impl Codegen<'_> {
                                 arg_texts.push(format!("%T.CStr {view1}"));
                             }
                         }
+                        Ty::List(_) => {
+                            // C-ABI list arguments transfer ownership (D036);
+                            // lowering already cleared the drop flag.
+                            let list_ll = llvm_ty(param_ty);
+                            let ptr = self.new_temp();
+                            self.ins(&format!(
+                                "{ptr} = extractvalue {list_ll} {}, 0",
+                                value.value
+                            ));
+                            let len = self.new_temp();
+                            self.ins(&format!(
+                                "{len} = extractvalue {list_ll} {}, 1",
+                                value.value
+                            ));
+                            let view0 = self.new_temp();
+                            self.ins(&format!(
+                                "{view0} = insertvalue %T.CList undef, ptr {ptr}, 0"
+                            ));
+                            let view1 = self.new_temp();
+                            self.ins(&format!(
+                                "{view1} = insertvalue %T.CList {view0}, i64 {len}, 1"
+                            ));
+                            arg_texts.push(format!("%T.CList {view1}"));
+                        }
                         _ => unreachable!("resolver restricts extern parameter types"),
                     }
                 }
@@ -2340,6 +2414,31 @@ impl Codegen<'_> {
                         Some(Val {
                             ty: Ty::Str,
                             value: value2,
+                        })
+                    }
+                    Ty::List(_) => {
+                        // Extern-returned lists are caller-owned buffers that
+                        // the bridge allocated through `snake_alloc` (D036).
+                        let raw = self.new_temp();
+                        self.ins(&format!(
+                            "{raw} = call %T.CList @{extern_name}({args_text})"
+                        ));
+                        let ptr = self.new_temp();
+                        self.ins(&format!("{ptr} = extractvalue %T.CList {raw}, 0"));
+                        let len = self.new_temp();
+                        self.ins(&format!("{len} = extractvalue %T.CList {raw}, 1"));
+                        let list_ll = llvm_ty(&ret_ty);
+                        let value0 = self.new_temp();
+                        self.ins(&format!(
+                            "{value0} = insertvalue {list_ll} undef, ptr {ptr}, 0"
+                        ));
+                        let value1 = self.new_temp();
+                        self.ins(&format!(
+                            "{value1} = insertvalue {list_ll} {value0}, i64 {len}, 1"
+                        ));
+                        Some(Val {
+                            ty: ret_ty,
+                            value: value1,
                         })
                     }
                     _ => unreachable!("resolver restricts extern return types"),

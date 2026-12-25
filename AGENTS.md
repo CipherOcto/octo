@@ -72,6 +72,14 @@ silently drift.
   exception, and it must stay explicit and auditable:
   - stable C ABI: `extern "C":` + `--link`, `export "C"` + `--library` +
     `runtime --host` (design §3.5, D016–D025);
+  - C ABI scalar lists (D036): `List[Int]` and `List[Bool]` map to
+    `%T.CList { ptr, i64 }` with ownership transfer in both directions
+    (snake->Rust moves the local; Rust->snake wrapper takes ownership and
+    snake drops/frees; returns are caller-owned and freed with `snake_free`;
+    `Int` elements are contiguous `i64`, `Bool` elements one byte `0`/`1`;
+    `%T.CList` is emitted only when used). Other list shapes/aggregates,
+    references, and all lists on the native Rust ABI stay rejected (`E0009`).
+    The same wrappers apply to freestanding wasm32 C exports.
   - pinned native Rust ABI: `extern "Rust":` / `export "Rust"` and
     `build --rust-crate` generated Rust crates (D026–D028), pinned to the
     measured `rust-1.96.0-x86_64-unknown-linux-gnu` profile (no aggregates or

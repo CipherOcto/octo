@@ -4,6 +4,10 @@ extern "C":
     def rs_not(flag: Bool) -> Bool
     def rs_greet(name: Str) -> Str
     def rs_len(text: Str) -> Int
+    def rs_sum(xs: List[Int]) -> Int
+    def rs_double_all(xs: List[Int]) -> List[Int]
+    def rs_count_true(flags: List[Bool]) -> Int
+    def rs_invert_all(flags: List[Bool]) -> List[Bool]
 
 def main():
     n = rs_add(20, 22)
@@ -17,3 +21,14 @@ def main():
     print(rs_len("borrowed only"))
     print(rs_greet("direct"))
     print(rs_len(rs_greet("temp")))
+    xs = [1, 2, 3, 4]
+    print(rs_sum(xs))
+    doubled = rs_double_all([5, 6])
+    print(len(doubled))
+    for x in doubled:
+        print(x)
+    print(rs_count_true([True, False, True]))
+    flags = rs_invert_all([True, False, True])
+    print(len(flags))
+    for flag in flags:
+        print(flag)

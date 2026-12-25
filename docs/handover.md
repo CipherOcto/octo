@@ -7,8 +7,9 @@ post-M3 Rust interop slices (C ABI D016–D025 and pinned native Rust ABI
 D026–D028), a freestanding wasm32 exporter slice (D029), M4.2 warm native
 executable cache + measured baseline (D030), M4.3 filtered test
 selection/listing (D031), M4.4 explicit check stripping (D032), M4.5 the
-minimal snake.toml manifest (D033), M4.6 the canonical formatter (D034), and
-M4.7 the Clang/LLVM CI matrix (D035).** The compiler
+minimal snake.toml manifest (D033), M4.6 the canonical formatter (D034),
+M4.7 the Clang/LLVM CI matrix (D035), and post-M4 M3.8 C-ABI scalar lists
+(`List[Int]`/`List[Bool]`, D036).** The compiler
 handles the core typed
 language, structs, enums, `match`, prelude `Option`/`Result`, `List[T]`, owned
 `Str`, moves/`.clone()`, `ref`/`mut ref` parameter borrowing, deterministic
@@ -24,7 +25,7 @@ host-compatible runtime archive, and native Rust ABI interop through
 from the same textual IR (`--library --target wasm32-unknown-unknown`). It
 compiles natively via textual LLVM IR and also runs on a MIR trace/oracle
 interpreter. See `docs/decisions.md` for the decision audit trail
-(D001–D035).
+(D001–D036).
 
 ## Where we left off
 
@@ -195,6 +196,46 @@ typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
   includes `--target <target>` and `wasm32-unknown-unknown`. Node checks are
   skipped only if `node` is absent (present on this host, 22.22.3).
 
+### C-ABI scalar list slice (D036)
+
+- **Surface/type validation:** `extern "C"`/`export "C"` parameters and
+  returns accept `List[Int]` and `List[Bool]` in addition to `Int`, `Bool`,
+  `Str`; `List[Str]`, nested lists, other aggregates, and all `List` types on
+  the native Rust ABI remain `E0009`. `ref`/`mut ref` stay rejected. The
+  resolver uses separate C ABI (`Int`/`Bool`/`Str`/`List[Int]`/`List[Bool]`)
+  and Rust ABI predicates.
+- **IR/ownership:** `%T.CList = type { ptr, i64 }`, emitted only when a C ABI
+  declaration/export uses a list (existing snapshots unchanged otherwise).
+  `Int` elements are contiguous `i64`; `Bool` elements are one byte each
+  (`0`/`1`, LLVM `i1` in memory). Unlike `Str` views, list parameters and
+  returns transfer ownership: snake->Rust extern calls move the local (borrow
+  checker marks it moved; lowering uses `CallArg::Owned`, clearing the drop
+  flag) and the bridge frees the buffer with `snake_free`; a bridge returns a
+  buffer allocated with `snake_alloc` that snake owns and drops. Rust->snake
+  export wrappers build an owning snake list from the incoming view so snake
+  drops/frees it at scope exit; exported list returns are caller-owned and
+  the host frees them with `snake_free`. Empty lists may be `{null, 0}` because
+  `snake_free` ignores null; hosts allocate non-empty buffers with
+  `snake_alloc`.
+- **Wasm:** the same C-ABI wrappers apply to freestanding wasm32
+  `export "C"` functions: `%T.CList` params flatten to `(ptr i32, len i64)`,
+  returns use a 16-byte sret out buffer; JS hosts allocate via the exported
+  `snake_alloc` and free returned buffers with `snake_free`.
+- **Interpreter/proof:** unchanged (extern boundary trap; out of proof-lite
+  fragment).
+- **Tests/examples:** resolver unit tests (positive scalar lists plus
+  `List[Str]`/nested rejection, Rust ABI still rejects lists); updated UI
+  `extern_types`/`export_types`; new UI `extern_list_move` (ownership move
+  error) and exact IR snapshot `tests/ui/ir_cabi_list`; `tests/interop/
+  input.snake` + `examples/rust_bridge/src/lib.rs` (Int sum/doubling, Bool
+  count/invert, leak-checked frees); `tests/rust_to_snake/{a.snake,b.snake,
+  host.rs,expected.ll}` and `examples/rust_library.snake` + `examples/
+  rust_host.rs` (both directions, both element types, empty/null list);
+  `tests/wasm/library.snake` + `tests/wasm/host.mjs` + `expected.ll`/
+  `expected.stdout` (`wasm_sum`, `wasm_twice`, `wasm_count_true`,
+  `wasm_invert`); `examples/wasm_library.snake` + `examples/wasm_host.mjs`
+  (`sum=42`).
+
 ### M3 additions
 
 - **Front end** (`diag.rs`, `lexer.rs`, `ast.rs`, `parser.rs`):
@@ -308,20 +349,22 @@ rustc --edition=2024 examples/rust_host.rs \
 /tmp/snake_example/host    # prints "rust host: ok"
 ```
 
-Measured: `cargo test --workspace` passes 50 compiler unit tests (45 + 5
-formatter), 5 `interop.rs` tests, 2 `rust_to_snake.rs` tests, 3
-`rust_native.rs` tests, 3 `wasm.rs` tests, 5 `cache.rs` tests, 6 `strip.rs`
-tests, 5 `manifest.rs` tests, 7 `fmt.rs` tests, 7 CLI `m0.rs` tests, 1 oracle
-suite test (16 cases), 1 trace suite test (4 cases), 1 prove suite test (6
-cases), and 5 test-runner tests (2 golden cases plus
-`--list`/`-k`/no-match/usage coverage); `cargo fmt --all -- --check` is clean.
-Fixtures: 22 UI cases, 4 run cases, native snake->Rust interop goldens
-(including the two-bridge fixture), Rust->snake host/IR fixtures under
-`tests/rust_to_snake/`, native Rust ABI fixtures/snapshots under
-`tests/rust_native/`, and freestanding wasm fixtures/host/snapshot under
-`tests/wasm/`. The node host checks run with Node 22.22.3 and assert zero wasm
-imports; `examples/wasm_library.snake` + `examples/wasm_host.mjs` print
-`add=42` and `flip=01`. The standalone Cargo bridge example builds as a
+Measured: `cargo test --workspace` passes 51 compiler unit tests (45 + 5
+formatter + 1 C-ABI scalar-list resolver test), 5 `interop.rs` tests, 2
+`rust_to_snake.rs` tests, 3 `rust_native.rs` tests, 3 `wasm.rs` tests, 5
+`cache.rs` tests, 6 `strip.rs` tests, 5 `manifest.rs` tests, 7 `fmt.rs`
+tests, 7 CLI `m0.rs` tests, 1 oracle suite test (16 cases), 1 trace suite test
+(4 cases), 1 prove suite test (6 cases), and 5 test-runner tests (2 golden
+cases plus `--list`/`-k`/no-match/usage coverage); `cargo fmt --all --
+--check` is clean. Fixtures: 24 UI cases (including `extern_list_move` and
+`ir_cabi_list`), 4 run cases, native snake->Rust interop goldens (including
+the two-bridge fixture and D036 list transfers), Rust->snake host/IR fixtures
+under `tests/rust_to_snake/` (including `List[Int]`/`List[Bool]` both
+directions), native Rust ABI fixtures/snapshots under `tests/rust_native/`,
+and freestanding wasm fixtures/host/snapshot under `tests/wasm/` (10 C
+exports including four D036 list functions). The node host checks run with
+Node 22.22.3 and assert zero wasm imports; `examples/wasm_library.snake` +
+`examples/wasm_host.mjs` print `add=42`, `flip=01`, and `sum=42`. The standalone Cargo bridge example builds as a
 `cdylib` and links/runs via `--link`; the Rust->snake example builds and runs
 manually with the commands above. Both test harnesses compile the Rust sources
 directly with `rustc`. `crates/cli/tests/baseline.rs` is `#[ignore]`d (no
@@ -432,6 +475,20 @@ and has not run on a hosted GitHub remote (none configured) — see
   the consuming host's workspace directory (sibling path dependency works;
   `examples/rust_native_crate/` is git-ignored). The compiler does not invoke
   Cargo outside tests.
+- **C-ABI scalar list pitfalls (D036):** only `List[Int]` and `List[Bool]`
+  cross the C ABI (no `List[Str]`/nested lists/aggregates) and only in `"C"`
+  mode; keep `is_c_abi_type` and `is_rust_abi_type` separate so the native
+  Rust ABI never accepts lists. `%T.CList` is emitted only when used; do not
+  emit it unconditionally or existing IR snapshots churn. List parameters and
+  returns transfer ownership (unlike borrowed `Str` views): snake->Rust calls
+  move the local in `borrow.rs` and lower via `CallArg::Owned` (clearing the
+  drop flag), Rust->snake wrappers take ownership into a snake list dropped
+  at scope exit, and exported returns are caller-owned. Empty lists may be
+  `{null, 0}` (`snake_free` ignores null); non-empty host buffers must come
+  from `snake_alloc` so the leak counter stays balanced. `Bool` elements are
+  one byte (`0`/`1`, not a packed bit array or Rust `bool` pointer unless the
+  bridge guarantees `0`/`1`). Wasm32 flattens `%T.CList` params like `%T.CStr`
+  and returns via a 16-byte sret buffer.
 - **WASM pitfalls (D029):** snake's runtime C ABI declarations use `i64`
   lengths/sizes (`snake_alloc(i64)`, `snake_str_concat(ptr, i64, ptr, i64)`),
   while wasm32 Rust `usize` is 32-bit: the wasm runtime must export `i64`
@@ -537,17 +594,18 @@ Read `docs/design.md`, `docs/plan.md`, `docs/decisions.md`, and this handover
 before proceeding. M4 is complete: M4.2 (warm executable cache + baseline,
 D030), M4.3 (filtered test selection/listing, D031), M4.4 (explicit check
 stripping, D032), M4.5 (minimal snake.toml manifest, D033), M4.6 (canonical
-formatter, D034), and M4.7 (Clang/LLVM CI matrix, D035) are done. Re-run
-`./scripts/ci.sh` after changes; keep module object caching deferred until
-real module boundaries exist. The freestanding wasm32 exporter is done
-(D029): keep it library mode/zero-import unless a new decision extends it.
-Measure before setting budgets; keep checks non-silent and honest proof
-reporting intact. Rust interop is at M3.5–M3.7 (D016–D028); do not silently
-widen its ABI or automate Cargo without a new recorded decision and tests.
-The native Rust ABI stays pinned to the measured rustc profile until a new
-decision says otherwise. Pick the next slice from the deferred list below,
-record a new decision (D036+) with tests, and update design/plan/handover in
-the same change.
+formatter, D034), and M4.7 (Clang/LLVM CI matrix, D035) are done, as is the
+post-M4 C-ABI scalar list slice (D036: `List[Int]`/`List[Bool]` ownership
+transfer). Re-run `./scripts/ci.sh` after changes; keep module object caching
+deferred until real module boundaries exist. The freestanding wasm32 exporter
+is done (D029): keep it library mode/zero-import unless a new decision extends
+it. Measure before setting budgets; keep checks non-silent and honest proof
+reporting intact. Rust interop is at M3.5–M3.8 (D016–D028, D036); do not
+silently widen its ABI or automate Cargo without a new recorded decision and
+tests. The native Rust ABI stays pinned to the measured rustc profile until a
+new decision says otherwise. Pick the next slice from the deferred list
+below, record a new decision (D037+) with tests, and update
+design/plan/handover in the same change.
 
 ## Deferred items
 
@@ -557,14 +615,16 @@ the same change.
 - Module object cache (needs module boundaries). Native executable
   caching/baseline (D030), filtered/listed tests (D031), explicit check
   stripping (D032), the entry manifest (D033), the canonical formatter
-  (D034), and the Clang/LLVM CI matrix (D035) are done.
+  (D034), the Clang/LLVM CI matrix (D035), and C-ABI scalar lists (D036) are
+  done.
 - CI follow-ups: Windows/macOS runners, sanitizers, coverage, Cargo/apt
   caching, aarch64, and running the workflow on a hosted remote (no remote
   exists here).
 - Rust interop follow-ups: manifest-driven Cargo discovery, a first-party ABI
-  helper crate, `List`/struct/enum ABI mappings (including the pinned native
-  Rust ABI aggregates), owned `Str` returns on the native ABI, fallible
-  result/status conventions, callbacks, and threads (D020/D024/D026–D028).
+  helper crate, `List[Str]`/nested-list and struct/enum/`Option`/`Result` ABI
+  mappings (including the pinned native Rust ABI aggregates), owned `Str`
+  returns on the native ABI, fallible result/status conventions, callbacks,
+  and threads (D020/D024/D026–D028, D036).
 - WASM follow-ups: WASI, standalone wasm executables/`@main`/stdout, wasm host
   imports or JS glue, multi-value returns, SIMD/LTO/size optimization, native
   Rust ABI on wasm, and non-scalar exports (D029).

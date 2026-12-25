@@ -9,3 +9,12 @@ export "C" def lib_a_greet(name: Str) -> Str:
 
 export "C" def lib_a_lit() -> Str:
     return "literal"
+
+export "C" def lib_a_sum(xs: List[Int]) -> Int:
+    total = 0
+    for x in xs:
+        total = total + x
+    return total
+
+export "C" def lib_a_twice(xs: List[Int]) -> List[Int]:
+    return [xs[0] * 2, xs[1] * 2]

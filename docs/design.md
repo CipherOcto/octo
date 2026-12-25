@@ -250,8 +250,8 @@ def main():
   as are reference parameters and non-ABI types; native Rust export names that
   are Rust keywords are also rejected. Export-only files receive a synthetic
   empty `main` for checking/executable mode; library artifacts omit `@main`.
-- **Value mapping (D017, D021):** `Int` <-> `int64_t` / LLVM `i64`, `Bool`
-  <-> C `bool` with `zeroext i1`, `None` return <-> `void`.
+- **Value mapping (D017, D021, D036):** `Int` <-> `int64_t` / LLVM `i64`,
+  `Bool` <-> C `bool` with `zeroext i1`, `None` return <-> `void`.
   - `Str` parameter in either direction is a borrowed `{ptr, len}` view
     (`%T.CStr`); the caller keeps ownership and the view is valid only for the
     call. In snake->Rust the snake owner is not moved; in Rust->snake the
@@ -264,8 +264,23 @@ def main():
     example a literal) with `snake_str_clone`; the Rust host must release every
     returned buffer with `snake_free` and may call `snake_runtime_finish` after
     freeing all returns to check for snake leaks.
-  Lists, structs, enums, `Option`, `Result`, and `ref`/`mut ref` parameters are
-  not ABI-mapped in either ABI mode.
+  - `List[Int]` and `List[Bool]` (C ABI only, D036) map to
+    `%T.CList = { ptr, i64 }`, emitted only when used. `Int` elements are
+    contiguous `i64`/`int64_t`; `Bool` elements are one byte each (`0`/`1`,
+    LLVM `i1` in memory, Rust `u8`/C `_Bool`). Parameters and returns
+    **transfer ownership** (matching snake's move semantics): a snake->Rust
+    list argument moves the local and the bridge must release the buffer with
+    `snake_free`; a bridge-returned list must be allocated with `snake_alloc`
+    and snake frees it. A Rust->snake `export "C"` list parameter is taken
+    into an owning snake list and freed by snake at scope exit (the host
+    allocates non-empty buffers with `snake_alloc` and transfers ownership;
+    empty lists may be `{null, 0}`); exported list returns are caller-owned
+    and freed by the host with `snake_free`. The same wrappers apply to
+    freestanding wasm32 C exports (flattened `(ptr, len)` params, 16-byte sret
+    returns; JS hosts use the exported `snake_alloc`/`snake_free`).
+  `List[Str]`, nested lists, structs, enums, `Option`, `Result`, and
+  `ref`/`mut ref` parameters are not ABI-mapped in either ABI mode; the native
+  Rust ABI still maps only `Int`, `Bool`, and borrowed `Str` parameters.
 - **Native Rust ABI mapping (D026):** `Int` <-> Rust `i64`; `Bool` <-> Rust
   `bool` (`zeroext i1`); a borrowed `Str` parameter <-> Rust `&str`, lowered as
   two LLVM arguments `(ptr, i64)` in declarations, calls, and export wrappers
@@ -325,15 +340,17 @@ def main():
 - **Workflow (D020, D024, D028):** `examples/rust_bridge/` is a standalone
   Cargo `cdylib` example with a small `SnakeStr` ABI shim;
   `examples/rust_interop.snake` calls it via `--link`.
-  `examples/rust_library.snake` exports C-ABI functions and
-  `examples/rust_host.rs` is a standalone Rust `std` host using
-  `snake_free`/`snake_runtime_finish`. Native Rust ABI examples:
+  `examples/rust_library.snake` exports C-ABI functions (including
+  `List[Int]` transfers, D036) and `examples/rust_host.rs` is a standalone
+  Rust `std` host using `snake_alloc`/`snake_free`/`snake_runtime_finish`.
+  Native Rust ABI examples:
   `examples/rust_native_bridge/` + `examples/rust_native_interop.snake`, and
   `examples/rust_native_library.snake` + `examples/rust_native_host/` (Cargo
   host depending on the generated `examples/rust_native_crate/`, git-ignored).
-  A first-party support crate, manifest discovery, richer ABI types (including
-  owned `Str` returns on the native ABI), and fallible error conventions remain
-  deferred; the compiler does not invoke Cargo outside tests.
+  A first-party support crate, manifest discovery, richer ABI types
+  (`List[Str]`/nested lists, structs/enums/`Option`/`Result`, owned `Str`
+  returns on the native ABI), and fallible error conventions remain deferred;
+  the compiler does not invoke Cargo outside tests.
 
 ## 4. Pipeline
 
@@ -609,8 +626,9 @@ path in trap strings) and snapshotted exactly.
   and the native Rust ABI on wasm are deferred beyond the freestanding wasm32
   library slice (D029). Manifest-driven Cargo automation, a first-party ABI
   crate, callbacks/threads, fallible error conventions, and richer ABI types
-  (including aggregates or owned `Str` returns on the native Rust ABI) are
-  deferred (D020, D024, D026–D028).
+  (beyond C-ABI `List[Int]`/`List[Bool]` from D036, including `List[Str]`,
+  nested lists, aggregates, or owned `Str` returns on the native Rust ABI) are
+  deferred (D020, D024, D026–D028, D036).
 
 ## 9. Open decisions
 
@@ -749,6 +767,15 @@ Resolved during the M4.7 CI matrix slice (rationale in `docs/decisions.md`):
   19/20/23, Rust 1.96.0 + wasm target, Node 22), all CLI test helpers honor
   `SNAKE_CLANG`, and measured green legs on Clang 19.1.7/20.1.8/23.1.9
   (`docs/ci-matrix.md`) (D035).
+
+Resolved during the post-M4 C-ABI list slice (rationale in
+`docs/decisions.md`):
+
+- C ABI maps `List[Int]`/`List[Bool]` to `%T.CList {ptr, i64}` with ownership
+  transfer in both directions (snake->Rust moves the local; Rust->snake
+  wrapper takes ownership and snake drops/frees; returns are caller-owned and
+  freed with `snake_free`); other list shapes and the native Rust ABI remain
+  unmapped; same wrappers apply to wasm32 C exports (D036).
 
 Still open for later milestones:
 

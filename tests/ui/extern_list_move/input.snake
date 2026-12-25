@@ -1,0 +1,7 @@
+extern "C":
+    def sink(xs: List[Int]) -> Int
+
+def main():
+    xs = [1, 2]
+    print(sink(xs))
+    print(len(xs))

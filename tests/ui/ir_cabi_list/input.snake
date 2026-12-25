@@ -1,0 +1,14 @@
+extern "C":
+    def ext_sum(xs: List[Int]) -> Int
+    def ext_toggle(flags: List[Bool]) -> List[Bool]
+
+export "C" def exp_count(flags: List[Bool]) -> Int:
+    return len(flags)
+
+export "C" def exp_twice(xs: List[Int]) -> List[Int]:
+    return [xs[0] * 2, xs[1] * 2]
+
+def main():
+    print(ext_sum([1, 2]))
+    flags = ext_toggle([True, False])
+    print(exp_count(flags))

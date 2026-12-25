@@ -19,8 +19,76 @@ pub struct SnakeStr {
     pub len: usize,
 }
 
+/// Borrowed-by-ABI list views: the C ABI transfers ownership of the heap
+/// buffer to the callee (D036). `Int` elements are `i64`; `Bool` elements are
+/// one byte each (`0` or `1`). The callee releases the buffer with
+/// `snake_free` after copying out any values it needs.
+#[repr(C)]
+pub struct SnakeIntList {
+    pub ptr: *mut i64,
+    pub len: i64,
+}
+
+#[repr(C)]
+pub struct SnakeBoolList {
+    pub ptr: *mut u8,
+    pub len: i64,
+}
+
 unsafe extern "C" {
     fn snake_alloc(size: i64) -> *mut u8;
+    fn snake_free(ptr: *mut u8);
+}
+
+fn take_ints(list: SnakeIntList) -> Vec<i64> {
+    let values = if list.len == 0 {
+        Vec::new()
+    } else {
+        // SAFETY: snake transfers ownership of `list.ptr` for `list.len`
+        // initialized `i64` elements.
+        unsafe { std::slice::from_raw_parts(list.ptr, list.len as usize) }.to_vec()
+    };
+    // SAFETY: the C ABI transferred ownership to this bridge.
+    unsafe { snake_free(list.ptr as *mut u8) };
+    values
+}
+
+fn owned_ints(values: &[i64]) -> SnakeIntList {
+    let byte_len = values.len() * std::mem::size_of::<i64>();
+    // SAFETY: ownership of the returned buffer transfers to snake.
+    let ptr = unsafe { snake_alloc(byte_len as i64) } as *mut i64;
+    if !values.is_empty() {
+        unsafe { std::ptr::copy_nonoverlapping(values.as_ptr(), ptr, values.len()) };
+    }
+    SnakeIntList {
+        ptr,
+        len: values.len() as i64,
+    }
+}
+
+fn take_bools(list: SnakeBoolList) -> Vec<u8> {
+    let values = if list.len == 0 {
+        Vec::new()
+    } else {
+        // SAFETY: snake transfers ownership of `list.ptr` for `list.len`
+        // one-byte `Bool` elements.
+        unsafe { std::slice::from_raw_parts(list.ptr, list.len as usize) }.to_vec()
+    };
+    // SAFETY: the C ABI transferred ownership to this bridge.
+    unsafe { snake_free(list.ptr) };
+    values
+}
+
+fn owned_bools(values: &[u8]) -> SnakeBoolList {
+    // SAFETY: ownership of the returned buffer transfers to snake.
+    let ptr = unsafe { snake_alloc(values.len() as i64) };
+    if !values.is_empty() {
+        unsafe { std::ptr::copy_nonoverlapping(values.as_ptr(), ptr, values.len()) };
+    }
+    SnakeBoolList {
+        ptr,
+        len: values.len() as i64,
+    }
 }
 
 fn borrowed_bytes(value: SnakeStr) -> &'static [u8] {
@@ -72,4 +140,35 @@ pub extern "C" fn rs_greet(name: SnakeStr) -> SnakeStr {
 #[unsafe(no_mangle)]
 pub extern "C" fn rs_len(text: SnakeStr) -> i64 {
     borrowed_bytes(text).len() as i64
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_sum(xs: SnakeIntList) -> i64 {
+    take_ints(xs).into_iter().sum()
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_double_all(xs: SnakeIntList) -> SnakeIntList {
+    let doubled: Vec<i64> = take_ints(xs)
+        .into_iter()
+        .map(|value| value.wrapping_mul(2))
+        .collect();
+    owned_ints(&doubled)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_count_true(flags: SnakeBoolList) -> i64 {
+    take_bools(flags)
+        .into_iter()
+        .filter(|&flag| flag != 0)
+        .count() as i64
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_invert_all(flags: SnakeBoolList) -> SnakeBoolList {
+    let inverted: Vec<u8> = take_bools(flags)
+        .into_iter()
+        .map(|flag| if flag == 0 { 1 } else { 0 })
+        .collect();
+    owned_bools(&inverted)
 }

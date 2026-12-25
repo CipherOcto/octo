@@ -9,3 +9,13 @@ export "C" def lib_b_not(flag: Bool) -> Bool:
 
 export "C" def lib_b_buy() -> Str:
     return "b-" + "value"
+
+export "C" def lib_b_count_true(flags: List[Bool]) -> Int:
+    count = 0
+    for flag in flags:
+        if flag:
+            count = count + 1
+    return count
+
+export "C" def lib_b_invert(flags: List[Bool]) -> List[Bool]:
+    return [not flags[0], not flags[1]]

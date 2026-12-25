@@ -60,6 +60,30 @@ function readCStr(out) {
   return { ptr, len, text };
 }
 
+function readCList(out) {
+  const view = new DataView(e.memory.buffer);
+  return {
+    ptr: view.getInt32(out, true),
+    len: Number(view.getBigInt64(out + 8, true)),
+  };
+}
+
+function allocInts(values) {
+  const ptr = e.snake_alloc(BigInt(values.length * 8));
+  const view = new DataView(e.memory.buffer);
+  values.forEach((value, index) => view.setBigInt64(ptr + index * 8, BigInt(value), true));
+  return { ptr, len: values.length };
+}
+
+function allocBools(values) {
+  const ptr = e.snake_alloc(BigInt(values.length || 1));
+  const bytes = new Uint8Array(e.memory.buffer, ptr, values.length);
+  values.forEach((value, index) => {
+    bytes[index] = value ? 1 : 0;
+  });
+  return { ptr, len: values.length };
+}
+
 console.log(`wasm_add=${e.wasm_add(20n, 22n)}`);
 console.log(`wasm_flag=${e.wasm_flag(1)}${e.wasm_flag(0)}`);
 
@@ -102,6 +126,43 @@ bigBytes[1048575] = 9;
 check(bigBytes[0] === 7 && bigBytes[1048575] === 9, "growth buffer not writable");
 e.snake_free(big);
 console.log(`wasm_grow=${afterGrow > beforeGrow}`);
+
+// C ABI scalar lists (D036): ownership transfers into the caller/callee.
+// The input buffers allocated below are freed by the snake export's drop;
+// returned buffers and sret out slots are freed here with snake_free.
+const ints = allocInts([20, 22]);
+const sum = e.wasm_sum(ints.ptr, BigInt(ints.len));
+check(sum === 42n, `list sum ${sum}`);
+console.log(`wasm_sum=${sum}`);
+
+const twiceOut = e.snake_alloc(16n);
+const twiceInput = allocInts([2, 3]);
+e.wasm_twice(twiceOut, twiceInput.ptr, BigInt(twiceInput.len));
+const twice = readCList(twiceOut);
+const twiceView = new DataView(e.memory.buffer);
+const doubled = [
+  twiceView.getBigInt64(twice.ptr, true),
+  twiceView.getBigInt64(twice.ptr + 8, true),
+];
+check(doubled[0] === 4n && doubled[1] === 6n, `twice ${doubled}`);
+console.log(`wasm_twice=${doubled.join(",")}`);
+e.snake_free(twice.ptr);
+e.snake_free(twiceOut);
+
+const flags = allocBools([true, false, true]);
+const trueCount = e.wasm_count_true(flags.ptr, BigInt(flags.len));
+check(trueCount === 2n, `true count ${trueCount}`);
+console.log(`wasm_count_true=${trueCount}`);
+
+const invertOut = e.snake_alloc(16n);
+const invertInput = allocBools([true, false]);
+e.wasm_invert(invertOut, invertInput.ptr, BigInt(invertInput.len));
+const inverted = readCList(invertOut);
+const invertedBytes = Array.from(new Uint8Array(e.memory.buffer, inverted.ptr, inverted.len));
+check(inverted.len === 2 && invertedBytes[0] === 0 && invertedBytes[1] === 1, `invert ${invertedBytes}`);
+console.log(`wasm_invert=${invertedBytes.join(",")}`);
+e.snake_free(inverted.ptr);
+e.snake_free(invertOut);
 
 e.snake_runtime_finish();
 console.log("wasm_finish=ok");

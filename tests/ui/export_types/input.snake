@@ -1,2 +1,2 @@
-export "C" def bad(x: ref Int, xs: List[Int]) -> List[Int]:
+export "C" def bad(x: ref Int, xs: List[Str]) -> List[Str]:
     return xs

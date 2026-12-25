@@ -242,11 +242,14 @@ impl Checker<'_> {
                     self.check_expr(arg, state, false);
                 }
             }
-            Callee::Extern(_) => {
-                // Extern arguments are borrowed for the duration of the call:
-                // scalars copy and `Str` crosses as a borrowed view.
-                for arg in args {
-                    self.check_expr(arg, state, false);
+            Callee::Extern(extern_id) => {
+                // Scalars copy and `Str` crosses as a borrowed view. C-ABI
+                // `List[Int]`/`List[Bool]` arguments transfer ownership to the
+                // bridge (snake's move semantics, D036), so the local is moved.
+                let params = self.program.externs[*extern_id as usize].params.clone();
+                for (arg, param_ty) in args.iter().zip(params.iter()) {
+                    let moving = matches!(param_ty, Ty::List(_));
+                    self.check_expr(arg, state, moving);
                 }
             }
             Callee::Function(function_id) => {

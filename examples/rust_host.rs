@@ -28,11 +28,21 @@ pub struct SnakeStr {
     pub len: usize,
 }
 
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct SnakeIntList {
+    pub ptr: *mut i64,
+    pub len: i64,
+}
+
 unsafe extern "C" {
     fn example_add(a: i64, b: i64) -> i64;
     fn example_not(flag: bool) -> bool;
     fn example_greet(name: SnakeStr) -> SnakeStr;
     fn example_literal() -> SnakeStr;
+    fn example_sum(xs: SnakeIntList) -> i64;
+    fn example_twice(xs: SnakeIntList) -> SnakeIntList;
+    fn snake_alloc(size: i64) -> *mut u8;
     fn snake_free(ptr: *mut u8);
     fn snake_runtime_finish();
 }
@@ -53,6 +63,24 @@ fn take_owned(value: SnakeStr) -> String {
     text
 }
 
+fn alloc_ints(values: &[i64]) -> SnakeIntList {
+    let ptr = unsafe { snake_alloc((values.len() * 8) as i64) } as *mut i64;
+    if !values.is_empty() {
+        unsafe { std::ptr::copy_nonoverlapping(values.as_ptr(), ptr, values.len()) };
+    }
+    SnakeIntList { ptr, len: values.len() as i64 }
+}
+
+fn take_ints(list: SnakeIntList) -> Vec<i64> {
+    let values = if list.len == 0 {
+        Vec::new()
+    } else {
+        unsafe { std::slice::from_raw_parts(list.ptr, list.len as usize) }.to_vec()
+    };
+    unsafe { snake_free(list.ptr as *mut u8) };
+    values
+}
+
 fn main() {
     assert_eq!(unsafe { example_add(20, 2) }, 42);
     assert!(unsafe { example_not(true) } == false);
@@ -67,6 +95,11 @@ fn main() {
     });
     assert_eq!(greeting, "hello, rust");
     assert_eq!(take_owned(unsafe { example_literal() }), "snake-literal");
+    assert_eq!(unsafe { example_sum(alloc_ints(&[20, 22])) }, 42);
+    assert_eq!(
+        take_ints(unsafe { example_twice(alloc_ints(&[20, 21])) }),
+        vec![40, 42]
+    );
 
     // SAFETY: all snake allocations returned to the host were freed above.
     unsafe { snake_runtime_finish() };

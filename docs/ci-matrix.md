@@ -28,13 +28,16 @@ Host/container details: workspace at this commit; Rust 1.96.0 for every leg
 | Clang | Environment | Result |
 | --- | --- | --- |
 | 19.1.7 (`clang-19`) | Ubuntu 20.04 host, apt.llvm.org focal | full workspace suite green |
-| 20.1.8 (`clang-20`) | Debian bookworm container + host Rust 1.96.0 toolchain, apt.llvm.org bookworm | full workspace suite green via `./scripts/ci.sh clang-20 clang-23` |
-| 23.1.9 (`clang-23`) | Debian bookworm container + host Rust 1.96.0 toolchain, apt.llvm.org bookworm | full workspace suite green via `./scripts/ci.sh clang-20 clang-23` |
+| 20.1.8 (`clang-20`) | Debian bookworm container + host Rust 1.96.0 toolchain, apt.llvm.org bookworm, Node 22.24.0 | full workspace suite green via `./scripts/ci.sh clang-20 clang-23` |
+| 23.1.9 (`clang-23`) | Debian bookworm container + host Rust 1.96.0 toolchain, apt.llvm.org bookworm, Node 22.24.0 | full workspace suite green via `./scripts/ci.sh clang-20 clang-23` |
 
-Full-suite counts per leg: 50 compiler unit tests, 5 `cache.rs`, 7 `fmt.rs`, 5
+Full-suite counts per leg: 51 compiler unit tests, 5 `cache.rs`, 7 `fmt.rs`, 5
 `interop.rs`, 7 `m0.rs`, 5 `manifest.rs`, oracle (16 cases), prove (6 cases),
 5 `runner.rs`, 3 `rust_native.rs`, 2 `rust_to_snake.rs`, 6 `strip.rs`, trace
-(4 cases), 3 `wasm.rs`; `baseline.rs` ignored as designed.
+(4 cases), 3 `wasm.rs` (including the 10-export D036 wasm host); `baseline.rs`
+ignored as designed. The legs were re-measured after D036 (C-ABI scalar
+lists), whose new `%T.CList` IR snapshot, list interop fixtures, and wasm list
+exports all pass under Clang 19.1.7/20.1.8/23.1.9.
 
 `.github/workflows/ci.yml` runs the same gate on `ubuntu-24.04` with
 `apt.llvm.org/noble` packages for Clang 19, 20, and 23, Rust 1.96.0 with the

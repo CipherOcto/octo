@@ -36,18 +36,19 @@ cache for `build`/`run` and a measured performance baseline (D030; see
 (`snake test -k <text>` / `--list`, D031), an explicit non-silent
 `--strip-checks <proved|all>` switch (D032), a minimal `snake.toml` package
 manifest (`name`/`entry`, D033), a canonical formatter (`snake fmt`, D034),
-and the Clang/LLVM CI matrix (`scripts/ci.sh`, `.github/workflows/ci.yml`,
-D035). M4 packaging and polish is complete; deferred work is tracked in
+the Clang/LLVM CI matrix (`scripts/ci.sh`, `.github/workflows/ci.yml`, D035),
+and C-ABI scalar list transfers (`List[Int]`/`List[Bool]`, D036). M4
+packaging and polish is complete; deferred work is tracked in
 [docs/plan.md](docs/plan.md) and [docs/handover.md](docs/handover.md).
 
 Measured on the current host (2026-12-25): `cargo test --workspace` passes
-(50 compiler unit tests, 5 `interop.rs` tests, 2 `rust_to_snake.rs` tests, 3
+(51 compiler unit tests, 5 `interop.rs` tests, 2 `rust_to_snake.rs` tests, 3
 `rust_native.rs` tests, 3 `wasm.rs` tests, 5 CLI `cache.rs` tests, 6 CLI
 `strip.rs` tests, 5 CLI `manifest.rs` tests, 7 CLI `fmt.rs` tests, 7 CLI
 `m0.rs` integration tests, 1 oracle suite test over 16 cases, 1 trace suite
 test over 4 cases, 1 prove suite test over 6 cases, 5 test-runner tests over 2
 golden cases plus `--list`/`-k`/no-match/usage coverage); `cargo fmt --all --
---check` is clean. Fixtures: 22 UI cases, 4
+--check` is clean. Fixtures: 24 UI cases, 4
 run cases, native snake->Rust interop goldens (including the two-bridge
 fixture), Rust->snake host + library IR fixtures, native Rust ABI fixtures,
 and freestanding wasm fixtures with a Node 22 host (`tests/wasm/`). Baseline
@@ -106,7 +107,7 @@ cargo run -p snake-cli -- run examples/rust_native_interop.snake \
 # Freestanding wasm32 library module (zero imports), run by a Node host
 cargo run -p snake-cli -- build examples/wasm_library.snake --library \
   --target wasm32-unknown-unknown -o /tmp/wasm_library.wasm
-node examples/wasm_host.mjs /tmp/wasm_library.wasm   # add=42, flip=01
+node examples/wasm_host.mjs /tmp/wasm_library.wasm   # add=42, flip=01, sum=42
 cargo run -p snake-cli -- emit tests/wasm/library.snake --emit=ll \
   --library --target wasm32-unknown-unknown
 
@@ -158,8 +159,13 @@ and `--check` exits 1 without writing when unformatted;
 `extern "C":`/`extern "Rust":` declare bodyless foreign functions and
 `export "C" def ...:`/`export "Rust" def ...:` mark snake functions for
 export; `build`/`run` accept repeatable
-`--link <library>` entries. The narrow bridge supports `Int`, `Bool`, and
-`Str` (borrowed parameters and caller-owned returns). For snake -> Rust,
+`--link <library>` entries. The narrow C ABI bridge supports `Int`, `Bool`,
+`Str` (borrowed parameters and caller-owned returns), and `List[Int]`/
+`List[Bool]` (ownership-transferring `{ptr, len}` buffers in both directions,
+freed with `snake_free`; `Int` elements are `i64`, `Bool` elements one byte
+`0`/`1`). `List[Str]`, nested lists, aggregates, references, and callbacks
+stay out of the bridge; the native Rust ABI still supports only `Int`, `Bool`,
+and borrowed `Str` parameters with `Int`/`Bool` returns. For snake -> Rust,
 normal Rust crates are wrapped as `cdylib` libraries with `extern "C"` exports
 and `Str` returns are allocated with `snake_alloc` (linked executables export
 only the snake runtime C ABI to shared libraries, not snake internals); for Rust -> snake,
@@ -210,7 +216,7 @@ snake prelude. Full decisions are in
    post-M4 directions.
 3. [docs/design.md](docs/design.md) — language, pipeline, toolchain, and
    deliberate non-goals.
-4. [docs/decisions.md](docs/decisions.md) — decision audit trail (D001–D035).
+4. [docs/decisions.md](docs/decisions.md) — decision audit trail (D001–D036).
 5. [docs/plan.md](docs/plan.md) — milestones with exit criteria.
 6. [docs/research-notes.md](docs/research-notes.md) — what was learned from the
    Blood, Rattle, Ahsare, and Rust sibling exploration that shaped the design.

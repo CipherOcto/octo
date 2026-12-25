@@ -19,11 +19,11 @@ def index_field(xs: List[Point], i: Int) -> Int:
     xs[i].x = 3
     return xs[i].x
 
-def name_len(n: Named) -> Int:
-    ensures result >= 0
-    return len(n.name)
+def name_eq(n: Named) -> Bool:
+    ensures result == True
+    return n.name == "abc"
 
 def main():
     print(via_call())
     print(index_field([Point(1, 2)], 0))
-    print(name_len(Named("a", 1)))
+    print(name_eq(Named("a", 1)))

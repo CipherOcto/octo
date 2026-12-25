@@ -10,7 +10,8 @@
 //! - Only `Int` and `Bool` locals/parameters/literals, unary `-`/`not`,
 //!   linear `+`/`-` (and multiplication by a constant), comparisons,
 //!   `and`/`or` are modeled. Calls, non-linear multiplication, `/`, `%`,
-//!   strings and user-call effects are out of fragment. `match` on modeled
+//!   string equality, and user-call effects are out of fragment; string
+//!   values model byte length and concatenation (D060). `match` on modeled
 //!   enum/Option/Result values splits paths by variant and binds modeled
 //!   payloads (D054). Struct literals and nested field reads/writes are
 //!   modeled with field-symbol structs (D055). Pure list literals retain
@@ -363,6 +364,8 @@ fn bf_le(lin: Lin) -> BF {
 const LIST_LEN_BASE: u32 = 0x3000_0000;
 /// Symbolic discriminant ids for unknown-variant enum parameters (D054).
 const ENUM_DISC_BASE: u32 = 0x2000_0000;
+/// Symbolic byte-length ids for string parameters (D060).
+const STR_LEN_BASE: u32 = 0x2800_0000;
 
 #[derive(Clone, Debug)]
 struct ListVal {
@@ -403,6 +406,8 @@ enum Sym {
     Enum(EnumVal),
     /// Struct field symbols (D055).
     Struct(StructVal),
+    /// String byte length; contents/equality are out of fragment (D060).
+    Str(Lin),
 }
 
 fn eval_expr(expr: &Expr, env: &BTreeMap<u32, Sym>) -> Option<Sym> {
@@ -414,6 +419,7 @@ fn eval_expr(expr: &Expr, env: &BTreeMap<u32, Sym>) -> Option<Sym> {
             if matches!(callee, Callee::Len) && args.len() == 1 {
                 return match eval_expr(&args[0], env)? {
                     Sym::List(list) => Some(Sym::Int(list.len)),
+                    Sym::Str(len) => Some(Sym::Int(len)),
                     _ => None,
                 };
             }
@@ -473,8 +479,9 @@ fn eval_expr(expr: &Expr, env: &BTreeMap<u32, Sym>) -> Option<Sym> {
             let index = usize::try_from(index).ok()?;
             items.get(index)?.clone()
         }
+        ExprKind::Str(value) => Some(Sym::Str(Lin::constant(value.len() as i128))),
         ExprKind::Clone { expr } => eval_expr(expr, env),
-        ExprKind::Str(_) | ExprKind::ReverseCall { .. } => None,
+        ExprKind::ReverseCall { .. } => None,
     }
 }
 
@@ -482,6 +489,7 @@ fn eval_binary(op: BinOp, left: Sym, right: Sym) -> Option<Sym> {
     match op {
         BinOp::Add => match (left, right) {
             (Sym::Int(a), Sym::Int(b)) => Some(Sym::Int(a.add(&b)?)),
+            (Sym::Str(a), Sym::Str(b)) => Some(Sym::Str(a.add(&b)?)),
             _ => None,
         },
         BinOp::Sub => match (left, right) {
@@ -726,6 +734,7 @@ impl<'a> ExecCtx<'a> {
                     .collect();
                 Sym::Struct(StructVal { fields })
             }
+            Sym::Str(_) => Sym::Str(Lin::var(self.fresh_var())),
         }
     }
 
@@ -747,6 +756,7 @@ impl<'a> ExecCtx<'a> {
                 items: None,
             })),
             Ty::Option(_) | Ty::Result(_, _) | Ty::Enum(_) => Some(self.fresh_unknown_enum()),
+            Ty::Str => Some(Sym::Str(Lin::var(self.fresh_var()))),
             Ty::Struct(name) => {
                 let field_tys: Vec<Ty> = self
                     .defs
@@ -1698,6 +1708,9 @@ fn analyze_function<'a>(function: &'a Function, defs: TypeDefs<'a>) -> FunctionA
                         items: None,
                     }),
                 );
+            }
+            Ty::Str => {
+                initial_env.insert(param, Sym::Str(Lin::var(STR_LEN_BASE + param)));
             }
             Ty::Option(_) | Ty::Result(_, _) | Ty::Enum(_) => {
                 initial_env.insert(

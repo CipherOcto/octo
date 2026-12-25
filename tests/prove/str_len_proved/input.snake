@@ -1,0 +1,55 @@
+struct Named:
+    name: Str
+
+def literal_len() -> Int:
+    ensures result == 5
+    return len("hello")
+
+def concat_len() -> Int:
+    ensures result == 5
+    return len("ab" + "cde")
+
+def param_len(s: Str) -> Int:
+    ensures result == len(s)
+    return len(s)
+
+def param_copy_len(s: Str) -> Int:
+    ensures result == len(s)
+    t = s
+    return len(t)
+
+def appended_len(s: Str) -> Int:
+    ensures result == len(s) + 1
+    return len(s + "!")
+
+def compound_concat() -> Int:
+    ensures result == 5
+    s = "ab"
+    s += "cde"
+    return len(s)
+
+def struct_str_field() -> Int:
+    ensures result == 5
+    b = Named("hello")
+    return len(b.name)
+
+def struct_str_update() -> Int:
+    ensures result == 3
+    b = Named("x")
+    b.name += "yz"
+    return len(b.name)
+
+def param_struct_len(n: Named) -> Int:
+    ensures result == len(n.name)
+    return len(n.name)
+
+def main():
+    print(literal_len())
+    print(concat_len())
+    print(param_len("abc"))
+    print(param_copy_len("abc"))
+    print(appended_len("abc"))
+    print(compound_concat())
+    print(struct_str_field())
+    print(struct_str_update())
+    print(param_struct_len(Named("abcd")))

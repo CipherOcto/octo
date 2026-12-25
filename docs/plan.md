@@ -121,8 +121,9 @@ proof-lite struct/field-place modeling in M3.27/D055, and proof-lite field
 targets for swap/parallel assignment in M3.28/D056, and proof-lite list
 element values for constant-index reads in M3.29/D057, and proof-lite
 list-element places for constant-index updates in M3.30/D058, and
-proof-lite `.clone()` evaluation in M3.31/D059; closures remain deferred), as
-do user generics.
+proof-lite `.clone()` evaluation in M3.31/D059, and proof-lite string
+lengths/concatenation in M3.32/D060; closures remain deferred), as do user
+generics.
 
 ## M3 — Contracts and proof-lite (complete, 2026-12-24)
 
@@ -881,6 +882,21 @@ copy so clone-backed reads, lengths, and `match` scrutinees work.
   `clone_unknown`; full gate (host `clang-19`): 72 compiler unit tests, 92 UI
   cases, 17 run cases, 32 oracle cases, 16 trace cases, 49 prove cases.
 - Deferred: strings, parameter/symbolic list elements, and user-call effects.
+
+## M3.32 — Proof-lite string lengths and concatenation (D060) — complete
+
+Goal: model string byte lengths and concatenation in proof-lite while keeping
+string equality and contents out of fragment.
+
+- `Sym::Str` carries byte length; literals, parameters, struct fields, `len`,
+  `+`, and whole-local/field `+=` are modeled; `==`/`!=` remain `unknown`.
+  Canonical details/tests: `docs/decisions.md` D060.
+- Exit (measured 2026-12-25): prove fixtures `str_len_proved`,
+  `str_len_failed`, `str_len_unknown`; full gate (host `clang-19`): 72
+  compiler unit tests, 92 UI cases, 17 run cases, 32 oracle cases, 16 trace
+  cases, 52 prove cases.
+- Deferred: string contents/equality/indexing, length non-negativity axioms
+  without `requires`, parameter/symbolic list elements, and user-call effects.
 
 ## M4 — Packaging and polish
 

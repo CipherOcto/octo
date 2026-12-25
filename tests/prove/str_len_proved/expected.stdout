@@ -1,0 +1,10 @@
+literal_len: ensures `result == 5`: proved
+concat_len: ensures `result == 5`: proved
+param_len: ensures `result == len(s)`: proved
+param_copy_len: ensures `result == len(s)`: proved
+appended_len: ensures `result == len(s) + 1`: proved
+compound_concat: ensures `result == 5`: proved
+struct_str_field: ensures `result == 5`: proved
+struct_str_update: ensures `result == 3`: proved
+param_struct_len: ensures `result == len(n.name)`: proved
+summary: 9 proved, 0 failed, 0 unknown

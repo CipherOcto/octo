@@ -1,0 +1,14 @@
+struct Named:
+    name: Str
+
+def str_eq(s: Str) -> Bool:
+    ensures result == True
+    return s == "abc"
+
+def field_eq(n: Named) -> Bool:
+    ensures result == True
+    return n.name == "abc"
+
+def main():
+    print(str_eq("abc"))
+    print(field_eq(Named("abc")))

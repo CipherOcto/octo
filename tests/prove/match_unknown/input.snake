@@ -18,7 +18,7 @@ def err_payload(r: Result[Int, Str]) -> Bool:
         case Ok(v):
             return True
         case Err(msg):
-            return len(msg) == 0
+            return msg == ""
 
 def main():
     print(via_call(True))

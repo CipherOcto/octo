@@ -1,0 +1,3 @@
+wrong_len: ensures `result == 4`: failed
+wrong_concat_len: ensures `result == 9`: failed
+summary: 0 proved, 2 failed, 0 unknown

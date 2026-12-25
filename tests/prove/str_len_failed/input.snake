@@ -1,0 +1,13 @@
+def wrong_len() -> Int:
+    ensures result == 4
+    return len("hello")
+
+def wrong_concat_len() -> Int:
+    ensures result == 9
+    s = "ab"
+    s += "cde"
+    return len(s)
+
+def main():
+    print(wrong_len())
+    print(wrong_concat_len())

@@ -2293,3 +2293,34 @@ Solution implemented in the driver/compiler:
   cases, 49 prove cases).
 - **Deferred:** strings, parameter/symbolic list element contents, user-call
   effects, and clone aliasing outside the modeled value semantics.
+
+## D060 — Proof-lite string lengths and concatenation — 2026-12-25 — accepted, measured
+
+- **Surface/fragment:** proof-lite now models string values by their byte
+  length (`Sym::Str(Lin)`). String literals use their UTF-8 byte length,
+  string parameters use reserved fresh length symbols (`0x2800_0000 +
+  LocalId`), struct `Str` fields receive fresh lengths, `len(s)` returns the
+  length, and `s + t` adds lengths linearly (also covering whole-local and
+  field `Str +=`). String equality/inequality (`==`/`!=`) remains out of
+  fragment (`unknown`).
+- **Semantics:** length symbols are treated as mathematical integers like
+  list lengths (D052), so proving non-negativity requires
+  `requires len(s) >= 0` as with parameters; concatenation length is the sum
+  of operand lengths. String fields now support assignment/compound updates
+  through the modeled length value; contents are never inspected.
+- **Implementation:** `prove.rs` adds `Sym::Str(Lin)`, a reserved
+  `STR_LEN_BASE`, string-literal/`len`/`+` handling, fresh string symbols for
+  parameters/fields/havoc; no HIR/MIR/LLVM/interpreter/borrow-checker changes
+  are involved.
+- **Tests (measured 2026-12-25):** prove fixtures `str_len_proved` (literal,
+  concat, parameter, copy, appended, `+=`, struct field, field `+=`, parameter
+  struct field), `str_len_failed` (wrong literal/concatenation lengths), and
+  `str_len_unknown` (string/field equality); `struct_unknown/name_len` was
+  retargeted to `name_eq` string equality to retain unmodeled-str coverage,
+  and `match_unknown/err_payload` now uses `msg == ""` instead of `len(msg)`;
+  full workspace suite and `cargo fmt --all -- --check` pass (host `clang-19`:
+  72 compiler unit tests, 92 UI cases, 17 run cases, 32 oracle cases, 16 trace
+  cases, 52 prove cases).
+- **Deferred:** string contents/equality/indexing, non-negativity axioms for
+  lengths without `requires`, parameter/symbolic list elements, and user-call
+  effects.

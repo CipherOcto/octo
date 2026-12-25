@@ -1,4 +1,4 @@
 via_call: ensures `result == 1`: unknown
 index_field: ensures `result >= 0`: unknown
-name_len: ensures `result >= 0`: unknown
+name_eq: ensures `result == true`: unknown
 summary: 0 proved, 0 failed, 3 unknown

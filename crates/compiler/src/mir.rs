@@ -229,6 +229,13 @@ pub enum Stmt {
         value: RValue,
         span: Span,
     },
+    /// Exchange the values at two places without dropping either value
+    /// (D042). Places are evaluated once, left then right.
+    Swap {
+        left: Place,
+        right: Place,
+        ty: Ty,
+    },
     Expr(RValue),
     Drop(LocalId),
     Return {

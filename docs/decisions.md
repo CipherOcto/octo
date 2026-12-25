@@ -1610,3 +1610,40 @@ Solution implemented in the driver/compiler:
 - **Deferred:** traits, closures, dynamic dispatch, operator overloading,
   user generics, and function values (associated functions require a call
   with parentheses and are exported through top-level wrappers only).
+
+## D042 — Swap statements — 2026-12-25 — accepted, measured
+
+- **Surface:** a statement `first, second = second, first` swaps two place
+  expressions (`Int`, `Bool`, `Str`, structs, enums, lists, fields, and list
+  elements included). The parser accepts only the exact reversed-place form;
+  general destructuring and arbitrary parallel assignment remain unsupported
+  (`E0001` "only swap form `a, b = b, a` is supported"). Both targets must be
+  assignable places rooted in a local or reference parameter (`E0001`
+  "swap target must be a variable, field, or list element"); both target types
+  must match (`E0004`), and the target root must not be an immutable `ref`,
+  borrowed, or moved (`E0006`).
+- **Semantics/desugaring:** each target place is evaluated once, left then
+  right, so index expressions run once in that order; the right-hand side is
+  the same two places and is not evaluated separately. Values exchange
+  without drops (both old values remain owned by their new places), affine
+  values swap ownership without changing move/drop state, and swapping the
+  same place is a no-op. AST/HIR carry `Stmt::Swap { first, second }`; lowering
+  emits one MIR `Stmt::Swap { left, right, ty }`. LLVM computes both place
+  pointers (checking bounds for indices), loads both values, and stores them
+  swapped. The interpreter evaluates both old values before assigning them
+  back, keeps shared-slot/ref mutation, and logs
+  `swap <left> <-> <right> | locals: <locals>` when tracing. Proof-lite treats
+  swap as out of fragment (`unknown`) and marks both roots modified for loop
+  havoc.
+- **Tests (measured 2026-12-25):** parser test for local/field/index swap
+  forms and syntax rejections; resolver test for swap lowering plus type and
+  immutable-ref diagnostics; `tests/run/swap` and `tests/oracle/swap` (locals,
+  struct/list fields, affine `Str`, list elements, self-swap, interpreter vs
+  native parity); UI `swap_form`, `swap_target`, `swap_type`,
+  `swap_immutable`, `swap_moved`, `swap_borrow`, and exact IR snapshot
+  `tests/ui/ir_swap`; trace golden `tests/trace/swap`; prove golden
+  `tests/prove/swap_unknown`; formatter fixture sweep covers the new
+  fixtures; full workspace tests and `cargo fmt --all -- --check` pass.
+- **Deferred:** general destructuring/parallel assignment, multiple targets,
+  swap expressions/values (swap is statement-only and requires the reversed
+  place form), and custom indexing.

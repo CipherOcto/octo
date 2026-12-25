@@ -263,6 +263,13 @@ pub enum Stmt {
         value: Expr,
         span: Span,
     },
+    /// Swap two places in place (`a, b = b, a`, D042). Both exchange values
+    /// without drops and without changing move state.
+    Swap {
+        first: Expr,
+        second: Expr,
+        span: Span,
+    },
     /// Expression statement (a call whose result is discarded).
     Expr(Expr),
     Return {

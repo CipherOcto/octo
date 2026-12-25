@@ -554,6 +554,27 @@ impl<'a> ExecCtx<'a> {
                     ..Flow::default()
                 }
             }
+            Stmt::Swap { first, second, .. } => {
+                let roots = [first.place_root_local(), second.place_root_local()];
+                let normal = states
+                    .into_iter()
+                    .map(|mut state| {
+                        if !state.ok {
+                            return state;
+                        }
+                        for root in roots {
+                            if let Some(id) = root {
+                                state.env.remove(&id);
+                            }
+                        }
+                        state.unknown()
+                    })
+                    .collect();
+                Flow {
+                    normal,
+                    ..Flow::default()
+                }
+            }
             Stmt::Expr(expr) => {
                 let mut normal = Vec::new();
                 let harmless = match &expr.kind {
@@ -863,6 +884,14 @@ fn collect_modified_stmts(stmts: &[Stmt], out: &mut BTreeSet<u32>) {
             }
             Stmt::AssignPlace { target, .. } | Stmt::CompoundAssign { target, .. } => {
                 if let Some(local) = target.place_root_local() {
+                    out.insert(local);
+                }
+            }
+            Stmt::Swap { first, second, .. } => {
+                if let Some(local) = first.place_root_local() {
+                    out.insert(local);
+                }
+                if let Some(local) = second.place_root_local() {
                     out.insert(local);
                 }
             }

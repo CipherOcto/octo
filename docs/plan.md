@@ -108,7 +108,7 @@ aborts on live allocations at normal `main` exit. Exit criteria are covered by
 `tests/ui/ownership_move_field`, `tests/ui/match_non_exhaustive`,
 `tests/oracle/m2_data`, `tests/oracle/m2_drops`, and
 `tests/oracle/m2_bounds`; heap cases exit 0 under the runtime leak counter.
-Struct methods and closures were deferred beyond M2 (struct methods were added in M3.9/D037, enum methods in M3.12/D040, and associated functions in M3.13/D041; closures remain deferred), as do user generics.
+Struct methods and closures were deferred beyond M2 (struct methods were added in M3.9/D037, enum methods in M3.12/D040, associated functions in M3.13/D041, and swap statements in M3.14/D042; closures remain deferred), as do user generics.
 
 ## M3 — Contracts and proof-lite (complete, 2026-12-24)
 
@@ -294,8 +294,8 @@ machinery without introducing a second semantics or dynamic dispatch.
   is clean.
 - Deferred: closures, traits, operator overloading, and user generics
   (field/index assignment was added in M3.10/D038, compound assignment in
-  M3.11/D039, enum methods in M3.12/D040, and associated functions in
-  M3.13/D041).
+  M3.11/D039, enum methods in M3.12/D040, associated functions in
+  M3.13/D041, and swap statements in M3.14/D042).
 
 ## M3.10 — Field and list-element place assignment (D038) — complete
 
@@ -322,8 +322,9 @@ without adding compound assignment or a second execution path.
   `place_assign_target`, exact IR snapshot `tests/ui/ir_place_assign`, trace
   golden `tests/trace/place_assign`, prove golden `place_unknown`, formatter
   sweep, and full workspace tests pass; `cargo fmt --all -- --check` is clean.
-- Deferred: compound assignment (added in M3.11/D039), destructuring/swap,
-  mutation through temporaries/call results, custom containers/indexing.
+- Deferred: compound assignment (added in M3.11/D039), swap statements (added
+  in M3.14/D042), general destructuring/parallel assignment, mutation through
+  temporaries/call results, custom containers/indexing.
 
 ## M3.11 — Compound assignment (D039) — complete
 
@@ -356,8 +357,9 @@ or ownership path.
   exact IR snapshot `tests/ui/ir_compound_assign`, trace golden
   `tests/trace/compound_assign`, prove golden `compound_unknown`, formatter
   sweep, and full workspace tests pass; `cargo fmt --all -- --check` is clean.
-- Deferred: destructuring/swap, operator overloading, custom indexing, and
-  compound assignment through temporaries/call results.
+- Deferred: general destructuring/parallel assignment (swap statements were
+  added in M3.14/D042), operator overloading, custom indexing, and compound
+  assignment through temporaries/call results.
 
 ## M3.12 — Enum methods (D040) — complete
 
@@ -419,6 +421,32 @@ method rule and shared function pipeline.
 - Deferred: traits, closures, dynamic dispatch, operator overloading, user
   generics, and function values (calls require parentheses; export through
   top-level wrappers).
+
+## M3.14 — Swap statements (D042) — complete
+
+Goal: add the deferred swap slice as a bounded statement form without
+general destructuring or parallel assignment.
+
+- A statement `place1, place2 = place2, place1` swaps two places (locals or
+  field/list-element chains rooted in a local or reference parameter); the
+  parser accepts only the exact reversed-place form (`E0001` otherwise), and
+  both target types must match (`E0004`). Immutable-ref, borrowed, and moved
+  roots remain `E0006`.
+- Each target place is evaluated once (left then right), values exchange
+  without drops and without changing move/drop state, and swapping the same
+  place is a no-op. AST/HIR carry `Stmt::Swap`; lowering emits one MIR
+  `Stmt::Swap { left, right, ty }`. LLVM loads both places then stores them
+  swapped; the interpreter exchanges shared slots and logs
+  `swap <left> <-> <right> | locals: ...`; proof-lite reports `unknown` and
+  havocs both roots; the formatter fixture sweep covers the syntax.
+- Exit (measured 2026-12-25): parser and resolver swap tests;
+  `tests/run/swap` and `tests/oracle/swap`; UI `swap_form`, `swap_target`,
+  `swap_type`, `swap_immutable`, `swap_moved`, `swap_borrow`, exact IR
+  snapshot `tests/ui/ir_swap`; trace golden `tests/trace/swap`; prove golden
+  `tests/prove/swap_unknown`; formatter fixture sweep and full workspace tests
+  pass; `cargo fmt --all -- --check` is clean.
+- Deferred: general destructuring/parallel assignment, multi-target swap,
+  swap expressions, and custom indexing.
 
 ## M4 — Packaging and polish
 

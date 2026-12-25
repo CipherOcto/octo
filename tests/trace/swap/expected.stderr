@@ -1,0 +1,27 @@
+call main() | locals: (none)
+assign a = 3 | locals: a=3
+assign b = 7 | locals: a=3, b=7
+swap a <-> b | locals: a=7, b=3
+print 7
+print 3
+assign p = Point(1, 2) | locals: a=7, b=3, p=Point(1, 2)
+  call Point.flip(Point(1, 2)) | locals: self=Point(1, 2)
+  swap self.x <-> self.y | locals: self=Point(2, 1)
+  return | locals: self=Point(2, 1)
+print 2
+print 1
+assign n = Named("a", "b") | locals: a=7, b=3, p=Point(2, 1), n=Named("a", "b")
+  call Named.swap_names(Named("a", "b")) | locals: self=Named("a", "b")
+  swap self.first <-> self.second | locals: self=Named("b", "a")
+  return | locals: self=Named("b", "a")
+print "b"
+print "a"
+assign xs = [10, 20, 30, 40] | locals: a=7, b=3, p=Point(2, 1), n=Named("b", "a"), xs=[10, 20, 30, 40]
+  call swap_places([10, 20, 30, 40], 1, 3) | locals: xs=[10, 20, 30, 40], i=1, j=3
+  swap xs[1] <-> xs[3] | locals: xs=[10, 40, 30, 20], i=1, j=3
+  return | locals: xs=[10, 40, 30, 20], i=1, j=3
+print 40
+print 20
+swap xs[0] <-> xs[0] | locals: a=7, b=3, p=Point(2, 1), n=Named("b", "a"), xs=[10, 40, 30, 20]
+print 10
+return | locals: a=7, b=3, p=Point(2, 1)

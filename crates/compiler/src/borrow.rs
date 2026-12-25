@@ -290,6 +290,37 @@ impl Checker<'_> {
         self.check_expr(value, state, moving);
     }
 
+    fn check_swap(&mut self, first: &Expr, second: &Expr, state: &mut State) {
+        for target in [first, second] {
+            self.check_place_target(target, state);
+            if let Some(root) = target.place_root()
+                && let ExprKind::Local(id) = &root.kind
+            {
+                let local = self.function.locals[*id as usize].clone();
+                if matches!(local.kind, LocalKind::ParamRef { mutable: false }) {
+                    self.err(
+                        Code::Ownership,
+                        root.span,
+                        format!(
+                            "cannot assign to `{}`: it is an immutable reference",
+                            local.name
+                        ),
+                        "declare the parameter as `mut ref T`",
+                    );
+                } else if !local.kind.is_ref()
+                    && (state.imm[*id as usize] > 0 || state.mutb[*id as usize] > 0)
+                {
+                    self.err(
+                        Code::Ownership,
+                        root.span,
+                        format!("cannot assign to `{}` while it is borrowed", local.name),
+                        "finish the borrow first",
+                    );
+                }
+            }
+        }
+    }
+
     fn check_compound_assign(&mut self, target: &Expr, value: &Expr, state: &mut State) {
         // The target place is read and written; a moved local cannot supply
         // the old value, and an immutable/borrowed root cannot be written.
@@ -472,6 +503,11 @@ impl Checker<'_> {
             Stmt::CompoundAssign { target, value, .. } => {
                 let mut state = state;
                 self.check_compound_assign(target, value, &mut state);
+                Outcome::normal(state)
+            }
+            Stmt::Swap { first, second, .. } => {
+                let mut state = state;
+                self.check_swap(first, second, &mut state);
                 Outcome::normal(state)
             }
             Stmt::Expr(expr) => {

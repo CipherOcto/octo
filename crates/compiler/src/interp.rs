@@ -478,6 +478,23 @@ impl<'a> Interpreter<'a> {
                 }
                 Ok(Flow::Normal)
             }
+            Stmt::Swap { left, right, .. } => {
+                let left_value = self.eval_place(left, env)?;
+                let right_value = self.eval_place(right, env)?;
+                self.assign_place(left, right_value, env)?;
+                self.assign_place(right, left_value, env)?;
+                if self.trace.is_some() {
+                    let left_text = self.place_text(left, function, env);
+                    let right_text = self.place_text(right, function, env);
+                    let locals = self.format_locals(function, env);
+                    let line = format!(
+                        "{}swap {left_text} <-> {right_text} | locals: {locals}",
+                        Self::indent(depth)
+                    );
+                    self.trace_line(&line);
+                }
+                Ok(Flow::Normal)
+            }
             Stmt::CompoundAssign {
                 place,
                 op,

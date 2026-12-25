@@ -3,7 +3,7 @@
 Status: M0–M3, bidirectional Rust-interop slices (C ABI and pinned native
 Rust ABI, including a generated native Rust crate), freestanding wasm32,
 M4 packaging/polish, struct and enum methods, associated functions, place
-assignment, and compound assignment implemented (2026-12-25). This
+assignment, compound assignment, and swap statements implemented (2026-12-25). This
 document is normative for the prototype; decisions that settle open questions
 are recorded in `docs/decisions.md` and summarized in `docs/handover.md`.
 
@@ -138,8 +138,12 @@ def main():
   `+=`. The RHS is evaluated before target index expressions, target indices
   are evaluated once, the old affine value is dropped after the new value is
   computed and before it is stored, and RHS operands are read non-moving like
-  binary operands. Destructuring/swap, closures, traits, and dynamic dispatch
-  are deferred beyond M3.
+  binary operands. Swap statements (D042) accept the exact reversed-place
+  form `a, b = b, a` for locals and place chains; each target place is
+  evaluated once (left then right), values exchange without drops or move-state
+  changes, and swapping the same place is a no-op. General destructuring and
+  parallel assignment, closures, traits, and dynamic dispatch are deferred
+  beyond M3.
 
 ### 3.2 Types and values
 
@@ -214,6 +218,16 @@ def main():
   the old affine value after computing the new one, and then stores it; RHS
   operands are read non-moving. Proof-lite treats compound assignment as out
   of fragment.
+- Swap statements (D042) accept `place1, place2 = place2, place1` only.
+  Targets are locals or D038 place chains with equal types; each place is
+  evaluated once (left then right) and values exchange without drops or
+  move-state changes, so affine values remain live in their new places.
+  Immutable-ref, borrowed, and moved target roots are `E0006`; type
+  mismatches are `E0004`; non-place targets and non-reversed forms are
+  `E0001`. HIR `Stmt::Swap` lowers to one MIR `Stmt::Swap { left, right, ty }`;
+  LLVM loads both places then stores them swapped, the interpreter exchanges
+  shared slots and logs `swap <left> <-> <right>`, and proof-lite reports
+  `unknown` and havocs both roots.
 - No GC. Drop of owned values is deterministic at scope exit in reverse
   declaration order, including early `return`, `break`, and `continue`; match
   bindings drop at arm exit; moved-from locals do not drop again; value
@@ -672,7 +686,8 @@ path in trap strings) and snapshotted exactly.
 - Async, traits/macros, rich stdlib, package registry, formatter reflow/config
   polish, general C FFI beyond the narrow Rust/C-ABI and pinned native Rust ABI bridge
   in §3.5, GPU/AI features; user-defined generics, closures, traits,
-  operator overloading, destructuring/swap syntax, and custom indexing. WASI,
+  operator overloading, general destructuring/parallel assignment, and custom
+  indexing. WASI,
   standalone
   wasm executables/`@main`/stdout, host
   imports or wasm-bindgen-style JS glue, multi-value/SIMD/LTO wasm tuning,
@@ -873,12 +888,20 @@ Resolved during the post-M4 associated-functions slice (rationale in
   namespace with methods and enum variants; calls desugar to ordinary
   functions with normal argument rules (D041).
 
+Resolved during the post-M4 swap slice (rationale in `docs/decisions.md`):
+
+- Swap statements accept only the reversed-place form `a, b = b, a` for
+  locals and place chains with equal types; places are evaluated once each,
+  values exchange without drops or move-state changes, and lowering emits one
+  MIR `Stmt::Swap` with LLVM/interpreter support and proof-lite `unknown`
+  (D042).
+
 Still open for later milestones:
 
 - Closures.
 - User-defined generics and monomorphization (deferred beyond M3).
-- Traits, dynamic dispatch, operator overloading, destructuring/swap, and
-  custom indexing.
+- Traits, dynamic dispatch, operator overloading, general
+  destructuring/parallel assignment, and custom indexing.
 - Separate CFG MIR and module object cache (needs module boundaries).
 - M4 packaging/polish items are complete; see `docs/plan.md` §M4.
 - WASI, standalone wasm executables, wasm host imports/JS glue, and wasm

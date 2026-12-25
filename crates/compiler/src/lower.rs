@@ -658,6 +658,15 @@ impl<'a> Lowerer<'a> {
         });
     }
 
+    fn lower_swap(&mut self, first: &Expr, second: &Expr, out: &mut Vec<Stmt>) {
+        // Each target place is evaluated once, left then right; the RHS of
+        // the swap form is not evaluated separately (D042).
+        let left = self.lower_place(first, out);
+        let right = self.lower_place(second, out);
+        let ty = first.ty.clone();
+        out.push(Stmt::Swap { left, right, ty });
+    }
+
     fn lower_compound_assign(
         &mut self,
         target: &Expr,
@@ -963,6 +972,7 @@ impl<'a> Lowerer<'a> {
                 value,
                 span,
             } => self.lower_compound_assign(target, *op, value, *span, out),
+            HirStmt::Swap { first, second, .. } => self.lower_swap(first, second, out),
             HirStmt::Expr(expr) => {
                 let _ = self.lower_expr(expr, out);
             }

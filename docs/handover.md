@@ -11,12 +11,13 @@ minimal snake.toml manifest (D033), M4.6 the canonical formatter (D034),
 M4.7 the Clang/LLVM CI matrix (D035), post-M4 M3.8 C-ABI scalar lists
 (`List[Int]`/`List[Bool]`, D036), M3.9 struct methods (D037), M3.10
 field/list-element place assignment (D038), M3.11 compound assignment
-(D039), M3.12 enum methods (D040), and M3.13 associated functions (D041).**
+(D039), M3.12 enum methods (D040), M3.13 associated functions (D041), and
+M3.14 swap statements (D042).**
 The compiler handles the core typed
 language, structs, enums, `match`, prelude `Option`/`Result`, `List[T]`, owned
 `Str`, moves/`.clone()`, `ref`/`mut ref` parameter borrowing, struct and enum
 methods, associated functions, field/list-element place
-assignment, compound assignment, deterministic drops, source-located
+assignment, compound assignment, swap statements, deterministic drops, source-located
 bounds/arithmetic traps, contracts
 (`requires`/`ensures`), loop `invariant`s, `assert`, `test` blocks, relative
 imports with an embedded snake prelude, runtime contract checks, in-tree
@@ -29,7 +30,7 @@ host-compatible runtime archive, and native Rust ABI interop through
 from the same textual IR (`--library --target wasm32-unknown-unknown`). It
 compiles natively via textual LLVM IR and also runs on a MIR trace/oracle
 interpreter. See `docs/decisions.md` for the decision audit trail
-(D001–D041).
+(D001–D042).
 
 ## Where we left off
 
@@ -387,6 +388,32 @@ typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
   `tests/trace/associated_functions`; prove golden
   `tests/prove/associated_proved`; formatter sweep covers the fixtures.
 
+### Swap slice (D042)
+
+- **Surface:** `place1, place2 = place2, place1` swaps two places; the parser
+  accepts only the exact reversed-place form (`E0001` "only swap form...").
+  Targets must be assignable places rooted in a local or reference parameter
+  (`E0001` "swap target must be..."), with equal types (`E0004`), and roots
+  must not be immutable refs, borrowed, or moved (`E0006`).
+- **Lowering/codegen:** each target place is evaluated once (left then right);
+  the right-hand reversed places are not evaluated separately. Values exchange
+  without drops or move-state changes (affine values stay live in their new
+  places), and swapping the same place is a no-op. HIR `Stmt::Swap` lowers to
+  one MIR `Stmt::Swap { left, right, ty }`; LLVM computes both place pointers
+  (bounds checks for indices), loads both values, then stores them swapped.
+  The interpreter evaluates both old values before assigning them back and
+  logs `swap <left> <-> <right> | locals: ...`; proof-lite reports `unknown`
+  and havocs both roots; the formatter needs no special case (existing comma
+  token formatting applies).
+- **Tests/examples (measured 2026-12-25):** parser test for local/field/index
+  swap forms and syntax rejections; resolver test for swap lowering plus type
+  and immutable-ref diagnostics; `tests/run/swap` and `tests/oracle/swap`
+  (locals, struct fields, affine `Str`, list elements, self-swap,
+  interpreter/native parity); UI `swap_form`, `swap_target`, `swap_type`,
+  `swap_immutable`, `swap_moved`, `swap_borrow`, exact IR snapshot
+  `tests/ui/ir_swap`; trace golden `tests/trace/swap`; prove golden
+  `tests/prove/swap_unknown`; formatter sweep covers the fixtures.
+
 ### M3 additions
 
 - **Front end** (`diag.rs`, `lexer.rs`, `ast.rs`, `parser.rs`):
@@ -500,17 +527,18 @@ rustc --edition=2024 examples/rust_host.rs \
 /tmp/snake_example/host    # prints "rust host: ok"
 ```
 
-Measured: `cargo test --workspace` passes 62 compiler unit tests (45 + 5
+Measured: `cargo test --workspace` passes 64 compiler unit tests (45 + 5
 formatter + parser/resolver method tests + 1 C-ABI scalar-list resolver
 test + parser/resolver place-assignment tests + lexer/parser/resolver/
 formatter compound-assignment tests + enum-method resolver test +
-associated-function resolver test), 5 `interop.rs` tests, 2
-`rust_to_snake.rs` tests, 3 `rust_native.rs` tests, 3 `wasm.rs` tests, 5
-`cache.rs` tests, 6 `strip.rs` tests, 5 `manifest.rs` tests, 7 `fmt.rs`
-tests, 7 CLI `m0.rs` tests, 1 oracle suite test (24 cases), 1 trace suite test
-(8 cases), 1 prove suite test (10 cases), and 5 test-runner tests (2 golden
-cases plus `--list`/`-k`/no-match/usage coverage); `cargo fmt --all --
---check` is clean. Fixtures: 48 UI cases (including `extern_list_move`,
+associated-function resolver test + parser/resolver swap tests), 5
+`interop.rs` tests, 2 `rust_to_snake.rs` tests, 3 `rust_native.rs` tests, 3
+`wasm.rs` tests, 5 `cache.rs` tests, 6 `strip.rs` tests, 5 `manifest.rs`
+tests, 7 `fmt.rs` tests, 7 CLI `m0.rs` tests, 1 oracle suite test (25 cases),
+1 trace suite test (9 cases), 1 prove suite test (11 cases), and 5
+test-runner tests (2 golden cases plus `--list`/`-k`/no-match/usage coverage);
+`cargo fmt --all -- --check` is clean. Fixtures: 54 UI cases (including
+`extern_list_move`,
 `ir_cabi_list`, `method_signature`, `method_unknown`, `method_ref_receiver`,
 `ir_methods`, `place_assign_immutable`, `place_assign_borrow`,
 `place_assign_type`, `place_assign_target`, `ir_place_assign`,
@@ -519,8 +547,9 @@ cases plus `--list`/`-k`/no-match/usage coverage); `cargo fmt --all --
 `ir_compound_assign`, `enum_method_signature`, `enum_method_unknown`,
 `enum_method_ref_receiver`, `ir_enum_methods`,
 `associated_requires_receiver`, `associated_missing`,
-`associated_variant_conflict`, `associated_arg_count`, and
-`ir_associated_functions`), 9 run
+`associated_variant_conflict`, `associated_arg_count`,
+`ir_associated_functions`, `swap_form`, `swap_target`, `swap_type`,
+`swap_immutable`, `swap_moved`, `swap_borrow`, and `ir_swap`), 10 run
 cases, native snake->Rust interop goldens (including
 the two-bridge fixture and D036 list transfers), Rust->snake host/IR fixtures
 under `tests/rust_to_snake/` (including `List[Int]`/`List[Bool]` both
@@ -536,9 +565,9 @@ assertions); recorded timings (2026-12-25, debug binary, 9 samples on
 `examples/fib.snake`): check ~0.99 ms median, emit-ir ~1.06 ms, cold
 build/run ~81/83 ms, warm build/run ~18 ms (see `docs/benchmarks.md`). No
 performance budgets are enforced. The Clang/LLVM matrix measured green on
-host `clang-19` 19.1.7 (current D041 suite) and in a Debian bookworm
+host `clang-19` 19.1.7 (current D042 suite) and in a Debian bookworm
 container with `clang-20` 20.1.8 and `clang-23` 23.1.9 (last re-measured
-after D036; not re-run since D037–D041 — see `docs/ci-matrix.md`);
+after D036; not re-run since D037–D042 — see `docs/ci-matrix.md`);
 `.github/workflows/ci.yml` was linted with `actionlint 1.7.7`
 and has not run on a hosted GitHub remote (none configured) — see
 `docs/ci-matrix.md`.
@@ -584,8 +613,8 @@ and has not run on a hosted GitHub remote (none configured) — see
   lowers to one MIR `Stmt::AssignPlace { place, ty, value }`; keep LLVM place
   pointers (`GEP` + bounds check) and the interpreter's shared-slot mutation
   in sync. Proof-lite treats place assignment as out of fragment (`unknown`).
-  Do not add destructuring/swap, custom indexing, or mutation through
-  temporaries without a new decision/tests.
+  Do not add general destructuring/parallel assignment, custom indexing, or
+  mutation through temporaries without a new decision/tests.
 - **Compound assignment (D039):** `x op= v` and `place op= v` for `+=`, `-=`,
   `*=`, `/=`, `%=` (`Int` all five, `Str +=` only). Lowering emits one MIR
   `Stmt::CompoundAssign { place, ty, op, value, span }` after evaluating the
@@ -594,9 +623,22 @@ and has not run on a hosted GitHub remote (none configured) — see
   value drops after computing the new value, and then the store happens. RHS
   operands are read non-moving like binary operands. Keep the lexer/formatter
   token spelling and the interpreter's local-vs-place trace logging in sync;
-  proof-lite reports `unknown`. Do not add destructuring/swap, operator
-  overloading, custom indexing, or compound assignment through temporaries
-  without a new decision/tests.
+  proof-lite reports `unknown`. Do not add general destructuring/parallel
+  assignment, operator overloading, custom indexing, or compound assignment
+  through temporaries without a new decision/tests.
+- **Swap statements (D042):** `place1, place2 = place2, place1` is parsed only
+  in the exact reversed-place form; general destructuring/parallel assignment
+  is rejected by the parser (`E0001`). Both places are evaluated once (left
+  then right), values exchange without drops or move-state changes, and
+  swapping the same place is a no-op. Lowering emits one MIR
+  `Stmt::Swap { left, right, ty }`; LLVM loads both place pointers/values
+  before storing so aliasing and affine payloads are safe; the interpreter
+  evaluates both old values before writing back and logs
+  `swap <left> <-> <right> | locals: ...`; proof-lite marks both roots modified
+  and reports `unknown`. Keep resolver (`E0004` type mismatch), borrow checker
+  (`E0006` immutable-ref/borrowed/moved roots), LLVM, interpreter, and
+  proof-lite in sync. Do not add swap expressions, multi-target/parallel
+  assignment, or general destructuring without a new decision/tests.
 - **`.clone()` is place-only:** `x.clone()`, `obj.field.clone()`,
   `xs[i].clone()`. Literals/call results need a temporary variable. Moving an
   affine field/index requires `.clone()`; non-owning reads (print/len/
@@ -799,8 +841,9 @@ stripping, D032), M4.5 (minimal snake.toml manifest, D033), M4.6 (canonical
 formatter, D034), and M4.7 (Clang/LLVM CI matrix, D035) are done, as is the
 post-M4 C-ABI scalar list slice (D036: `List[Int]`/`List[Bool]` ownership
 transfer), struct methods (D037), field/list-element place assignment
-(D038), compound assignment (D039), enum methods (D040), and associated
-functions (D041). Re-run `./scripts/ci.sh` after changes;
+(D038), compound assignment (D039), enum methods (D040), associated
+functions (D041), and swap statements (D042). Re-run `./scripts/ci.sh` after
+changes;
 keep module object caching
 deferred until real module boundaries exist. The freestanding wasm32 exporter
 is done (D029): keep it library mode/zero-import unless a new decision extends
@@ -809,13 +852,13 @@ reporting intact. Rust interop is at M3.5–M3.8 (D016–D028, D036); do not
 silently widen its ABI or automate Cargo without a new recorded decision and
 tests. The native Rust ABI stays pinned to the measured rustc profile until a
 new decision says otherwise. Pick the next slice from the deferred list
-below, record a new decision (D042+) with tests, and update
+below, record a new decision (D043+) with tests, and update
 design/plan/handover in the same change.
 
 ## Deferred items
 
-- Closures; traits, operator overloading, destructuring/swap, and user
-  generics (D037–D041).
+- Closures; traits, operator overloading, general destructuring/parallel
+  assignment, and user generics (D037–D042).
 - User-defined generics and monomorphization.
 - Separate CFG MIR (deferred past M3; structured MIR + `Check` suffices).
 - Module object cache (needs module boundaries). Native executable
@@ -823,7 +866,8 @@ design/plan/handover in the same change.
   stripping (D032), the entry manifest (D033), the canonical formatter
   (D034), the Clang/LLVM CI matrix (D035), C-ABI scalar lists (D036),
   struct methods (D037), place assignment (D038), compound assignment (D039),
-  enum methods (D040), and associated functions (D041) are done.
+  enum methods (D040), associated functions (D041), and swap statements (D042)
+  are done.
 - CI follow-ups: Windows/macOS runners, sanitizers, coverage, Cargo/apt
   caching, aarch64, and running the workflow on a hosted remote (no remote
   exists here).

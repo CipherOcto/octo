@@ -14,6 +14,7 @@
 //!             | IDENT "=" expr NEWLINE
 //!             | place "=" expr NEWLINE
 //!             | place ("+=" | "-=" | "*=" | "/=" | "%=") expr NEWLINE
+//!             | place "," place "=" place "," place NEWLINE  (swap only)
 //!             | call NEWLINE | methodcall NEWLINE
 //!             | "return" expr? NEWLINE
 //!             | "if" expr ":" block ("elif" expr ":" block)* ("else" ":" block)?
@@ -842,6 +843,61 @@ impl<'a> Parser<'a> {
             }
             _ => {
                 let expr = self.parse_expr()?;
+                if self.at(&TokenKind::Comma) {
+                    if !expr.is_place() {
+                        return Err(Diagnostic::new(
+                            Code::Syntax,
+                            expr.span(),
+                            "swap target must be a variable, field, or list element",
+                        )
+                        .with_hint("write `a, b = b, a`"));
+                    }
+                    self.bump(); // `,`
+                    let second = self.parse_expr()?;
+                    if !second.is_place() {
+                        return Err(Diagnostic::new(
+                            Code::Syntax,
+                            second.span(),
+                            "swap target must be a variable, field, or list element",
+                        )
+                        .with_hint("write `a, b = b, a`"));
+                    }
+                    let span = self
+                        .expect_kind(TokenKind::Assign, "`=` in swap statement")
+                        .map_err(|d| d.with_hint("write `a, b = b, a`"))?;
+                    let first_value = self.parse_expr()?;
+                    if !self.at(&TokenKind::Comma) {
+                        return Err(Diagnostic::new(
+                            Code::Syntax,
+                            first_value.span(),
+                            "only swap form `a, b = b, a` is supported",
+                        )
+                        .with_hint(
+                            "destructuring and general parallel assignment are not implemented",
+                        ));
+                    }
+                    self.bump(); // `,`
+                    let second_value = self.parse_expr()?;
+                    if !self.at(&TokenKind::Newline) {
+                        return Err(self.unexpected("newline after swap statement"));
+                    }
+                    self.bump();
+                    if !expr_same(&first_value, &second) || !expr_same(&second_value, &expr) {
+                        return Err(Diagnostic::new(
+                            Code::Syntax,
+                            first_value.span(),
+                            "only swap form `a, b = b, a` is supported",
+                        )
+                        .with_hint(
+                            "destructuring and general parallel assignment are not implemented",
+                        ));
+                    }
+                    return Ok(Stmt::Swap {
+                        first: expr,
+                        second,
+                        span,
+                    });
+                }
                 if self.at(&TokenKind::Assign) {
                     if !expr.is_place() {
                         return Err(Diagnostic::new(
@@ -1469,6 +1525,44 @@ mod tests {
     }
 
     #[test]
+    fn parses_swap_statements_only_in_reversed_place_form() {
+        let program = parse_str(
+            "struct Point:\n    x: Int\n    y: Int\n\ndef main():\n    a = 1\n    b = 2\n    a, b = b, a\n    p = Point(1, 2)\n    xs = [1, 2]\n    p.x, xs[0] = xs[0], p.x\n",
+        )
+        .unwrap();
+        let body = &program.functions[0].body;
+        assert!(matches!(
+            &body[2],
+            Stmt::Swap {
+                first: Expr::Ident(a, _),
+                second: Expr::Ident(b, _),
+                ..
+            } if a == "a" && b == "b"
+        ));
+        assert!(matches!(
+            &body[5],
+            Stmt::Swap {
+                first: Expr::Field { field, .. },
+                second: Expr::Index { .. },
+                ..
+            } if field == "x"
+        ));
+
+        let err = parse_str("def main():\n    a = 1\n    b = 2\n    a, b = a, b\n").unwrap_err();
+        assert_eq!(err.code, Code::Syntax);
+        assert!(err.message.contains("only swap form"));
+
+        let err = parse_str("def main():\n    a = 1\n    b = 2\n    a, b = b\n").unwrap_err();
+        assert_eq!(err.code, Code::Syntax);
+        assert!(err.message.contains("only swap form"));
+
+        let err = parse_str("def f() -> Int:\n    return 1\n\ndef main():\n    f(), 1 = 1, f()\n")
+            .unwrap_err();
+        assert_eq!(err.code, Code::Syntax);
+        assert!(err.message.contains("swap target"));
+    }
+
+    #[test]
     fn parses_extern_block() {
         let program = parse_str(
             "extern \"C\":\n    def rs_add(a: Int, b: Int) -> Int\n    def rs_not(flag: Bool) -> Bool\n\ndef main():\n    print(rs_add(1, 2))\n",
@@ -1535,5 +1629,62 @@ mod tests {
         )
         .unwrap();
         assert_eq!(program.functions[0].body.len(), 4);
+    }
+}
+
+/// Structural expression equality ignoring spans, used by the swap parser.
+fn expr_same(a: &Expr, b: &Expr) -> bool {
+    match (a, b) {
+        (Expr::Int(x, _), Expr::Int(y, _)) => x == y,
+        (Expr::Bool(x, _), Expr::Bool(y, _)) => x == y,
+        (Expr::Str(x, _), Expr::Str(y, _)) => x == y,
+        (Expr::Ident(x, _), Expr::Ident(y, _)) => x == y,
+        (
+            Expr::Unary {
+                op: ox, expr: ex, ..
+            },
+            Expr::Unary {
+                op: oy, expr: ey, ..
+            },
+        ) => ox == oy && expr_same(ex, ey),
+        (
+            Expr::Binary {
+                op: ox,
+                lhs: lx,
+                rhs: rx,
+                ..
+            },
+            Expr::Binary {
+                op: oy,
+                lhs: ly,
+                rhs: ry,
+                ..
+            },
+        ) => ox == oy && expr_same(lx, ly) && expr_same(rx, ry),
+        (
+            Expr::Field {
+                base: bx,
+                field: fx,
+                ..
+            },
+            Expr::Field {
+                base: by,
+                field: fy,
+                ..
+            },
+        ) => fx == fy && expr_same(bx, by),
+        (
+            Expr::Index {
+                base: bx,
+                index: ix,
+                ..
+            },
+            Expr::Index {
+                base: by,
+                index: iy,
+                ..
+            },
+        ) => expr_same(bx, by) && expr_same(ix, iy),
+        _ => false,
     }
 }

@@ -156,6 +156,13 @@ pub enum Stmt {
         op_span: Span,
         value: Expr,
     },
+    /// Swap statement `a, b = b, a` (D042). The parser accepts only the
+    /// exact reversed-place form.
+    Swap {
+        first: Expr,
+        second: Expr,
+        span: Span,
+    },
     /// Expression statement. The parser admits only calls.
     Expr(Expr),
     Return {

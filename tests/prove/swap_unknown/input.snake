@@ -1,0 +1,7 @@
+def swap_unknown(a: Int, b: Int) -> Int:
+    ensures result == a
+    a, b = b, a
+    return b
+
+def main():
+    print(swap_unknown(1, 2))

@@ -1425,6 +1425,18 @@ impl Codegen<'_> {
                 self.ins(&format!("store {ll} {}, ptr {ptr}", new_val.value));
                 false
             }
+            Stmt::Swap { left, right, ty } => {
+                let left_ptr = self.emit_place_ptr(left, function);
+                let right_ptr = self.emit_place_ptr(right, function);
+                let ll = llvm_ty(ty);
+                let left_val = self.new_temp();
+                self.ins(&format!("{left_val} = load {ll}, ptr {left_ptr}"));
+                let right_val = self.new_temp();
+                self.ins(&format!("{right_val} = load {ll}, ptr {right_ptr}"));
+                self.ins(&format!("store {ll} {right_val}, ptr {left_ptr}"));
+                self.ins(&format!("store {ll} {left_val}, ptr {right_ptr}"));
+                false
+            }
             Stmt::CompoundAssign {
                 place,
                 ty,

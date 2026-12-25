@@ -1442,6 +1442,74 @@ impl<'a> FnCtx<'a> {
                     span: *op_span,
                 })
             }
+            Stmt::Swap {
+                first,
+                second,
+                span,
+            } => {
+                let first_hir = self.resolve_expr(first, None)?;
+                let second_hir = self.resolve_expr(second, None)?;
+                for (target_hir, target_ast) in [(&first_hir, first), (&second_hir, second)] {
+                    let Some(root_id) = target_hir.place_root_local() else {
+                        self.diags.push(
+                            Diagnostic::new(
+                                Code::Type,
+                                target_ast.span(),
+                                "swap target must be a variable, field, or list element",
+                            )
+                            .with_hint("write `a, b = b, a`"),
+                        );
+                        return None;
+                    };
+                    let root = target_hir.place_root().expect("place root checked above");
+                    let root_local = self.locals[root_id as usize].clone();
+                    if matches!(root_local.kind, LocalKind::ParamRef { mutable: false }) {
+                        self.diags.push(
+                            Diagnostic::new(
+                                Code::Ownership,
+                                root.span,
+                                format!(
+                                    "cannot assign to `{}`: it is an immutable reference",
+                                    root_local.name
+                                ),
+                            )
+                            .with_hint("declare the parameter as `mut ref T`"),
+                        );
+                        return None;
+                    }
+                    if target_hir.ty == Ty::None {
+                        self.diags.push(
+                            Diagnostic::new(
+                                Code::Type,
+                                target_ast.span(),
+                                "cannot swap a value of type None",
+                            )
+                            .with_hint("call statements returning None cannot be used as values"),
+                        );
+                        return None;
+                    }
+                }
+                if first_hir.ty != second_hir.ty {
+                    self.diags.push(
+                        Diagnostic::new(
+                            Code::Type,
+                            second.span(),
+                            format!(
+                                "cannot swap values of types `{}` and `{}`",
+                                first_hir.ty.display(),
+                                second_hir.ty.display()
+                            ),
+                        )
+                        .with_hint("both swap targets must have the same type"),
+                    );
+                    return None;
+                }
+                Some(hir::Stmt::Swap {
+                    first: first_hir,
+                    second: second_hir,
+                    span: *span,
+                })
+            }
             Stmt::Expr(expr) => Some(hir::Stmt::Expr(self.resolve_expr(expr, None)?)),
             Stmt::Return { value, span } => match self.ret_ty.clone() {
                 Ty::None => {
@@ -4460,6 +4528,53 @@ mod tests {
         let diags =
             resolve_str("def f(p: ref Int):\n    p += 1\n\ndef main():\n    x = 0\n    f(x)\n")
                 .unwrap_err();
+        assert!(
+            diags
+                .iter()
+                .any(|d| d.code == Code::Ownership && d.message.contains("immutable reference"))
+        );
+    }
+
+    #[test]
+    fn resolves_swap_and_rejects_invalid_targets() {
+        let hir = resolve_str(
+            "struct Point:\n    x: Int\n    y: Int\n\ndef Point.flip(self: mut ref Point):\n    self.x, self.y = self.y, self.x\n\ndef main():\n    a = 1\n    b = 2\n    a, b = b, a\n    p = Point(1, 2)\n    p.x, p.y = p.y, p.x\n    xs = [1, 2]\n    xs[0], xs[1] = xs[1], xs[0]\n    print(a + b + p.x + xs[0])\n",
+        )
+        .unwrap();
+        fn count_swaps(stmts: &[hir::Stmt]) -> usize {
+            stmts
+                .iter()
+                .map(|stmt| match stmt {
+                    hir::Stmt::Swap { .. } => 1,
+                    hir::Stmt::Block { body, .. }
+                    | hir::Stmt::If {
+                        then_body: body, ..
+                    } => count_swaps(body),
+                    _ => 0,
+                })
+                .sum()
+        }
+        let method = hir
+            .functions
+            .iter()
+            .find(|f| f.name == "Point.flip")
+            .unwrap();
+        assert_eq!(count_swaps(&method.body), 1);
+        let main = hir.functions.iter().find(|f| f.name == "main").unwrap();
+        assert_eq!(count_swaps(&main.body), 3);
+
+        let diags = resolve_str("def main():\n    a = 1\n    s = \"x\" + \"\"\n    a, s = s, a\n")
+            .unwrap_err();
+        assert!(
+            diags
+                .iter()
+                .any(|d| d.code == Code::Type && d.message.contains("cannot swap values of types"))
+        );
+
+        let diags = resolve_str(
+            "struct Point:\n    x: Int\n\ndef f(p: ref Point):\n    y = 1\n    p.x, y = y, p.x\n\ndef main():\n    p = Point(1)\n    f(p)\n    print(p.x)\n",
+        )
+        .unwrap_err();
         assert!(
             diags
                 .iter()

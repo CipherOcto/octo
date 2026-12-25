@@ -49,8 +49,19 @@ silently drift.
   receivers require a variable and reuse call-scoped borrowing, and a `mut
   ref` receiver may reassign `self`. Enum methods reuse existing match and
   move rules (matching a `ref` affine enum requires `.clone()` first).
-  Do not add traits, closures, or dynamic dispatch without a new recorded
-  decision and tests.
+  User structs/enums may overload `+ - * / % == != < <= > >=` and unary
+  `-`/`not` through ordinary instance methods named `op_add`, `op_sub`,
+  `op_mul`, `op_div`, `op_mod`, `op_eq`, `op_ne`, `op_lt`, `op_le`, `op_gt`,
+  `op_ge`, `op_neg`, and `op_not` (D044). Dispatch applies only when the
+  left/unary operand is a user struct/enum and the method exists; built-in
+  Int/Bool/Str rules take precedence, `and`/`or` and compound assignment are
+  not overloadable, binary methods take self plus one operand, unary methods
+  take self only, and comparison methods must return `Bool`. Operators
+  desugar to ordinary HIR calls with receiver first (no new MIR/codegen
+  path); missing methods are `E0004` with a `def Type.op_name(...)` hint.
+  Do not add traits, closures, dynamic dispatch, compound-assignment
+  overloading, rhs/cross-type dispatch, or built-in operator overloading
+  without a new recorded decision and tests.
 - **Places and assignment (D038):** `target = value` accepts field and
   list-element place chains rooted in a local or reference parameter
   (`p.x`, `p.inner.x`, `xs[i]`, `b.nums[1]`, `xs[i].field`, `self.x`).
@@ -93,8 +104,9 @@ silently drift.
   `Stmt::CompoundAssign { place, ty, op, value, span }`; LLVM reuses the
   binary operation path; the interpreter logs local/place assignment events;
   proof-lite reports `unknown`. Do not add tuple/pattern destructuring,
-  operator overloading, custom indexing, or compound assignment through
-  temporaries/call results without a new recorded decision and tests.
+  compound-assignment operator overloading, custom indexing, or compound
+  assignment through temporaries/call results without a new recorded
+  decision and tests.
 - **One LLVM backend.** LLVM IR is emitted as text and compiled by
   `clang-19` (or `SNAKE_CLANG`). Do not add inkwell/llvm-sys, Cranelift, a JIT,
   or a C99 backend. The freestanding wasm32 library target is part of the

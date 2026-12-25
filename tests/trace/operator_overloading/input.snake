@@ -1,0 +1,106 @@
+struct Vec2:
+    x: Int
+    y: Int
+
+enum Flag:
+    On
+    Off
+
+struct Label:
+    text: Str
+
+def Vec2.op_add(self: ref Vec2, other: ref Vec2) -> Vec2:
+    return Vec2(self.x + other.x, self.y + other.y)
+
+def Vec2.op_sub(self: ref Vec2, other: ref Vec2) -> Vec2:
+    return Vec2(self.x - other.x, self.y - other.y)
+
+def Vec2.op_mul(self: ref Vec2, k: Int) -> Vec2:
+    return Vec2(self.x * k, self.y * k)
+
+def Vec2.op_div(self: ref Vec2, k: Int) -> Vec2:
+    return Vec2(self.x / k, self.y / k)
+
+def Vec2.op_mod(self: ref Vec2, k: Int) -> Vec2:
+    return Vec2(self.x % k, self.y % k)
+
+def Vec2.op_neg(self: ref Vec2) -> Vec2:
+    return Vec2(-self.x, -self.y)
+
+def Vec2.op_eq(self: ref Vec2, other: ref Vec2) -> Bool:
+    return self.x == other.x and self.y == other.y
+
+def Vec2.op_ne(self: ref Vec2, other: ref Vec2) -> Bool:
+    return self.x != other.x or self.y != other.y
+
+def Vec2.op_lt(self: ref Vec2, other: ref Vec2) -> Bool:
+    return self.x * self.x + self.y * self.y < other.x * other.x + other.y * other.y
+
+def Vec2.op_le(self: ref Vec2, other: ref Vec2) -> Bool:
+    return self.x + self.y <= other.x + other.y
+
+def Vec2.op_gt(self: ref Vec2, other: ref Vec2) -> Bool:
+    return self.x + self.y > other.x + other.y
+
+def Vec2.op_ge(self: ref Vec2, other: ref Vec2) -> Bool:
+    return self.x + self.y >= other.x + other.y
+
+def Flag.op_not(self: Flag) -> Flag:
+    match self:
+        case Flag.On:
+            return Flag.Off
+        case Flag.Off:
+            return Flag.On
+
+def Flag.op_eq(self: Flag, other: Flag) -> Bool:
+    match self:
+        case Flag.On:
+            match other:
+                case Flag.On:
+                    return True
+                case Flag.Off:
+                    return False
+        case Flag.Off:
+            match other:
+                case Flag.On:
+                    return False
+                case Flag.Off:
+                    return True
+
+def Label.op_add(self: Label, other: Label) -> Label:
+    return Label(self.text + other.text)
+
+def main():
+    a = Vec2(6, 8)
+    b = Vec2(3, 4)
+    c = a + b
+    print(c.x)
+    print(c.y)
+    d = c - a
+    print(d.x + d.y)
+    e = b * 3
+    print(e.x)
+    print(e.y)
+    f = a / 2
+    g = a % 5
+    print(f.x + f.y)
+    print(g.x + g.y)
+    n = -a
+    print(n.x + n.y)
+    a2 = Vec2(6, 8)
+    print(a == a2)
+    print(a != b)
+    print(a < b)
+    print(a <= b)
+    print(a > b)
+    print(a >= b)
+    a3 = Vec2(1, 2)
+    print(a3 <= b)
+    print(a3 < b)
+    flag = Flag.On
+    flipped = not flag
+    print(flipped == Flag.Off)
+    l1 = Label("a" + "")
+    l2 = Label("b" + "")
+    l3 = l1 + l2
+    print(l3.text)

@@ -1,0 +1,8 @@
+enum Flag:
+    On
+
+def Flag.op_not(self: Flag):
+    return
+
+def main():
+    f = not Flag.On

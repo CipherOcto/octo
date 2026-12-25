@@ -1,0 +1,13 @@
+struct Box:
+    x: Int
+
+def Box.op_add(self: ref Box, other: ref Box) -> Box:
+    return Box(self.x + other.x)
+
+def add_unknown(a: Box, b: Box) -> Int:
+    ensures result == a.x
+    c = a + b
+    return c.x
+
+def main():
+    print(add_unknown(Box(1), Box(2)))

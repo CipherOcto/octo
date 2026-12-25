@@ -108,7 +108,7 @@ aborts on live allocations at normal `main` exit. Exit criteria are covered by
 `tests/ui/ownership_move_field`, `tests/ui/match_non_exhaustive`,
 `tests/oracle/m2_data`, `tests/oracle/m2_drops`, and
 `tests/oracle/m2_bounds`; heap cases exit 0 under the runtime leak counter.
-Struct methods and closures were deferred beyond M2 (struct methods were added in M3.9/D037, enum methods in M3.12/D040, associated functions in M3.13/D041, swap statements in M3.14/D042, and parallel assignment in M3.15/D043; closures remain deferred), as do user generics.
+Struct methods and closures were deferred beyond M2 (struct methods were added in M3.9/D037, enum methods in M3.12/D040, associated functions in M3.13/D041, swap statements in M3.14/D042, parallel assignment in M3.15/D043, and operator overloading in M3.16/D044; closures remain deferred), as do user generics.
 
 ## M3 — Contracts and proof-lite (complete, 2026-12-24)
 
@@ -292,11 +292,11 @@ machinery without introducing a second semantics or dynamic dispatch.
   `method_ref_receiver`, exact IR snapshot `tests/ui/ir_methods`, formatter
   fixture sweep, and full workspace tests pass; `cargo fmt --all -- --check`
   is clean.
-- Deferred: closures, traits, operator overloading, and user generics
-  (field/index assignment was added in M3.10/D038, compound assignment in
-  M3.11/D039, enum methods in M3.12/D040, associated functions in
-  M3.13/D041, swap statements in M3.14/D042, and parallel assignment in
-  M3.15/D043).
+- Deferred: closures, traits, and user generics (field/index assignment was
+  added in M3.10/D038, compound assignment in M3.11/D039, enum methods in
+  M3.12/D040, associated functions in M3.13/D041, swap statements in
+  M3.14/D042, parallel assignment in M3.15/D043, and operator overloading in
+  M3.16/D044; compound-assignment/rhs/cross-type overloads remain deferred).
 
 ## M3.10 — Field and list-element place assignment (D038) — complete
 
@@ -360,7 +360,8 @@ or ownership path.
   `tests/trace/compound_assign`, prove golden `compound_unknown`, formatter
   sweep, and full workspace tests pass; `cargo fmt --all -- --check` is clean.
 - Deferred: tuple/pattern destructuring (swap statements were added in
-  M3.14/D042 and parallel assignment in M3.15/D043), operator overloading,
+  M3.14/D042 and parallel assignment in M3.15/D043; operator overloading was
+  added in M3.16/D044 but compound-assignment overloading remains deferred),
   custom indexing, and compound assignment through temporaries/call results.
 
 ## M3.12 — Enum methods (D040) — complete
@@ -420,9 +421,9 @@ method rule and shared function pipeline.
   `tests/trace/associated_functions`; prove golden
   `tests/prove/associated_proved`; formatter fixture sweep, and full workspace
   tests pass; `cargo fmt --all -- --check` is clean.
-- Deferred: traits, closures, dynamic dispatch, operator overloading, user
-  generics, and function values (calls require parentheses; export through
-  top-level wrappers).
+- Deferred: traits, closures, dynamic dispatch, user generics, and function
+  values (calls require parentheses; export through top-level wrappers;
+  operator overloading was added in M3.16/D044).
 
 ## M3.14 — Swap statements (D042) — complete
 
@@ -479,6 +480,45 @@ MIR opcodes or ownership paths.
   --check` is clean.
 - Deferred: tuple/pattern destructuring, assignment declaring new locals, swap
   expressions, and custom indexing.
+
+## M3.16 — Operator overloading via `op_*` methods (D044) — complete
+
+Goal: allow user structs/enums to overload arithmetic, comparison, and unary
+operators without adding a new IR node or codegen path.
+
+- User structs/enums may define ordinary instance methods `op_add`, `op_sub`,
+  `op_mul`, `op_div`, `op_mod`, `op_eq`, `op_ne`, `op_lt`, `op_le`, `op_gt`,
+  `op_ge`, `op_neg`, and `op_not` for `+ - * / % == != < <= > >=`, unary `-`,
+  and unary `not`. Dispatch applies only when the left/unary operand is a user
+  struct/enum and the method exists; built-in Int/Bool/Str rules take
+  precedence, and `and`/`or`, compound assignment, indexing, and built-ins
+  are not overloadable.
+- Binary methods must take exactly 2 parameters (self + operand); unary
+  methods exactly 1 (self). Comparison methods must return `Bool`; arithmetic,
+  `op_neg`, and `op_not` must return a non-`None` type. Receiver/operand modes
+  reuse method rules (value copies/moves; `ref`/`mut ref` require variables
+  and call-scoped borrows). Missing methods report `operator `+` is not
+  defined for `Point`` with a `def Point.op_add(self: ..., other: ...):`
+  hint; arity/return mistakes are `E0004`; operand errors reuse shared method
+  diagnostics.
+- Overloaded operators desugar in the resolver to ordinary HIR
+  `Callee::Function` calls with receiver first (`@snake_fn_Type.op_name`);
+  no MIR/LLVM/interpreter/proof-lite changes are needed. Trace shows the
+  call; proof-lite reports `unknown`; `op_*` methods remain directly callable.
+- Exit (measured 2026-12-25): resolver test for operator desugaring and
+  missing/arity/return/operand-ref/unary mistakes; `tests/run/operator_overloading`
+  and `tests/oracle/operator_overloading` (all binary operators, unary `-` and
+  `not`, mixed operand types, enum, affine value-receiver struct,
+  interpreter/native parity); UI `operator_overload_missing`,
+  `operator_overload_arity`, `operator_overload_return`,
+  `operator_overload_operand_ref`, `operator_overload_not_return`, exact IR
+  snapshot `tests/ui/ir_operator_overloading`; trace golden
+  `tests/trace/operator_overloading`; prove golden
+  `tests/prove/operator_unknown`; formatter fixture sweep and full workspace
+  tests pass; `cargo fmt --all -- --check` is clean.
+- Deferred: compound-assignment overloading, rhs/cross-type dispatch,
+  automatic `!=` from `==`, overloadable `and`/`or`, overloading built-in
+  types, and traits/dynamic dispatch.
 
 ## M4 — Packaging and polish
 

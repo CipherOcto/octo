@@ -1,0 +1,3 @@
+error[E0004]: parameter `other` of `Point.op_add` is a reference; pass a variable
+  --> tests/ui/operator_overload_operand_ref/input.snake:9:13
+  help: bind the value to a variable and pass it

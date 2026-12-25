@@ -1686,3 +1686,48 @@ Solution implemented in the driver/compiler:
   `cargo fmt --all -- --check` pass.
 - **Deferred:** tuple/pattern destructuring, assignment that declares new
   locals, swap expressions, and custom indexing.
+
+## D044 — Operator overloading via `op_*` methods — 2026-12-25 — accepted, measured
+
+- **Surface:** user structs/enums may define ordinary instance methods named
+  `op_add`, `op_sub`, `op_mul`, `op_div`, `op_mod`, `op_eq`, `op_ne`, `op_lt`,
+  `op_le`, `op_gt`, `op_ge`, `op_neg`, and `op_not` to overload `+`, `-`,
+  `*`, `/`, `%`, `==`, `!=`, `<`, `<=`, `>`, `>=`, unary `-`, and unary `not`.
+  Dispatch happens only when the left operand (or unary operand) has a user
+  struct/enum type and the corresponding instance method exists; built-in
+  Int/Bool/Str rules take precedence, so `2 * v` remains a built-in Int error.
+  `and`/`or`, compound assignment (`+=` etc.), indexing, and built-in type
+  operators are not overloadable, and there is no rhs/cross-type dispatch or
+  automatic `!=` from `==`.
+- **Method rules:** operator methods are normal methods (leading `self` with
+  the owner type, `.clone()` reservation, shared `(Type, name)` namespace).
+  A binary operator method must take exactly 2 parameters (`self` plus one
+  operand); a unary method must take exactly 1 (`self`). Comparison methods
+  must return `Bool`; arithmetic, `op_neg`, and `op_not` must return any
+  non-`None` type. Receiver and operand modes reuse ordinary method rules:
+  value receivers/operands copy or move, while `ref`/`mut ref` require a
+  variable and use call-scoped borrowing.
+- **Resolution/lowering:** the resolver desugars the operator to a normal HIR
+  `Callee::Function` call with the receiver first (`@snake_fn_Type.op_name` in
+  LLVM); no MIR, codegen, interpreter, or proof-lite changes are needed.
+  `op_*` methods remain directly callable. Missing methods on a user LHS are
+  `E0004` `operator `+` is not defined for `Point`` with a `def
+  Point.op_add(...)` hint; unary phrasing is parallel. Wrong arity/return types
+  are `E0004` with method-specific messages; operand/receiver errors reuse
+  shared method argument diagnostics. Trace shows the desugared call, and
+  proof-lite reports `unknown` for user calls.
+- **Tests (measured 2026-12-25):** resolver test for positive operator
+  desugaring and missing/arity/return/operand-ref/unary diagnostics;
+  `tests/run/operator_overloading` and `tests/oracle/operator_overloading`
+  (all binary operators, unary `-` and `not`, mixed operand types, enums,
+  affine value-receiver struct, interpreter/native parity); UI
+  `operator_overload_missing`, `operator_overload_arity`,
+  `operator_overload_return`, `operator_overload_operand_ref`,
+  `operator_overload_not_return`, and exact IR snapshot
+  `tests/ui/ir_operator_overloading`; trace golden
+  `tests/trace/operator_overloading`; prove golden
+  `tests/prove/operator_unknown`; formatter fixture sweep covers the fixtures;
+  full workspace tests and `cargo fmt --all -- --check` pass.
+- **Deferred:** compound-assignment overloading, rhs/cross-type dispatch,
+  automatic `!=` from `==`, overloadable `and`/`or`, overloading built-in
+  types, and traits/dynamic dispatch.

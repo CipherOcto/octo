@@ -42,19 +42,20 @@ methods (`def Type.method(self: ...)`, D037), field/list-element place
 assignment (`p.x = v`, `xs[i] = v`, `self.x = v`, D038), compound
 assignment (`+=`, `-=`, `*=`, `/=`, `%=`, D039), enum methods (D040),
 associated functions (`def Type.name(args...)`, D041), swap statements
-(`a, b = b, a`, D042), and multi-target parallel assignment
-(`p1, p2 = e1, e2`, D043). M4
+(`a, b = b, a`, D042), multi-target parallel assignment
+(`p1, p2 = e1, e2`, D043), and operator overloading via `op_*` methods
+(D044). M4
 packaging and polish is complete; deferred work is tracked in
 [docs/plan.md](docs/plan.md) and [docs/handover.md](docs/handover.md).
 
 Measured on the current host (2026-12-25): `cargo test --workspace` passes
-(66 compiler unit tests, 5 `interop.rs` tests, 2 `rust_to_snake.rs` tests, 3
+(67 compiler unit tests, 5 `interop.rs` tests, 2 `rust_to_snake.rs` tests, 3
 `rust_native.rs` tests, 3 `wasm.rs` tests, 5 CLI `cache.rs` tests, 6 CLI
 `strip.rs` tests, 5 CLI `manifest.rs` tests, 7 CLI `fmt.rs` tests, 7 CLI
-`m0.rs` integration tests, 1 oracle suite test over 26 cases, 1 trace suite
-test over 10 cases, 1 prove suite test over 12 cases, 5 test-runner tests over 2
+`m0.rs` integration tests, 1 oracle suite test over 27 cases, 1 trace suite
+test over 11 cases, 1 prove suite test over 13 cases, 5 test-runner tests over 2
 golden cases plus `--list`/`-k`/no-match/usage coverage); `cargo fmt --all --
---check` is clean. Fixtures: 60 UI cases, 11
+--check` is clean. Fixtures: 66 UI cases, 12
 run cases, native snake->Rust interop goldens (including the two-bridge
 fixture), Rust->snake host + library IR fixtures, native Rust ABI fixtures,
 and freestanding wasm fixtures with a Node 22 host (`tests/wasm/`). Baseline
@@ -232,7 +233,12 @@ changes (D042). Multi-target parallel assignment
 (`p1, p2, ... = e1, e2, ...`) evaluates all RHS expressions into hidden
 temporaries before target indices and stores left-to-right with ordinary
 drop/move semantics; the reversed two-place form stays swap, and tuple
-destructuring is unsupported (D043). Imports are relative
+destructuring is unsupported (D043). User structs/enums overload `+ - * / % ==
+!= < <= > >=` and unary `-`/`not` through ordinary instance methods named
+`op_add`, `op_sub`, `op_mul`, `op_div`, `op_mod`, `op_eq`, `op_ne`, `op_lt`,
+`op_le`, `op_gt`, `op_ge`, `op_neg`, and `op_not`; dispatch applies only when
+the left/unary operand is a user type and built-in rules never dispatch, and
+comparison methods must return `Bool` (D044). Imports are relative
 paths merged into one flat namespace; `import prelude` loads the embedded
 snake prelude. Full decisions are in
 [docs/decisions.md](docs/decisions.md).
@@ -244,7 +250,7 @@ snake prelude. Full decisions are in
    post-M4 directions.
 3. [docs/design.md](docs/design.md) — language, pipeline, toolchain, and
    deliberate non-goals.
-4. [docs/decisions.md](docs/decisions.md) — decision audit trail (D001–D043).
+4. [docs/decisions.md](docs/decisions.md) — decision audit trail (D001–D044).
 5. [docs/plan.md](docs/plan.md) — milestones with exit criteria.
 6. [docs/research-notes.md](docs/research-notes.md) — what was learned from the
    Blood, Rattle, Ahsare, and Rust sibling exploration that shaped the design.

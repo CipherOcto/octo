@@ -3,8 +3,8 @@
 Status: M0–M3, bidirectional Rust-interop slices (C ABI and pinned native
 Rust ABI, including a generated native Rust crate), freestanding wasm32,
 M4 packaging/polish, struct and enum methods, associated functions, place
-assignment, compound assignment, swap statements, and multi-target parallel
-assignment implemented (2026-12-25). This
+assignment, compound assignment, swap statements, multi-target parallel
+assignment, and operator overloading implemented (2026-12-25). This
 document is normative for the prototype; decisions that settle open questions
 are recorded in `docs/decisions.md` and summarized in `docs/handover.md`.
 
@@ -123,7 +123,14 @@ def main():
   without a leading `self` declares an associated function called as
   `Type.name(args)` (D041). Neither can be exported, `.clone()` is reserved,
   and associated functions share the `(Type, name)` namespace with methods
-  and enum variants.
+  and enum variants. Operator overloading (D044) dispatches `+ - * / % == !=
+  < <= > >=` and unary `-`/`not` to ordinary instance methods named `op_add`,
+  `op_sub`, `op_mul`, `op_div`, `op_mod`, `op_eq`, `op_ne`, `op_lt`, `op_le`,
+  `op_gt`, `op_ge`, `op_neg`, and `op_not` when the left/unary operand is a
+  user struct or enum. Built-in Int/Bool/Str rules take precedence,
+  `and`/`or` and compound assignment are not overloadable, binary operator
+  methods take self plus one operand, unary methods take self only, and
+  comparison methods must return `Bool`.
   Receiver modes reuse value/`ref`/`mut ref` rules (a `ref`/`mut ref` receiver
   requires a variable at the call site), and methods desugar to ordinary
   function calls with the receiver as the first argument. Reading fields and
@@ -201,7 +208,11 @@ def main():
   with the receiver as the first argument (HIR name `Type.method`, LLVM symbol
   `@snake_fn_Type.method`); associated functions (D041) desugar to ordinary
   function calls with no receiver (`Type.name` / `@snake_fn_Type.name`) and
-  use normal argument rules. Diagnostics, trace output, contracts,
+  use normal argument rules. Overloaded operators (D044) resolve to ordinary
+  calls to the receiver type's `op_*` instance method (receiver first, then
+  operand for binary operators); wrong arity or a non-Bool comparison result
+  is `E0004`, and a missing method on a user type is `E0004` with the expected
+  `def Type.op_name(...)` hint. Diagnostics, trace output, contracts,
   proof-lite, borrow checking, and drops are therefore shared with functions. A value
   receiver copies or moves like a normal argument; a `ref`/`mut ref` receiver
   takes a call-scoped borrow of a variable or another reference parameter,
@@ -700,7 +711,8 @@ path in trap strings) and snapshotted exactly.
 - Async, traits/macros, rich stdlib, package registry, formatter reflow/config
   polish, general C FFI beyond the narrow Rust/C-ABI and pinned native Rust ABI bridge
   in §3.5, GPU/AI features; user-defined generics, closures, traits,
-  operator overloading, tuple/pattern destructuring, and custom indexing. WASI,
+  compound-assignment/rhs/cross-type operator overloading or overloading
+  built-in types, tuple/pattern destructuring, and custom indexing. WASI,
   standalone
   wasm executables/`@main`/stdout, host
   imports or wasm-bindgen-style JS glue, multi-value/SIMD/LTO wasm tuning,
@@ -919,12 +931,23 @@ Resolved during the post-M4 parallel-assignment slice (rationale in
   stays D042 `Swap`; proof-lite reports `unknown` and havocs all target roots
   (D043).
 
+Resolved during the post-M4 operator-overloading slice (rationale in
+`docs/decisions.md`):
+
+- User structs/enums overload `+ - * / % == != < <= > >=` and unary `-`/`not`
+  through `op_*` instance methods; dispatch applies only when the left/unary
+  operand is a user type and resolves to an ordinary HIR function call with
+  receiver-first arguments. Comparison methods must return `Bool`, binary
+  methods take self plus one operand, unary methods take self only, and
+  `and`/`or`/compound assignment/built-ins are not overloadable (D044).
+
 Still open for later milestones:
 
 - Closures.
 - User-defined generics and monomorphization (deferred beyond M3).
-- Traits, dynamic dispatch, operator overloading, tuple/pattern
-  destructuring, and custom indexing.
+- Traits, dynamic dispatch, compound-assignment/rhs/cross-type operator
+  overloading or overloading built-in types, tuple/pattern destructuring, and
+  custom indexing.
 - Separate CFG MIR and module object cache (needs module boundaries).
 - M4 packaging/polish items are complete; see `docs/plan.md` §M4.
 - WASI, standalone wasm executables, wasm host imports/JS glue, and wasm

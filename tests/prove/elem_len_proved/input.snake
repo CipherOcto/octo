@@ -1,0 +1,25 @@
+struct Bag:
+    items: List[Int]
+    name: Str
+
+def elem_str_len(xs: List[Str]) -> Bool:
+    ensures len(xs[0]) >= 0
+    return True
+
+def elem_concat_len(xs: List[Str]) -> Bool:
+    ensures len(xs[0] + xs[1]) >= len(xs[0])
+    return True
+
+def elem_field_len(xs: List[Bag]) -> Bool:
+    ensures len(xs[0].items) >= 0 and len(xs[0].name) >= 0
+    return True
+
+def elem_strict(xs: List[Bag]) -> Bool:
+    ensures len(xs[0].items) + 1 > 0
+    return True
+
+def main():
+    print(elem_str_len(["a"]))
+    print(elem_concat_len(["a", "b"]))
+    print(elem_field_len([Bag([1], "x")]))
+    print(elem_strict([Bag([1], "x")]))

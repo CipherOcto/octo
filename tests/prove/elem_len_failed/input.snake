@@ -1,0 +1,14 @@
+struct Bag:
+    items: List[Int]
+
+def elem_positive(xs: List[Str]) -> Bool:
+    ensures len(xs[0]) > 0
+    return True
+
+def field_negative(xs: List[Bag]) -> Bool:
+    ensures len(xs[0].items) < 0
+    return True
+
+def main():
+    print(elem_positive(["a"]))
+    print(field_negative([Bag([1])]))

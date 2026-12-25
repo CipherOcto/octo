@@ -1,0 +1,5 @@
+elem_str_len: ensures `len(xs[0]) >= 0`: proved
+elem_concat_len: ensures `len(xs[0] + xs[1]) >= len(xs[0])`: proved
+elem_field_len: ensures `len(xs[0].items) >= 0 and len(xs[0].name) >= 0`: proved
+elem_strict: ensures `len(xs[0].items) + 1 > 0`: proved
+summary: 4 proved, 0 failed, 0 unknown

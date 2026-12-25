@@ -2548,3 +2548,36 @@ Solution implemented in the driver/compiler:
 - **Deferred:** deterministic parameter-list element/field length axioms,
   bounds reasoning, other `/`/`%` divisors, symbolic-index and nested
   struct/list elements, and user-call effects.
+
+## D068 — Proof-lite tagged length variables with universal non-negativity — 2026-12-25 — accepted, measured
+
+- **Surface/fragment:** all modeled list/string length symbols, including
+  deterministic parameter-list element lengths (`List[Str]`) and
+  parameter-list struct field lengths (`Str`/`List` fields, D061/D064/D065),
+  now carry non-negativity (`0 <= len`) inside the solver itself. This lifts
+  the D067 caveat that deterministic element/field length symbols were
+  unconstrained.
+- **Semantics:** modeled length variables use a tagged 64-bit variable id
+  namespace (`LENGTH_VAR_TAG`); the solver adds `-x <= 0` for every tagged
+  variable in a query. Identity tagging means concatenation and arithmetic on
+  lengths keep the axiom, so `len(xs[0] + xs[1]) >= len(xs[0])`,
+  `len(xs[0]) >= 0`, and `len(xs[0].items) + 1 > 0` prove, while false clauses
+  such as `len(xs[0]) > 0` fail with a zero-length counterexample. Symbolic
+  indices remain out of fragment and yield `unknown`. The change is limited
+  to proof-lite reasoning and does not affect runtime semantics.
+- **Implementation:** `prove.rs` changes `Lin` coefficient keys to 64-bit
+  `LinVar` ids with a `LENGTH_VAR_TAG` bit and `Lin::length_var` constructor,
+  tags parameter/fresh/field lengths, extracts the raw id in
+  `list_param_elem_var`, adds the tagged-variable lower bound in
+  `linear_constraints`, and removes the D067 assumption-threading helpers.
+  No HIR/MIR/LLVM/interpreter/borrow-checker changes.
+- **Tests (measured 2026-12-25):** prove fixtures `elem_len_proved` (`List[Str]`
+  element length, concatenation monotonicity, struct field list/string
+  lengths, arithmetic consequence), `elem_len_failed` (positive element length,
+  negative field length), and `elem_len_unknown` (symbolic index element
+  length, non-`±1` modulo); D067 fixtures remain unchanged and green; full
+  workspace suite and `cargo fmt --all -- --check` pass (host `clang-19`:
+  72 compiler unit tests, 92 UI cases, 17 run cases, 32 oracle cases,
+  16 trace cases, 76 prove cases).
+- **Deferred:** bounds reasoning, other `/`/`%` divisors, symbolic-index and
+  nested struct/list elements, and user-call effects.

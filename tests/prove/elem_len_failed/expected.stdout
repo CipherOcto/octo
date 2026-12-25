@@ -1,0 +1,3 @@
+elem_positive: ensures `len(xs[0]) > 0`: failed
+field_negative: ensures `len(xs[0].items) < 0`: failed
+summary: 0 proved, 2 failed, 0 unknown

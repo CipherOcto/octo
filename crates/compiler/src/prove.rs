@@ -26,8 +26,9 @@
 //!   modeled element symbols for constant-index reads (D057), and
 //!   constant-index places update literal-backed modeled lists (D058) and
 //!   parameter-list overrides (D063/D064/D065); symbolic indices remain out of
-//!   fragment. Modeled list/string lengths carry non-negativity axioms
-//!   (D067).
+//!   fragment. Modeled list/string lengths live in a tagged variable namespace
+//!   where the solver enforces `0 <= len` for parameter, fresh/havoc, and
+//!   deterministic element/field lengths (D067/D068).
 //! - `Int` arithmetic is modeled as mathematical integers. `proved` therefore
 //!   means the clause cannot evaluate to false on any non-trapping execution
 //!   in the fragment; overflow traps are separately enforced at runtime.
@@ -220,9 +221,16 @@ struct FunctionAnalysis {
     ensures: Vec<Verdict>,
 }
 
+/// Variable ids in `Lin` are 64-bit so modeled length symbols can live in a
+/// tagged namespace where the solver enforces `0 <= x` (D068).
+type LinVar = u64;
+/// High bit marking a variable id as a modeled list/string length.
+const LENGTH_VAR_TAG: LinVar = 1 << 32;
+const LIN_VAR_MASK: LinVar = LENGTH_VAR_TAG - 1;
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Lin {
-    coeffs: BTreeMap<u32, i128>,
+    coeffs: BTreeMap<LinVar, i128>,
     constant: i128,
 }
 
@@ -235,6 +243,14 @@ impl Lin {
     }
 
     fn var(id: u32) -> Self {
+        Self::var_id(id as LinVar)
+    }
+
+    fn length_var(id: u32) -> Self {
+        Self::var_id(LENGTH_VAR_TAG | id as LinVar)
+    }
+
+    fn var_id(id: LinVar) -> Self {
         let mut coeffs = BTreeMap::new();
         coeffs.insert(id, 1);
         Self {
@@ -550,11 +566,11 @@ fn field_symbol_from_ty(ty: &Ty, var: u32) -> Option<Sym> {
         Ty::Int => Some(Sym::Int(Lin::var(var))),
         Ty::Bool => Some(Sym::Bool(BF::Var(var))),
         Ty::Str => Some(Sym::Str(StrVal {
-            len: Lin::var(var),
+            len: Lin::length_var(var),
             content: None,
         })),
         Ty::List(inner) => Some(Sym::List(ListVal {
-            len: Lin::var(var),
+            len: Lin::length_var(var),
             items: None,
             elem_ty: Some((**inner).clone()),
             elem_struct_fields: None,
@@ -631,10 +647,11 @@ fn list_param_elem_var(len: &Lin, index: usize) -> Option<u32> {
         return None;
     }
     let (&var_id, &coef) = len.coeffs.iter().next()?;
-    if coef != 1 {
+    if coef != 1 || var_id & LENGTH_VAR_TAG == 0 {
         return None;
     }
-    let param = var_id.checked_sub(LIST_LEN_BASE)?;
+    let raw = u32::try_from(var_id & LIN_VAR_MASK).ok()?;
+    let param = raw.checked_sub(LIST_LEN_BASE)?;
     if param >= LIST_PARAM_MAX {
         return None;
     }
@@ -932,20 +949,8 @@ impl<'a> ExecCtx<'a> {
         id
     }
 
-    /// Register `0 <= len` as a function-wide assumption for a modeled list
-    /// or string length symbol (D067).
-    fn note_length(&mut self, len: &Lin) -> Lin {
-        if let Some(neg) = len.neg() {
-            let axiom = bf_le(neg);
-            let combined = bf_and(vec![self.requires_assumptions.clone(), axiom]);
-            self.requires_assumptions = combined;
-        }
-        len.clone()
-    }
-
     fn fresh_length_var(&mut self) -> Lin {
-        let len = Lin::var(self.fresh_var());
-        self.note_length(&len)
+        Lin::length_var(self.fresh_var())
     }
 
     fn fresh_like(&mut self, sym: &Sym) -> Sym {
@@ -1944,8 +1949,7 @@ fn analyze_function<'a>(function: &'a Function, defs: TypeDefs<'a>) -> FunctionA
                 initial_env.insert(param, Sym::Bool(BF::Var(param)));
             }
             Ty::List(inner) => {
-                let len = Lin::var(LIST_LEN_BASE + param);
-                ctx.note_length(&len);
+                let len = Lin::length_var(LIST_LEN_BASE + param);
                 initial_env.insert(
                     param,
                     Sym::List(ListVal {
@@ -1958,8 +1962,7 @@ fn analyze_function<'a>(function: &'a Function, defs: TypeDefs<'a>) -> FunctionA
                 );
             }
             Ty::Str => {
-                let len = Lin::var(STR_LEN_BASE + param);
-                ctx.note_length(&len);
+                let len = Lin::length_var(STR_LEN_BASE + param);
                 initial_env.insert(param, Sym::Str(StrVal { len, content: None }));
             }
             Ty::Option(_) | Ty::Result(_, _) | Ty::Enum(_) => {
@@ -1988,7 +1991,7 @@ fn analyze_function<'a>(function: &'a Function, defs: TypeDefs<'a>) -> FunctionA
             assumptions = bf_and(vec![assumptions, bf]);
         }
     }
-    ctx.requires_assumptions = bf_and(vec![ctx.requires_assumptions.clone(), assumptions]);
+    ctx.requires_assumptions = assumptions.clone();
     let mut initial_states = Vec::new();
     // Initialize any directly declared root locals? They are unset until
     // assigned; symbolic reads of unset locals are out of fragment.
@@ -2229,6 +2232,15 @@ fn linear_constraints(cube: &Cube) -> Vec<Lin> {
             coeffs: lower,
             constant: INT64_MIN_I128,
         });
+        if id & LENGTH_VAR_TAG != 0 {
+            // Modeled list/string lengths are non-negative: -x <= 0 (D068).
+            let mut length_lower = BTreeMap::new();
+            length_lower.insert(id, -1);
+            out.push(Lin {
+                coeffs: length_lower,
+                constant: 0,
+            });
+        }
     }
     out
 }
@@ -2354,9 +2366,9 @@ fn fm_model(constraints: &[Lin]) -> FmResult {
             var_ids.insert(id);
         }
     }
-    let var_ids: Vec<u32> = var_ids.into_iter().collect();
+    let var_ids: Vec<LinVar> = var_ids.into_iter().collect();
     let n = var_ids.len();
-    let index_of: BTreeMap<u32, usize> =
+    let index_of: BTreeMap<LinVar, usize> =
         var_ids.iter().enumerate().map(|(i, &id)| (id, i)).collect();
     let mut current: Vec<Ineq> = Vec::new();
     for lin in constraints {
@@ -2530,7 +2542,7 @@ fn integer_feasible(constraints: &[Lin], depth: usize, nodes: &mut usize) -> Int
                     var_ids.insert(id);
                 }
             }
-            let var_ids: Vec<u32> = var_ids.into_iter().collect();
+            let var_ids: Vec<LinVar> = var_ids.into_iter().collect();
             let mut fractional = None;
             for (idx, value) in values.iter().enumerate() {
                 if !value.is_int() {

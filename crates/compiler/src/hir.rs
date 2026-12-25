@@ -255,6 +255,14 @@ pub enum Stmt {
         value: Expr,
         span: Span,
     },
+    /// Compound assignment (`+=`, `-=`, `*=`, `/=`, `%=`) to a place chain or
+    /// local; `span` is the operator span used for arithmetic traps (D039).
+    CompoundAssign {
+        target: Expr,
+        op: BinOp,
+        value: Expr,
+        span: Span,
+    },
     /// Expression statement (a call whose result is discarded).
     Expr(Expr),
     Return {

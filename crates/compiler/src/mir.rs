@@ -220,6 +220,15 @@ pub enum Stmt {
         ty: Ty,
         value: RValue,
     },
+    /// Compute `old op rhs` from the current place value and store it back,
+    /// dropping the old affine value after the new value is computed (D039).
+    CompoundAssign {
+        place: Place,
+        ty: Ty,
+        op: BinOp,
+        value: RValue,
+        span: Span,
+    },
     Expr(RValue),
     Drop(LocalId),
     Return {

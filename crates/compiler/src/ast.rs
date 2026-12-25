@@ -148,6 +148,14 @@ pub enum Stmt {
         value: Expr,
         span: Span,
     },
+    /// Compound assignment (`+=`, `-=`, `*=`, `/=`, `%=`) to a place chain
+    /// or local (D039). `span` is the operator span.
+    CompoundAssign {
+        target: Expr,
+        op: BinOp,
+        op_span: Span,
+        value: Expr,
+    },
     /// Expression statement. The parser admits only calls.
     Expr(Expr),
     Return {

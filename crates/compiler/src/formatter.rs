@@ -209,6 +209,11 @@ fn token_text(kind: &TokenKind) -> String {
         TokenKind::Comma => ",".to_string(),
         TokenKind::Dot => ".".to_string(),
         TokenKind::Assign => "=".to_string(),
+        TokenKind::PlusEq => "+=".to_string(),
+        TokenKind::MinusEq => "-=".to_string(),
+        TokenKind::StarEq => "*=".to_string(),
+        TokenKind::SlashEq => "/=".to_string(),
+        TokenKind::PercentEq => "%=".to_string(),
         TokenKind::Eq => "==".to_string(),
         TokenKind::Ne => "!=".to_string(),
         TokenKind::Lt => "<".to_string(),
@@ -281,6 +286,11 @@ fn is_binary_operator(kind: &TokenKind) -> bool {
     matches!(
         kind,
         TokenKind::Assign
+            | TokenKind::PlusEq
+            | TokenKind::MinusEq
+            | TokenKind::StarEq
+            | TokenKind::SlashEq
+            | TokenKind::PercentEq
             | TokenKind::Eq
             | TokenKind::Ne
             | TokenKind::Lt
@@ -396,6 +406,17 @@ mod tests {
         let formatted = format_source(input).expect("valid source formats");
         let expected = "extern \"C\":\n    def f(x: Int) -> Int\n\nstruct P:\n    x: Int\n\nenum E:\n    A\n    B(Int)\n\nexport \"C\" def g(x: mut ref Int) -> Bool:\n    requires x > 0\n    ensures result\n    match E.B(x):\n        case E.A:\n            return False\n        case E.B(v):\n            return v > 0\n\ntest \"t\":\n    assert g(1)\n";
         assert_eq!(formatted, expected);
+        assert_eq!(kinds(input), kinds(&formatted));
+    }
+
+    #[test]
+    fn formats_compound_assignment_operators() {
+        let input = "def main():\n  x=1\n  x+=2\n  x-=1\n  x*=3\n  x/=2\n  x%=4\n";
+        let expected =
+            "def main():\n    x = 1\n    x += 2\n    x -= 1\n    x *= 3\n    x /= 2\n    x %= 4\n";
+        let formatted = format_source(input).expect("valid source formats");
+        assert_eq!(formatted, expected);
+        assert_eq!(format_source(&formatted).unwrap(), formatted);
         assert_eq!(kinds(input), kinds(&formatted));
     }
 

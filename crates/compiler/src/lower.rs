@@ -658,6 +658,35 @@ impl<'a> Lowerer<'a> {
         });
     }
 
+    fn lower_compound_assign(
+        &mut self,
+        target: &Expr,
+        op: BinOp,
+        expr: &Expr,
+        span: Span,
+        out: &mut Vec<Stmt>,
+    ) {
+        // Like D038 assignment, the RHS is evaluated before target index
+        // expressions; the old place value is read only when the MIR
+        // statement executes, so RHS effects are captured first.
+        let target_ty = target.ty.clone();
+        let lowered = self.lower_expr(expr, out);
+        let value = match lowered {
+            Lowered::Copy(operand) => RValue::Copy(operand),
+            Lowered::Owned(OwnedVal::Local(id)) => RValue::Copy(Operand::Local(id)),
+            Lowered::Owned(OwnedVal::StrLit(value)) => RValue::StrLit(value),
+            Lowered::NoneVal => RValue::Copy(Operand::Unit),
+        };
+        let place = self.lower_place(target, out);
+        out.push(Stmt::CompoundAssign {
+            place,
+            ty: target_ty,
+            op,
+            value,
+            span,
+        });
+    }
+
     fn lower_return(&mut self, value: Option<&Expr>, span: Span, out: &mut Vec<Stmt>) {
         if let Some(expr) = value {
             self.push_raw_scope(Vec::new());
@@ -928,6 +957,12 @@ impl<'a> Lowerer<'a> {
             HirStmt::AssignPlace { target, value, .. } => {
                 self.lower_place_assign(target, value, out)
             }
+            HirStmt::CompoundAssign {
+                target,
+                op,
+                value,
+                span,
+            } => self.lower_compound_assign(target, *op, value, *span, out),
             HirStmt::Expr(expr) => {
                 let _ = self.lower_expr(expr, out);
             }

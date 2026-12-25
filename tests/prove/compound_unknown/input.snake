@@ -1,0 +1,11 @@
+struct Point:
+    x: Int
+
+def bump(p: mut ref Point) -> Int:
+    ensures result == 1
+    p.x += 1
+    return 1
+
+def main():
+    p = Point(0)
+    bump(p)

@@ -1,0 +1,76 @@
+struct Inner:
+    v: Int
+
+struct Point:
+    x: Int
+    y: Int
+
+struct Bag:
+    label: Str
+    nums: List[Int]
+    inner: Inner
+
+def Point.shift(self: mut ref Point, dx: Int, dy: Int):
+    self.x += dx
+    self.y -= dy
+
+def Bag.append(self: mut ref Bag, suffix: Str):
+    self.label += suffix
+
+def bump_index(i: mut ref Int) -> Int:
+    i += 1
+    return i - 1
+
+def bump_value(i: mut ref Int) -> Int:
+    i += 1
+    return i * 10
+
+def main():
+    x = 10
+    x += 5
+    print(x)
+    x -= 3
+    print(x)
+    x *= 4
+    print(x)
+    x /= 5
+    print(x)
+    x %= 7
+    print(x)
+
+    p = Point(1, 2)
+    p.shift(4, 5)
+    print(p.x * 100 + p.y)
+    p.x += p.y
+    print(p.x)
+
+    b = Bag("a", [1, 2, 3], Inner(10))
+    b.label += "bc"
+    print(b.label)
+    b.append("!")
+    print(b.label)
+    b.nums[1] += 5
+    print(b.nums[0] + b.nums[1] + b.nums[2])
+    b.inner.v -= 3
+    print(b.inner.v)
+
+    s = "hi"
+    t = "!"
+    s += t
+    print(s)
+    print(t)
+    s += "?"
+    print(s)
+
+    c = "c" + ""
+    names: List[Str] = [c]
+    names[0] += "d"
+    print(names[0])
+
+    i = 0
+    ys = [100, 200, 300]
+    ys[bump_index(i)] += bump_value(i)
+    print(i)
+    print(ys[0])
+    print(ys[1])
+    print(ys[2])

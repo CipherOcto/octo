@@ -1495,3 +1495,46 @@ Solution implemented in the driver/compiler:
   fixtures; full workspace tests and `cargo fmt --all -- --check` pass.
 - **Deferred:** compound assignment, destructuring/swap, field/index mutation
   through temporaries, custom containers/indexing, and user generics.
+
+## D039 — Compound assignment to places — 2026-12-25 — accepted, measured
+
+- **Surface:** `target op= value` adds `+=`, `-=`, `*=`, `/=`, and `%=`
+  where the target is a local variable or a D038 place chain rooted in a local
+  or reference parameter (`x += 1`, `p.x -= 2`, `b.nums[i] *= 3`,
+  `self.x += dx`). Results must keep the target type: `Int op= Int` for all
+  five operators and `Str += Str` for concatenation; wrong operand kinds are
+  `E0004` with the compound operator spelling (`+=`). Non-place targets are
+  `E0001` with a compound-specific hint. Assigning to an immutable `ref`,
+  while the root is borrowed, or to/through a moved root is `E0006`.
+- **Evaluation and ownership:** the RHS expression is evaluated before target
+  index expressions, matching D038; target index expressions are evaluated
+  once (locked by `ys[bump_index(i)] += bump_value(i)` in the run/oracle
+  fixture). The old place value is read, the operation uses the same
+  overflow/division/bounds trap rules as binary operators, and the old affine
+  value is dropped after the new value is computed and before it is stored.
+  RHS operands are read non-moving like binary-expression operands, so
+  `s += t` leaves a `Str` local `t` usable. Traps point at the compound
+  operator span.
+- **IR/interpreter/proof:** lexer adds `PlusEq`/`MinusEq`/`StarEq`/`SlashEq`/
+  `PercentEq`; AST/HIR carry `CompoundAssign`; lowering emits one MIR
+  `Stmt::CompoundAssign { place, ty, op, value, span }`. LLVM computes the
+  place pointer once, loads the old value, reuses the binary arithmetic/string
+  path, drops the old affine value, and stores. The interpreter reads the
+  place, evaluates the binary operation, stores the result, and logs
+  `assign <name> = ...` for local targets and `assign <place> = ...` for
+  chains. Proof-lite treats compound assignment as out of fragment
+  (`unknown`); the formatter preserves the operator tokens.
+- **Tests (measured 2026-12-25):** lexer/parser/resolver/formatter unit tests;
+  `tests/run/compound_assign` and `tests/oracle/compound_assign` (all five
+  integer operators, `Str +=`, owned fields, nested fields, methods including
+  a `mut ref` method on an owned `Str` field, list elements, RHS-before-index
+  and single index evaluation); oracle `compound_bounds` and
+  `compound_div_zero`; UI `compound_assign_immutable`, `compound_assign_borrow`,
+  `compound_assign_type`, `compound_assign_target`, `compound_assign_moved`,
+  and exact IR snapshot `tests/ui/ir_compound_assign`; trace golden
+  `tests/trace/compound_assign`; prove golden `tests/prove/compound_unknown`;
+  formatter fixture sweep covers new fixtures; full workspace tests and
+  `cargo fmt --all -- --check` pass.
+- **Deferred:** destructuring/swap, operator overloading, custom indexing,
+  compound operators on other types only if their binary operator is defined
+  later, and compound assignment through temporaries/call results.

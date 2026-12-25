@@ -53,6 +53,11 @@ pub enum TokenKind {
     Comma,
     Dot,
     Assign,
+    PlusEq,
+    MinusEq,
+    StarEq,
+    SlashEq,
+    PercentEq,
     Eq,
     Ne,
     Lt,
@@ -115,6 +120,11 @@ impl TokenKind {
             TokenKind::Comma => "`,`".to_string(),
             TokenKind::Dot => "`.`".to_string(),
             TokenKind::Assign => "`=`".to_string(),
+            TokenKind::PlusEq => "`+=`".to_string(),
+            TokenKind::MinusEq => "`-=`".to_string(),
+            TokenKind::StarEq => "`*=`".to_string(),
+            TokenKind::SlashEq => "`/=`".to_string(),
+            TokenKind::PercentEq => "`%=`".to_string(),
             TokenKind::Eq => "`==`".to_string(),
             TokenKind::Ne => "`!=`".to_string(),
             TokenKind::Lt => "`<`".to_string(),
@@ -414,16 +424,30 @@ fn lex_content(
                 }
             }
             '+' => {
-                tokens.push(Token {
-                    kind: TokenKind::Plus,
-                    span: span_at(line_no, col_offset, i, source_id),
-                });
-                i += 1;
+                if at(i + 1) == Some('=') {
+                    tokens.push(Token {
+                        kind: TokenKind::PlusEq,
+                        span: span_at(line_no, col_offset, i, source_id),
+                    });
+                    i += 2;
+                } else {
+                    tokens.push(Token {
+                        kind: TokenKind::Plus,
+                        span: span_at(line_no, col_offset, i, source_id),
+                    });
+                    i += 1;
+                }
             }
             '-' => {
                 if at(i + 1) == Some('>') {
                     tokens.push(Token {
                         kind: TokenKind::Arrow,
+                        span: span_at(line_no, col_offset, i, source_id),
+                    });
+                    i += 2;
+                } else if at(i + 1) == Some('=') {
+                    tokens.push(Token {
+                        kind: TokenKind::MinusEq,
                         span: span_at(line_no, col_offset, i, source_id),
                     });
                     i += 2;
@@ -436,25 +460,49 @@ fn lex_content(
                 }
             }
             '*' => {
-                tokens.push(Token {
-                    kind: TokenKind::Star,
-                    span: span_at(line_no, col_offset, i, source_id),
-                });
-                i += 1;
+                if at(i + 1) == Some('=') {
+                    tokens.push(Token {
+                        kind: TokenKind::StarEq,
+                        span: span_at(line_no, col_offset, i, source_id),
+                    });
+                    i += 2;
+                } else {
+                    tokens.push(Token {
+                        kind: TokenKind::Star,
+                        span: span_at(line_no, col_offset, i, source_id),
+                    });
+                    i += 1;
+                }
             }
             '/' => {
-                tokens.push(Token {
-                    kind: TokenKind::Slash,
-                    span: span_at(line_no, col_offset, i, source_id),
-                });
-                i += 1;
+                if at(i + 1) == Some('=') {
+                    tokens.push(Token {
+                        kind: TokenKind::SlashEq,
+                        span: span_at(line_no, col_offset, i, source_id),
+                    });
+                    i += 2;
+                } else {
+                    tokens.push(Token {
+                        kind: TokenKind::Slash,
+                        span: span_at(line_no, col_offset, i, source_id),
+                    });
+                    i += 1;
+                }
             }
             '%' => {
-                tokens.push(Token {
-                    kind: TokenKind::Percent,
-                    span: span_at(line_no, col_offset, i, source_id),
-                });
-                i += 1;
+                if at(i + 1) == Some('=') {
+                    tokens.push(Token {
+                        kind: TokenKind::PercentEq,
+                        span: span_at(line_no, col_offset, i, source_id),
+                    });
+                    i += 2;
+                } else {
+                    tokens.push(Token {
+                        kind: TokenKind::Percent,
+                        span: span_at(line_no, col_offset, i, source_id),
+                    });
+                    i += 1;
+                }
             }
             '.' => {
                 if at(i + 1) == Some('.') {
@@ -655,6 +703,19 @@ mod tests {
         assert!(tokens.contains(&TokenKind::Or));
         assert!(tokens.contains(&TokenKind::Not));
         assert!(!tokens.contains(&TokenKind::DotDot));
+    }
+
+    #[test]
+    fn lexes_compound_assignment_operators() {
+        let tokens = kinds("x += 1\ny -= 2\nz *= 3\nw /= 4\nv %= 5\n");
+        assert!(tokens.contains(&TokenKind::PlusEq));
+        assert!(tokens.contains(&TokenKind::MinusEq));
+        assert!(tokens.contains(&TokenKind::StarEq));
+        assert!(tokens.contains(&TokenKind::SlashEq));
+        assert!(tokens.contains(&TokenKind::PercentEq));
+        // `->` still wins over `-` and `+=` stays distinct from `+`.
+        assert!(kinds("def f() -> Int:\n    return 1\n").contains(&TokenKind::Arrow));
+        assert!(!kinds("x += 1\n").contains(&TokenKind::Plus));
     }
 
     #[test]

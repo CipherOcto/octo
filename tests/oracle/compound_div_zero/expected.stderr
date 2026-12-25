@@ -1,0 +1,1 @@
+tests/oracle/compound_div_zero/input.snake:3:7: runtime error: division by zero

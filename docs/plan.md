@@ -294,7 +294,7 @@ machinery without introducing a second semantics or dynamic dispatch.
   is clean.
 - Deferred: closures, associated/static methods, enum methods, traits,
   operator overloading, and user generics (field/index assignment was added
-  in M3.10/D038).
+  in M3.10/D038; compound assignment was added in M3.11/D039).
 
 ## M3.10 — Field and list-element place assignment (D038) — complete
 
@@ -321,8 +321,42 @@ without adding compound assignment or a second execution path.
   `place_assign_target`, exact IR snapshot `tests/ui/ir_place_assign`, trace
   golden `tests/trace/place_assign`, prove golden `place_unknown`, formatter
   sweep, and full workspace tests pass; `cargo fmt --all -- --check` is clean.
-- Deferred: compound assignment, destructuring/swap, mutation through
-  temporaries/call results, custom containers/indexing.
+- Deferred: compound assignment (added in M3.11/D039), destructuring/swap,
+  mutation through temporaries/call results, custom containers/indexing.
+
+## M3.11 — Compound assignment (D039) — complete
+
+Goal: add `op=` sugar over locals and D038 places without a second evaluation
+or ownership path.
+
+- `+=`, `-=`, `*=`, `/=`, `%=` target locals and place chains rooted in a
+  local or reference parameter; `Int` supports all five and `Str` supports
+  `+=`. Non-place targets are `E0001`; wrong operand types are `E0004` with
+  the compound spelling; immutable-ref, borrowed, and moved roots are `E0006`;
+  moved targets report use-of-moved-value.
+- RHS is evaluated before target index expressions; target indices are
+  evaluated once. The old value is read, the binary operation uses the same
+  overflow/division/bounds traps (at the operator span), the old affine value
+  is dropped after computing the new value, and RHS operands are read
+  non-moving like binary operands.
+- Lexer adds `PlusEq`/`MinusEq`/`StarEq`/`SlashEq`/`PercentEq`; AST/HIR carry
+  `CompoundAssign`; lowering emits MIR `Stmt::CompoundAssign { place, ty, op,
+  value, span }`. LLVM computes the place pointer once, loads old, reuses the
+  binary arithmetic/string path, drops old when affine, and stores. The
+  interpreter reads the place, uses the shared binary evaluator, stores, and
+  logs `assign <name> = ...`/`assign <place> = ...`; proof-lite reports
+  `unknown`.
+- Exit (measured 2026-12-25): lexer/parser/resolver/formatter unit tests;
+  `tests/run/compound_assign` and `tests/oracle/compound_assign` (all five
+  operators, `Str +=`, methods, owned/nested fields, list elements,
+  RHS-before-index/single index); oracle `compound_bounds`/`compound_div_zero`;
+  UI `compound_assign_immutable`/`compound_assign_borrow`/
+  `compound_assign_type`/`compound_assign_target`/`compound_assign_moved`,
+  exact IR snapshot `tests/ui/ir_compound_assign`, trace golden
+  `tests/trace/compound_assign`, prove golden `compound_unknown`, formatter
+  sweep, and full workspace tests pass; `cargo fmt --all -- --check` is clean.
+- Deferred: destructuring/swap, operator overloading, custom indexing, and
+  compound assignment through temporaries/call results.
 
 ## M4 — Packaging and polish
 

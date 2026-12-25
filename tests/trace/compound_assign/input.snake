@@ -1,0 +1,13 @@
+struct Point:
+    x: Int
+    y: Int
+
+def main():
+    p = Point(1, 2)
+    x = 10
+    x += 5
+    p.x += x
+    xs = [1, 2]
+    i = 0
+    xs[i] += 3
+    print(p.x + xs[0])

@@ -1,0 +1,10 @@
+call main() | locals: (none)
+assign p = Point(1, 2) | locals: p=Point(1, 2)
+assign x = 10 | locals: p=Point(1, 2), x=10
+assign x = 15 | locals: p=Point(1, 2), x=15
+assign p.x = 16 | locals: p=Point(16, 2), x=15
+assign xs = [1, 2] | locals: p=Point(16, 2), x=15, xs=[1, 2]
+assign i = 0 | locals: p=Point(16, 2), x=15, xs=[1, 2], i=0
+assign xs[0] = 4 | locals: p=Point(16, 2), x=15, xs=[4, 2], i=0
+print 20
+return | locals: p=Point(16, 2), x=15, i=0

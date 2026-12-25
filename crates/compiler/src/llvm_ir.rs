@@ -1425,6 +1425,31 @@ impl Codegen<'_> {
                 self.ins(&format!("store {ll} {}, ptr {ptr}", new_val.value));
                 false
             }
+            Stmt::CompoundAssign {
+                place,
+                ty,
+                op,
+                value,
+                span,
+            } => {
+                let rhs = self
+                    .emit_rvalue(value, function)
+                    .expect("compound assignment RHS produces a value");
+                let ptr = self.emit_place_ptr(place, function);
+                let ll = llvm_ty(ty);
+                let old = self.new_temp();
+                self.ins(&format!("{old} = load {ll}, ptr {ptr}"));
+                let old_val = Val {
+                    ty: ty.clone(),
+                    value: old.clone(),
+                };
+                let new_val = self.emit_binary_vals(*op, &old_val, &rhs, *span, ty);
+                if !self.defs.is_copy(ty) {
+                    self.emit_value_drop(ty, &old);
+                }
+                self.ins(&format!("store {ll} {}, ptr {ptr}", new_val.value));
+                false
+            }
             Stmt::Expr(rv) => {
                 let _ = self.emit_rvalue(rv, function);
                 false
@@ -1829,12 +1854,23 @@ impl Codegen<'_> {
     ) -> Val {
         let lhs_val = self.emit_operand(lhs, function);
         let rhs_val = self.emit_operand(rhs, function);
+        self.emit_binary_vals(op, &lhs_val, &rhs_val, span, ty)
+    }
+
+    fn emit_binary_vals(
+        &mut self,
+        op: BinOp,
+        lhs_val: &Val,
+        rhs_val: &Val,
+        span: Span,
+        ty: &Ty,
+    ) -> Val {
         match op {
             BinOp::Add => {
                 if *ty == Ty::Str {
-                    self.emit_str_concat(&lhs_val, &rhs_val)
+                    self.emit_str_concat(lhs_val, rhs_val)
                 } else {
-                    self.emit_checked_arith("sadd", &lhs_val, &rhs_val, TrapKind::OverflowAdd, span)
+                    self.emit_checked_arith("sadd", lhs_val, rhs_val, TrapKind::OverflowAdd, span)
                 }
             }
             BinOp::Sub | BinOp::Mul => {
@@ -1843,12 +1879,10 @@ impl Codegen<'_> {
                 } else {
                     ("smul", TrapKind::OverflowMul)
                 };
-                self.emit_checked_arith(intrinsic, &lhs_val, &rhs_val, kind, span)
+                self.emit_checked_arith(intrinsic, lhs_val, rhs_val, kind, span)
             }
-            BinOp::Div | BinOp::Mod => {
-                self.emit_div_mod(op == BinOp::Mod, &lhs_val, &rhs_val, span)
-            }
-            BinOp::Eq | BinOp::Ne => self.emit_equality(op == BinOp::Ne, &lhs_val, &rhs_val),
+            BinOp::Div | BinOp::Mod => self.emit_div_mod(op == BinOp::Mod, lhs_val, rhs_val, span),
+            BinOp::Eq | BinOp::Ne => self.emit_equality(op == BinOp::Ne, lhs_val, rhs_val),
             BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => {
                 let predicate = match op {
                     BinOp::Lt => "slt",

@@ -1,0 +1,7 @@
+def take(s: Str):
+    print(s)
+
+def main():
+    s = "a" + ""
+    take(s)
+    s += "b"

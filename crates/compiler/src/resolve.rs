@@ -1326,6 +1326,95 @@ impl<'a> FnCtx<'a> {
                     span: *span,
                 })
             }
+            Stmt::CompoundAssign {
+                target,
+                op,
+                op_span,
+                value,
+            } => {
+                let target_hir = self.resolve_expr(target, None)?;
+                let Some(root_id) = target_hir.place_root_local() else {
+                    self.diags.push(
+                        Diagnostic::new(
+                            Code::Type,
+                            target.span(),
+                            "assignment target must be a variable, field, or list element",
+                        )
+                        .with_hint("compound assignment cannot target call results or literals"),
+                    );
+                    return None;
+                };
+                let root = target_hir.place_root().expect("place root checked above");
+                let root_span = root.span;
+                let root_local = self.locals[root_id as usize].clone();
+                if matches!(root_local.kind, LocalKind::ParamRef { mutable: false }) {
+                    self.diags.push(
+                        Diagnostic::new(
+                            Code::Ownership,
+                            root_span,
+                            format!(
+                                "cannot assign to `{}`: it is an immutable reference",
+                                root_local.name
+                            ),
+                        )
+                        .with_hint("declare the parameter as `mut ref T`"),
+                    );
+                    return None;
+                }
+                let target_ty = target_hir.ty.clone();
+                if target_ty == Ty::None {
+                    self.diags.push(
+                        Diagnostic::new(
+                            Code::Type,
+                            target.span(),
+                            "cannot assign to a value of type None",
+                        )
+                        .with_hint("call statements returning None cannot be used as values"),
+                    );
+                    return None;
+                }
+                let value_hir = self.resolve_expr(value, None)?;
+                if value_hir.ty == Ty::None {
+                    self.diags.push(
+                        Diagnostic::new(
+                            Code::Type,
+                            value_hir.span,
+                            "cannot assign a value of type None",
+                        )
+                        .with_hint("call statements returning None cannot be used as values"),
+                    );
+                    return None;
+                }
+                let op_hir = map_binop(*op);
+                let result_ty = self.check_binary(
+                    op_hir,
+                    &target_hir,
+                    &value_hir,
+                    *op_span,
+                    compound_symbol(op_hir),
+                )?;
+                if result_ty != target_ty {
+                    self.diags.push(
+                        Diagnostic::new(
+                            Code::Type,
+                            *op_span,
+                            format!(
+                                "compound assignment result `{}` does not match target type `{}`",
+                                result_ty.display(),
+                                target_ty.display()
+                            ),
+                        )
+                        .with_hint("compound assignment must keep the target type"),
+                    );
+                    return None;
+                }
+                Some(hir::Stmt::CompoundAssign {
+                    target: target_hir,
+                    op: op_hir,
+                    value: value_hir,
+                    span: *op_span,
+                })
+            }
             Stmt::Expr(expr) => Some(hir::Stmt::Expr(self.resolve_expr(expr, None)?)),
             Stmt::Return { value, span } => match self.ret_ty.clone() {
                 Ty::None => {
@@ -1960,7 +2049,7 @@ impl<'a> FnCtx<'a> {
                 let lhs_hir = self.resolve_expr(lhs, None)?;
                 let rhs_hir = self.resolve_expr(rhs, None)?;
                 let op = map_binop(*op);
-                let result_ty = self.check_binary(op, &lhs_hir, &rhs_hir, *op_span)?;
+                let result_ty = self.check_binary(op, &lhs_hir, &rhs_hir, *op_span, op.symbol())?;
                 Some(hir::Expr {
                     kind: hir::ExprKind::Binary {
                         op,
@@ -2892,9 +2981,9 @@ impl<'a> FnCtx<'a> {
         lhs: &hir::Expr,
         rhs: &hir::Expr,
         op_span: Span,
+        sym: &str,
     ) -> Option<Ty> {
         let (l, r) = (&lhs.ty, &rhs.ty);
-        let sym = op.symbol();
         match op {
             BinOp::And | BinOp::Or => {
                 if *l == Ty::Bool && *r == Ty::Bool {
@@ -2924,12 +3013,12 @@ impl<'a> FnCtx<'a> {
                             Code::Type,
                             op_span,
                             format!(
-                                "operator `+` cannot be applied to `{}` and `{}`",
+                                "operator `{sym}` cannot be applied to `{}` and `{}`",
                                 l.display(),
                                 r.display()
                             ),
                         )
-                        .with_hint("`+` adds Ints or concatenates two Str values"),
+                        .with_hint(format!("`{sym}` adds Ints or concatenates two Str values")),
                     );
                     None
                 }
@@ -3404,6 +3493,17 @@ fn check_type_cycles(
             enum_spans,
             diags,
         );
+    }
+}
+
+fn compound_symbol(op: BinOp) -> &'static str {
+    match op {
+        BinOp::Add => "+=",
+        BinOp::Sub => "-=",
+        BinOp::Mul => "*=",
+        BinOp::Div => "/=",
+        BinOp::Mod => "%=",
+        _ => "?=",
     }
 }
 
@@ -4027,6 +4127,55 @@ mod tests {
             diags
                 .iter()
                 .any(|d| d.code == Code::Type && d.message.contains("cannot assign `Str`"))
+        );
+    }
+
+    #[test]
+    fn resolves_compound_assignment_and_rejects_invalid_targets() {
+        let hir = resolve_str(
+            "struct Point:\n    x: Int\n\ndef Point.add_x(self: mut ref Point, dx: Int):\n    self.x += dx\n\ndef main():\n    p = Point(1)\n    p.x += 2\n    xs = [1, 2]\n    xs[0] += 3\n    s = \"a\" + \"\"\n    s += \"b\"\n    print(p.x + xs[0] + len(s))\n",
+        )
+        .unwrap();
+        let mut found_method = false;
+        let mut found_main = false;
+        for function in &hir.functions {
+            fn count_compound(stmts: &[hir::Stmt]) -> usize {
+                stmts
+                    .iter()
+                    .map(|stmt| match stmt {
+                        hir::Stmt::CompoundAssign { .. } => 1,
+                        hir::Stmt::Block { body, .. }
+                        | hir::Stmt::If {
+                            then_body: body, ..
+                        } => count_compound(body),
+                        _ => 0,
+                    })
+                    .sum()
+            }
+            if function.name == "Point.add_x" {
+                found_method = count_compound(&function.body) == 1;
+            }
+            if function.name == "main" {
+                found_main = count_compound(&function.body) == 3;
+            }
+        }
+        assert!(found_method);
+        assert!(found_main);
+
+        let diags = resolve_str("def main():\n    x = 1\n    x += True\n").unwrap_err();
+        assert!(
+            diags
+                .iter()
+                .any(|d| d.code == Code::Type && d.message.contains("operator `+=`"))
+        );
+
+        let diags =
+            resolve_str("def f(p: ref Int):\n    p += 1\n\ndef main():\n    x = 0\n    f(x)\n")
+                .unwrap_err();
+        assert!(
+            diags
+                .iter()
+                .any(|d| d.code == Code::Ownership && d.message.contains("immutable reference"))
         );
     }
 

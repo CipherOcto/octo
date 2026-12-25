@@ -2,8 +2,8 @@
 
 Status: M0–M3, bidirectional Rust-interop slices (C ABI and pinned native
 Rust ABI, including a generated native Rust crate), freestanding wasm32,
-M4 packaging/polish, struct methods, and place assignment implemented
-(2026-12-25). This
+M4 packaging/polish, struct methods, place assignment, and compound
+assignment implemented (2026-12-25). This
 document is normative for the prototype; decisions that settle open questions
 are recorded in `docs/decisions.md` and summarized in `docs/handover.md`.
 
@@ -128,8 +128,14 @@ def main():
   target index expressions, drops the old affine value before storing, and is
   rejected for immutable-reference, borrowed, or moved roots. `mut ref`
   parameters/methods can mutate fields; value receivers mutate only their
-  local copy. Compound assignment, destructuring/swap, closures,
-  associated/static methods, enum methods, and traits are deferred beyond M3.
+  local copy. Compound assignment (D039) adds `+=`, `-=`, `*=`, `/=`, and
+  `%=` for the same local/place targets (`x += 1`, `p.x -= 2`,
+  `xs[i] *= 3`, `self.x += dx`); `Int` supports all five and `Str` supports
+  `+=`. The RHS is evaluated before target index expressions, target indices
+  are evaluated once, the old affine value is dropped after the new value is
+  computed and before it is stored, and RHS operands are read non-moving like
+  binary operands. Destructuring/swap, closures, associated/static methods,
+  enum methods, and traits are deferred beyond M3.
 
 ### 3.2 Types and values
 
@@ -195,6 +201,13 @@ def main():
   root is borrowed, or after it was moved is `E0006`; non-place targets are
   `E0001`; type mismatches are `E0004`. List-element bounds traps keep the
   `[` span. Proof-lite treats place assignment as out of fragment.
+- Compound assignment (D039) reads and writes the same local/place targets
+  with the same root/mutability/move rules. It evaluates the RHS before
+  target index expressions, evaluates target indices once, computes with the
+  binary operator's trap rules (trap span is the compound operator), drops
+  the old affine value after computing the new one, and then stores it; RHS
+  operands are read non-moving. Proof-lite treats compound assignment as out
+  of fragment.
 - No GC. Drop of owned values is deterministic at scope exit in reverse
   declaration order, including early `return`, `break`, and `continue`; match
   bindings drop at arm exit; moved-from locals do not drop again; value
@@ -653,8 +666,8 @@ path in trap strings) and snapshotted exactly.
 - Async, traits/macros, rich stdlib, package registry, formatter reflow/config
   polish, general C FFI beyond the narrow Rust/C-ABI and pinned native Rust ABI bridge
   in §3.5, GPU/AI features; user-defined generics, closures, traits,
-  associated/static or enum methods, operator overloading, compound
-  assignment, destructuring/swap syntax, and custom indexing. WASI, standalone
+  associated/static or enum methods, operator overloading, destructuring/swap
+  syntax, and custom indexing. WASI, standalone
   wasm executables/`@main`/stdout, host
   imports or wasm-bindgen-style JS glue, multi-value/SIMD/LTO wasm tuning,
   and the native Rust ABI on wasm are deferred beyond the freestanding wasm32
@@ -832,12 +845,23 @@ Resolved during the post-M4 place-assignment slice (rationale in
   pointers (`GEP` + bounds check) and the interpreter mutates shared slots;
   proof-lite marks it out of fragment (D038).
 
+Resolved during the post-M4 compound-assignment slice (rationale in
+`docs/decisions.md`):
+
+- `+=`, `-=`, `*=`, `/=`, and `%=` apply to locals and D038 place chains with
+  `Int` and (for `+=`) `Str`; RHS-before-index, single index evaluation,
+  non-moving RHS operands, old-affine drop before store, and the same
+  immutable-ref/borrowed/moved-root rejections as D038. Lowering emits one MIR
+  `Stmt::CompoundAssign`; LLVM reuses the binary operation path; the
+  interpreter logs local/place assignment events; proof-lite marks it out of
+  fragment (D039).
+
 Still open for later milestones:
 
 - Closures.
 - User-defined generics and monomorphization (deferred beyond M3).
 - Associated/static methods, enum methods, traits, operator overloading,
-  compound assignment (`+=`), destructuring/swap, and custom indexing.
+  destructuring/swap, and custom indexing.
 - Separate CFG MIR and module object cache (needs module boundaries).
 - M4 packaging/polish items are complete; see `docs/plan.md` §M4.
 - WASI, standalone wasm executables, wasm host imports/JS glue, and wasm

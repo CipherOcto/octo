@@ -38,19 +38,20 @@ cache for `build`/`run` and a measured performance baseline (D030; see
 manifest (`name`/`entry`, D033), a canonical formatter (`snake fmt`, D034),
 the Clang/LLVM CI matrix (`scripts/ci.sh`, `.github/workflows/ci.yml`, D035),
 C-ABI scalar list transfers (`List[Int]`/`List[Bool]`, D036), struct
-methods (`def Type.method(self: ...)`, D037), and field/list-element place
-assignment (`p.x = v`, `xs[i] = v`, `self.x = v`, D038). M4
+methods (`def Type.method(self: ...)`, D037), field/list-element place
+assignment (`p.x = v`, `xs[i] = v`, `self.x = v`, D038), and compound
+assignment (`+=`, `-=`, `*=`, `/=`, `%=`, D039). M4
 packaging and polish is complete; deferred work is tracked in
 [docs/plan.md](docs/plan.md) and [docs/handover.md](docs/handover.md).
 
 Measured on the current host (2026-12-25): `cargo test --workspace` passes
-(56 compiler unit tests, 5 `interop.rs` tests, 2 `rust_to_snake.rs` tests, 3
+(60 compiler unit tests, 5 `interop.rs` tests, 2 `rust_to_snake.rs` tests, 3
 `rust_native.rs` tests, 3 `wasm.rs` tests, 5 CLI `cache.rs` tests, 6 CLI
 `strip.rs` tests, 5 CLI `manifest.rs` tests, 7 CLI `fmt.rs` tests, 7 CLI
-`m0.rs` integration tests, 1 oracle suite test over 19 cases, 1 trace suite
-test over 5 cases, 1 prove suite test over 7 cases, 5 test-runner tests over 2
+`m0.rs` integration tests, 1 oracle suite test over 22 cases, 1 trace suite
+test over 6 cases, 1 prove suite test over 8 cases, 5 test-runner tests over 2
 golden cases plus `--list`/`-k`/no-match/usage coverage); `cargo fmt --all --
---check` is clean. Fixtures: 32 UI cases, 6
+--check` is clean. Fixtures: 39 UI cases, 7
 run cases, native snake->Rust interop goldens (including the two-bridge
 fixture), Rust->snake host + library IR fixtures, native Rust ABI fixtures,
 and freestanding wasm fixtures with a Node 22 host (`tests/wasm/`). Baseline
@@ -214,7 +215,11 @@ list-element chains rooted in a local or reference parameter (`p.x = v`,
 `xs[i] = v`, `b.nums[1] = v`, `self.x = v`); the RHS is evaluated before
 target index expressions, old affine values are dropped before the new value
 is stored, and assigning through an immutable reference, a borrowed root, or
-a moved root is rejected (D038). Imports are relative
+a moved root is rejected (D038). Compound assignment (`+=`, `-=`, `*=`,
+`/=`, `%=`) reads and writes the same local/place targets (`Int` all five,
+`Str` `+=`), evaluates the RHS before target index expressions with a single
+index evaluation, drops the old affine value after computing the new one, and
+reads RHS operands non-moving (D039). Imports are relative
 paths merged into one flat namespace; `import prelude` loads the embedded
 snake prelude. Full decisions are in
 [docs/decisions.md](docs/decisions.md).
@@ -226,7 +231,7 @@ snake prelude. Full decisions are in
    post-M4 directions.
 3. [docs/design.md](docs/design.md) — language, pipeline, toolchain, and
    deliberate non-goals.
-4. [docs/decisions.md](docs/decisions.md) — decision audit trail (D001–D038).
+4. [docs/decisions.md](docs/decisions.md) — decision audit trail (D001–D039).
 5. [docs/plan.md](docs/plan.md) — milestones with exit criteria.
 6. [docs/research-notes.md](docs/research-notes.md) — what was learned from the
    Blood, Rattle, Ahsare, and Rust sibling exploration that shaped the design.

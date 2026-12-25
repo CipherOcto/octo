@@ -57,9 +57,23 @@ silently drift.
   `Stmt::AssignPlace { place, ty, value }`; LLVM computes place pointers
   (`GEP` + bounds check), the interpreter mutates shared slots and logs
   `assign <place> = <value>`, and proof-lite reports `unknown`. Do not add
-  compound assignment (`+=`), destructuring/swap, annotation on place
-  targets, custom indexing, or assignment through temporaries/call results
-  without a new recorded decision and tests.
+  destructuring/swap, annotation on place targets, custom indexing, or
+  assignment through temporaries/call results without a new recorded decision
+  and tests.
+- **Compound assignment (D039):** `target op= value` supports `+=`, `-=`,
+  `*=`, `/=`, `%=` on locals and D038 place chains (`Int` all five, `Str`
+  `+=` only). RHS is evaluated before target index expressions, target
+  indices are evaluated once, the old affine value is dropped after the new
+  value is computed and before the store, and RHS operands are read
+  non-moving like binary operands. Traps use the compound operator span and
+  the underlying binary operator's overflow/div/bounds rules. Wrong types are
+  `E0004` with the compound spelling; immutable-ref/borrowed/moved roots are
+  `E0006`; non-place targets are `E0001`. Lowering emits MIR
+  `Stmt::CompoundAssign { place, ty, op, value, span }`; LLVM reuses the
+  binary operation path; the interpreter logs local/place assignment events;
+  proof-lite reports `unknown`. Do not add destructuring/swap, operator
+  overloading, custom indexing, or compound assignment through
+  temporaries/call results without a new recorded decision and tests.
 - **One LLVM backend.** LLVM IR is emitted as text and compiled by
   `clang-19` (or `SNAKE_CLANG`). Do not add inkwell/llvm-sys, Cranelift, a JIT,
   or a C99 backend. The freestanding wasm32 library target is part of the

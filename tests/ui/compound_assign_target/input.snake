@@ -1,0 +1,5 @@
+def make() -> Int:
+    return 1
+
+def main():
+    make() += 1

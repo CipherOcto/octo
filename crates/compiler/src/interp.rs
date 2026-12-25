@@ -478,6 +478,26 @@ impl<'a> Interpreter<'a> {
                 }
                 Ok(Flow::Normal)
             }
+            Stmt::CompoundAssign {
+                place,
+                op,
+                value,
+                span,
+                ..
+            } => {
+                let rhs = self.eval_rvalue(value, function, env, depth)?;
+                let old = self.eval_place(place, env)?;
+                let result = self.eval_binary(*op, old, rhs, *span)?;
+                let value_text = result.display_trace(self.defs);
+                self.assign_place(place, result, env)?;
+                if self.trace.is_some() {
+                    match place {
+                        Place::Local(id) => self.log_assign(function, env, *id, depth),
+                        _ => self.log_place_assign(function, place, env, depth, &value_text),
+                    }
+                }
+                Ok(Flow::Normal)
+            }
             Stmt::Expr(value) => {
                 let _ = self.eval_rvalue(value, function, env, depth)?;
                 Ok(Flow::Normal)

@@ -1,0 +1,6 @@
+def f(p: ref Int):
+    p += 1
+
+def main():
+    x = 1
+    f(x)

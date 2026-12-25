@@ -13,6 +13,7 @@
 //! statement  := IDENT ":" type "=" expr NEWLINE
 //!             | IDENT "=" expr NEWLINE
 //!             | place "=" expr NEWLINE
+//!             | place ("+=" | "-=" | "*=" | "/=" | "%=") expr NEWLINE
 //!             | call NEWLINE | methodcall NEWLINE
 //!             | "return" expr? NEWLINE
 //!             | "if" expr ":" block ("elif" expr ":" block)* ("else" ":" block)?
@@ -726,6 +727,18 @@ impl<'a> Parser<'a> {
         Ok(body)
     }
 
+    fn compound_assign_op(&self) -> Option<(BinOp, Span)> {
+        let op = match self.peek().kind {
+            TokenKind::PlusEq => BinOp::Add,
+            TokenKind::MinusEq => BinOp::Sub,
+            TokenKind::StarEq => BinOp::Mul,
+            TokenKind::SlashEq => BinOp::Div,
+            TokenKind::PercentEq => BinOp::Mod,
+            _ => return None,
+        };
+        Some((op, self.peek().span))
+    }
+
     fn parse_stmt(&mut self) -> Result<Stmt, Diagnostic> {
         match &self.peek().kind {
             TokenKind::Return => {
@@ -857,6 +870,28 @@ impl<'a> Parser<'a> {
                             span,
                         }),
                     };
+                }
+                if let Some((op, op_span)) = self.compound_assign_op() {
+                    if !expr.is_place() {
+                        return Err(Diagnostic::new(
+                            Code::Syntax,
+                            expr.span(),
+                            "assignment target must be a variable, field, or list element",
+                        )
+                        .with_hint("compound assignment cannot target call results or literals"));
+                    }
+                    self.bump(); // compound operator
+                    let value = self.parse_expr()?;
+                    if !self.at(&TokenKind::Newline) {
+                        return Err(self.unexpected("newline after assignment"));
+                    }
+                    self.bump();
+                    return Ok(Stmt::CompoundAssign {
+                        target: expr,
+                        op,
+                        op_span,
+                        value,
+                    });
                 }
                 if !matches!(expr, Expr::Call(_) | Expr::MethodCall { .. }) {
                     return Err(Diagnostic::new(
@@ -1391,6 +1426,44 @@ mod tests {
             "struct Point:\n    x: Int\n\ndef make() -> Point:\n    return Point(1)\n\ndef main():\n    make().x = 2\n",
         )
         .unwrap_err();
+        assert_eq!(err.code, Code::Syntax);
+        assert!(err.message.contains("assignment target"));
+    }
+
+    #[test]
+    fn parses_compound_assignment_statements() {
+        let program = parse_str(
+            "struct Point:\n    x: Int\n\ndef main():\n    x = 1\n    x += 2\n    p = Point(3)\n    p.x -= 1\n    xs = [1, 2]\n    xs[0] *= 5\n    x /= 2\n    x %= 2\n",
+        )
+        .unwrap();
+        let body = &program.functions[0].body;
+        assert!(matches!(
+            &body[1],
+            Stmt::CompoundAssign { target: Expr::Ident(name, _), op: BinOp::Add, .. } if name == "x"
+        ));
+        assert!(matches!(
+            &body[3],
+            Stmt::CompoundAssign { target: Expr::Field { field, .. }, op: BinOp::Sub, .. } if field == "x"
+        ));
+        assert!(matches!(
+            &body[5],
+            Stmt::CompoundAssign {
+                target: Expr::Index { .. },
+                op: BinOp::Mul,
+                ..
+            }
+        ));
+        assert!(matches!(
+            &body[6],
+            Stmt::CompoundAssign { op: BinOp::Div, .. }
+        ));
+        assert!(matches!(
+            &body[7],
+            Stmt::CompoundAssign { op: BinOp::Mod, .. }
+        ));
+
+        let err =
+            parse_str("def f() -> Int:\n    return 1\n\ndef main():\n    f() += 1\n").unwrap_err();
         assert_eq!(err.code, Code::Syntax);
         assert!(err.message.contains("assignment target"));
     }

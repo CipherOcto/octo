@@ -10,6 +10,7 @@ use crate::diag::Span;
 
 pub type LocalId = u32;
 pub type FunctionId = u32;
+pub type ExternId = u32;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Program {
@@ -18,6 +19,8 @@ pub struct Program {
     pub structs: Vec<StructDef>,
     pub enums: Vec<EnumDef>,
     pub functions: Vec<Function>,
+    /// Bodyless C-ABI declarations from `extern "C":` blocks.
+    pub externs: Vec<ExternFunction>,
     pub main: FunctionId,
     /// Test blocks in deterministic order; each names a synthetic function
     /// appended to `functions`.
@@ -39,6 +42,17 @@ pub struct TestDef {
     pub name: String,
     pub name_span: Span,
     pub function: FunctionId,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ExternFunction {
+    pub name: String,
+    /// ABI name from the block (`C` is the only supported value).
+    pub abi: String,
+    pub params: Vec<Ty>,
+    pub ret_ty: Ty,
+    /// Declaration name span, used for interpreter diagnostics.
+    pub span: Span,
 }
 
 /// A resolved contract or loop-invariant clause.
@@ -389,4 +403,5 @@ pub enum Callee {
     Print,
     Len,
     Function(FunctionId),
+    Extern(ExternId),
 }

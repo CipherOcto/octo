@@ -58,6 +58,37 @@ pub fn resolve_clang() -> Result<String, String> {
 /// Emit `ir` to a temporary `.ll` file, compile and link it with the runtime
 /// archive into `output` using the resolved Clang.
 pub fn compile_ll_to_exe(ir: &str, output: &Path) -> Result<(), String> {
+    compile_ll_to_exe_with_links(ir, output, &[])
+}
+
+/// Like [`compile_ll_to_exe`], also linking user static archives or shared
+/// libraries. This is the Rust-interop link path: the snake object comes
+/// first, user libraries next, and the runtime last so an archive may
+/// reference `snake_alloc`/`snake_free`/`snake_abort`.
+///
+/// Shared libraries (`.so`, e.g. a Rust `cdylib`) may call back into runtime
+/// symbols, so the executable is linked with `--export-dynamic` and given an
+/// rpath for each shared library's directory. Link paths are canonicalized so
+/// the resulting executable does not depend on the link-time working directory.
+pub fn compile_ll_to_exe_with_links(
+    ir: &str,
+    output: &Path,
+    links: &[PathBuf],
+) -> Result<(), String> {
+    let mut resolved_links = Vec::with_capacity(links.len());
+    for link in links {
+        if !link.is_file() {
+            return Err(format!(
+                "link library `{}` does not exist or is not a file",
+                link.display()
+            ));
+        }
+        let absolute = std::fs::canonicalize(link).map_err(|error| {
+            format!("cannot resolve link library `{}`: {error}", link.display())
+        })?;
+        resolved_links.push(absolute);
+    }
+    let has_shared = resolved_links.iter().any(|path| is_shared_library(path));
     let clang = resolve_clang()?;
     let runtime = resolve_runtime()?;
     let ll_path = temp_path("ll");
@@ -67,12 +98,21 @@ pub fn compile_ll_to_exe(ir: &str, output: &Path) -> Result<(), String> {
             format!("cannot write temporary IR `{}`: {error}", ll_path.display())
         })?;
 
-        let process = Command::new(&clang)
-            .args(CLANG_COMPILE_FLAGS)
-            .arg(&ll_path)
-            .arg(runtime.path())
-            .arg("-o")
-            .arg(output)
+        let mut command = Command::new(&clang);
+        command.args(CLANG_COMPILE_FLAGS).arg(&ll_path);
+        if has_shared {
+            command.arg("-Wl,--export-dynamic");
+        }
+        for link in &resolved_links {
+            command.arg(link);
+            if is_shared_library(link)
+                && let Some(parent) = link.parent()
+            {
+                command.arg(format!("-Wl,-rpath,{}", parent.display()));
+            }
+        }
+        command.arg(runtime.path()).arg("-o").arg(output);
+        let process = command
             .output()
             .map_err(|error| format!("failed to run clang (`{clang}`): {error}"))?;
 
@@ -148,4 +188,8 @@ fn temp_path(extension: &str) -> PathBuf {
         "snake-{}-{counter}.{extension}",
         std::process::id()
     ))
+}
+
+fn is_shared_library(path: &Path) -> bool {
+    path.extension().and_then(|extension| extension.to_str()) == Some("so")
 }

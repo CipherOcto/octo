@@ -21,6 +21,7 @@ pub enum TrapKind {
     Ensures,
     Invariant,
     Assert,
+    ExternalCall,
 }
 
 impl TrapKind {
@@ -39,6 +40,9 @@ impl TrapKind {
             TrapKind::Ensures => "ensures clause failed",
             TrapKind::Invariant => "invariant clause failed",
             TrapKind::Assert => "assertion failed",
+            TrapKind::ExternalCall => {
+                "external function call is unavailable in the interpreter; use native execution"
+            }
         }
     }
 }

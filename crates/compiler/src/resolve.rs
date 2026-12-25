@@ -22,7 +22,9 @@ use crate::ast::{
     self, BinOp as AstBinOp, Expr, Program, Stmt, TypeAnn, TypeAnnKind, UnaryOp as AstUnaryOp,
 };
 use crate::diag::{Code, Diagnostic, Span};
-use crate::hir::{self, BinOp, Callee, FunctionId, LocalId, LocalKind, Ty, TypeDefs, UnaryOp};
+use crate::hir::{
+    self, BinOp, Callee, ExternId, FunctionId, LocalId, LocalKind, Ty, TypeDefs, UnaryOp,
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ParamMode {
@@ -47,6 +49,17 @@ struct FuncSig {
     ret_span: Option<Span>,
 }
 
+struct ExternSig {
+    params: Vec<ParamSig>,
+    ret_ty: Ty,
+}
+
+/// Types with a defined snake-to-C ABI mapping. `None` is only valid as a
+/// return type.
+fn is_extern_abi_type(ty: &Ty) -> bool {
+    matches!(ty, Ty::Int | Ty::Bool | Ty::Str)
+}
+
 /// Resolve names and check types, returning a typed HIR program or every
 /// diagnostic found, sorted by source location.
 pub fn resolve(program: &Program, sources: &[String]) -> Result<hir::Program, Vec<Diagnostic>> {
@@ -66,6 +79,17 @@ pub fn resolve(program: &Program, sources: &[String]) -> Result<hir::Program, Ve
     let mut accepted_structs: Vec<&ast::StructDecl> = Vec::new();
     let mut accepted_enums: Vec<&ast::EnumDecl> = Vec::new();
     let mut accepted_functions: Vec<bool> = vec![true; program.functions.len()];
+    let extern_decls: Vec<(&ast::ExternBlock, &ast::ExternFunction)> = program
+        .externs
+        .iter()
+        .flat_map(|block| {
+            block
+                .functions
+                .iter()
+                .map(move |function| (block, function))
+        })
+        .collect();
+    let mut accepted_externs: Vec<bool> = vec![true; extern_decls.len()];
 
     let mut accept = |name: &str, span: Span, diags: &mut Vec<Diagnostic>| -> bool {
         if reserved.contains(name) {
@@ -108,6 +132,48 @@ pub fn resolve(program: &Program, sources: &[String]) -> Result<hir::Program, Ve
     }
     for (index, function) in program.functions.iter().enumerate() {
         accepted_functions[index] = accept(&function.name, function.name_span, &mut diags);
+    }
+    for (index, (_, function)) in extern_decls.iter().enumerate() {
+        let mut accepted = accept(&function.name, function.name_span, &mut diags);
+        if function.name == "main" {
+            diags.push(
+                Diagnostic::new(
+                    Code::Extern,
+                    function.name_span,
+                    "`main` cannot be declared extern",
+                )
+                .with_hint("keep `def main():` in snake and call extern functions from it"),
+            );
+            accepted = false;
+        } else if function.name.starts_with("snake_") {
+            diags.push(
+                Diagnostic::new(
+                    Code::Extern,
+                    function.name_span,
+                    format!(
+                        "extern symbol `{}` uses the reserved `snake_` prefix",
+                        function.name
+                    ),
+                )
+                .with_hint("rename the Rust symbol or add a thin bridge wrapper"),
+            );
+            accepted = false;
+        }
+        accepted_externs[index] = accepted;
+    }
+    for block in &program.externs {
+        if block.abi != "C" {
+            diags.push(
+                Diagnostic::new(
+                    Code::Extern,
+                    block.abi_span,
+                    format!("unsupported extern ABI `{}`", block.abi),
+                )
+                .with_hint(
+                    "only `extern \"C\":` is supported; wrap Rust functions in a C-ABI helper",
+                ),
+            );
+        }
     }
 
     // Resolve struct and enum definitions.
@@ -242,6 +308,72 @@ pub fn resolve(program: &Program, sources: &[String]) -> Result<hir::Program, Ve
         });
     }
 
+    // Extern signatures use the same type resolution, but only ABI-safe value
+    // types are accepted. The C ABI symbol name is the snake declaration name.
+    let mut extern_sigs: Vec<ExternSig> = Vec::with_capacity(extern_decls.len());
+    let mut extern_by_name: HashMap<String, ExternId> = HashMap::new();
+    for (index, (block, function)) in extern_decls.iter().enumerate() {
+        let ret_ty = match &function.ret {
+            Some(ann) => resolve_type_ann(ann, false, &struct_names, &enum_names, &mut diags),
+            None => Ty::None,
+        };
+        if ret_ty != Ty::None && !is_extern_abi_type(&ret_ty) {
+            diags.push(
+                Diagnostic::new(
+                    Code::Extern,
+                    function
+                        .ret
+                        .as_ref()
+                        .map(|ann| ann.span)
+                        .unwrap_or(function.name_span),
+                    format!(
+                        "extern return type `{}` is not supported by the C ABI bridge",
+                        ret_ty.display()
+                    ),
+                )
+                .with_hint("supported extern types are `Int`, `Bool`, and `Str`"),
+            );
+        }
+        let mut params = Vec::new();
+        for param in &function.params {
+            let (ty, mode) = resolve_param_type(&param.ty, &struct_names, &enum_names, &mut diags);
+            if mode != ParamMode::Value {
+                diags.push(
+                    Diagnostic::new(
+                        Code::Extern,
+                        param.ty.span,
+                        format!("extern parameter `{}` cannot be a reference", param.name),
+                    )
+                    .with_hint("pass values by value; use a Rust bridge for mutable state"),
+                );
+            } else if !is_extern_abi_type(&ty) {
+                diags.push(
+                    Diagnostic::new(
+                        Code::Extern,
+                        param.ty.span,
+                        format!(
+                            "extern parameter `{}` has unsupported C ABI type `{}`",
+                            param.name,
+                            ty.display()
+                        ),
+                    )
+                    .with_hint("supported extern types are `Int`, `Bool`, and `Str`"),
+                );
+            }
+            params.push(ParamSig {
+                name: param.name.clone(),
+                ty,
+                mode,
+                span: param.name_span,
+            });
+        }
+        if accepted_externs[index] {
+            extern_by_name.insert(function.name.clone(), index as ExternId);
+        }
+        let _ = block;
+        extern_sigs.push(ExternSig { params, ret_ty });
+    }
+
     let synthetic_main = !by_name.contains_key("main") && !program.tests.is_empty();
     let main_id = match by_name.get("main") {
         Some(&id) => {
@@ -291,6 +423,8 @@ pub fn resolve(program: &Program, sources: &[String]) -> Result<hir::Program, Ve
             diags: &mut diags,
             by_name: &by_name,
             sigs: &sigs,
+            extern_by_name: &extern_by_name,
+            extern_sigs: &extern_sigs,
             defs,
             struct_names: &struct_names,
             enum_names: &enum_names,
@@ -437,6 +571,8 @@ pub fn resolve(program: &Program, sources: &[String]) -> Result<hir::Program, Ve
             diags: &mut diags,
             by_name: &by_name,
             sigs: &sigs,
+            extern_by_name: &extern_by_name,
+            extern_sigs: &extern_sigs,
             defs,
             struct_names: &struct_names,
             enum_names: &enum_names,
@@ -471,12 +607,29 @@ pub fn resolve(program: &Program, sources: &[String]) -> Result<hir::Program, Ve
         });
     }
 
+    let hir_externs = extern_decls
+        .iter()
+        .enumerate()
+        .map(|(index, (block, function))| hir::ExternFunction {
+            name: function.name.clone(),
+            abi: block.abi.clone(),
+            params: extern_sigs[index]
+                .params
+                .iter()
+                .map(|param| param.ty.clone())
+                .collect(),
+            ret_ty: extern_sigs[index].ret_ty.clone(),
+            span: function.name_span,
+        })
+        .collect();
+
     if diags.is_empty() {
         Ok(hir::Program {
             sources: sources.to_vec(),
             structs,
             enums,
             functions: hir_functions,
+            externs: hir_externs,
             main: main_id,
             tests: hir_tests,
         })
@@ -501,6 +654,8 @@ struct FnCtx<'a> {
     diags: &'a mut Vec<Diagnostic>,
     by_name: &'a HashMap<String, FunctionId>,
     sigs: &'a [FuncSig],
+    extern_by_name: &'a HashMap<String, ExternId>,
+    extern_sigs: &'a [ExternSig],
     defs: TypeDefs<'a>,
     struct_names: &'a HashSet<String>,
     enum_names: &'a HashSet<String>,
@@ -1246,7 +1401,8 @@ impl<'a> FnCtx<'a> {
                             .with_hint(format!("call it with `{name}(...)`")),
                     );
                     None
-                } else if self.by_name.contains_key(name) {
+                } else if self.by_name.contains_key(name) || self.extern_by_name.contains_key(name)
+                {
                     self.diags.push(
                         Diagnostic::new(
                             Code::Name,
@@ -1994,6 +2150,65 @@ impl<'a> FnCtx<'a> {
                     .with_hint("call a helper function instead"),
             );
             return None;
+        }
+
+        if let Some(&id) = self.extern_by_name.get(call.callee.as_str()) {
+            let sig = &self.extern_sigs[id as usize];
+            let param_tys: Vec<Ty> = sig.params.iter().map(|param| param.ty.clone()).collect();
+            let ret_ty = sig.ret_ty.clone();
+            if param_tys.len() != call.args.len() {
+                for arg in &call.args {
+                    let _ = self.resolve_expr(arg, None);
+                }
+                self.diags.push(
+                    Diagnostic::new(
+                        Code::Type,
+                        call.callee_span,
+                        format!(
+                            "extern function `{}` expects {} arguments, found {}",
+                            call.callee,
+                            param_tys.len(),
+                            call.args.len()
+                        ),
+                    )
+                    .with_hint("arguments are never optional"),
+                );
+                return None;
+            }
+            let mut args = Vec::with_capacity(call.args.len());
+            let mut ok = true;
+            for (arg_ast, param_ty) in call.args.iter().zip(&param_tys) {
+                let expr = self.resolve_expr(arg_ast, Some(param_ty))?;
+                if expr.ty != *param_ty {
+                    self.diags.push(
+                        Diagnostic::new(
+                            Code::Type,
+                            expr.span,
+                            format!(
+                                "argument of extern `{}` must be `{}`, found `{}`",
+                                call.callee,
+                                param_ty.display(),
+                                expr.ty.display()
+                            ),
+                        )
+                        .with_hint("no implicit conversions"),
+                    );
+                    ok = false;
+                    continue;
+                }
+                args.push(expr);
+            }
+            if !ok {
+                return None;
+            }
+            return Some(hir::Expr {
+                kind: hir::ExprKind::Call {
+                    callee: Callee::Extern(id),
+                    args,
+                },
+                ty: ret_ty,
+                span: call.span,
+            });
         }
 
         let Some(&id) = self.by_name.get(call.callee.as_str()) else {
@@ -2898,6 +3113,51 @@ mod tests {
             diags
                 .iter()
                 .any(|d| d.message.contains("duplicate test name"))
+        );
+    }
+
+    #[test]
+    fn resolves_extern_declarations_and_calls() {
+        let hir = resolve_str(
+            "extern \"C\":\n    def rs_add(a: Int, b: Int) -> Int\n    def rs_greet(name: Str) -> Str\n\ndef main():\n    print(rs_add(1, 2))\n    s = rs_greet(\"x\")\n    print(s)\n",
+        )
+        .unwrap();
+        assert_eq!(hir.externs.len(), 2);
+        assert_eq!(hir.externs[0].name, "rs_add");
+        assert_eq!(hir.externs[0].params, vec![Ty::Int, Ty::Int]);
+        assert_eq!(hir.externs[0].ret_ty, Ty::Int);
+        assert_eq!(hir.externs[1].name, "rs_greet");
+        assert_eq!(hir.externs[1].params, vec![Ty::Str]);
+        assert_eq!(hir.externs[1].ret_ty, Ty::Str);
+    }
+
+    #[test]
+    fn rejects_unsupported_extern_declarations() {
+        let diags =
+            resolve_str("extern \"Rust\":\n    def bad() -> Int\n\ndef main():\n    print(0)\n")
+                .unwrap_err();
+        assert!(
+            diags
+                .iter()
+                .any(|d| d.code == Code::Extern && d.message.contains("unsupported extern ABI"))
+        );
+        let diags = resolve_str(
+            "extern \"C\":\n    def bad(x: ref Int) -> Int\n\ndef main():\n    print(0)\n",
+        )
+        .unwrap_err();
+        assert!(
+            diags
+                .iter()
+                .any(|d| d.code == Code::Extern && d.message.contains("cannot be a reference"))
+        );
+        let diags = resolve_str(
+            "extern \"C\":\n    def bad(xs: List[Int]) -> Int\n\ndef main():\n    print(0)\n",
+        )
+        .unwrap_err();
+        assert!(
+            diags
+                .iter()
+                .any(|d| d.code == Code::Extern && d.message.contains("unsupported C ABI type"))
         );
     }
 

@@ -710,6 +710,33 @@ impl<'a> Interpreter<'a> {
                 let _ = function;
                 self.call_function(*function_id, runtime_args, depth + 1)
             }
+            Callee::Extern(extern_id) => {
+                let extern_fn = &self.program.externs[*extern_id as usize];
+                let name = extern_fn.name.clone();
+                let span = extern_fn.span;
+                // Evaluate arguments first so argument traps match native
+                // evaluation order; the call itself has no interpreter body.
+                for arg in args {
+                    match arg {
+                        CallArg::Value(operand) => {
+                            let _ = self.eval_operand(operand, env)?;
+                        }
+                        CallArg::Owned(owned) => {
+                            let _ = self.eval_owned(owned, env);
+                        }
+                        CallArg::Ref { local, .. } => {
+                            let _ = self.read_local(env, *local);
+                        }
+                    }
+                }
+                Err(Trap {
+                    kind: TrapKind::ExternalCall,
+                    span,
+                    detail: Some(format!(
+                        "external function `{name}` cannot be called by the interpreter; use native execution"
+                    )),
+                })
+            }
             Callee::Print => {
                 if let Some(arg) = args.first() {
                     let value = match arg {

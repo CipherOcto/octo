@@ -5,10 +5,29 @@ use crate::diag::Span;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Program {
     pub imports: Vec<ImportDecl>,
+    pub externs: Vec<ExternBlock>,
     pub structs: Vec<StructDecl>,
     pub enums: Vec<EnumDecl>,
     pub functions: Vec<Function>,
     pub tests: Vec<TestDecl>,
+}
+
+/// A top-level `extern "C":` block of bodyless function declarations.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ExternBlock {
+    pub abi: String,
+    pub abi_span: Span,
+    pub functions: Vec<ExternFunction>,
+    pub span: Span,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ExternFunction {
+    pub name: String,
+    pub name_span: Span,
+    pub params: Vec<Param>,
+    pub ret: Option<TypeAnn>,
+    pub span: Span,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

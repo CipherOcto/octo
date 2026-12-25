@@ -48,9 +48,13 @@ pub fn emit(program: &mir::Program) -> String {
     out.push_str("source_filename = \"snake\"\n");
     let _ = writeln!(out, "\ntarget triple = \"{TARGET_TRIPLE}\"\n");
     out.push_str("%T.Str = type { ptr, i64, i1 }\n");
+    if !program.externs.is_empty() {
+        out.push_str("%T.CStr = type { ptr, i64 }\n");
+    }
     emit_type_defs(&registry, defs, &mut out);
     out.push('\n');
     emit_declarations(&mut out);
+    emit_extern_declarations(&mut out, &program.externs);
 
     if !codegen.strings.is_empty() {
         out.push('\n');
@@ -114,6 +118,42 @@ fn emit_declarations(out: &mut String) {
     out.push_str("declare { i64, i1 } @llvm.sadd.with.overflow.i64(i64, i64)\n");
     out.push_str("declare { i64, i1 } @llvm.ssub.with.overflow.i64(i64, i64)\n");
     out.push_str("declare { i64, i1 } @llvm.smul.with.overflow.i64(i64, i64)\n");
+}
+
+fn extern_ret_llvm(ty: &Ty) -> String {
+    match ty {
+        Ty::Int => "i64".to_string(),
+        Ty::Bool => "zeroext i1".to_string(),
+        Ty::Str => "%T.CStr".to_string(),
+        Ty::None => "void".to_string(),
+        _ => unreachable!("resolver restricts extern return types"),
+    }
+}
+
+fn extern_param_llvm(ty: &Ty) -> String {
+    match ty {
+        Ty::Int => "i64".to_string(),
+        Ty::Bool => "i1 zeroext".to_string(),
+        Ty::Str => "%T.CStr".to_string(),
+        _ => unreachable!("resolver restricts extern parameter types"),
+    }
+}
+
+fn emit_extern_declarations(out: &mut String, externs: &[mir::ExternFunction]) {
+    if externs.is_empty() {
+        return;
+    }
+    out.push('\n');
+    for function in externs {
+        let ret = extern_ret_llvm(&function.ret_ty);
+        let params = function
+            .params
+            .iter()
+            .map(extern_param_llvm)
+            .collect::<Vec<_>>()
+            .join(", ");
+        let _ = writeln!(out, "declare {ret} @{}({params})", function.name);
+    }
 }
 
 struct Registry {
@@ -1890,6 +1930,97 @@ impl Codegen<'_> {
                         ty: ret_ty.clone(),
                         value: temp,
                     })
+                }
+            }
+            Callee::Extern(extern_id) => {
+                let extern_fn = &self.program.externs[*extern_id as usize];
+                let extern_name = extern_fn.name.clone();
+                let param_tys = extern_fn.params.clone();
+                let ret_ty = extern_fn.ret_ty.clone();
+                let ret_ll = extern_ret_llvm(&ret_ty);
+                let mut arg_texts = Vec::new();
+                for (arg, param_ty) in args.iter().zip(param_tys.iter()) {
+                    let value = match arg {
+                        CallArg::Value(operand) => self.emit_operand(operand, function),
+                        CallArg::Owned(owned) => {
+                            let val = self.emit_owned_val(owned, function);
+                            Val {
+                                ty: param_ty.clone(),
+                                value: val.value,
+                            }
+                        }
+                        CallArg::Ref { local, .. } => {
+                            let val = self.emit_load_local(*local, function);
+                            Val {
+                                ty: param_ty.clone(),
+                                value: val.value,
+                            }
+                        }
+                    };
+                    match param_ty {
+                        Ty::Int => arg_texts.push(format!("i64 {}", value.value)),
+                        Ty::Bool => arg_texts.push(format!("i1 zeroext {}", value.value)),
+                        Ty::Str => {
+                            let ptr = self.new_temp();
+                            self.ins(&format!("{ptr} = extractvalue %T.Str {}, 0", value.value));
+                            let len = self.new_temp();
+                            self.ins(&format!("{len} = extractvalue %T.Str {}, 1", value.value));
+                            let view0 = self.new_temp();
+                            self.ins(&format!(
+                                "{view0} = insertvalue %T.CStr undef, ptr {ptr}, 0"
+                            ));
+                            let view1 = self.new_temp();
+                            self.ins(&format!(
+                                "{view1} = insertvalue %T.CStr {view0}, i64 {len}, 1"
+                            ));
+                            arg_texts.push(format!("%T.CStr {view1}"));
+                        }
+                        _ => unreachable!("resolver restricts extern parameter types"),
+                    }
+                }
+                let args_text = arg_texts.join(", ");
+                match &ret_ty {
+                    Ty::None => {
+                        self.ins(&format!("call void @{extern_name}({args_text})"));
+                        None
+                    }
+                    Ty::Int | Ty::Bool => {
+                        let temp = self.new_temp();
+                        self.ins(&format!(
+                            "{temp} = call {ret_ll} @{extern_name}({args_text})"
+                        ));
+                        Some(Val {
+                            ty: ret_ty.clone(),
+                            value: temp,
+                        })
+                    }
+                    Ty::Str => {
+                        // Extern-returned strings are owned by snake. The Rust
+                        // bridge must allocate them through `snake_alloc`.
+                        let raw = self.new_temp();
+                        self.ins(&format!("{raw} = call %T.CStr @{extern_name}({args_text})"));
+                        let ptr = self.new_temp();
+                        self.ins(&format!("{ptr} = extractvalue %T.CStr {raw}, 0"));
+                        let len = self.new_temp();
+                        self.ins(&format!("{len} = extractvalue %T.CStr {raw}, 1"));
+                        let value0 = self.new_temp();
+                        self.ins(&format!(
+                            "{value0} = insertvalue %T.Str undef, ptr {ptr}, 0"
+                        ));
+                        let value1 = self.new_temp();
+                        self.ins(&format!(
+                            "{value1} = insertvalue %T.Str {value0}, i64 {len}, 1"
+                        ));
+                        let value2 = self.new_temp();
+                        self.ins(&format!(
+                            "{value2} = insertvalue %T.Str {value1}, i1 true, 2"
+                        ));
+                        Some(Val {
+                            ty: Ty::Str,
+                            value: value2,
+                        })
+                    }
+                    _ => unreachable!("resolver restricts extern return types"),
                 }
             }
         }

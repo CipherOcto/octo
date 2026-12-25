@@ -96,6 +96,33 @@ Lesson for this project: adopt the Python-ish surface, contracts, units-like
 static checks later if cheap, and honest diagnostics/measurement. Reject
 Python compatibility and multiple execution backends early.
 
+## Rust sibling (`/mnt/kingston/projects/tools/rust`)
+
+- Read-only survey of the Rust compiler monorepo (compiler + standard library
+  + rustc-dev-guide), not a dependency and not an edit target. Its `AGENTS.md`
+  imposes strict LLM-use gates (external-repo routing, prohibited text, named
+  reviewer, soundness-sensitive implementation restrictions), so only
+  architecture/ABI facts were taken as inspiration.
+- `compiler/rustc_abi` documents that ABI is layout + calling convention:
+  `#[repr(C)]` and `extern "C"` are stable boundaries, while `#[repr(Rust)]`
+  layout and `extern "Rust"` calling convention are not stable ABI promises.
+  This directly motivated D016: cross the boundary only with `extern "C"` and
+  `#[repr(C)]`/primitive types.
+- `library/std/src/ffi` (`CString`/`CStr`/`OsString`) shows the standard
+  library's explicit split between owned and borrowed C string views and the
+  caveats around interior NULs and ownership. This informed D017's separate
+  borrowed `Str` parameter and owned `Str` return rules rather than pretending
+  snake `Str` and Rust `String` are the same object.
+- `compiler/rustc_public` shows a public-query API aim (crates.io/semver,
+  `run!`, session-bound queries, unstable/unpublished shape) and is not used
+  here; snake has no need to couple to compiler internals for C-ABI interop.
+- Lesson for this project: an "almost seamless" Rust ecosystem path is not a
+  second ABI or generated Rust-runtime clone. It is a thin stable C-ABI
+  wrapper, a small ABI shim (`SnakeStr` + `snake_alloc` for owned returns), a
+  prebuilt artifact linked with `--link`, and explicit honest boundaries
+  (interpreter cannot execute externs; std staticlibs collide with the no_std
+  runtime; reverse exports/Cargo automation deferred).
+
 ## Synthesis that produced this design
 
 - Start with one front end, one typed IR, one native LLVM backend, and one HIR
@@ -108,5 +135,8 @@ Python compatibility and multiple execution backends early.
   a bounded fragment later, always with honest `proved`/`unknown`/`failed`.
 - Keep ownership simple: moves, explicit clones, parameter-only references, no
   lifetime annotations, no GC.
+- Keep FFI narrow: after M3, add only the stable-C-ABI Rust bridge (D016–D020)
+  with `extern "C":`, `Int`/`Bool`/`Str`, and explicit `--link`; defer reverse
+  exports, Cargo automation, callbacks, and richer ABI types.
 - Defer everything else: proof assistant, Python compatibility, multiple
-  backends, self-hosting, WASM, rich stdlib, async, FFI.
+  backends, self-hosting, WASM, rich stdlib, async, general C FFI.

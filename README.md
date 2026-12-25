@@ -2,15 +2,17 @@
 
 A fresh Python-ish systems language prototype: static typing with local
 inference, move semantics without surface lifetimes, explicit contracts with
-proof-lite verdicts, and a single LLVM native backend driven by textual IR.
-The compiler bootstrap is Rust.
+proof-lite verdicts, a single LLVM native backend driven by textual IR, and a
+narrow stable-C-ABI bridge for calling Rust `cdylib` libraries. The compiler
+bootstrap is Rust.
 
 Working name and file extension (`.snake`) are placeholders and can change
 cheaply before the language stabilizes.
 
 ## Status
 
-**M3 contracts and proof-lite is complete** on top of the M0/M1/M2 core:
+**M3 contracts and proof-lite is complete**, and the post-M3 **Rust interop
+slice** is implemented, on top of the M0/M1/M2 core:
 `struct`/`enum`/`match`, prelude `Option[T]`/`Result[T, E]`, owned `Str` and
 `List[T]` with runtime allocation/free and leak checking, move-by-default with
 explicit `.clone()`, `ref`/`mut ref` parameters with a borrow checker,
@@ -18,16 +20,18 @@ deterministic drops, list bounds/arithmetic traps, `requires`/`ensures`
 runtime checks with clause text and source locations, loop `invariant`
 runtime checks, `assert`, deterministic `test "name":` blocks
 (`snake test`), relative imports with an embedded snake prelude
-(`import prelude`), and in-tree proof-lite verdicts (`snake prove`:
-`proved`/`failed`/`unknown`) plus a MIR trace/oracle interpreter
-(`snake trace`). M4 packaging and polish is next (see
+(`import prelude`), in-tree proof-lite verdicts (`snake prove`:
+`proved`/`failed`/`unknown`), a MIR trace/oracle interpreter (`snake trace`),
+and `extern "C":` declarations linked to Rust `cdylib` bridges with
+`--link <library>` (D016–D020). M4 packaging and polish is next (see
 [docs/plan.md](docs/plan.md)).
 
-Measured on the current host (2026-12-24): `cargo test --workspace` passes
-(35 compiler unit tests, 7 CLI `m0.rs` integration tests, 1 oracle suite test
-over 16 cases, 1 trace suite test over 4 cases, 1 prove suite test over 5
-cases, 1 test-runner suite test over 2 cases); `cargo fmt --all -- --check`
-is clean. No performance timings are recorded yet.
+Measured on the current host (2026-12-25): `cargo test --workspace` passes
+(38 compiler unit tests, 3 `interop.rs` tests, 7 CLI `m0.rs` integration
+tests, 1 oracle suite test over 16 cases, 1 trace suite test over 4 cases, 1
+prove suite test over 6 cases, 1 test-runner suite test over 2 cases);
+`cargo fmt --all -- --check` is clean. Fixtures: 17 UI cases, 4 run cases, 1
+native interop golden. No performance timings are recorded yet.
 
 ## Quick start
 
@@ -42,6 +46,11 @@ cargo run -p snake-cli -- test tests/test/passing/input.snake
 cargo run -p snake-cli -- emit examples/hello.snake --emit=ll
 cargo run -p snake-cli -- build examples/hello.snake -o hello
 ./hello
+
+# Rust interop: build the example cdylib bridge and link it from snake
+cargo build --release --manifest-path examples/rust_bridge/Cargo.toml
+cargo run -p snake-cli -- run examples/rust_interop.snake \
+  --link examples/rust_bridge/target/release/libsnake_bridge.so
 ```
 
 `snake run` compiles a native executable through LLVM IR + Clang and runs it;
@@ -51,6 +60,12 @@ honest `proved`/`failed`/`unknown` verdicts for `ensures` clauses in the
 bounded linear `Int`/`Bool` fragment (exit 1 if anything is `failed`);
 `snake test` runs `test "name":` blocks deterministically on the interpreter;
 `check` and `build` are silent on success. `print` appends a newline.
+`extern "C":` declares bodyless C-ABI functions; `build`/`run` accept
+repeatable `--link <library>` entries. The narrow bridge supports `Int`,
+`Bool`, and `Str` (borrowed parameters, and owned returns allocated by the
+bridge through `snake_alloc`); normal Rust crates are wrapped as `cdylib`
+libraries with `extern "C"` exports. Native execution is authoritative for
+extern calls; `trace`/`test` report them as unavailable in the interpreter.
 
 M3 semantics in brief: `/` and `%` truncate toward zero (`-7 / 2 == -3`),
 comparisons do not chain (use `and`), `Str` concatenation uses `+`, and
@@ -72,12 +87,12 @@ snake prelude. Full decisions are in
    next task (M4).
 3. [docs/design.md](docs/design.md) — language, pipeline, toolchain, and
    deliberate non-goals.
-4. [docs/decisions.md](docs/decisions.md) — decision audit trail (D001–D015).
+4. [docs/decisions.md](docs/decisions.md) — decision audit trail (D001–D020).
 5. [docs/plan.md](docs/plan.md) — milestones with exit criteria.
 6. [docs/research-notes.md](docs/research-notes.md) — what was learned from the
-   Blood, Rattle, and Ahsare exploration that shaped the design.
+   Blood, Rattle, Ahsare, and Rust sibling exploration that shaped the design.
 
-## Repository layout (M3)
+## Repository layout (M3 + Rust interop)
 
 - `crates/compiler` — lexer, parser, AST, source-table import loader,
   resolver + types, typed HIR, borrow checker, owner lowering, structured MIR
@@ -90,10 +105,11 @@ snake prelude. Full decisions are in
   `snake_abort`).
 - `crates/cli` — the `snake` binary (`check`, `build`, `run`, `trace`,
   `test`, `prove`, `emit --emit=ll`) and integration test harnesses
-  (`m0.rs`, `oracle.rs`, `trace.rs`, `prove.rs`, `runner.rs`).
-- `examples/hello.snake`, `examples/fib.snake`, `tests/run/`, `tests/ui/`,
-  `tests/oracle/`, `tests/trace/`, `tests/prove/`, `tests/test/` — fixtures
-  and golden tests.
+  (`m0.rs`, `interop.rs`, `oracle.rs`, `trace.rs`, `prove.rs`, `runner.rs`).
+- `examples/hello.snake`, `examples/fib.snake`, `examples/rust_interop.snake`,
+  `examples/rust_bridge/` (standalone Cargo `cdylib` ABI shim), `tests/run/`,
+  `tests/ui/`, `tests/interop/`, `tests/oracle/`, `tests/trace/`,
+  `tests/prove/`, `tests/test/` — fixtures and golden tests.
 - `docs/` — handover, design, plan, decision log, research notes.
 
 ## Host toolchain

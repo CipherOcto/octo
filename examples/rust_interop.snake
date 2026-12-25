@@ -1,0 +1,8 @@
+extern "C":
+    def rs_add(a: Int, b: Int) -> Int
+    def rs_greet(name: Str) -> Str
+
+def main():
+    name = rs_greet("snake")
+    print(rs_add(40, 2))
+    print(name)

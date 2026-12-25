@@ -242,6 +242,13 @@ impl Checker<'_> {
                     self.check_expr(arg, state, false);
                 }
             }
+            Callee::Extern(_) => {
+                // Extern arguments are borrowed for the duration of the call:
+                // scalars copy and `Str` crosses as a borrowed view.
+                for arg in args {
+                    self.check_expr(arg, state, false);
+                }
+            }
             Callee::Function(function_id) => {
                 let callee_fn = &self.program.functions[*function_id as usize];
                 let params: Vec<(Ty, LocalKind)> = callee_fn

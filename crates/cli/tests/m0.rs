@@ -223,6 +223,7 @@ fn help_lists_only_implemented_options() {
         "emit",
         "--emit=ll",
         "-o",
+        "--link <library>",
     ] {
         assert!(
             help.contains(expected),

@@ -137,6 +137,38 @@ fragment/solver with `proved`/`failed`/`unknown` verdicts, `snake prove` and
 `tests/prove/out_of_fragment_unknown`; runtime parity is covered by the
 `tests/oracle/m3_*` cases and the `tests/trace/m3_contracts` golden.
 
+## M3.5 — Rust interop slice (complete, 2026-12-25)
+
+Goal: make snake call Rust crates through a stable, auditable C ABI without
+muddying the language or claiming a second runtime.
+
+- Top-level `extern "C":` bodyless declarations with `E0009` diagnostics for
+  unsupported ABIs, references, and non-ABI types (D016–D017).
+- snake-to-C ABI mapping for `Int`, `Bool`, and borrowed/owned `Str`;
+  `Bool` uses the measured `zeroext i1` C ABI; `Str` returns are allocated by
+  the bridge through `snake_alloc` and owned/dropped by snake.
+- `--link <library>` on `build`/`run`; Rust `cdylib` is the supported recipe
+  for `std` crates, with `--export-dynamic` and an rpath so runtime symbols
+  resolve and built executables are relocatable. No automatic Cargo invocation
+  yet; normal Rust `std` staticlibs remain unsupported due to runtime symbol
+  collisions (D018).
+- Native execution stays authoritative; the interpreter reports extern calls
+  as unavailable after evaluating arguments; proof-lite treats them as out of
+  fragment; checks are never stripped (D019).
+- Standalone `examples/rust_bridge/` Cargo `cdylib` + `examples/rust_interop.snake`
+  and native interop harness/fixtures (D020).
+- Exit: `cargo test --workspace` passes the interop harness (native `run` and
+  `build` linked against the Rust bridge, interpreter boundary, link errors),
+  every prior suite still passes, and `cargo fmt --all -- --check` is clean.
+  Measured 2026-12-25: 38 compiler unit tests, 3 interop tests, 7 `m0` tests,
+  17 UI cases, 4 run cases, 16 oracle cases, 4 trace cases, 6 prove cases,
+  and 2 test-runner cases pass; the Cargo example build was verified
+  manually with an isolated target dir. No performance timings are recorded.
+
+Explicitly deferred beyond this slice: reverse Rust->snake exports, Cargo/
+manifest library discovery, a published ABI helper crate, `List`/struct/enum
+ABI mappings, fallible error/status conventions, callbacks, and threads.
+
 ## M4 — Packaging and polish
 
 - Package manifest and module/object caching (keep it simple; measure first).

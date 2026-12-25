@@ -1,0 +1,9 @@
+extern "C":
+    def rs_add(a: Int, b: Int) -> Int
+
+def f(x: Int) -> Int:
+    ensures result == x
+    return rs_add(x, 0)
+
+def main():
+    print(f(1))

@@ -12,7 +12,7 @@ use snake_compiler::prove;
 use snake_compiler::{compile_to_hir, compile_to_mir, emit_ll};
 
 const HELP: &str = "\
-snake — Python-ish systems language prototype (M3)
+snake — Python-ish systems language prototype (M3 + Rust interop)
 
 Usage:
   snake <command> [options]
@@ -28,6 +28,7 @@ Commands:
 
 Options:
   -o <path>       Output path for `build`
+  --link <library>  Link a static archive or shared library into `build`/`run` (repeatable)
   --emit=ll       Stage to emit for `emit` (only `ll` is supported)
   -h, --help      Show this help
 
@@ -85,7 +86,7 @@ fn cmd_emit(args: &[String]) -> ExitCode {
         if arg == "--emit=ll" {
             emit_ll_flag = true;
         } else if let Some(stage) = arg.strip_prefix("--emit=") {
-            eprintln!("error: unsupported --emit stage `{stage}`; only `ll` is supported in M2");
+            eprintln!("error: unsupported --emit stage `{stage}`; only `ll` is supported");
             return ExitCode::from(2);
         } else if arg.starts_with('-') {
             eprintln!("error: unknown option `{arg}`");
@@ -206,6 +207,7 @@ fn cmd_prove(args: &[String]) -> ExitCode {
 fn cmd_build(args: &[String]) -> ExitCode {
     let mut file: Option<&str> = None;
     let mut output: Option<PathBuf> = None;
+    let mut links: Vec<PathBuf> = Vec::new();
     let mut index = 0;
     while index < args.len() {
         let arg = args[index].as_str();
@@ -220,6 +222,13 @@ fn cmd_build(args: &[String]) -> ExitCode {
                 return ExitCode::from(2);
             }
             output = Some(PathBuf::from(value));
+        } else if arg == "--link" {
+            index += 1;
+            let Some(value) = args.get(index) else {
+                eprintln!("error: `--link` requires a library path");
+                return ExitCode::from(2);
+            };
+            links.push(PathBuf::from(value));
         } else if arg.starts_with('-') {
             eprintln!("error: unknown option `{arg}`");
             return ExitCode::from(2);
@@ -243,7 +252,7 @@ fn cmd_build(args: &[String]) -> ExitCode {
         Err(code) => return code,
     };
     let ir = emit_ll(&hir);
-    match driver::compile_ll_to_exe(&ir, &output) {
+    match driver::compile_ll_to_exe_with_links(&ir, &output, &links) {
         Ok(()) => ExitCode::SUCCESS,
         Err(message) => {
             eprintln!("error: {message}");
@@ -253,8 +262,8 @@ fn cmd_build(args: &[String]) -> ExitCode {
 }
 
 fn cmd_run(args: &[String]) -> ExitCode {
-    let path = match single_file_arg("run", args) {
-        Ok(path) => path,
+    let (path, links) = match parse_run_args(args) {
+        Ok(parsed) => parsed,
         Err(code) => return code,
     };
     let hir = match load_and_check(path) {
@@ -263,7 +272,7 @@ fn cmd_run(args: &[String]) -> ExitCode {
     };
     let ir = emit_ll(&hir);
     let exe = temp_exe_path();
-    if let Err(message) = driver::compile_ll_to_exe(&ir, &exe) {
+    if let Err(message) = driver::compile_ll_to_exe_with_links(&ir, &exe, &links) {
         eprintln!("error: {message}");
         let _ = std::fs::remove_file(&exe);
         return ExitCode::from(1);
@@ -277,6 +286,38 @@ fn cmd_run(args: &[String]) -> ExitCode {
             ExitCode::from(1)
         }
     }
+}
+
+/// Parse `run <file> [--link <archive>]...`.
+fn parse_run_args(args: &[String]) -> Result<(&str, Vec<PathBuf>), ExitCode> {
+    let mut file: Option<&str> = None;
+    let mut links = Vec::new();
+    let mut index = 0;
+    while index < args.len() {
+        let arg = args[index].as_str();
+        if arg == "--link" {
+            index += 1;
+            let Some(value) = args.get(index) else {
+                eprintln!("error: `--link` requires a library path");
+                return Err(ExitCode::from(2));
+            };
+            links.push(PathBuf::from(value));
+        } else if arg.starts_with('-') {
+            eprintln!("error: unknown option `{arg}`");
+            return Err(ExitCode::from(2));
+        } else if file.is_some() {
+            eprintln!("error: unexpected extra argument `{arg}`");
+            return Err(ExitCode::from(2));
+        } else {
+            file = Some(arg);
+        }
+        index += 1;
+    }
+    let Some(file) = file else {
+        eprintln!("error: `run` requires a source file");
+        return Err(ExitCode::from(2));
+    };
+    Ok((file, links))
 }
 
 /// Parse a command that takes exactly one source file and no options.

@@ -37,9 +37,9 @@
 //! The parser stops at the first syntax error (`E0001`).
 
 use crate::ast::{
-    BinOp, Binding, Call, Clause, EnumDecl, Expr, FieldDecl, Function, ImportDecl, ImportTarget,
-    MatchArm, Param, Pattern, Program, Stmt, StructDecl, TestDecl, TypeAnn, TypeAnnKind, UnaryOp,
-    VariantDecl,
+    BinOp, Binding, Call, Clause, EnumDecl, Expr, ExternBlock, ExternFunction, FieldDecl, Function,
+    ImportDecl, ImportTarget, MatchArm, Param, Pattern, Program, Stmt, StructDecl, TestDecl,
+    TypeAnn, TypeAnnKind, UnaryOp, VariantDecl,
 };
 use crate::diag::{Code, Diagnostic, Span};
 use crate::lexer::{Token, TokenKind};
@@ -112,6 +112,7 @@ impl<'a> Parser<'a> {
     fn parse_program(&mut self) -> Result<Program, Diagnostic> {
         let mut program = Program {
             imports: Vec::new(),
+            externs: Vec::new(),
             structs: Vec::new(),
             enums: Vec::new(),
             functions: Vec::new(),
@@ -121,15 +122,16 @@ impl<'a> Parser<'a> {
         while !self.at(&TokenKind::Eof) {
             match &self.peek().kind {
                 TokenKind::Import => program.imports.push(self.parse_import()?),
+                TokenKind::Extern => program.externs.push(self.parse_extern()?),
                 TokenKind::Def => program.functions.push(self.parse_function()?),
                 TokenKind::Struct => program.structs.push(self.parse_struct()?),
                 TokenKind::Enum => program.enums.push(self.parse_enum()?),
                 TokenKind::Test => program.tests.push(self.parse_test()?),
                 _ => {
                     return Err(self
-                        .unexpected("`import`, `def`, `struct`, `enum`, or `test`")
+                        .unexpected("`import`, `extern`, `def`, `struct`, `enum`, or `test`")
                         .with_hint(
-                            "top-level items are imports, functions, structs, enums, or tests",
+                            "top-level items are imports, extern blocks, functions, structs, enums, or tests",
                         ));
                 }
             }
@@ -308,14 +310,77 @@ impl<'a> Parser<'a> {
         })
     }
 
-    fn parse_function(&mut self) -> Result<Function, Diagnostic> {
-        let def_span = self.bump().span; // `def`
-        let (name, name_span) = self
-            .expect_ident("function name")
-            .map_err(|d| d.with_hint("function names are identifiers, e.g. `def main():`"))?;
-        self.expect_kind(TokenKind::LParen, "`(` after function name")
-            .map_err(|d| d.with_hint("functions are written `def name(...):`"))?;
+    fn parse_extern(&mut self) -> Result<ExternBlock, Diagnostic> {
+        let span = self.bump().span; // `extern`
+        let (abi, abi_span) = match &self.peek().kind {
+            TokenKind::Str(abi) => {
+                let abi = abi.clone();
+                let abi_span = self.bump().span;
+                (abi, abi_span)
+            }
+            _ => {
+                return Err(self
+                    .unexpected("a quoted ABI name")
+                    .with_hint("write `extern \"C\":` and put declarations on indented lines"));
+            }
+        };
+        self.expect_kind(TokenKind::Colon, "`:` after extern ABI")
+            .map_err(|d| d.with_hint("write `extern \"C\":`"))?;
+        self.expect_kind(TokenKind::Newline, "newline after `:`")
+            .map_err(|d| d.with_hint("put extern declarations on indented lines below"))?;
+        if !self.at(&TokenKind::Indent) {
+            return Err(self
+                .unexpected("an indented extern declaration list")
+                .with_hint("indent `def` declarations by one level"));
+        }
+        self.bump();
 
+        let mut functions = Vec::new();
+        loop {
+            self.skip_newlines();
+            if self.at(&TokenKind::Dedent) {
+                self.bump();
+                break;
+            }
+            if self.at(&TokenKind::Eof) {
+                return Err(self.unexpected("dedent to end the extern block"));
+            }
+            let fn_span = self.expect_kind(TokenKind::Def, "`def`").map_err(|d| {
+                d.with_hint("write a bodyless declaration: `def name(...) -> Type`")
+            })?;
+            let (name, name_span) = self
+                .expect_ident("function name")
+                .map_err(|d| d.with_hint("extern declarations name a C-ABI symbol"))?;
+            self.expect_kind(TokenKind::LParen, "`(` after function name")?;
+            let params = self.parse_params()?;
+            let ret = self.parse_return_annotation()?;
+            self.expect_kind(TokenKind::Newline, "newline after extern declaration")
+                .map_err(|d| d.with_hint("extern declarations have no body or `:`"))?;
+            functions.push(ExternFunction {
+                name,
+                name_span,
+                params,
+                ret,
+                span: fn_span,
+            });
+        }
+        if functions.is_empty() {
+            return Err(Diagnostic::new(
+                Code::Syntax,
+                abi_span,
+                "extern block must declare at least one function",
+            )
+            .with_hint("add an indented `def name(...)` line"));
+        }
+        Ok(ExternBlock {
+            abi,
+            abi_span,
+            functions,
+            span,
+        })
+    }
+
+    fn parse_params(&mut self) -> Result<Vec<Param>, Diagnostic> {
         let mut params = Vec::new();
         while !self.at(&TokenKind::RParen) {
             let (param_name, param_span) = self
@@ -339,13 +404,27 @@ impl<'a> Parser<'a> {
             }
         }
         self.expect_kind(TokenKind::RParen, "`)` after parameters")?;
+        Ok(params)
+    }
 
-        let ret = if self.at(&TokenKind::Arrow) {
+    fn parse_return_annotation(&mut self) -> Result<Option<TypeAnn>, Diagnostic> {
+        if self.at(&TokenKind::Arrow) {
             self.bump();
-            Some(self.parse_type()?)
+            Ok(Some(self.parse_type()?))
         } else {
-            None
-        };
+            Ok(None)
+        }
+    }
+
+    fn parse_function(&mut self) -> Result<Function, Diagnostic> {
+        let def_span = self.bump().span; // `def`
+        let (name, name_span) = self
+            .expect_ident("function name")
+            .map_err(|d| d.with_hint("function names are identifiers, e.g. `def main():`"))?;
+        self.expect_kind(TokenKind::LParen, "`(` after function name")
+            .map_err(|d| d.with_hint("functions are written `def name(...):`"))?;
+        let params = self.parse_params()?;
+        let ret = self.parse_return_annotation()?;
 
         let (requires, ensures, body) = self.parse_function_body()?;
         Ok(Function {
@@ -1157,6 +1236,26 @@ mod tests {
             &f.params[2].ty.kind,
             TypeAnnKind::Ref { mutable: true, .. }
         ));
+    }
+
+    #[test]
+    fn parses_extern_block() {
+        let program = parse_str(
+            "extern \"C\":\n    def rs_add(a: Int, b: Int) -> Int\n    def rs_not(flag: Bool) -> Bool\n\ndef main():\n    print(rs_add(1, 2))\n",
+        )
+        .unwrap();
+        assert_eq!(program.externs.len(), 1);
+        let block = &program.externs[0];
+        assert_eq!(block.abi, "C");
+        assert_eq!(block.functions.len(), 2);
+        assert_eq!(block.functions[0].name, "rs_add");
+        assert_eq!(block.functions[0].params.len(), 2);
+        assert_eq!(
+            block.functions[0].ret.as_ref().unwrap().kind,
+            TypeAnnKind::Name("Int".to_string())
+        );
+        assert_eq!(block.functions[1].name, "rs_not");
+        assert_eq!(block.functions.len(), 2);
     }
 
     #[test]

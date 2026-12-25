@@ -26,6 +26,17 @@ pub fn lower(program: &hir::Program) -> mir::Program {
         structs: program.structs.clone(),
         enums: program.enums.clone(),
         functions,
+        externs: program
+            .externs
+            .iter()
+            .map(|function| mir::ExternFunction {
+                name: function.name.clone(),
+                abi: function.abi.clone(),
+                params: function.params.clone(),
+                ret_ty: function.ret_ty.clone(),
+                span: function.span,
+            })
+            .collect(),
         main: program.main,
         tests: program
             .tests
@@ -496,6 +507,43 @@ impl<'a> Lowerer<'a> {
                     value: RValue::Len { operand },
                 });
                 Lowered::Copy(Operand::Local(temp))
+            }
+            Callee::Extern(extern_id) => {
+                let extern_fn = &self.program.externs[*extern_id as usize];
+                let param_tys = extern_fn.params.clone();
+                let mut call_args = Vec::with_capacity(args.len());
+                for (arg, param_ty) in args.iter().zip(param_tys.iter()) {
+                    let lowered = self.lower_expr(arg, out);
+                    // `Str` crosses the C ABI as a borrowed (ptr, len) view.
+                    // The owning local/temporary stays in snake and drops at
+                    // its normal scope exit.
+                    let operand = if *param_ty == Ty::Str {
+                        self.as_operand(lowered)
+                    } else {
+                        self.into_copy(lowered)
+                    };
+                    call_args.push(CallArg::Value(operand));
+                }
+                let ty = expr.ty.clone();
+                if ty == Ty::None {
+                    out.push(Stmt::Expr(RValue::Call {
+                        callee: callee.clone(),
+                        args: call_args,
+                        ret_ty: Ty::None,
+                    }));
+                    Lowered::NoneVal
+                } else {
+                    let temp = self.scoped_temp(ty.clone(), expr.span);
+                    out.push(Stmt::Assign {
+                        local: temp,
+                        value: RValue::Call {
+                            callee: callee.clone(),
+                            args: call_args,
+                            ret_ty: ty.clone(),
+                        },
+                    });
+                    self.lowered_from_temp(temp, &ty)
+                }
             }
             Callee::Function(function_id) => {
                 let callee_fn = &self.program.functions[*function_id as usize];

@@ -1,8 +1,8 @@
 # Design: snake (working name)
 
-Status: M0–M3 implemented (2026-12-24). This document is normative for the
-prototype; decisions that settle open questions are recorded in
-`docs/decisions.md` and summarized in `docs/handover.md`.
+Status: M0–M3 plus a first Rust-interop slice implemented (2026-12-25). This
+document is normative for the prototype; decisions that settle open questions
+are recorded in `docs/decisions.md` and summarized in `docs/handover.md`.
 
 ## 1. Goal
 
@@ -211,6 +211,47 @@ def main():
   alter lowered checks. An explicit strip switch is deferred to M4 and must
   never act silently.
 
+### 3.5 Rust interop boundary
+
+- **Direction and ABI:** the first slice is snake calling Rust through a
+  stable C ABI (D016). Rust exposes `#[unsafe(no_mangle)] pub extern "C"`
+  wrappers; `#[repr(Rust)]` and `extern "Rust"` are never crossed. No
+  unwinding, exceptions, callbacks, or threads cross the boundary in this
+  slice. Reverse calls from Rust to snake are deferred. Rust panics must abort
+  (`panic = "abort"`), matching snake's no-unwinding model.
+- **Surface syntax:** top-level `extern "C":` blocks declare bodyless
+  functions (`def rs_add(a: Int, b: Int) -> Int`). The symbol name is the
+  declaration name verbatim; `main` and `snake_`-prefixed symbols are rejected.
+  `E0009` covers unsupported ABIs and ABI-incompatible parameter/return types
+  (D017).
+- **Value mapping (D017):** `Int` <-> `int64_t`, `Bool` <-> C `bool` with
+  `zeroext i1`, `None` return <-> `void`. A `Str` parameter is a borrowed
+  `{ptr, len}` view; the snake owner is not moved and drops normally. A `Str`
+  return is an owned `{ptr, len}` buffer that the Rust bridge must allocate
+  through `snake_alloc`; snake converts it to `%T.Str` with `owned = true` and
+  releases it with `snake_free`. Lists, structs, enums, `Option`, `Result`, and
+  `ref`/`mut ref` parameters are not ABI-mapped in this slice.
+- **Linking (D018):** `snake build`/`snake run` accept repeatable
+  `--link <library>` arguments after the snake object and before the runtime.
+  Rust `cdylib` shared libraries are the supported recipe for `std` crates;
+  linking adds `--export-dynamic` and an rpath so the library can call snake
+  runtime symbols and the executable is relocatable across working
+  directories. Normal Rust `std` staticlibs are not supported because their
+  panic/unwind symbols collide with the snake runtime. The driver does not
+  invoke Cargo automatically; users build the Rust artifact first (D020).
+- **Interpreter/proof boundary (D019):** native execution is authoritative.
+  The MIR interpreter evaluates arguments and then reports a source-located
+  `external function ... cannot be called by the interpreter; use native
+  execution` error; `snake trace`/`snake test` do not simulate Rust calls.
+  Extern calls are outside the proof-lite fragment, so clauses depending on
+  them remain `unknown` (`tests/prove/extern_unknown`); all snake runtime
+  checks continue to run.
+- **Workflow (D020):** `examples/rust_bridge/` is a standalone Cargo `cdylib`
+  example with a small `SnakeStr` ABI shim; `examples/rust_interop.snake`
+  calls it via `--link`. A first-party support crate, Cargo/manifest
+  automation, richer ABI types, fallible error conventions, and reverse
+  exports are deferred.
+
 ## 4. Pipeline
 
 ```text
@@ -265,6 +306,10 @@ source(s) + imports/prelude
   pass the IR test suite.
 - Default compile modes: development uses `-O0 -g`; release uses `-O2` (or
   `-O3` once measured). Linking flags are hidden behind the driver.
+- Rust interop linking extends the driver with user `--link <library>` entries:
+  the emitted `.ll` object is linked with the user libraries followed by the
+  snake runtime archive. Shared libraries (`.so`) are canonicalized and get
+  `-Wl,--export-dynamic` plus an rpath for their directory (D018).
 - First target: Linux x86-64 GNU only. M0 emits the host Clang triple
   `x86_64-pc-linux-gnu` (conceptually the same target as
   `x86_64-unknown-linux-gnu`) to avoid `-Woverride-module`; see D003. WASM
@@ -280,7 +325,9 @@ source(s) + imports/prelude
   are `@snake_fn_<name>` and `@main` calls the user main, runs
   `@snake_runtime_finish`, and returns 0 (D013). M3 adds check blocks that
   branch to `snake_abort` with interned contract/assert messages before
-  continuing in a `check_ok` block (D015).
+  continuing in a `check_ok` block (D015). Extern declarations add
+  `%T.CStr = { ptr, i64 }` and C-ABI `declare`s only when externs are present;
+  calls pass `Str` as `%T.CStr` views and `Bool` with `zeroext i1` (D017).
 
 ## 6. Bootstrap and runtime
 
@@ -327,6 +374,7 @@ source(s) + imports/prelude
       tests/trace.rs            # trace-mode golden tests
       tests/prove.rs            # proof-lite verdict golden tests
       tests/runner.rs           # deterministic `snake test` golden tests
+      tests/interop.rs          # native Rust cdylib bridge/ABI tests
     compiler/
       build.rs                  # compiles + embeds the runtime staticlib
       src/
@@ -337,21 +385,26 @@ source(s) + imports/prelude
       src/lib.rs                # no_std Rust staticlib (test = false)
   examples/hello.snake
   examples/fib.snake
+  examples/rust_interop.snake   # snake -> Rust cdylib example
+  examples/rust_bridge/         # standalone Cargo cdylib ABI shim
   tests/
     run/<name>/                 # input.snake, expected.stdout/exit[/stderr]
     ui/<name>/                  # input.snake, expected.stderr or expected.ll
     oracle/<name>/              # input.snake, expected.stdout/stderr/exit
     trace/<name>/               # input.snake, expected.stdout/stderr/exit
+    interop/                    # linked Rust-bridge native golden
   docs/
     decisions.md                # decision audit trail
 ```
 
 M3 implements data types, ownership, contracts, imports/prelude, the test
 runner, and proof-lite through structured MIR, the trace interpreter, and
-native LLVM. Still to arrive in later milestones: CFG MIR, `types.rs` split,
-`lib/`, `tests/budget/`. The generated IR is deterministic (fixed
-`source_filename`, `x86_64-pc-linux-gnu` triple, stable temporary numbering,
-embedded source path in trap strings) and snapshotted exactly.
+native LLVM. The post-M3 interop slice adds `extern "C":` declarations,
+`--link`, and a Rust `cdylib` bridge example (D016–D020). Still to arrive in
+later milestones: CFG MIR, `types.rs` split, `lib/`, `tests/budget/`. The
+generated IR is deterministic (fixed `source_filename`,
+`x86_64-pc-linux-gnu` triple, stable temporary numbering, embedded source
+path in trap strings) and snapshotted exactly.
 
 ## 8. Non-goals for the prototype
 
@@ -363,8 +416,10 @@ embedded source path in trap strings) and snapshotted exactly.
 - Bazel, multiple compilers, a JIT, or a C99/AOT fallback path.
 - Self-hosting the compiler or runtime early.
 - Async, traits/macros, rich stdlib, package registry, formatter polish,
-  C FFI, WASM, GPU/AI features; user-defined generics, struct methods, and
-  closures in M2.
+  general C FFI beyond the narrow Rust/C-ABI bridge in §3.5, WASM, GPU/AI
+  features; user-defined generics, struct methods, and closures in M2.
+  Reverse Rust->snake exports, Cargo automation, callbacks, and richer ABI
+  types are deferred (D020).
 
 ## 9. Open decisions
 
@@ -405,6 +460,18 @@ Resolved during M3 (rationale in `docs/decisions.md`):
 - Contract/invariant/assert lowering to MIR `Check` statements and failure
   messages, in-tree deterministic proof-lite fragment/solver/verdict rules,
   `snake prove`/`snake test` CLI, deferred CFG MIR, and M3 fixtures (D015).
+
+Resolved during the post-M3 Rust interop slice (rationale in
+`docs/decisions.md`):
+
+- Stable C-ABI-only boundary, no unwinding, and snake->Rust direction (D016).
+- `extern "C":` syntax, `E0009`, `Int`/`Bool`/`Str` ABI mapping, borrowed
+  string parameters, `snake_alloc` owned string returns, and reserved extern
+  names (D017).
+- `--link` driver/CLI model, Rust `cdylib` + `--export-dynamic`/rpath recipe,
+  staticlib limitation, and no automatic Cargo invocation (D018).
+- Interpreter/proof/IR boundary and native-only interop tests (D019).
+- Example Rust bridge workflow and deferred ecosystem features (D020).
 
 Still open for later milestones:
 

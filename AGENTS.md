@@ -14,7 +14,8 @@ silently drift.
 ## Repository rules
 
 - This is a from-scratch prototype. Modify only this repository. The sibling
-  repositories `blood`, `ahsare`, and `rattle` are read-only references.
+  repositories `blood`, `ahsare`, `rattle`, and `rust` are read-only
+  references.
 - Do not copy source code from the reference repositories without checking
   their licenses. Borrow architectural ideas, not files.
 - Keep local scratch artifacts in git-ignored `scratch/`. Do not commit
@@ -31,8 +32,8 @@ silently drift.
   typing, no `eval`, no dual semantics. Indentation-based blocks are fine;
   Python object semantics are not.
 - **One canonical pipeline:**
-  `tokens → AST → resolve/types → typed HIR → borrow → contracts → CFG MIR →
-  LLVM IR text → clang-19 → executable`.
+  `tokens → AST → resolve/types → typed HIR → borrow → owner lowering →
+  structured MIR (with contract Checks) → LLVM IR text → clang-19 → executable`.
 - **One native backend.** LLVM IR is emitted as text and compiled by
   `clang-19` (or `SNAKE_CLANG`). Do not add inkwell/llvm-sys, Cranelift, a JIT,
   a C99 backend, or a WASM path in the prototype unless the design changes
@@ -58,8 +59,11 @@ silently drift.
   no Bazel. Runtime is a `#![no_std]` Rust staticlib with `panic = "abort"` and
   a C ABI (`extern "C"`), linked by Clang. Port the runtime to the new language
   only after the language stabilizes.
-- **No `unsafe` in programs written in the new language.** FFI is out of
-  scope for the prototype.
+- **No `unsafe` in programs written in the new language.** General C FFI is
+  out of scope; the narrow stable-C-ABI Rust bridge (`extern "C":` plus
+  `--link`, design §3.5, D016–D020) is the only exception, and it must stay
+  explicit and auditable. Reverse Rust->snake exports, callbacks, and Cargo
+  automation are deferred.
 - **No unmeasured claims.** In docs or comments, distinguish measured facts
   from targets or expectations.
 

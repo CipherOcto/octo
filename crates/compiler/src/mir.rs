@@ -8,7 +8,8 @@
 
 use crate::diag::Span;
 use crate::hir::{
-    self, BinOp, Callee, EnumDef, FunctionId, LocalId, LocalKind, StructDef, Ty, TypeDefs, UnaryOp,
+    self, BinOp, Callee, EnumDef, ExternId, FunctionId, LocalId, LocalKind, StructDef, Ty,
+    TypeDefs, UnaryOp,
 };
 
 pub struct Program {
@@ -17,6 +18,8 @@ pub struct Program {
     pub structs: Vec<StructDef>,
     pub enums: Vec<EnumDef>,
     pub functions: Vec<Function>,
+    /// Bodyless C-ABI declaration targets; calls use `Callee::Extern`.
+    pub externs: Vec<ExternFunction>,
     pub main: FunctionId,
     pub tests: Vec<TestDef>,
 }
@@ -43,6 +46,21 @@ pub struct TestDef {
     pub name: String,
     pub name_span: Span,
     pub function: FunctionId,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ExternFunction {
+    pub name: String,
+    pub abi: String,
+    pub params: Vec<Ty>,
+    pub ret_ty: Ty,
+    pub span: Span,
+}
+
+impl Program {
+    pub fn extern_function(&self, id: ExternId) -> &ExternFunction {
+        &self.externs[id as usize]
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

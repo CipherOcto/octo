@@ -34,6 +34,7 @@ impl Span {
 /// - `E0006`: ownership/borrow error (use after move, borrow conflict)
 /// - `E0007`: match pattern error (duplicate or non-exhaustive arms)
 /// - `E0008`: import error (missing file, cycle, or unsupported import)
+/// - `E0009`: extern/FFI declaration error (unsupported ABI or ABI type)
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Code {
     Syntax,
@@ -44,6 +45,7 @@ pub enum Code {
     Ownership,
     Match,
     Import,
+    Extern,
 }
 
 impl Code {
@@ -57,6 +59,7 @@ impl Code {
             Code::Ownership => "E0006",
             Code::Match => "E0007",
             Code::Import => "E0008",
+            Code::Extern => "E0009",
         }
     }
 }

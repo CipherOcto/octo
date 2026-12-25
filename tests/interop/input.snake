@@ -1,0 +1,19 @@
+extern "C":
+    def rs_add(a: Int, b: Int) -> Int
+    def rs_is_even(n: Int) -> Bool
+    def rs_not(flag: Bool) -> Bool
+    def rs_greet(name: Str) -> Str
+    def rs_len(text: Str) -> Int
+
+def main():
+    n = rs_add(20, 22)
+    print(n)
+    print(rs_is_even(n))
+    print(rs_not(False))
+    greeting = rs_greet("snake")
+    print(greeting)
+    print(rs_len(greeting))
+    print("still owned: " + greeting)
+    print(rs_len("borrowed only"))
+    print(rs_greet("direct"))
+    print(rs_len(rs_greet("temp")))

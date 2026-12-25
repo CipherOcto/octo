@@ -116,6 +116,7 @@ fn load_ast(source: &str, source_name: &str) -> Result<(ast::Program, Vec<String
         sources: vec![source_name.to_string()],
         combined: ast::Program {
             imports: Vec::new(),
+            externs: Vec::new(),
             structs: Vec::new(),
             enums: Vec::new(),
             functions: Vec::new(),
@@ -154,6 +155,9 @@ struct Loader {
 
 impl Loader {
     fn extend_ast(&mut self, program: &ast::Program) -> Result<(), Vec<Diagnostic>> {
+        self.combined
+            .externs
+            .extend(program.externs.iter().cloned());
         self.combined
             .structs
             .extend(program.structs.iter().cloned());

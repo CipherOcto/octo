@@ -483,3 +483,134 @@ library. Unit tests live next to lexer/parser/resolver/IR code.
   `passing`, `failing`. Exit criteria (true linear `proved`, false linear
   `failed`, loop-without-invariant and out-of-fragment `unknown`) are covered
   by the prove goldens. No performance timings are recorded.
+
+## D016 — Rust interop boundary: stable C ABI only — 2026-12-25 — accepted
+
+- The first Rust integration slice is deliberately **snake calling Rust**
+  through a stable C ABI. Rust's `#[repr(Rust)]` layout and `extern "Rust"`
+  calling convention are not stable ABI promises, so they are not used across
+  the boundary. Rust code exposes C-ABI wrappers with
+  `#[unsafe(no_mangle)] pub extern "C" fn ...`; snake declarations name those
+  symbols verbatim.
+- No unwinding or exceptions cross the boundary. Rust bridges are built with
+  `panic = "abort"` (and must not unwind across `extern "C"`); snake traps abort
+  as before. Calls are synchronous on the generated program's main thread; no
+  callbacks, threads, longjmp, or foreign error objects are part of this slice.
+- Inspiration from the sibling Rust tree: stable `repr(C)`/`extern "C"` and
+  the `CString`/`CStr` C-ABI string caveats informed the separate borrowed and
+  owned string rules. `rustc_public` was not used or vendored; no Rust source
+  was copied.
+- Reverse direction (Rust calling exported snake functions) is deferred, as
+  are fallible `Result`/status conventions, callbacks, and thread integration.
+  This is a recorded scope boundary, not an implemented feature.
+
+## D017 — `extern "C":` declarations and ABI type mapping — 2026-12-25 — accepted
+
+- Surface syntax is a top-level block of bodyless declarations:
+  `extern "C":` followed by indented `def name(params) -> Type` lines (no
+  colon or body). Only `"C"` is accepted; a block of functions is required.
+  Extern declarations share the single top-level namespace with functions,
+  structs, and enums (`E0003` for ordinary duplicates).
+- New diagnostic code `E0009` (extern/FFI error), appended to D004, covers an
+  unsupported ABI, a reference parameter, or an unsupported ABI type. `main`
+  cannot be declared extern, and extern names may not use the reserved
+  `snake_` prefix (which would collide with runtime symbols).
+- Supported value mapping:
+  - `Int` <-> `int64_t` / LLVM `i64`;
+  - `Bool` <-> C `bool` / LLVM `i1 zeroext` (both parameters and return);
+  - `Str` parameter <-> borrowed `{ptr, len}` view (`%T.CStr`), no ownership
+    transfer and no move of the snake owner; the caller keeps its value and
+    drops it normally;
+  - `Str` return <-> owned `{ptr, len}` view (`%T.CStr`), converted to
+    `%T.Str { ptr, len, owned = true }` so snake releases it with `snake_free`;
+    the Rust bridge must allocate that buffer through `snake_alloc`;
+  - omitted/`None` return <-> `void`.
+  `List[T]`, structs, enums, `Option`, `Result`, and `ref`/`mut ref`
+  parameters are rejected with `E0009` in this slice. `Bool` uses the measured
+  Rust `extern "C"` `zeroext i1` signature; `Int`/`Bool` arguments are copies.
+- Extern declarations have no bodies, contracts, or proof obligations.
+  Calls to externs are out of the proof-lite fragment and therefore make
+  affected clauses `unknown`; runtime checks in snake remain unchanged and
+  are never stripped. Runtime failures inside Rust are the bridge's own
+  concern; only snake's own traps/leaks are reported in snake's format.
+
+## D018 — Linking model: `--link` and Rust library kind — 2026-12-25 — accepted, measured
+
+- `snake build <file> -o <out> --link <library>` and
+  `snake run <file> --link <library>` (repeatable, also accepted before/after
+  the source file) pass libraries to Clang. Link order is: emitted snake
+  object, user libraries in argument order, then the snake runtime archive, so
+  a bridge may call `snake_alloc`/`snake_free`/`snake_abort`. Link paths are
+  validated and canonicalized before invocation; missing paths fail with a
+  clear error before Clang runs.
+- A shared library (`.so`, the primary recipe for Rust crates using `std`) is
+  linked with `-Wl,--export-dynamic` and an rpath for its directory, so the
+  library can resolve snake runtime symbols and the built executable works
+  from another working directory. Measured on this host: a Rust 1.96.0
+  `cdylib` built from `examples/rust_bridge/src/lib.rs` with
+  `panic = "abort"` links, runs `rs_add`/`rs_is_even`/`rs_not`/`rs_greet`/
+  `rs_len`, returns `Str` buffers through `snake_alloc`, and exits 0 under the
+  runtime leak counter.
+- A normal Rust `staticlib` that includes `std` is **not** a supported recipe
+  in this slice: measured attempts with `rustc --crate-type=staticlib
+  -C panic=abort` produced duplicate `rust_begin_unwind` and
+  `rust_eh_personality` definitions against the snake runtime and unresolved
+  `pthread_*`/`dlsym` symbols. Static archives are still accepted by
+  `--link` for self-contained/`#![no_std]` bridges; that path is not exercised
+  by the current test suite.
+- `--link` is advertised in `--help`; it is not accepted by `emit`, `check`,
+  `trace`, `test`, or `prove`. The driver does not invoke Cargo automatically;
+  users build the Rust library first and pass its artifact path. Manifest-
+  driven Cargo integration is deferred (D020).
+
+## D019 — Interpreter, proof, and diagnostic boundary for externs — 2026-12-25 — accepted
+
+- Native execution is authoritative for programs with extern calls. The MIR
+  interpreter evaluates call arguments (so argument traps keep native order)
+  and then fails with
+  ``<source>:<line>:<col>: runtime error: external function `<name>` cannot be
+  called by the interpreter; use native execution``, using the extern
+  declaration's name span. `snake trace` and `snake test` therefore report the
+  boundary explicitly; they do not invent fake return values or execute a
+  second Rust path.
+- `snake check` accepts valid extern declarations silently; `snake emit
+  --emit=ll` prints `%T.CStr` plus declarations only when externs are present,
+  preserving every pre-existing IR snapshot. A new exact snapshot
+  `tests/ui/ir_extern` covers `Int`/`Bool`/`Str` declarations and calls; the
+  `tests/prove/extern_unknown` golden confirms a clause depending on an extern
+  call reports `unknown` and exits 0.
+- Interop tests are native-only (`crates/cli/tests/interop.rs`), not part of
+  the interpreter-vs-native oracle suite. They compare native stdout/exit
+  against `tests/interop/expected.*`, exercise both `run` and `build` + run
+  from another directory, verify missing-`--link`/usage errors, and assert the
+  interpreter boundary text.
+
+## D020 — Rust ecosystem workflow and deferred integration — 2026-12-25 — accepted
+
+- Committed example: `examples/rust_bridge/` is a standalone Cargo package
+  (not a workspace member) with `crate-type = ["cdylib"]`, `panic = "abort"`,
+  and a small `SnakeStr`/`snake_alloc` shim; `examples/rust_interop.snake`
+  declares and calls it. The documented workflow is
+  `cargo build --release --manifest-path examples/rust_bridge/Cargo.toml` then
+  `snake run examples/rust_interop.snake --link
+  examples/rust_bridge/target/release/libsnake_bridge.so`. The test harness
+  compiles the same `src/lib.rs` directly with `rustc` to avoid a nested Cargo
+  target/lockfile dependency during `cargo test`, and the Cargo build was
+  also verified manually with an isolated target directory.
+- Deferred, explicitly not implemented: a published/first-party Rust support
+  crate for the ABI shim, automatic Cargo invocation or `snake.toml` library
+  discovery, generated wrapper/bridge code, `List[T]`/struct/enum ABI
+  mappings, fallible result/error conventions, reverse Rust->snake exports,
+  callbacks, and thread/async crossing. Any future extension must preserve the
+  stable-C-ABI rule and record its ownership/lifetime contract in a
+  superseding decision plus tests.
+- Measured test/fixture additions on this host (2026-12-25):
+  `crates/cli/tests/interop.rs` adds 3 tests (native run/build with the Rust
+  cdylib, interpreter boundary, link usage/missing library); UI fixtures add
+  `extern_abi`, `extern_types`, and `ir_extern` (17 UI cases total); a
+  `tests/prove/extern_unknown` golden is added (6 prove cases total); compiler
+  unit tests add parser/resolver coverage (38 total); other suites stay at 7
+  `m0` tests, 1 oracle suite over 16 cases, 1 trace suite over 4 cases, 1
+  prove suite over 6 cases, and 1 runner suite over 2 cases; run fixtures
+  remain 4. `cargo fmt --all -- --check` is clean. No performance timings are
+  recorded.

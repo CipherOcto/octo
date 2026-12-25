@@ -1,0 +1,14 @@
+[package]
+name = "snake-bridge-demo"
+version = "0.0.1"
+edition = "2024"
+
+[lib]
+name = "snake_bridge"
+crate-type = ["cdylib"]
+
+[profile.release]
+panic = "abort"
+
+# This example is intentionally outside the snake compiler workspace.
+[workspace]

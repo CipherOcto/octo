@@ -64,7 +64,8 @@ parameter-list elements (D064), proof-lite struct parameter-list elements
 (D065), proof-lite division/modulo by constant `±1` (D066), proof-lite
 non-negative length axioms (D067), and proof-lite tagged universal length
 non-negativity (D068), proof-lite nested struct-element fields (D069), and
-proof-lite field-list elements (D070). M4
+proof-lite field-list elements (D070), and the proof-lite field-path
+encoding fix (D071). M4
 packaging and polish is complete; deferred work is tracked in
 [docs/plan.md](docs/plan.md) and [docs/handover.md](docs/handover.md).
 
@@ -288,7 +289,7 @@ snake prelude. Full decisions are in
    post-M4 directions.
 3. [docs/design.md](docs/design.md) — language, pipeline, toolchain, and
    deliberate non-goals.
-4. [docs/decisions.md](docs/decisions.md) — decision audit trail (D001–D070).
+4. [docs/decisions.md](docs/decisions.md) — decision audit trail (D001–D071).
 5. [docs/plan.md](docs/plan.md) — milestones with exit criteria.
 6. [docs/research-notes.md](docs/research-notes.md) — what was learned from the
    Blood, Rattle, Ahsare, and Rust sibling exploration that shaped the design.

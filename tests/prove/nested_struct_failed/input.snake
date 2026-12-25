@@ -16,6 +16,19 @@ def wrong_nested_write(xs: List[Outer]) -> Int:
     xs[0].mid.inner.v = 3
     return xs[0].mid.inner.v
 
+struct Zero:
+    x: Int
+    y: Int
+
+struct Paths:
+    z: Zero
+    a: Int
+
+def distinct_paths(xs: List[Paths]) -> Bool:
+    ensures xs[0].a == xs[0].z.y
+    return xs[0].a == xs[0].z.y
+
 def main():
     print(wrong_nested([Outer(Mid(Inner(1)))]))
     print(wrong_nested_write([Outer(Mid(Inner(1)))]))
+    print(distinct_paths([Paths(Zero(1, 2), 3)]))

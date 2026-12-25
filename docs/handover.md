@@ -36,7 +36,8 @@ proof-lite division/modulo by constant `±1` (D066), and M3.39 proof-lite
 non-negative list/string length axioms (D067), and M3.40 proof-lite tagged
 length variables with universal non-negativity (D068), and M3.41
 proof-lite nested struct-element fields (D069), and M3.42 proof-lite
-field-list elements (D070).**
+field-list elements (D070), and M3.43 proof-lite field-path encoding fix
+(D071).**
 The Clang 20/23 Debian container legs were re-measured green after D068 with
 the same full workspace suite (`./scripts/ci.sh clang-20` and
 `./scripts/ci.sh clang-23`); see `docs/ci-matrix.md`.
@@ -60,7 +61,7 @@ host-compatible runtime archive, and native Rust ABI interop through
 from the same textual IR (`--library --target wasm32-unknown-unknown`). It
 compiles natively via textual LLVM IR and also runs on a MIR trace/oracle
 interpreter. See `docs/decisions.md` for the decision audit trail
-(D001–D070).
+(D001–D071).
 
 ## Where we left off
 
@@ -790,6 +791,13 @@ typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
   elements, symbolic indices, and nested lists stay `unknown`. Canonical
   details/tests: `docs/decisions.md` D070.
 
+### Proof-lite field-path encoding fix (D071)
+
+- Fixed a D070 collision where leading-zero field paths shared ids; field
+  paths now use depth-prefixed payloads with a 256-field-index cap, and
+  `nested_struct_failed/distinct_paths` guards against regression. Canonical
+  details/tests: `docs/decisions.md` D071.
+
 ### M3 additions
 
 - **Front end** (`diag.rs`, `lexer.rs`, `ast.rs`, `parser.rs`):
@@ -1290,7 +1298,7 @@ design/plan/handover in the same change.
   equality/discriminant inspection, symbolic-index places, unknown-content
   string equality, `/`/`%` with non-`±1` divisors/non-linear arithmetic, and
   user-call effects as out of fragment
-  (D048/D049/D051/D052/D054/D055/D056/D057/D058/D059/D060/D061/D062/D063/D064/D065/D066/D067/D068/D069/D070).
+  (D048/D049/D051/D052/D054/D055/D056/D057/D058/D059/D060/D061/D062/D063/D064/D065/D066/D067/D068/D069/D070/D071).
 - User-defined generics and monomorphization.
 - Separate CFG MIR (deferred past M3; structured MIR + `Check` suffices).
 - Module object cache (needs module boundaries). Native executable
@@ -1318,7 +1326,7 @@ design/plan/handover in the same change.
   division/modulo (D066), proof-lite non-negative length axioms (D067), and
   proof-lite tagged universal length non-negativity (D068), and proof-lite
   nested struct-element fields (D069), and proof-lite field-list elements
-  (D070) are done.
+  (D070), and the proof-lite field-path encoding fix (D071) are done.
 - CI follow-ups: Windows/macOS runners, sanitizers, coverage, Cargo/apt
   caching, aarch64, and running the workflow on a hosted remote (no remote
   exists here).

@@ -343,7 +343,8 @@ def main():
   parameter lists yield deterministic arbitrary scalar element symbols (D061),
   enum-like element types (`Option`/`Result`/enum) carry deterministic variant
   discriminants (D064), struct elements use deterministic field symbols
-  including nested struct fields up to three field steps (D065/D069), and
+  including nested struct fields up to three field steps with depth-prefixed
+  field paths capped at 256 fields per step (D065/D069/D071), and
   constant-index parameter-list places write per-list overrides
   (D063/D064/D065/D069), constant-index elements of `List` fields on
   struct elements get deterministic element symbols (D070), and modeled

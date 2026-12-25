@@ -2653,3 +2653,29 @@ Solution implemented in the driver/compiler:
 - **Deferred:** field lists of struct elements, nested list elements,
   bounds reasoning, other `/`/`%` divisors, symbolic-index elements, field
   paths deeper than three steps, and user-call effects.
+- **Correction (D071):** the offset-only compact field payload introduced
+  here allowed leading-zero field paths to collide (e.g. path `[1]` vs
+  `[0, 1]`); D071 replaces it with a depth-prefixed payload.
+
+## D071 — Fix proof-lite field-path payload collisions — 2026-12-25 — accepted, measured
+
+- **Bug:** D070's compact field-path payload was `offset * 512^d + fields`,
+  omitting a path-depth marker. Different paths with leading zero field
+  indices could encode identically (for example `xs[0].a` at path `[1]` and
+  `xs[0].z.y` at path `[0, 1]` both encoded `1`), which could unsoundly prove
+  equality between distinct fields.
+- **Fix:** `field_path_var` now encodes a depth-prefixed payload
+  `[depth:2][fields:24][offset:22]` using 8-bit field codes and caps the field
+  index at 256 per path component. Payloads stay below `FIELD_PAYLOAD_MAX`
+  (48 bits), so field-list element ids still fit below `ELEM_VAR_TAG` after
+  the 12-bit index shift. Paths or field indices outside the caps remain
+  `unknown`.
+- **Tests (measured 2026-12-25):** `nested_struct_failed` gains
+  `distinct_paths` (`xs[0].a == xs[0].z.y` is `failed`, not proved); all other
+  prove fixtures remain green; full workspace suite and
+  `cargo fmt --all -- --check` pass (host `clang-19`: 72 compiler unit tests,
+  92 UI cases, 17 run cases, 32 oracle cases, 16 trace cases, 82 prove cases).
+- **Deferred:** field lists of struct elements, nested list elements, bounds
+  reasoning, other `/`/`%` divisors, symbolic-index elements, field paths
+  deeper than three steps or with field indices `>= 256`, and user-call
+  effects.

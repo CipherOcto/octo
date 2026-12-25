@@ -129,8 +129,8 @@ M3.36/D064, proof-lite struct parameter-list elements in M3.37/D065, and
 proof-lite division/modulo by constant `±1` in M3.38/D066, and proof-lite
 non-negative length axioms in M3.39/D067, and tagged universal length
 non-negativity in M3.40/D068, and proof-lite nested struct-element fields in
-M3.41/D069, and proof-lite field-list elements in M3.42/D070; closures remain
-deferred), as do user generics.
+M3.41/D069, and proof-lite field-list elements in M3.42/D070, and the proof-lite field-path encoding fix in M3.43/D071;
+closures remain deferred), as do user generics.
 
 ## M3 — Contracts and proof-lite (complete, 2026-12-24)
 
@@ -1069,6 +1069,21 @@ elements with deterministic element symbols derived from compact field paths.
 - Deferred: field lists of struct elements, nested list elements, bounds
   reasoning, other `/`/`%` divisors, symbolic-index elements, deeper field
   paths, and user-call effects.
+
+## M3.43 — Fix proof-lite field-path payload collisions (D071) — complete
+
+Goal: restore injectivity of deterministic field-path symbol ids after D070.
+
+- Replaced the offset-only payload with a depth-prefixed `[depth:2]
+  [fields:24][offset:22]` payload and a 256-field-index cap; added a
+  regression case where two distinct paths previously proved equal. Canonical
+  details/tests: `docs/decisions.md` D071.
+- Exit (measured 2026-12-25): `nested_struct_failed` includes `distinct_paths`;
+  full gate (host `clang-19`): 72 compiler unit tests, 92 UI cases, 17 run
+  cases, 32 oracle cases, 16 trace cases, 82 prove cases.
+- Deferred: field lists of struct elements, nested list elements, bounds
+  reasoning, other `/`/`%` divisors, symbolic-index elements, deeper/over-256
+  field paths, and user-call effects.
 
 ## M4 — Packaging and polish
 

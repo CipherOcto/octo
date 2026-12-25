@@ -235,11 +235,14 @@ const FIELD_VAR_TAG: LinVar = 1 << 62;
 /// High bit marking a deterministic field-list element symbol id (D070).
 const ELEM_VAR_TAG: LinVar = 1 << 61;
 /// Largest field-path payload allowed below `FIELD_VAR_TAG`.
-const FIELD_PAYLOAD_MAX: LinVar = 1 << 49;
+const FIELD_PAYLOAD_MAX: LinVar = 1 << 48;
 /// Maximum number of field steps modeled in a deterministic struct-element
 /// field path (D069).
 const FIELD_PATH_MAX: usize = 3;
-const FIELD_INDEX_LIMIT: usize = 512;
+/// Field-index cap within a deterministic field path (D071); field paths use
+/// an 8-bit per-field code so the depth-prefixed payload fits below
+/// `FIELD_PAYLOAD_MAX`.
+const FIELD_INDEX_LIMIT: usize = 256;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Lin {
@@ -622,15 +625,15 @@ fn field_path_var(root_var: LinVar, path: &[usize]) -> Option<LinVar> {
     if offset >= LIST_PARAM_MAX.checked_mul(LIST_INDEX_MAX)? {
         return None;
     }
-    let mut payload = offset as LinVar;
+    let mut fields_code = 0u64;
     for &field in path {
         if field >= FIELD_INDEX_LIMIT {
             return None;
         }
-        payload = payload
-            .checked_mul(FIELD_INDEX_LIMIT as LinVar)?
-            .checked_add(field as LinVar)?;
+        fields_code = (fields_code << 8) | field as u64;
     }
+    // Depth-prefixed payload: `[depth:2][fields:24][offset:22]` (D071).
+    let payload = ((path.len() as u64) << 46) | (fields_code << 22) | offset as u64;
     if payload >= FIELD_PAYLOAD_MAX {
         return None;
     }

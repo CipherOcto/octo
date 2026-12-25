@@ -1,9 +1,12 @@
-struct Point:
-    x: Int
+struct Inner:
+    v: Int
 
-def struct_elem(xs: List[Point]) -> Int:
+struct Outer:
+    inner: Inner
+
+def struct_elem(xs: List[Outer]) -> Int:
     ensures result >= 0
-    return xs[0].x
+    return xs[0].inner.v
 
 def nested_list(xs: List[List[Int]]) -> Int:
     ensures result >= 0
@@ -14,6 +17,6 @@ def symbolic_index(xs: List[Int], i: Int) -> Int:
     return xs[i] + 0
 
 def main():
-    print(struct_elem([Point(1)]))
+    print(struct_elem([Outer(Inner(1))]))
     print(nested_list([[1]]))
     print(symbolic_index([1], 0))

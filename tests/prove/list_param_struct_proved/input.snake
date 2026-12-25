@@ -1,0 +1,60 @@
+struct Pair:
+    x: Int
+    y: Bool
+
+struct Named:
+    name: Str
+    flag: Bool
+
+struct Bag:
+    items: List[Int]
+
+def read_x(xs: List[Pair]) -> Bool:
+    ensures result == True
+    return xs[0].x == xs[0].x
+
+def cancel_x(xs: List[Pair]) -> Int:
+    ensures result == 0
+    return xs[0].x - xs[0].x
+
+def write_field(xs: List[Pair]) -> Int:
+    ensures result == 5
+    xs[0].x = 5
+    return xs[0].x
+
+def compound_field(xs: List[Pair]) -> Bool:
+    ensures result == True
+    xs[0].x = xs[1].x + 2
+    xs[0].x += 3
+    return xs[0].x == xs[1].x + 5
+
+def swap_fields(xs: List[Pair]) -> Bool:
+    ensures result == True
+    xs[0].x = 5
+    xs[1].x = 9
+    xs[0].x, xs[1].x = xs[1].x, xs[0].x
+    return xs[0].x == 9 and xs[1].x == 5
+
+def write_whole(xs: List[Pair]) -> Bool:
+    ensures result == True
+    xs[0] = Pair(3, True)
+    return xs[0].x == 3 and xs[0].y == True
+
+def struct_str_field(xs: List[Named]) -> Bool:
+    ensures result == True
+    xs[0].name = "hi"
+    return xs[0].name == "hi"
+
+def bag_len(xs: List[Bag]) -> Int:
+    ensures result == len(xs[0].items)
+    return len(xs[0].items)
+
+def main():
+    print(read_x([Pair(1, True)]))
+    print(cancel_x([Pair(1, True)]))
+    print(write_field([Pair(1, True)]))
+    print(compound_field([Pair(1, True), Pair(2, False)]))
+    print(swap_fields([Pair(1, True), Pair(2, False)]))
+    print(write_whole([Pair(1, True)]))
+    print(struct_str_field([Named("a", True)]))
+    print(bag_len([Bag([1, 2])]))

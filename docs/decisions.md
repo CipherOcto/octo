@@ -2453,3 +2453,38 @@ Solution implemented in the driver/compiler:
   92 UI cases, 17 run cases, 32 oracle cases, 16 trace cases, 64 prove cases).
 - **Deferred:** struct/nested-list element types, symbolic-index elements,
   bounds reasoning, length non-negativity axioms, and user-call effects.
+
+## D065 — Proof-lite struct parameter-list element reads and writes — 2026-12-25 — accepted, measured
+
+- **Surface/fragment:** constant-index parameter-list elements whose type is
+  a struct with directly supported fields (`Int`, `Bool`, `Str`, `List`,
+  `Option`, `Result`, enum) now read as deterministic field-symbol structs and
+  support whole-element writes, field-chain reads/writes, nested field chains,
+  compound assignment, swap, and parallel assignment. Field symbols encode
+  `(element id, field index)` in reserved ids (`0x8000_0000 + field * 0x0040_0000
+  + offset`, field `< 512`). Nested struct fields, nested-list elements
+  (`List[List[T]]`), symbolic indices, and indices outside the D061 range
+  remain `unknown`.
+- **Semantics:** deterministic field symbols give consistent repeated reads
+  (`xs[0].x == xs[0].x`) and distinct fields/elements; writes materialize or
+  update the element override, and field-chain writes update only that field
+  while preserving other fields. Struct-element string fields use the D060/D062
+  `Str` model, and list fields expose `len` via their modeled list length;
+  nested list element reads/writes remain out of fragment.
+- **Implementation:** `prove.rs` adds `ListVal::elem_struct_fields`,
+  `field_symbol_from_ty`, `struct_field_elem_var`, `struct_elem_fields`, and
+  struct support in `list_param_elem_value` plus nested-field override
+  reads/writes in `read_place_path`/`write_place_path`; top-level nested-list
+  elements stay excluded; no HIR/MIR/LLVM/interpreter/borrow-checker changes.
+- **Tests (measured 2026-12-25):** prove fixtures `list_param_struct_proved`
+  (field reads, cancellation, field/compound/swap/whole writes, `Str` field
+  literal equality, list-field length), `list_param_struct_failed` (field and
+  whole-element counterexamples), and `list_param_struct_unknown` (nested
+  struct field, symbolic and large indices); `list_param_elem_unknown`,
+  `list_param_mutate_unknown`, `list_place_unknown`, and
+  `list_param_enum_unknown` struct-element cases were retargeted to nested
+  struct fields for out-of-fragment coverage; full workspace suite and
+  `cargo fmt --all -- --check` pass (host `clang-19`: 72 compiler unit tests,
+  92 UI cases, 17 run cases, 32 oracle cases, 16 trace cases, 67 prove cases).
+- **Deferred:** nested struct/list element types, symbolic-index elements,
+  bounds reasoning, length non-negativity axioms, and user-call effects.

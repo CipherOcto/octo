@@ -1,0 +1,17 @@
+struct Pair:
+    x: Int
+    y: Bool
+
+def wrong_field(xs: List[Pair]) -> Int:
+    ensures result == 0
+    xs[0].x = 5
+    return xs[0].x
+
+def wrong_whole(xs: List[Pair]) -> Int:
+    ensures result == 4
+    xs[0] = Pair(3, True)
+    return xs[0].x
+
+def main():
+    print(wrong_field([Pair(1, True)]))
+    print(wrong_whole([Pair(1, True)]))

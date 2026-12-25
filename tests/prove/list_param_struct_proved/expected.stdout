@@ -1,0 +1,9 @@
+read_x: ensures `result == true`: proved
+cancel_x: ensures `result == 0`: proved
+write_field: ensures `result == 5`: proved
+compound_field: ensures `result == true`: proved
+swap_fields: ensures `result == true`: proved
+write_whole: ensures `result == true`: proved
+struct_str_field: ensures `result == true`: proved
+bag_len: ensures `result == len(xs[0].items)`: proved
+summary: 8 proved, 0 failed, 0 unknown

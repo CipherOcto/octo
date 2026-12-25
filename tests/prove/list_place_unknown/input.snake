@@ -1,9 +1,12 @@
-struct Point:
-    x: Int
+struct Inner:
+    v: Int
 
-def param_assign(xs: List[Point]) -> Int:
+struct Outer:
+    inner: Inner
+
+def param_assign(xs: List[Outer]) -> Int:
     ensures result >= 0
-    xs[0] = Point(5)
+    xs[0] = Outer(Inner(5))
     return 1
 
 def symbolic_index_assign(i: Int) -> Int:
@@ -19,6 +22,6 @@ def out_of_bounds_assign() -> Int:
     return xs[0]
 
 def main():
-    print(param_assign([Point(1)]))
+    print(param_assign([Outer(Inner(1))]))
     print(symbolic_index_assign(0))
     print(out_of_bounds_assign())

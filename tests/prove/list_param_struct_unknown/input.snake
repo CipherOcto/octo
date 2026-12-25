@@ -1,0 +1,22 @@
+struct Inner:
+    v: Int
+
+struct Outer:
+    inner: Inner
+
+def nested_struct_elem(xs: List[Outer]) -> Int:
+    ensures result >= 0
+    return xs[0].inner.v
+
+def symbolic_field(xs: List[Outer], i: Int) -> Int:
+    ensures result >= 0
+    return xs[i].inner.v
+
+def large_index_field(xs: List[Outer]) -> Int:
+    ensures result >= 0
+    return xs[5000].inner.v
+
+def main():
+    print(nested_struct_elem([Outer(Inner(1))]))
+    print(symbolic_field([Outer(Inner(1))], 0))
+    print(large_index_field([Outer(Inner(1))]))

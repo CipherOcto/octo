@@ -16,8 +16,9 @@
 //!   (D062). Constant-index reads of parameter lists produce deterministic
 //!   arbitrary element symbols for modeled scalar element types (D061),
 //!   `Option`/`Result`/enum elements use deterministic variant
-//!   discriminants (D064), and constant-index places write per-list
-//!   overrides for those elements (D063/D064). `match` on modeled
+//!   discriminants (D064), struct elements have deterministic field symbols
+//!   for directly supported fields (D065), and constant-index places write
+//!   per-list overrides for those elements (D063/D064/D065). `match` on modeled
 //!   enum/Option/Result values splits paths by variant and binds modeled
 //!   payloads (D054). Struct literals and nested field reads/writes are
 //!   modeled with field-symbol structs (D055). Pure list literals retain
@@ -388,6 +389,9 @@ struct ListVal {
     /// Element type for parameter-backed lists, used for deterministic
     /// constant-index element symbols (D061).
     elem_ty: Option<Ty>,
+    /// Direct field types when `elem_ty` is a supported struct element type
+    /// (D065); nested struct fields leave this `None`.
+    elem_struct_fields: Option<Vec<Ty>>,
     /// Constant-index override values stored into parameter-backed lists
     /// (D063); other indices keep their deterministic default symbols.
     writes: BTreeMap<usize, Sym>,
@@ -473,6 +477,7 @@ fn eval_expr(expr: &Expr, env: &BTreeMap<u32, Sym>) -> Option<Sym> {
                     len: Lin::constant(items.len() as i128),
                     items: Some(items.iter().map(|item| eval_expr(item, env)).collect()),
                     elem_ty,
+                    elem_struct_fields: None,
                     writes: BTreeMap::new(),
                 }))
             } else {
@@ -526,9 +531,8 @@ fn eval_expr(expr: &Expr, env: &BTreeMap<u32, Sym>) -> Option<Sym> {
             if let Some(value) = list.writes.get(&index) {
                 return Some(value.clone());
             }
-            let elem_ty = list.elem_ty.as_ref()?;
             let var = list_param_elem_var(&list.len, index)?;
-            list_param_elem_value(elem_ty, var)
+            list_param_elem_value(&list, var)
         }
         ExprKind::Str(value) => Some(Sym::Str(StrVal {
             len: Lin::constant(value.len() as i128),
@@ -539,19 +543,83 @@ fn eval_expr(expr: &Expr, env: &BTreeMap<u32, Sym>) -> Option<Sym> {
     }
 }
 
-fn list_param_elem_value(elem_ty: &Ty, var: u32) -> Option<Sym> {
-    match elem_ty {
+fn field_symbol_from_ty(ty: &Ty, var: u32) -> Option<Sym> {
+    match ty {
         Ty::Int => Some(Sym::Int(Lin::var(var))),
         Ty::Bool => Some(Sym::Bool(BF::Var(var))),
         Ty::Str => Some(Sym::Str(StrVal {
             len: Lin::var(var),
             content: None,
         })),
+        Ty::List(inner) => Some(Sym::List(ListVal {
+            len: Lin::var(var),
+            items: None,
+            elem_ty: Some((**inner).clone()),
+            elem_struct_fields: None,
+            writes: BTreeMap::new(),
+        })),
         Ty::Option(_) | Ty::Result(_, _) | Ty::Enum(_) => Some(Sym::Enum(EnumVal {
             variant: None,
             disc: Some(Lin::var(var)),
             fields: Vec::new(),
         })),
+        _ => None,
+    }
+}
+
+fn struct_field_elem_var(parent_var: u32, field: usize) -> Option<u32> {
+    let offset = parent_var.checked_sub(LIST_ELEM_BASE)?;
+    if offset >= LIST_PARAM_MAX.checked_mul(LIST_INDEX_MAX)? {
+        return None;
+    }
+    let field = u32::try_from(field).ok()?;
+    if field >= 512 {
+        return None;
+    }
+    let base = 0x8000_0000u32.checked_add(field.checked_mul(0x0040_0000)?)?;
+    base.checked_add(offset)
+}
+
+fn struct_elem_fields(ty: &Ty, defs: TypeDefs<'_>) -> Option<Vec<Ty>> {
+    let Ty::Struct(name) = ty else {
+        return None;
+    };
+    let fields: Vec<Ty> = defs
+        .struct_def(name)?
+        .fields
+        .iter()
+        .map(|field| field.ty.clone())
+        .collect();
+    let supported = fields.iter().all(|field| {
+        matches!(
+            field,
+            Ty::Int
+                | Ty::Bool
+                | Ty::Str
+                | Ty::List(_)
+                | Ty::Option(_)
+                | Ty::Result(_, _)
+                | Ty::Enum(_)
+        )
+    });
+    supported.then_some(fields)
+}
+
+fn list_param_elem_value(list: &ListVal, var: u32) -> Option<Sym> {
+    let elem_ty = list.elem_ty.as_ref()?;
+    match elem_ty {
+        Ty::Int | Ty::Bool | Ty::Str | Ty::Option(_) | Ty::Result(_, _) | Ty::Enum(_) => {
+            field_symbol_from_ty(elem_ty, var)
+        }
+        Ty::Struct(_) => {
+            let field_tys = list.elem_struct_fields.as_ref()?;
+            let mut fields = Vec::with_capacity(field_tys.len());
+            for (index, field_ty) in field_tys.iter().enumerate() {
+                let field_var = struct_field_elem_var(var, index)?;
+                fields.push(field_symbol_from_ty(field_ty, field_var));
+            }
+            Some(Sym::Struct(StructVal { fields }))
+        }
         _ => None,
     }
 }
@@ -714,15 +782,12 @@ fn read_place_path(sym: &Sym, path: &[PlaceStep]) -> Option<Sym> {
                 let item = items.get(*index)?.clone()?;
                 return read_place_path(&item, rest);
             }
-            if !rest.is_empty() {
-                return None;
-            }
             if let Some(value) = list.writes.get(index) {
-                return Some(value.clone());
+                return read_place_path(value, rest);
             }
-            let elem_ty = list.elem_ty.as_ref()?;
             let var = list_param_elem_var(&list.len, *index)?;
-            list_param_elem_value(elem_ty, var)
+            let element = list_param_elem_value(list, var)?;
+            read_place_path(&element, rest)
         }
     }
 }
@@ -758,19 +823,27 @@ fn write_place_path(sym: &mut Sym, path: &[PlaceStep], value: Sym) -> bool {
                 };
                 return write_place_path(inner, rest, value);
             }
-            if !rest.is_empty() {
-                return false;
-            }
-            let Some(elem_ty) = list.elem_ty.as_ref() else {
+            let Some(var) = list_param_elem_var(&list.len, *index) else {
                 return false;
             };
-            if list_param_elem_var(&list.len, *index).is_none() {
+            if list_param_elem_value(list, var).is_none() {
                 return false;
             }
-            if list_param_elem_value(elem_ty, 0).is_none() {
+            if rest.is_empty() {
+                list.writes.insert(*index, value);
+                return true;
+            }
+            let current = match list.writes.get(index) {
+                Some(existing) => Some(existing.clone()),
+                None => list_param_elem_value(list, var),
+            };
+            let Some(mut element) = current else {
+                return false;
+            };
+            if !write_place_path(&mut element, rest, value) {
                 return false;
             }
-            list.writes.insert(*index, value);
+            list.writes.insert(*index, element);
             true
         }
     }
@@ -851,6 +924,7 @@ impl<'a> ExecCtx<'a> {
                 len: Lin::var(self.fresh_var()),
                 items: None,
                 elem_ty: list.elem_ty.clone(),
+                elem_struct_fields: list.elem_struct_fields.clone(),
                 writes: BTreeMap::new(),
             }),
             Sym::Enum(_) => self.fresh_unknown_enum(),
@@ -886,6 +960,7 @@ impl<'a> ExecCtx<'a> {
                 len: Lin::var(self.fresh_var()),
                 items: None,
                 elem_ty: Some((**inner).clone()),
+                elem_struct_fields: struct_elem_fields(inner, self.defs),
                 writes: BTreeMap::new(),
             })),
             Ty::Option(_) | Ty::Result(_, _) | Ty::Enum(_) => Some(self.fresh_unknown_enum()),
@@ -1843,6 +1918,7 @@ fn analyze_function<'a>(function: &'a Function, defs: TypeDefs<'a>) -> FunctionA
                         len: Lin::var(LIST_LEN_BASE + param),
                         items: None,
                         elem_ty: Some((**inner).clone()),
+                        elem_struct_fields: struct_elem_fields(inner, defs),
                         writes: BTreeMap::new(),
                     }),
                 );

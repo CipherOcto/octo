@@ -2619,3 +2619,37 @@ Solution implemented in the driver/compiler:
 - **Deferred:** bounds reasoning, other `/`/`%` divisors, symbolic-index
   elements, nested list elements, field paths deeper than three steps, and
   user-call effects.
+
+## D070 — Proof-lite constant-index elements of struct-element list fields — 2026-12-25 — accepted, measured
+
+- **Surface/fragment:** parameter-list struct elements with a `List` field
+  (for example `xs[0].nums[1]` where `xs: List[Bag]` and `nums: List[Int]`)
+  now model constant-index element reads, whole/field-list writes, compound
+  assignment, swap, parallel assignment, literal field overwrites, and `Str`
+  element literal equality/length. The inner element symbol uses a
+  deterministic element tag (`ELEM_VAR_TAG`) derived from a compact field-path
+  payload and the constant index; field-path payloads now encode the element
+  offset in a bounded 49-bit namespace so the derived element ids are
+  injective. Field lists whose element type is a struct, symbolic indices,
+  nested list elements (`List[List[T]]`), and out-of-range indices stay
+  `unknown`.
+- **Semantics:** repeated reads of the same field-list element agree, distinct
+  indices receive distinct deterministic symbols, and updating one index or
+  field preserves sibling fields/elements; whole-field literal assigns replace
+  the modeled list. Non-negativity of `Str` element lengths follows from D068.
+- **Implementation:** `prove.rs` adds `ELEM_VAR_TAG`/`FIELD_PAYLOAD_MAX`,
+  widens `list_param_elem_var`/`list_param_elem_value`/`shape_elem_value` to
+  `LinVar`, compacts `field_path_var` to offset-based payloads, and derives
+  field-list element ids from field-tagged list lengths in
+  `list_param_elem_var`. No HIR/MIR/LLVM/interpreter/borrow-checker changes.
+- **Tests (measured 2026-12-25):** prove fixtures `field_list_proved`
+  (consistency, cancellation, compound write, swap, whole-literal overwrite,
+  `Str` write/equality, `Str` length), `field_list_failed` (wrong read/write
+  counterexamples), and `field_list_unknown` (symbolic index and field list
+  of struct elements); `nested_struct_unknown` was retargeted to a symbolic
+  field-list index; full workspace suite and `cargo fmt --all -- --check` pass
+  (host `clang-19`: 72 compiler unit tests, 92 UI cases, 17 run cases,
+  32 oracle cases, 16 trace cases, 82 prove cases).
+- **Deferred:** field lists of struct elements, nested list elements,
+  bounds reasoning, other `/`/`%` divisors, symbolic-index elements, field
+  paths deeper than three steps, and user-call effects.

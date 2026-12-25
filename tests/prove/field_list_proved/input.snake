@@ -1,0 +1,47 @@
+struct Bag:
+    nums: List[Int]
+    names: List[Str]
+
+def read_consistency(xs: List[Bag]) -> Bool:
+    ensures result == True
+    return xs[0].nums[1] == xs[0].nums[1]
+
+def cancel(xs: List[Bag]) -> Int:
+    ensures result == 0
+    return xs[0].nums[0] - xs[0].nums[0]
+
+def write_compound(xs: List[Bag]) -> Int:
+    ensures result == 7
+    xs[0].nums[1] = 3
+    xs[0].nums[1] += 4
+    return xs[0].nums[1]
+
+def swap_elems(xs: List[Bag]) -> Bool:
+    ensures result == True
+    xs[0].nums[0] = 1
+    xs[1].nums[0] = 2
+    xs[0].nums[0], xs[1].nums[0] = xs[1].nums[0], xs[0].nums[0]
+    return xs[0].nums[0] == 2 and xs[1].nums[0] == 1
+
+def whole_lit(xs: List[Bag]) -> Bool:
+    ensures result == True
+    xs[0].nums = [5]
+    return xs[0].nums[0] == 5
+
+def write_name(xs: List[Bag]) -> Bool:
+    ensures result == True
+    xs[0].names[0] = "hi"
+    return xs[0].names[0] == "hi"
+
+def name_len(xs: List[Bag]) -> Bool:
+    ensures len(xs[0].names[0]) >= 0
+    return True
+
+def main():
+    print(read_consistency([Bag([1, 2], ["a"])]))
+    print(cancel([Bag([1, 2], ["a"])]))
+    print(write_compound([Bag([1, 2], ["a"])]))
+    print(swap_elems([Bag([1], ["a"]), Bag([2], ["b"])]))
+    print(whole_lit([Bag([1], ["a"])]))
+    print(write_name([Bag([1], ["a"])]))
+    print(name_len([Bag([1], ["a"])]))

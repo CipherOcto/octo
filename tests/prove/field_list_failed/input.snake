@@ -1,0 +1,15 @@
+struct Bag:
+    nums: List[Int]
+
+def wrong_read(xs: List[Bag]) -> Int:
+    ensures result == 1
+    return xs[0].nums[0]
+
+def wrong_write(xs: List[Bag]) -> Int:
+    ensures result == 4
+    xs[0].nums[0] = 3
+    return xs[0].nums[0]
+
+def main():
+    print(wrong_read([Bag([1])]))
+    print(wrong_write([Bag([1])]))

@@ -129,7 +129,8 @@ M3.36/D064, proof-lite struct parameter-list elements in M3.37/D065, and
 proof-lite division/modulo by constant `±1` in M3.38/D066, and proof-lite
 non-negative length axioms in M3.39/D067, and tagged universal length
 non-negativity in M3.40/D068, and proof-lite nested struct-element fields in
-M3.41/D069; closures remain deferred), as do user generics.
+M3.41/D069, and proof-lite field-list elements in M3.42/D070; closures remain
+deferred), as do user generics.
 
 ## M3 — Contracts and proof-lite (complete, 2026-12-24)
 
@@ -1051,6 +1052,23 @@ parameter-list struct elements with deterministic 64-bit field-path symbols.
   cases, 16 trace cases, 79 prove cases.
 - Deferred: bounds reasoning, other `/`/`%` divisors, symbolic-index elements,
   nested list elements, deeper struct paths, and user-call effects.
+
+## M3.42 — Proof-lite field-list elements (D070) — complete
+
+Goal: model constant-index elements of `List` fields on parameter-list struct
+elements with deterministic element symbols derived from compact field paths.
+
+- Field-list element reads, writes, compound/swap/parallel, literal
+  overwrites, string equality, and lengths are modeled; field lists of struct
+  elements, symbolic indices, and nested list elements stay `unknown`. Canonical
+  details/tests: `docs/decisions.md` D070.
+- Exit (measured 2026-12-25): prove fixtures `field_list_proved`,
+  `field_list_failed`, `field_list_unknown`; full gate (host `clang-19`):
+  72 compiler unit tests, 92 UI cases, 17 run cases, 32 oracle cases,
+  16 trace cases, 82 prove cases.
+- Deferred: field lists of struct elements, nested list elements, bounds
+  reasoning, other `/`/`%` divisors, symbolic-index elements, deeper field
+  paths, and user-call effects.
 
 ## M4 — Packaging and polish
 

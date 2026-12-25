@@ -1,3 +1,3 @@
 symbolic_nested: ensures `result >= 0`: unknown
-nested_list_read: ensures `result >= 0`: unknown
+symbolic_list_read: ensures `result >= 0`: unknown
 summary: 0 proved, 0 failed, 2 unknown

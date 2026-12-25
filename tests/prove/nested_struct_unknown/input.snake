@@ -12,10 +12,10 @@ def symbolic_nested(xs: List[Outer], i: Int) -> Int:
     ensures result >= 0
     return xs[i].mid.inner.v
 
-def nested_list_read(xs: List[Outer]) -> Int:
+def symbolic_list_read(xs: List[Outer], i: Int) -> Int:
     ensures result >= 0
-    return xs[0].nums[0]
+    return xs[0].nums[i]
 
 def main():
     print(symbolic_nested([Outer(Mid(Inner(1)), [1])], 0))
-    print(nested_list_read([Outer(Mid(Inner(1)), [1])]))
+    print(symbolic_list_read([Outer(Mid(Inner(1)), [1])], 0))

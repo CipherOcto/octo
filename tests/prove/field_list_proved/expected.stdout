@@ -1,0 +1,8 @@
+read_consistency: ensures `result == true`: proved
+cancel: ensures `result == 0`: proved
+write_compound: ensures `result == 7`: proved
+swap_elems: ensures `result == true`: proved
+whole_lit: ensures `result == true`: proved
+write_name: ensures `result == true`: proved
+name_len: ensures `len(xs[0].names[0]) >= 0`: proved
+summary: 7 proved, 0 failed, 0 unknown

@@ -1,0 +1,3 @@
+symbolic_index: ensures `result >= 0`: unknown
+struct_elem: ensures `result >= 0`: unknown
+summary: 0 proved, 0 failed, 2 unknown

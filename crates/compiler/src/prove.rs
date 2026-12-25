@@ -20,14 +20,17 @@
 //!   discriminants (D064), struct elements have deterministic field symbols
 //!   for directly supported fields and nested struct fields up to three field
 //!   steps (D065/D069), and constant-index places write per-list overrides for
-//!   those elements (D063/D064/D065/D069). `match` on modeled
+//!   those elements (D063/D064/D065/D069), and constant-index elements of
+//!   `List` fields on parameter-list struct elements get deterministic
+//!   element symbols (D070). `match` on modeled
 //!   enum/Option/Result values splits paths by variant and binds modeled
 //!   payloads (D054). Struct literals and nested field reads/writes are
 //!   modeled with field-symbol structs (D055). Pure list literals retain
 //!   modeled element symbols for constant-index reads (D057), and
 //!   constant-index places update literal-backed modeled lists (D058) and
-//!   parameter-list overrides (D063/D064/D065/D069); symbolic indices and
-//!   nested list elements remain out of fragment. Modeled list/string lengths live in a tagged variable namespace
+//!   parameter-list overrides (D063/D064/D065/D069), including `List` field
+//!   elements (D070); symbolic indices, nested list elements, and field lists
+//!   of struct elements remain out of fragment. Modeled list/string lengths live in a tagged variable namespace
 //!   where the solver enforces `0 <= len` for parameter, fresh/havoc, and
 //!   deterministic element/field lengths (D067/D068).
 //! - `Int` arithmetic is modeled as mathematical integers. `proved` therefore
@@ -229,6 +232,10 @@ type LinVar = u64;
 const LENGTH_VAR_TAG: LinVar = 1 << 63;
 /// High bit marking a deterministic field-path symbol id (D069).
 const FIELD_VAR_TAG: LinVar = 1 << 62;
+/// High bit marking a deterministic field-list element symbol id (D070).
+const ELEM_VAR_TAG: LinVar = 1 << 61;
+/// Largest field-path payload allowed below `FIELD_VAR_TAG`.
+const FIELD_PAYLOAD_MAX: LinVar = 1 << 49;
 /// Maximum number of field steps modeled in a deterministic struct-element
 /// field path (D069).
 const FIELD_PATH_MAX: usize = 3;
@@ -600,26 +607,34 @@ fn field_symbol_from_ty(ty: &Ty, var: LinVar) -> Option<Sym> {
 /// Deterministic field-path symbol id for a structured parameter-list element
 /// `(root element var, field path)` (D069). Paths deeper than
 /// `FIELD_PATH_MAX` or with large field indices return `None`.
-fn field_path_var(root_var: u32, path: &[usize]) -> Option<LinVar> {
+fn field_path_var(root_var: LinVar, path: &[usize]) -> Option<LinVar> {
     if path.is_empty() {
-        return Some(root_var as LinVar);
+        return Some(root_var);
     }
     if path.len() > FIELD_PATH_MAX {
         return None;
     }
-    let mut encoded = root_var as LinVar;
+    if root_var & (LENGTH_VAR_TAG | FIELD_VAR_TAG | ELEM_VAR_TAG) != 0 {
+        return None;
+    }
+    let root = u32::try_from(root_var).ok()?;
+    let offset = root.checked_sub(LIST_ELEM_BASE)?;
+    if offset >= LIST_PARAM_MAX.checked_mul(LIST_INDEX_MAX)? {
+        return None;
+    }
+    let mut payload = offset as LinVar;
     for &field in path {
         if field >= FIELD_INDEX_LIMIT {
             return None;
         }
-        encoded = encoded
+        payload = payload
             .checked_mul(FIELD_INDEX_LIMIT as LinVar)?
             .checked_add(field as LinVar)?;
-        if encoded & (LENGTH_VAR_TAG | FIELD_VAR_TAG) != 0 {
-            return None;
-        }
     }
-    Some(FIELD_VAR_TAG | encoded)
+    if payload >= FIELD_PAYLOAD_MAX {
+        return None;
+    }
+    Some(FIELD_VAR_TAG | payload)
 }
 
 fn field_shape(ty: &Ty, defs: TypeDefs<'_>, budget: usize) -> Option<FieldShape> {
@@ -654,7 +669,7 @@ fn struct_elem_shape(ty: &Ty, defs: TypeDefs<'_>) -> Option<FieldShape> {
     field_shape(ty, defs, FIELD_PATH_MAX)
 }
 
-fn shape_elem_value(shape: &FieldShape, root_var: u32, path: &mut Vec<usize>) -> Option<Sym> {
+fn shape_elem_value(shape: &FieldShape, root_var: LinVar, path: &mut Vec<usize>) -> Option<Sym> {
     match shape {
         FieldShape::Leaf(ty) => field_symbol_from_ty(ty, field_path_var(root_var, path)?),
         FieldShape::Struct(fields) => {
@@ -669,11 +684,11 @@ fn shape_elem_value(shape: &FieldShape, root_var: u32, path: &mut Vec<usize>) ->
     }
 }
 
-fn list_param_elem_value(list: &ListVal, var: u32) -> Option<Sym> {
+fn list_param_elem_value(list: &ListVal, var: LinVar) -> Option<Sym> {
     let elem_ty = list.elem_ty.as_ref()?;
     match elem_ty {
         Ty::Int | Ty::Bool | Ty::Str | Ty::Option(_) | Ty::Result(_, _) | Ty::Enum(_) => {
-            field_symbol_from_ty(elem_ty, var as LinVar)
+            field_symbol_from_ty(elem_ty, var)
         }
         Ty::Struct(_) => {
             let shape = list.elem_struct.as_ref()?;
@@ -684,25 +699,36 @@ fn list_param_elem_value(list: &ListVal, var: u32) -> Option<Sym> {
     }
 }
 
-fn list_param_elem_var(len: &Lin, index: usize) -> Option<u32> {
+fn list_param_elem_var(len: &Lin, index: usize) -> Option<LinVar> {
     if len.constant != 0 || len.coeffs.len() != 1 {
         return None;
     }
     let (&var_id, &coef) = len.coeffs.iter().next()?;
-    if coef != 1 || var_id & LENGTH_VAR_TAG == 0 {
+    if coef != 1 || var_id & LENGTH_VAR_TAG == 0 || var_id & ELEM_VAR_TAG != 0 {
         return None;
+    }
+    let index = LinVar::try_from(index).ok()?;
+    if index >= LinVar::from(LIST_INDEX_MAX) {
+        return None;
+    }
+    if var_id & FIELD_VAR_TAG != 0 {
+        let payload = var_id & !(LENGTH_VAR_TAG | FIELD_VAR_TAG);
+        if payload >= FIELD_PAYLOAD_MAX {
+            return None;
+        }
+        let encoded = payload.checked_shl(12)? | index;
+        return Some(ELEM_VAR_TAG | encoded);
     }
     let raw = u32::try_from(var_id & !LENGTH_VAR_TAG).ok()?;
     let param = raw.checked_sub(LIST_LEN_BASE)?;
     if param >= LIST_PARAM_MAX {
         return None;
     }
-    let index = u32::try_from(index).ok()?;
-    if index >= LIST_INDEX_MAX {
-        return None;
-    }
-    let offset = param.checked_mul(LIST_INDEX_MAX)?.checked_add(index)?;
-    LIST_ELEM_BASE.checked_add(offset)
+    let offset = LinVar::from(param)
+        .checked_mul(LinVar::from(LIST_INDEX_MAX))?
+        .checked_add(index)?;
+    let raw_offset = u32::try_from(offset).ok()?;
+    Some(LinVar::from(LIST_ELEM_BASE.checked_add(raw_offset)?))
 }
 
 fn eval_binary(op: BinOp, left: Sym, right: Sym) -> Option<Sym> {

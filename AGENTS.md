@@ -54,7 +54,12 @@ silently drift.
   linear-integer/boolean fragment and must report `proved`, `unknown`, or
   `failed`; never claim a proof the checker did not produce. Loops need
   explicit invariants before they can be proved. Unproved contracts are never
-  dropped silently.
+  dropped silently. Stripping is only ever explicit via
+  `--strip-checks <proved|all>` on `build`/`run`/`emit` (D032): it must print
+  `note: --strip-checks=<mode> removed <N> runtime check(s)` to stderr even
+  when `N` is 0, `proved` may remove only proof-lite-proved `ensures` checks,
+  `all` removes contract/invariant/assert `Check`s, and overflow/bounds/leak
+  traps and interpreter paths always stay checked.
 - **No exceptions or unwinding.** Bugs, bounds failures, and failed contracts
   abort with a source-located message. No proof assistant, no dependent types,
   no verified backend, no self-hosting in the prototype.

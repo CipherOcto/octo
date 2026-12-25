@@ -26,7 +26,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 
+use crate::diag::Span;
 use crate::hir::{BinOp, Callee, Expr, ExprKind, Function, Program, Stmt, Ty, UnaryOp};
+use crate::mir::{CheckKind, Program as MirProgram};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Verdict {
@@ -113,6 +115,47 @@ impl Report {
         );
         out
     }
+}
+
+/// Remove lowered runtime `ensures` checks whose proof-lite verdict is
+/// `proved` (D032). Only checks for clauses this analyzer actually proved are
+/// removed: `requires`, invariants, assertions, and `unknown`/`failed`
+/// `ensures` checks stay, as do arithmetic-overflow, bounds, and leak traps.
+/// Returns the number of removed `Stmt::Check`s.
+pub fn strip_proved_checks(hir: &Program, mir: &mut MirProgram) -> usize {
+    let mut proved: Vec<(String, Span)> = Vec::new();
+    for function in &hir.functions {
+        if function.ensures.is_empty() {
+            continue;
+        }
+        let analysis = analyze_function(function);
+        for (clause, verdict) in function.ensures.iter().zip(analysis.ensures.iter()) {
+            if *verdict == Verdict::Proved {
+                proved.push((function.name.clone(), clause.span));
+            }
+        }
+    }
+    if proved.is_empty() {
+        return 0;
+    }
+    let mut removed = 0;
+    for function in &mut mir.functions {
+        let name = function.name.clone();
+        let spans: Vec<Span> = proved
+            .iter()
+            .filter(|(proved_name, _)| proved_name == &name)
+            .map(|(_, span)| *span)
+            .collect();
+        if spans.is_empty() {
+            continue;
+        }
+        removed += crate::strip_checks_in_stmts(&mut function.body, &mut |check| {
+            check.kind == CheckKind::Ensures
+                && check.function == name
+                && spans.contains(&check.span)
+        });
+    }
+    removed
 }
 
 /// Analyze every `requires`/`ensures` clause in the program.

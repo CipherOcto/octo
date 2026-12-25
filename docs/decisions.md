@@ -1125,3 +1125,63 @@ Solution implemented in the driver/compiler:
   the exact stderr and empty stdout; usage-error matrix. `m0.rs` help test
   checks `-k <text>` and `--list`. Existing golden cases are unchanged and
   `cargo fmt --all -- --check` is clean.
+
+## D032 — Explicit check-stripping switch (`--strip-checks <proved|all>`) — 2026-12-25 — accepted, measured
+
+- **Motivation:** the M3 design deferred a check-stripping switch to M4 with
+  the rule that it must be explicit and never silent: proof verdicts never
+  strip or alter lowered checks by themselves. This slice adds that switch
+  while keeping the default pipeline byte-identical (all existing IR and run
+  goldens unchanged).
+- **CLI surface:** `--strip-checks <proved|all>` is accepted on `build`,
+  `run`, and `emit` (with or without `--library`/`--target`/`--rust-crate`,
+  options in any order). It requires a separate value argument (no `=` form);
+  duplicate flags, a missing value, or an unknown mode are usage errors
+  (exit 2). `check`, `trace`, `test`, `prove`, `runtime` do not accept it and
+  report `unknown option \`--strip-checks\``. The interpreter paths remain
+  fully checked. `--help` documents the switch and its modes.
+- **Mode `proved`:** runs proof-lite on typed HIR (after borrow checking)
+  before lowering and removes lowered `Check` statements of kind `Ensures`
+  whose `(function, clause span)` has a `proved` verdict from that same
+  analysis. `requires` checks are only assumptions in proof-lite and are never
+  stripped; `unknown`/`failed` `ensures`, loop `invariant`s, and `assert`s are
+  never stripped. Arithmetic-overflow, list-bounds, and leak checks are not
+  `Check` statements and always remain. If proof-lite did not produce
+  `proved`, no check is removed.
+- **Mode `all`:** removes every lowered `Check` statement (contracts,
+  invariants, asserts); non-contract traps (overflow, bounds, leak) remain
+  emitted. This mode does not consult proof verdicts and is intended for
+  explicitly unchecked builds; it is never implied by proof results.
+- **Never silent:** whenever the switch is passed, the CLI writes one line to
+  stderr before emitting/compiling/running:
+  `note: --strip-checks=<mode> removed <N> runtime check(s)`. `N` is the
+  number of lowered MIR `Check` statements removed (a proved `ensures` clause
+  can lower to more than one check because it is checked at each `return` and
+  at function fall-through; measured `proved` fixture: 2 statements for one
+  proved clause, `all`: 7 statements). The note appears even when `N` is 0.
+  `emit` still writes only IR text to stdout (the note goes to stderr). Usage
+  errors do not emit the note.
+- **Cache interaction:** stripped IR differs from the unstripped IR, so the
+  D030 executable cache keys separate entries automatically; linked builds
+  still bypass the cache.
+- **Compiler API:** `snake_compiler::StripChecksMode` and
+  `compile_to_mir_stripping` return the MIR plus the removed count;
+  `prove::strip_proved_checks` matches MIR checks to proved HIR clauses by
+  function name and clause span; `strip_all_checks` is a plain recursive MIR
+  walker that also traverses `if`/loop/`for`/`match` bodies.
+- **Measured verification (2026-12-25):** new `crates/cli/tests/strip.rs` (6
+  tests) plus fixtures `tests/strip/{checks,asserts,bounds}.snake`:
+  `emit --strip-checks proved` removes the proved `ensures` message and note
+  reports 2 removed while keeping unknown `ensures`, `requires`, and
+  `assert` messages; `emit --strip-checks all` removes all check messages and
+  notes 7 removed while keeping `integer overflow` traps and `@snake_abort`
+  calls; `run --strip-checks proved` still aborts on a failing `requires`
+  (exit 1, stdout `2\n9\n`); `run --strip-checks all` lets an assert fixture
+  print `after` (exit 0) while a list-bounds fixture still aborts (exit 1);
+  `build --strip-checks all` produces a binary that prints `after` (exit 0);
+  the usage-error matrix covers missing/unknown/duplicate modes on all three
+  commands and rejection on `check`/`trace`/`test`. `m0.rs` help test checks
+  `--strip-checks <mode>`. `cargo fmt --all -- --check` clean.
+- **Deferred:** partial stripping of arithmetic/bounds checks, per-function
+  strip attributes, a manifest/profile setting, and any automatic proof-driven
+  stripping (still forbidden by design).

@@ -325,6 +325,27 @@ The C ABI remains the stable, version-independent interop boundary.
   check updated. Deferred: regex/glob matching, tags, seeds/replay/fuzz, and
   parallel test execution.
 
+### M4.4 — Explicit check-stripping switch (D032) — complete
+
+- `snake build/run/emit --strip-checks <proved|all>`: `proved` removes only
+  lowered `ensures` `Check` statements whose proof-lite verdict is `proved`
+  (matched by function and clause span); `all` removes all lowered
+  contract/invariant/assert `Check` statements. `requires`, `unknown`/`failed`
+  ensures, invariants, asserts (under `proved`), and arithmetic-overflow,
+  bounds, and leak traps remain. Interpreter paths (`check`/`trace`/`test`)
+  reject the flag and stay fully checked. Missing/unknown/duplicate modes exit
+  2.
+- Never silent: every use prints
+  `note: --strip-checks=<mode> removed <N> runtime check(s)` to stderr (even
+  when `N` is 0; N counts lowered MIR `Check` statements); `emit` keeps stdout
+  pure IR. Default pipeline is unchanged (all existing goldens pass); stripped
+  IR gets a distinct D030 cache key.
+- Exit: `crates/cli/tests/strip.rs` (6 tests) + `tests/strip/` fixtures cover
+  IR message removal, runtime behavior (assert stripped, requires/unknown
+  ensures/bounds kept), `build` output, and usage-error matrix; `m0.rs` help
+  check updated. Deferred: partial overflow/bounds stripping, per-function
+  attributes, manifest/profile settings, and automatic proof-driven stripping.
+
 ## Cross-cutting testing rules
 
 - **UI tests:** each case directory has one source file plus expected

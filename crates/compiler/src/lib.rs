@@ -97,6 +97,96 @@ pub fn compile_to_mir(source: &str, source_name: &str) -> Result<mir::Program, C
     Ok(lower::lower(&hir))
 }
 
+/// How `--strip-checks` removes lowered runtime checks (D032).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StripChecksMode {
+    /// Remove only `ensures` checks whose proof-lite verdict is `proved`.
+    Proved,
+    /// Remove every lowered contract/invariant/assert `Check` statement.
+    /// Arithmetic-overflow, bounds, and leak traps are still emitted.
+    All,
+}
+
+impl StripChecksMode {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            StripChecksMode::Proved => "proved",
+            StripChecksMode::All => "all",
+        }
+    }
+}
+
+/// Compile to MIR, optionally stripping runtime checks explicitly (D032).
+/// Returns the MIR and the number of removed `Check` statements. Proof-lite
+/// runs on the same typed HIR before lowering for `Proved`, so a check is
+/// removed only when this compiler actually produced a `proved` verdict.
+pub fn compile_to_mir_stripping(
+    source: &str,
+    source_name: &str,
+    mode: StripChecksMode,
+) -> Result<(mir::Program, usize), CompileError> {
+    let hir = compile_to_hir(source, source_name)?;
+    if let Err(diagnostics) = borrow::check(&hir) {
+        return Err(CompileError {
+            sources: hir.sources.clone(),
+            diagnostics,
+        });
+    }
+    let mut program = lower::lower(&hir);
+    let removed = match mode {
+        StripChecksMode::Proved => prove::strip_proved_checks(&hir, &mut program),
+        StripChecksMode::All => strip_all_checks(&mut program),
+    };
+    Ok((program, removed))
+}
+
+/// Remove every lowered `Stmt::Check` (contracts, invariants, asserts).
+/// Returns the number of removed checks; non-`Check` traps stay untouched.
+pub fn strip_all_checks(program: &mut mir::Program) -> usize {
+    let mut removed = 0;
+    for function in &mut program.functions {
+        removed += strip_checks_in_stmts(&mut function.body, &mut |_| true);
+    }
+    removed
+}
+
+pub(crate) fn strip_checks_in_stmts(
+    stmts: &mut Vec<mir::Stmt>,
+    predicate: &mut impl FnMut(&mir::Check) -> bool,
+) -> usize {
+    let before = stmts.len();
+    stmts.retain(|stmt| match stmt {
+        mir::Stmt::Check(check) => !predicate(check),
+        _ => true,
+    });
+    let mut removed = before - stmts.len();
+    for stmt in stmts.iter_mut() {
+        match stmt {
+            mir::Stmt::If {
+                then_body,
+                else_body,
+                ..
+            } => {
+                removed += strip_checks_in_stmts(then_body, predicate);
+                removed += strip_checks_in_stmts(else_body, predicate);
+            }
+            mir::Stmt::Loop { body } => {
+                removed += strip_checks_in_stmts(body, predicate);
+            }
+            mir::Stmt::ForRange { body, .. } | mir::Stmt::ForList { body, .. } => {
+                removed += strip_checks_in_stmts(body, predicate);
+            }
+            mir::Stmt::Match { arms, .. } => {
+                for arm in arms {
+                    removed += strip_checks_in_stmts(&mut arm.body, predicate);
+                }
+            }
+            _ => {}
+        }
+    }
+    removed
+}
+
 /// Lower MIR to LLVM IR text for an executable (defines `@main`).
 pub fn emit_ll(program: &mir::Program) -> String {
     llvm_ir::emit(program)

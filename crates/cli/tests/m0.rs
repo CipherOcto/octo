@@ -224,6 +224,7 @@ fn help_lists_only_implemented_options() {
         "prove <file>",
         "emit",
         "--emit=ll",
+        "--strip-checks <mode>",
         "-o",
         "--link <library>",
         "--library",

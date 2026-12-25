@@ -10,8 +10,8 @@ use snake_compiler::interp;
 use snake_compiler::mir::Program;
 use snake_compiler::prove;
 use snake_compiler::{
-    compile_to_hir, compile_to_mir, emit_library_ll, emit_ll, emit_wasm_library_ll,
-    generate_rust_crate,
+    StripChecksMode, compile_to_hir, compile_to_mir, compile_to_mir_stripping, emit_library_ll,
+    emit_ll, emit_wasm_library_ll, generate_rust_crate,
 };
 
 const HELP: &str = "\
@@ -22,12 +22,12 @@ Usage:
 
 Commands:
   check <file>              Parse and type-check a .snake file
-  build <file> [-o <path>]  Compile a native executable (default output: a.out)
-  run <file>                Compile and run a native executable
+  build <file> [-o <path>] [--strip-checks <mode>]  Compile a native executable (default output: a.out)
+  run <file> [--strip-checks <mode>]  Compile and run a native executable
   trace <file>              Run the MIR interpreter; trace events go to stderr
   test <file> [-k <text>] [--list]  Run declared `test` blocks deterministically
   prove <file>              Report proof-lite verdicts for contracts
-  emit <file> --emit=ll     Print LLVM IR text and stop
+  emit <file> --emit=ll [--strip-checks <mode>]  Print LLVM IR text and stop
   runtime --host -o <path>  Write the host-compatible snake runtime archive
 
 Options:
@@ -41,6 +41,11 @@ Options:
                   freestanding wasm32 library module (requires `--library`;
                   default output `<stem>.wasm`)
   --emit=ll       Stage to emit for `emit` (only `ll` is supported)
+  --strip-checks <mode>  With `build`/`run`/`emit`: explicitly remove runtime
+                  contract/assert checks; `proved` strips only proof-lite-proved
+                  `ensures` checks, `all` strips every contract/assert/invariant
+                  check (bounds/overflow/leak traps stay). A note is written to
+                  stderr whenever this switch is used.
   -k <text>       With `test`: only run/list tests whose name contains <text>
                   (case-sensitive substring)
   --list          With `test`: list matching test names without running them
@@ -148,6 +153,7 @@ fn cmd_emit(args: &[String]) -> ExitCode {
     let mut emit_ll_flag = false;
     let mut library = false;
     let mut target: Option<BuildTarget> = None;
+    let mut strip_checks: Option<StripChecksMode> = None;
     let mut index = 0;
     while index < args.len() {
         let arg = args[index].as_str();
@@ -155,6 +161,23 @@ fn cmd_emit(args: &[String]) -> ExitCode {
             emit_ll_flag = true;
         } else if arg == "--library" {
             library = true;
+        } else if arg == "--strip-checks" {
+            index += 1;
+            let Some(value) = args.get(index) else {
+                eprintln!("error: `--strip-checks` requires a mode (`proved` or `all`)");
+                return ExitCode::from(2);
+            };
+            if strip_checks.is_some() {
+                eprintln!("error: `--strip-checks` specified more than once");
+                return ExitCode::from(2);
+            }
+            match parse_strip_checks_mode(value) {
+                Ok(mode) => strip_checks = Some(mode),
+                Err(message) => {
+                    eprintln!("error: {message}");
+                    return ExitCode::from(2);
+                }
+            }
         } else if arg == "--target" {
             index += 1;
             let Some(value) = args.get(index) else {
@@ -202,8 +225,9 @@ fn cmd_emit(args: &[String]) -> ExitCode {
         return ExitCode::from(2);
     }
 
-    match load_and_check(path) {
-        Ok(program) => {
+    match load_and_check_stripping(path, strip_checks) {
+        Ok((program, removed)) => {
+            report_strip(strip_checks, removed);
             if target == Some(BuildTarget::Wasm32) {
                 if let Err(message) = validate_wasm_program(&program) {
                     eprintln!("error: {message}");
@@ -423,11 +447,29 @@ fn cmd_build(args: &[String]) -> ExitCode {
     let mut library = false;
     let mut rust_crate: Option<PathBuf> = None;
     let mut target: Option<BuildTarget> = None;
+    let mut strip_checks: Option<StripChecksMode> = None;
     let mut index = 0;
     while index < args.len() {
         let arg = args[index].as_str();
         if arg == "--library" {
             library = true;
+        } else if arg == "--strip-checks" {
+            index += 1;
+            let Some(value) = args.get(index) else {
+                eprintln!("error: `--strip-checks` requires a mode (`proved` or `all`)");
+                return ExitCode::from(2);
+            };
+            if strip_checks.is_some() {
+                eprintln!("error: `--strip-checks` specified more than once");
+                return ExitCode::from(2);
+            }
+            match parse_strip_checks_mode(value) {
+                Ok(mode) => strip_checks = Some(mode),
+                Err(message) => {
+                    eprintln!("error: {message}");
+                    return ExitCode::from(2);
+                }
+            }
         } else if arg == "--target" {
             index += 1;
             let Some(value) = args.get(index) else {
@@ -538,10 +580,11 @@ fn cmd_build(args: &[String]) -> ExitCode {
         None => PathBuf::from("a.out"),
     };
 
-    let program = match load_and_check(path) {
-        Ok(program) => program,
+    let (program, removed) = match load_and_check_stripping(path, strip_checks) {
+        Ok(loaded) => loaded,
         Err(code) => return code,
     };
+    report_strip(strip_checks, removed);
     if let Some(crate_dir) = rust_crate {
         let stem = std::path::Path::new(path)
             .file_stem()
@@ -624,15 +667,16 @@ fn build_rust_crate(program: &Program, stem: &str, crate_dir: &std::path::Path) 
 }
 
 fn cmd_run(args: &[String]) -> ExitCode {
-    let (path, links) = match parse_run_args(args) {
+    let (path, links, strip_checks) = match parse_run_args(args) {
         Ok(parsed) => parsed,
         Err(code) => return code,
     };
-    let hir = match load_and_check(path) {
-        Ok(hir) => hir,
+    let (program, removed) = match load_and_check_stripping(path, strip_checks) {
+        Ok(loaded) => loaded,
         Err(code) => return code,
     };
-    let ir = emit_ll(&hir);
+    report_strip(strip_checks, removed);
+    let ir = emit_ll(&program);
     // Native `run` without `--link` executes the cached executable directly on
     // a cache hit (D030); linked builds keep the temporary-file path.
     let cached = if links.is_empty() {
@@ -670,10 +714,13 @@ fn cmd_run(args: &[String]) -> ExitCode {
     }
 }
 
-/// Parse `run <file> [--link <archive>]...`.
-fn parse_run_args(args: &[String]) -> Result<(&str, Vec<PathBuf>), ExitCode> {
+/// Parse `run <file> [--link <archive>]... [--strip-checks <mode>]`.
+fn parse_run_args(
+    args: &[String],
+) -> Result<(&str, Vec<PathBuf>, Option<StripChecksMode>), ExitCode> {
     let mut file: Option<&str> = None;
     let mut links = Vec::new();
+    let mut strip_checks: Option<StripChecksMode> = None;
     let mut index = 0;
     while index < args.len() {
         let arg = args[index].as_str();
@@ -684,6 +731,23 @@ fn parse_run_args(args: &[String]) -> Result<(&str, Vec<PathBuf>), ExitCode> {
                 return Err(ExitCode::from(2));
             };
             links.push(PathBuf::from(value));
+        } else if arg == "--strip-checks" {
+            index += 1;
+            let Some(value) = args.get(index) else {
+                eprintln!("error: `--strip-checks` requires a mode (`proved` or `all`)");
+                return Err(ExitCode::from(2));
+            };
+            if strip_checks.is_some() {
+                eprintln!("error: `--strip-checks` specified more than once");
+                return Err(ExitCode::from(2));
+            }
+            match parse_strip_checks_mode(value) {
+                Ok(mode) => strip_checks = Some(mode),
+                Err(message) => {
+                    eprintln!("error: {message}");
+                    return Err(ExitCode::from(2));
+                }
+            }
         } else if arg.starts_with('-') {
             eprintln!("error: unknown option `{arg}`");
             return Err(ExitCode::from(2));
@@ -699,7 +763,26 @@ fn parse_run_args(args: &[String]) -> Result<(&str, Vec<PathBuf>), ExitCode> {
         eprintln!("error: `run` requires a source file");
         return Err(ExitCode::from(2));
     };
-    Ok((file, links))
+    Ok((file, links, strip_checks))
+}
+
+fn parse_strip_checks_mode(value: &str) -> Result<StripChecksMode, String> {
+    match value {
+        "proved" => Ok(StripChecksMode::Proved),
+        "all" => Ok(StripChecksMode::All),
+        other => Err(format!(
+            "unknown --strip-checks mode `{other}` (expected `proved` or `all`)"
+        )),
+    }
+}
+
+fn report_strip(mode: Option<StripChecksMode>, removed: usize) {
+    if let Some(mode) = mode {
+        eprintln!(
+            "note: --strip-checks={} removed {removed} runtime check(s)",
+            mode.as_str()
+        );
+    }
 }
 
 /// Parse a command that takes exactly one source file and no options.
@@ -732,8 +815,19 @@ fn read_source(path: &str) -> Result<String, ExitCode> {
 }
 
 fn load_and_check(path: &str) -> Result<Program, ExitCode> {
+    load_and_check_stripping(path, None).map(|(program, _)| program)
+}
+
+fn load_and_check_stripping(
+    path: &str,
+    strip: Option<StripChecksMode>,
+) -> Result<(Program, usize), ExitCode> {
     let source = read_source(path)?;
-    compile_to_mir(&source, path).map_err(|error| {
+    let result = match strip {
+        Some(mode) => compile_to_mir_stripping(&source, path, mode),
+        None => compile_to_mir(&source, path).map(|program| (program, 0)),
+    };
+    result.map_err(|error| {
         eprint!("{}", error.render());
         ExitCode::from(1)
     })

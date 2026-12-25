@@ -1,0 +1,4 @@
+def main():
+    x = 0
+    assert x == 1
+    print("after")

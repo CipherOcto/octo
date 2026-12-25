@@ -210,9 +210,16 @@ def main():
   fragment; overflow traps remain separately enforced. `failed` means the
   solver found a satisfying counterexample model to the obligation under the
   path and `requires` assumptions.
-- Runtime contract checks stay in the binary: proof verdicts never strip or
-  alter lowered checks. An explicit strip switch is deferred to M4 and must
-  never act silently.
+- Runtime contract checks stay in the binary by default: proof verdicts never
+  strip or alter lowered checks. The explicit `--strip-checks <proved|all>`
+  switch (D032, on `build`/`run`/`emit`) can remove checks: `proved` removes
+  only `ensures` checks whose proof-lite verdict is `proved` (matched by
+  function and clause span), while `all` removes every lowered
+  contract/invariant/assert `Check`; arithmetic-overflow, list-bounds, and
+  leak traps always remain, and interpreter paths stay fully checked. The
+  switch is never silent: it prints
+  `note: --strip-checks=<mode> removed <N> runtime check(s)` to stderr even
+  when `N` is 0.
 
 ### 3.5 Rust interop boundary
 
@@ -499,6 +506,7 @@ source(s) + imports/prelude
       tests/m0.rs               # file-based run/ui/IR harness + CLI checks
       tests/cache.rs            # warm executable cache hit/miss/env/bypass tests
       tests/baseline.rs         # ignored timing harness (no assertions)
+      tests/strip.rs            # --strip-checks IR/runtime/usage tests
       tests/oracle.rs           # interpreter vs native differential suite
       tests/trace.rs            # trace-mode golden tests
       tests/prove.rs            # proof-lite verdict golden tests
@@ -679,11 +687,22 @@ Resolved during the M4.3 test-ergonomics slice (rationale in
   order, no-match filter is exit 2 with an explicit error, summary covers only
   selected tests, usage errors exit 2, no parser/HIR/MIR change (D031).
 
+Resolved during the M4.4 check-stripping slice (rationale in
+`docs/decisions.md`):
+
+- Explicit `--strip-checks <proved|all>` on `build`/`run`/`emit`: `proved`
+  strips only proof-lite-proved `ensures` checks, `all` strips all
+  contract/invariant/assert checks; requires/unknown/failed ensures, asserts
+  (under `proved`), overflow/bounds/leak traps, and interpreter paths remain;
+  a stderr note with the removed count is always printed; usage errors exit 2
+  (D032).
+
 Still open for later milestones:
 
 - Struct method syntax and closures (deferred beyond M3).
 - User-defined generics and monomorphization (deferred beyond M3).
-- Separate CFG MIR, check stripping switch, package manifest/module object
-  cache, formatter, and CI matrix (M4). Test filtering/listing is done (D031).
+- Separate CFG MIR, package manifest/module object cache, formatter, and CI
+  matrix (M4). Test filtering/listing (D031) and check stripping (D032) are
+  done.
 - WASI, standalone wasm executables, wasm host imports/JS glue, and wasm
   optimization work (deferred beyond D029).

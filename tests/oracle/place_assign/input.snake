@@ -1,0 +1,65 @@
+struct Inner:
+    v: Int
+
+struct Point:
+    x: Int
+    y: Int
+
+struct Bag:
+    label: Str
+    nums: List[Int]
+    inner: Inner
+
+def Point.bump(self: mut ref Point, dx: Int):
+    self.x = self.x + dx
+
+def Point.zero_x(self: Point):
+    self.x = 0
+
+def reset(p: mut ref Point):
+    p.x = 0
+    p.y = 1
+
+def bump_index(i: mut ref Int) -> Int:
+    i = i + 1
+    return 0
+
+def main():
+    p = Point(1, 2)
+    p.x = 5
+    print(p.x + p.y)
+    p.bump(3)
+    print(p.x)
+    reset(p)
+    print(p.x + p.y)
+    q = Point(7, 8)
+    q.zero_x()
+    print(q.x + q.y)
+    inner = Inner(4)
+    inner.v = 9
+    print(inner.v)
+    b = Bag("old", [1, 2], Inner(3))
+    b.label = "new" + "!"
+    print(b.label)
+    b.nums[1] = 20
+    print(b.nums[0] + b.nums[1])
+    b.inner.v = 42
+    print(b.inner.v)
+    replacement = "moved" + "!"
+    b.label = replacement
+    print(b.label)
+    xs = [10, 20, 30]
+    xs[0] = 1
+    xs[2] = xs[0] + xs[1]
+    print(xs[0] + xs[1] + xs[2])
+    i = 0
+    ys = [100, 200]
+    ys[i] = bump_index(i)
+    print(i)
+    print(ys[0] + ys[1])
+    a = "a" + ""
+    c = "b" + ""
+    names: List[Str] = [a, c]
+    z = "z" + ""
+    names[0] = z
+    print(names[0] + names[1])

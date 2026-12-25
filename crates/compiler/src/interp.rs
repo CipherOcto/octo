@@ -228,6 +228,119 @@ impl<'a> Interpreter<'a> {
         }
     }
 
+    fn place_text(&self, place: &Place, function: &mir::Function, env: &[Slot]) -> String {
+        match place {
+            Place::Local(id) => function.locals[*id as usize].name.clone(),
+            Place::Field {
+                base,
+                base_ty,
+                field,
+            } => {
+                let base_text = self.place_text(base, function, env);
+                let field_name = match base_ty {
+                    Ty::Struct(name) => self
+                        .defs
+                        .struct_def(name)
+                        .and_then(|def| def.fields.get(*field))
+                        .map(|f| f.name.clone())
+                        .unwrap_or_else(|| format!("?{field}")),
+                    _ => format!("?{field}"),
+                };
+                format!("{base_text}.{field_name}")
+            }
+            Place::Index { base, index, .. } => {
+                let base_text = self.place_text(base, function, env);
+                let index_text = match index {
+                    Operand::Int(value) => value.to_string(),
+                    Operand::Bool(value) => value.to_string(),
+                    Operand::StrLit(value) => format!("{value:?}"),
+                    Operand::Local(id) => self.read_local(env, *id).display_trace(self.defs),
+                    Operand::Unit => "None".to_string(),
+                };
+                format!("{base_text}[{index_text}]")
+            }
+        }
+    }
+
+    fn log_place_assign(
+        &mut self,
+        function: &mir::Function,
+        place: &Place,
+        env: &[Slot],
+        depth: usize,
+        value_text: &str,
+    ) {
+        let name = self.place_text(place, function, env);
+        let locals = self.format_locals(function, env);
+        let line = format!(
+            "{}assign {name} = {value_text} | locals: {locals}",
+            Self::indent(depth)
+        );
+        self.trace_line(&line);
+    }
+
+    fn with_place_mut(
+        &mut self,
+        place: &Place,
+        env: &[Slot],
+        f: &mut dyn FnMut(&mut Value) -> Result<(), Trap>,
+    ) -> Result<(), Trap> {
+        match place {
+            Place::Local(id) => {
+                let mut slot = env[*id as usize].borrow_mut();
+                match slot.as_mut() {
+                    Some(value) => f(value),
+                    None => Ok(()),
+                }
+            }
+            Place::Field { base, field, .. } => {
+                let field = *field;
+                let mut inner = |base_value: &mut Value| -> Result<(), Trap> {
+                    match base_value {
+                        Value::Struct { fields, .. } => match fields.get_mut(field) {
+                            Some(value) => f(value),
+                            None => Ok(()),
+                        },
+                        _ => Ok(()),
+                    }
+                };
+                self.with_place_mut(base, env, &mut inner)
+            }
+            Place::Index {
+                base, index, span, ..
+            } => {
+                let index_value = self.eval_operand(index, env)?;
+                let Value::Int(index) = index_value else {
+                    return Err(Trap::new(TrapKind::IndexOutOfBounds, *span));
+                };
+                let span = *span;
+                let mut inner = |base_value: &mut Value| -> Result<(), Trap> {
+                    match base_value {
+                        Value::List(items) => {
+                            if index < 0 || (index as usize) >= items.len() {
+                                return Err(Trap::new(TrapKind::IndexOutOfBounds, span));
+                            }
+                            f(&mut items[index as usize])
+                        }
+                        _ => Err(Trap::new(TrapKind::IndexOutOfBounds, span)),
+                    }
+                };
+                self.with_place_mut(base, env, &mut inner)
+            }
+        }
+    }
+
+    fn assign_place(&mut self, place: &Place, value: Value, env: &[Slot]) -> Result<(), Trap> {
+        let mut pending = Some(value);
+        let mut set = |slot: &mut Value| -> Result<(), Trap> {
+            if let Some(value) = pending.take() {
+                *slot = value;
+            }
+            Ok(())
+        };
+        self.with_place_mut(place, env, &mut set)
+    }
+
     fn log_assign(&mut self, function: &mir::Function, env: &[Slot], local: u32, depth: usize) {
         let local_def = &function.locals[local as usize];
         if local_def.hidden {
@@ -353,6 +466,15 @@ impl<'a> Interpreter<'a> {
                 *env[*local as usize].borrow_mut() = Some(result);
                 if self.trace.is_some() {
                     self.log_assign(function, env, *local, depth);
+                }
+                Ok(Flow::Normal)
+            }
+            Stmt::AssignPlace { place, value, .. } => {
+                let result = self.eval_rvalue(value, function, env, depth)?;
+                let value_text = result.display_trace(self.defs);
+                self.assign_place(place, result, env)?;
+                if self.trace.is_some() {
+                    self.log_place_assign(function, place, env, depth, &value_text);
                 }
                 Ok(Flow::Normal)
             }

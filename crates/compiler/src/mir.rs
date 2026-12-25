@@ -213,6 +213,13 @@ pub enum Stmt {
         local: LocalId,
         value: RValue,
     },
+    /// Store into a field or list-element place, dropping the previous value
+    /// first when the place type is affine (D038).
+    AssignPlace {
+        place: Place,
+        ty: Ty,
+        value: RValue,
+    },
     Expr(RValue),
     Drop(LocalId),
     Return {

@@ -248,6 +248,13 @@ pub enum Stmt {
         expr: Expr,
         span: Span,
     },
+    /// Assignment into a field or list-element place chain rooted at a local
+    /// or reference parameter (D038).
+    AssignPlace {
+        target: Expr,
+        value: Expr,
+        span: Span,
+    },
     /// Expression statement (a call whose result is discarded).
     Expr(Expr),
     Return {
@@ -313,6 +320,24 @@ pub struct Expr {
     /// For binary/unary expressions this is the operator's span (used by
     /// runtime traps); for indexing it is the `[` span.
     pub span: Span,
+}
+
+impl Expr {
+    /// Return the root local expression of a place chain (field/index bases).
+    pub fn place_root(&self) -> Option<&Expr> {
+        match &self.kind {
+            ExprKind::Local(_) => Some(self),
+            ExprKind::Field { base, .. } | ExprKind::Index { base, .. } => base.place_root(),
+            _ => None,
+        }
+    }
+
+    pub fn place_root_local(&self) -> Option<LocalId> {
+        match self.place_root().map(|root| &root.kind) {
+            Some(ExprKind::Local(id)) => Some(*id),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

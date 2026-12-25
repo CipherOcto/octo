@@ -293,7 +293,36 @@ machinery without introducing a second semantics or dynamic dispatch.
   fixture sweep, and full workspace tests pass; `cargo fmt --all -- --check`
   is clean.
 - Deferred: closures, associated/static methods, enum methods, traits,
-  operator overloading, field/index assignment, and user generics.
+  operator overloading, and user generics (field/index assignment was added
+  in M3.10/D038).
+
+## M3.10 — Field and list-element place assignment (D038) — complete
+
+Goal: let locals and references mutate aggregate fields and list elements
+without adding compound assignment or a second execution path.
+
+- `p.x = v`, `p.inner.x = v`, `xs[i] = v`, `b.nums[i] = v`, and
+  `self.x = v` in methods; targets must be place chains rooted in a local or
+  reference parameter. Non-place targets are `E0001`; immutable-reference
+  roots are `E0006`; wrong types are `E0004`.
+- RHS is evaluated before target index expressions; old affine field/element
+  values drop before the new value is stored; copy places skip drops; affine
+  RHS moves and the root drops the stored value at scope exit. List bounds
+  traps keep the `[` span. `mut ref` parameters and methods can mutate fields;
+  value receivers mutate their local copy.
+- HIR `Stmt::AssignPlace` lowers to one MIR `Stmt::AssignPlace { place, ty,
+  value }`; LLVM computes place pointers (`GEP` into struct/reference storage,
+  bounds check + element `GEP`) and drops old affine values; the interpreter
+  mutates shared ref slots and logs place-assignment trace events; proof-lite
+  treats it as out of fragment (`tests/prove/place_unknown`).
+- Exit (measured 2026-12-25): parser/resolver tests, `tests/run/place_assign`,
+  `tests/oracle/place_assign`, `tests/oracle/place_bounds`, UI diagnostics
+  `place_assign_immutable`/`place_assign_borrow`/`place_assign_type`/
+  `place_assign_target`, exact IR snapshot `tests/ui/ir_place_assign`, trace
+  golden `tests/trace/place_assign`, prove golden `place_unknown`, formatter
+  sweep, and full workspace tests pass; `cargo fmt --all -- --check` is clean.
+- Deferred: compound assignment, destructuring/swap, mutation through
+  temporaries/call results, custom containers/indexing.
 
 ## M4 — Packaging and polish
 

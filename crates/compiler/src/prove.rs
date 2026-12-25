@@ -535,6 +535,25 @@ impl<'a> ExecCtx<'a> {
                     ..Flow::default()
                 }
             }
+            Stmt::AssignPlace { target, .. } => {
+                let root = target.place_root_local();
+                let normal = states
+                    .into_iter()
+                    .map(|mut state| {
+                        if !state.ok {
+                            return state;
+                        }
+                        if let Some(id) = root {
+                            state.env.remove(&id);
+                        }
+                        state.unknown()
+                    })
+                    .collect();
+                Flow {
+                    normal,
+                    ..Flow::default()
+                }
+            }
             Stmt::Expr(expr) => {
                 let mut normal = Vec::new();
                 let harmless = match &expr.kind {
@@ -841,6 +860,11 @@ fn collect_modified_stmts(stmts: &[Stmt], out: &mut BTreeSet<u32>) {
             }
             Stmt::Assign { local, .. } => {
                 out.insert(*local as u32);
+            }
+            Stmt::AssignPlace { target, .. } => {
+                if let Some(local) = target.place_root_local() {
+                    out.insert(local);
+                }
             }
             Stmt::If {
                 then_body,

@@ -1410,6 +1410,21 @@ impl Codegen<'_> {
                 self.emit_assign(*local, value, function);
                 false
             }
+            Stmt::AssignPlace { place, ty, value } => {
+                let new_val = self
+                    .emit_rvalue(value, function)
+                    .expect("place assignment RHS produces a value");
+                let ptr = self.emit_place_ptr(place, function);
+                if !self.defs.is_copy(ty) {
+                    let ll = llvm_ty(ty);
+                    let old = self.new_temp();
+                    self.ins(&format!("{old} = load {ll}, ptr {ptr}"));
+                    self.emit_value_drop(ty, &old);
+                }
+                let ll = llvm_ty(ty);
+                self.ins(&format!("store {ll} {}, ptr {ptr}", new_val.value));
+                false
+            }
             Stmt::Expr(rv) => {
                 let _ = self.emit_rvalue(rv, function);
                 false
@@ -2177,6 +2192,60 @@ impl Codegen<'_> {
         Val {
             ty: elem_ty.clone(),
             value: loaded,
+        }
+    }
+
+    fn emit_place_ptr(&mut self, place: &Place, function: &mir::Function) -> String {
+        match place {
+            Place::Local(id) => self.emit_ref_ptr(*id, function),
+            Place::Field {
+                base,
+                base_ty,
+                field,
+            } => {
+                let base_ptr = self.emit_place_ptr(base, function);
+                let base_ll = llvm_ty(base_ty);
+                let ptr = self.new_temp();
+                self.ins(&format!(
+                    "{ptr} = getelementptr {base_ll}, ptr {base_ptr}, i32 0, i32 {field}"
+                ));
+                ptr
+            }
+            Place::Index {
+                base,
+                base_ty,
+                index,
+                elem_ty,
+                span,
+            } => {
+                let base_ptr = self.emit_place_ptr(base, function);
+                let base_ll = llvm_ty(base_ty);
+                let list_val = self.new_temp();
+                self.ins(&format!("{list_val} = load {base_ll}, ptr {base_ptr}"));
+                let data = self.new_temp();
+                self.ins(&format!("{data} = extractvalue {base_ll} {list_val}, 0"));
+                let len = self.new_temp();
+                self.ins(&format!("{len} = extractvalue {base_ll} {list_val}, 1"));
+                let idx_val = self.emit_operand(index, function);
+                let idx = idx_val.value;
+                let ok = self.new_temp();
+                self.ins(&format!("{ok} = icmp ult i64 {idx}, {len}"));
+                let trap_label = self.new_label("bounds_trap");
+                let ok_label = self.new_label("bounds_ok");
+                self.ins(&format!(
+                    "br i1 {ok}, label %{ok_label}, label %{trap_label}"
+                ));
+                self.begin_block(&trap_label);
+                self.emit_trap(TrapKind::IndexOutOfBounds, *span);
+                self.ins("unreachable");
+                self.begin_block(&ok_label);
+                let elem_ll = llvm_ty(elem_ty);
+                let ep = self.new_temp();
+                self.ins(&format!(
+                    "{ep} = getelementptr {elem_ll}, ptr {data}, i64 {idx}"
+                ));
+                ep
+            }
         }
     }
 

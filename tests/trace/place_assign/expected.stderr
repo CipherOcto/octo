@@ -1,0 +1,5 @@
+call main() | locals: (none)
+assign p = Point(1, 2) | locals: p=Point(1, 2)
+assign p.x = 5 | locals: p=Point(5, 2)
+print 7
+return | locals: p=Point(5, 2)

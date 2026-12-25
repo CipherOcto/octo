@@ -1448,3 +1448,50 @@ Solution implemented in the driver/compiler:
   `cargo fmt --all -- --check` pass.
 - **Deferred:** closures, associated/static methods, enum methods, traits,
   operator overloading, field/index assignment, and user generics.
+
+## D038 — Field and list-element place assignment — 2026-12-25 — accepted, measured
+
+- **Surface:** `target = value` now accepts place chains rooted in a local
+  variable or reference parameter: fields (`p.x`), nested fields
+  (`b.inner.v`), list elements (`xs[i]`), mixed chains (`b.nums[1]`,
+  `xs[i].field`), and receiver fields in methods (`self.x = ...`). Existing
+  `name = value` and annotated declarations are unchanged. Compound assignment
+  (`+=`), destructuring/swap syntax, field/index assignment through temporary
+  or call results, and annotation on field/element targets remain unsupported.
+  Parser rejects non-place targets as `E0001`; resolver rejects type mismatches
+  (`E0004`), immutable reference roots (`E0006`), and borrow-checker rejects
+  roots that are borrowed or moved (`E0006`).
+- **Evaluation and ownership:** a place assignment evaluates the RHS expression
+  before evaluating target index expressions (locked by a
+  `bump_index(i)` oracle test: `ys[i] = bump_index(i)` increments `i` first,
+  then stores at the new index). The target's existing value is dropped before
+  the new value is stored when the place type is affine (for example replacing
+  a `Str`/`List` struct field or a `List[Str]` element); copy places skip the
+  drop. Moving an affine RHS into the place clears the source drop flag, and
+  the root local/parameter remains responsible for dropping the stored value
+  at scope exit. List-element targets retain the existing `[`-span bounds trap.
+  Assigning a field or element rooted in an immutable `ref` is rejected, as is
+  assigning while the root is borrowed (for example inside `for x in xs`) or
+  moved. `mut ref` parameters and `mut ref` methods can now mutate individual
+  fields; value receivers mutate only their local copy.
+- **IR/interpreter/proof:** HIR gains `Stmt::AssignPlace { target, value,
+  span }`; lowering emits one MIR `Stmt::AssignPlace { place, ty, value }`
+  after lowering the RHS and target index expressions. LLVM computes a real
+  place pointer (`GEP` into struct allocas/reference pointees, list buffer
+  bounds check + element `GEP`), loads/drops the old affine value, and stores
+  the new one. The MIR interpreter mutates the shared `Rc<RefCell<...>>` slot
+  through nested field/list chains and logs `assign <place> = <value>` trace
+  events. Proof-lite treats place assignment as out of fragment and marks
+  affected paths `unknown` (golden `tests/prove/place_unknown`).
+- **Tests (measured 2026-12-25):** parser test for field/index targets and
+  non-place rejection; resolver test for mutating methods/places and immutable
+  ref/type diagnostics; `tests/run/place_assign` and
+  `tests/oracle/place_assign` (methods, `mut ref`, nested fields, owned
+  `Str`/`List` replacement, affine list elements, RHS-before-index order);
+  oracle `tests/oracle/place_bounds` (native/interpreter bounds trap parity);
+  UI `place_assign_immutable`, `place_assign_borrow`, `place_assign_type`,
+  `place_assign_target`, and exact IR snapshot `tests/ui/ir_place_assign`;
+  trace golden `tests/trace/place_assign`; formatter fixture sweep covers new
+  fixtures; full workspace tests and `cargo fmt --all -- --check` pass.
+- **Deferred:** compound assignment, destructuring/swap, field/index mutation
+  through temporaries, custom containers/indexing, and user generics.

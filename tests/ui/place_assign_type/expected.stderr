@@ -1,0 +1,3 @@
+error[E0004]: cannot assign `Str` to target of type `Int`
+  --> tests/ui/place_assign_type/input.snake:6:11
+  help: variables have a fixed type once declared

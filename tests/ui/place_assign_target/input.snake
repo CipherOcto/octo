@@ -1,0 +1,8 @@
+struct Point:
+    x: Int
+
+def make() -> Point:
+    return Point(1)
+
+def main():
+    make().x = 2

@@ -637,6 +637,27 @@ impl<'a> Lowerer<'a> {
         });
     }
 
+    fn lower_place_assign(&mut self, target: &Expr, expr: &Expr, out: &mut Vec<Stmt>) {
+        // Assignment evaluates the RHS before evaluating target index
+        // expressions (D038); this matches the order of emitted statements.
+        let target_ty = target.ty.clone();
+        let lowered = self.lower_expr(expr, out);
+        let value = if self.is_copy(&target_ty) {
+            RValue::Copy(self.into_copy(lowered))
+        } else {
+            match self.into_owned(lowered) {
+                OwnedVal::Local(id) => RValue::MoveLocal(id),
+                OwnedVal::StrLit(value) => RValue::StrLit(value),
+            }
+        };
+        let place = self.lower_place(target, out);
+        out.push(Stmt::AssignPlace {
+            place,
+            ty: target_ty,
+            value,
+        });
+    }
+
     fn lower_return(&mut self, value: Option<&Expr>, span: Span, out: &mut Vec<Stmt>) {
         if let Some(expr) = value {
             self.push_raw_scope(Vec::new());
@@ -904,6 +925,9 @@ impl<'a> Lowerer<'a> {
                 self.pop_scope_into(out);
             }
             HirStmt::Assign { local, expr, .. } => self.lower_assign(*local, expr, out),
+            HirStmt::AssignPlace { target, value, .. } => {
+                self.lower_place_assign(target, value, out)
+            }
             HirStmt::Expr(expr) => {
                 let _ = self.lower_expr(expr, out);
             }

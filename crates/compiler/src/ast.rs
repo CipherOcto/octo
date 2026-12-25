@@ -142,6 +142,12 @@ pub enum Stmt {
         annotation: Option<TypeAnn>,
         value: Expr,
     },
+    /// Assignment to a field or list-element place chain (D038).
+    AssignPlace {
+        target: Expr,
+        value: Expr,
+        span: Span,
+    },
     /// Expression statement. The parser admits only calls.
     Expr(Expr),
     Return {

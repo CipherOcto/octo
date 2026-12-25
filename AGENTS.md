@@ -42,8 +42,24 @@ silently drift.
   receiver as the first argument (HIR `Type.method`, LLVM
   `@snake_fn_Type.method`); value receivers copy/move, `ref`/`mut ref`
   receivers require a variable and reuse call-scoped borrowing. Do not add
-  field/index assignment, static/enum methods, traits, closures, or dynamic
-  dispatch without a new recorded decision and tests.
+  static/enum methods, traits, closures, or dynamic dispatch without a new
+  recorded decision and tests.
+- **Places and assignment (D038):** `target = value` accepts field and
+  list-element place chains rooted in a local or reference parameter
+  (`p.x`, `p.inner.x`, `xs[i]`, `b.nums[1]`, `xs[i].field`, `self.x`).
+  Evaluation order is RHS first, then target index expressions; old affine
+  values are dropped before storing the new value and copy places skip the
+  drop; affine RHS moves clear the source drop flag and the root
+  local/parameter drops the stored value. Non-place targets are `E0001`;
+  assigning through an immutable `ref`, while the root is borrowed, or after
+  it moved is `E0006`; type mismatches are `E0004`; list-element bounds keep
+  the `[`-span trap. HIR `Stmt::AssignPlace` lowers to one MIR
+  `Stmt::AssignPlace { place, ty, value }`; LLVM computes place pointers
+  (`GEP` + bounds check), the interpreter mutates shared slots and logs
+  `assign <place> = <value>`, and proof-lite reports `unknown`. Do not add
+  compound assignment (`+=`), destructuring/swap, annotation on place
+  targets, custom indexing, or assignment through temporaries/call results
+  without a new recorded decision and tests.
 - **One LLVM backend.** LLVM IR is emitted as text and compiled by
   `clang-19` (or `SNAKE_CLANG`). Do not add inkwell/llvm-sys, Cranelift, a JIT,
   or a C99 backend. The freestanding wasm32 library target is part of the

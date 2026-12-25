@@ -235,6 +235,61 @@ impl Checker<'_> {
         }
     }
 
+    fn check_place_target(&mut self, expr: &Expr, state: &mut State) {
+        match &expr.kind {
+            ExprKind::Local(id) => {
+                if state.moved[*id as usize] {
+                    let name = self.local_name(*id);
+                    self.err(
+                        Code::Ownership,
+                        expr.span,
+                        format!("use of moved value `{name}`"),
+                        &format!(
+                            "clone it before moving: `{name}.clone()`, or pass it by reference with `ref`"
+                        ),
+                    );
+                }
+            }
+            ExprKind::Field { base, .. } => self.check_place_target(base, state),
+            ExprKind::Index { base, index, .. } => {
+                self.check_place_target(base, state);
+                self.check_expr(index, state, false);
+            }
+            _ => {}
+        }
+    }
+
+    fn check_place_assign(&mut self, target: &Expr, value: &Expr, state: &mut State) {
+        self.check_place_target(target, state);
+        if let Some(root) = target.place_root()
+            && let ExprKind::Local(id) = &root.kind
+        {
+            let local = self.function.locals[*id as usize].clone();
+            if matches!(local.kind, LocalKind::ParamRef { mutable: false }) {
+                self.err(
+                    Code::Ownership,
+                    root.span,
+                    format!(
+                        "cannot assign to `{}`: it is an immutable reference",
+                        local.name
+                    ),
+                    "declare the parameter as `mut ref T`",
+                );
+            } else if !local.kind.is_ref()
+                && (state.imm[*id as usize] > 0 || state.mutb[*id as usize] > 0)
+            {
+                self.err(
+                    Code::Ownership,
+                    root.span,
+                    format!("cannot assign to `{}` while it is borrowed", local.name),
+                    "finish the borrow first",
+                );
+            }
+        }
+        let moving = !self.defs.is_copy(&target.ty);
+        self.check_expr(value, state, moving);
+    }
+
     fn check_call(&mut self, callee: &Callee, args: &[Expr], state: &mut State) {
         match callee {
             Callee::Print | Callee::Len => {
@@ -374,6 +429,11 @@ impl Checker<'_> {
             Stmt::Assign { local, expr, span } => {
                 let mut state = state;
                 self.check_assign(*local, expr, *span, &mut state);
+                Outcome::normal(state)
+            }
+            Stmt::AssignPlace { target, value, .. } => {
+                let mut state = state;
+                self.check_place_assign(target, value, &mut state);
                 Outcome::normal(state)
             }
             Stmt::Expr(expr) => {

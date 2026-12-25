@@ -44,6 +44,12 @@ green with 54 compiler unit tests, 28 UI cases, 5 run cases, oracle (17
 cases), trace (4 cases), prove (6 cases), plus the same CLI suites listed
 above; the Clang 20/23 container legs have not been re-measured since D037.
 
+After D038 (field/list-element place assignment), the host `clang-19` 19.1.7
+leg was re-measured green with 56 compiler unit tests, 32 UI cases, 6 run
+cases, oracle (19 cases), trace (5 cases), prove (7 cases), plus the same CLI
+suites listed above through `./scripts/ci.sh clang-19`; the Clang 20/23
+container legs have not been re-measured since D036.
+
 `.github/workflows/ci.yml` runs the same gate on `ubuntu-24.04` with
 `apt.llvm.org/noble` packages for Clang 19, 20, and 23, Rust 1.96.0 with the
 wasm target, and Node 22. The workflow YAML was validated locally with

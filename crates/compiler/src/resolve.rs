@@ -1244,6 +1244,88 @@ impl<'a> FnCtx<'a> {
                     })
                 }
             }
+            Stmt::AssignPlace {
+                target,
+                value,
+                span,
+            } => {
+                let target_hir = self.resolve_expr(target, None)?;
+                let Some(root_id) = target_hir.place_root_local() else {
+                    self.diags.push(
+                        Diagnostic::new(
+                            Code::Type,
+                            target.span(),
+                            "assignment target must be a variable, field, or list element",
+                        )
+                        .with_hint("place assignment cannot target call results or literals"),
+                    );
+                    return None;
+                };
+                if matches!(
+                    target_hir.kind,
+                    hir::ExprKind::Local(_) | hir::ExprKind::EnumLit { .. }
+                ) {
+                    self.diags.push(
+                        Diagnostic::new(
+                            Code::Type,
+                            target.span(),
+                            "assignment target must be a variable, field, or list element",
+                        )
+                        .with_hint("place assignment cannot target call results or literals"),
+                    );
+                    return None;
+                }
+                let root = target_hir.place_root().expect("place root checked above");
+                let root_span = root.span;
+                let root_local = self.locals[root_id as usize].clone();
+                if matches!(root_local.kind, LocalKind::ParamRef { mutable: false }) {
+                    self.diags.push(
+                        Diagnostic::new(
+                            Code::Ownership,
+                            root_span,
+                            format!(
+                                "cannot assign to `{}`: it is an immutable reference",
+                                root_local.name
+                            ),
+                        )
+                        .with_hint("declare the parameter as `mut ref T`"),
+                    );
+                    return None;
+                }
+                let target_ty = target_hir.ty.clone();
+                let value_hir = self.resolve_expr(value, Some(&target_ty))?;
+                if value_hir.ty == Ty::None {
+                    self.diags.push(
+                        Diagnostic::new(
+                            Code::Type,
+                            value_hir.span,
+                            "cannot assign a value of type None",
+                        )
+                        .with_hint("call statements returning None cannot be used as values"),
+                    );
+                    return None;
+                }
+                if value_hir.ty != target_ty {
+                    self.diags.push(
+                        Diagnostic::new(
+                            Code::Type,
+                            value_hir.span,
+                            format!(
+                                "cannot assign `{}` to target of type `{}`",
+                                value_hir.ty.display(),
+                                target_ty.display()
+                            ),
+                        )
+                        .with_hint("variables have a fixed type once declared"),
+                    );
+                    return None;
+                }
+                Some(hir::Stmt::AssignPlace {
+                    target: target_hir,
+                    value: value_hir,
+                    span: *span,
+                })
+            }
             Stmt::Expr(expr) => Some(hir::Stmt::Expr(self.resolve_expr(expr, None)?)),
             Stmt::Return { value, span } => match self.ret_ty.clone() {
                 Ty::None => {
@@ -3881,6 +3963,70 @@ mod tests {
             diags
                 .iter()
                 .any(|d| d.code == Code::Name && d.message.contains("has no methods"))
+        );
+    }
+
+    #[test]
+    fn resolves_place_assignment_and_rejects_invalid_targets() {
+        let hir = resolve_str(
+            "struct Point:\n    x: Int\n    y: Int\n\ndef Point.move_x(self: mut ref Point, dx: Int):\n    self.x = self.x + dx\n\ndef main():\n    p = Point(1, 2)\n    p.x = 5\n    xs = [1, 2]\n    xs[0] = p.x\n    print(xs[0])\n",
+        )
+        .unwrap();
+        let mut found_method_place = false;
+        let mut found_main_place = false;
+        for function in &hir.functions {
+            fn has_place(stmts: &[hir::Stmt]) -> bool {
+                stmts.iter().any(|stmt| match stmt {
+                    hir::Stmt::AssignPlace { .. } => true,
+                    hir::Stmt::Block { body, .. }
+                    | hir::Stmt::If {
+                        then_body: body, ..
+                    } => has_place(body),
+                    _ => false,
+                })
+            }
+            if function.name == "Point.move_x" {
+                found_method_place = has_place(&function.body);
+                assert!(matches!(
+                    &function.locals[0].kind,
+                    LocalKind::ParamRef { mutable: true }
+                ));
+            }
+            if function.name == "main" {
+                found_main_place = has_place(&function.body);
+            }
+        }
+        assert!(found_method_place);
+        assert!(found_main_place);
+
+        let diags = resolve_str(
+            "struct Point:\n    x: Int\n\ndef f(p: ref Point):\n    p.x = 1\n\ndef main():\n    p = Point(1)\n    f(p)\n    print(p.x)\n",
+        )
+        .unwrap_err();
+        assert!(
+            diags
+                .iter()
+                .any(|d| d.code == Code::Ownership && d.message.contains("immutable reference"))
+        );
+
+        let diags = resolve_str(
+            "struct Point:\n    x: Int\n\ndef Point.bad(self: ref Point):\n    self.x = 1\n\ndef main():\n    p = Point(1)\n    print(p.x)\n",
+        )
+        .unwrap_err();
+        assert!(
+            diags
+                .iter()
+                .any(|d| d.code == Code::Ownership && d.message.contains("immutable reference"))
+        );
+
+        let diags = resolve_str(
+            "struct Point:\n    x: Int\n\ndef main():\n    p = Point(1)\n    p.x = \"oops\"\n",
+        )
+        .unwrap_err();
+        assert!(
+            diags
+                .iter()
+                .any(|d| d.code == Code::Type && d.message.contains("cannot assign `Str`"))
         );
     }
 

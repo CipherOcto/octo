@@ -12,6 +12,7 @@
 //! type       := "ref" type | "mut" "ref" type | IDENT ("[" type ("," type)* "]")?
 //! statement  := IDENT ":" type "=" expr NEWLINE
 //!             | IDENT "=" expr NEWLINE
+//!             | place "=" expr NEWLINE
 //!             | call NEWLINE | methodcall NEWLINE
 //!             | "return" expr? NEWLINE
 //!             | "if" expr ":" block ("elif" expr ":" block)* ("else" ":" block)?
@@ -828,6 +829,35 @@ impl<'a> Parser<'a> {
             }
             _ => {
                 let expr = self.parse_expr()?;
+                if self.at(&TokenKind::Assign) {
+                    if !expr.is_place() {
+                        return Err(Diagnostic::new(
+                            Code::Syntax,
+                            expr.span(),
+                            "assignment target must be a variable, field, or list element",
+                        )
+                        .with_hint("place assignment cannot target call results or literals"));
+                    }
+                    let span = self.bump().span; // `=`
+                    let value = self.parse_expr()?;
+                    if !self.at(&TokenKind::Newline) {
+                        return Err(self.unexpected("newline after assignment"));
+                    }
+                    self.bump();
+                    return match expr {
+                        Expr::Ident(name, name_span) => Ok(Stmt::Assign {
+                            name,
+                            name_span,
+                            annotation: None,
+                            value,
+                        }),
+                        target => Ok(Stmt::AssignPlace {
+                            target,
+                            value,
+                            span,
+                        }),
+                    };
+                }
                 if !matches!(expr, Expr::Call(_) | Expr::MethodCall { .. }) {
                     return Err(Diagnostic::new(
                         Code::Syntax,
@@ -1334,6 +1364,35 @@ mod tests {
         assert_eq!(method.method_of.as_deref(), Some("Point"));
         assert_eq!(method.params[0].name, "self");
         assert!(program.functions[1].method_of.is_none());
+    }
+
+    #[test]
+    fn parses_place_assignment_targets() {
+        let program = parse_str(
+            "struct Point:\n    x: Int\n    y: Int\n\ndef main():\n    p = Point(1, 2)\n    p.x = 5\n    xs = [1, 2]\n    xs[0] = p.x\n",
+        )
+        .unwrap();
+        let body = &program.functions[0].body;
+        assert!(matches!(
+            &body[1],
+            Stmt::AssignPlace {
+                target: Expr::Field { field, .. },
+                ..
+            } if field == "x"
+        ));
+        assert!(matches!(
+            &body[3],
+            Stmt::AssignPlace {
+                target: Expr::Index { .. },
+                ..
+            }
+        ));
+        let err = parse_str(
+            "struct Point:\n    x: Int\n\ndef make() -> Point:\n    return Point(1)\n\ndef main():\n    make().x = 2\n",
+        )
+        .unwrap_err();
+        assert_eq!(err.code, Code::Syntax);
+        assert!(err.message.contains("assignment target"));
     }
 
     #[test]

@@ -1,7 +1,9 @@
 # Design: snake (working name)
 
-Status: M0–M3 plus bidirectional Rust-interop slices (C ABI and pinned native
-Rust ABI, including a generated native Rust crate) implemented (2026-12-25). This
+Status: M0–M3, bidirectional Rust-interop slices (C ABI and pinned native
+Rust ABI, including a generated native Rust crate), freestanding wasm32,
+M4 packaging/polish, struct methods, and place assignment implemented
+(2026-12-25). This
 document is normative for the prototype; decisions that settle open questions
 are recorded in `docs/decisions.md` and summarized in `docs/handover.md`.
 
@@ -119,10 +121,15 @@ def main():
   type, methods cannot be exported, and `.clone()` is a reserved method name.
   Receiver modes reuse value/`ref`/`mut ref` rules (a `ref`/`mut ref` receiver
   requires a variable at the call site), and methods desugar to ordinary
-  function calls with the receiver as the first argument. Indexing and field
-  reads are read-only; field/index assignment is not supported (a `mut ref`
-  method may reassign the whole `self`). Closures, associated/static methods,
-  enum methods, and traits are deferred beyond M3.
+  function calls with the receiver as the first argument. Reading fields and
+  elements is non-owning; assignment targets may be place chains rooted in a
+  variable or reference parameter (`p.x = v`, `xs[i] = v`, `b.inner.v = v`,
+  `self.x = v` in methods, D038). A place assignment evaluates the RHS before
+  target index expressions, drops the old affine value before storing, and is
+  rejected for immutable-reference, borrowed, or moved roots. `mut ref`
+  parameters/methods can mutate fields; value receivers mutate only their
+  local copy. Compound assignment, destructuring/swap, closures,
+  associated/static methods, enum methods, and traits are deferred beyond M3.
 
 ### 3.2 Types and values
 
@@ -179,6 +186,15 @@ def main():
   takes a call-scoped borrow of a variable or another reference parameter,
   with the same `E0006` mutability rules. No runtime method table or dynamic
   dispatch exists.
+- Place assignment (D038) targets field/list-element chains rooted in a local
+  or reference parameter. The RHS is evaluated before target index
+  expressions; the target's previous affine value is dropped before the new
+  value is stored; copy places skip the drop. Storing an affine RHS moves it
+  (clearing the source drop flag), and the root local/parameter drops the
+  stored value at scope exit. Assigning through an immutable `ref`, while the
+  root is borrowed, or after it was moved is `E0006`; non-place targets are
+  `E0001`; type mismatches are `E0004`. List-element bounds traps keep the
+  `[` span. Proof-lite treats place assignment as out of fragment.
 - No GC. Drop of owned values is deterministic at scope exit in reverse
   declaration order, including early `return`, `break`, and `continue`; match
   bindings drop at arm exit; moved-from locals do not drop again; value
@@ -637,8 +653,9 @@ path in trap strings) and snapshotted exactly.
 - Async, traits/macros, rich stdlib, package registry, formatter reflow/config
   polish, general C FFI beyond the narrow Rust/C-ABI and pinned native Rust ABI bridge
   in §3.5, GPU/AI features; user-defined generics, closures, traits,
-  associated/static or enum methods, operator overloading, and field/index
-  assignment. WASI, standalone wasm executables/`@main`/stdout, host
+  associated/static or enum methods, operator overloading, compound
+  assignment, destructuring/swap syntax, and custom indexing. WASI, standalone
+  wasm executables/`@main`/stdout, host
   imports or wasm-bindgen-style JS glue, multi-value/SIMD/LTO wasm tuning,
   and the native Rust ABI on wasm are deferred beyond the freestanding wasm32
   library slice (D029). Manifest-driven Cargo automation, a first-party ABI
@@ -801,16 +818,26 @@ Resolved during the post-M4 struct method slice (rationale in
   mut ref Type, ...):` declarations on user structs, called as
   `value.method(args)`, desugaring to ordinary function calls with the
   receiver first; receiver modes reuse value/ref/mut-ref borrowing rules;
-  methods cannot be exported, `.clone()` is reserved, and field/index
-  assignment, static/enum methods, closures, and traits remain deferred
-  (D037).
+  methods cannot be exported, `.clone()` is reserved, and static/enum methods,
+  closures, and traits remain deferred (D037).
+
+Resolved during the post-M4 place-assignment slice (rationale in
+`docs/decisions.md`):
+
+- Field and list-element place chains rooted in a local or reference parameter
+  are assignable (`p.x = v`, `xs[i] = v`, `b.inner.v = v`, `self.x = v`);
+  RHS is evaluated before target index expressions, old affine values drop
+  before store, affine RHS moves, and immutable-ref/borrowed/moved roots are
+  rejected. Lowering emits one MIR `Stmt::AssignPlace`; LLVM uses place
+  pointers (`GEP` + bounds check) and the interpreter mutates shared slots;
+  proof-lite marks it out of fragment (D038).
 
 Still open for later milestones:
 
 - Closures.
 - User-defined generics and monomorphization (deferred beyond M3).
-- Associated/static methods, enum methods, traits, operator overloading, and
-  field/index assignment.
+- Associated/static methods, enum methods, traits, operator overloading,
+  compound assignment (`+=`), destructuring/swap, and custom indexing.
 - Separate CFG MIR and module object cache (needs module boundaries).
 - M4 packaging/polish items are complete; see `docs/plan.md` §M4.
 - WASI, standalone wasm executables, wasm host imports/JS glue, and wasm

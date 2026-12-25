@@ -34,9 +34,10 @@
 //!   `failed` counterexample that still depends on an opaque content
 //!   predicate is conservatively reported `unknown` (D082); opaque predicates
 //!   are keyed by canonical origin pairs so repeated and symmetric
-//!   comparisons share one predicate (D083), and predicates that equate one
-//!   origin to distinct literal contents carry conflict implications so two
-//!   different literals cannot both equal that origin (D085).
+//!   comparisons share one predicate (D083), and equality congruence/
+//!   transitivity axioms over up to twelve enrolled origins propagate chains
+//!   and shared-literal equalities while subsuming the literal-conflict
+//!   implications (D085/D086).
 //!   Constant-index reads of parameter lists produce deterministic
 //!   arbitrary element symbols for modeled scalar element types (D061),
 //!   `Option`/`Result`/enum elements use deterministic variant
@@ -665,11 +666,20 @@ fn list_index_bound(list: &ListVal, index: usize, bounds: &mut Vec<BF>) -> Optio
     Some(())
 }
 
+/// Maximum number of distinct string content origins enrolled in the
+/// equality-congruence axiom closure (D086). Origins beyond the cap still get
+/// interned opaque pair predicates, but no transitive axioms are generated
+/// for them, which is sound but leaves those obligations `unknown`.
+const MAX_STR_ORIGINS: usize = 12;
+
 /// Fresh symbolic id allocator plus deterministic opaque string-content
-/// predicates keyed by canonical origin pairs (D082/D083).
+/// predicates keyed by canonical origin pairs (D082/D083) and the global
+/// equality-congruence axioms over enrolled origins (D086).
 struct Fresh {
     next: u32,
     opaque: BTreeMap<(StrOrigin, StrOrigin), LinVar>,
+    origins: Vec<StrOrigin>,
+    axioms: Vec<BF>,
 }
 
 impl Fresh {
@@ -677,6 +687,8 @@ impl Fresh {
         Self {
             next,
             opaque: BTreeMap::new(),
+            origins: Vec::new(),
+            axioms: Vec::new(),
         }
     }
 
@@ -700,49 +712,81 @@ impl Fresh {
         id
     }
 
-    /// Intern an opaque predicate for `left`/`right` and return implication
-    /// constraints against existing predicates that share one non-literal
-    /// origin but compare it to a different literal string (D085). Two
-    /// distinct literal contents cannot both equal the same origin.
-    fn opaque_var_with_conflicts(
-        &mut self,
-        left: &StrOrigin,
-        right: &StrOrigin,
-    ) -> (LinVar, Vec<BF>) {
-        let var = self.opaque_var(left, right);
-        let key = if left <= right {
-            (left.clone(), right.clone())
-        } else {
-            (right.clone(), left.clone())
-        };
-        let (anchor, literal) = match &key {
-            (StrOrigin::Lit(literal), other) if !matches!(other, StrOrigin::Lit(_)) => {
-                (other, literal)
-            }
-            (other, StrOrigin::Lit(literal)) if !matches!(other, StrOrigin::Lit(_)) => {
-                (other, literal)
-            }
-            _ => return (var, Vec::new()),
-        };
-        let mut conflicts = BTreeSet::new();
-        for ((other_left, other_right), &other_var) in &self.opaque {
-            if other_var == var {
-                continue;
-            }
-            let other_literal = match (other_left, other_right) {
-                (StrOrigin::Lit(literal), other) if other == anchor => literal,
-                (other, StrOrigin::Lit(literal)) if other == anchor => literal,
-                _ => continue,
-            };
-            if other_literal != literal {
-                conflicts.insert(other_var);
+    /// Boolean equality formula for one origin pair: identical origins and
+    /// equal literal contents are concrete constants, different literals are
+    /// false, and any other pair is its interned opaque predicate (D083).
+    fn pair_formula(&mut self, left: &StrOrigin, right: &StrOrigin) -> BF {
+        if left == right {
+            return BF::Const(true);
+        }
+        if let (StrOrigin::Lit(a), StrOrigin::Lit(b)) = (left, right) {
+            return BF::Const(a == b);
+        }
+        BF::Var(self.opaque_var(left, right))
+    }
+
+    fn register_origin(&mut self, origin: &StrOrigin) -> bool {
+        if self.origins.iter().any(|existing| existing == origin) {
+            return false;
+        }
+        if self.origins.len() >= MAX_STR_ORIGINS {
+            return false;
+        }
+        self.origins.push(origin.clone());
+        true
+    }
+
+    fn push_transitivity(&mut self, pij: &BF, pik: &BF, pjk: &BF) {
+        let clauses = [
+            (bf_and(vec![pij.clone(), pik.clone()]), pjk.clone()),
+            (bf_and(vec![pij.clone(), pjk.clone()]), pik.clone()),
+            (bf_and(vec![pik.clone(), pjk.clone()]), pij.clone()),
+        ];
+        for (premise, conclusion) in clauses {
+            let clause = bf_or(vec![bf_not(premise), conclusion]);
+            if !matches!(clause, BF::Const(true)) {
+                self.axioms.push(clause);
             }
         }
-        let constraints = conflicts
-            .into_iter()
-            .map(|other| bf_not(bf_and(vec![BF::Var(var), BF::Var(other)])))
-            .collect();
-        (var, constraints)
+    }
+
+    /// Return the equality predicate for `left`/`right`, enrolling both
+    /// origins and emitting equality-congruence (transitivity) axioms for
+    /// every newly formed origin triple (D086). Equality of string contents
+    /// is an equivalence relation and agrees with literal contents, so these
+    /// clauses are universally valid invariants; they make shared literal
+    /// equalities and chained assumed equalities propagate, and subsume the
+    /// D085 literal-conflict implications.
+    fn str_equality_predicate(&mut self, left: &StrOrigin, right: &StrOrigin) -> BF {
+        let old_len = self.origins.len();
+        let mut grew = false;
+        if self.register_origin(left) {
+            grew = true;
+        }
+        if self.register_origin(right) {
+            grew = true;
+        }
+        if grew && self.origins.len() >= 3 {
+            let origins = self.origins.clone();
+            for i in 0..origins.len() {
+                for j in (i + 1)..origins.len() {
+                    for k in (j + 1)..origins.len() {
+                        if k < old_len {
+                            continue;
+                        }
+                        let pij = self.pair_formula(&origins[i], &origins[j]);
+                        let pik = self.pair_formula(&origins[i], &origins[k]);
+                        let pjk = self.pair_formula(&origins[j], &origins[k]);
+                        self.push_transitivity(&pij, &pik, &pjk);
+                    }
+                }
+            }
+        }
+        self.pair_formula(left, right)
+    }
+
+    fn axioms_bf(&self) -> BF {
+        bf_and(self.axioms.clone())
     }
 }
 
@@ -1106,10 +1150,7 @@ fn eval_binary(
                         let len_equal = bf_and(vec![bf_le(diff.clone()), bf_le(diff.neg()?)]);
                         let opaque = match (str_origin(&a), str_origin(&b)) {
                             (Some(left), Some(right)) => {
-                                let (var, conflicts) =
-                                    fresh.opaque_var_with_conflicts(&left, &right);
-                                bounds.extend(conflicts);
-                                BF::Var(var)
+                                fresh.str_equality_predicate(&left, &right)
                             }
                             _ => BF::Var(OPAQUE_VAR_TAG | fresh.next_id()),
                         };
@@ -2184,8 +2225,9 @@ impl<'a> ExecCtx<'a> {
         }
         if entry_ok {
             let assumptions = with_assumption_bounds(&self.requires_assumptions, &entry_bounds);
+            let axioms = self.fresh.axioms_bf();
             for bf in &entry_invariants {
-                if check_valid(&assumptions, &state.path, bf) != Verdict::Proved {
+                if check_valid(&assumptions, &state.path, bf, &axioms) != Verdict::Proved {
                     entry_ok = false;
                     break;
                 }
@@ -2299,7 +2341,10 @@ impl<'a> ExecCtx<'a> {
                     Some(Sym::Bool(bf)) => {
                         let assumptions =
                             with_assumption_bounds(&self.requires_assumptions, &invariant_bounds);
-                        if check_valid(&assumptions, &end_state.path, &bf) != Verdict::Proved {
+                        let axioms = self.fresh.axioms_bf();
+                        if check_valid(&assumptions, &end_state.path, &bf, &axioms)
+                            != Verdict::Proved
+                        {
                             loop_ok = false;
                         }
                     }
@@ -2325,7 +2370,9 @@ impl<'a> ExecCtx<'a> {
                                 &self.requires_assumptions,
                                 &invariant_bounds,
                             );
-                            if check_valid(&assumptions, &break_state.path, &bf) != Verdict::Proved
+                            let axioms = self.fresh.axioms_bf();
+                            if check_valid(&assumptions, &break_state.path, &bf, &axioms)
+                                != Verdict::Proved
                             {
                                 break_ok = false;
                             }
@@ -2555,7 +2602,8 @@ fn analyze_function<'a>(function: &'a Function, defs: TypeDefs<'a>) -> FunctionA
             match eval_expr(&clause.expr, &state.env, &mut bounds, &mut ctx.fresh) {
                 Some(Sym::Bool(bf)) => {
                     let assumptions = with_assumption_bounds(&ctx.requires_assumptions, &bounds);
-                    match check_valid(&assumptions, &state.path, &bf) {
+                    let axioms = ctx.fresh.axioms_bf();
+                    match check_valid(&assumptions, &state.path, &bf, &axioms) {
                         Verdict::Proved => {}
                         Verdict::Failed => failed = true,
                         Verdict::Unknown => unknown = true,
@@ -2588,18 +2636,19 @@ fn bf_has_opaque(bf: &BF) -> bool {
     }
 }
 
-fn check_valid(assumptions: &BF, path: &BF, goal: &BF) -> Verdict {
-    let counterexample = bf_and(vec![
+fn check_valid(assumptions: &BF, path: &BF, goal: &BF, axioms: &BF) -> Verdict {
+    let input = bf_and(vec![
         assumptions.clone(),
         path.clone(),
         bf_not(goal.clone()),
     ]);
+    let counterexample = bf_and(vec![input.clone(), axioms.clone()]);
     match sat_bf(&counterexample) {
         SatResult::Unsat => Verdict::Proved,
         // An opaque content predicate is an over-approximation of the actual
         // string equality; a counterexample that still depends on it is not a
         // proven failure and must be reported unknown (D082).
-        SatResult::Sat if bf_has_opaque(&counterexample) => Verdict::Unknown,
+        SatResult::Sat if bf_has_opaque(&input) => Verdict::Unknown,
         SatResult::Sat => Verdict::Failed,
         SatResult::Unknown => Verdict::Unknown,
     }

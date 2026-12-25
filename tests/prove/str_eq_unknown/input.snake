@@ -44,6 +44,11 @@ def field_eq(n: Named) -> Bool:
     ensures result == True
     return n.name == "abc"
 
+def assumed_unrelated_third_eq(s: Str, t: Str, u: Str) -> Bool:
+    requires s == t
+    ensures result == True
+    return s == u
+
 def main():
     print(param_eq("abc"))
     print(distinct_param_eq("abc", "def"))
@@ -55,3 +60,4 @@ def main():
     print(assumed_literal_other_eq("abc"))
     print(concat_regroup_eq("abc"))
     print(field_eq(Named("abc")))
+    print(assumed_unrelated_third_eq("abc", "abc", "def"))

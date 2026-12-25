@@ -3211,3 +3211,47 @@ Solution implemented in the driver/compiler:
   origins and literal-vs-literal cancellation), string indexing/lexicographic
   ordering if added, and the existing proof-lite/language/ABI/CI deferred
   items.
+## D086 — Proof-lite equality congruence/transitivity axioms for string origins — 2026-12-25 — accepted, measured
+
+- **Fragment:** with canonical origin-pair opaque predicates (D083), each
+  pair was constrained independently except for D085 literal conflicts, so
+  `requires s == t; requires t == u` did not prove `s == u`, and
+  `requires s == "abc"; requires t == "abc"` did not prove `s == t`. The
+  analyzer now enrolls compared string content origins (up to
+  `MAX_STR_ORIGINS = 12`) and, whenever a new origin completes a triple,
+  emits the three equality-congruence clauses over that triple's pair
+  predicates (`P(a,b) & P(a,c) -> P(b,c)` and permutations), where identical
+  origins are `true` and distinct literal pairs are `false`. These axioms
+  propagate chained and shared-literal equalities, literal cancellation, and
+  literal conflicts (`P(L1,A) & P(L2,A) -> false` is the D085 implication as
+  the shared-anchor triangle with `P(L1,L2) = false`). Origins beyond the cap
+  still get interned pair predicates but no transitive axioms.
+- **Soundness:** actual string-content equality is an equivalence relation
+  and agrees with literal contents, so every congruence clause is a
+  universally valid invariant. Axioms are accumulated globally in the
+  evaluator and conjoined into proof checks (including loop-invariant
+  checks) in addition to the path assumptions; the opaque-counterexample
+  downgrade (D082) still inspects the original assumptions/path/goal formula,
+  so opaque-dependent failures remain `unknown`, while opaque-free failures
+  cannot be turned into `unknown` by unrelated axiom variables. Enrolling
+  origins monotonically only strengthens the formula with valid invariants.
+- **Implementation:** `crates/compiler/src/prove.rs` replaces
+  `Fresh::opaque_var_with_conflicts` with `Fresh::{pair_formula,
+  register_origin, push_transitivity, str_equality_predicate, axioms_bf}`,
+  stores `origins`/`axioms` in `Fresh`, and passes `axioms` into
+  `check_valid`. `eval_binary` string equality obtains its opaque predicate
+  from `str_equality_predicate`. No HIR/MIR/LLVM/interpreter/resolver/borrow
+  changes.
+- **Tests (measured 2026-12-25):** `str_eq_proved` adds chained equality
+  both directions, a four-link chain, chained inequality refutation,
+  shared-literal equality, literal cancellation, conflict composition through
+  an equality chain, and a concatenation-origin chain (40 proved total);
+  `str_eq_unknown` adds an equality to an unrelated third origin that must
+  stay `unknown` (11 unknown total); `str_eq_failed` remains 6 failed. Full
+  workspace suite and `cargo fmt --all -- --check` pass (host `clang-19`:
+  74 compiler unit tests, 96 UI cases, 19 run cases, 34 oracle cases, 18
+  trace cases, 94 prove cases).
+- **Deferred:** content refinement beyond equal origins, length inequality,
+  literal conflicts, and congruence/transitivity over enrolled origins
+  (including more than 12 origins, string indexing/lexicographic ordering if
+  added), and the existing proof-lite/language/ABI/CI deferred items.

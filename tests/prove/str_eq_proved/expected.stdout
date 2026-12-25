@@ -30,4 +30,12 @@ assumed_param_ne_true: ensures `result == true`: proved
 assumed_literal_conflict_eq: ensures `result == false`: proved
 assumed_literal_conflict_ne: ensures `result == true`: proved
 assumed_concat_literal_conflict: ensures `result == false`: proved
-summary: 32 proved, 0 failed, 0 unknown
+assumed_chain_eq: ensures `result == true`: proved
+assumed_chain_sym_eq: ensures `result == true`: proved
+assumed_four_chain_eq: ensures `result == true`: proved
+assumed_chain_ne_false: ensures `result == false`: proved
+assumed_shared_literal_eq: ensures `result == true`: proved
+assumed_literal_cancel_eq: ensures `result == true`: proved
+assumed_chain_conflict_ne: ensures `result == true`: proved
+assumed_concat_chain_eq: ensures `result == true`: proved
+summary: 40 proved, 0 failed, 0 unknown

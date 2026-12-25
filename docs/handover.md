@@ -49,7 +49,8 @@ proof-lite flattened string concatenation origins (D081), M3.54 proof-lite
 length-aware unknown-content string equality (D082), and M3.55 deterministic
 symmetric opaque string predicates (D083), and M3.56 short-circuit reverse
 boolean operator calls (D084), and M3.57 proof-lite literal-content conflict
-axioms for string origins (D085).**
+axioms for string origins (D085), and M3.58 proof-lite string-origin equality
+congruence/transitivity (D086).**
 The Clang 20/23 Debian container legs were re-measured green after D068 with
 the same full workspace suite (`./scripts/ci.sh clang-20` and
 `./scripts/ci.sh clang-23`); see `docs/ci-matrix.md`.
@@ -73,7 +74,7 @@ host-compatible runtime archive, and native Rust ABI interop through
 from the same textual IR (`--library --target wasm32-unknown-unknown`). It
 compiles natively via textual LLVM IR and also runs on a MIR trace/oracle
 interpreter. See `docs/decisions.md` for the decision audit trail
-(D001–D085).
+(D001–D086).
 
 ## Where we left off
 
@@ -929,6 +930,15 @@ typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
   concatenation origins), while opaque-dependent failures remain `unknown`.
   Canonical details/tests: `docs/decisions.md` D085.
 
+### Proof-lite equality congruence slice (D086)
+
+- Compared string origins are enrolled (up to 12) and new triples get
+  equality-congruence clauses over interned pair predicates, so chained
+  assumed equalities (`s == t; t == u` proves `s == u`), shared-literal
+  equalities, literal cancellation, and conflict composition prove, and D085
+  literal conflicts are the shared-anchor special case; unrelated third
+  origins stay `unknown`. Canonical details/tests: `docs/decisions.md` D086.
+
 ### M3 additions
 
 - **Front end** (`diag.rs`, `lexer.rs`, `ast.rs`, `parser.rs`):
@@ -1430,10 +1440,10 @@ design/plan/handover in the same change.
   `>= 4096`, recursive/over-budget shapes, match scrutinees on calls, enum
   equality/discriminant inspection, symbolic-index places, unknown-content
   string equality between distinct or literal-mixed contents beyond
-  length/origin/pair/conflict reasoning (D080/D081/D082/D083/D085), `/`/`%`
+  length/origin/pair/conflict/congruence reasoning (D080/D081/D082/D083/D085/D086), `/`/`%`
   with variable/zero divisors or non-linear arithmetic, and user-call effects
   (including `ShortCircuitReverseCall`) as out of fragment
-  (D048/D049/D051/D052/D054/D055/D056/D057/D058/D059/D060/D061/D062/D063/D064/D065/D066/D067/D068/D069/D070/D071/D072/D073/D074/D075/D077/D080/D081/D082/D083/D084/D085).
+  (D048/D049/D051/D052/D054/D055/D056/D057/D058/D059/D060/D061/D062/D063/D064/D065/D066/D067/D068/D069/D070/D071/D072/D073/D074/D075/D077/D080/D081/D082/D083/D084/D085/D086).
 - User-defined generics and monomorphization.
 - Separate CFG MIR (deferred past M3; structured MIR + `Check` suffices).
 - Module object cache (needs module boundaries). Native executable
@@ -1471,8 +1481,9 @@ design/plan/handover in the same change.
   origins for unknown-content equality (D080), proof-lite flattened string
   concatenation origins (D081), proof-lite length-aware unknown-content
   string equality (D082), deterministic symmetric opaque string predicates
-  (D083), short-circuit reverse boolean operator calls (D084), and
-  proof-lite literal-content conflict axioms for string origins (D085) are
+  (D083), short-circuit reverse boolean operator calls (D084),
+  proof-lite literal-content conflict axioms for string origins (D085), and
+  proof-lite string-origin equality congruence/transitivity (D086) are
   done.
 - CI follow-ups: Windows/macOS runners, sanitizers, coverage, Cargo/apt
   caching, aarch64, and running the workflow on a hosted remote (no remote

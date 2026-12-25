@@ -149,6 +149,55 @@ def assumed_concat_literal_conflict(s: Str) -> Bool:
     ensures result == False
     return s + "!" == "abd!"
 
+def assumed_chain_eq(s: Str, t: Str, u: Str) -> Bool:
+    requires s == t
+    requires t == u
+    ensures result == True
+    return s == u
+
+def assumed_chain_sym_eq(s: Str, t: Str, u: Str) -> Bool:
+    requires s == t
+    requires t == u
+    ensures result == True
+    return u == s
+
+def assumed_four_chain_eq(a: Str, b: Str, c: Str, d: Str) -> Bool:
+    requires a == b
+    requires b == c
+    requires c == d
+    ensures result == True
+    return a == d
+
+def assumed_chain_ne_false(s: Str, t: Str, u: Str) -> Bool:
+    requires s == t
+    requires t == u
+    ensures result == False
+    return s != u
+
+def assumed_shared_literal_eq(s: Str, t: Str) -> Bool:
+    requires s == "abc"
+    requires t == "abc"
+    ensures result == True
+    return s == t
+
+def assumed_literal_cancel_eq(s: Str, t: Str) -> Bool:
+    requires s == t
+    requires t == "abc"
+    ensures result == True
+    return s == "abc"
+
+def assumed_chain_conflict_ne(s: Str, t: Str) -> Bool:
+    requires s == t
+    requires s == "abc"
+    ensures result == True
+    return t != "abd"
+
+def assumed_concat_chain_eq(s: Str, t: Str, u: Str) -> Bool:
+    requires s + "!" == t + "!"
+    requires t + "!" == u + "!"
+    ensures result == True
+    return s + "!" == u + "!"
+
 def main():
     print(literal_eq())
     print(literal_ne())
@@ -182,3 +231,11 @@ def main():
     print(assumed_literal_conflict_eq("abc"))
     print(assumed_literal_conflict_ne("abc"))
     print(assumed_concat_literal_conflict("abc"))
+    print(assumed_chain_eq("abc", "abc", "abc"))
+    print(assumed_chain_sym_eq("abc", "abc", "abc"))
+    print(assumed_four_chain_eq("abc", "abc", "abc", "abc"))
+    print(assumed_chain_ne_false("abc", "abc", "abc"))
+    print(assumed_shared_literal_eq("abc", "abc"))
+    print(assumed_literal_cancel_eq("abc", "abc"))
+    print(assumed_chain_conflict_ne("abc", "abc"))
+    print(assumed_concat_chain_eq("abc", "abc", "abc"))

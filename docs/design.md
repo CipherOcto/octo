@@ -405,11 +405,14 @@ def main():
   origins propagate chains and shared-literal equalities and subsume
   literal-conflict implications (D085/D086), `failed` counterexamples
   that still depend on an opaque content predicate are conservatively
-  reported `unknown`, and missing origins/out-of-fragment comparisons stay
-  out of fragment (D062/D080/D081/D082/D083/D085/D086/D088). Loops
+  reported `unknown`, comparisons with the empty literal reduce exactly to
+  length equality because the empty string is the unique length-zero string
+  (D089), and missing origins/out-of-fragment comparisons stay out of
+  fragment (D062/D080/D081/D082/D083/D085/D086/D088/D089). Loops
   without invariants, calls, non-linear multiplication, variable or zero
   `/`/`%` divisors (D066/D077), unknown-content string equality beyond
-  D082/D086/D088 length/origin/congruence/cancellation reasoning, symbolic list
+  D082/D086/D088/D089 length/origin/congruence/cancellation/empty-literal
+  reasoning, symbolic list
   indexing, and paths outside the D075 path bounds (or unmodeled out-of-range
   indices) are out of fragment and yield `unknown`; obligations beyond the
   solver's expansion/node limits or needing reasoning beyond single-row

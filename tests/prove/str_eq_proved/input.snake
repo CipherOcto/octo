@@ -254,6 +254,31 @@ def assumed_double_suffix_eq(s: Str) -> Bool:
     ensures result == True
     return s == "abc"
 
+def empty_len_eq(s: Str) -> Bool:
+    requires len(s) == 0
+    ensures result == True
+    return s == ""
+
+def empty_len_sym_eq(s: Str) -> Bool:
+    requires len(s) == 0
+    ensures result == True
+    return "" == s
+
+def empty_len_ne(s: Str) -> Bool:
+    requires len(s) == 1
+    ensures result == True
+    return s != ""
+
+def empty_concat_implies_empty_eq(s: Str, t: Str) -> Bool:
+    requires s + t == ""
+    ensures result == True
+    return s == ""
+
+def nonempty_ne_empty(s: Str) -> Bool:
+    requires s != ""
+    ensures result == True
+    return len(s) > 0
+
 def main():
     print(literal_eq())
     print(literal_ne())
@@ -306,3 +331,8 @@ def main():
     print(assumed_eq_implies_prefix_concat_eq("abc"))
     print(assumed_chain_cancel_eq("abc", "abc"))
     print(assumed_double_suffix_eq("abc"))
+    print(empty_len_eq(""))
+    print(empty_len_sym_eq(""))
+    print(empty_len_ne("a"))
+    print(empty_concat_implies_empty_eq("", ""))
+    print(nonempty_ne_empty("a"))

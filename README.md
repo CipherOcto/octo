@@ -78,7 +78,8 @@ symmetric opaque string predicates (D083), short-circuit reverse boolean
 operator calls (D084), proof-lite literal-content conflict axioms for string
 origins (D085), proof-lite string-origin equality congruence/transitivity
 (D086), short-circuit reverse boolean calls with ref-Bool operands (D087),
-and proof-lite literal prefix/suffix string-origin cancellation (D088).
+proof-lite literal prefix/suffix string-origin cancellation (D088), and
+proof-lite exact empty-string equality by length (D089).
 M4 packaging and polish is complete; deferred work is
 tracked in
 [docs/plan.md](docs/plan.md) and [docs/handover.md](docs/handover.md).
@@ -306,7 +307,7 @@ snake prelude. Full decisions are in
    post-M4 directions.
 3. [docs/design.md](docs/design.md) — language, pipeline, toolchain, and
    deliberate non-goals.
-4. [docs/decisions.md](docs/decisions.md) — decision audit trail (D001–D088).
+4. [docs/decisions.md](docs/decisions.md) — decision audit trail (D001–D089).
 5. [docs/plan.md](docs/plan.md) — milestones with exit criteria.
 6. [docs/research-notes.md](docs/research-notes.md) — what was learned from the
    Blood, Rattle, Ahsare, and Rust sibling exploration that shaped the design.

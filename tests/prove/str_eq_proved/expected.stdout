@@ -49,4 +49,9 @@ assumed_eq_implies_concat_eq: ensures `result == true`: proved
 assumed_eq_implies_prefix_concat_eq: ensures `result == true`: proved
 assumed_chain_cancel_eq: ensures `result == true`: proved
 assumed_double_suffix_eq: ensures `result == true`: proved
-summary: 51 proved, 0 failed, 0 unknown
+empty_len_eq: ensures `result == true`: proved
+empty_len_sym_eq: ensures `result == true`: proved
+empty_len_ne: ensures `result == true`: proved
+empty_concat_implies_empty_eq: ensures `result == true`: proved
+nonempty_ne_empty: ensures `result == true`: proved
+summary: 56 proved, 0 failed, 0 unknown

@@ -39,7 +39,9 @@
 //!   their non-literal cores (D083/D088), and equality congruence/
 //!   transitivity axioms over up to twelve enrolled origins propagate chains
 //!   and shared-literal equalities while subsuming the literal-conflict
-//!   implications (D085/D086).
+//!   implications (D085/D086); comparisons involving the empty literal
+//!   reduce to length equality because the empty string is uniquely
+//!   determined by length zero (D089).
 //!   Constant-index reads of parameter lists produce deterministic
 //!   arbitrary element symbols for modeled scalar element types (D061),
 //!   `Option`/`Result`/enum elements use deterministic variant
@@ -1244,13 +1246,22 @@ fn eval_binary(
                     None => {
                         let diff = a.len.sub(&b.len)?;
                         let len_equal = bf_and(vec![bf_le(diff.clone()), bf_le(diff.neg()?)]);
-                        let opaque = match (str_origin(&a), str_origin(&b)) {
-                            (Some(left), Some(right)) => {
-                                fresh.str_equality_predicate(&left, &right)
-                            }
-                            _ => BF::Var(OPAQUE_VAR_TAG | fresh.next_id()),
-                        };
-                        bf_and(vec![len_equal, opaque])
+                        let empty_literal = matches!(&a.content, Some(text) if text.is_empty())
+                            || matches!(&b.content, Some(text) if text.is_empty());
+                        if empty_literal {
+                            // The empty string is the unique string of length
+                            // zero (D089), so no opaque content predicate is
+                            // needed when either side is the empty literal.
+                            len_equal
+                        } else {
+                            let opaque = match (str_origin(&a), str_origin(&b)) {
+                                (Some(left), Some(right)) => {
+                                    fresh.str_equality_predicate(&left, &right)
+                                }
+                                _ => BF::Var(OPAQUE_VAR_TAG | fresh.next_id()),
+                            };
+                            bf_and(vec![len_equal, opaque])
+                        }
                     }
                 };
                 let bf = if matches!(op, BinOp::Ne) {

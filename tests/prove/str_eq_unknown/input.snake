@@ -59,6 +59,11 @@ def assumed_concat_no_boundary_eq(s: Str, t: Str) -> Bool:
     ensures result == True
     return s == t
 
+def nonempty_same_len_eq(s: Str) -> Bool:
+    requires len(s) == 1
+    ensures result == True
+    return s == "a"
+
 def main():
     print(param_eq("abc"))
     print(distinct_param_eq("abc", "def"))
@@ -73,3 +78,4 @@ def main():
     print(assumed_unrelated_third_eq("abc", "abc", "def"))
     print(assumed_suffix_mismatch_eq("abc"))
     print(assumed_concat_no_boundary_eq("abc", "abc"))
+    print(nonempty_same_len_eq("a"))

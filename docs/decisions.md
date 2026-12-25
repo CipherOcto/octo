@@ -3343,3 +3343,43 @@ Solution implemented in the driver/compiler:
   cancellation (including cancellation through non-literal segments or more
   than 12 enrolled origins, string indexing/lexicographic ordering if added),
   and the existing proof-lite/language/ABI/CI deferred items.
+## D089 — Proof-lite exact empty-string equality by length — 2026-12-25 — accepted, measured
+
+- **Fragment:** the empty string is the unique string of length zero. When a
+  string equality/inequality comparison has an empty literal on either side
+  (`content == Some("")` with the other side lacking known literal content),
+  proof-lite now uses the byte-length equality directly and omits the opaque
+  content predicate. Thus `requires len(s) == 0` proves `s == ""` and
+  `s == ""` is true in both directions, `requires len(s) == 1` proves
+  `s != ""`, `requires s != ""` proves `len(s) > 0`, and
+  `requires s + t == ""` proves `s == ""` via non-negative lengths.
+- **Soundness and scope:** for any string, equality with the empty literal
+  holds exactly when its length is zero, so strength is exact rather than an
+  approximation. This applies only when a literal empty string is directly
+  present; two unknown-origin strings known only to have length zero still
+  use the opaque predicate and remain `unknown` (their length-zero shortcut
+  would add a disjunction that enlarged formulas and regressed D086 chain
+  proofs to `unknown`). Non-empty known-length literal comparisons remain
+  `unknown` (`requires len(s) == 1` does not prove `s == "a"`), and the D082
+  opaque-counterexample downgrade is unchanged.
+- **Implementation:** `crates/compiler/src/prove.rs` computes the length
+  equality before predicate construction and returns it directly when either
+  operand has literal content `Some("")`; otherwise the existing opaque
+  predicate path is used. No HIR/MIR/LLVM/interpreter/resolver/borrow changes.
+- **Tests (measured 2026-12-25):** `str_eq_proved` adds `len(s)==0` proving
+  `s == ""` and `"" == s`, `len(s)==1` proving `s != ""`, `s + t == ""`
+  proving `s == ""`, and `s != ""` proving `len(s) > 0` (56 proved total);
+  `str_eq_unknown` adds a same-length non-empty literal comparison that stays
+  `unknown` (14 unknown total); `str_eq_failed` remains 6 failed. Existing
+  `match_unknown` now reports `err_payload` as `failed` instead of `unknown`:
+  on the `Err(msg)` path `msg == ""` is exact length equality, so a non-empty
+  `msg` is a realizable contract failure rather than an opaque-dependent
+  one. Full workspace suite and `cargo fmt --all -- --check` pass (host
+  `clang-19`: 75 compiler unit tests, 97 UI cases, 20 run cases, 35 oracle
+  cases, 19 trace cases, 94 prove cases).
+- **Deferred:** content refinement beyond empty-literal length exactness,
+  equal origins, length inequality, literal conflicts, congruence/
+  transitivity, and literal prefix/suffix cancellation (including two
+  unknown strings known length-zero, non-empty known-length content,
+  string indexing/lexicographic ordering if added), and the existing
+  proof-lite/language/ABI/CI deferred items.

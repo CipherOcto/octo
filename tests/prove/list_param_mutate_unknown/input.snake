@@ -1,0 +1,25 @@
+def symbolic_assign(xs: List[Int], i: Int) -> Int:
+    ensures result >= 0
+    xs[i] = 5
+    return 1
+
+def option_assign(xs: List[Option[Int]]) -> Int:
+    ensures result >= 0
+    xs[0] = Some(5)
+    return 1
+
+def nested_assign(xs: List[List[Int]]) -> Int:
+    ensures result >= 0
+    xs[0] = [1]
+    return 1
+
+def large_index_assign(xs: List[Int]) -> Int:
+    ensures result >= 0
+    xs[5000] = 1
+    return 1
+
+def main():
+    print(symbolic_assign([1], 0))
+    print(option_assign([Some(1)]))
+    print(nested_assign([[1]]))
+    print(large_index_assign([1]))

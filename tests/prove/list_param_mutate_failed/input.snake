@@ -1,0 +1,14 @@
+def wrong_assign(xs: List[Int]) -> Int:
+    ensures result == 0
+    xs[0] = 5
+    return xs[0]
+
+def wrong_compound(xs: List[Int]) -> Bool:
+    ensures result == True
+    xs[0] = xs[1] + 2
+    xs[0] += 3
+    return xs[0] == xs[1] + 6
+
+def main():
+    print(wrong_assign([1]))
+    print(wrong_compound([1, 2]))

@@ -14,7 +14,8 @@
 //!   fragment; string values model byte length and concatenation (D060), and
 //!   literal-backed contents prove equality/inequality on literal strings
 //!   (D062). Constant-index reads of parameter lists produce deterministic
-//!   arbitrary element symbols for modeled scalar element types (D061). `match` on modeled
+//!   arbitrary element symbols for modeled scalar element types (D061), and
+//!   constant-index places write per-list overrides for those elements (D063). `match` on modeled
 //!   enum/Option/Result values splits paths by variant and binds modeled
 //!   payloads (D054). Struct literals and nested field reads/writes are
 //!   modeled with field-symbol structs (D055). Pure list literals retain
@@ -385,6 +386,9 @@ struct ListVal {
     /// Element type for parameter-backed lists, used for deterministic
     /// constant-index element symbols (D061).
     elem_ty: Option<Ty>,
+    /// Constant-index override values stored into parameter-backed lists
+    /// (D063); other indices keep their deterministic default symbols.
+    writes: BTreeMap<usize, Sym>,
 }
 
 #[derive(Clone, Debug)]
@@ -467,6 +471,7 @@ fn eval_expr(expr: &Expr, env: &BTreeMap<u32, Sym>) -> Option<Sym> {
                     len: Lin::constant(items.len() as i128),
                     items: Some(items.iter().map(|item| eval_expr(item, env)).collect()),
                     elem_ty,
+                    writes: BTreeMap::new(),
                 }))
             } else {
                 None
@@ -516,17 +521,12 @@ fn eval_expr(expr: &Expr, env: &BTreeMap<u32, Sym>) -> Option<Sym> {
             if let Some(items) = &list.items {
                 return items.get(index)?.clone();
             }
+            if let Some(value) = list.writes.get(&index) {
+                return Some(value.clone());
+            }
             let elem_ty = list.elem_ty.as_ref()?;
             let var = list_param_elem_var(&list.len, index)?;
-            match elem_ty {
-                Ty::Int => Some(Sym::Int(Lin::var(var))),
-                Ty::Bool => Some(Sym::Bool(BF::Var(var))),
-                Ty::Str => Some(Sym::Str(StrVal {
-                    len: Lin::var(var),
-                    content: None,
-                })),
-                _ => None,
-            }
+            list_param_elem_value(elem_ty, var)
         }
         ExprKind::Str(value) => Some(Sym::Str(StrVal {
             len: Lin::constant(value.len() as i128),
@@ -534,6 +534,18 @@ fn eval_expr(expr: &Expr, env: &BTreeMap<u32, Sym>) -> Option<Sym> {
         })),
         ExprKind::Clone { expr } => eval_expr(expr, env),
         ExprKind::ReverseCall { .. } => None,
+    }
+}
+
+fn list_param_elem_value(elem_ty: &Ty, var: u32) -> Option<Sym> {
+    match elem_ty {
+        Ty::Int => Some(Sym::Int(Lin::var(var))),
+        Ty::Bool => Some(Sym::Bool(BF::Var(var))),
+        Ty::Str => Some(Sym::Str(StrVal {
+            len: Lin::var(var),
+            content: None,
+        })),
+        _ => None,
     }
 }
 
@@ -691,9 +703,19 @@ fn read_place_path(sym: &Sym, path: &[PlaceStep]) -> Option<Sym> {
             let Sym::List(list) = sym else {
                 return None;
             };
-            let items = list.items.as_ref()?;
-            let item = items.get(*index)?.clone()?;
-            read_place_path(&item, rest)
+            if let Some(items) = list.items.as_ref() {
+                let item = items.get(*index)?.clone()?;
+                return read_place_path(&item, rest);
+            }
+            if !rest.is_empty() {
+                return None;
+            }
+            if let Some(value) = list.writes.get(index) {
+                return Some(value.clone());
+            }
+            let elem_ty = list.elem_ty.as_ref()?;
+            let var = list_param_elem_var(&list.len, *index)?;
+            list_param_elem_value(elem_ty, var)
         }
     }
 }
@@ -720,16 +742,29 @@ fn write_place_path(sym: &mut Sym, path: &[PlaceStep], value: Sym) -> bool {
             let Sym::List(list) = sym else {
                 return false;
             };
-            let Some(items) = list.items.as_mut() else {
+            if let Some(items) = list.items.as_mut() {
+                let Some(slot) = items.get_mut(*index) else {
+                    return false;
+                };
+                let Some(inner) = slot else {
+                    return false;
+                };
+                return write_place_path(inner, rest, value);
+            }
+            if !rest.is_empty() {
+                return false;
+            }
+            let Some(elem_ty) = list.elem_ty.as_ref() else {
                 return false;
             };
-            let Some(slot) = items.get_mut(*index) else {
+            if list_param_elem_var(&list.len, *index).is_none() {
                 return false;
-            };
-            let Some(inner) = slot else {
+            }
+            if list_param_elem_value(elem_ty, 0).is_none() {
                 return false;
-            };
-            write_place_path(inner, rest, value)
+            }
+            list.writes.insert(*index, value);
+            true
         }
     }
 }
@@ -809,6 +844,7 @@ impl<'a> ExecCtx<'a> {
                 len: Lin::var(self.fresh_var()),
                 items: None,
                 elem_ty: list.elem_ty.clone(),
+                writes: BTreeMap::new(),
             }),
             Sym::Enum(_) => self.fresh_unknown_enum(),
             Sym::Struct(value) => {
@@ -843,6 +879,7 @@ impl<'a> ExecCtx<'a> {
                 len: Lin::var(self.fresh_var()),
                 items: None,
                 elem_ty: Some((**inner).clone()),
+                writes: BTreeMap::new(),
             })),
             Ty::Option(_) | Ty::Result(_, _) | Ty::Enum(_) => Some(self.fresh_unknown_enum()),
             Ty::Str => Some(Sym::Str(StrVal {
@@ -1799,6 +1836,7 @@ fn analyze_function<'a>(function: &'a Function, defs: TypeDefs<'a>) -> FunctionA
                         len: Lin::var(LIST_LEN_BASE + param),
                         items: None,
                         elem_ty: Some((**inner).clone()),
+                        writes: BTreeMap::new(),
                     }),
                 );
             }

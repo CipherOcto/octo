@@ -124,7 +124,8 @@ list-element places for constant-index updates in M3.30/D058, and
 proof-lite `.clone()` evaluation in M3.31/D059, and proof-lite string
 lengths/concatenation in M3.32/D060, and proof-lite parameter-list element
 reads in M3.33/D061, and proof-lite string literal contents/equality in
-M3.34/D062; closures remain deferred), as do user generics.
+M3.34/D062, and proof-lite parameter-list element writes in M3.35/D063;
+closures remain deferred), as do user generics.
 
 ## M3 — Contracts and proof-lite (complete, 2026-12-24)
 
@@ -931,6 +932,23 @@ out of fragment.
   cases, 58 prove cases.
 - Deferred: unknown-content string equality/indexing, length non-negativity
   axioms, symbolic/nested list elements, and user-call effects.
+
+## M3.35 — Proof-lite parameter-list element writes (D063) — complete
+
+Goal: allow constant-index writes to parameter-backed list elements for
+modeled scalar element types using per-list overrides while keeping symbolic
+and aggregate element places out of fragment.
+
+- `xs[0] = v`, compound, swap, and parallel writes update `ListVal::writes`
+  overrides; reads see overrides, other indices keep D061 deterministic
+  symbols, `.clone()` copies overrides, and symbolic/nested/out-of-range
+  places stay `unknown`. Canonical details/tests: `docs/decisions.md` D063.
+- Exit (measured 2026-12-25): prove fixtures `list_param_mutate_proved`,
+  `list_param_mutate_failed`, `list_param_mutate_unknown`; full gate (host
+  `clang-19`): 72 compiler unit tests, 92 UI cases, 17 run cases, 32 oracle
+  cases, 16 trace cases, 61 prove cases.
+- Deferred: symbolic-index and aggregate/nested list elements, bounds
+  reasoning, length non-negativity axioms, and user-call effects.
 
 ## M4 — Packaging and polish
 

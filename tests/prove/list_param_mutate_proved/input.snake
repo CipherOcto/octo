@@ -1,0 +1,50 @@
+def assign_param(xs: List[Int]) -> Int:
+    ensures result == 5
+    xs[0] = 5
+    return xs[0]
+
+def compound_param(xs: List[Int]) -> Bool:
+    ensures result == True
+    xs[0] = xs[1] + 2
+    xs[0] += 3
+    return xs[0] == xs[1] + 5
+
+def swap_param(xs: List[Int]) -> Bool:
+    ensures result == True
+    xs[0] = 5
+    xs[1] = 9
+    xs[0], xs[1] = xs[1], xs[0]
+    return xs[0] == 9 and xs[1] == 5
+
+def parallel_param(xs: List[Int]) -> Bool:
+    ensures result == True
+    xs[0] = 1
+    xs[1] = 2
+    xs[0], xs[1] = xs[1] + 3, xs[0] + 4
+    return xs[0] == 5 and xs[1] == 5
+
+def str_param(xs: List[Str]) -> Bool:
+    ensures result == True
+    xs[0] = "hi"
+    return xs[0] == "hi"
+
+def bool_param(xs: List[Bool]) -> Bool:
+    ensures result == True
+    xs[0] = True
+    return xs[0]
+
+def clone_after_write(xs: List[Int]) -> Bool:
+    ensures result == True
+    xs[0] = 5
+    ys = xs.clone()
+    ys[0] = 9
+    return xs[0] == 5 and ys[0] == 9
+
+def main():
+    print(assign_param([1]))
+    print(compound_param([1, 2]))
+    print(swap_param([1, 2]))
+    print(parallel_param([1, 2]))
+    print(str_param(["a"]))
+    print(bool_param([False]))
+    print(clone_after_write([1]))

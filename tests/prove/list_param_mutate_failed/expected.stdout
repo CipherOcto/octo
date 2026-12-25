@@ -1,0 +1,3 @@
+wrong_assign: ensures `result == 0`: failed
+wrong_compound: ensures `result == true`: failed
+summary: 0 proved, 2 failed, 0 unknown

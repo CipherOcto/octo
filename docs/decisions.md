@@ -2388,3 +2388,35 @@ Solution implemented in the driver/compiler:
 - **Deferred:** equality for unknown-content strings, string indexing, length
   non-negativity axioms without `requires`, symbolic-index/nested list
   elements, and user-call effects.
+
+## D063 — Proof-lite parameter-list element writes — 2026-12-25 — accepted, measured
+
+- **Surface/fragment:** constant-index writes to parameter-backed lists
+  (`xs[0] = v`, compound `xs[0] += v`, swap/parallel element targets) now
+  update per-list overrides for modeled scalar element types (`Int`, `Bool`,
+  `Str`) within the D061 deterministic id range. Reads of that index return
+  the override; other indices keep their D061 deterministic default symbols.
+  Symbolic indices, aggregate/nested element types (`Option`, `List`, structs),
+  and indices outside the deterministic range (`>= 4096`) remain `unknown`.
+- **Semantics:** overrides live in the list symbol (`ListVal::writes`) and are
+  copied by `.clone()`, so cloning a parameter list after a write isolates
+  later writes; swap reads both places before writing and parallel assignment
+  still evaluates RHS values against the pre-statement environment. List
+  length is unchanged by element writes; bounds are not proved (non-trapping
+  execution semantics as in D061).
+- **Implementation:** `prove.rs` adds `ListVal::writes`,
+  `list_param_elem_value`, override-aware `eval_expr` index reads and
+  `read_place_path`/`write_place_path` index handling; no HIR/MIR/LLVM/
+  interpreter/borrow-checker changes are involved.
+- **Tests (measured 2026-12-25):** prove fixtures `list_param_mutate_proved`
+  (assign, nested compound relation, swap, parallel, `Str` literal content,
+  `Bool`, clone isolation after write), `list_param_mutate_failed` (assign and
+  compound counterexamples), and `list_param_mutate_unknown` (symbolic index,
+  `Option`/nested element types, index `>= 4096`); the
+  `list_place_unknown/param_assign` fixture was retargeted to
+  `List[Option[Int]]` to retain an out-of-fragment case; full workspace suite
+  and `cargo fmt --all -- --check` pass (host `clang-19`: 72 compiler unit
+  tests, 92 UI cases, 17 run cases, 32 oracle cases, 16 trace cases, 61 prove
+  cases).
+- **Deferred:** symbolic-index and aggregate/nested list elements, bounds
+  reasoning, length non-negativity axioms, and user-call effects.

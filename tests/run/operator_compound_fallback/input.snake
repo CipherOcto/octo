@@ -1,0 +1,72 @@
+struct Point:
+    x: Int
+    y: Int
+
+struct Bag:
+    s: Str
+
+struct Tok:
+    s: Str
+
+struct Left:
+    x: Int
+
+struct Right:
+    v: Int
+
+struct Prio:
+    x: Int
+
+def Point.op_add(self: ref Point, other: ref Point) -> Point:
+    return Point(self.x + other.x, self.y + other.y)
+
+def Bag.op_add(self: ref Bag, other: ref Bag) -> Bag:
+    return Bag(self.s + other.s)
+
+def Tok.op_add(self: Tok, other: Tok) -> Tok:
+    return Tok(self.s + other.s)
+
+def Right.op_radd(self: ref Right, left: ref Left) -> Left:
+    return Left(left.x + self.v)
+
+def Prio.op_iadd(self: mut ref Prio, other: ref Prio) -> None:
+    self.x = self.x + other.x + 100
+
+def Prio.op_add(self: ref Prio, other: ref Prio) -> Prio:
+    return Prio(self.x + other.x + 1)
+
+def make_point(counter: mut ref Int) -> Point:
+    counter = counter + 1
+    return Point(counter, 0)
+
+def main():
+    p = Point(1, 2)
+    q = Point(3, 4)
+    p += q
+    print(p.x)
+    print(p.y)
+    p += p
+    print(p.x)
+    print(p.y)
+    a = Bag("ab")
+    b = Bag("cd")
+    a += b
+    print(a.s)
+    t = Tok("x")
+    u = Tok("y")
+    t += u
+    print(t.s)
+    l = Left(5)
+    r = Right(7)
+    l += r
+    print(l.x)
+    pr = Prio(1)
+    po = Prio(2)
+    pr += po
+    print(pr.x)
+    counter = 0
+    z = Point(0, 0)
+    delta = make_point(counter)
+    z += delta
+    print(z.x)
+    print(counter)

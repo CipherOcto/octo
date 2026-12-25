@@ -106,7 +106,14 @@ host Rust 1.96.0 toolchain mounted (including `wasm32-unknown-unknown`),
 Clang 20.1.8 / 23.1.9 with `lld-20`/`lld-23` from `apt.llvm.org/bookworm`,
 and Node 22.22.3: 69 compiler unit tests, 80 UI cases, 14 run cases, oracle
 (29 cases), trace (13 cases), prove (15 cases), plus the same CLI suites
-listed above. All three matrix legs are green at D046.
+listed above. All three matrix legs were green at D046.
+
+After D047 (compound-assignment binary operator fallback), the host
+`clang-19` 19.1.7 leg was re-measured green with 70 compiler unit tests,
+84 UI cases, 15 run cases, oracle (30 cases), trace (14 cases), prove
+(16 cases), plus the same CLI suites listed above through
+`./scripts/ci.sh clang-19`; the Clang 20/23 container legs have not been
+re-measured since D046.
 
 `.github/workflows/ci.yml` runs the same gate on `ubuntu-24.04` with
 `apt.llvm.org/noble` packages for Clang 19, 20, and 23, Rust 1.96.0 with the

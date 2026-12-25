@@ -1406,32 +1406,139 @@ impl<'a> FnCtx<'a> {
                     let method =
                         compound_operator_method(op_hir).expect("compound operator method");
                     let Some(&id) = self.methods.get(&(owner.clone(), method.to_string())) else {
-                        let value_hir = self.resolve_expr(value, None)?;
-                        if value_hir.ty == Ty::None {
+                        let symbol = op_hir.symbol();
+                        let mut call = None;
+                        if let Some(bin_method) = operator_method(op_hir)
+                            && let Some(&id) =
+                                self.methods.get(&(owner.clone(), bin_method.to_string()))
+                        {
+                            if !matches!(target, Expr::Ident(..)) {
+                                self.diags.push(
+                                    Diagnostic::new(
+                                        Code::Type,
+                                        target.span(),
+                                        format!(
+                                            "compound assignment `{sym}` requires a variable target"
+                                        ),
+                                    )
+                                    .with_hint(format!(
+                                        "bind the target to a variable or write `x = x {symbol} value`"
+                                    )),
+                                );
+                                return None;
+                            }
+                            call = Some(self.resolve_binary_operator(
+                                op_hir,
+                                bin_method,
+                                &owner,
+                                id,
+                                target,
+                                target_hir.clone(),
+                                value,
+                                *op_span,
+                            )?);
+                        }
+                        if call.is_none() {
+                            let value_hir = self.resolve_expr(value, None)?;
+                            if value_hir.ty == Ty::None {
+                                self.diags.push(
+                                    Diagnostic::new(
+                                        Code::Type,
+                                        value_hir.span,
+                                        "cannot assign a value of type None",
+                                    )
+                                    .with_hint(
+                                        "call statements returning None cannot be used as values",
+                                    ),
+                                );
+                                return None;
+                            }
+                            if let Some(rev_method) = reverse_operator_method(op_hir)
+                                && let Some(rhs_owner) = user_owner(&value_hir.ty)
+                                && let Some(&id) = self
+                                    .methods
+                                    .get(&(rhs_owner.clone(), rev_method.to_string()))
+                            {
+                                if !matches!(target, Expr::Ident(..)) {
+                                    self.diags.push(
+                                        Diagnostic::new(
+                                            Code::Type,
+                                            target.span(),
+                                            format!(
+                                                "compound assignment `{sym}` requires a variable target"
+                                            ),
+                                        )
+                                        .with_hint(format!(
+                                            "bind the target to a variable or write `x = x {symbol} value`"
+                                        )),
+                                    );
+                                    return None;
+                                }
+                                call = Some(self.resolve_reverse_binary_operator(
+                                    op_hir,
+                                    rev_method,
+                                    &rhs_owner,
+                                    id,
+                                    target,
+                                    target_hir.clone(),
+                                    value,
+                                    value_hir,
+                                    *op_span,
+                                )?);
+                            }
+                        }
+                        let Some(call) = call else {
+                            let bin_method = operator_method(op_hir).unwrap_or(method);
                             self.diags.push(
                                 Diagnostic::new(
                                     Code::Type,
-                                    value_hir.span,
-                                    "cannot assign a value of type None",
+                                    *op_span,
+                                    format!("operator `{sym}` is not defined for `{owner}`"),
                                 )
-                                .with_hint(
-                                    "call statements returning None cannot be used as values",
-                                ),
+                                .with_hint(format!(
+                                    "define `def {owner}.{method}(self: mut ref {owner}, other: ...):` or `def {owner}.{bin_method}(self: ..., other: ...):` or write `target = target {symbol} value`"
+                                )),
+                            );
+                            return None;
+                        };
+                        if call.ty != target_ty {
+                            self.diags.push(
+                                Diagnostic::new(
+                                    Code::Type,
+                                    *op_span,
+                                    format!(
+                                        "compound assignment result `{}` does not match target type `{}`",
+                                        call.ty.display(),
+                                        target_ty.display()
+                                    ),
+                                )
+                                .with_hint("compound assignment must keep the target type"),
                             );
                             return None;
                         }
-                        let symbol = op_hir.symbol();
-                        self.diags.push(
-                            Diagnostic::new(
-                                Code::Type,
-                                *op_span,
-                                format!("operator `{sym}` is not defined for `{owner}`"),
-                            )
-                            .with_hint(format!(
-                                "define `def {owner}.{method}(self: mut ref {owner}, other: ...):` or write `target = target {symbol} value`"
-                            )),
-                        );
-                        return None;
+                        if !matches!(target, Expr::Ident(..)) {
+                            self.diags.push(
+                                Diagnostic::new(
+                                    Code::Type,
+                                    target.span(),
+                                    format!(
+                                        "compound assignment `{sym}` requires a variable target"
+                                    ),
+                                )
+                                .with_hint(format!(
+                                    "bind the target to a variable or write `x = x {symbol} value`"
+                                )),
+                            );
+                            return None;
+                        }
+                        let hir::ExprKind::Local(local_id) = target_hir.kind else {
+                            unreachable!("variable target resolves to a local")
+                        };
+                        return Some(hir::Stmt::Assign {
+                            local: local_id,
+                            expr: call,
+                            span: *op_span,
+                        });
                     };
                     let (sig_name, params_len, ret_ty, receiver_mode) = {
                         let sig = &self.sigs[id as usize];
@@ -5290,6 +5397,109 @@ mod tests {
                 && d.message
                     .contains("argument of `Point.op_iadd` must be `Point`")
         }));
+    }
+
+    #[test]
+    fn resolves_compound_fallback_to_binary_operator_methods() {
+        let hir = resolve_str(
+            "struct Point:\n    x: Int\n\ndef Point.op_add(self: ref Point, other: ref Point) -> Point:\n    return Point(self.x + other.x)\n\ndef main():\n    p = Point(1)\n    q = Point(2)\n    p += q\n    print(p.x)\n",
+        )
+        .unwrap();
+        let main = hir.functions.iter().find(|f| f.name == "main").unwrap();
+        let main_body = match main.body.as_slice() {
+            [hir::Stmt::Block { body, .. }] => body.as_slice(),
+            _ => main.body.as_slice(),
+        };
+        let assign_name = |stmt: &hir::Stmt| -> Option<String> {
+            match stmt {
+                hir::Stmt::Assign { expr, .. } => match &expr.kind {
+                    hir::ExprKind::Call {
+                        callee: Callee::Function(id),
+                        ..
+                    } => Some(hir.functions[*id as usize].name.clone()),
+                    _ => None,
+                },
+                _ => None,
+            }
+        };
+        let names: Vec<String> = main_body.iter().filter_map(assign_name).collect();
+        assert_eq!(names, vec!["Point.op_add".to_string()]);
+        assert!(
+            !main_body
+                .iter()
+                .any(|stmt| matches!(stmt, hir::Stmt::CompoundAssign { .. }))
+        );
+
+        let hir = resolve_str(
+            "struct Left:\n    x: Int\n\nstruct Right:\n    v: Int\n\ndef Right.op_radd(self: ref Right, left: ref Left) -> Left:\n    return Left(left.x + self.v)\n\ndef main():\n    l = Left(1)\n    r = Right(2)\n    l += r\n    print(l.x)\n",
+        )
+        .unwrap();
+        let main = hir.functions.iter().find(|f| f.name == "main").unwrap();
+        let main_body = match main.body.as_slice() {
+            [hir::Stmt::Block { body, .. }] => body.as_slice(),
+            _ => main.body.as_slice(),
+        };
+        let reverse_name = main_body.iter().find_map(|stmt| match stmt {
+            hir::Stmt::Assign { expr, .. } => match &expr.kind {
+                hir::ExprKind::ReverseCall { callee, .. } => {
+                    Some(hir.functions[*callee as usize].name.clone())
+                }
+                _ => None,
+            },
+            _ => None,
+        });
+        assert_eq!(reverse_name.as_deref(), Some("Right.op_radd"));
+
+        let hir = resolve_str(
+            "struct Prio:\n    x: Int\n\ndef Prio.op_iadd(self: mut ref Prio, other: ref Prio) -> None:\n    self.x = self.x + other.x\n\ndef Prio.op_add(self: ref Prio, other: ref Prio) -> Prio:\n    return Prio(self.x + other.x)\n\ndef main():\n    p = Prio(1)\n    q = Prio(2)\n    p += q\n    print(p.x)\n",
+        )
+        .unwrap();
+        let main = hir.functions.iter().find(|f| f.name == "main").unwrap();
+        let main_body = match main.body.as_slice() {
+            [hir::Stmt::Block { body, .. }] => body.as_slice(),
+            _ => main.body.as_slice(),
+        };
+        let in_place = main_body.iter().any(|stmt| match stmt {
+            hir::Stmt::Expr(expr) => match &expr.kind {
+                hir::ExprKind::Call {
+                    callee: Callee::Function(id),
+                    ..
+                } => hir.functions[*id as usize].name == "Prio.op_iadd",
+                _ => false,
+            },
+            _ => false,
+        });
+        assert!(in_place, "in-place method takes precedence over fallback");
+
+        let diags = resolve_str(
+            "struct Point:\n    x: Int\n\ndef Point.op_add(self: ref Point, other: ref Point) -> Int:\n    return 1\n\ndef main():\n    p = Point(1)\n    q = Point(2)\n    p += q\n",
+        )
+        .unwrap_err();
+        assert!(diags.iter().any(|d| {
+            d.code == Code::Type
+                && d.message
+                    .contains("compound assignment result `Int` does not match target type `Point`")
+        }));
+
+        let diags = resolve_str(
+            "struct Point:\n    x: Int\n\ndef main():\n    p = Point(1)\n    q = Point(2)\n    p += q\n",
+        )
+        .unwrap_err();
+        assert!(diags.iter().any(|d| {
+            d.code == Code::Type
+                && d.message
+                    .contains("operator `+=` is not defined for `Point`")
+        }));
+
+        let diags = resolve_str(
+            "struct Point:\n    x: Int\n\nstruct Outer:\n    inner: Point\n\ndef Point.op_add(self: ref Point, other: ref Point) -> Point:\n    return Point(self.x + other.x)\n\ndef main():\n    o = Outer(Point(1))\n    q = Point(2)\n    o.inner += q\n",
+        )
+        .unwrap_err();
+        assert!(
+            diags
+                .iter()
+                .any(|d| d.code == Code::Type && d.message.contains("requires a variable target"))
+        );
     }
 
     #[test]

@@ -1,3 +1,3 @@
 error[E0004]: operator `+=` is not defined for `Point`
   --> tests/ui/compound_overload_missing/input.snake:6:7
-  help: define `def Point.op_iadd(self: mut ref Point, other: ...):` or write `target = target + value`
+  help: define `def Point.op_iadd(self: mut ref Point, other: ...):` or `def Point.op_add(self: ..., other: ...):` or write `target = target + value`

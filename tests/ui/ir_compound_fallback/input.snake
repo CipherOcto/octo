@@ -1,0 +1,11 @@
+struct Point:
+    x: Int
+
+def Point.op_add(self: ref Point, other: ref Point) -> Point:
+    return Point(self.x + other.x)
+
+def main():
+    p = Point(1)
+    q = Point(2)
+    p += q
+    print(p.x)

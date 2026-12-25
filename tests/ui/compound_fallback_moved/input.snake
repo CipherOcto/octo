@@ -1,0 +1,9 @@
+struct Tok:
+    s: Str
+
+def Tok.op_add(self: Tok, other: Tok) -> Tok:
+    return Tok(self.s + other.s)
+
+def main():
+    a = Tok("x")
+    a += a

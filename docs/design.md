@@ -5,7 +5,8 @@ Rust ABI, including a generated native Rust crate), freestanding wasm32,
 M4 packaging/polish, struct and enum methods, associated functions, place
 assignment, compound assignment, swap statements, multi-target parallel
 assignment, operator overloading, reverse operator dispatch, automatic `!=`,
-and in-place compound-assignment operator methods implemented (2026-12-25). This
+in-place compound-assignment operator methods, and compound-assignment binary
+fallback implemented (2026-12-25). This
 document is normative for the prototype; decisions that settle open questions
 are recorded in `docs/decisions.md` and summarized in `docs/handover.md`.
 
@@ -140,7 +141,9 @@ def main():
   `op_isub`, `op_imul`, `op_idiv`, `op_imod` taking `self: mut ref T` plus
   one operand and returning `None`; those user-type compound targets must be
   variables, while built-in Int/Str compound rules stay non-overloadable
-  (D046). A missing `!=` falls back to
+  (D046). When that in-place method is absent, D047 falls back to D044/D045
+  binary operator dispatch for `x op y` and desugars to `x = x op y` when the
+  binary method returns the target type. A missing `!=` falls back to
   `not (op_eq call)` (forward or reverse) when `op_eq`/`op_req` exists; an
   explicit `op_ne`/`op_rne` wins.
   Receiver modes reuse value/`ref`/`mut ref` rules (a `ref`/`mut ref` receiver
@@ -231,7 +234,10 @@ def main():
   or `op_req` call in HIR unary `not`. In-place compound operators (D046)
   resolve `target op= value` on a user type to an ordinary HIR expression
   call `Type.op_i*(ref target, value)`, so they reuse the same lowering and
-  borrow rules with a `mut ref` receiver and a `None` return.
+  borrow rules with a `mut ref` receiver and a `None` return. Missing in-place
+  methods fall back to an ordinary binary operator call stored into the local
+  target through HIR `Stmt::Assign` (D047), reusing all binary-operator
+  dispatch, validation, lowering, and drop behavior.
   Diagnostics, trace output, contracts,
   proof-lite, borrow checking, and drops are therefore shared with functions. A value
   receiver copies or moves like a normal argument; a `ref`/`mut ref` receiver
@@ -256,9 +262,13 @@ def main():
   of fragment. For a user struct/enum target, D046 instead dispatches
   `op_iadd`/`op_isub`/`op_imul`/`op_idiv`/`op_imod` with `self: mut ref T`
   returning `None`, mutating the target in place; the target must be a
-  variable (field/list-element targets are rejected), missing methods are
-  `E0004` with a `def T.op_iadd(...)` or `target = target + value` hint,
-  and trace/proof-lite reuse the ordinary call path.
+  variable (field/list-element targets are rejected). If that method is
+  missing, D047 tries forward/reverse binary operator dispatch for `x op y`
+  and, when it returns `T`, assigns the result back to the local target using
+  ordinary assignment drop/move rules; a mismatched result type is `E0004`,
+  and if neither method exists the missing diagnostic is `E0004` with
+  `T.op_iadd`, `T.op_add`, and `x = x + value` hints. Trace shows the call
+  followed by the assignment, and proof-lite reports `unknown`.
 - Swap statements (D042) accept `place1, place2 = place2, place1` only.
   Targets are locals or D038 place chains with equal types; each place is
   evaluated once (left then right) and values exchange without drops or
@@ -982,9 +992,16 @@ Resolved during the post-M4 compound-operator slice (rationale in
 
 - User-type `target op= value` dispatches to in-place `op_iadd`/`op_isub`/
   `op_imul`/`op_idiv`/`op_imod` methods (`self: mut ref T`, 2 params,
-  return `None`) as ordinary HIR calls; targets must be variables, built-in
-  compound rules stay unchanged, and missing methods do not fall back to
-  `op_*` (D046).
+  return `None`) as ordinary HIR calls; targets must be variables and
+  built-in compound rules stay unchanged (D046).
+
+Resolved during the post-M4 compound-fallback slice (rationale in
+`docs/decisions.md`):
+
+- Missing `op_i*` methods fall back to D044/D045 binary operator dispatch for
+  `x op y`, desugaring to a local assignment when the result type matches the
+  target; in-place methods still take precedence, mismatched result types are
+  `E0004`, and user compound targets remain variable-only (D047).
 
 Still open for later milestones:
 

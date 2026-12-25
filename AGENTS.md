@@ -68,9 +68,12 @@ silently drift.
   in-place instance methods `op_iadd`, `op_isub`, `op_imul`, `op_idiv`, and
   `op_imod` (D046) with exactly 2 params (`self: mut ref T` plus one
   operand), return `None`, and a variable target only; they desugar to an
-  ordinary HIR call with args `[target, operand]`, evaluate the RHS before
-  the call, have no fallback to `op_*`, and report missing methods as `E0004`
-  with a `def T.op_iadd(...)` or `target = target + value` hint.
+  ordinary HIR call with args `[target, operand]`, and evaluate the RHS before
+  the call. When `op_i*` is missing, fall back to D044/D045 binary operator
+  dispatch for `target op value` (D047) and desugar to local assignment when
+  the binary method returns the target type (result mismatch is `E0004`; user
+  targets remain variables only; missing methods report `E0004` with
+  `T.op_iadd`, `T.op_add`, and `x = x + value` hints).
   Operators desugar to ordinary HIR calls with receiver first (no new
   MIR/codegen path); missing methods are `E0004` with a
   `def Type.op_name(...)` hint. Do not add traits, closures, dynamic
@@ -119,9 +122,10 @@ silently drift.
   `Stmt::CompoundAssign { place, ty, op, value, span }`; LLVM reuses the
   binary operation path; the interpreter logs local/place assignment events;
   proof-lite reports `unknown`. User struct/enum targets use D046 in-place
-  `op_i*` methods instead (variable targets only). Do not add
-  tuple/pattern destructuring, custom indexing, or compound assignment
-  through temporaries/call results without a new recorded decision and tests.
+  `op_i*` methods or D047 binary-method fallback plus local assignment
+  (variable targets only). Do not add tuple/pattern destructuring, custom
+  indexing, or compound assignment through temporaries/call results without a
+  new recorded decision and tests.
 - **One LLVM backend.** LLVM IR is emitted as text and compiled by
   `clang-19` (or `SNAKE_CLANG`). Do not add inkwell/llvm-sys, Cranelift, a JIT,
   or a C99 backend. The freestanding wasm32 library target is part of the

@@ -1,0 +1,49 @@
+call main() | locals: (none)
+assign p = Point(1, 2) | locals: p=Point(1, 2)
+assign q = Point(3, 4) | locals: p=Point(1, 2), q=Point(3, 4)
+  call Point.op_add(Point(1, 2), Point(3, 4)) | locals: self=Point(1, 2), other=Point(3, 4)
+  return Point(4, 6) | locals: self=Point(1, 2), other=Point(3, 4)
+assign p = Point(4, 6) | locals: p=Point(4, 6), q=Point(3, 4)
+print 4
+print 6
+  call Point.op_add(Point(4, 6), Point(4, 6)) | locals: self=Point(4, 6), other=Point(4, 6)
+  return Point(8, 12) | locals: self=Point(4, 6), other=Point(4, 6)
+assign p = Point(8, 12) | locals: p=Point(8, 12), q=Point(3, 4)
+print 8
+print 12
+assign a = Bag("ab") | locals: p=Point(8, 12), q=Point(3, 4), a=Bag("ab")
+assign b = Bag("cd") | locals: p=Point(8, 12), q=Point(3, 4), a=Bag("ab"), b=Bag("cd")
+  call Bag.op_add(Bag("ab"), Bag("cd")) | locals: self=Bag("ab"), other=Bag("cd")
+  return Bag("abcd") | locals: self=Bag("ab"), other=Bag("cd")
+assign a = Bag("abcd") | locals: p=Point(8, 12), q=Point(3, 4), a=Bag("abcd"), b=Bag("cd")
+print "abcd"
+assign t = Tok("x") | locals: p=Point(8, 12), q=Point(3, 4), a=Bag("abcd"), b=Bag("cd"), t=Tok("x")
+assign u = Tok("y") | locals: p=Point(8, 12), q=Point(3, 4), a=Bag("abcd"), b=Bag("cd"), t=Tok("x"), u=Tok("y")
+  call Tok.op_add(Tok("x"), Tok("y")) | locals: self=Tok("x"), other=Tok("y")
+  return Tok("xy") | locals: (none)
+assign t = Tok("xy") | locals: p=Point(8, 12), q=Point(3, 4), a=Bag("abcd"), b=Bag("cd"), t=Tok("xy")
+print "xy"
+assign l = Left(5) | locals: p=Point(8, 12), q=Point(3, 4), a=Bag("abcd"), b=Bag("cd"), t=Tok("xy"), l=Left(5)
+assign r = Right(7) | locals: p=Point(8, 12), q=Point(3, 4), a=Bag("abcd"), b=Bag("cd"), t=Tok("xy"), l=Left(5), r=Right(7)
+  call Right.op_radd(Right(7), Left(5)) | locals: self=Right(7), left=Left(5)
+  return Left(12) | locals: self=Right(7), left=Left(5)
+assign l = Left(12) | locals: p=Point(8, 12), q=Point(3, 4), a=Bag("abcd"), b=Bag("cd"), t=Tok("xy"), l=Left(12), r=Right(7)
+print 12
+assign pr = Prio(1) | locals: p=Point(8, 12), q=Point(3, 4), a=Bag("abcd"), b=Bag("cd"), t=Tok("xy"), l=Left(12), r=Right(7), pr=Prio(1)
+assign po = Prio(2) | locals: p=Point(8, 12), q=Point(3, 4), a=Bag("abcd"), b=Bag("cd"), t=Tok("xy"), l=Left(12), r=Right(7), pr=Prio(1), po=Prio(2)
+  call Prio.op_iadd(Prio(1), Prio(2)) | locals: self=Prio(1), other=Prio(2)
+  assign self.x = 103 | locals: self=Prio(103), other=Prio(2)
+  return | locals: self=Prio(103), other=Prio(2)
+print 103
+assign counter = 0 | locals: p=Point(8, 12), q=Point(3, 4), a=Bag("abcd"), b=Bag("cd"), t=Tok("xy"), l=Left(12), r=Right(7), pr=Prio(103), po=Prio(2), counter=0
+assign z = Point(0, 0) | locals: p=Point(8, 12), q=Point(3, 4), a=Bag("abcd"), b=Bag("cd"), t=Tok("xy"), l=Left(12), r=Right(7), pr=Prio(103), po=Prio(2), counter=0, z=Point(0, 0)
+  call make_point(0) | locals: counter=0
+  assign counter = 1 | locals: counter=1
+  return Point(1, 0) | locals: counter=1
+assign delta = Point(1, 0) | locals: p=Point(8, 12), q=Point(3, 4), a=Bag("abcd"), b=Bag("cd"), t=Tok("xy"), l=Left(12), r=Right(7), pr=Prio(103), po=Prio(2), counter=1, z=Point(0, 0), delta=Point(1, 0)
+  call Point.op_add(Point(0, 0), Point(1, 0)) | locals: self=Point(0, 0), other=Point(1, 0)
+  return Point(1, 0) | locals: self=Point(0, 0), other=Point(1, 0)
+assign z = Point(1, 0) | locals: p=Point(8, 12), q=Point(3, 4), a=Bag("abcd"), b=Bag("cd"), t=Tok("xy"), l=Left(12), r=Right(7), pr=Prio(103), po=Prio(2), counter=1, z=Point(1, 0), delta=Point(1, 0)
+print 1
+print 1
+return | locals: p=Point(8, 12), q=Point(3, 4), l=Left(12), r=Right(7), pr=Prio(103), po=Prio(2), counter=1, z=Point(1, 0), delta=Point(1, 0)

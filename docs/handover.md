@@ -14,15 +14,16 @@ field/list-element place assignment (D038), M3.11 compound assignment
 (D039), M3.12 enum methods (D040), M3.13 associated functions (D041), M3.14
 swap statements (D042), M3.15 multi-target parallel assignment (D043), and
 M3.16 operator overloading (D044), M3.17 reverse operator dispatch plus
-automatic `!=` (D045), and M3.18 in-place compound-assignment operator
-methods (D046).**
+automatic `!=` (D045), M3.18 in-place compound-assignment operator methods
+(D046), and M3.19 compound-assignment binary operator fallback (D047).**
 The compiler handles the core typed
 language, structs, enums, `match`, prelude `Option`/`Result`, `List[T]`, owned
 `Str`, moves/`.clone()`, `ref`/`mut ref` parameter borrowing, struct and enum
 methods, associated functions, field/list-element place
 assignment, compound assignment, swap statements, parallel assignment,
 operator overloading with reverse dispatch and automatic `!=` plus in-place
-compound operator methods, deterministic drops, source-located
+compound operator methods with binary-method fallback, deterministic drops,
+source-located
 bounds/arithmetic traps, contracts
 (`requires`/`ensures`), loop `invariant`s, `assert`, `test` blocks, relative
 imports with an embedded snake prelude, runtime contract checks, in-tree
@@ -35,7 +36,7 @@ host-compatible runtime archive, and native Rust ABI interop through
 from the same textual IR (`--library --target wasm32-unknown-unknown`). It
 compiles natively via textual LLVM IR and also runs on a MIR trace/oracle
 interpreter. See `docs/decisions.md` for the decision audit trail
-(D001–D046).
+(D001–D047).
 
 ## Where we left off
 
@@ -511,7 +512,7 @@ typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
   dispatch to in-place instance methods `op_iadd`, `op_isub`, `op_imul`,
   `op_idiv`, `op_imod` on the target type. Built-in `Int`/`Str` compound
   assignment keeps D039 place chains and is not overloadable; no reverse
-  in-place methods and no fallback to `op_add` plus assignment.
+  in-place methods (binary-method fallback was added in D047).
 - **Rules/lowering:** methods take exactly 2 parameters (`self: mut ref T`
   plus one operand) and return `None`; operand modes reuse ordinary method
   argument rules. User-type compound targets must be variables (locals or
@@ -536,6 +537,33 @@ typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
   `tests/ui/ir_operator_compound`; prove golden
   `tests/prove/compound_overload_unknown`; formatter sweep covers the
   fixtures.
+
+### Compound-fallback slice (D047)
+
+- **Surface:** for a user target `T`, `target op= value` prefers D046
+  `op_i*`; when absent it tries D044/D045 binary dispatch for `target op
+  value` (forward `op_*` on `T`, then reverse `op_r*` on a user RHS type) and
+  desugars to local assignment `target = target op value` when the result type
+  is `T`. Result mismatch is `E0004`; when neither method exists the missing
+  diagnostic is `E0004` with `T.op_iadd`, `T.op_add`, and `x = x + value`
+  hints. Invalid existing `op_i*` still reports D046 validation errors without
+  fallback. User targets stay variables only; field/list targets are rejected.
+- **Semantics/lowering:** fallback is HIR `Stmt::Assign { local, expr }` with
+  the binary operator call/`ReverseCall` as `expr`; no new MIR/codegen path.
+  RHS evaluates before the call and target load, `ref` receivers drop the old
+  affine target after computing the result, value receivers move an affine
+  target with no double drop, and `x += x` works for copy/`ref` receivers but
+  is `E0006` for an affine value receiver. Trace shows call then assignment;
+  proof-lite reports `unknown`.
+- **Tests/examples (measured 2026-12-25):** resolver test
+  `resolves_compound_fallback_to_binary_operator_methods`;
+  `tests/run/operator_compound_fallback`,
+  `tests/oracle/operator_compound_fallback`, and
+  `tests/trace/operator_compound_fallback`; UI `compound_overload_missing`
+  updated hint, `compound_fallback_result`, `compound_fallback_target`,
+  `compound_fallback_moved`, exact IR snapshot `tests/ui/ir_compound_fallback`;
+  prove golden `tests/prove/compound_fallback_unknown`; formatter sweep covers
+  the fixtures.
 
 ### M3 additions
 
@@ -650,19 +678,19 @@ rustc --edition=2024 examples/rust_host.rs \
 /tmp/snake_example/host    # prints "rust host: ok"
 ```
 
-Measured: `cargo test --workspace` passes 69 compiler unit tests (45 + 5
+Measured: `cargo test --workspace` passes 70 compiler unit tests (45 + 5
 formatter + parser/resolver method tests + 1 C-ABI scalar-list resolver
 test + parser/resolver place-assignment tests + lexer/parser/resolver/
 formatter compound-assignment tests + enum-method resolver test +
 associated-function resolver test + parser/resolver swap tests +
 parser/resolver parallel-assignment tests + operator-overloading,
-reverse-operator, and compound-operator resolver tests), 5
+reverse-operator, compound-operator, and compound-fallback resolver tests), 5
 `interop.rs` tests, 2 `rust_to_snake.rs` tests, 3 `rust_native.rs` tests, 3
 `wasm.rs` tests, 5 `cache.rs` tests, 6 `strip.rs` tests, 5 `manifest.rs`
-tests, 7 `fmt.rs` tests, 7 CLI `m0.rs` tests, 1 oracle suite test (29 cases),
-1 trace suite test (13 cases), 1 prove suite test (15 cases), and 5
+tests, 7 `fmt.rs` tests, 7 CLI `m0.rs` tests, 1 oracle suite test (30 cases),
+1 trace suite test (14 cases), 1 prove suite test (16 cases), and 5
 test-runner tests (2 golden cases plus `--list`/`-k`/no-match/usage coverage);
-`cargo fmt --all -- --check` is clean. Fixtures: 80 UI cases (including
+`cargo fmt --all -- --check` is clean. Fixtures: 84 UI cases (including
 `extern_list_move`,
 `ir_cabi_list`, `method_signature`, `method_unknown`, `method_ref_receiver`,
 `ir_methods`, `place_assign_immutable`, `place_assign_borrow`,
@@ -686,8 +714,10 @@ test-runner tests (2 golden cases plus `--list`/`-k`/no-match/usage coverage);
 `compound_overload_missing`, `compound_overload_arity`,
 `compound_overload_self`, `compound_overload_return`,
 `compound_overload_target`, `compound_overload_operand`,
-`compound_overload_borrow`, `compound_overload_moved`, and
-`ir_operator_compound`), 14 run
+`compound_overload_borrow`, `compound_overload_moved`,
+`ir_operator_compound`, `compound_fallback_result`,
+`compound_fallback_target`, `compound_fallback_moved`, and
+`ir_compound_fallback`), 15 run
 cases, native snake->Rust interop goldens (including
 the two-bridge fixture and D036 list transfers), Rust->snake host/IR fixtures
 under `tests/rust_to_snake/` (including `List[Int]`/`List[Bool]` both
@@ -703,9 +733,9 @@ assertions); recorded timings (2026-12-25, debug binary, 9 samples on
 `examples/fib.snake`): check ~0.99 ms median, emit-ir ~1.06 ms, cold
 build/run ~81/83 ms, warm build/run ~18 ms (see `docs/benchmarks.md`). No
 performance budgets are enforced. The Clang/LLVM matrix measured green on
-host `clang-19` 19.1.7 (current D046 suite) and in a Debian bookworm
-container with `clang-20` 20.1.8 and `clang-23` 23.1.9 (both re-measured
-after D046 — see `docs/ci-matrix.md`);
+host `clang-19` 19.1.7 (current D047 suite) and in a Debian bookworm
+container with `clang-20` 20.1.8 and `clang-23` 23.1.9 (container legs last
+re-measured after D046; host only since D047 — see `docs/ci-matrix.md`);
 `.github/workflows/ci.yml` was linted with `actionlint 1.7.7`
 and has not run on a hosted GitHub remote (none configured) — see
 `docs/ci-matrix.md`.
@@ -764,8 +794,11 @@ and has not run on a hosted GitHub remote (none configured) — see
   proof-lite reports `unknown`. For user struct/enum targets, D046 dispatches
   to in-place `op_iadd`/`op_isub`/`op_imul`/`op_idiv`/`op_imod` methods
   (`self: mut ref T`, return `None`, variable targets only) as ordinary HIR
-  calls. Do not add tuple/pattern destructuring, custom indexing, or compound
-  assignment through temporaries without a new decision/tests.
+  calls, and D047 falls back to binary `op_*`/`op_r*` dispatch plus local
+  assignment when the in-place method is absent (target variable only,
+  mismatched result type `E0004`). Do not add tuple/pattern destructuring,
+  custom indexing, or compound assignment through temporaries without a new
+  decision/tests.
 - **Swap statements (D042):** `place1, place2 = place2, place1` parses to
   `Stmt::Swap` only in the exact reversed two-place form; other multi-target
   forms parse to D043 `ParallelAssign`. Both places are evaluated once (left
@@ -812,9 +845,10 @@ and has not run on a hosted GitHub remote (none configured) — see
   `op_ne`/`op_rne` wins, and forward `op_eq` fallback precedes reverse
   dispatch. In-place compound methods `op_iadd`/`op_isub`/`op_imul`/`op_idiv`/
   `op_imod` (`self: mut ref T`, 2 params, return `None`) handle user-type
-  `target op= value` as ordinary HIR calls on variable targets (D046); no
-  fallback to `op_*`, and built-in compound rules stay unchanged. Do not add
-  reverse in-place operators, field/list-element targets for overloaded
+  `target op= value` as ordinary HIR calls on variable targets (D046);
+  missing in-place methods fall back to binary `op_*`/`op_r*` dispatch plus
+  local assignment (D047), and built-in compound rules stay unchanged. Do not
+  add reverse in-place operators, field/list-element targets for overloaded
   compound operators, reverse unary operators, overloadable `and`/`or`, or
   built-in overloading without a new decision.
 - **`.clone()` is place-only:** `x.clone()`, `obj.field.clone()`,
@@ -1022,7 +1056,8 @@ transfer), struct methods (D037), field/list-element place assignment
 (D038), compound assignment (D039), enum methods (D040), associated
 functions (D041), swap statements (D042), parallel assignment (D043),
 operator overloading (D044), reverse operator dispatch plus automatic `!=`
-(D045), and in-place compound-assignment operator methods (D046). Re-run
+(D045), in-place compound-assignment operator methods (D046), and
+compound-assignment binary operator fallback (D047). Re-run
 `./scripts/ci.sh` after changes;
 keep module object caching
 deferred until real module boundaries exist. The freestanding wasm32 exporter
@@ -1032,7 +1067,7 @@ reporting intact. Rust interop is at M3.5–M3.8 (D016–D028, D036); do not
 silently widen its ABI or automate Cargo without a new recorded decision and
 tests. The native Rust ABI stays pinned to the measured rustc profile until a
 new decision says otherwise. Pick the next slice from the deferred list
-below, record a new decision (D047+) with tests, and update
+below, record a new decision (D048+) with tests, and update
 design/plan/handover in the same change.
 
 ## Deferred items
@@ -1040,7 +1075,7 @@ design/plan/handover in the same change.
 - Closures; traits, reverse in-place or reverse unary operators,
   field/list-element targets for overloaded compound operators, overloadable
   `and`/`or`, or overloading built-in types, tuple/pattern destructuring, and
-  user generics (D037–D046).
+  user generics (D037–D047).
 - User-defined generics and monomorphization.
 - Separate CFG MIR (deferred past M3; structured MIR + `Check` suffices).
 - Module object cache (needs module boundaries). Native executable
@@ -1050,8 +1085,9 @@ design/plan/handover in the same change.
   struct methods (D037), place assignment (D038), compound assignment (D039),
   enum methods (D040), associated functions (D041), swap statements (D042),
   parallel assignment (D043), operator overloading (D044), reverse operator
-  dispatch plus automatic `!=` (D045), and in-place compound-assignment
-  operator methods (D046) are done.
+  dispatch plus automatic `!=` (D045), in-place compound-assignment operator
+  methods (D046), and compound-assignment binary operator fallback (D047)
+  are done.
 - CI follow-ups: Windows/macOS runners, sanitizers, coverage, Cargo/apt
   caching, aarch64, and running the workflow on a hosted remote (no remote
   exists here).

@@ -1791,7 +1791,7 @@ Solution implemented in the driver/compiler:
   `T.op_imod` on the target type. Built-in `Int`/`Str` compound assignment
   keeps D039 rules and cannot be overloaded; there are no reverse in-place
   methods, and a missing `op_i*` method never falls back to `op_add` plus
-  assignment.
+  assignment (binary-method fallback was added in D047).
 - **Method rules:** in-place operator methods are ordinary instance methods
   with exactly 2 parameters (`self` plus one operand), a `self: mut ref T`
   receiver, and return type `None`; operand modes reuse ordinary method
@@ -1831,7 +1831,53 @@ Solution implemented in the driver/compiler:
   `tests/prove/compound_overload_unknown`; formatter fixture sweep covers the
   fixtures; full workspace tests and `cargo fmt --all -- --check` pass (host
   `clang-19`).
-- **Deferred:** reverse in-place operators, fallback from `op_i*` to
-  `op_*` plus assignment, field/list-element targets for overloaded compound
-  operators, overloadable built-in types, overloadable `and`/`or`, reverse
-  unary operators, and traits/dynamic dispatch.
+- **Deferred:** reverse in-place operators, fallback from `op_i*` to `op_*`
+  plus assignment (completed in D047), field/list-element targets for
+  overloaded compound operators, overloadable built-in types, overloadable
+  `and`/`or`, reverse unary operators, and traits/dynamic dispatch.
+
+## D047 — Compound assignment fallback to binary operator methods — 2026-12-25 — accepted, measured
+
+- **Surface:** for a user struct/enum target `T`, `x op= y` (`+=`, `-=`, `*=`,
+  `/=`, `%=`) still prefers D046 in-place `op_iadd`/`op_isub`/`op_imul`/
+  `op_idiv`/`op_imod`; when that method is missing, the resolver tries the
+  D044/D045 binary operator dispatch for `x op y` (forward `op_*` on `T`,
+  then reverse `op_r*` on a user RHS type). If the resolved binary method
+  returns `T`, the statement desugars to the local assignment
+  `x = x op y`; if the result type differs, it is `E0004`
+  `compound assignment result ... does not match target type ...`. If neither
+  an in-place nor a binary method exists, the missing diagnostic is `E0004`
+  `operator \`+=\` is not defined for \`T\`` with hints covering
+  `T.op_iadd`, `T.op_add`, and `x = x + value`. An existing but invalid
+  `op_i*` method still reports its D046 validation error and does not fall
+  back.
+- **Targets/ownership:** user-type compound targets remain variables only
+  (locals or reference parameters); a field/list-element target is rejected
+  before binary dispatch with `compound assignment \`+=\` requires a variable
+  target`. Fallback lowering uses ordinary local assignment semantics:
+  the RHS evaluates before the operator call and before loading/assigning
+  the target, a `ref` receiver borrows the target while the old affine value
+  is dropped after the result is computed and before the store, and a value
+  receiver moves an affine target into the call and stores the result without
+  a double drop. Aliasing follows the binary method's receiver mode:
+  `x += x` works with copy types and `ref` receivers (immutable borrows), but
+  an affine value receiver reports `E0006` use of moved value. Trace shows
+  the binary operator call followed by the assignment; proof-lite reports
+  `unknown`.
+- **Tests (measured 2026-12-25):** resolver test
+  `resolves_compound_fallback_to_binary_operator_methods` (forward fallback,
+  reverse `op_radd` fallback, in-place precedence, result mismatch, missing
+  diagnostic, field target); `tests/run/operator_compound_fallback`,
+  `tests/oracle/operator_compound_fallback`, and
+  `tests/trace/operator_compound_fallback` (forward/reverse fallback, affine
+  `ref` and value receivers, in-place precedence, `x += x`, RHS-before-call
+  order); UI `compound_overload_missing` updated hint,
+  `compound_fallback_result`, `compound_fallback_target`,
+  `compound_fallback_moved`, and exact IR snapshot
+  `tests/ui/ir_compound_fallback`; prove golden
+  `tests/prove/compound_fallback_unknown`; formatter fixture sweep covers the
+  fixtures; full workspace tests and `cargo fmt --all -- --check` pass (host
+  `clang-19`).
+- **Deferred:** field/list-element targets for user compound operators,
+  reverse in-place operators, fallback for built-in types, overloadable
+  `and`/`or`, reverse unary operators, and traits/dynamic dispatch.

@@ -110,8 +110,8 @@ aborts on live allocations at normal `main` exit. Exit criteria are covered by
 `tests/oracle/m2_bounds`; heap cases exit 0 under the runtime leak counter.
 Struct methods and closures were deferred beyond M2 (struct methods were added in M3.9/D037, enum methods in M3.12/D040, associated functions in M3.13/D041, swap statements in M3.14/D042, parallel assignment in M3.15/D043, operator overloading in M3.16/D044,
 reverse operator dispatch plus automatic `!=` in M3.17/D045, and in-place
-compound operator methods in M3.18/D046; closures remain deferred), as do
-user generics.
+compound operator methods in M3.18/D046, and compound-assignment binary
+fallback in M3.19/D047; closures remain deferred), as do user generics.
 
 ## M3 — Contracts and proof-lite (complete, 2026-12-24)
 
@@ -300,7 +300,8 @@ machinery without introducing a second semantics or dynamic dispatch.
   M3.12/D040, associated functions in M3.13/D041, swap statements in
   M3.14/D042, parallel assignment in M3.15/D043, operator overloading in
   M3.16/D044, reverse operator dispatch plus automatic `!=` in M3.17/D045,
-  and in-place compound operator methods in M3.18/D046).
+  in-place compound operator methods in M3.18/D046, and compound-assignment
+  binary fallback in M3.19/D047).
 
 ## M3.10 — Field and list-element place assignment (D038) — complete
 
@@ -366,7 +367,8 @@ or ownership path.
 - Deferred: tuple/pattern destructuring (swap statements were added in
   M3.14/D042 and parallel assignment in M3.15/D043; operator overloading was
   added in M3.16/D044, reverse dispatch/automatic `!=` in M3.17/D045, and
-  in-place compound operator methods in M3.18/D046),
+  in-place compound operator methods in M3.18/D046, and compound-assignment
+  binary fallback in M3.19/D047),
   custom indexing, and compound assignment through temporaries/call results.
 
 ## M3.12 — Enum methods (D040) — complete
@@ -523,9 +525,9 @@ operators without adding a new IR node or codegen path.
   `tests/prove/operator_unknown`; formatter fixture sweep and full workspace
   tests pass; `cargo fmt --all -- --check` is clean.
 - Deferred at M3.16 (rhs/cross-type dispatch and automatic `!=` were completed
-  in M3.17/D045 and compound-assignment overloading in M3.18/D046):
-  overloadable `and`/`or`, overloading built-in types, and traits/dynamic
-  dispatch.
+  in M3.17/D045, compound-assignment overloading in M3.18/D046, and
+  compound-assignment binary fallback in M3.19/D047): overloadable `and`/`or`,
+  overloading built-in types, and traits/dynamic dispatch.
 
 ## M3.17 — Reverse operator dispatch and automatic `!=` (D045) — complete
 
@@ -564,8 +566,9 @@ without adding a codegen path.
   formatter fixture sweep and full workspace tests pass; `cargo fmt --all --
   --check` is clean.
 - Deferred: compound-assignment overloading (completed in M3.18/D046),
-  overloadable `and`/`or`, overloading built-in types, reverse unary
-  operators, and traits/dynamic dispatch.
+  compound-assignment binary fallback (completed in M3.19/D047), overloadable
+  `and`/`or`, overloading built-in types, reverse unary operators, and
+  traits/dynamic dispatch.
 
 ## M3.18 — In-place compound-assignment operator methods (D046) — complete
 
@@ -577,7 +580,8 @@ without adding a codegen path or changing built-in compound semantics.
   `op_idiv`/`op_imod` on the target type. Built-in `Int`/`Str` compound rules
   keep D039 place chains; there are no reverse in-place methods, and a
   missing method is `E0004` with a `def T.op_iadd(self: mut ref T, other:
-  ...):` or `target = target + value` hint (no fallback to `op_add`).
+  ...):` or `target = target + value` hint (binary-method fallback was added
+  in M3.19/D047).
 - In-place methods must take exactly 2 parameters (`self: mut ref T` plus one
   operand) and return `None`. Operand modes reuse ordinary method argument
   rules. Because `mut ref self` requires a variable, user-type compound
@@ -602,10 +606,42 @@ without adding a codegen path or changing built-in compound semantics.
   `tests/ui/ir_operator_compound`; prove golden
   `tests/prove/compound_overload_unknown`; formatter fixture sweep and full
   workspace tests pass; `cargo fmt --all -- --check` is clean.
-- Deferred: reverse in-place operators, `op_i*`-to-`op_*` fallback,
-  field/list-element targets for overloaded compound operators, overloadable
-  built-in types, overloadable `and`/`or`, reverse unary operators, and
-  traits/dynamic dispatch.
+- Deferred: reverse in-place operators, `op_i*`-to-`op_*` fallback
+  (completed in M3.19/D047), field/list-element targets for overloaded
+  compound operators, overloadable built-in types, overloadable `and`/`or`,
+  reverse unary operators, and traits/dynamic dispatch.
+
+## M3.19 — Compound-assignment binary operator fallback (D047) — complete
+
+Goal: let user-type `target op= value` reuse the D044/D045 binary operator
+methods when no D046 in-place method exists, without adding new lowering.
+
+- Dispatch for a user target `T`: use `T.op_i*` when present (D046, taking
+  precedence); otherwise try forward `T.op_*`, then reverse `op_r*` on a user
+  RHS type. If the binary method returns `T`, desugar to the local assignment
+  `target = target op value` through ordinary HIR `Stmt::Assign`. Result type
+  mismatch is `E0004`; if neither method exists, `E0004` `operator +=` is not
+  defined for `T` with hints `T.op_iadd`, `T.op_add`, and `x = x + value`. An existing but invalid `op_i*` still reports its D046
+  validation error without fallback.
+- User compound targets stay variables only; field/list targets are rejected
+  before binary dispatch. Fallback obeys ordinary assignment drop/move rules:
+  RHS evaluates before the operator call/target load, `ref` receivers drop the
+  old affine target before storing the new result, value receivers move an
+  affine target with no double drop, and `x += x` works for copy/`ref`
+  receivers but fails `E0006` for an affine value receiver. Trace shows the
+  call then assignment; proof-lite reports `unknown`.
+- Exit (measured 2026-12-25): resolver test
+  `resolves_compound_fallback_to_binary_operator_methods`;
+  `tests/run/operator_compound_fallback`,
+  `tests/oracle/operator_compound_fallback`, and
+  `tests/trace/operator_compound_fallback`; UI `compound_overload_missing`
+  updated hint, `compound_fallback_result`, `compound_fallback_target`,
+  `compound_fallback_moved`, exact IR snapshot `tests/ui/ir_compound_fallback`;
+  prove golden `tests/prove/compound_fallback_unknown`; formatter fixture
+  sweep and full workspace tests pass; `cargo fmt --all -- --check` is clean.
+- Deferred: field/list-element targets for user compound operators, reverse
+  in-place operators, built-in-type fallback, overloadable `and`/`or`, reverse
+  unary operators, and traits/dynamic dispatch.
 
 ## M4 — Packaging and polish
 

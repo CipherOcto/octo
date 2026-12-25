@@ -1,0 +1,15 @@
+struct Point:
+    x: Int
+
+def Point.op_add(self: ref Point, other: ref Point) -> Point:
+    return Point(self.x + other.x)
+
+def add_pair() -> Int:
+    ensures result == 4
+    a = Point(1)
+    b = Point(2)
+    a += b
+    return a.x
+
+def main():
+    print(add_pair())

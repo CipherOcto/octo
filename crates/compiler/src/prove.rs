@@ -32,7 +32,9 @@
 //!   equality is modeled as equal byte lengths plus an opaque content
 //!   predicate, so length-implied string inequalities prove while any
 //!   `failed` counterexample that still depends on an opaque content
-//!   predicate is conservatively reported `unknown` (D082).
+//!   predicate is conservatively reported `unknown` (D082); opaque predicates
+//!   are keyed by canonical origin pairs so repeated and symmetric
+//!   comparisons share one predicate (D083).
 //!   Constant-index reads of parameter lists produce deterministic
 //!   arbitrary element symbols for modeled scalar element types (D061),
 //!   `Option`/`Result`/enum elements use deterministic variant
@@ -582,7 +584,7 @@ struct StrVal {
 /// Concatenations are normalized into a flat component sequence with empty
 /// literals dropped and adjacent literals merged, so associativity and
 /// literal regrouping preserve the origin (D081).
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum StrOrigin {
     /// Unique origin for an independently created unknown-content string
     /// (parameter, fresh symbol, or deterministic field/element leaf).
@@ -661,17 +663,47 @@ fn list_index_bound(list: &ListVal, index: usize, bounds: &mut Vec<BF>) -> Optio
     Some(())
 }
 
-fn fresh_id(fresh: &mut u32) -> LinVar {
-    let id = *fresh;
-    *fresh = fresh.wrapping_add(1);
-    id as LinVar
+/// Fresh symbolic id allocator plus deterministic opaque string-content
+/// predicates keyed by canonical origin pairs (D082/D083).
+struct Fresh {
+    next: u32,
+    opaque: BTreeMap<(StrOrigin, StrOrigin), LinVar>,
+}
+
+impl Fresh {
+    fn new(next: u32) -> Self {
+        Self {
+            next,
+            opaque: BTreeMap::new(),
+        }
+    }
+
+    fn next_id(&mut self) -> LinVar {
+        let id = self.next;
+        self.next = self.next.wrapping_add(1);
+        id as LinVar
+    }
+
+    fn opaque_var(&mut self, left: &StrOrigin, right: &StrOrigin) -> LinVar {
+        let key = if left <= right {
+            (left.clone(), right.clone())
+        } else {
+            (right.clone(), left.clone())
+        };
+        if let Some(&id) = self.opaque.get(&key) {
+            return id;
+        }
+        let id = OPAQUE_VAR_TAG | self.next_id();
+        self.opaque.insert(key, id);
+        id
+    }
 }
 
 fn eval_expr(
     expr: &Expr,
     env: &BTreeMap<u32, Sym>,
     bounds: &mut Vec<BF>,
-    fresh: &mut u32,
+    fresh: &mut Fresh,
 ) -> Option<Sym> {
     match &expr.kind {
         ExprKind::Int(value) => Some(Sym::Int(Lin::constant(*value as i128))),
@@ -900,7 +932,7 @@ fn eval_divmod(
     divisor: Lin,
     quotient: bool,
     bounds: &mut Vec<BF>,
-    fresh: &mut u32,
+    fresh: &mut Fresh,
 ) -> Option<Lin> {
     let divisor = divisor.constant_value()?;
     if divisor == 0 {
@@ -924,8 +956,8 @@ fn eval_divmod(
         };
         return Some(Lin::constant(result));
     }
-    let q = Lin::var(fresh_id(fresh));
-    let r = Lin::var(fresh_id(fresh));
+    let q = Lin::var(fresh.next_id());
+    let r = Lin::var(fresh.next_id());
     let scaled = q.scale(divisor)?;
     let diff = r.clone().sub(&dividend)?.add(&scaled)?;
     bounds.push(bf_le(diff.clone()));
@@ -947,7 +979,7 @@ fn eval_binary(
     left: Sym,
     right: Sym,
     bounds: &mut Vec<BF>,
-    fresh: &mut u32,
+    fresh: &mut Fresh,
 ) -> Option<Sym> {
     match op {
         BinOp::Add => match (left, right) {
@@ -1015,7 +1047,7 @@ fn eval_binary(
             (Sym::Str(a), Sym::Str(b)) => {
                 let content_equal = match (&a.content, &b.content) {
                     (Some(left), Some(right)) => Some(left == right),
-                    _ => match (a.origin, b.origin) {
+                    _ => match (&a.origin, &b.origin) {
                         (Some(left), Some(right)) if left == right => Some(true),
                         _ => None,
                     },
@@ -1025,7 +1057,10 @@ fn eval_binary(
                     None => {
                         let diff = a.len.sub(&b.len)?;
                         let len_equal = bf_and(vec![bf_le(diff.clone()), bf_le(diff.neg()?)]);
-                        let opaque = BF::Var(OPAQUE_VAR_TAG | fresh_id(fresh));
+                        let opaque = match (str_origin(&a), str_origin(&b)) {
+                            (Some(left), Some(right)) => BF::Var(fresh.opaque_var(&left, &right)),
+                            _ => BF::Var(OPAQUE_VAR_TAG | fresh.next_id()),
+                        };
                         bf_and(vec![len_equal, opaque])
                     }
                 };
@@ -1065,7 +1100,7 @@ fn place_chain(
     expr: &Expr,
     env: &BTreeMap<u32, Sym>,
     bounds: &mut Vec<BF>,
-    fresh: &mut u32,
+    fresh: &mut Fresh,
 ) -> Option<(u32, Vec<PlaceStep>)> {
     match &expr.kind {
         ExprKind::Local(id) => Some((*id as u32, Vec::new())),
@@ -1094,7 +1129,7 @@ fn read_place_path(
     sym: &Sym,
     path: &[PlaceStep],
     bounds: &mut Vec<BF>,
-    fresh: &mut u32,
+    fresh: &mut Fresh,
 ) -> Option<Sym> {
     let Some((step, rest)) = path.split_first() else {
         return Some(sym.clone());
@@ -1133,7 +1168,7 @@ fn write_place_path(
     path: &[PlaceStep],
     value: Sym,
     bounds: &mut Vec<BF>,
-    fresh: &mut u32,
+    fresh: &mut Fresh,
 ) -> bool {
     let Some((step, rest)) = path.split_first() else {
         *sym = value;
@@ -1241,7 +1276,7 @@ fn eval_loop_cond(
     cond: &LoopCondition<'_>,
     env: &BTreeMap<u32, Sym>,
     bounds: &mut Vec<BF>,
-    fresh: &mut u32,
+    fresh: &mut Fresh,
 ) -> Option<Sym> {
     match cond {
         LoopCondition::While(expr) => match eval_expr(expr, env, bounds, fresh)? {
@@ -1274,7 +1309,7 @@ struct ExecCtx<'a> {
     defs: TypeDefs<'a>,
     requires_assumptions: BF,
     returns: Vec<State>,
-    fresh: u32,
+    fresh: Fresh,
     steps: usize,
 }
 
@@ -1283,9 +1318,8 @@ const MAX_STEPS: usize = 200_000;
 
 impl<'a> ExecCtx<'a> {
     fn fresh_var(&mut self) -> u32 {
-        let id = self.fresh;
-        self.fresh = self.fresh.wrapping_add(1);
-        id
+        let id = self.fresh.next_id();
+        id as u32
     }
 
     fn fresh_length_var(&mut self) -> Lin {
@@ -2370,7 +2404,7 @@ fn analyze_function<'a>(function: &'a Function, defs: TypeDefs<'a>) -> FunctionA
         defs,
         requires_assumptions: BF::Const(true),
         returns: Vec::new(),
-        fresh: 0x4000_0000,
+        fresh: Fresh::new(0x4000_0000),
         steps: 0,
     };
     let mut initial_env = BTreeMap::new();

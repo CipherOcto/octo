@@ -386,10 +386,12 @@ def main():
   adjacent literals merged so associativity and literal regrouping also
   preserve origins; D081). Unknown or different-origin string equality is
   modeled as equal byte lengths plus an opaque content predicate, so
-  length-implied string inequalities prove; `failed` counterexamples that
-  still depend on an opaque content predicate are conservatively reported
-  `unknown`, and missing origins/out-of-fragment comparisons stay out of
-  fragment (D062/D080/D081/D082). Loops
+  length-implied string inequalities prove, opaque content predicates are
+  keyed by canonical origin pairs so repeated and symmetric comparisons share
+  one predicate (D083), `failed` counterexamples that still depend on an
+  opaque content predicate are conservatively reported `unknown`, and
+  missing origins/out-of-fragment comparisons stay out of fragment
+  (D062/D080/D081/D082/D083). Loops
   without invariants, calls, non-linear multiplication, variable or zero
   `/`/`%` divisors (D066/D077), unknown-content string equality beyond D082
   length/origin reasoning, symbolic list

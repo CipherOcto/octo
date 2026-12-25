@@ -3097,3 +3097,38 @@ Solution implemented in the driver/compiler:
   inequality (including relating distinct origins or unknown vs literal
   contents), string indexing/lexicographic ordering if added, and the
   existing proof-lite/language/ABI/CI deferred items.
+
+## D083 — Deterministic symmetric opaque string predicates — 2026-12-25 — accepted, measured
+
+- **Fragment:** D082 allocated a fresh opaque content predicate per unknown
+  string comparison, so `requires s == t` did not constrain a later `s == t`
+  or `t == s` in the body. Opaque predicates are now interned in the `Fresh`
+  allocator by a canonicalized unordered pair of `StrOrigin`s (including
+  `Lit` origins for known-content literals), and the same predicate variable
+  is reused for repeated or reversed comparisons of the same origins. Pairs
+  with a missing origin keep a fresh opaque variable.
+- **Semantics/soundness:** the predicate is a deterministic function of the
+  two content origins and their order is canonicalized, so it is symmetric
+  and consistent across repeated evaluations, matching actual string-content
+  equality. Equality still requires equal byte lengths, and `failed`
+  counterexamples that mention any opaque predicate remain downgraded to
+  `unknown` (D082), so no unrealizable failure is reported. Unrelated origin
+  pairs keep independent predicates, so no equality is invented between
+  unrelated strings.
+- **Implementation:** `crates/compiler/src/prove.rs` adds `Fresh` (next-id
+  allocator plus opaque-pair map), derives `Ord` for `StrOrigin`, interns
+  opaque predicates in `Fresh::opaque_var`, and threads `&mut Fresh` through
+  the evaluator in place of `&mut u32`. No HIR/MIR/LLVM/interpreter/resolver/
+  borrow changes.
+- **Tests (measured 2026-12-25):** `str_eq_proved` adds assumed parameter
+  equality self/reversed comparison, assumed parameter-literal equality,
+  assumed equality implying `!=` false, and assumed inequality self
+  comparison (29 proved total); `str_eq_unknown` adds an unrelated comparison
+  under an assumed equality that must remain `unknown` (9 unknown total);
+  `str_eq_failed` remains 6 failed. Full workspace suite and
+  `cargo fmt --all -- --check` pass (host `clang-19`: 74 compiler unit tests,
+  95 UI cases, 18 run cases, 33 oracle cases, 17 trace cases, 94 prove cases).
+- **Deferred:** content refinement beyond interned origin-pair predicates,
+  equality/inequality between unrelated unknown contents, string
+  indexing/lexicographic ordering if added, and the existing
+  proof-lite/language/ABI/CI deferred items.

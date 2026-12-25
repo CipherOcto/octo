@@ -129,7 +129,7 @@ M3.36/D064, proof-lite struct parameter-list elements in M3.37/D065, and
 proof-lite division/modulo by constant `±1` in M3.38/D066, and proof-lite
 non-negative length axioms in M3.39/D067, and tagged universal length
 non-negativity in M3.40/D068, and proof-lite nested struct-element fields in
-M3.41/D069, and proof-lite field-list elements in M3.42/D070, and the proof-lite field-path encoding fix in M3.43/D071, and proof-lite depth-2 nested-list elements in M3.44/D072, and proof-lite nested-list depth paths in M3.45/D073, and the front-end no-panic corpus test in M3.46/D074, and proof-lite unified mixed struct/list path symbols in M3.47/D075, and proof-lite constant-index bounds assumptions in M3.48/D076, and proof-lite constant-divisor `/`/`%` modeling in M3.49/D077, and proof-lite integer inequality tightening in M3.50/D078, and reverse binary operator fallback for compound assignment on built-in local targets in M3.51/D079, and proof-lite string content origins for unknown-content equality in M3.52/D080, and proof-lite flattened string concatenation origins in M3.53/D081, and proof-lite length-aware unknown-content string equality in M3.54/D082; closures
+M3.41/D069, and proof-lite field-list elements in M3.42/D070, and the proof-lite field-path encoding fix in M3.43/D071, and proof-lite depth-2 nested-list elements in M3.44/D072, and proof-lite nested-list depth paths in M3.45/D073, and the front-end no-panic corpus test in M3.46/D074, and proof-lite unified mixed struct/list path symbols in M3.47/D075, and proof-lite constant-index bounds assumptions in M3.48/D076, and proof-lite constant-divisor `/`/`%` modeling in M3.49/D077, and proof-lite integer inequality tightening in M3.50/D078, and reverse binary operator fallback for compound assignment on built-in local targets in M3.51/D079, and proof-lite string content origins for unknown-content equality in M3.52/D080, and proof-lite flattened string concatenation origins in M3.53/D081, and proof-lite length-aware unknown-content string equality in M3.54/D082, and deterministic symmetric opaque string predicates in M3.55/D083; closures
 remain deferred), as do user generics.
 
 ## M3 — Contracts and proof-lite (complete, 2026-12-24)
@@ -1304,6 +1304,24 @@ depend on unmodeled content.
   refinement beyond equal origins and length inequality, string
   indexing/lexicographic ordering if added, and the existing
   proof-lite/language/ABI/CI deferred items.
+
+## M3.55 — Deterministic symmetric opaque string predicates (D083) — complete
+
+Goal: let repeated and symmetric unknown-content string comparisons share one
+opaque content predicate so assumed equalities flow into obligations.
+
+- Opaque predicates are interned by canonicalized origin pairs (including
+  literal-with-unknown pairs), so `requires s == t` proves `s == t`,
+  `t == s`, and `s != t` false; unrelated comparisons still share no
+  predicate and stay `unknown`.
+- Exit (measured 2026-12-25): `str_eq_proved` (29 proved), `str_eq_failed`
+  (6 failed), `str_eq_unknown` (9 unknown); host `clang-19`: 74 compiler unit
+  tests, 95 UI cases, 18 run cases, 33 oracle cases, 17 trace cases, 94 prove
+  cases.
+- Canonical details/tests: `docs/decisions.md` D083. Deferred: content
+  refinement beyond interned origin-pair predicates, equality between
+  unrelated unknown contents, string indexing/lexicographic ordering if
+  added, and the existing proof-lite/language/ABI/CI deferred items.
 
 ## M4 — Packaging and polish
 

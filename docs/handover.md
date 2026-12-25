@@ -45,8 +45,9 @@ constant-divisor `/` and `%` modeling (D077), and M3.50 proof-lite integer
 inequality tightening (D078), M3.51 reverse binary operator fallback for
 compound assignment on built-in local targets (D079), M3.52 proof-lite
 string content origins for unknown-content equality (D080), M3.53
-proof-lite flattened string concatenation origins (D081), and M3.54
-proof-lite length-aware unknown-content string equality (D082).**
+proof-lite flattened string concatenation origins (D081), M3.54 proof-lite
+length-aware unknown-content string equality (D082), and M3.55 deterministic
+symmetric opaque string predicates (D083).**
 The Clang 20/23 Debian container legs were re-measured green after D068 with
 the same full workspace suite (`./scripts/ci.sh clang-20` and
 `./scripts/ci.sh clang-23`); see `docs/ci-matrix.md`.
@@ -70,7 +71,7 @@ host-compatible runtime archive, and native Rust ABI interop through
 from the same textual IR (`--library --target wasm32-unknown-unknown`). It
 compiles natively via textual LLVM IR and also runs on a MIR trace/oracle
 interpreter. See `docs/decisions.md` for the decision audit trail
-(D001–D082).
+(D001–D083).
 
 ## Where we left off
 
@@ -900,6 +901,14 @@ typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
   depending on the opaque predicate stay `unknown`. Canonical details/tests:
   `docs/decisions.md` D082.
 
+### Deterministic opaque string predicate slice (D083)
+
+- Opaque string-content predicates are interned by canonicalized origin
+  pairs, so repeated and symmetric unknown-content comparisons share one
+  predicate (`requires s == t` proves `s == t`, `t == s`, and `s != t`
+  false), while unrelated comparisons remain `unknown`. Canonical
+  details/tests: `docs/decisions.md` D083.
+
 ### M3 additions
 
 - **Front end** (`diag.rs`, `lexer.rs`, `ast.rs`, `parser.rs`):
@@ -1394,14 +1403,15 @@ design/plan/handover in the same change.
 - Closures; traits, reverse in-place/unary operator methods, field/list-element
   targets for overloaded compound operators, short-circuit user `and`/`or`,
   or overloading built-in types, tuple/pattern destructuring, and user
-  generics (D037–D082). Proof-lite still treats symbolic-index element paths,
+  generics (D037–D083). Proof-lite still treats symbolic-index element paths,
   paths deeper than four steps, per-step indices `>= 256`, base indices
   `>= 4096`, recursive/over-budget shapes, match scrutinees on calls, enum
   equality/discriminant inspection, symbolic-index places, unknown-content
   string equality between distinct or literal-mixed contents beyond
-  length/origin reasoning (D080/D081/D082), `/`/`%` with variable/zero
-  divisors or non-linear arithmetic, and user-call effects as out of fragment
-  (D048/D049/D051/D052/D054/D055/D056/D057/D058/D059/D060/D061/D062/D063/D064/D065/D066/D067/D068/D069/D070/D071/D072/D073/D074/D075/D077/D080/D081/D082).
+  length/origin/pair reasoning (D080/D081/D082/D083), `/`/`%` with
+  variable/zero divisors or non-linear arithmetic, and user-call effects as
+  out of fragment
+  (D048/D049/D051/D052/D054/D055/D056/D057/D058/D059/D060/D061/D062/D063/D064/D065/D066/D067/D068/D069/D070/D071/D072/D073/D074/D075/D077/D080/D081/D082/D083).
 - User-defined generics and monomorphization.
 - Separate CFG MIR (deferred past M3; structured MIR + `Check` suffices).
 - Module object cache (needs module boundaries). Native executable
@@ -1437,8 +1447,9 @@ design/plan/handover in the same change.
   tightening (D078), reverse binary operator fallback for compound
   assignment on built-in local targets (D079), proof-lite string content
   origins for unknown-content equality (D080), proof-lite flattened string
-  concatenation origins (D081), and proof-lite length-aware unknown-content
-  string equality (D082) are done.
+  concatenation origins (D081), proof-lite length-aware unknown-content
+  string equality (D082), and deterministic symmetric opaque string
+  predicates (D083) are done.
 - CI follow-ups: Windows/macOS runners, sanitizers, coverage, Cargo/apt
   caching, aarch64, and running the workflow on a hosted remote (no remote
   exists here).

@@ -109,6 +109,31 @@ def literal_len_mismatch_ne(s: Str) -> Bool:
     ensures result == True
     return s != "abcde"
 
+def assumed_param_eq(s: Str, t: Str) -> Bool:
+    requires s == t
+    ensures result == True
+    return s == t
+
+def assumed_param_sym_eq(s: Str, t: Str) -> Bool:
+    requires s == t
+    ensures result == True
+    return t == s
+
+def assumed_literal_eq(s: Str) -> Bool:
+    requires s == "abc"
+    ensures result == True
+    return s == "abc"
+
+def assumed_param_ne(s: Str, t: Str) -> Bool:
+    requires s == t
+    ensures result == False
+    return s != t
+
+def assumed_param_ne_true(s: Str, t: Str) -> Bool:
+    requires s != t
+    ensures result == True
+    return s != t
+
 def main():
     print(literal_eq())
     print(literal_ne())
@@ -134,3 +159,8 @@ def main():
     print(length_mismatch_eq_false("abcd"))
     print(len_diff_params_ne("ab", "a"))
     print(literal_len_mismatch_ne("abcdef"))
+    print(assumed_param_eq("abc", "abc"))
+    print(assumed_param_sym_eq("abc", "abc"))
+    print(assumed_literal_eq("abc"))
+    print(assumed_param_ne("abc", "abc"))
+    print(assumed_param_ne_true("abc", "def"))

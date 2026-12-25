@@ -22,4 +22,9 @@ length_mismatch_ne: ensures `result == true`: proved
 length_mismatch_eq_false: ensures `result == false`: proved
 len_diff_params_ne: ensures `result == true`: proved
 literal_len_mismatch_ne: ensures `result == true`: proved
-summary: 24 proved, 0 failed, 0 unknown
+assumed_param_eq: ensures `result == true`: proved
+assumed_param_sym_eq: ensures `result == true`: proved
+assumed_literal_eq: ensures `result == true`: proved
+assumed_param_ne: ensures `result == false`: proved
+assumed_param_ne_true: ensures `result == true`: proved
+summary: 29 proved, 0 failed, 0 unknown

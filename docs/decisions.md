@@ -1574,3 +1574,39 @@ Solution implemented in the driver/compiler:
   new fixtures; full workspace tests and `cargo fmt --all -- --check` pass.
 - **Deferred:** static/associated methods, traits, dynamic dispatch, and
   matching an affine enum through a reference without cloning.
+
+## D041 — Associated functions — 2026-12-25 — accepted, measured
+
+- **Surface:** a top-level dotted declaration `def Type.name(params...):` on a
+  user struct or enum whose first parameter is not `self` is an associated
+  function, called as `Type.name(args)`. Declarations whose first parameter is
+  named `self` remain instance methods (D037, D040) and must have the owner
+  type; `self` in any later parameter position is rejected. Associated
+  functions cannot be exported, `.clone()` is reserved, and they share the
+  `(Type, name)` namespace with instance methods (duplicates are `E0003`) and
+  with enum variants (an associated function named like a variant is `E0003`,
+  while `Enum.Variant(args)` remains variant construction).
+- **Resolution/desugaring:** `Type.name(args)` is resolved before the
+  type-as-value diagnostic; arguments use the normal value/ref/mut-ref rules
+  via the shared direct-argument path. The call lowers to an ordinary
+  `Callee::Function` with no receiver (HIR `Type.name`, LLVM
+  `@snake_fn_Type.name`); contracts, trace, proof-lite, drops, and the
+  interpreter are shared with functions. Calling an instance method through
+  the type name reports `requires a receiver; call it on a value`; missing
+  members report `struct ... has no associated function ...` or
+  `enum ... has no variant or associated function ...`. Export messages now
+  spell the dotted name directly (`\`Point.add\` cannot be exported`).
+- **Tests (measured 2026-12-25):** resolver test for associated functions on
+  structs/enums (including ref parameters and zero-param functions) and
+  invalid receiver/missing-member/variant-conflict/duplicate/non-first-self/
+  argument-count diagnostics; `tests/run/associated_functions` and
+  `tests/oracle/associated_functions`; UI `associated_requires_receiver`,
+  `associated_missing`, `associated_variant_conflict`,
+  `associated_arg_count`, and exact IR snapshot
+  `tests/ui/ir_associated_functions`; trace golden
+  `tests/trace/associated_functions`; prove golden
+  `tests/prove/associated_proved`; formatter fixture sweep covers the new
+  fixtures; full workspace tests and `cargo fmt --all -- --check` pass.
+- **Deferred:** traits, closures, dynamic dispatch, operator overloading,
+  user generics, and function values (associated functions require a call
+  with parentheses and are exported through top-level wrappers only).

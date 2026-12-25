@@ -1,0 +1,3 @@
+error[E0003]: associated function `Shape.Circle` conflicts with enum variant `Circle`
+  --> tests/ui/associated_variant_conflict/input.snake:4:11
+  help: enum variants and associated functions share the `Type.name` namespace

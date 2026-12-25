@@ -108,7 +108,7 @@ aborts on live allocations at normal `main` exit. Exit criteria are covered by
 `tests/ui/ownership_move_field`, `tests/ui/match_non_exhaustive`,
 `tests/oracle/m2_data`, `tests/oracle/m2_drops`, and
 `tests/oracle/m2_bounds`; heap cases exit 0 under the runtime leak counter.
-Struct methods and closures were deferred beyond M2 (struct methods were added in M3.9/D037, enum methods in M3.12/D040; closures remain deferred), as do user generics.
+Struct methods and closures were deferred beyond M2 (struct methods were added in M3.9/D037, enum methods in M3.12/D040, and associated functions in M3.13/D041; closures remain deferred), as do user generics.
 
 ## M3 — Contracts and proof-lite (complete, 2026-12-24)
 
@@ -292,9 +292,10 @@ machinery without introducing a second semantics or dynamic dispatch.
   `method_ref_receiver`, exact IR snapshot `tests/ui/ir_methods`, formatter
   fixture sweep, and full workspace tests pass; `cargo fmt --all -- --check`
   is clean.
-- Deferred: closures, associated/static methods, traits, operator overloading,
-  and user generics (field/index assignment was added in M3.10/D038, compound
-  assignment in M3.11/D039, and enum methods in M3.12/D040).
+- Deferred: closures, traits, operator overloading, and user generics
+  (field/index assignment was added in M3.10/D038, compound assignment in
+  M3.11/D039, enum methods in M3.12/D040, and associated functions in
+  M3.13/D041).
 
 ## M3.10 — Field and list-element place assignment (D038) — complete
 
@@ -384,8 +385,40 @@ interpreter paths.
   `tests/ui/ir_enum_methods`, trace golden `tests/trace/enum_methods`, prove
   golden `tests/prove/enum_method_proved`, formatter fixture sweep, and full
   workspace tests pass; `cargo fmt --all -- --check` is clean.
-- Deferred: static/associated methods, traits, dynamic dispatch, and matching
-  an affine enum through a reference without cloning.
+- Deferred: traits, dynamic dispatch, matching an affine enum through a
+  reference without cloning, and static/associated functions (added in
+  M3.13/D041).
+
+## M3.13 — Associated functions (D041) — complete
+
+Goal: allow dotted type-owned functions without a receiver while keeping the
+method rule and shared function pipeline.
+
+- `def Type.name(params...):` on a user struct or enum with no leading `self`
+  parameter declares an associated function called as `Type.name(args)`.
+  Declarations with a leading `self` remain instance methods and validate the
+  owner type; `self` in later parameter positions is rejected. Associated
+  functions cannot be exported, `.clone()` is reserved, and the `(Type, name)`
+  namespace is shared with methods (duplicates rejected) and enum variants
+  (conflicts rejected while `Enum.Variant(args)` stays variant construction).
+- Calls resolve before the type-as-value diagnostic and desugar to ordinary
+  calls with no receiver (HIR `Type.name`, LLVM `@snake_fn_Type.name`),
+  reusing value/ref/mut-ref argument checking, contracts, trace, proof-lite,
+  drops, and the interpreter. Diagnostics distinguish a method called on a
+  type (requires a receiver), a missing struct member, and a missing enum
+  variant/associated function.
+- Exit (measured 2026-12-25): resolver test for associated functions and
+  invalid declarations/calls; `tests/run/associated_functions` and
+  `tests/oracle/associated_functions`; UI `associated_requires_receiver`,
+  `associated_missing`, `associated_variant_conflict`,
+  `associated_arg_count`, exact IR snapshot
+  `tests/ui/ir_associated_functions`; trace golden
+  `tests/trace/associated_functions`; prove golden
+  `tests/prove/associated_proved`; formatter fixture sweep, and full workspace
+  tests pass; `cargo fmt --all -- --check` is clean.
+- Deferred: traits, closures, dynamic dispatch, operator overloading, user
+  generics, and function values (calls require parentheses; export through
+  top-level wrappers).
 
 ## M4 — Packaging and polish
 

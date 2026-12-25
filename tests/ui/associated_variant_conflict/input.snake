@@ -1,0 +1,8 @@
+enum Shape:
+    Circle(Int)
+
+def Shape.Circle(r: Int) -> Shape:
+    return Shape.Circle(r)
+
+def main():
+    print(0)

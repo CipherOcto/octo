@@ -1,0 +1,10 @@
+struct Point:
+    x: Int
+    y: Int
+
+def Point.origin() -> Point:
+    return Point(0, 0)
+
+def main():
+    p = Point.origin()
+    print(p.x + p.y)

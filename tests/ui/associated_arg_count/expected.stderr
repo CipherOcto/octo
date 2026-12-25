@@ -1,0 +1,3 @@
+error[E0004]: associated function `Point.origin` expects 0 arguments, found 1
+  --> tests/ui/associated_arg_count/input.snake:8:17
+  help: pass one argument per parameter

@@ -1,0 +1,3 @@
+error[E0003]: struct `Point` has no associated function `missing`
+  --> tests/ui/associated_missing/input.snake:5:17
+  help: define `def Point.missing(...):` or check the spelling

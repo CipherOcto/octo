@@ -1,0 +1,39 @@
+struct Point:
+    x: Int
+    y: Int
+
+enum Shape:
+    Circle(Int)
+    Empty
+
+def Point.origin() -> Point:
+    return Point(0, 0)
+
+def Point.from_sum(total: Int) -> Point:
+    return Point(total, 0)
+
+def Point.checked(x: Int) -> Int:
+    requires x >= 0
+    ensures result == x + 1
+    return x + 1
+
+def Shape.make_circle(r: Int) -> Shape:
+    return Shape.Circle(r)
+
+def Shape.area(s: ref Shape) -> Int:
+    match s:
+        case Shape.Circle(r):
+            return r * r
+        case Shape.Empty:
+            return 0
+
+def main():
+    p = Point.origin()
+    print(p.x + p.y)
+    q = Point.from_sum(7)
+    print(q.x)
+    print(Point.checked(4))
+    s = Shape.make_circle(3)
+    print(Shape.area(s))
+    e = Shape.Empty
+    print(Shape.area(e))

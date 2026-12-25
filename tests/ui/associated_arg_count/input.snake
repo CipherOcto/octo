@@ -1,0 +1,8 @@
+struct Point:
+    x: Int
+
+def Point.origin() -> Point:
+    return Point(0)
+
+def main():
+    print(Point.origin(1))

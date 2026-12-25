@@ -1,0 +1,3 @@
+error[E0003]: method `Point.norm` requires a receiver; call it on a value
+  --> tests/ui/associated_requires_receiver/input.snake:8:17
+  help: write `value.norm(...)`

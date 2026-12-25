@@ -193,6 +193,18 @@ pub fn resolve(program: &Program, sources: &[String]) -> Result<hir::Program, Ve
             accepted_enums.push(decl);
         }
     }
+    let enum_variant_names: HashMap<String, HashSet<String>> = accepted_enums
+        .iter()
+        .map(|decl| {
+            (
+                decl.name.clone(),
+                decl.variants
+                    .iter()
+                    .map(|variant| variant.name.clone())
+                    .collect(),
+            )
+        })
+        .collect();
     let mut method_names: HashSet<(String, String)> = HashSet::new();
     for (index, function) in program.functions.iter().enumerate() {
         if let Some(owner) = &function.method_of {
@@ -215,10 +227,10 @@ pub fn resolve(program: &Program, sources: &[String]) -> Result<hir::Program, Ve
                     Diagnostic::new(
                         Code::Extern,
                         export.span,
-                        format!("method `{}` cannot be exported", function.name),
+                        format!("`{}` cannot be exported", function.name),
                     )
                     .with_hint(
-                        "define a top-level `export \"C\" def`/`export \"Rust\" def` wrapper that calls the method",
+                        "define a top-level `export \"C\" def`/`export \"Rust\" def` wrapper that calls it",
                     ),
                 );
                 accepted = false;
@@ -228,6 +240,10 @@ pub fn resolve(program: &Program, sources: &[String]) -> Result<hir::Program, Ve
                 .strip_prefix(&format!("{owner}."))
                 .unwrap_or(&function.name)
                 .to_string();
+            let has_self_first = function
+                .params
+                .first()
+                .is_some_and(|param| param.name == "self");
             if method_name == "clone" {
                 diags.push(
                     Diagnostic::new(
@@ -235,7 +251,26 @@ pub fn resolve(program: &Program, sources: &[String]) -> Result<hir::Program, Ve
                         function.name_span,
                         "`clone` is a reserved method name",
                     )
-                    .with_hint("`.clone()` is built in; rename the method"),
+                    .with_hint("`.clone()` is built in; rename the member"),
+                );
+                accepted = false;
+            }
+            if !has_self_first
+                && let Some(variants) = enum_variant_names.get(owner)
+                && variants.contains(&method_name)
+            {
+                diags.push(
+                    Diagnostic::new(
+                        Code::Name,
+                        function.name_span,
+                        format!(
+                            "associated function `{}` conflicts with enum variant `{method_name}`",
+                            function.name
+                        ),
+                    )
+                    .with_hint(
+                        "enum variants and associated functions share the `Type.name` namespace",
+                    ),
                 );
                 accepted = false;
             }
@@ -244,9 +279,11 @@ pub fn resolve(program: &Program, sources: &[String]) -> Result<hir::Program, Ve
                     Diagnostic::new(
                         Code::Name,
                         function.name_span,
-                        format!("duplicate method `{}`", function.name),
+                        format!("duplicate member `{}`", function.name),
                     )
-                    .with_hint("method names must be unique per struct or enum"),
+                    .with_hint(
+                        "method and associated-function names must be unique per struct or enum",
+                    ),
                 );
                 accepted = false;
             }
@@ -452,6 +489,7 @@ pub fn resolve(program: &Program, sources: &[String]) -> Result<hir::Program, Ve
     let mut sigs: Vec<FuncSig> = Vec::with_capacity(program.functions.len());
     let mut by_name: HashMap<String, FunctionId> = HashMap::new();
     let mut methods_by_key: HashMap<(String, String), FunctionId> = HashMap::new();
+    let mut associated_by_key: HashMap<(String, String), FunctionId> = HashMap::new();
     for (index, function) in program.functions.iter().enumerate() {
         let ret_ty = match &function.ret {
             Some(ann) => resolve_type_ann(ann, false, &struct_names, &enum_names, &mut diags),
@@ -564,47 +602,13 @@ pub fn resolve(program: &Program, sources: &[String]) -> Result<hir::Program, Ve
                 span: param.name_span,
             });
         }
+        let mut has_self_first = false;
         if let Some(owner) = &function.method_of {
-            let receiver_ok = match params.first() {
-                None => {
-                    diags.push(
-                        Diagnostic::new(
-                            Code::Name,
-                            function.name_span,
-                            format!(
-                                "method `{}` must take `self` as its first parameter",
-                                function.name
-                            ),
-                        )
-                        .with_hint(format!(
-                            "write `def {}.{}(self: ref {owner}, ...):`",
-                            owner,
-                            function
-                                .name
-                                .strip_prefix(&format!("{owner}."))
-                                .unwrap_or(&function.name)
-                        )),
-                    );
-                    false
-                }
-                Some(first) if first.name != "self" => {
-                    diags.push(
-                        Diagnostic::new(
-                            Code::Name,
-                            first.span,
-                            format!(
-                                "first parameter of method `{}` must be named `self`",
-                                function.name
-                            ),
-                        )
-                        .with_hint("rename the first parameter to `self`"),
-                    );
-                    false
-                }
-                Some(first)
-                    if first.ty != Ty::Struct(owner.clone())
-                        && first.ty != Ty::Enum(owner.clone()) =>
-                {
+            if let Some(first) = params.first()
+                && first.name == "self"
+            {
+                has_self_first = true;
+                if first.ty != Ty::Struct(owner.clone()) && first.ty != Ty::Enum(owner.clone()) {
                     diags.push(
                         Diagnostic::new(
                             Code::Type,
@@ -619,22 +623,35 @@ pub fn resolve(program: &Program, sources: &[String]) -> Result<hir::Program, Ve
                             "methods can only be declared on their receiver struct or enum type",
                         ),
                     );
-                    false
+                    accepted_functions[index] = false;
                 }
-                Some(_) => true,
-            };
-            if !receiver_ok {
+            } else if let Some(param) = params.iter().find(|param| param.name == "self") {
+                diags.push(
+                    Diagnostic::new(
+                        Code::Name,
+                        param.span,
+                        format!(
+                            "`self` may only be the first parameter of method `{}`",
+                            function.name
+                        ),
+                    )
+                    .with_hint("move `self` to the first parameter or rename it"),
+                );
                 accepted_functions[index] = false;
             }
         }
         if accepted_functions[index] {
             if let Some(owner) = &function.method_of {
-                let method_name = function
+                let member_name = function
                     .name
                     .strip_prefix(&format!("{owner}."))
                     .unwrap_or(&function.name)
                     .to_string();
-                methods_by_key.insert((owner.clone(), method_name), index as FunctionId);
+                if has_self_first {
+                    methods_by_key.insert((owner.clone(), member_name), index as FunctionId);
+                } else {
+                    associated_by_key.insert((owner.clone(), member_name), index as FunctionId);
+                }
             } else {
                 by_name.insert(function.name.clone(), index as FunctionId);
             }
@@ -804,6 +821,7 @@ pub fn resolve(program: &Program, sources: &[String]) -> Result<hir::Program, Ve
             diags: &mut diags,
             by_name: &by_name,
             methods: &methods_by_key,
+            associated: &associated_by_key,
             sigs: &sigs,
             extern_by_name: &extern_by_name,
             extern_sigs: &extern_sigs,
@@ -955,6 +973,7 @@ pub fn resolve(program: &Program, sources: &[String]) -> Result<hir::Program, Ve
             diags: &mut diags,
             by_name: &by_name,
             methods: &methods_by_key,
+            associated: &associated_by_key,
             sigs: &sigs,
             extern_by_name: &extern_by_name,
             extern_sigs: &extern_sigs,
@@ -1040,6 +1059,7 @@ struct FnCtx<'a> {
     diags: &'a mut Vec<Diagnostic>,
     by_name: &'a HashMap<String, FunctionId>,
     methods: &'a HashMap<(String, String), FunctionId>,
+    associated: &'a HashMap<(String, String), FunctionId>,
     sigs: &'a [FuncSig],
     extern_by_name: &'a HashMap<String, ExternId>,
     extern_sigs: &'a [ExternSig],
@@ -2408,6 +2428,52 @@ impl<'a> FnCtx<'a> {
         }
     }
 
+    fn resolve_associated_call(
+        &mut self,
+        owner: &str,
+        method: &str,
+        args: &[Expr],
+        span: Span,
+    ) -> Option<hir::Expr> {
+        let id = *self
+            .associated
+            .get(&(owner.to_string(), method.to_string()))
+            .expect("associated call checked by caller");
+        let sig = &self.sigs[id as usize];
+        let expected_args = sig.params.len();
+        if args.len() != expected_args {
+            for arg in args {
+                let _ = self.resolve_expr(arg, None);
+            }
+            self.diags.push(
+                Diagnostic::new(
+                    Code::Type,
+                    span,
+                    format!(
+                        "associated function `{}` expects {} arguments, found {}",
+                        sig.name,
+                        expected_args,
+                        args.len()
+                    ),
+                )
+                .with_hint("pass one argument per parameter"),
+            );
+            return None;
+        }
+        let mut all_args = Vec::with_capacity(expected_args);
+        for (arg_ast, param) in args.iter().zip(&sig.params) {
+            all_args.push(self.resolve_direct_arg(arg_ast, param, &sig.name)?);
+        }
+        Some(hir::Expr {
+            kind: hir::ExprKind::Call {
+                callee: Callee::Function(id),
+                args: all_args,
+            },
+            ty: sig.ret_ty.clone(),
+            span,
+        })
+    }
+
     fn resolve_method_call(
         &mut self,
         receiver: &Expr,
@@ -2424,13 +2490,37 @@ impl<'a> FnCtx<'a> {
             && let Some(def) = self.defs.enum_def(name)
         {
             let Some(index) = def.variants.iter().position(|v| v.name == method) else {
+                if self
+                    .associated
+                    .contains_key(&(name.clone(), method.to_string()))
+                {
+                    return self.resolve_associated_call(name, method, args, span);
+                }
+                if self
+                    .methods
+                    .contains_key(&(name.clone(), method.to_string()))
+                {
+                    self.diags.push(
+                        Diagnostic::new(
+                            Code::Name,
+                            span,
+                            format!(
+                                "method `{name}.{method}` requires a receiver; call it on a value"
+                            ),
+                        )
+                        .with_hint(format!("write `value.{method}(...)`")),
+                    );
+                    return None;
+                }
                 self.diags.push(
                     Diagnostic::new(
                         Code::Name,
                         method_span,
-                        format!("enum `{name}` has no variant `{method}`"),
+                        format!("enum `{name}` has no variant or associated function `{method}`"),
                     )
-                    .with_hint("check the variant name"),
+                    .with_hint(format!(
+                        "check the variant name or define `def {name}.{method}(...):`"
+                    )),
                 );
                 return None;
             };
@@ -2484,6 +2574,43 @@ impl<'a> FnCtx<'a> {
                 ty: Ty::Enum(name.clone()),
                 span,
             });
+        }
+
+        if let Expr::Ident(name, _) = receiver
+            && self.lookup(name).is_none()
+            && self.struct_names.contains(name)
+        {
+            if self
+                .associated
+                .contains_key(&(name.clone(), method.to_string()))
+            {
+                return self.resolve_associated_call(name, method, args, span);
+            }
+            if self
+                .methods
+                .contains_key(&(name.clone(), method.to_string()))
+            {
+                self.diags.push(
+                    Diagnostic::new(
+                        Code::Name,
+                        span,
+                        format!("method `{name}.{method}` requires a receiver; call it on a value"),
+                    )
+                    .with_hint(format!("write `value.{method}(...)`")),
+                );
+                return None;
+            }
+            self.diags.push(
+                Diagnostic::new(
+                    Code::Name,
+                    method_span,
+                    format!("struct `{name}` has no associated function `{method}`"),
+                )
+                .with_hint(format!(
+                    "define `def {name}.{method}(...):` or check the spelling"
+                )),
+            );
+            return None;
         }
 
         if method == "clone" {
@@ -4006,23 +4133,13 @@ mod tests {
         );
 
         let diags = resolve_str(
-            "struct Point:\n    x: Int\n\ndef Point.bad(other: ref Point) -> Int:\n    return 0\n\ndef main():\n    print(0)\n",
+            "struct Point:\n    x: Int\n\ndef Point.bad(x: Int, self: Point) -> Int:\n    return 0\n\ndef main():\n    print(0)\n",
         )
         .unwrap_err();
         assert!(
             diags
                 .iter()
-                .any(|d| d.code == Code::Name && d.message.contains("must be named `self`"))
-        );
-
-        let diags = resolve_str(
-            "struct Point:\n    x: Int\n\ndef Point.bad() -> Int:\n    return 0\n\ndef main():\n    print(0)\n",
-        )
-        .unwrap_err();
-        assert!(
-            diags
-                .iter()
-                .any(|d| d.code == Code::Name && d.message.contains("must take `self`"))
+                .any(|d| d.code == Code::Name && d.message.contains("only be the first parameter"))
         );
 
         let diags = resolve_str(
@@ -4032,7 +4149,7 @@ mod tests {
         assert!(
             diags
                 .iter()
-                .any(|d| d.code == Code::Name && d.message.contains("duplicate method"))
+                .any(|d| d.code == Code::Name && d.message.contains("duplicate member"))
         );
 
         let diags = resolve_str(
@@ -4124,7 +4241,7 @@ mod tests {
         assert!(
             diags
                 .iter()
-                .any(|d| d.code == Code::Name && d.message.contains("duplicate method"))
+                .any(|d| d.code == Code::Name && d.message.contains("duplicate member"))
         );
 
         let diags = resolve_str(
@@ -4144,6 +4261,96 @@ mod tests {
             diags
                 .iter()
                 .any(|d| d.code == Code::Extern && d.message.contains("cannot be exported"))
+        );
+    }
+
+    #[test]
+    fn resolves_associated_functions_and_rejects_invalid() {
+        let hir = resolve_str(
+            "struct Point:\n    x: Int\n\nenum Shape:\n    Circle(Int)\n    Empty\n\ndef Point.origin() -> Point:\n    return Point(0)\n\ndef Point.from_sum(total: Int) -> Point:\n    return Point(total)\n\ndef Shape.make_circle(r: Int) -> Shape:\n    return Shape.Circle(r)\n\ndef Shape.area(s: ref Shape) -> Int:\n    match s:\n        case Shape.Circle(r):\n            return r\n        case Shape.Empty:\n            return 0\n\ndef main():\n    p = Point.origin()\n    q = Point.from_sum(2)\n    s = Shape.make_circle(3)\n    print(p.x + q.x + Shape.area(s))\n",
+        )
+        .unwrap();
+        let area = hir
+            .functions
+            .iter()
+            .find(|f| f.name == "Shape.area")
+            .expect("Shape.area lowered");
+        assert!(matches!(
+            area.locals[0].kind,
+            LocalKind::ParamRef { mutable: false }
+        ));
+        let origin = hir
+            .functions
+            .iter()
+            .find(|f| f.name == "Point.origin")
+            .expect("Point.origin lowered");
+        assert_eq!(origin.locals.len(), 0);
+
+        let diags = resolve_str(
+            "struct Point:\n    x: Int\n\ndef Point.norm(self: ref Point) -> Int:\n    return self.x\n\ndef main():\n    print(Point.norm())\n",
+        )
+        .unwrap_err();
+        assert!(
+            diags
+                .iter()
+                .any(|d| d.code == Code::Name && d.message.contains("requires a receiver"))
+        );
+
+        let diags =
+            resolve_str("struct Point:\n    x: Int\n\ndef main():\n    print(Point.missing())\n")
+                .unwrap_err();
+        assert!(
+            diags
+                .iter()
+                .any(|d| d.code == Code::Name && d.message.contains("has no associated function"))
+        );
+
+        let diags =
+            resolve_str("enum Shape:\n    Empty\n\ndef main():\n    print(Shape.missing())\n")
+                .unwrap_err();
+        assert!(
+            diags.iter().any(|d| d.code == Code::Name
+                && d.message.contains("has no variant or associated function"))
+        );
+
+        let diags = resolve_str(
+            "enum Shape:\n    Circle(Int)\n\ndef Shape.Circle(r: Int) -> Shape:\n    return Shape.Circle(r)\n\ndef main():\n    print(0)\n",
+        )
+        .unwrap_err();
+        assert!(
+            diags
+                .iter()
+                .any(|d| d.code == Code::Name && d.message.contains("conflicts with enum variant"))
+        );
+
+        let diags = resolve_str(
+            "struct Point:\n    x: Int\n\ndef Point.make() -> Point:\n    return Point(1)\n\ndef Point.make(self: ref Point) -> Int:\n    return self.x\n\ndef main():\n    print(0)\n",
+        )
+        .unwrap_err();
+        assert!(
+            diags
+                .iter()
+                .any(|d| d.code == Code::Name && d.message.contains("duplicate member"))
+        );
+
+        let diags = resolve_str(
+            "struct Point:\n    x: Int\n\ndef Point.bad(x: Int, self: Point) -> Int:\n    return 0\n\ndef main():\n    print(0)\n",
+        )
+        .unwrap_err();
+        assert!(
+            diags
+                .iter()
+                .any(|d| d.code == Code::Name && d.message.contains("only be the first parameter"))
+        );
+
+        let diags = resolve_str(
+            "struct Point:\n    x: Int\n\ndef Point.origin() -> Point:\n    return Point(0)\n\ndef main():\n    print(Point.origin(1))\n",
+        )
+        .unwrap_err();
+        assert!(
+            diags
+                .iter()
+                .any(|d| d.code == Code::Type && d.message.contains("expects 0 arguments"))
         );
     }
 

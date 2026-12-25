@@ -1,0 +1,8 @@
+struct Point:
+    x: Int
+
+def Point.norm(self: ref Point) -> Int:
+    return self.x
+
+def main():
+    print(Point.norm())

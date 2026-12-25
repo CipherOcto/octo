@@ -2,8 +2,8 @@
 
 Status: M0–M3, bidirectional Rust-interop slices (C ABI and pinned native
 Rust ABI, including a generated native Rust crate), freestanding wasm32,
-M4 packaging/polish, struct and enum methods, place assignment, and
-compound assignment implemented (2026-12-25). This
+M4 packaging/polish, struct and enum methods, associated functions, place
+assignment, and compound assignment implemented (2026-12-25). This
 document is normative for the prototype; decisions that settle open questions
 are recorded in `docs/decisions.md` and summarized in `docs/handover.md`.
 
@@ -117,9 +117,12 @@ def main():
   a compiler-recognized method restricted to place expressions (variable,
   field, or element chain). Struct and enum methods (D037, D040) are declared
   top-level as `def Type.method(self: Type | ref Type | mut ref Type, ...):`
-  on a user struct or enum; the first parameter must be named `self` with the
-  receiver struct or enum type, methods cannot be exported, and `.clone()` is
-  a reserved method name.
+  on a user struct or enum. A first parameter named `self` with the receiver
+  struct or enum type declares an instance method; a dotted declaration
+  without a leading `self` declares an associated function called as
+  `Type.name(args)` (D041). Neither can be exported, `.clone()` is reserved,
+  and associated functions share the `(Type, name)` namespace with methods
+  and enum variants.
   Receiver modes reuse value/`ref`/`mut ref` rules (a `ref`/`mut ref` receiver
   requires a variable at the call site), and methods desugar to ordinary
   function calls with the receiver as the first argument. Reading fields and
@@ -135,8 +138,8 @@ def main():
   `+=`. The RHS is evaluated before target index expressions, target indices
   are evaluated once, the old affine value is dropped after the new value is
   computed and before it is stored, and RHS operands are read non-moving like
-  binary operands. Destructuring/swap, closures, associated/static methods,
-  and traits are deferred beyond M3.
+  binary operands. Destructuring/swap, closures, traits, and dynamic dispatch
+  are deferred beyond M3.
 
 ### 3.2 Types and values
 
@@ -187,8 +190,10 @@ def main():
   returned, and have no surface lifetime syntax (D012).
 - Struct and enum methods (D037, D040) desugar to ordinary function calls
   with the receiver as the first argument (HIR name `Type.method`, LLVM symbol
-  `@snake_fn_Type.method`); diagnostics, trace output, contracts, proof-lite,
-  borrow checking, and drops are therefore shared with functions. A value
+  `@snake_fn_Type.method`); associated functions (D041) desugar to ordinary
+  function calls with no receiver (`Type.name` / `@snake_fn_Type.name`) and
+  use normal argument rules. Diagnostics, trace output, contracts,
+  proof-lite, borrow checking, and drops are therefore shared with functions. A value
   receiver copies or moves like a normal argument; a `ref`/`mut ref` receiver
   takes a call-scoped borrow of a variable or another reference parameter,
   with the same `E0006` mutability rules. No runtime method table or dynamic
@@ -667,8 +672,8 @@ path in trap strings) and snapshotted exactly.
 - Async, traits/macros, rich stdlib, package registry, formatter reflow/config
   polish, general C FFI beyond the narrow Rust/C-ABI and pinned native Rust ABI bridge
   in §3.5, GPU/AI features; user-defined generics, closures, traits,
-  associated/static methods, operator overloading, destructuring/swap syntax,
-  and custom indexing. WASI, standalone
+  operator overloading, destructuring/swap syntax, and custom indexing. WASI,
+  standalone
   wasm executables/`@main`/stdout, host
   imports or wasm-bindgen-style JS glue, multi-value/SIMD/LTO wasm tuning,
   and the native Rust ABI on wasm are deferred beyond the freestanding wasm32
@@ -860,12 +865,20 @@ Resolved during the post-M4 compound-assignment slice (rationale in
   interpreter logs local/place assignment events; proof-lite marks it out of
   fragment (D039).
 
+Resolved during the post-M4 associated-functions slice (rationale in
+`docs/decisions.md`):
+
+- Dotted declarations without a leading `self` are associated functions on
+  structs or enums, called as `Type.name(args)`, sharing the `(Type, name)`
+  namespace with methods and enum variants; calls desugar to ordinary
+  functions with normal argument rules (D041).
+
 Still open for later milestones:
 
 - Closures.
 - User-defined generics and monomorphization (deferred beyond M3).
-- Associated/static methods, traits, operator overloading, destructuring/swap,
-  and custom indexing.
+- Traits, dynamic dispatch, operator overloading, destructuring/swap, and
+  custom indexing.
 - Separate CFG MIR and module object cache (needs module boundaries).
 - M4 packaging/polish items are complete; see `docs/plan.md` §M4.
 - WASI, standalone wasm executables, wasm host imports/JS glue, and wasm

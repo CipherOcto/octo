@@ -21,10 +21,10 @@ def call_elem() -> Int:
     xs = [compute()]
     return xs[0]
 
-def mutate_elem() -> Int:
+def mutate_elem(i: Int) -> Int:
     ensures result == 5
     xs = [1, 2]
-    xs[0] = 5
+    xs[i] = 5
     return xs[0]
 
 def main():
@@ -32,4 +32,4 @@ def main():
     print(symbolic_index(0))
     print(out_of_bounds())
     print(call_elem())
-    print(mutate_elem())
+    print(mutate_elem(0))

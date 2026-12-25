@@ -119,7 +119,8 @@ list-length/invariant modeling in M3.24/D052, reverse boolean operator
 methods in M3.25/D053, proof-lite `match` modeling in M3.26/D054, and
 proof-lite struct/field-place modeling in M3.27/D055, and proof-lite field
 targets for swap/parallel assignment in M3.28/D056, and proof-lite list
-element values for constant-index reads in M3.29/D057; closures remain
+element values for constant-index reads in M3.29/D057, and proof-lite
+list-element places for constant-index updates in M3.30/D058; closures remain
 deferred), as do user generics.
 
 ## M3 — Contracts and proof-lite (complete, 2026-12-24)
@@ -848,6 +849,23 @@ fragment.
   cases, 43 prove cases.
 - Deferred: symbolic/parameter list elements, bounds reasoning, list-element
   place updates, strings, and user-call effects.
+
+## M3.30 — Proof-lite list-element places for constant-index updates (D058) — complete
+
+Goal: close the list-place gap left by D057 so constant-index list elements on
+literal-backed lists support assignment, compound assignment, swap, and
+parallel assignment, including nested field chains.
+
+- Place chains carry field and constant-index list steps; reads/writes update
+  literal-backed list elements at in-bounds constant indices; parameter lists,
+  symbolic indices, and out-of-bounds constants stay `unknown`. Canonical
+  details/tests: `docs/decisions.md` D058.
+- Exit (measured 2026-12-25): prove fixtures `list_place_proved`,
+  `list_place_failed`, `list_place_unknown`; full gate (host `clang-19`): 72
+  compiler unit tests, 92 UI cases, 17 run cases, 32 oracle cases, 16 trace
+  cases, 46 prove cases.
+- Deferred: symbolic/parameter list elements, bounds reasoning, overlapping
+  aliasing, strings, and user-call effects.
 
 ## M4 — Packaging and polish
 

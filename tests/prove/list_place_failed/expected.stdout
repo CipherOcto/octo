@@ -1,0 +1,3 @@
+wrong_assign: ensures `result == 2`: failed
+wrong_swap: ensures `result == 1`: failed
+summary: 0 proved, 2 failed, 0 unknown

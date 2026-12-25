@@ -2233,3 +2233,36 @@ Solution implemented in the driver/compiler:
 - **Deferred:** symbolic/parameter list element values, runtime bounds
   reasoning, list-element place writes/compound/swap/parallel targets,
   strings, and user-call effects.
+
+## D058 — Proof-lite list-element places for constant-index updates — 2026-12-25 — accepted, measured
+
+- **Surface/fragment:** proof-lite place chains now consist of field and
+  constant-index list steps (`PlaceStep::{Field, Index}`), resolving an index
+  expression only when it evaluates to a non-negative constant in-bounds
+  `Int`. `AssignPlace`, built-in `CompoundAssign`, `Swap`, and
+  `ParallelAssign` update modeled list elements when the root list is
+  literal-backed (`items: Some`), including nested chains such as
+  `xs[1].x = 9` and `bag.items[1] = 7`, and local constant indices. Parameter
+  lists (unknown items), symbolic/out-of-bounds indices, unmodeled elements,
+  and user-call values remove the root and make the state `unknown`.
+- **Semantics:** assignment/compound evaluation keeps RHS-before-index order
+  in fragment (pure index expressions have no side effects); swap reads both
+  places before writing; parallel assignment evaluates all RHSs against the
+  pre-statement environment, then target indices left-to-right, then stores
+  left-to-right (D043/D049/D056). List lengths are preserved by element
+  updates; mutation does not affect D052 loop arbitrary-element modeling.
+- **Implementation:** `prove.rs` adds `PlaceStep`, `place_chain(expr, env)`,
+  `read_place_path`/`write_place_path` replacing the field-only helpers, and
+  updates the four place statements; no HIR/MIR/LLVM/interpreter/borrow-checker
+  changes are involved.
+- **Tests (measured 2026-12-25):** prove fixtures `list_place_proved` (element
+  assignment, compound assignment, swap, parallel RHS pre-statement
+  evaluation, list-element field updates, struct-field list updates, local
+  constant index), `list_place_failed` (assignment and swap counterexamples),
+  and `list_place_unknown` (parameter list, symbolic index, out-of-bounds
+  constant); the `list_element_unknown/mutate_elem` fixture was retargeted to
+  a symbolic index; full workspace suite and `cargo fmt --all -- --check` pass
+  (host `clang-19`: 72 compiler unit tests, 92 UI cases, 17 run cases, 32
+  oracle cases, 16 trace cases, 46 prove cases).
+- **Deferred:** parameter/symbolic list element contents, runtime bounds
+  reasoning, overlapping place aliasing, strings, and user-call effects.

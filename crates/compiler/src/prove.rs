@@ -16,7 +16,8 @@
 //!   modeled with field-symbol structs (D055). Pure list literals retain
 //!   modeled element symbols for constant-index reads; parameter lists,
 //!   symbolic indices, and list-element writes remain out of fragment
-//!   (D052/D057).
+//!   (D052/D057); list-element places update literal-backed modeled lists at
+//!   constant in-bounds indices (D058).
 //! - `Int` arithmetic is modeled as mathematical integers. `proved` therefore
 //!   means the clause cannot evaluate to false on any non-trapping execution
 //!   in the fragment; overflow traps are separately enforced at runtime.
@@ -25,8 +26,9 @@
 //!   assignment evaluates modeled RHS values against the pre-statement
 //!   environment and then stores them left-to-right. Field-chain place
 //!   assignment, compound assignment, swap, and parallel targets rooted at a
-//!   local update modeled struct fields (D055/D056); list-element places,
-//!   `/`, `%`, and `Str` remain out of fragment (`unknown`).
+//!   local update modeled struct fields and constant-index list elements
+//!   (D055/D056/D058); symbolic indices, `/`, `%`, and `Str` remain out of
+//!   fragment (`unknown`).
 //! - `if`/`return` paths are split and tracked with path conditions.
 //! - `while`, range-`for`, and `for ... in list` loops are analyzed only with
 //!   explicit `invariant` clauses; entry and preservation obligations are
@@ -35,9 +37,9 @@
 //!   the loop variable do not affect iteration). `for ... in list` models list
 //!   lengths (`len(list)`, list-literal lengths, and arbitrary parameter
 //!   lengths) with an arbitrary fresh `Int`/`Bool` element symbol each
-//!   iteration; list elements/indexing are only modeled for pure list
-//!   literals at constant indices (D057), while loop element values remain
-//!   arbitrary. A loop
+//!   iteration; list elements/indexing are modeled for pure list literals at
+//!   constant indices (D057) and constant-index literal-backed place updates
+//!   are modeled (D058), while loop element values remain arbitrary. A loop
 //!   without invariants makes the function `unknown`. `match` on a known
 //!   variant executes only that arm with its modeled payload; matching an
 //!   unknown-variant enum splits one path per arm with a discriminant
@@ -550,44 +552,93 @@ fn eval_binary(op: BinOp, left: Sym, right: Sym) -> Option<Sym> {
     }
 }
 
-fn field_chain(expr: &Expr) -> Option<(u32, Vec<usize>)> {
+#[derive(Clone, Copy, Debug)]
+enum PlaceStep {
+    Field(usize),
+    Index(usize),
+}
+
+fn place_chain(expr: &Expr, env: &BTreeMap<u32, Sym>) -> Option<(u32, Vec<PlaceStep>)> {
     match &expr.kind {
         ExprKind::Local(id) => Some((*id as u32, Vec::new())),
         ExprKind::Field { base, field } => {
-            let (root, mut path) = field_chain(base)?;
-            path.push(*field);
+            let (root, mut path) = place_chain(base, env)?;
+            path.push(PlaceStep::Field(*field));
+            Some((root, path))
+        }
+        ExprKind::Index { base, index } => {
+            let (root, mut path) = place_chain(base, env)?;
+            let Sym::Int(value) = eval_expr(index, env)? else {
+                return None;
+            };
+            let value = value.constant_value()?;
+            if value < 0 {
+                return None;
+            }
+            path.push(PlaceStep::Index(usize::try_from(value).ok()?));
             Some((root, path))
         }
         _ => None,
     }
 }
 
-fn read_field_path(sym: &Sym, path: &[usize]) -> Option<Sym> {
-    if path.is_empty() {
+fn read_place_path(sym: &Sym, path: &[PlaceStep]) -> Option<Sym> {
+    let Some((step, rest)) = path.split_first() else {
         return Some(sym.clone());
-    }
-    let Sym::Struct(value) = sym else {
-        return None;
     };
-    let field = value.fields.get(path[0])?.clone()?;
-    read_field_path(&field, &path[1..])
+    match step {
+        PlaceStep::Field(index) => {
+            let Sym::Struct(container) = sym else {
+                return None;
+            };
+            let field = container.fields.get(*index)?.clone()?;
+            read_place_path(&field, rest)
+        }
+        PlaceStep::Index(index) => {
+            let Sym::List(list) = sym else {
+                return None;
+            };
+            let items = list.items.as_ref()?;
+            let item = items.get(*index)?.clone()?;
+            read_place_path(&item, rest)
+        }
+    }
 }
 
-fn write_field_path(sym: &mut Sym, path: &[usize], value: Sym) -> bool {
-    if path.is_empty() {
+fn write_place_path(sym: &mut Sym, path: &[PlaceStep], value: Sym) -> bool {
+    let Some((step, rest)) = path.split_first() else {
         *sym = value;
         return true;
+    };
+    match step {
+        PlaceStep::Field(index) => {
+            let Sym::Struct(container) = sym else {
+                return false;
+            };
+            let Some(slot) = container.fields.get_mut(*index) else {
+                return false;
+            };
+            let Some(inner) = slot else {
+                return false;
+            };
+            write_place_path(inner, rest, value)
+        }
+        PlaceStep::Index(index) => {
+            let Sym::List(list) = sym else {
+                return false;
+            };
+            let Some(items) = list.items.as_mut() else {
+                return false;
+            };
+            let Some(slot) = items.get_mut(*index) else {
+                return false;
+            };
+            let Some(inner) = slot else {
+                return false;
+            };
+            write_place_path(inner, rest, value)
+        }
     }
-    let Sym::Struct(container) = sym else {
-        return false;
-    };
-    let Some(slot) = container.fields.get_mut(path[0]) else {
-        return false;
-    };
-    let Some(inner) = slot else {
-        return false;
-    };
-    write_field_path(inner, &path[1..], value)
 }
 
 #[derive(Clone)]
@@ -862,7 +913,14 @@ impl<'a> ExecCtx<'a> {
                         normal.push(state);
                         continue;
                     }
-                    let Some((root, path)) = field_chain(target) else {
+                    let Some(value_sym) = eval_expr(value, &state.env) else {
+                        if let Some(root) = target.place_root_local() {
+                            state.env.remove(&root);
+                        }
+                        normal.push(state.unknown());
+                        continue;
+                    };
+                    let Some((root, path)) = place_chain(target, &state.env) else {
                         if let Some(root) = target.place_root_local() {
                             state.env.remove(&root);
                         }
@@ -874,13 +932,8 @@ impl<'a> ExecCtx<'a> {
                         normal.push(state.unknown());
                         continue;
                     }
-                    let Some(value_sym) = eval_expr(value, &state.env) else {
-                        state.env.remove(&root);
-                        normal.push(state.unknown());
-                        continue;
-                    };
                     let updated = state.env.get(&root).cloned().and_then(|mut base| {
-                        write_field_path(&mut base, &path, value_sym).then_some(base)
+                        write_place_path(&mut base, &path, value_sym).then_some(base)
                     });
                     match updated {
                         Some(base) => {
@@ -931,9 +984,17 @@ impl<'a> ExecCtx<'a> {
                         }
                         continue;
                     }
-                    // Field place chains update modeled field symbols; list
-                    // element chains (with indexing) stay `unknown` (D055).
-                    let Some((root, path)) = field_chain(target) else {
+                    // Field/list-element place chains update modeled symbols;
+                    // symbolic indices and unmodeled places stay `unknown`
+                    // (D055/D058).
+                    let Some(rhs) = eval_expr(value, &state.env) else {
+                        if let Some(root) = target.place_root_local() {
+                            state.env.remove(&root);
+                        }
+                        normal.push(state.unknown());
+                        continue;
+                    };
+                    let Some((root, path)) = place_chain(target, &state.env) else {
                         if let Some(root) = target.place_root_local() {
                             state.env.remove(&root);
                         }
@@ -945,15 +1006,10 @@ impl<'a> ExecCtx<'a> {
                         normal.push(state.unknown());
                         continue;
                     }
-                    let Some(rhs) = eval_expr(value, &state.env) else {
-                        state.env.remove(&root);
-                        normal.push(state.unknown());
-                        continue;
-                    };
                     let updated = state.env.get(&root).cloned().and_then(|mut base| {
-                        let old = read_field_path(&base, &path)?;
+                        let old = read_place_path(&base, &path)?;
                         let result = eval_binary(*op, old, rhs)?;
-                        write_field_path(&mut base, &path, result).then_some(base)
+                        write_place_path(&mut base, &path, result).then_some(base)
                     });
                     match updated {
                         Some(base) => {
@@ -978,8 +1034,9 @@ impl<'a> ExecCtx<'a> {
                         normal.push(state);
                         continue;
                     }
-                    // Whole-local and local-rooted field-chain places exchange
-                    // modeled symbols; indexed places stay `unknown` (D048/D056).
+                    // Whole-local, field-chain, and constant-index list places
+                    // exchange modeled symbols; symbolic indices stay `unknown`
+                    // (D048/D056/D058).
                     let roots = [first.place_root_local(), second.place_root_local()];
                     let remove_roots = |state: &mut State| {
                         for root in roots {
@@ -988,12 +1045,12 @@ impl<'a> ExecCtx<'a> {
                             }
                         }
                     };
-                    let Some((root_a, path_a)) = field_chain(first) else {
+                    let Some((root_a, path_a)) = place_chain(first, &state.env) else {
                         remove_roots(&mut state);
                         normal.push(state.unknown());
                         continue;
                     };
-                    let Some((root_b, path_b)) = field_chain(second) else {
+                    let Some((root_b, path_b)) = place_chain(second, &state.env) else {
                         remove_roots(&mut state);
                         normal.push(state.unknown());
                         continue;
@@ -1001,11 +1058,11 @@ impl<'a> ExecCtx<'a> {
                     let first_sym = state
                         .env
                         .get(&root_a)
-                        .and_then(|base| read_field_path(base, &path_a));
+                        .and_then(|base| read_place_path(base, &path_a));
                     let second_sym = state
                         .env
                         .get(&root_b)
-                        .and_then(|base| read_field_path(base, &path_b));
+                        .and_then(|base| read_place_path(base, &path_b));
                     let (Some(left), Some(right)) = (first_sym, second_sym) else {
                         remove_roots(&mut state);
                         normal.push(state.unknown());
@@ -1020,7 +1077,7 @@ impl<'a> ExecCtx<'a> {
                             ok = false;
                             break;
                         };
-                        if !write_field_path(&mut base, path, value) {
+                        if !write_place_path(&mut base, path, value) {
                             ok = false;
                             break;
                         }
@@ -1049,29 +1106,11 @@ impl<'a> ExecCtx<'a> {
                     }
                     let roots: Vec<Option<u32>> =
                         targets.iter().map(Expr::place_root_local).collect();
-                    let mut places = Vec::with_capacity(targets.len());
                     let mut valid = true;
-                    for target in targets {
-                        match field_chain(target) {
-                            Some(place) => places.push(place),
-                            None => {
-                                valid = false;
-                                break;
-                            }
-                        }
-                    }
-                    if !valid {
-                        for root in &roots {
-                            if let Some(id) = root {
-                                state.env.remove(id);
-                            }
-                        }
-                        normal.push(state.unknown());
-                        continue;
-                    }
                     // Parallel semantics: evaluate every RHS against the
-                    // pre-statement environment before storing left-to-right
-                    // (D043/D049/D056).
+                    // pre-statement environment, then target indices
+                    // left-to-right, then store left-to-right (D043/D049/
+                    // D056/D058).
                     let mut results = Vec::with_capacity(values.len());
                     for value in values {
                         match eval_expr(value, &state.env) {
@@ -1079,6 +1118,18 @@ impl<'a> ExecCtx<'a> {
                             None => {
                                 valid = false;
                                 break;
+                            }
+                        }
+                    }
+                    let mut places = Vec::with_capacity(targets.len());
+                    if valid {
+                        for target in targets {
+                            match place_chain(target, &state.env) {
+                                Some(place) => places.push(place),
+                                None => {
+                                    valid = false;
+                                    break;
+                                }
                             }
                         }
                     }
@@ -1097,7 +1148,7 @@ impl<'a> ExecCtx<'a> {
                             ok = false;
                             break;
                         };
-                        if !write_field_path(&mut base, &path, sym) {
+                        if !write_place_path(&mut base, &path, sym) {
                             ok = false;
                             break;
                         }

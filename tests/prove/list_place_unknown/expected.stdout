@@ -1,0 +1,4 @@
+param_assign: ensures `result >= 0`: unknown
+symbolic_index_assign: ensures `result == 5`: unknown
+out_of_bounds_assign: ensures `result >= 0`: unknown
+summary: 0 proved, 0 failed, 3 unknown

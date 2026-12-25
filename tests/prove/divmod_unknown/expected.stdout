@@ -2,6 +2,4 @@ div_var: ensures `result >= 0`: unknown
 mod_var: ensures `result >= 0`: unknown
 div_zero: ensures `result >= 0`: unknown
 mod_zero: ensures `result >= 0`: unknown
-divmod_identity: ensures `result == 0`: unknown
-div_consistency: ensures `result == true`: unknown
-summary: 0 proved, 0 failed, 6 unknown
+summary: 0 proved, 0 failed, 4 unknown

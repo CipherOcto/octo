@@ -377,13 +377,21 @@ def main():
   invariants, calls, non-linear multiplication, variable or zero `/`/`%`
   divisors (D066/D077), unknown-content string equality, symbolic list
   indexing, and paths outside the D075 path bounds (or unmodeled out-of-range
-  indices) are out of fragment and yield `unknown`; obligations whose proof
-  needs quotient/remainder integrality beyond solver limits also stay
-  `unknown` (D077).
+  indices) are out of fragment and yield `unknown`; obligations beyond the
+  solver's expansion/node limits or needing reasoning beyond single-row
+  integer cuts also stay `unknown` (D077/D078).
   The solver is in-tree
   and deterministic (exact rational Fourier–Motzkin elimination plus
   branch-and-bound integer search with `i64` variable bounds, checked `i128`
-  arithmetic, and expansion/node limits that return `unknown`).
+  arithmetic, and expansion/node limits that return `unknown`). During
+  elimination each inequality is scaled to primitive integer coefficients by
+  the lcm of coefficient denominators and the gcd of the integer
+  coefficients, with the right-hand side divided by the gcd and floored;
+  because every modeled variable is an integer this preserves the integer
+  solution set while pruning the rational relaxation, and identical
+  coefficient rows keep only the tightest right-hand side (D078). The solver
+  eliminates variables in deterministic ascending id order and reconstructs
+  a rational model by back-substitution.
 - `Int` arithmetic is modeled as mathematical integers. `proved` means the
   clause cannot evaluate to false on any non-trapping execution in the
   fragment; overflow traps remain separately enforced. `failed` means the

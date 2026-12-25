@@ -2886,3 +2886,47 @@ Solution implemented in the driver/compiler:
 - **Deferred:** variable/zero divisors, solver integrality strengthening,
   symbolic-index element paths, user-call effects, and the existing
   language/ABI/CI deferred items.
+
+## D078 — Proof-lite integer inequality tightening — 2026-12-25 — accepted, measured
+
+- **Surface/fragment:** proof-lite's in-tree integer linear solver now
+  normalizes every inequality produced during Fourier–Motzkin elimination to
+  primitive integer coefficients and floors its right-hand side. For an
+  inequality `sum a_i x_i <= b` with rational coefficients, multiply by the
+  positive least common multiple `L` of the coefficient denominators, divide
+  the integer coefficients by their gcd `g`, and replace the right-hand side
+  with `floor(L*b/g)`. Because every modeled solver variable is an integer
+  (parameters, locals, lengths, quotient/remainder variables, and path
+  symbols), the result has exactly the same integer solution set while
+  tightening the rational relaxation. This derives parity/congruence
+  consequences such as `2*x <= 1` implying `x <= 0`, `2*x >= 1` implying
+  `x >= 1`, `2*x == 2*y` implying `x == y`, and the D077 division/modulo
+  identities `x / 2 * 2 + x % 2 - x == 0` and `x / 2 == x / 2`.
+- **Soundness:** normalization and floor tightening preserve every integer
+  solution, so `failed` still requires a solver-produced integer
+  counterexample model and no satisfiable counterexample is lost. Identical
+  coefficient rows are deduplicated keeping only the tightest right-hand
+  side; deterministic ascending variable-id elimination is retained, with a
+  reworked `(variable, saved rows)` back-substitution path for the model.
+  Arithmetic overflow (for example in lcm/gcd normalization or row
+  comparison) and the unchanged 512-row expansion / branch-and-bound depth
+  and node caps return `unknown`; variable/zero divisors and non-linear
+  arithmetic remain out of fragment.
+- **Implementation:** `crates/compiler/src/prove.rs` adds
+  `normalize_ineq` and `add_row`, rewrites `fm_model` to normalize and
+  deduplicate rows at entry and after every elimination cross-product, and
+  reconstructs models from the saved elimination steps. No HIR/MIR/LLVM/
+  interpreter/borrow-checker changes.
+- **Tests (measured 2026-12-25):** new prove fixtures `int_cuts_proved`
+  (gcd/floor tightening for `<=`/`>=` bounds, negative and mixed-multiple
+  coefficients, equality parity, and `x + 2*y <= 2` from `2*x + 4*y <= 5`),
+  `int_cuts_failed` (no over-tightening, floor/ceiling counterexamples, odd
+  sum parity), and `int_cuts_unknown` (non-linear multiplication and
+  variable divisor); `divmod_identity` and `div_consistency` moved from
+  `divmod_unknown` to `divmod_proved`. All prove fixtures and
+  `cargo fmt --all -- --check` pass (host `clang-19`: 73 compiler unit tests,
+  92 UI cases, 17 run cases, 32 oracle cases, 16 trace cases, 94 prove cases).
+- **Deferred:** variable/zero divisors, multi-row/Gomory cuts or other
+  solver strengthening beyond single-row gcd/floor normalization,
+  symbolic-index element paths, user-call effects, and the existing
+  language/ABI/CI deferred items.

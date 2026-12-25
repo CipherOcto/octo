@@ -14,8 +14,11 @@
 //!   with truncation-toward-zero sign rules (D077) are modeled. Calls,
 //!   non-linear multiplication, variable or zero `/`/`%` divisors, string
 //!   contents of unknown values, and user-call effects are out of fragment;
-//!   obligations whose proof needs quotient/remainder integrality beyond the
-//!   solver limits may still report `unknown` (D077);
+//!   solver inequalities are normalized to primitive integer form with a
+//!   floored right-hand side, which recovers quotient/remainder integrality
+//!   for modeled division/modulo and related parity obligations (D078);
+//!   obligations beyond the solver's expansion/node limits or beyond these
+//!   single-row integer cuts may still report `unknown` (D077/D078);
 //!   string values model byte length and concatenation (D060), and
 //!   literal-backed contents prove equality/inequality on literal strings
 //!   (D062). Constant-index reads of parameter lists produce deterministic
@@ -2692,6 +2695,80 @@ enum FmResult {
     Unknown,
 }
 
+/// Scale an inequality to primitive integer coefficients and floor its
+/// right-hand side (D078). Every modeled variable is an integer, so for
+/// `sum(c_i * x_i) <= rhs` with rational coefficients we may multiply by the
+/// positive least common multiple of the denominators, divide by the gcd of
+/// the integer coefficients, and floor the right-hand side without changing
+/// the integer solution set.
+fn normalize_ineq(c: &mut Ineq) -> Option<()> {
+    let mut scale = 1i128;
+    let mut any = false;
+    for a in &c.coeffs {
+        if a.num != 0 {
+            any = true;
+            let g = gcd(scale, a.den);
+            scale = scale.checked_div(g)?.checked_mul(a.den)?;
+        }
+    }
+    if !any {
+        return Some(());
+    }
+    let mut ints = Vec::with_capacity(c.coeffs.len());
+    for a in &c.coeffs {
+        if a.num == 0 {
+            ints.push(0i128);
+        } else {
+            let factor = scale.checked_div(a.den)?;
+            ints.push(a.num.checked_mul(factor)?);
+        }
+    }
+    let mut g = 0i128;
+    for v in &ints {
+        g = gcd(g, v.checked_abs()?);
+    }
+    if g == 0 {
+        return Some(());
+    }
+    for (slot, &v) in c.coeffs.iter_mut().zip(ints.iter()) {
+        *slot = Rat::from_i128(v / g);
+    }
+    let scaled = c.rhs.mul(Rat::from_i128(scale))?;
+    let divided = scaled.div(Rat::from_i128(g))?;
+    c.rhs = Rat::from_i128(divided.floor()?);
+    Some(())
+}
+
+enum AddRow {
+    Added,
+    Redundant,
+    Infeasible,
+}
+
+fn add_row(rows: &mut Vec<Ineq>, row: Ineq) -> AddRow {
+    if row.coeffs.iter().all(|a| a.num == 0) {
+        return if row.rhs.num < 0 {
+            AddRow::Infeasible
+        } else {
+            AddRow::Redundant
+        };
+    }
+    for existing in rows.iter_mut() {
+        if existing.coeffs == row.coeffs {
+            match row.rhs.cmp(existing.rhs) {
+                Some(std::cmp::Ordering::Less) => {
+                    existing.rhs = row.rhs;
+                    return AddRow::Redundant;
+                }
+                Some(_) => return AddRow::Redundant,
+                None => break,
+            }
+        }
+    }
+    rows.push(row);
+    AddRow::Added
+}
+
 fn fm_model(constraints: &[Lin]) -> FmResult {
     let mut var_ids = BTreeSet::new();
     for lin in constraints {
@@ -2715,22 +2792,29 @@ fn fm_model(constraints: &[Lin]) -> FmResult {
             };
             coeffs[idx] = Rat::from_i128(coef);
         }
-        current.push(Ineq { coeffs, rhs });
+        let mut row = Ineq { coeffs, rhs };
+        if normalize_ineq(&mut row).is_none() {
+            return FmResult::Unknown;
+        }
+        match add_row(&mut current, row) {
+            AddRow::Infeasible => return FmResult::Infeasible,
+            AddRow::Added | AddRow::Redundant => {}
+        }
     }
     if n == 0 {
-        for c in &current {
-            if c.rhs.num < 0 {
-                return FmResult::Infeasible;
-            }
-        }
         return FmResult::Model(Vec::new());
     }
-    let mut saved: Vec<Vec<Ineq>> = Vec::with_capacity(n);
-    for k in 0..n {
-        saved.push(current.clone());
+    let mut saved: Vec<(usize, Vec<Ineq>)> = Vec::with_capacity(n);
+    let mut active: Vec<bool> = vec![true; n];
+    for _ in 0..n {
+        let Some(k) = (0..n).find(|&k| active[k]) else {
+            return FmResult::Unknown;
+        };
+        active[k] = false;
+        saved.push((k, current.clone()));
         let mut pos = Vec::new();
         let mut neg = Vec::new();
-        let mut zero = Vec::new();
+        let mut next = Vec::new();
         for c in &current {
             let a = c.coeffs[k];
             if a.num > 0 {
@@ -2738,10 +2822,9 @@ fn fm_model(constraints: &[Lin]) -> FmResult {
             } else if a.num < 0 {
                 neg.push(c.clone());
             } else {
-                zero.push(c.clone());
+                next.push(c.clone());
             }
         }
-        let mut next = zero;
         for p in &pos {
             let ap = p.coeffs[k];
             for q in &neg {
@@ -2773,7 +2856,14 @@ fn fm_model(constraints: &[Lin]) -> FmResult {
                     Some(v) => v,
                     None => return FmResult::Unknown,
                 };
-                next.push(Ineq { coeffs, rhs });
+                let mut row = Ineq { coeffs, rhs };
+                if normalize_ineq(&mut row).is_none() {
+                    return FmResult::Unknown;
+                }
+                match add_row(&mut next, row) {
+                    AddRow::Infeasible => return FmResult::Infeasible,
+                    AddRow::Added | AddRow::Redundant => {}
+                }
                 if next.len() > 512 {
                     return FmResult::Unknown;
                 }
@@ -2782,22 +2872,33 @@ fn fm_model(constraints: &[Lin]) -> FmResult {
         current = next;
     }
     for c in &current {
+        if c.coeffs.iter().any(|a| a.num != 0) {
+            return FmResult::Unknown;
+        }
         if c.rhs.num < 0 {
             return FmResult::Infeasible;
         }
     }
     let mut assignment: Vec<Option<Rat>> = vec![None; n];
-    for k in (0..n).rev() {
+    for (k, rows) in saved.into_iter().rev() {
         let mut lower: Option<Rat> = None;
         let mut upper: Option<Rat> = None;
-        for c in &saved[k] {
+        for c in &rows {
             let a = c.coeffs[k];
             if a.num == 0 {
                 continue;
             }
             let mut rest = Rat::zero();
-            for i in (k + 1)..n {
-                let value = assignment[i].unwrap_or_else(Rat::zero);
+            for i in 0..n {
+                if i == k {
+                    continue;
+                }
+                if c.coeffs[i].num == 0 {
+                    continue;
+                }
+                let Some(value) = assignment[i] else {
+                    return FmResult::Unknown;
+                };
                 let term = match c.coeffs[i].mul(value) {
                     Some(v) => v,
                     None => return FmResult::Unknown,

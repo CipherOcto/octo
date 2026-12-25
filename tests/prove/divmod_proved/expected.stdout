@@ -21,4 +21,6 @@ constant_div_neg_divisor: ensures `result == -3`: proved
 constant_mod_neg_dividend: ensures `result == -1`: proved
 constant_mod_neg_divisor: ensures `result == 1`: proved
 constant_mod_both_neg: ensures `result == -1`: proved
-summary: 23 proved, 0 failed, 0 unknown
+divmod_identity: ensures `result == 0`: proved
+div_consistency: ensures `result == true`: proved
+summary: 25 proved, 0 failed, 0 unknown

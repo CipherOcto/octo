@@ -41,7 +41,8 @@ field-list elements (D070), and M3.43 proof-lite field-path encoding fix
 nested-list depth paths (D073), and M3.46 front-end no-panic corpus test (D074),
 and M3.47 proof-lite unified mixed struct/list path symbols (D075), and M3.48
 proof-lite constant-index bounds assumptions (D076), and M3.49 proof-lite
-constant-divisor `/` and `%` modeling (D077).**
+constant-divisor `/` and `%` modeling (D077), and M3.50 proof-lite integer
+inequality tightening (D078).**
 The Clang 20/23 Debian container legs were re-measured green after D068 with
 the same full workspace suite (`./scripts/ci.sh clang-20` and
 `./scripts/ci.sh clang-23`); see `docs/ci-matrix.md`.
@@ -65,7 +66,7 @@ host-compatible runtime archive, and native Rust ABI interop through
 from the same textual IR (`--library --target wasm32-unknown-unknown`). It
 compiles natively via textual LLVM IR and also runs on a MIR trace/oracle
 interpreter. See `docs/decisions.md` for the decision audit trail
-(D001–D077).
+(D001–D078).
 
 ## Where we left off
 
@@ -850,6 +851,16 @@ typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
   rules; variable/zero divisors and integrality-heavy solver-limit obligations
   stay `unknown`. Canonical details/tests: `docs/decisions.md` D077.
 
+### Proof-lite integer tightening slice (D078)
+
+- Fourier–Motzkin rows are normalized to primitive integer coefficients with
+  a floored right-hand side (exact for integer variables), and duplicate
+  coefficient rows keep the tightest bound; quotient/remainder identities such
+  as `x / 2 * 2 + x % 2 - x == 0` and `x / 2 == x / 2` now prove, while
+  variable/zero divisors, non-linear arithmetic, and expansion/node-limit
+  obligations stay `unknown`. Canonical details/tests: `docs/decisions.md`
+  D078.
+
 ### M3 additions
 
 - **Front end** (`diag.rs`, `lexer.rs`, `ast.rs`, `parser.rs`):
@@ -1348,9 +1359,9 @@ design/plan/handover in the same change.
   paths deeper than four steps, per-step indices `>= 256`, base indices
   `>= 4096`, recursive/over-budget shapes, match scrutinees on calls, enum
   equality/discriminant inspection, symbolic-index places, unknown-content
-  string equality, `/`/`%` with non-`±1` divisors/non-linear arithmetic, and
-  user-call effects as out of fragment
-  (D048/D049/D051/D052/D054/D055/D056/D057/D058/D059/D060/D061/D062/D063/D064/D065/D066/D067/D068/D069/D070/D071/D072/D073/D074/D075).
+  string equality, `/`/`%` with variable/zero divisors or non-linear
+  arithmetic, and user-call effects as out of fragment
+  (D048/D049/D051/D052/D054/D055/D056/D057/D058/D059/D060/D061/D062/D063/D064/D065/D066/D067/D068/D069/D070/D071/D072/D073/D074/D075/D077).
 - User-defined generics and monomorphization.
 - Separate CFG MIR (deferred past M3; structured MIR + `Check` suffices).
 - Module object cache (needs module boundaries). Native executable
@@ -1382,7 +1393,8 @@ design/plan/handover in the same change.
   nested-list elements/depth paths (D072/D073), the front-end no-panic corpus
   test (D074), proof-lite unified mixed struct/list path symbols (D075), and
   proof-lite constant-index bounds assumptions (D076), and proof-lite
-  constant-divisor `/`/`%` modeling (D077) are done.
+  constant-divisor `/`/`%` modeling (D077), and proof-lite integer
+  inequality tightening (D078) are done.
 - CI follow-ups: Windows/macOS runners, sanitizers, coverage, Cargo/apt
   caching, aarch64, and running the workflow on a hosted remote (no remote
   exists here).

@@ -14,18 +14,8 @@ def mod_zero(x: Int) -> Int:
     ensures result >= 0
     return x % 0
 
-def divmod_identity(x: Int) -> Int:
-    ensures result == 0
-    return x / 2 * 2 + x % 2 - x
-
-def div_consistency(x: Int) -> Bool:
-    ensures result == True
-    return x / 2 == x / 2
-
 def main():
     print(div_var(4, 2))
     print(mod_var(5, 2))
     print(div_zero(4))
     print(mod_zero(4))
-    print(divmod_identity(5))
-    print(div_consistency(5))

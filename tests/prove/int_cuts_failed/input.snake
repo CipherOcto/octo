@@ -1,0 +1,31 @@
+def not_tight_enough(x: Int) -> Int:
+    requires 2 * x <= 2
+    ensures result <= 0
+    return x
+
+def no_over_tighten(x: Int) -> Int:
+    requires 2 * x <= 1
+    ensures result <= -1
+    return x
+
+def floor_too_strong(x: Int) -> Int:
+    requires 2 * x <= 3
+    ensures result <= 0
+    return x
+
+def ge_no_over_tighten(x: Int) -> Int:
+    requires 2 * x >= 1
+    ensures result >= 2
+    return x
+
+def odd_sum_not_parity(x: Int, y: Int) -> Bool:
+    requires x + y == 1
+    ensures result == True
+    return x == y
+
+def main():
+    print(not_tight_enough(1))
+    print(no_over_tighten(0))
+    print(floor_too_strong(1))
+    print(ge_no_over_tighten(1))
+    print(odd_sum_not_parity(1, 0))

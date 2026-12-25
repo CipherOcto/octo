@@ -316,6 +316,13 @@ After D077 (proof-lite constant-divisor division/modulo), the host
 `./scripts/ci.sh clang-19`; the Clang 20/23 container legs were last
 re-measured after D068.
 
+After D078 (proof-lite integer inequality tightening), the host
+`clang-19` 19.1.7 leg was re-measured green with 73 compiler unit tests,
+92 UI cases, 17 run cases, oracle (32 cases), trace (16 cases), prove
+(94 cases), plus the same CLI suites listed above through
+`./scripts/ci.sh clang-19`; the Clang 20/23 container legs were last
+re-measured after D068.
+
 `.github/workflows/ci.yml` runs the same gate on `ubuntu-24.04` with
 `apt.llvm.org/noble` packages for Clang 19, 20, and 23, Rust 1.96.0 with the
 wasm target, and Node 22. The workflow YAML was validated locally with

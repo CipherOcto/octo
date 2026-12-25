@@ -1,0 +1,6 @@
+not_tight_enough: ensures `result <= 0`: failed
+no_over_tighten: ensures `result <= -1`: failed
+floor_too_strong: ensures `result <= 0`: failed
+ge_no_over_tighten: ensures `result >= 2`: failed
+odd_sum_not_parity: ensures `result == true`: failed
+summary: 0 proved, 5 failed, 0 unknown

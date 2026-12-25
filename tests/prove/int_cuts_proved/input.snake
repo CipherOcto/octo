@@ -1,0 +1,55 @@
+def tighten_le(x: Int) -> Int:
+    requires 2 * x <= 1
+    ensures result <= 0
+    return x
+
+def tighten_le_floor(x: Int) -> Int:
+    requires 2 * x <= 3
+    ensures result <= 1
+    return x
+
+def tighten_ge(x: Int) -> Int:
+    requires 2 * x >= 1
+    ensures result >= 1
+    return x
+
+def tighten_ge_neg(x: Int) -> Int:
+    requires 3 * x >= -1
+    ensures result >= 0
+    return x
+
+def tighten_negative_floor(x: Int) -> Int:
+    requires 3 * x <= -1
+    ensures result <= -1
+    return x
+
+def tighten_four(x: Int) -> Int:
+    requires 4 * x <= 5
+    ensures result <= 1
+    return x
+
+def tighten_six(x: Int) -> Int:
+    requires 6 * x <= 9
+    ensures result <= 1
+    return x
+
+def tighten_equality(x: Int, y: Int) -> Int:
+    requires 2 * x == 2 * y
+    ensures x == y
+    return x - y
+
+def tighten_mixed(x: Int, y: Int) -> Bool:
+    requires 2 * x + 4 * y <= 5
+    ensures x + 2 * y <= 2
+    return True
+
+def main():
+    print(tighten_le(0))
+    print(tighten_le_floor(1))
+    print(tighten_ge(1))
+    print(tighten_ge_neg(0))
+    print(tighten_negative_floor(-1))
+    print(tighten_four(1))
+    print(tighten_six(1))
+    print(tighten_equality(2, 2))
+    print(tighten_mixed(1, 0))

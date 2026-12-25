@@ -1,0 +1,10 @@
+tighten_le: ensures `result <= 0`: proved
+tighten_le_floor: ensures `result <= 1`: proved
+tighten_ge: ensures `result >= 1`: proved
+tighten_ge_neg: ensures `result >= 0`: proved
+tighten_negative_floor: ensures `result <= -1`: proved
+tighten_four: ensures `result <= 1`: proved
+tighten_six: ensures `result <= 1`: proved
+tighten_equality: ensures `x == y`: proved
+tighten_mixed: ensures `x + 2 * y <= 2`: proved
+summary: 9 proved, 0 failed, 0 unknown

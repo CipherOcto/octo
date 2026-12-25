@@ -129,7 +129,7 @@ M3.36/D064, proof-lite struct parameter-list elements in M3.37/D065, and
 proof-lite division/modulo by constant `±1` in M3.38/D066, and proof-lite
 non-negative length axioms in M3.39/D067, and tagged universal length
 non-negativity in M3.40/D068, and proof-lite nested struct-element fields in
-M3.41/D069, and proof-lite field-list elements in M3.42/D070, and the proof-lite field-path encoding fix in M3.43/D071, and proof-lite depth-2 nested-list elements in M3.44/D072, and proof-lite nested-list depth paths in M3.45/D073, and the front-end no-panic corpus test in M3.46/D074, and proof-lite unified mixed struct/list path symbols in M3.47/D075, and proof-lite constant-index bounds assumptions in M3.48/D076, and proof-lite constant-divisor `/`/`%` modeling in M3.49/D077; closures
+M3.41/D069, and proof-lite field-list elements in M3.42/D070, and the proof-lite field-path encoding fix in M3.43/D071, and proof-lite depth-2 nested-list elements in M3.44/D072, and proof-lite nested-list depth paths in M3.45/D073, and the front-end no-panic corpus test in M3.46/D074, and proof-lite unified mixed struct/list path symbols in M3.47/D075, and proof-lite constant-index bounds assumptions in M3.48/D076, and proof-lite constant-divisor `/`/`%` modeling in M3.49/D077, and proof-lite integer inequality tightening in M3.50/D078; closures
 remain deferred), as do user generics.
 
 ## M3 — Contracts and proof-lite (complete, 2026-12-24)
@@ -1194,6 +1194,31 @@ truncation-toward-zero semantics instead of only constant `±1`.
 - Canonical details/tests: `docs/decisions.md` D077. Deferred: variable/zero
   divisors, solver integrality strengthening, symbolic-index element paths,
   user-call effects, and the existing language/ABI/CI deferred items.
+
+## M3.50 — Proof-lite integer inequality tightening (D078) — complete
+
+Goal: recover integer consequences lost by rational Fourier–Motzkin
+elimination so modeled division/modulo identities prove instead of hitting
+solver limits.
+
+- During elimination, normalize every inequality to primitive integer
+  coefficients (lcm of denominators, gcd of coefficients) and floor the
+  right-hand side; all solver variables are integers, so the integer
+  solution set is unchanged while rational relaxations tighten and prune.
+  Deduplicate identical coefficient rows keeping the tightest bound, keep
+  deterministic ascending variable elimination, and preserve the 512-row
+  expansion cap and branch-and-bound node/depth limits.
+- Exit (measured 2026-12-25): new `int_cuts_proved` (9 proved: gcd/floor
+  bounds, equality parity, mixed multiples), `int_cuts_failed` (5 failed:
+  no over-tightening/parity counterexamples), and `int_cuts_unknown`
+  (non-linear and variable-divisor cases); `divmod_identity` and
+  `div_consistency` moved from `divmod_unknown` to `divmod_proved`; host
+  `clang-19`: 73 compiler unit tests, 92 UI cases, 17 run cases, 32 oracle
+  cases, 16 trace cases, 94 prove cases.
+- Canonical details/tests: `docs/decisions.md` D078. Deferred: variable/zero
+  divisors, multi-row/Gomory cuts or other solver strengthening,
+  symbolic-index element paths, user-call effects, and the existing
+  language/ABI/CI deferred items.
 
 ## M4 — Packaging and polish
 

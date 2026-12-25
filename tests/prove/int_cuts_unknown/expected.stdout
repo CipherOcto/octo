@@ -1,0 +1,3 @@
+nonlinear: ensures `result >= 0`: unknown
+variable_divisor: ensures `result >= 0`: unknown
+summary: 0 proved, 0 failed, 2 unknown

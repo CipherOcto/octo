@@ -1,0 +1,11 @@
+def nonlinear(x: Int, y: Int) -> Int:
+    ensures result >= 0
+    return x * y
+
+def variable_divisor(x: Int, y: Int) -> Int:
+    ensures result >= 0
+    return x / y
+
+def main():
+    print(nonlinear(2, 3))
+    print(variable_divisor(4, 2))

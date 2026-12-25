@@ -89,6 +89,14 @@ def constant_mod_both_neg() -> Int:
     ensures result == -1
     return -10 % -3
 
+def divmod_identity(x: Int) -> Int:
+    ensures result == 0
+    return x / 2 * 2 + x % 2 - x
+
+def div_consistency(x: Int) -> Bool:
+    ensures result == True
+    return x / 2 == x / 2
+
 def main():
     print(div_one(3))
     print(mod_one(3))
@@ -110,3 +118,5 @@ def main():
     print(constant_mod_neg_dividend())
     print(constant_mod_neg_divisor())
     print(constant_mod_both_neg())
+    print(divmod_identity(5))
+    print(div_consistency(5))

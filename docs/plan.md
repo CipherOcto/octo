@@ -110,7 +110,7 @@ aborts on live allocations at normal `main` exit. Exit criteria are covered by
 `tests/oracle/m2_bounds`; heap cases exit 0 under the runtime leak counter.
 Struct methods/closures and user generics remain deferred.
 
-## M3 — Contracts and proof-lite
+## M3 — Contracts and proof-lite (complete, 2026-12-24)
 
 - `requires` / `ensures` parsed, lowered into runtime checks, and reported
   with file:line and clause text.
@@ -124,6 +124,18 @@ Struct methods/closures and user generics remain deferred.
 - Exit: a function with a true linear postcondition is `proved`, a false one
   `failed`, and an out-of-fragment/loop-without-invariant one `unknown`; each
   has a golden test.
+
+Implementation notes: D014 records source-aware spans, contract/invariant/
+assert/test syntax, flat-namespace relative imports, the embedded snake
+prelude loaded by `import prelude`, and hidden synthetic test functions. D015
+records lowering contracts/invariants/asserts to MIR `Check` statements shared
+by LLVM and the interpreter, the in-tree deterministic linear proof-lite
+fragment/solver with `proved`/`failed`/`unknown` verdicts, `snake prove` and
+`snake test`, and deferral of a separate CFG MIR. Exit criteria are covered by
+`tests/prove/linear_true`, `tests/prove/linear_false`,
+`tests/prove/loop_unknown`, `tests/prove/loop_invariant_proved`, and
+`tests/prove/out_of_fragment_unknown`; runtime parity is covered by the
+`tests/oracle/m3_*` cases and the `tests/trace/m3_contracts` golden.
 
 ## M4 — Packaging and polish
 

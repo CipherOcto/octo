@@ -1,0 +1,1 @@
+tests/oracle/m3_assert_fail/input.snake:3:5: runtime error: assertion `x == 3` failed

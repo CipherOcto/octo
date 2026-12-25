@@ -1,0 +1,3 @@
+error[E0008]: import cycle detected involving `a.snake`
+  --> tests/ui/import_cycle/lib/b.snake:1:1
+  help: remove the cyclic import

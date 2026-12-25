@@ -1,0 +1,11 @@
+def count(n: Int) -> Int:
+    requires n >= 0
+    ensures result == n
+    i = 0
+    while i < n:
+        invariant i <= n
+        i = i + 1
+    return i
+
+def main():
+    print(count(3))

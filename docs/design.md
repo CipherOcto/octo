@@ -1,6 +1,6 @@
 # Design: snake (working name)
 
-Status: M0–M2 implemented (2026-12-24). This document is normative for the
+Status: M0–M3 implemented (2026-12-24). This document is normative for the
 prototype; decisions that settle open questions are recorded in
 `docs/decisions.md` and summarized in `docs/handover.md`.
 
@@ -37,8 +37,7 @@ The prototype is deliberately narrower than any of the four.
 ### 3.1 Surface syntax
 
 Python-style indentation, `def`, `if`/`elif`/`else`, `while`, `for`, `struct`,
-`enum`, `match`, and `#` comments. Example (contracts shown for the M3 syntax
-target; M2 does not parse `requires`/`ensures` yet):
+`enum`, `match`, and `#` comments. Example:
 
 ```python
 struct Point:
@@ -95,6 +94,16 @@ def main():
   `Some(x)`, `None`, `Ok(v)`, `Err(e)`, `Enum.Variant(bindings)`,
   `Enum.Unit`, and `_` discard bindings; all variants must be covered
   (`E0007`). Matching an affine scrutinee moves it.
+- Functions may begin with `requires`/`ensures` clauses before executable
+  statements; `result` is available in `ensures` only for `Int` and `Bool`
+  return types (D014). Loops may begin with `invariant` clauses before their
+  body statements. `assert expr` is a statement. Top-level `test "name":`
+  blocks declare tests (D014).
+- `import "relative/path.snake"` loads another file relative to the importing
+  file; `import prelude` loads the compiler-embedded prelude written in snake
+  (`min`, `max`, `abs`). Imports merge declarations into one flat namespace
+  before resolution; missing files, cycles, empty/absolute paths, and other
+  import errors are `E0008` (D014).
 - No exceptions. `return`, `break`, and `continue` are the only non-local
   control flow in the first slice; `break`/`continue` outside a loop is
   diagnosed (`E0005`).
@@ -169,45 +178,69 @@ def main():
 ### 3.4 Contracts and proof-lite
 
 - `requires` and `ensures` clauses appear at the top of a function body before
-  executable statements. `result` names the return value in `ensures`.
-- Contracts enter the grammar in M3; M0–M2 do not parse them. When enforced,
-  failures abort with the contract clause, function name, and source location.
-- M3: static proof-lite for a bounded fragment: `Int`/`Bool`, arithmetic and
-  comparisons, path conditions from `if`/`return`, function-call-free or
-  inlined straight-line code, and loops only when annotated with an explicit
-  `invariant`. The checker reports `proved`, `unknown`, or `failed`. Unknown
-  is an acceptable and visible result.
-- Runtime contract checks stay in the binary unless an explicit flag removes
-  them; unproved contracts are never dropped implicitly.
+  executable statements. `result` names the return value in `ensures` and is
+  available when the return type is `Int` or `Bool` (D014); referencing it in
+  other functions is an `E0004` diagnostic. Loop `invariant` clauses appear at
+  the top of a loop body before statements.
+- Runtime enforcement (D015): `requires` checks run at function entry in
+  source order; `ensures` checks run at every `return` and on implicit `None`
+  fall-through before scope/parameter drops; `invariant` checks run at the
+  start of each loop iteration; `assert` checks run in place. Failures abort
+  with `<source>:<line>:<col>: runtime error:`, the clause text, and the
+  function name (assert failures report the assertion expression). Native and
+  interpreter paths share these messages.
+- Proof-lite (D015) runs on typed HIR after borrow checking and reports the
+  visible verdicts `proved`, `unknown`, or `failed` for `ensures` clauses;
+  `requires` clauses are assumptions. The bounded fragment covers `Int`/`Bool`
+  locals and parameters, literals, unary `-`/`not`, linear `+`/`-`,
+  multiplication by a constant, comparisons (including `Bool ==`/`!=`),
+  `and`/`or`, and path conditions from `if`/`return`. `while` loops are
+  analyzed only with explicit invariants (entry and preservation obligations,
+  invariant assumed at loop exit); loops without invariants, `for` loops,
+  `match`, calls, non-linear multiplication, `/`, `%`, strings, lists, and
+  aggregates are out of fragment and yield `unknown`. The solver is in-tree
+  and deterministic (exact rational Fourier–Motzkin elimination plus
+  branch-and-bound integer search with `i64` variable bounds, checked `i128`
+  arithmetic, and expansion/node limits that return `unknown`).
+- `Int` arithmetic is modeled as mathematical integers. `proved` means the
+  clause cannot evaluate to false on any non-trapping execution in the
+  fragment; overflow traps remain separately enforced. `failed` means the
+  solver found a satisfying counterexample model to the obligation under the
+  path and `requires` assumptions.
+- Runtime contract checks stay in the binary: proof verdicts never strip or
+  alter lowered checks. An explicit strip switch is deferred to M4 and must
+  never act silently.
 
 ## 4. Pipeline
 
 ```text
-source
-  → lexer (INDENT/DEDENT, reject mixed tabs/spaces)
-  → AST
-  → name resolution + type checking
+source(s) + imports/prelude
+  → lexer (INDENT/DEDENT, reject mixed tabs/spaces, source-tagged spans)
+  → AST (merged, one flat namespace)
+  → name resolution + type checking (contracts, invariants, tests, asserts)
   → typed HIR
   → ownership/borrow checking
-  → owner lowering (moves, temporaries, explicit drops)
+  → owner lowering (moves, temporaries, explicit drops, runtime Check stmts)
   → structured MIR
-  → contract lowering / obligation generation   (M3)
-  → CFG MIR                                      (M3)
   → LLVM IR text
   → clang-19
   → executable
 ```
 
-- M2 implements through structured MIR, consumed by both LLVM IR emission and
-  the trace interpreter. Contracts and a separate CFG MIR remain M3 work.
-- `check` runs the front end, resolver, borrow checker, and lowering, and
-  stops before codegen.
+- M3 keeps the structured MIR from M2 and lowers contracts, loop invariants,
+  and assertions into explicit `Check` statements consumed by both LLVM
+  emission and the interpreter (D015). A separate CFG MIR was deferred past
+  M3 as unnecessary for the prototype (D015). Proof-lite consumes typed HIR
+  through a separate `prove` stage; it does not alter MIR.
+- `check` runs the front end/import loader, resolver, borrow checker, and
+  lowering, and stops before codegen.
 - `--emit=ast|hir|mir|ll` is the intended stage-emission surface. Only
-  `--emit=ll` is implemented and advertised in M1/M2; other stages are
-  rejected and not listed in `--help`.
-- Diagnostics carry a stable code, a source span, a primary message, and a
-  short fix hint where the compiler knows one. The exact format and codes
-  (`E0001`–`E0007`) are recorded in D004 and D010–D012.
+  `--emit=ll` is implemented and advertised; other stages are rejected and
+  not listed in `--help`.
+- Diagnostics carry a stable code, a source span (including a source-table
+  id), a primary message, and a short fix hint where the compiler knows one.
+  The exact format and codes (`E0001`–`E0008`) are recorded in D004,
+  D010–D012, and D014.
 - The trace interpreter consumes the same MIR as native code and performs the
   same arithmetic and bounds runtime checks. Native execution is
   authoritative. Differential tests compare observable behavior: stdout, exit
@@ -236,16 +269,18 @@ source
   `x86_64-pc-linux-gnu` (conceptually the same target as
   `x86_64-unknown-linux-gnu`) to avoid `-Woverride-module`; see D003. WASM
   (`wasm32` via `wasm-ld-19`) is a deferred M4+ option.
-- Debugging in M0–M2: source locations for runtime failures are passed as
-  constants by the compiler, so useful errors do not depend on DWARF. Rich
-  DWARF line tables are a later milestone; the trace interpreter covers
-  line-level tracing meanwhile.
-- M2 IR shape: `%T.Str = { ptr, i64, i1 }`; `%T.L_<key>` for lists,
+- Debugging in M0–M3: source locations for runtime failures and contract
+  checks are passed as constants by the compiler, so useful errors do not
+  depend on DWARF. Rich DWARF line tables are a later milestone; the trace
+  interpreter covers line-level tracing meanwhile.
+- M2/M3 IR shape: `%T.Str = { ptr, i64, i1 }`; `%T.L_<key>` for lists,
   `%T.S_<name>` for structs, `%T.E_<name>` plus `%T.P_<key>_<variant>` for
   enums; non-Copy types get `@snake_drop_<key>`/`@snake_clone_<key>` helpers;
   hidden `%d<id>` drop flags and `%fl<loop_id>` loop counters; user functions
   are `@snake_fn_<name>` and `@main` calls the user main, runs
-  `@snake_runtime_finish`, and returns 0 (D013).
+  `@snake_runtime_finish`, and returns 0 (D013). M3 adds check blocks that
+  branch to `snake_abort` with interned contract/assert messages before
+  continuing in a `check_ok` block (D015).
 
 ## 6. Bootstrap and runtime
 
@@ -286,16 +321,18 @@ source
   rust-toolchain.toml           # 1.96.0
   crates/
     cli/
-      src/main.rs               # snake binary: check|build|run|trace|emit
+      src/main.rs               # snake binary: check|build|run|trace|test|prove|emit
       tests/m0.rs               # file-based run/ui/IR harness + CLI checks
       tests/oracle.rs           # interpreter vs native differential suite
       tests/trace.rs            # trace-mode golden tests
+      tests/prove.rs            # proof-lite verdict golden tests
+      tests/runner.rs           # deterministic `snake test` golden tests
     compiler/
       build.rs                  # compiles + embeds the runtime staticlib
       src/
         lexer.rs  parser.rs  ast.rs  diag.rs
         resolve.rs  hir.rs  borrow.rs  lower.rs  mir.rs  trap.rs
-        interp.rs  llvm_ir.rs  driver.rs  lib.rs
+        prove.rs  interp.rs  llvm_ir.rs  driver.rs  lib.rs
     runtime/
       src/lib.rs                # no_std Rust staticlib (test = false)
   examples/hello.snake
@@ -309,12 +346,12 @@ source
     decisions.md                # decision audit trail
 ```
 
-M2 implements data types and ownership through structured MIR, the trace
-interpreter, and native LLVM. Still to arrive in later milestones:
-`contracts.rs`, CFG MIR, `types.rs` split, `lib/`, `tests/budget/`. The
-generated IR is deterministic (fixed `source_filename`,
-`x86_64-pc-linux-gnu` triple, stable temporary numbering, embedded source
-path in trap strings) and snapshotted exactly.
+M3 implements data types, ownership, contracts, imports/prelude, the test
+runner, and proof-lite through structured MIR, the trace interpreter, and
+native LLVM. Still to arrive in later milestones: CFG MIR, `types.rs` split,
+`lib/`, `tests/budget/`. The generated IR is deterministic (fixed
+`source_filename`, `x86_64-pc-linux-gnu` triple, stable temporary numbering,
+embedded source path in trap strings) and snapshotted exactly.
 
 ## 8. Non-goals for the prototype
 
@@ -360,11 +397,18 @@ Resolved during M2 (rationale in `docs/decisions.md`):
 - Structured ownership MIR consumed by LLVM and interpreter, IR helpers and
   wrappers, trace rendering, and M2 fixture/snapshot scope (D013).
 
+Resolved during M3 (rationale in `docs/decisions.md`):
+
+- Source-aware spans, contract/invariant/assert/test/import syntax, `result`
+  visibility, flat-namespace import loading, embedded snake prelude, and
+  synthetic test functions (D014).
+- Contract/invariant/assert lowering to MIR `Check` statements and failure
+  messages, in-tree deterministic proof-lite fragment/solver/verdict rules,
+  `snake prove`/`snake test` CLI, deferred CFG MIR, and M3 fixtures (D015).
+
 Still open for later milestones:
 
-- Struct method syntax and closures (deferred beyond M2).
-- User-defined generics and monomorphization (deferred beyond M2).
-- Whether proof-lite uses an in-tree linear solver or an optional external
-  SMT process (M3; prefer in-tree for the bounded fragment; no unverified
-  dependency).
-- Package manifest, caching, formatter, and stripping proven checks (M4).
+- Struct method syntax and closures (deferred beyond M3).
+- User-defined generics and monomorphization (deferred beyond M3).
+- Separate CFG MIR, check stripping switch, package manifest/caching,
+  formatter, WASM, CI matrix, and performance baseline (M4).

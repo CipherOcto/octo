@@ -1,0 +1,4 @@
+import "lib/a.snake"
+
+def main():
+    print(1)

@@ -50,24 +50,26 @@ fn case_names() -> Vec<String> {
 #[test]
 fn oracle_suite_interpreter_agrees_with_native() {
     let root = repo_root();
+    // The library resolves relative imports against the process working
+    // directory, matching how the CLI is invoked from the repo root.
+    std::env::set_current_dir(&root).expect("set oracle test cwd");
     for name in case_names() {
         let dir = root.join("tests/oracle").join(&name);
         let relative = format!("tests/oracle/{name}/input.snake");
         let source = fs::read_to_string(root.join(&relative))
             .unwrap_or_else(|error| panic!("cannot read `{relative}`: {error}"));
-        let program = compile_to_mir(&source, &relative).unwrap_or_else(|diagnostics| {
-            let rendered: String = diagnostics
-                .iter()
-                .map(|diagnostic| diagnostic.render(&relative))
-                .collect();
-            panic!("oracle case `{name}` failed to compile:\n{rendered}");
+        let program = compile_to_mir(&source, &relative).unwrap_or_else(|error| {
+            panic!(
+                "oracle case `{name}` failed to compile:\n{}",
+                error.render()
+            );
         });
 
         // Interpreter side.
         let interpreted = interp::run(&program);
         let interp_stdout = interpreted.stdout().to_string();
         let interp_stderr = match interpreted.trap() {
-            Some(trap) => format!("{}\n", trap.message(&relative)),
+            Some(trap) => format!("{}\n", trap.message(program.source_for(trap.span))),
             None => String::new(),
         };
         let interp_exit = if interpreted.trap().is_some() { 1 } else { 0 };

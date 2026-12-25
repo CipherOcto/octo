@@ -1,0 +1,4 @@
+import "lib/helper.snake"
+
+def main():
+    print(positive(0))

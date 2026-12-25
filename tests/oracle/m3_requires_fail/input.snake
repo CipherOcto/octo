@@ -1,0 +1,7 @@
+def positive(x: Int) -> Int:
+    requires x > 0
+    ensures result > 0
+    return x
+
+def main():
+    print(positive(0))

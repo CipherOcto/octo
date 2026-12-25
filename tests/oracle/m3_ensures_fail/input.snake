@@ -1,0 +1,6 @@
+def keep_positive(x: Int) -> Int:
+    ensures result > 0
+    return x
+
+def main():
+    print(keep_positive(-3))

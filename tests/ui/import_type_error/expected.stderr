@@ -1,0 +1,3 @@
+error[E0004]: operator `+` cannot be applied to `Int` and `Str`
+  --> tests/ui/import_type_error/lib/bad.snake:2:14
+  help: `+` adds Ints or concatenates two Str values

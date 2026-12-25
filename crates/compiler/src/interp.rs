@@ -15,7 +15,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use crate::hir::{BinOp, Callee, FunctionId, LocalKind, Ty, TypeDefs, UnaryOp};
-use crate::mir::{self, Arm, CallArg, Init, Operand, OwnedVal, Place, RValue, Stmt};
+use crate::mir::{self, Arm, CallArg, Check, Init, Operand, OwnedVal, Place, RValue, Stmt};
 use crate::trap::{Trap, TrapKind};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -109,6 +109,19 @@ impl RunResult {
     }
 }
 
+/// Run a specific function (used by the deterministic test runner).
+pub fn run_function(program: &mir::Program, function: FunctionId) -> RunResult {
+    let mut interpreter = Interpreter {
+        program,
+        defs: program.defs(),
+        stdout: String::new(),
+        trap: None,
+        trace: None,
+    };
+    interpreter.execute_function(function);
+    interpreter.finish()
+}
+
 /// Run the program silently, capturing program stdout and any runtime trap.
 pub fn run(program: &mir::Program) -> RunResult {
     let mut interpreter = Interpreter {
@@ -177,7 +190,11 @@ struct Interpreter<'a> {
 impl<'a> Interpreter<'a> {
     fn execute(&mut self) {
         let main = self.program.main;
-        if let Err(trap) = self.call_function(main, Vec::new(), 0) {
+        self.execute_function(main);
+    }
+
+    fn execute_function(&mut self, function: FunctionId) {
+        if let Err(trap) = self.call_function(function, Vec::new(), 0) {
             self.trap = Some(trap);
         }
     }
@@ -459,6 +476,21 @@ impl<'a> Interpreter<'a> {
             }
             Stmt::Break(_) => Ok(Flow::Break),
             Stmt::Continue(_) => Ok(Flow::Continue),
+            Stmt::Check(check) => self.exec_check(check, env),
+        }
+    }
+
+    fn exec_check(&mut self, check: &Check, env: &[Slot]) -> Result<Flow, Trap> {
+        let value = self.eval_operand(&check.cond, env)?;
+        match value {
+            Value::Bool(true) => Ok(Flow::Normal),
+            Value::Bool(false) => Err(Trap::check(
+                check.kind,
+                check.span,
+                &check.function,
+                &check.clause,
+            )),
+            _ => Ok(Flow::Normal),
         }
     }
 
@@ -806,7 +838,7 @@ mod tests {
     fn compile(source: &str) -> mir::Program {
         let tokens = lexer::lex(source).unwrap();
         let program = parser::parse(&tokens).unwrap();
-        let hir = resolve::resolve(&program, "<test>").unwrap();
+        let hir = resolve::resolve(&program, &["<test>".to_string()]).unwrap();
         borrow::check(&hir).unwrap();
         lower::lower(&hir)
     }

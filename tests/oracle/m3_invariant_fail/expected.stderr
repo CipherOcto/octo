@@ -1,0 +1,1 @@
+tests/oracle/m3_invariant_fail/input.snake:4:9: runtime error: invariant clause `i < 2` failed in function `main`

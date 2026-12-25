@@ -1,14 +1,15 @@
-//! snake compiler library: the canonical M2 pipeline.
+//! snake compiler library: the canonical M3 pipeline.
 //!
 //! ```text
-//! source -> lexer -> AST -> resolve/types -> typed HIR -> borrow check
-//!        -> owner lowering -> MIR -> LLVM IR text
-//!                                  \-> trace interpreter
+//! source(s) -> lexer -> AST -> resolve/types -> typed HIR -> borrow check
+//!           -> owner lowering -> MIR -> LLVM IR text
+//!                                    \-> trace interpreter
 //! ```
 //!
-//! The driver module then invokes Clang on the IR text plus the runtime
-//! staticlib. Later milestones insert contracts and CFG MIR after this
-//! ownership-lowered MIR.
+//! Imports are loaded into one source table before resolution. Contracts are
+//! checked at runtime from lowered MIR checks; proof-lite consumes typed HIR
+//! separately (`prove`). The driver module invokes Clang on the IR text plus
+//! the runtime staticlib.
 
 pub mod ast;
 pub mod borrow;
@@ -21,29 +22,77 @@ pub mod llvm_ir;
 pub mod lower;
 pub mod mir;
 pub mod parser;
+pub mod prove;
 pub mod resolve;
 pub mod trap;
 
-use diag::Diagnostic;
+use std::collections::HashMap;
+use std::path::{Component, Path, PathBuf};
 
-/// Run the front end, resolver, and type checker, producing typed HIR.
-/// `source_name` is used in runtime trap messages (normally the CLI path).
-pub fn compile_to_hir(source: &str, source_name: &str) -> Result<hir::Program, Vec<Diagnostic>> {
-    let tokens = match lexer::lex(source) {
-        Ok(tokens) => tokens,
-        Err(diag) => return Err(vec![diag]),
-    };
-    let ast = match parser::parse(&tokens) {
-        Ok(ast) => ast,
-        Err(diag) => return Err(vec![diag]),
-    };
-    resolve::resolve(&ast, source_name)
+use diag::{Code, Diagnostic};
+
+/// Compiler-embedded minimal prelude, written in snake and loaded by
+/// `import prelude`.
+pub const PRELUDE_SOURCE: &str = "\
+def min(a: Int, b: Int) -> Int:
+    if a < b:
+        return a
+    else:
+        return b
+
+def max(a: Int, b: Int) -> Int:
+    if a > b:
+        return a
+    else:
+        return b
+
+def abs(x: Int) -> Int:
+    if x < 0:
+        return -x
+    else:
+        return x
+";
+
+/// Name shown in diagnostics and runtime messages for the embedded prelude.
+pub const PRELUDE_NAME: &str = "<prelude>";
+
+/// A compile failure with the source table needed to render diagnostics from
+/// any imported file.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CompileError {
+    pub sources: Vec<String>,
+    pub diagnostics: Vec<Diagnostic>,
+}
+
+impl CompileError {
+    pub fn render(&self) -> String {
+        self.diagnostics
+            .iter()
+            .map(|diagnostic| diagnostic.render_with_sources(&self.sources))
+            .collect()
+    }
+}
+
+/// Run the front end, import loader, resolver, and type checker, producing
+/// typed HIR. `source_name` is used in runtime trap messages (normally the CLI
+/// path) and as the base for resolving relative imports.
+pub fn compile_to_hir(source: &str, source_name: &str) -> Result<hir::Program, CompileError> {
+    let (ast, sources) = load_ast(source, source_name)?;
+    resolve::resolve(&ast, &sources).map_err(|diagnostics| CompileError {
+        sources,
+        diagnostics,
+    })
 }
 
 /// Run type checking, borrow checking, and ownership lowering, producing MIR.
-pub fn compile_to_mir(source: &str, source_name: &str) -> Result<mir::Program, Vec<Diagnostic>> {
+pub fn compile_to_mir(source: &str, source_name: &str) -> Result<mir::Program, CompileError> {
     let hir = compile_to_hir(source, source_name)?;
-    borrow::check(&hir)?;
+    if let Err(diagnostics) = borrow::check(&hir) {
+        return Err(CompileError {
+            sources: hir.sources.clone(),
+            diagnostics,
+        });
+    }
     Ok(lower::lower(&hir))
 }
 
@@ -53,6 +102,186 @@ pub fn emit_ll(program: &mir::Program) -> String {
 }
 
 /// Convenience: source text straight to LLVM IR text.
-pub fn compile_source_to_ll(source: &str, source_name: &str) -> Result<String, Vec<Diagnostic>> {
+pub fn compile_source_to_ll(source: &str, source_name: &str) -> Result<String, CompileError> {
     compile_to_mir(source, source_name).map(|mir| emit_ll(&mir))
+}
+
+fn lex_parse(source: &str, source_id: u32) -> Result<ast::Program, Diagnostic> {
+    let tokens = lexer::lex_with_source(source, source_id)?;
+    parser::parse(&tokens)
+}
+
+fn load_ast(source: &str, source_name: &str) -> Result<(ast::Program, Vec<String>), CompileError> {
+    let mut loader = Loader {
+        sources: vec![source_name.to_string()],
+        combined: ast::Program {
+            imports: Vec::new(),
+            structs: Vec::new(),
+            enums: Vec::new(),
+            functions: Vec::new(),
+            tests: Vec::new(),
+        },
+        active: vec![normalize_path(Path::new(source_name))],
+        loaded: HashMap::new(),
+        prelude_loaded: false,
+    };
+
+    let root = lex_parse(source, 0).map_err(|diagnostic| CompileError {
+        sources: loader.sources.clone(),
+        diagnostics: vec![diagnostic],
+    })?;
+    loader
+        .extend_ast(&root)
+        .and_then(|()| loader.process_imports(&root.imports, 0))
+        .map_err(|diagnostics| CompileError {
+            sources: loader.sources.clone(),
+            diagnostics,
+        })?;
+    loader
+        .loaded
+        .insert(normalize_path(Path::new(source_name)), ());
+    loader.active.pop();
+    Ok((loader.combined, loader.sources))
+}
+
+struct Loader {
+    sources: Vec<String>,
+    combined: ast::Program,
+    active: Vec<PathBuf>,
+    loaded: HashMap<PathBuf, ()>,
+    prelude_loaded: bool,
+}
+
+impl Loader {
+    fn extend_ast(&mut self, program: &ast::Program) -> Result<(), Vec<Diagnostic>> {
+        self.combined
+            .structs
+            .extend(program.structs.iter().cloned());
+        self.combined.enums.extend(program.enums.iter().cloned());
+        self.combined
+            .functions
+            .extend(program.functions.iter().cloned());
+        self.combined.tests.extend(program.tests.iter().cloned());
+        Ok(())
+    }
+
+    fn process_imports(
+        &mut self,
+        imports: &[ast::ImportDecl],
+        importer_source: u32,
+    ) -> Result<(), Vec<Diagnostic>> {
+        for import in imports {
+            match &import.target {
+                ast::ImportTarget::Prelude => {
+                    if self.prelude_loaded {
+                        continue;
+                    }
+                    self.prelude_loaded = true;
+                    let source_id = self.sources.len() as u32;
+                    self.sources.push(PRELUDE_NAME.to_string());
+                    let program = lex_parse(PRELUDE_SOURCE, source_id)
+                        .map_err(|diagnostic| Vec::from([diagnostic]))?;
+                    self.extend_ast(&program)?;
+                    self.process_imports(&program.imports, source_id)?;
+                }
+                ast::ImportTarget::File(target) => {
+                    if target.trim().is_empty() {
+                        return Err(vec![
+                            Diagnostic::new(
+                                Code::Import,
+                                import.span,
+                                "import path cannot be empty",
+                            )
+                            .with_hint("write `import \"relative/path.snake\"`"),
+                        ]);
+                    }
+                    let target_path = Path::new(target);
+                    if target_path.is_absolute() {
+                        return Err(vec![
+                            Diagnostic::new(
+                                Code::Import,
+                                import.span,
+                                format!("import `{target}` must be a relative path"),
+                            )
+                            .with_hint("imports resolve relative to the importing file"),
+                        ]);
+                    }
+                    let importer_path = self
+                        .sources
+                        .get(importer_source as usize)
+                        .cloned()
+                        .unwrap_or_default();
+                    let base = Path::new(&importer_path)
+                        .parent()
+                        .map(Path::to_path_buf)
+                        .unwrap_or_default();
+                    let normalized = normalize_path(&base.join(target_path));
+                    if self.active.contains(&normalized) {
+                        return Err(vec![
+                            Diagnostic::new(
+                                Code::Import,
+                                import.span,
+                                format!("import cycle detected involving `{target}`"),
+                            )
+                            .with_hint("remove the cyclic import"),
+                        ]);
+                    }
+                    if self.loaded.contains_key(&normalized) {
+                        continue;
+                    }
+                    let display = normalized.to_string_lossy().into_owned();
+                    let imported_source = match std::fs::read_to_string(&normalized) {
+                        Ok(text) => text,
+                        Err(error) => {
+                            let reason = if error.kind() == std::io::ErrorKind::NotFound {
+                                "file not found".to_string()
+                            } else {
+                                "cannot read file".to_string()
+                            };
+                            return Err(vec![
+                                Diagnostic::new(
+                                    Code::Import,
+                                    import.span,
+                                    format!("cannot import `{target}`: {reason}"),
+                                )
+                                .with_hint(format!("looked for `{display}`")),
+                            ]);
+                        }
+                    };
+                    let source_id = self.sources.len() as u32;
+                    self.sources.push(display);
+                    self.active.push(normalized.clone());
+                    let program = lex_parse(&imported_source, source_id)
+                        .map_err(|diagnostic| Vec::from([diagnostic]))?;
+                    self.extend_ast(&program)?;
+                    self.process_imports(&program.imports, source_id)?;
+                    self.active.pop();
+                    self.loaded.insert(normalized, ());
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Lexically normalize a relative path: drop `.` components and collapse
+/// `name/..` pairs without touching the filesystem (deterministic keys and
+/// diagnostics even when the target does not exist).
+fn normalize_path(path: &Path) -> PathBuf {
+    let mut out = PathBuf::new();
+    for component in path.components() {
+        match component {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                if !out.pop() {
+                    out.push("..");
+                }
+            }
+            other => out.push(other.as_os_str()),
+        }
+    }
+    if out.as_os_str().is_empty() {
+        out.push(".");
+    }
+    out
 }

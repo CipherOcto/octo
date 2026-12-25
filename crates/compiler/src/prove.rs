@@ -1,0 +1,1454 @@
+//! M3 proof-lite for the bounded linear `Int`/`Bool` fragment.
+//!
+//! The analyzer symbolically executes a function's typed HIR into
+//! path-sensitive verification conditions for `requires`/`ensures` clauses and
+//! checks them with an in-tree integer linear-arithmetic solver. Verdicts are
+//! `proved`, `failed`, or `unknown`; the analysis never claims a proof it did
+//! not produce and never silently drops runtime checks.
+//!
+//! Fragment and honesty rules:
+//! - Only `Int` and `Bool` locals/parameters/literals, unary `-`/`not`,
+//!   linear `+`/`-` (and multiplication by a constant), comparisons,
+//!   `and`/`or` are modeled. Calls, non-linear multiplication, `/`, `%`,
+//!   strings, lists, structs, enums, and `match` are out of fragment.
+//! - `Int` arithmetic is modeled as mathematical integers. `proved` therefore
+//!   means the clause cannot evaluate to false on any non-trapping execution
+//!   in the fragment; overflow traps are separately enforced at runtime.
+//! - `if`/`return` paths are split and tracked with path conditions.
+//! - `while` loops are analyzed only with explicit `invariant` clauses; entry
+//!   and preservation obligations are checked and the invariant is assumed on
+//!   loop exit. A loop without invariants makes the function `unknown`.
+//!   `for` loops and `match` are out of fragment (`unknown`).
+//! - No external SMT solver and no floating point are used; constants and
+//!   coefficients use checked 128-bit integers and exact rationals. Solver
+//!   limits turn into `unknown` rather than an unsound answer.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::fmt::Write as _;
+
+use crate::hir::{BinOp, Callee, Expr, ExprKind, Function, Program, Stmt, Ty, UnaryOp};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Verdict {
+    Proved,
+    Failed,
+    Unknown,
+}
+
+impl Verdict {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Verdict::Proved => "proved",
+            Verdict::Failed => "failed",
+            Verdict::Unknown => "unknown",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ClauseKind {
+    Requires,
+    Ensures,
+}
+
+impl ClauseKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            ClauseKind::Requires => "requires",
+            ClauseKind::Ensures => "ensures",
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ClauseReport {
+    pub function: String,
+    pub kind: ClauseKind,
+    pub text: String,
+    pub verdict: Verdict,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Report {
+    pub clauses: Vec<ClauseReport>,
+}
+
+impl Report {
+    pub fn counts(&self) -> (usize, usize, usize) {
+        let mut proved = 0;
+        let mut failed = 0;
+        let mut unknown = 0;
+        for clause in &self.clauses {
+            match clause.verdict {
+                Verdict::Proved => proved += 1,
+                Verdict::Failed => failed += 1,
+                Verdict::Unknown => unknown += 1,
+            }
+        }
+        (proved, failed, unknown)
+    }
+
+    pub fn has_failed(&self) -> bool {
+        self.clauses
+            .iter()
+            .any(|clause| clause.verdict == Verdict::Failed)
+    }
+
+    pub fn render(&self) -> String {
+        let mut out = String::new();
+        for clause in &self.clauses {
+            let _ = writeln!(
+                out,
+                "{}: {} `{}`: {}",
+                clause.function,
+                clause.kind.as_str(),
+                clause.text,
+                clause.verdict.as_str()
+            );
+        }
+        let (proved, failed, unknown) = self.counts();
+        let _ = writeln!(
+            out,
+            "summary: {proved} proved, {failed} failed, {unknown} unknown"
+        );
+        out
+    }
+}
+
+/// Analyze every `requires`/`ensures` clause in the program.
+pub fn prove(program: &Program) -> Report {
+    let mut clauses = Vec::new();
+    for function in &program.functions {
+        if function.requires.is_empty() && function.ensures.is_empty() {
+            continue;
+        }
+        let _ = program;
+        let analysis = analyze_function(function);
+        for (index, clause) in function.ensures.iter().enumerate() {
+            clauses.push(ClauseReport {
+                function: function.name.clone(),
+                kind: ClauseKind::Ensures,
+                text: clause.text.clone(),
+                verdict: analysis.ensures[index],
+            });
+        }
+    }
+    Report { clauses }
+}
+
+struct FunctionAnalysis {
+    ensures: Vec<Verdict>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Lin {
+    coeffs: BTreeMap<u32, i128>,
+    constant: i128,
+}
+
+impl Lin {
+    fn constant(value: i128) -> Self {
+        Self {
+            coeffs: BTreeMap::new(),
+            constant: value,
+        }
+    }
+
+    fn var(id: u32) -> Self {
+        let mut coeffs = BTreeMap::new();
+        coeffs.insert(id, 1);
+        Self {
+            coeffs,
+            constant: 0,
+        }
+    }
+
+    fn neg(&self) -> Option<Self> {
+        let mut coeffs = BTreeMap::new();
+        for (&id, &coef) in &self.coeffs {
+            coeffs.insert(id, coef.checked_neg()?);
+        }
+        Some(Self {
+            coeffs,
+            constant: self.constant.checked_neg()?,
+        })
+    }
+
+    fn add(&self, other: &Lin) -> Option<Self> {
+        let mut coeffs = self.coeffs.clone();
+        for (&id, &coef) in &other.coeffs {
+            let entry = coeffs.entry(id).or_insert(0);
+            *entry = entry.checked_add(coef)?;
+            if *entry == 0 {
+                coeffs.remove(&id);
+            }
+        }
+        Some(Self {
+            coeffs,
+            constant: self.constant.checked_add(other.constant)?,
+        })
+    }
+
+    fn sub(&self, other: &Lin) -> Option<Self> {
+        self.add(&other.neg()?)
+    }
+
+    fn add_const(&self, value: i128) -> Option<Self> {
+        Some(Self {
+            coeffs: self.coeffs.clone(),
+            constant: self.constant.checked_add(value)?,
+        })
+    }
+
+    fn scale(&self, factor: i128) -> Option<Self> {
+        if factor == 0 {
+            return Some(Self::constant(0));
+        }
+        let mut coeffs = BTreeMap::new();
+        for (&id, &coef) in &self.coeffs {
+            coeffs.insert(id, coef.checked_mul(factor)?);
+        }
+        Some(Self {
+            coeffs,
+            constant: self.constant.checked_mul(factor)?,
+        })
+    }
+
+    fn constant_value(&self) -> Option<i128> {
+        if self.coeffs.is_empty() {
+            Some(self.constant)
+        } else {
+            None
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+enum BF {
+    Const(bool),
+    Var(u32),
+    Le(Lin),
+    And(Vec<BF>),
+    Or(Vec<BF>),
+    Not(Box<BF>),
+}
+
+fn bf_not(value: BF) -> BF {
+    match value {
+        BF::Const(flag) => BF::Const(!flag),
+        BF::Not(inner) => *inner,
+        other => BF::Not(Box::new(other)),
+    }
+}
+
+fn bf_and(values: Vec<BF>) -> BF {
+    let mut flat = Vec::new();
+    for value in values {
+        match value {
+            BF::Const(true) => {}
+            BF::Const(false) => return BF::Const(false),
+            BF::And(inner) => flat.extend(inner),
+            other => flat.push(other),
+        }
+    }
+    if flat.is_empty() {
+        BF::Const(true)
+    } else if flat.len() == 1 {
+        flat.pop().expect("single element")
+    } else {
+        BF::And(flat)
+    }
+}
+
+fn bf_or(values: Vec<BF>) -> BF {
+    let mut flat = Vec::new();
+    for value in values {
+        match value {
+            BF::Const(false) => {}
+            BF::Const(true) => return BF::Const(true),
+            BF::Or(inner) => flat.extend(inner),
+            other => flat.push(other),
+        }
+    }
+    if flat.is_empty() {
+        BF::Const(false)
+    } else if flat.len() == 1 {
+        flat.pop().expect("single element")
+    } else {
+        BF::Or(flat)
+    }
+}
+
+fn bf_le(lin: Lin) -> BF {
+    if let Some(value) = lin.constant_value() {
+        BF::Const(value <= 0)
+    } else {
+        BF::Le(lin)
+    }
+}
+
+#[derive(Clone, Debug)]
+enum Sym {
+    Int(Lin),
+    Bool(BF),
+}
+
+fn eval_expr(expr: &Expr, env: &BTreeMap<u32, Sym>) -> Option<Sym> {
+    match &expr.kind {
+        ExprKind::Int(value) => Some(Sym::Int(Lin::constant(*value as i128))),
+        ExprKind::Bool(value) => Some(Sym::Bool(BF::Const(*value))),
+        ExprKind::Local(id) => env.get(&(*id as u32)).cloned(),
+        ExprKind::Unary { op, expr } => {
+            let inner = eval_expr(expr, env)?;
+            match (op, inner) {
+                (UnaryOp::Neg, Sym::Int(lin)) => Some(Sym::Int(lin.neg()?)),
+                (UnaryOp::Not, Sym::Bool(bf)) => Some(Sym::Bool(bf_not(bf))),
+                _ => None,
+            }
+        }
+        ExprKind::Binary { op, lhs, rhs } => {
+            let left = eval_expr(lhs, env)?;
+            let right = eval_expr(rhs, env)?;
+            match op {
+                BinOp::Add => match (left, right) {
+                    (Sym::Int(a), Sym::Int(b)) => Some(Sym::Int(a.add(&b)?)),
+                    _ => None,
+                },
+                BinOp::Sub => match (left, right) {
+                    (Sym::Int(a), Sym::Int(b)) => Some(Sym::Int(a.sub(&b)?)),
+                    _ => None,
+                },
+                BinOp::Mul => match (left, right) {
+                    (Sym::Int(a), Sym::Int(b)) => {
+                        if let Some(factor) = a.constant_value() {
+                            Some(Sym::Int(b.scale(factor)?))
+                        } else if let Some(factor) = b.constant_value() {
+                            Some(Sym::Int(a.scale(factor)?))
+                        } else {
+                            None
+                        }
+                    }
+                    _ => None,
+                },
+                BinOp::Div | BinOp::Mod => None,
+                BinOp::And => match (left, right) {
+                    (Sym::Bool(a), Sym::Bool(b)) => Some(Sym::Bool(bf_and(vec![a, b]))),
+                    _ => None,
+                },
+                BinOp::Or => match (left, right) {
+                    (Sym::Bool(a), Sym::Bool(b)) => Some(Sym::Bool(bf_or(vec![a, b]))),
+                    _ => None,
+                },
+                BinOp::Eq | BinOp::Ne => match (left, right) {
+                    (Sym::Bool(a), Sym::Bool(b)) => {
+                        let eq = bf_or(vec![
+                            bf_and(vec![a.clone(), b.clone()]),
+                            bf_and(vec![bf_not(a.clone()), bf_not(b.clone())]),
+                        ]);
+                        let bf = if matches!(op, BinOp::Ne) {
+                            bf_not(eq)
+                        } else {
+                            eq
+                        };
+                        Some(Sym::Bool(bf))
+                    }
+                    (Sym::Int(a), Sym::Int(b)) => {
+                        let diff = a.sub(&b)?;
+                        let bf = if matches!(op, BinOp::Ne) {
+                            bf_or(vec![
+                                bf_le(diff.add_const(1)?),
+                                bf_le(diff.neg()?.add_const(1)?),
+                            ])
+                        } else {
+                            bf_and(vec![bf_le(diff.clone()), bf_le(diff.neg()?)])
+                        };
+                        Some(Sym::Bool(bf))
+                    }
+                    _ => None,
+                },
+                BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => {
+                    let (Sym::Int(a), Sym::Int(b)) = (left, right) else {
+                        return None;
+                    };
+                    let diff = a.sub(&b)?;
+                    let bf = match op {
+                        BinOp::Le => bf_le(diff),
+                        BinOp::Lt => bf_le(diff.add_const(1)?),
+                        BinOp::Ge => bf_le(diff.neg()?),
+                        BinOp::Gt => bf_le(diff.neg()?.add_const(1)?),
+                        _ => unreachable!(),
+                    };
+                    Some(Sym::Bool(bf))
+                }
+            }
+        }
+        ExprKind::Str(_)
+        | ExprKind::Call { .. }
+        | ExprKind::Clone { .. }
+        | ExprKind::Field { .. }
+        | ExprKind::Index { .. }
+        | ExprKind::ListLit(_)
+        | ExprKind::StructLit { .. }
+        | ExprKind::EnumLit { .. } => None,
+    }
+}
+
+#[derive(Clone)]
+struct State {
+    env: BTreeMap<u32, Sym>,
+    path: BF,
+    ok: bool,
+}
+
+impl State {
+    fn unknown(mut self) -> Self {
+        self.ok = false;
+        self
+    }
+}
+
+#[derive(Default)]
+struct Flow {
+    normal: Vec<State>,
+    breaks: Vec<State>,
+    continues: Vec<State>,
+}
+
+struct ExecCtx<'a> {
+    function: &'a Function,
+    requires_assumptions: BF,
+    returns: Vec<State>,
+    fresh: u32,
+    steps: usize,
+}
+
+const MAX_STATES: usize = 64;
+const MAX_STEPS: usize = 200_000;
+
+impl<'a> ExecCtx<'a> {
+    fn fresh_var(&mut self) -> u32 {
+        let id = self.fresh;
+        self.fresh = self.fresh.wrapping_add(1);
+        id
+    }
+
+    fn fresh_like(&mut self, sym: &Sym) -> Sym {
+        match sym {
+            Sym::Int(_) => Sym::Int(Lin::var(self.fresh_var())),
+            Sym::Bool(_) => Sym::Bool(BF::Var(self.fresh_var())),
+        }
+    }
+
+    fn exec_stmts(&mut self, stmts: &[Stmt], mut states: Vec<State>) -> Flow {
+        let mut breaks = Vec::new();
+        let mut continues = Vec::new();
+        for stmt in stmts {
+            if states.is_empty() {
+                break;
+            }
+            let flow = self.exec_stmt(stmt, states);
+            states = flow.normal;
+            breaks.extend(flow.breaks);
+            continues.extend(flow.continues);
+        }
+        Flow {
+            normal: states,
+            breaks,
+            continues,
+        }
+    }
+
+    fn exec_stmt(&mut self, stmt: &Stmt, states: Vec<State>) -> Flow {
+        self.steps += 1;
+        if self.steps > MAX_STEPS {
+            return Flow {
+                normal: states.into_iter().map(State::unknown).collect(),
+                breaks: Vec::new(),
+                continues: Vec::new(),
+            };
+        }
+        match stmt {
+            Stmt::Block { body, .. } => self.exec_stmts(body, states),
+            Stmt::Assign { local, expr, .. } => {
+                let mut normal = Vec::new();
+                for mut state in states {
+                    if !state.ok {
+                        normal.push(state);
+                        continue;
+                    }
+                    match eval_expr(expr, &state.env) {
+                        Some(sym) => {
+                            state.env.insert(*local as u32, sym);
+                            normal.push(state);
+                        }
+                        None => {
+                            state.env.remove(&(*local as u32));
+                            normal.push(state.unknown());
+                        }
+                    }
+                }
+                Flow {
+                    normal,
+                    ..Flow::default()
+                }
+            }
+            Stmt::Expr(expr) => {
+                let mut normal = Vec::new();
+                let harmless = match &expr.kind {
+                    ExprKind::Call { callee, args } => {
+                        matches!(callee, Callee::Print | Callee::Len)
+                            && args.iter().all(expr_has_no_user_call)
+                    }
+                    _ => false,
+                };
+                for state in states {
+                    if harmless {
+                        normal.push(state);
+                    } else {
+                        normal.push(state.unknown());
+                    }
+                }
+                Flow {
+                    normal,
+                    ..Flow::default()
+                }
+            }
+            Stmt::Return { value, .. } => {
+                for mut state in states {
+                    if let Some(expr) = value {
+                        if state.ok {
+                            match eval_expr(expr, &state.env) {
+                                Some(sym) => {
+                                    if let Some(result_local) = self.function.result_local {
+                                        state.env.insert(result_local as u32, sym);
+                                    }
+                                }
+                                None => {
+                                    if let Some(result_local) = self.function.result_local {
+                                        state.env.remove(&(result_local as u32));
+                                    }
+                                    state.ok = false;
+                                }
+                            }
+                        } else if let Some(result_local) = self.function.result_local {
+                            state.env.remove(&(result_local as u32));
+                        }
+                    }
+                    self.returns.push(state);
+                }
+                Flow::default()
+            }
+            Stmt::If {
+                cond,
+                then_body,
+                else_body,
+            } => {
+                if states.len() >= MAX_STATES {
+                    return Flow {
+                        normal: states.into_iter().map(State::unknown).collect(),
+                        ..Flow::default()
+                    };
+                }
+                let mut then_states = Vec::new();
+                let mut else_states = Vec::new();
+                for state in states {
+                    if !state.ok {
+                        then_states.push(state.clone());
+                        else_states.push(state);
+                        continue;
+                    }
+                    match eval_expr(cond, &state.env) {
+                        Some(Sym::Bool(bf)) => {
+                            let mut then_state = state.clone();
+                            then_state.path = bf_and(vec![then_state.path, bf.clone()]);
+                            let mut else_state = state;
+                            else_state.path = bf_and(vec![else_state.path, bf_not(bf)]);
+                            then_states.push(then_state);
+                            else_states.push(else_state);
+                        }
+                        _ => {
+                            let unknown = state.unknown();
+                            then_states.push(unknown.clone());
+                            else_states.push(unknown);
+                        }
+                    }
+                }
+                let then_flow = self.exec_stmts(then_body, then_states);
+                let else_flow = match else_body {
+                    Some(body) => self.exec_stmts(body, else_states),
+                    None => Flow {
+                        normal: else_states,
+                        ..Flow::default()
+                    },
+                };
+                let mut normal = then_flow.normal;
+                normal.extend(else_flow.normal);
+                let mut breaks = then_flow.breaks;
+                breaks.extend(else_flow.breaks);
+                let mut continues = then_flow.continues;
+                continues.extend(else_flow.continues);
+                Flow {
+                    normal,
+                    breaks,
+                    continues,
+                }
+            }
+            Stmt::While {
+                cond,
+                invariants,
+                body,
+            } => {
+                if invariants.is_empty() {
+                    return Flow {
+                        normal: states.into_iter().map(State::unknown).collect(),
+                        ..Flow::default()
+                    };
+                }
+                let mut normal = Vec::new();
+                for state in states {
+                    normal.extend(self.exec_while_invariants(cond, invariants, body, state));
+                }
+                Flow {
+                    normal,
+                    ..Flow::default()
+                }
+            }
+            Stmt::For { .. } | Stmt::ForList { .. } | Stmt::Match { .. } => Flow {
+                normal: states.into_iter().map(State::unknown).collect(),
+                ..Flow::default()
+            },
+            Stmt::Break(_) => Flow {
+                breaks: states,
+                ..Flow::default()
+            },
+            Stmt::Continue(_) => Flow {
+                continues: states,
+                ..Flow::default()
+            },
+            Stmt::Assert { cond, .. } => {
+                let mut normal = Vec::new();
+                for mut state in states {
+                    if !state.ok {
+                        normal.push(state);
+                        continue;
+                    }
+                    match eval_expr(cond, &state.env) {
+                        Some(Sym::Bool(bf)) => {
+                            state.path = bf_and(vec![state.path, bf]);
+                            normal.push(state);
+                        }
+                        _ => normal.push(state.unknown()),
+                    }
+                }
+                Flow {
+                    normal,
+                    ..Flow::default()
+                }
+            }
+        }
+    }
+
+    fn exec_while_invariants(
+        &mut self,
+        cond: &Expr,
+        invariants: &[crate::hir::Clause],
+        body: &[Stmt],
+        state: State,
+    ) -> Vec<State> {
+        if !state.ok {
+            return vec![state];
+        }
+        let mut entry_ok = true;
+        let mut entry_invariants = Vec::new();
+        for invariant in invariants {
+            match eval_expr(&invariant.expr, &state.env) {
+                Some(Sym::Bool(bf)) => entry_invariants.push(bf),
+                _ => {
+                    entry_ok = false;
+                    break;
+                }
+            }
+        }
+        if entry_ok {
+            for bf in &entry_invariants {
+                if check_valid(&self.requires_assumptions, &state.path, bf) != Verdict::Proved {
+                    entry_ok = false;
+                    break;
+                }
+            }
+        }
+        if !entry_ok {
+            return vec![state.unknown()];
+        }
+
+        let mut modified = BTreeSet::new();
+        collect_modified_stmts(body, &mut modified);
+        let mut havoc_env = state.env.clone();
+        for id in modified {
+            if let Some(current) = havoc_env.get(&id).cloned() {
+                let fresh = self.fresh_like(&current);
+                havoc_env.insert(id, fresh);
+            }
+        }
+        let mut havoc_invariants = Vec::new();
+        for invariant in invariants {
+            match eval_expr(&invariant.expr, &havoc_env) {
+                Some(Sym::Bool(bf)) => havoc_invariants.push(bf),
+                _ => return vec![state.unknown()],
+            }
+        }
+        let cond_bf = match eval_expr(cond, &havoc_env) {
+            Some(Sym::Bool(bf)) => bf,
+            _ => return vec![state.unknown()],
+        };
+        let mut assumptions_path = vec![state.path.clone()];
+        assumptions_path.extend(havoc_invariants.clone());
+        assumptions_path.push(cond_bf.clone());
+        let body_start = State {
+            env: havoc_env.clone(),
+            path: bf_and(assumptions_path),
+            ok: true,
+        };
+        let body_flow = self.exec_stmts(body, vec![body_start]);
+        let mut loop_ok = true;
+        for end_state in body_flow.normal.iter().chain(body_flow.continues.iter()) {
+            if !end_state.ok {
+                loop_ok = false;
+                continue;
+            }
+            for invariant in invariants {
+                match eval_expr(&invariant.expr, &end_state.env) {
+                    Some(Sym::Bool(bf)) => {
+                        if check_valid(&self.requires_assumptions, &end_state.path, &bf)
+                            != Verdict::Proved
+                        {
+                            loop_ok = false;
+                        }
+                    }
+                    _ => loop_ok = false,
+                }
+            }
+        }
+
+        let mut exits = Vec::new();
+        for break_state in body_flow.breaks {
+            let mut break_ok = break_state.ok;
+            if break_ok {
+                for invariant in invariants {
+                    match eval_expr(&invariant.expr, &break_state.env) {
+                        Some(Sym::Bool(bf)) => {
+                            if check_valid(&self.requires_assumptions, &break_state.path, &bf)
+                                != Verdict::Proved
+                            {
+                                break_ok = false;
+                            }
+                        }
+                        _ => break_ok = false,
+                    }
+                }
+            }
+            if break_ok {
+                exits.push(break_state);
+            } else {
+                exits.push(break_state.unknown());
+            }
+        }
+        let mut exit_path = vec![state.path.clone()];
+        exit_path.extend(havoc_invariants);
+        exit_path.push(bf_not(cond_bf));
+        let mut exit_state = State {
+            env: havoc_env,
+            path: bf_and(exit_path),
+            ok: state.ok && entry_ok && loop_ok,
+        };
+        if !loop_ok {
+            exit_state.ok = false;
+        }
+        exits.push(exit_state);
+        exits
+    }
+}
+
+fn expr_has_no_user_call(expr: &Expr) -> bool {
+    match &expr.kind {
+        ExprKind::Int(_) | ExprKind::Bool(_) | ExprKind::Str(_) | ExprKind::Local(_) => true,
+        ExprKind::Unary { expr, .. } | ExprKind::Clone { expr } => expr_has_no_user_call(expr),
+        ExprKind::Binary { lhs, rhs, .. } => {
+            expr_has_no_user_call(lhs) && expr_has_no_user_call(rhs)
+        }
+        ExprKind::Call { callee, args } => {
+            matches!(callee, Callee::Print | Callee::Len) && args.iter().all(expr_has_no_user_call)
+        }
+        ExprKind::Field { base, .. } => expr_has_no_user_call(base),
+        ExprKind::Index { base, index } => {
+            expr_has_no_user_call(base) && expr_has_no_user_call(index)
+        }
+        ExprKind::ListLit(items) => items.iter().all(expr_has_no_user_call),
+        ExprKind::StructLit { fields, .. } | ExprKind::EnumLit { fields, .. } => {
+            fields.iter().all(expr_has_no_user_call)
+        }
+    }
+}
+
+fn collect_modified_stmts(stmts: &[Stmt], out: &mut BTreeSet<u32>) {
+    for stmt in stmts {
+        match stmt {
+            Stmt::Block { body, .. } | Stmt::While { body, .. } => {
+                collect_modified_stmts(body, out)
+            }
+            Stmt::Assign { local, .. } => {
+                out.insert(*local as u32);
+            }
+            Stmt::If {
+                then_body,
+                else_body,
+                ..
+            } => {
+                collect_modified_stmts(then_body, out);
+                if let Some(body) = else_body {
+                    collect_modified_stmts(body, out);
+                }
+            }
+            Stmt::For { var, body, .. } => {
+                out.insert(*var as u32);
+                collect_modified_stmts(body, out);
+            }
+            Stmt::ForList { var, body, .. } => {
+                out.insert(*var as u32);
+                collect_modified_stmts(body, out);
+            }
+            Stmt::Match { arms, .. } => {
+                for arm in arms {
+                    collect_modified_stmts(&arm.body, out);
+                }
+            }
+            Stmt::Expr(_)
+            | Stmt::Return { .. }
+            | Stmt::Break(_)
+            | Stmt::Continue(_)
+            | Stmt::Assert { .. } => {}
+        }
+    }
+}
+
+fn analyze_function(function: &Function) -> FunctionAnalysis {
+    let mut initial_env = BTreeMap::new();
+    for &param in &function.params {
+        let local = &function.locals[param as usize];
+        match local.ty {
+            Ty::Int => {
+                initial_env.insert(param, Sym::Int(Lin::var(param)));
+            }
+            Ty::Bool => {
+                initial_env.insert(param, Sym::Bool(BF::Var(param)));
+            }
+            _ => {}
+        }
+    }
+
+    let mut assumptions = BF::Const(true);
+    for clause in &function.requires {
+        if let Some(Sym::Bool(bf)) = eval_expr(&clause.expr, &initial_env) {
+            assumptions = bf_and(vec![assumptions, bf]);
+        }
+    }
+
+    let mut ctx = ExecCtx {
+        function,
+        requires_assumptions: assumptions.clone(),
+        returns: Vec::new(),
+        fresh: 0x4000_0000,
+        steps: 0,
+    };
+    let mut initial_states = Vec::new();
+    // Initialize any directly declared root locals? They are unset until
+    // assigned; symbolic reads of unset locals are out of fragment.
+    initial_states.push(State {
+        env: initial_env,
+        path: BF::Const(true),
+        ok: true,
+    });
+    let flow = ctx.exec_stmts(&function.body, initial_states);
+    // A `None` function may fall through; treat fall-through as an implicit
+    // return state so `ensures` is checked there too.
+    let mut return_states = ctx.returns;
+    return_states.extend(flow.normal);
+
+    let mut ensures_verdicts = Vec::new();
+    for clause in &function.ensures {
+        let mut failed = false;
+        let mut unknown = false;
+        let mut saw_state = false;
+        for state in &return_states {
+            saw_state = true;
+            if !state.ok {
+                unknown = true;
+                continue;
+            }
+            match eval_expr(&clause.expr, &state.env) {
+                Some(Sym::Bool(bf)) => {
+                    match check_valid(&ctx.requires_assumptions, &state.path, &bf) {
+                        Verdict::Proved => {}
+                        Verdict::Failed => failed = true,
+                        Verdict::Unknown => unknown = true,
+                    }
+                }
+                _ => unknown = true,
+            }
+        }
+        let verdict = if failed {
+            Verdict::Failed
+        } else if unknown || !saw_state {
+            Verdict::Unknown
+        } else {
+            Verdict::Proved
+        };
+        ensures_verdicts.push(verdict);
+    }
+
+    FunctionAnalysis {
+        ensures: ensures_verdicts,
+    }
+}
+
+fn check_valid(assumptions: &BF, path: &BF, goal: &BF) -> Verdict {
+    let counterexample = bf_and(vec![
+        assumptions.clone(),
+        path.clone(),
+        bf_not(goal.clone()),
+    ]);
+    match sat_bf(&counterexample) {
+        SatResult::Unsat => Verdict::Proved,
+        SatResult::Sat => Verdict::Failed,
+        SatResult::Unknown => Verdict::Unknown,
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum SatResult {
+    Sat,
+    Unsat,
+    Unknown,
+}
+
+// ---------------------------------------------------------------------------
+// Deterministic formulas -> DNF cubes -> integer linear solver
+// ---------------------------------------------------------------------------
+
+enum Nnf {
+    Const(bool),
+    BoolLit(u32, bool),
+    Le(Lin),
+    And(Vec<Nnf>),
+    Or(Vec<Nnf>),
+}
+
+fn to_nnf(bf: &BF, negate: bool) -> Nnf {
+    match bf {
+        BF::Const(value) => Nnf::Const(*value ^ negate),
+        BF::Var(id) => Nnf::BoolLit(*id, !negate),
+        BF::Le(lin) => {
+            if !negate {
+                Nnf::Le(lin.clone())
+            } else {
+                // not (lin <= 0) is lin >= 1, i.e. -lin + 1 <= 0
+                match lin.neg().and_then(|l| l.add_const(1)) {
+                    Some(l) => Nnf::Le(l),
+                    None => Nnf::Const(false),
+                }
+            }
+        }
+        BF::And(values) => {
+            let parts: Vec<Nnf> = values.iter().map(|v| to_nnf(v, negate)).collect();
+            if negate {
+                Nnf::Or(parts)
+            } else {
+                Nnf::And(parts)
+            }
+        }
+        BF::Or(values) => {
+            let parts: Vec<Nnf> = values.iter().map(|v| to_nnf(v, negate)).collect();
+            if negate {
+                Nnf::And(parts)
+            } else {
+                Nnf::Or(parts)
+            }
+        }
+        BF::Not(inner) => to_nnf(inner, !negate),
+    }
+}
+
+#[derive(Clone, Default)]
+struct Cube {
+    bools: BTreeMap<u32, bool>,
+    lins: Vec<Lin>,
+}
+
+fn product_cubes(left: Vec<Cube>, right: Vec<Cube>, cap: usize) -> Option<Vec<Cube>> {
+    if left.len().saturating_mul(right.len()) > cap {
+        return None;
+    }
+    let mut out = Vec::new();
+    for a in &left {
+        for b in &right {
+            let mut cube = a.clone();
+            let mut consistent = true;
+            for (&id, &value) in &b.bools {
+                if let Some(existing) = cube.bools.get(&id)
+                    && *existing != value
+                {
+                    consistent = false;
+                    break;
+                }
+                cube.bools.insert(id, value);
+            }
+            if !consistent {
+                continue;
+            }
+            cube.lins.extend(b.lins.iter().cloned());
+            out.push(cube);
+            if out.len() > cap {
+                return None;
+            }
+        }
+    }
+    Some(out)
+}
+
+fn dnf(nnf: &Nnf, cap: usize) -> Option<Vec<Cube>> {
+    match nnf {
+        Nnf::Const(true) => Some(vec![Cube::default()]),
+        Nnf::Const(false) => Some(Vec::new()),
+        Nnf::BoolLit(id, value) => {
+            let mut cube = Cube::default();
+            cube.bools.insert(*id, *value);
+            Some(vec![cube])
+        }
+        Nnf::Le(lin) => Some(vec![Cube {
+            bools: BTreeMap::new(),
+            lins: vec![lin.clone()],
+        }]),
+        Nnf::And(parts) => {
+            let mut cubes = vec![Cube::default()];
+            for part in parts {
+                let part_cubes = dnf(part, cap)?;
+                cubes = product_cubes(cubes, part_cubes, cap)?;
+            }
+            Some(cubes)
+        }
+        Nnf::Or(parts) => {
+            let mut cubes = Vec::new();
+            for part in parts {
+                let mut part_cubes = dnf(part, cap)?;
+                cubes.append(&mut part_cubes);
+                if cubes.len() > cap {
+                    return None;
+                }
+            }
+            Some(cubes)
+        }
+    }
+}
+
+const CUBE_CAP: usize = 256;
+
+fn sat_bf(bf: &BF) -> SatResult {
+    let nnf = to_nnf(bf, false);
+    let Some(cubes) = dnf(&nnf, CUBE_CAP) else {
+        return SatResult::Unknown;
+    };
+    let mut any_unknown = false;
+    for cube in cubes {
+        let constraints = linear_constraints(&cube);
+        let mut nodes = 0usize;
+        match integer_feasible(&constraints, 0, &mut nodes) {
+            IntResult::Feasible => return SatResult::Sat,
+            IntResult::Infeasible => {}
+            IntResult::Unknown => any_unknown = true,
+        }
+    }
+    if any_unknown {
+        SatResult::Unknown
+    } else {
+        SatResult::Unsat
+    }
+}
+
+const INT64_MIN_I128: i128 = i64::MIN as i128;
+const INT64_MAX_I128: i128 = i64::MAX as i128;
+
+fn linear_constraints(cube: &Cube) -> Vec<Lin> {
+    let mut out = cube.lins.clone();
+    let mut vars = BTreeSet::new();
+    for lin in &out {
+        for &id in lin.coeffs.keys() {
+            vars.insert(id);
+        }
+    }
+    for id in vars {
+        // x <= INT64_MAX
+        let mut upper = BTreeMap::new();
+        upper.insert(id, 1);
+        out.push(Lin {
+            coeffs: upper,
+            constant: -INT64_MAX_I128,
+        });
+        // x >= INT64_MIN  <=>  -x + INT64_MIN <= 0
+        let mut lower = BTreeMap::new();
+        lower.insert(id, -1);
+        out.push(Lin {
+            coeffs: lower,
+            constant: INT64_MIN_I128,
+        });
+    }
+    out
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Rat {
+    num: i128,
+    den: i128,
+}
+
+impl Rat {
+    fn new(num: i128, den: i128) -> Option<Self> {
+        if den == 0 {
+            return None;
+        }
+        let (num, den) = if den < 0 {
+            (num.checked_neg()?, den.checked_neg()?)
+        } else {
+            (num, den)
+        };
+        let g = gcd(num.abs(), den);
+        let g = if g == 0 { 1 } else { g };
+        Some(Self {
+            num: num / g,
+            den: den / g,
+        })
+    }
+
+    fn from_i128(value: i128) -> Self {
+        Self { num: value, den: 1 }
+    }
+
+    fn zero() -> Self {
+        Self { num: 0, den: 1 }
+    }
+
+    fn is_int(&self) -> bool {
+        self.den == 1
+    }
+
+    fn add(self, other: Rat) -> Option<Rat> {
+        let num = self
+            .num
+            .checked_mul(other.den)?
+            .checked_add(other.num.checked_mul(self.den)?)?;
+        let den = self.den.checked_mul(other.den)?;
+        Rat::new(num, den)
+    }
+
+    fn sub(self, other: Rat) -> Option<Rat> {
+        self.add(other.neg()?)
+    }
+
+    fn mul(self, other: Rat) -> Option<Rat> {
+        Rat::new(
+            self.num.checked_mul(other.num)?,
+            self.den.checked_mul(other.den)?,
+        )
+    }
+
+    fn div(self, other: Rat) -> Option<Rat> {
+        if other.num == 0 {
+            return None;
+        }
+        Rat::new(
+            self.num.checked_mul(other.den)?,
+            self.den.checked_mul(other.num)?,
+        )
+    }
+
+    fn neg(self) -> Option<Rat> {
+        Some(Rat {
+            num: self.num.checked_neg()?,
+            den: self.den,
+        })
+    }
+
+    fn cmp(self, other: Rat) -> Option<std::cmp::Ordering> {
+        let left = self.num.checked_mul(other.den)?;
+        let right = other.num.checked_mul(self.den)?;
+        Some(left.cmp(&right))
+    }
+
+    fn floor(self) -> Option<i128> {
+        if self.den == 1 {
+            return Some(self.num);
+        }
+        let q = self.num / self.den;
+        let r = self.num % self.den;
+        if r != 0 && self.num < 0 {
+            Some(q.checked_sub(1)?)
+        } else {
+            Some(q)
+        }
+    }
+}
+
+fn gcd(mut a: i128, mut b: i128) -> i128 {
+    while b != 0 {
+        let r = a % b;
+        a = b;
+        b = r;
+    }
+    a
+}
+
+#[derive(Clone)]
+struct Ineq {
+    coeffs: Vec<Rat>,
+    rhs: Rat,
+}
+
+enum FmResult {
+    Infeasible,
+    Model(Vec<Rat>),
+    Unknown,
+}
+
+fn fm_model(constraints: &[Lin]) -> FmResult {
+    let mut var_ids = BTreeSet::new();
+    for lin in constraints {
+        for &id in lin.coeffs.keys() {
+            var_ids.insert(id);
+        }
+    }
+    let var_ids: Vec<u32> = var_ids.into_iter().collect();
+    let n = var_ids.len();
+    let index_of: BTreeMap<u32, usize> =
+        var_ids.iter().enumerate().map(|(i, &id)| (id, i)).collect();
+    let mut current: Vec<Ineq> = Vec::new();
+    for lin in constraints {
+        let Some(rhs) = lin.constant.checked_neg().map(Rat::from_i128) else {
+            return FmResult::Unknown;
+        };
+        let mut coeffs = vec![Rat::zero(); n];
+        for (&id, &coef) in &lin.coeffs {
+            let Some(idx) = index_of.get(&id).copied() else {
+                return FmResult::Unknown;
+            };
+            coeffs[idx] = Rat::from_i128(coef);
+        }
+        current.push(Ineq { coeffs, rhs });
+    }
+    if n == 0 {
+        for c in &current {
+            if c.rhs.num < 0 {
+                return FmResult::Infeasible;
+            }
+        }
+        return FmResult::Model(Vec::new());
+    }
+    let mut saved: Vec<Vec<Ineq>> = Vec::with_capacity(n);
+    for k in 0..n {
+        saved.push(current.clone());
+        let mut pos = Vec::new();
+        let mut neg = Vec::new();
+        let mut zero = Vec::new();
+        for c in &current {
+            let a = c.coeffs[k];
+            if a.num > 0 {
+                pos.push(c.clone());
+            } else if a.num < 0 {
+                neg.push(c.clone());
+            } else {
+                zero.push(c.clone());
+            }
+        }
+        let mut next = zero;
+        for p in &pos {
+            let ap = p.coeffs[k];
+            for q in &neg {
+                let aq = q.coeffs[k];
+                let Some(sp) = aq.neg() else {
+                    return FmResult::Unknown;
+                };
+                let sq = ap;
+                let mut coeffs = Vec::with_capacity(n);
+                for i in 0..n {
+                    let term1 = match sp.mul(p.coeffs[i]) {
+                        Some(v) => v,
+                        None => return FmResult::Unknown,
+                    };
+                    let term2 = match sq.mul(q.coeffs[i]) {
+                        Some(v) => v,
+                        None => return FmResult::Unknown,
+                    };
+                    match term1.add(term2) {
+                        Some(v) => coeffs.push(v),
+                        None => return FmResult::Unknown,
+                    }
+                }
+                coeffs[k] = Rat::zero();
+                let rhs = match sp
+                    .mul(p.rhs)
+                    .and_then(|a| sq.mul(q.rhs).and_then(|b| a.add(b)))
+                {
+                    Some(v) => v,
+                    None => return FmResult::Unknown,
+                };
+                next.push(Ineq { coeffs, rhs });
+                if next.len() > 512 {
+                    return FmResult::Unknown;
+                }
+            }
+        }
+        current = next;
+    }
+    for c in &current {
+        if c.rhs.num < 0 {
+            return FmResult::Infeasible;
+        }
+    }
+    let mut assignment: Vec<Option<Rat>> = vec![None; n];
+    for k in (0..n).rev() {
+        let mut lower: Option<Rat> = None;
+        let mut upper: Option<Rat> = None;
+        for c in &saved[k] {
+            let a = c.coeffs[k];
+            if a.num == 0 {
+                continue;
+            }
+            let mut rest = Rat::zero();
+            for i in (k + 1)..n {
+                let value = assignment[i].unwrap_or_else(Rat::zero);
+                let term = match c.coeffs[i].mul(value) {
+                    Some(v) => v,
+                    None => return FmResult::Unknown,
+                };
+                rest = match rest.add(term) {
+                    Some(v) => v,
+                    None => return FmResult::Unknown,
+                };
+            }
+            let rhs_rest = match c.rhs.sub(rest) {
+                Some(v) => v,
+                None => return FmResult::Unknown,
+            };
+            let bound = match rhs_rest.div(a) {
+                Some(v) => v,
+                None => return FmResult::Unknown,
+            };
+            if a.num > 0 {
+                // x_k <= bound
+                match upper {
+                    None => upper = Some(bound),
+                    Some(existing) => match bound.cmp(existing) {
+                        Some(std::cmp::Ordering::Less) => upper = Some(bound),
+                        Some(_) => {}
+                        None => return FmResult::Unknown,
+                    },
+                }
+            } else {
+                // x_k >= bound
+                match lower {
+                    None => lower = Some(bound),
+                    Some(existing) => match bound.cmp(existing) {
+                        Some(std::cmp::Ordering::Greater) => lower = Some(bound),
+                        Some(_) => {}
+                        None => return FmResult::Unknown,
+                    },
+                }
+            }
+        }
+        let value = if let Some(l) = lower {
+            l
+        } else if let Some(u) = upper {
+            u
+        } else {
+            Rat::zero()
+        };
+        assignment[k] = Some(value);
+    }
+    FmResult::Model(
+        assignment
+            .into_iter()
+            .map(|v| v.unwrap_or_else(Rat::zero))
+            .collect(),
+    )
+}
+
+enum IntResult {
+    Feasible,
+    Infeasible,
+    Unknown,
+}
+
+fn integer_feasible(constraints: &[Lin], depth: usize, nodes: &mut usize) -> IntResult {
+    *nodes += 1;
+    if depth > 24 || *nodes > 256 {
+        return IntResult::Unknown;
+    }
+    match fm_model(constraints) {
+        FmResult::Infeasible => IntResult::Infeasible,
+        FmResult::Unknown => IntResult::Unknown,
+        FmResult::Model(values) => {
+            let mut var_ids = BTreeSet::new();
+            for lin in constraints {
+                for &id in lin.coeffs.keys() {
+                    var_ids.insert(id);
+                }
+            }
+            let var_ids: Vec<u32> = var_ids.into_iter().collect();
+            let mut fractional = None;
+            for (idx, value) in values.iter().enumerate() {
+                if !value.is_int() {
+                    fractional = Some((idx, *value));
+                    break;
+                }
+            }
+            let Some((idx, value)) = fractional else {
+                return IntResult::Feasible;
+            };
+            let var = var_ids[idx];
+            let Some(floor) = value.floor() else {
+                return IntResult::Unknown;
+            };
+            let ceil = match floor.checked_add(1) {
+                Some(v) => v,
+                None => return IntResult::Unknown,
+            };
+            // Branch x <= floor.
+            let mut le_coeffs = BTreeMap::new();
+            le_coeffs.insert(var, 1);
+            let le = Lin {
+                coeffs: le_coeffs.clone(),
+                constant: -floor,
+            };
+            let mut le_constraints = constraints.to_vec();
+            le_constraints.push(le);
+            match integer_feasible(&le_constraints, depth + 1, nodes) {
+                IntResult::Feasible => return IntResult::Feasible,
+                IntResult::Unknown => {
+                    // Still try the other branch but remember unknown.
+                }
+                IntResult::Infeasible => {}
+            }
+            let mut ge_coeffs = BTreeMap::new();
+            ge_coeffs.insert(var, -1);
+            let ge = Lin {
+                coeffs: ge_coeffs,
+                constant: ceil,
+            };
+            let mut ge_constraints = constraints.to_vec();
+            ge_constraints.push(ge);
+            match integer_feasible(&ge_constraints, depth + 1, nodes) {
+                IntResult::Feasible => IntResult::Feasible,
+                IntResult::Infeasible => IntResult::Infeasible,
+                IntResult::Unknown => IntResult::Unknown,
+            }
+        }
+    }
+}

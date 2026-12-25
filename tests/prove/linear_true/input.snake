@@ -1,0 +1,21 @@
+def inc(x: Int) -> Int:
+    requires x >= 0
+    ensures result == x + 1
+    return x + 1
+
+def clamp(x: Int, lo: Int, hi: Int) -> Int:
+    requires lo <= hi
+    ensures lo <= result and result <= hi
+    if x < lo:
+        return lo
+    elif x > hi:
+        return hi
+    else:
+        return x
+
+def flip(p: Bool) -> Bool:
+    ensures result != p
+    return not p
+
+def main():
+    print(inc(1))

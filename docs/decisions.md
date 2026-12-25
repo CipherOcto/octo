@@ -382,3 +382,104 @@ library. Unit tests live next to lexer/parser/resolver/IR code.
   `m2_data`, `m2_drops`, `m2_bounds`; new trace case: `move`. Heap cases
   exit 0 under the runtime leak counter, satisfying the M2 leak-free
   criterion without valgrind/ASan. No performance timings were recorded.
+
+## D014 — M3 front end: source-aware spans, contracts, tests, imports/prelude — 2026-12-24 — accepted
+
+- **Source table:** `Span` carries a `source: u32` index; `lex_with_source`
+  tags every token (and lexer/parser diagnostic) with the file id, and
+  `Program.sources` in HIR/MIR maps ids to display paths. Entry 0 is the root
+  file path exactly as passed to the compiler; single-file `Span::new` remains
+  source 0 for existing tests. `Diagnostic::render_with_sources` selects the
+  path per span; `CompileError { sources, diagnostics }` is the new library
+  error type for `compile_to_hir`/`compile_to_mir` so CLI and integration
+  tests render imported-file diagnostics with the correct path. Runtime traps
+  and check failures resolve their source path from the span's source id.
+- **Contract/invariant syntax:** `requires`/`ensures` clauses appear at the top
+  of a function body before executable statements (`E0001` if late);
+  `invariant` clauses appear at the top of a loop body before statements
+  (`E0001` if late or outside loops); all clause expressions must be `Bool`
+  (`E0004`). `result` names the return value in `ensures` only when the return
+  type is `Int` or `Bool`; other functions referencing `result` get `E0004`.
+  `requires` sees only parameters; `ensures` sees parameters plus `result`.
+  Clause text is normalized from the AST for failure messages and `prove`
+  output.
+- **Assertions/tests:** `assert expr` is a statement (`Bool` required).
+  Top-level `test "name":` blocks resolve to hidden synthetic functions
+  `__snake_test_N` appended after user functions; duplicate test names are
+  `E0003`. Tests are not callable from user code. A program with tests and no
+  `main` gets a synthetic empty `main`, relaxing the M1 missing-`main` error
+  only for test-bearing files.
+- **Imports/prelude:** `import "relative/path.snake"` loads files relative to
+  the importing source path; `import prelude` loads the compiler-embedded
+  prelude written in snake (`min`, `max`, `abs`, source name `<prelude>`).
+  Imported declarations merge into one flat namespace in deterministic order
+  (root declarations first, then imports depth-first in declaration order);
+  repeated normalized paths are loaded once. Missing files, empty/absolute
+  paths, and cycles are `E0008` (new code appended to the D004 table).
+  `print`/`len` remain compiler intrinsics; this revisits D002's prelude note:
+  the minimal prelude is explicit opt-in and does not replace builtins.
+- **Pipeline/API:** `lib.rs` owns the import loader (`PRELUDE_SOURCE`,
+  path normalization) and calls `resolve::resolve(&ast, &sources)`.
+
+## D015 — M3 runtime checks, proof-lite, CLI, and fixtures — 2026-12-24 — accepted
+
+- **Runtime lowering:** contracts, loop invariants, and assertions lower to
+  `mir::Stmt::Check(mir::Check { kind, cond, span, function, clause })` with
+  `CheckKind::{Requires, Ensures, Invariant, Assert}`. `requires` checks run
+  at function entry in source order; `ensures` checks run at every `return`
+  and on implicit `None` fall-through before drops, with the hidden `result`
+  local assigned from the return value first; `invariant` checks run at the
+  start of each loop iteration for `while` and both `for` forms; `assert`
+  checks run in place. Both LLVM and the interpreter consume `Check` and abort
+  with the shared message format
+  `<source>:<line>:<col>: runtime error: requires|ensures|invariant clause
+  `<text>` failed in function `<name>`` (assert:
+  `assertion `<text>` failed`). Hidden `result` locals are excluded from trace
+  output. Checks are always emitted regardless of proof verdicts; no silent
+  stripping (an explicit switch is M4).
+- **Proof-lite module (`prove.rs`):** runs on typed HIR after resolve and
+  borrow checking. It symbolically executes acyclic paths over the bounded
+  linear `Int`/`Bool` fragment (locals/params/literals, unary `-`/`not`,
+  linear `+`/`-`, multiplication by a constant, comparisons including Bool
+  `==`/`!=`, `and`/`or`, `if`/`return` path splitting, `assert` assumption).
+  `requires` clauses are assumptions, not obligations. `while` loops are
+  supported only with explicit invariants (entry and preservation obligations
+  proved, body havoced, invariant assumed at loop exit); loops without
+  invariants, `for` loops, `match`, calls, non-linear multiplication, `/`,
+  `%`, strings, lists, structs, and enums yield `unknown`. Solver: DNF cubes
+  (cap 256) over exact rational Fourier–Motzkin elimination with
+  branch-and-bound integer search and `i64` variable bounds, checked `i128`
+  rational arithmetic, node/depth caps; overflow/limits return `unknown`.
+  `Int` is modeled as mathematical integers: `proved` means no non-trapping
+  execution in the fragment makes the clause false; `failed` means the solver
+  found a satisfying counterexample model under the path/`requires`
+  assumptions.
+- **CLI:** `snake prove <file>` prints one line per `ensures` clause
+  `<function>: ensures `<text>`: <proved|failed|unknown>` plus
+  `summary: N proved, N failed, N unknown`; exit 0 for proved/unknown only,
+  exit 1 if any `failed`, stderr empty on valid programs. `snake test <file>`
+  runs declared test blocks in order on the MIR interpreter, prints
+  `test <name> ... ok` or `test <name> ... FAILED: <runtime message>` plus
+  `N tests, P passed, F failed`, discards test stdout, exits 1 on failure, and
+  prints `0 tests, 0 passed, 0 failed` (exit 0) when none exist. Both commands
+  are advertised in `--help` (M3 banner); `trace` trap messages use the
+  program source table.
+- **CFG MIR:** a separate CFG MIR is deferred past M3: structured MIR with
+  explicit `Check` statements is sufficient for runtime enforcement, and
+  proof-lite consumes HIR directly. This changes the M3 pipeline sketch in
+  earlier docs without changing behavior.
+- **Tests/fixtures (measured on this host 2026-12-24):**
+  `cargo test --workspace` passes 35 compiler unit tests, 7 CLI `m0.rs`
+  integration tests, 1 oracle suite test over 16 cases, 1 trace suite test
+  over 4 cases, 1 prove suite test over 5 cases, and 1 test-runner suite test
+  over 2 cases; `cargo fmt --all -- --check` is clean. New UI cases:
+  `import_missing`, `import_cycle`, `import_type_error` (E0008/imported-path
+  E0004), and exact IR snapshot `ir_m3_contracts`; new run cases:
+  `m3_import`, `m3_contracts`; new oracle cases: `m3_contracts`,
+  `m3_requires_fail`, `m3_ensures_fail`, `m3_assert_fail`,
+  `m3_invariant_fail`, `m3_import_contract_fail`; new trace case:
+  `m3_contracts`; prove cases: `linear_true`, `linear_false`, `loop_unknown`,
+  `loop_invariant_proved`, `out_of_fragment_unknown`; test-runner cases:
+  `passing`, `failing`. Exit criteria (true linear `proved`, false linear
+  `failed`, loop-without-invariant and out-of-fragment `unknown`) are covered
+  by the prove goldens. No performance timings are recorded.

@@ -20,7 +20,7 @@ use std::fmt::Write as _;
 use crate::diag::Span;
 use crate::hir::{self, BinOp, Callee, LocalId, LocalKind, Ty, TypeDefs, UnaryOp};
 use crate::mir::{self, Arm, CallArg, Init, Operand, OwnedVal, Place, RValue, Stmt};
-use crate::trap::{TrapKind, trap_message};
+use crate::trap::{TrapKind, check_message, trap_message};
 
 const TARGET_TRIPLE: &str = "x86_64-pc-linux-gnu";
 const INT64_MIN: &str = "-9223372036854775808";
@@ -786,7 +786,7 @@ impl Codegen<'_> {
         }
     }
     fn emit_trap(&mut self, kind: TrapKind, span: Span) {
-        let message = trap_message(&self.program.source_name, span, kind);
+        let message = trap_message(self.program.source_for(span), span, kind);
         let len = message.len();
         let index = self.intern_trap(&message);
         self.ins(&format!(
@@ -1213,6 +1213,31 @@ impl Codegen<'_> {
                     .expect("resolver guarantees continue inside a loop");
                 self.ins(&format!("br label %{target}"));
                 true
+            }
+            Stmt::Check(check) => {
+                let cond = self.emit_operand(&check.cond, function);
+                let ok_label = self.new_label("check_ok");
+                let fail_label = self.new_label("check_fail");
+                self.ins(&format!(
+                    "br i1 {}, label %{ok_label}, label %{fail_label}",
+                    cond.value
+                ));
+                self.begin_block(&fail_label);
+                let message = check_message(
+                    self.program.source_for(check.span),
+                    check.span,
+                    check.kind,
+                    &check.function,
+                    &check.clause,
+                );
+                let len = message.len();
+                let index = self.intern_trap(&message);
+                self.ins(&format!(
+                    "call void @snake_abort(ptr @.trap.{index}, i64 {len})"
+                ));
+                self.ins("unreachable");
+                self.begin_block(&ok_label);
+                false
             }
         }
     }

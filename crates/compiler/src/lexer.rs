@@ -25,6 +25,12 @@ pub enum TokenKind {
     In,
     Match,
     Case,
+    Requires,
+    Ensures,
+    Invariant,
+    Test,
+    Assert,
+    Import,
     Break,
     Continue,
     And,
@@ -81,6 +87,12 @@ impl TokenKind {
             TokenKind::In => "`in`".to_string(),
             TokenKind::Match => "`match`".to_string(),
             TokenKind::Case => "`case`".to_string(),
+            TokenKind::Requires => "`requires`".to_string(),
+            TokenKind::Ensures => "`ensures`".to_string(),
+            TokenKind::Invariant => "`invariant`".to_string(),
+            TokenKind::Test => "`test`".to_string(),
+            TokenKind::Assert => "`assert`".to_string(),
+            TokenKind::Import => "`import`".to_string(),
             TokenKind::Break => "`break`".to_string(),
             TokenKind::Continue => "`continue`".to_string(),
             TokenKind::And => "`and`".to_string(),
@@ -135,6 +147,11 @@ struct IndentLevel {
 }
 
 pub fn lex(source: &str) -> Result<Vec<Token>, Diagnostic> {
+    lex_with_source(source, 0)
+}
+
+/// Lex `source`, tagging every span with `source_id`.
+pub fn lex_with_source(source: &str, source_id: u32) -> Result<Vec<Token>, Diagnostic> {
     let mut tokens: Vec<Token> = Vec::new();
     let mut levels: Vec<IndentLevel> = vec![IndentLevel {
         width: 0,
@@ -164,7 +181,7 @@ pub fn lex(source: &str) -> Result<Vec<Token>, Diagnostic> {
         if has_space && has_tab {
             return Err(Diagnostic::new(
                 Code::Indentation,
-                Span::new(line_no, 1),
+                Span::with_source(source_id, line_no, 1),
                 "mixed tabs and spaces in indentation",
             )
             .with_hint("use spaces consistently for indentation"));
@@ -184,7 +201,7 @@ pub fn lex(source: &str) -> Result<Vec<Token>, Diagnostic> {
             if let Some(parent_style) = top.style
                 && parent_style != style
             {
-                return Err(mixed_style_error(line_no));
+                return Err(mixed_style_error(line_no, source_id));
             }
             levels.push(IndentLevel {
                 width,
@@ -192,21 +209,21 @@ pub fn lex(source: &str) -> Result<Vec<Token>, Diagnostic> {
             });
             tokens.push(Token {
                 kind: TokenKind::Indent,
-                span: Span::new(line_no, 1),
+                span: Span::with_source(source_id, line_no, 1),
             });
         } else if width < top.width {
             while width < levels.last().expect("indent stack nonempty").width {
                 levels.pop();
                 tokens.push(Token {
                     kind: TokenKind::Dedent,
-                    span: Span::new(line_no, 1),
+                    span: Span::with_source(source_id, line_no, 1),
                 });
             }
             let level = *levels.last().expect("indent stack always has level 0");
             if level.width != width {
                 return Err(Diagnostic::new(
                     Code::Indentation,
-                    Span::new(line_no, 1),
+                    Span::with_source(source_id, line_no, 1),
                     "unindent does not match any outer indentation level",
                 )
                 .with_hint("align this line with an enclosing block"));
@@ -214,20 +231,27 @@ pub fn lex(source: &str) -> Result<Vec<Token>, Diagnostic> {
             if let Some(level_style) = level.style
                 && level_style != style
             {
-                return Err(mixed_style_error(line_no));
+                return Err(mixed_style_error(line_no, source_id));
             }
         } else if let Some(level_style) = top.style
             && level_style != style
         {
-            return Err(mixed_style_error(line_no));
+            return Err(mixed_style_error(line_no, source_id));
         }
 
         let content: Vec<char> = rest.chars().collect();
-        lex_content(&content, line_no, prefix.chars().count(), &mut tokens)?;
+        lex_content(
+            &content,
+            line_no,
+            prefix.chars().count(),
+            source_id,
+            &mut tokens,
+        )?;
 
         tokens.push(Token {
             kind: TokenKind::Newline,
-            span: Span::new(
+            span: Span::with_source(
+                source_id,
                 line_no,
                 u32::try_from(prefix.chars().count() + content.len() + 1).unwrap_or(u32::MAX),
             ),
@@ -235,7 +259,7 @@ pub fn lex(source: &str) -> Result<Vec<Token>, Diagnostic> {
     }
 
     let eof_line = u32::try_from(lines.len()).unwrap_or(u32::MAX);
-    let eof_span = Span::new(eof_line, 1);
+    let eof_span = Span::with_source(source_id, eof_line, 1);
     while levels.len() > 1 {
         levels.pop();
         tokens.push(Token {
@@ -250,10 +274,10 @@ pub fn lex(source: &str) -> Result<Vec<Token>, Diagnostic> {
     Ok(tokens)
 }
 
-fn mixed_style_error(line: u32) -> Diagnostic {
+fn mixed_style_error(line: u32, source_id: u32) -> Diagnostic {
     Diagnostic::new(
         Code::Indentation,
-        Span::new(line, 1),
+        Span::with_source(source_id, line, 1),
         "inconsistent indentation: tabs and spaces mixed in one block",
     )
     .with_hint("use spaces consistently for indentation")
@@ -263,14 +287,15 @@ fn col_at(col_offset: usize, index: usize) -> u32 {
     u32::try_from(col_offset + index + 1).unwrap_or(u32::MAX)
 }
 
-fn span_at(line_no: u32, col_offset: usize, index: usize) -> Span {
-    Span::new(line_no, col_at(col_offset, index))
+fn span_at(line_no: u32, col_offset: usize, index: usize, source_id: u32) -> Span {
+    Span::with_source(source_id, line_no, col_at(col_offset, index))
 }
 
 fn lex_content(
     content: &[char],
     line_no: u32,
     col_offset: usize,
+    source_id: u32,
     tokens: &mut Vec<Token>,
 ) -> Result<(), Diagnostic> {
     let mut i = 0usize;
@@ -284,42 +309,42 @@ fn lex_content(
             '(' => {
                 tokens.push(Token {
                     kind: TokenKind::LParen,
-                    span: span_at(line_no, col_offset, i),
+                    span: span_at(line_no, col_offset, i, source_id),
                 });
                 i += 1;
             }
             ')' => {
                 tokens.push(Token {
                     kind: TokenKind::RParen,
-                    span: span_at(line_no, col_offset, i),
+                    span: span_at(line_no, col_offset, i, source_id),
                 });
                 i += 1;
             }
             '[' => {
                 tokens.push(Token {
                     kind: TokenKind::LBracket,
-                    span: span_at(line_no, col_offset, i),
+                    span: span_at(line_no, col_offset, i, source_id),
                 });
                 i += 1;
             }
             ']' => {
                 tokens.push(Token {
                     kind: TokenKind::RBracket,
-                    span: span_at(line_no, col_offset, i),
+                    span: span_at(line_no, col_offset, i, source_id),
                 });
                 i += 1;
             }
             ':' => {
                 tokens.push(Token {
                     kind: TokenKind::Colon,
-                    span: span_at(line_no, col_offset, i),
+                    span: span_at(line_no, col_offset, i, source_id),
                 });
                 i += 1;
             }
             ',' => {
                 tokens.push(Token {
                     kind: TokenKind::Comma,
-                    span: span_at(line_no, col_offset, i),
+                    span: span_at(line_no, col_offset, i, source_id),
                 });
                 i += 1;
             }
@@ -327,13 +352,13 @@ fn lex_content(
                 if at(i + 1) == Some('=') {
                     tokens.push(Token {
                         kind: TokenKind::Eq,
-                        span: span_at(line_no, col_offset, i),
+                        span: span_at(line_no, col_offset, i, source_id),
                     });
                     i += 2;
                 } else {
                     tokens.push(Token {
                         kind: TokenKind::Assign,
-                        span: span_at(line_no, col_offset, i),
+                        span: span_at(line_no, col_offset, i, source_id),
                     });
                     i += 1;
                 }
@@ -342,13 +367,13 @@ fn lex_content(
                 if at(i + 1) == Some('=') {
                     tokens.push(Token {
                         kind: TokenKind::Ne,
-                        span: span_at(line_no, col_offset, i),
+                        span: span_at(line_no, col_offset, i, source_id),
                     });
                     i += 2;
                 } else {
                     return Err(Diagnostic::new(
                         Code::Syntax,
-                        span_at(line_no, col_offset, i),
+                        span_at(line_no, col_offset, i, source_id),
                         "invalid character `!`",
                     )
                     .with_hint("use `!=` for inequality or `not` for boolean negation"));
@@ -358,13 +383,13 @@ fn lex_content(
                 if at(i + 1) == Some('=') {
                     tokens.push(Token {
                         kind: TokenKind::Le,
-                        span: span_at(line_no, col_offset, i),
+                        span: span_at(line_no, col_offset, i, source_id),
                     });
                     i += 2;
                 } else {
                     tokens.push(Token {
                         kind: TokenKind::Lt,
-                        span: span_at(line_no, col_offset, i),
+                        span: span_at(line_no, col_offset, i, source_id),
                     });
                     i += 1;
                 }
@@ -373,13 +398,13 @@ fn lex_content(
                 if at(i + 1) == Some('=') {
                     tokens.push(Token {
                         kind: TokenKind::Ge,
-                        span: span_at(line_no, col_offset, i),
+                        span: span_at(line_no, col_offset, i, source_id),
                     });
                     i += 2;
                 } else {
                     tokens.push(Token {
                         kind: TokenKind::Gt,
-                        span: span_at(line_no, col_offset, i),
+                        span: span_at(line_no, col_offset, i, source_id),
                     });
                     i += 1;
                 }
@@ -387,7 +412,7 @@ fn lex_content(
             '+' => {
                 tokens.push(Token {
                     kind: TokenKind::Plus,
-                    span: span_at(line_no, col_offset, i),
+                    span: span_at(line_no, col_offset, i, source_id),
                 });
                 i += 1;
             }
@@ -395,13 +420,13 @@ fn lex_content(
                 if at(i + 1) == Some('>') {
                     tokens.push(Token {
                         kind: TokenKind::Arrow,
-                        span: span_at(line_no, col_offset, i),
+                        span: span_at(line_no, col_offset, i, source_id),
                     });
                     i += 2;
                 } else {
                     tokens.push(Token {
                         kind: TokenKind::Minus,
-                        span: span_at(line_no, col_offset, i),
+                        span: span_at(line_no, col_offset, i, source_id),
                     });
                     i += 1;
                 }
@@ -409,21 +434,21 @@ fn lex_content(
             '*' => {
                 tokens.push(Token {
                     kind: TokenKind::Star,
-                    span: span_at(line_no, col_offset, i),
+                    span: span_at(line_no, col_offset, i, source_id),
                 });
                 i += 1;
             }
             '/' => {
                 tokens.push(Token {
                     kind: TokenKind::Slash,
-                    span: span_at(line_no, col_offset, i),
+                    span: span_at(line_no, col_offset, i, source_id),
                 });
                 i += 1;
             }
             '%' => {
                 tokens.push(Token {
                     kind: TokenKind::Percent,
-                    span: span_at(line_no, col_offset, i),
+                    span: span_at(line_no, col_offset, i, source_id),
                 });
                 i += 1;
             }
@@ -431,19 +456,19 @@ fn lex_content(
                 if at(i + 1) == Some('.') {
                     tokens.push(Token {
                         kind: TokenKind::DotDot,
-                        span: span_at(line_no, col_offset, i),
+                        span: span_at(line_no, col_offset, i, source_id),
                     });
                     i += 2;
                 } else {
                     tokens.push(Token {
                         kind: TokenKind::Dot,
-                        span: span_at(line_no, col_offset, i),
+                        span: span_at(line_no, col_offset, i, source_id),
                     });
                     i += 1;
                 }
             }
             '"' => {
-                let start_span = span_at(line_no, col_offset, i);
+                let start_span = span_at(line_no, col_offset, i, source_id);
                 let mut value = String::new();
                 i += 1;
                 let mut closed = false;
@@ -455,7 +480,7 @@ fn lex_content(
                         break;
                     }
                     if c == '\\' {
-                        let esc_span = span_at(line_no, col_offset, i);
+                        let esc_span = span_at(line_no, col_offset, i, source_id);
                         let Some(&next) = content.get(i + 1) else {
                             break;
                         };
@@ -495,7 +520,7 @@ fn lex_content(
                 });
             }
             c if c.is_ascii_digit() => {
-                let start_span = span_at(line_no, col_offset, i);
+                let start_span = span_at(line_no, col_offset, i, source_id);
                 let mut text = String::new();
                 while i < content.len() && content[i].is_ascii_digit() {
                     text.push(content[i]);
@@ -515,7 +540,7 @@ fn lex_content(
                 });
             }
             c if c.is_ascii_alphabetic() || c == '_' => {
-                let start_span = span_at(line_no, col_offset, i);
+                let start_span = span_at(line_no, col_offset, i, source_id);
                 let mut text = String::new();
                 while i < content.len() && (content[i].is_ascii_alphanumeric() || content[i] == '_')
                 {
@@ -535,6 +560,12 @@ fn lex_content(
                     "in" => TokenKind::In,
                     "match" => TokenKind::Match,
                     "case" => TokenKind::Case,
+                    "requires" => TokenKind::Requires,
+                    "ensures" => TokenKind::Ensures,
+                    "invariant" => TokenKind::Invariant,
+                    "test" => TokenKind::Test,
+                    "assert" => TokenKind::Assert,
+                    "import" => TokenKind::Import,
                     "break" => TokenKind::Break,
                     "continue" => TokenKind::Continue,
                     "and" => TokenKind::And,
@@ -552,7 +583,7 @@ fn lex_content(
             other => {
                 return Err(Diagnostic::new(
                     Code::Syntax,
-                    span_at(line_no, col_offset, i),
+                    span_at(line_no, col_offset, i, source_id),
                     format!("invalid character `{other}`"),
                 ));
             }
@@ -674,6 +705,26 @@ mod tests {
     fn rejects_integer_overflow() {
         let err = lex("print(999999999999999999999999)").unwrap_err();
         assert_eq!(err.code, Code::Syntax);
+    }
+
+    #[test]
+    fn lexes_m3_keywords_and_source_ids() {
+        let source = "import \"lib.snake\"\nimport prelude\ndef f() -> Int:\n    requires True\n    ensures result == 1\n    while True:\n        invariant True\n        assert True\n    return 1\ntest \"t\":\n    assert True\n";
+        let tokens = lex_with_source(source, 7).unwrap();
+        for kind in [
+            TokenKind::Import,
+            TokenKind::Requires,
+            TokenKind::Ensures,
+            TokenKind::Invariant,
+            TokenKind::Assert,
+            TokenKind::Test,
+        ] {
+            assert!(
+                tokens.iter().any(|token| token.kind == kind),
+                "missing {kind:?}"
+            );
+        }
+        assert!(tokens.iter().all(|token| token.span.source == 7));
     }
 
     #[test]

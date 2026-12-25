@@ -11,7 +11,9 @@ use crate::diag::Span;
 use crate::hir::{
     self, BinOp, Callee, Expr, ExprKind, LocalId, LocalKind, Stmt as HirStmt, Ty, TypeDefs,
 };
-use crate::mir::{self, Arm, CallArg, Init, Operand, OwnedVal, Place, RValue, Stmt};
+use crate::mir::{
+    self, Arm, CallArg, Check, CheckKind, Init, Operand, OwnedVal, Place, RValue, Stmt,
+};
 
 pub fn lower(program: &hir::Program) -> mir::Program {
     let functions = program
@@ -20,11 +22,20 @@ pub fn lower(program: &hir::Program) -> mir::Program {
         .map(|function| lower_function(function, program))
         .collect();
     mir::Program {
-        source_name: program.source_name.clone(),
+        sources: program.sources.clone(),
         structs: program.structs.clone(),
         enums: program.enums.clone(),
         functions,
         main: program.main,
+        tests: program
+            .tests
+            .iter()
+            .map(|test| mir::TestDef {
+                name: test.name.clone(),
+                name_span: test.name_span,
+                function: test.function,
+            })
+            .collect(),
     }
 }
 
@@ -44,12 +55,32 @@ fn lower_function(function: &hir::Function, program: &hir::Program) -> mir::Func
         program,
         defs: program.defs(),
         ret_ty: function.ret_ty.clone(),
+        function_name: function.name.clone(),
+        ensures: function.ensures.clone(),
+        result_local: function.result_local,
         locals,
         scopes: Vec::new(),
         loop_stack: Vec::new(),
     };
     let mut body = Vec::new();
-    lowerer.lower_stmts(&function.body, &mut body);
+    lowerer.lower_check_clauses(&function.requires, CheckKind::Requires, &mut body);
+    match function.body.as_slice() {
+        [
+            HirStmt::Block {
+                locals,
+                body: stmts,
+            },
+        ] => {
+            lowerer.push_scope_locals(locals);
+            lowerer.lower_stmts(stmts, &mut body);
+            lowerer.lower_ensures_checks(&mut body);
+            lowerer.pop_scope_into(&mut body);
+        }
+        _ => {
+            lowerer.lower_stmts(&function.body, &mut body);
+            lowerer.lower_ensures_checks(&mut body);
+        }
+    }
     mir::Function {
         name: function.name.clone(),
         params: function.params.clone(),
@@ -79,6 +110,9 @@ struct Lowerer<'a> {
     program: &'a hir::Program,
     defs: TypeDefs<'a>,
     ret_ty: Ty,
+    function_name: String,
+    ensures: Vec<hir::Clause>,
+    result_local: Option<LocalId>,
     locals: Vec<mir::Local>,
     scopes: Vec<ScopeCtx>,
     loop_stack: Vec<LoopCtx>,
@@ -569,19 +603,33 @@ impl<'a> Lowerer<'a> {
                 local: ret_tmp,
                 value: rv,
             });
+            if let Some(result_local) = self.result_local {
+                out.push(Stmt::Assign {
+                    local: result_local,
+                    value: RValue::Copy(Operand::Local(ret_tmp)),
+                });
+            }
             self.pop_scope_into(out);
+            self.lower_ensures_checks(out);
             self.emit_drops_from(out, 0);
             out.push(Stmt::Return {
                 value: Some(Operand::Local(ret_tmp)),
                 span,
             });
         } else {
+            self.lower_ensures_checks(out);
             self.emit_drops_from(out, 0);
             out.push(Stmt::Return { value: None, span });
         }
     }
 
-    fn lower_while(&mut self, cond: &Expr, body: &[HirStmt], out: &mut Vec<Stmt>) {
+    fn lower_while(
+        &mut self,
+        cond: &Expr,
+        invariants: &[hir::Clause],
+        body: &[HirStmt],
+        out: &mut Vec<Stmt>,
+    ) {
         let boundary = self.scopes.len();
         self.push_raw_scope(Vec::new());
         self.loop_stack.push(LoopCtx {
@@ -589,6 +637,7 @@ impl<'a> Lowerer<'a> {
             continue_boundary: boundary + 1,
         });
         let mut loop_body = Vec::new();
+        self.lower_check_clauses(invariants, CheckKind::Invariant, &mut loop_body);
         let cond_op = self.lower_condition(cond, &mut loop_body);
         let neg = self.hidden_temp(Ty::Bool, cond.span);
         loop_body.push(Stmt::Assign {
@@ -615,6 +664,7 @@ impl<'a> Lowerer<'a> {
         var: LocalId,
         start: &Expr,
         end: &Expr,
+        invariants: &[hir::Clause],
         body: &[HirStmt],
         loop_id: u32,
         out: &mut Vec<Stmt>,
@@ -643,6 +693,7 @@ impl<'a> Lowerer<'a> {
             continue_boundary: boundary + 1,
         });
         let mut body_mir = Vec::new();
+        self.lower_check_clauses(invariants, CheckKind::Invariant, &mut body_mir);
         self.lower_stmts(body, &mut body_mir);
         self.loop_stack.pop();
         out.push(Stmt::ForRange {
@@ -659,6 +710,7 @@ impl<'a> Lowerer<'a> {
         &mut self,
         var: LocalId,
         iterable: &Expr,
+        invariants: &[hir::Clause],
         body: &[HirStmt],
         loop_id: u32,
         out: &mut Vec<Stmt>,
@@ -691,6 +743,7 @@ impl<'a> Lowerer<'a> {
             continue_boundary: boundary + 1,
         });
         let mut body_mir = Vec::new();
+        self.lower_check_clauses(invariants, CheckKind::Invariant, &mut body_mir);
         self.lower_stmts(body, &mut body_mir);
         self.loop_stack.pop();
         out.push(Stmt::ForList {
@@ -756,6 +809,35 @@ impl<'a> Lowerer<'a> {
         });
     }
 
+    fn lower_check_clauses(
+        &mut self,
+        clauses: &[hir::Clause],
+        kind: CheckKind,
+        out: &mut Vec<Stmt>,
+    ) {
+        for clause in clauses {
+            self.push_raw_scope(Vec::new());
+            let lowered = self.lower_expr(&clause.expr, out);
+            let cond = self.into_copy(lowered);
+            out.push(Stmt::Check(Check {
+                kind,
+                cond,
+                span: clause.span,
+                function: self.function_name.clone(),
+                clause: clause.text.clone(),
+            }));
+            self.pop_scope_into(out);
+        }
+    }
+
+    fn lower_ensures_checks(&mut self, out: &mut Vec<Stmt>) {
+        if self.ensures.is_empty() {
+            return;
+        }
+        let clauses = self.ensures.clone();
+        self.lower_check_clauses(&clauses, CheckKind::Ensures, out);
+    }
+
     fn lower_stmts(&mut self, stmts: &[HirStmt], out: &mut Vec<Stmt>) {
         for stmt in stmts {
             self.lower_stmt(stmt, out);
@@ -794,20 +876,26 @@ impl<'a> Lowerer<'a> {
                     else_body: else_mir,
                 });
             }
-            HirStmt::While { cond, body } => self.lower_while(cond, body, out),
+            HirStmt::While {
+                cond,
+                invariants,
+                body,
+            } => self.lower_while(cond, invariants, body, out),
             HirStmt::For {
                 var,
                 start,
                 end,
+                invariants,
                 body,
                 loop_id,
-            } => self.lower_for_range(*var, start, end, body, *loop_id, out),
+            } => self.lower_for_range(*var, start, end, invariants, body, *loop_id, out),
             HirStmt::ForList {
                 var,
                 iterable,
+                invariants,
                 body,
                 loop_id,
-            } => self.lower_for_list(*var, iterable, body, *loop_id, out),
+            } => self.lower_for_list(*var, iterable, invariants, body, *loop_id, out),
             HirStmt::Match {
                 scrutinee,
                 arms,
@@ -830,6 +918,19 @@ impl<'a> Lowerer<'a> {
                     .unwrap_or(0);
                 self.emit_drops_from(out, boundary);
                 out.push(Stmt::Continue(*span));
+            }
+            HirStmt::Assert { cond, text, span } => {
+                self.push_raw_scope(Vec::new());
+                let lowered = self.lower_expr(cond, out);
+                let cond = self.into_copy(lowered);
+                out.push(Stmt::Check(Check {
+                    kind: CheckKind::Assert,
+                    cond,
+                    span: *span,
+                    function: self.function_name.clone(),
+                    clause: text.clone(),
+                }));
+                self.pop_scope_into(out);
             }
         }
     }

@@ -1,0 +1,2 @@
+bad: ensures `result == x + 1`: failed
+summary: 0 proved, 1 failed, 0 unknown

@@ -411,16 +411,32 @@ impl Checker<'_> {
                     continues,
                 }
             }
-            Stmt::While { cond, body } => self.check_while(cond, body, state),
+            Stmt::While {
+                cond,
+                invariants,
+                body,
+            } => self.check_while(cond, invariants, body, state),
             Stmt::For {
-                start, end, body, ..
+                start,
+                end,
+                invariants,
+                body,
+                ..
             } => {
                 let mut state = state;
                 self.check_expr(start, &mut state, false);
                 self.check_expr(end, &mut state, false);
-                self.check_loop_body(body, state)
+                for invariant in invariants {
+                    self.check_expr(&invariant.expr, &mut state, false);
+                }
+                self.check_loop_body(invariants, body, state)
             }
-            Stmt::ForList { iterable, body, .. } => self.check_for_list(iterable, body, state),
+            Stmt::ForList {
+                iterable,
+                invariants,
+                body,
+                ..
+            } => self.check_for_list(iterable, invariants, body, state),
             Stmt::Match {
                 scrutinee,
                 arms,
@@ -442,15 +458,29 @@ impl Checker<'_> {
                     continues: vec![state],
                 }
             }
+            Stmt::Assert { cond, .. } => {
+                let mut state = state;
+                self.check_expr(cond, &mut state, false);
+                Outcome::normal(state)
+            }
         }
     }
 
-    fn check_while(&mut self, cond: &Expr, body: &[Stmt], state: State) -> Outcome {
+    fn check_while(
+        &mut self,
+        cond: &Expr,
+        invariants: &[hir::Clause],
+        body: &[Stmt],
+        state: State,
+    ) -> Outcome {
         let saved_emit = self.emit;
         self.emit = false;
         let mut entry = state.clone();
         loop {
             let mut cstate = entry.clone();
+            for invariant in invariants {
+                self.check_expr(&invariant.expr, &mut cstate, false);
+            }
             self.check_expr(cond, &mut cstate, false);
             let body_out = self.stmts_outcome(body, cstate.clone());
             let mut next = merge(&entry, &cstate);
@@ -468,6 +498,9 @@ impl Checker<'_> {
         }
         self.emit = saved_emit;
         let mut cstate = entry.clone();
+        for invariant in invariants {
+            self.check_expr(&invariant.expr, &mut cstate, false);
+        }
         self.check_expr(cond, &mut cstate, false);
         let body_out = self.stmts_outcome(body, cstate.clone());
         let mut after = merge(&entry, &cstate);
@@ -483,12 +516,21 @@ impl Checker<'_> {
         Outcome::normal(after)
     }
 
-    fn check_loop_body(&mut self, body: &[Stmt], state: State) -> Outcome {
+    fn check_loop_body(
+        &mut self,
+        invariants: &[hir::Clause],
+        body: &[Stmt],
+        state: State,
+    ) -> Outcome {
         let saved_emit = self.emit;
         self.emit = false;
         let mut entry = state.clone();
         loop {
-            let body_out = self.stmts_outcome(body, entry.clone());
+            let mut iter_state = entry.clone();
+            for invariant in invariants {
+                self.check_expr(&invariant.expr, &mut iter_state, false);
+            }
+            let body_out = self.stmts_outcome(body, iter_state);
             let mut next = entry.clone();
             if let Some(s) = &body_out.normal {
                 next = merge(&next, s);
@@ -503,7 +545,11 @@ impl Checker<'_> {
             entry = next;
         }
         self.emit = saved_emit;
-        let body_out = self.stmts_outcome(body, entry.clone());
+        let mut iter_state = entry.clone();
+        for invariant in invariants {
+            self.check_expr(&invariant.expr, &mut iter_state, false);
+        }
+        let body_out = self.stmts_outcome(body, iter_state);
         let mut after = entry;
         if let Some(s) = &body_out.normal {
             after = merge(&after, s);
@@ -517,7 +563,13 @@ impl Checker<'_> {
         Outcome::normal(after)
     }
 
-    fn check_for_list(&mut self, iterable: &Expr, body: &[Stmt], state: State) -> Outcome {
+    fn check_for_list(
+        &mut self,
+        iterable: &Expr,
+        invariants: &[hir::Clause],
+        body: &[Stmt],
+        state: State,
+    ) -> Outcome {
         let mut state = state;
         let mut borrowed_list: Option<u32> = None;
         if let ExprKind::Local(id) = &iterable.kind {
@@ -531,7 +583,11 @@ impl Checker<'_> {
         self.emit = false;
         let mut entry = state.clone();
         loop {
-            let body_out = self.stmts_outcome(body, entry.clone());
+            let mut iter_state = entry.clone();
+            for invariant in invariants {
+                self.check_expr(&invariant.expr, &mut iter_state, false);
+            }
+            let body_out = self.stmts_outcome(body, iter_state);
             let mut next = entry.clone();
             if let Some(s) = &body_out.normal {
                 next = merge(&next, s);
@@ -546,7 +602,11 @@ impl Checker<'_> {
             entry = next;
         }
         self.emit = saved_emit;
-        let body_out = self.stmts_outcome(body, entry.clone());
+        let mut iter_state = entry.clone();
+        for invariant in invariants {
+            self.check_expr(&invariant.expr, &mut iter_state, false);
+        }
+        let body_out = self.stmts_outcome(body, iter_state);
         let mut after = merge(&state, &entry);
         if let Some(s) = &body_out.normal {
             after = merge(&after, s);

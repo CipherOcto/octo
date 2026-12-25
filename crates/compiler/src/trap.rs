@@ -1,9 +1,10 @@
-//! Shared runtime trap descriptions for native code and the HIR interpreter.
+//! Shared runtime trap descriptions for native code and the MIR interpreter.
 //!
 //! Both execution paths format failures with [`Trap::message`], so oracle
 //! tests can compare the exact failure text, location, and kind.
 
 use crate::diag::Span;
+use crate::mir::CheckKind;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TrapKind {
@@ -16,6 +17,10 @@ pub enum TrapKind {
     OverflowDiv,
     OverflowRem,
     IndexOutOfBounds,
+    Requires,
+    Ensures,
+    Invariant,
+    Assert,
 }
 
 impl TrapKind {
@@ -30,6 +35,10 @@ impl TrapKind {
             TrapKind::OverflowDiv => "integer overflow in `/`",
             TrapKind::OverflowRem => "integer overflow in `%`",
             TrapKind::IndexOutOfBounds => "list index out of bounds",
+            TrapKind::Requires => "requires clause failed",
+            TrapKind::Ensures => "ensures clause failed",
+            TrapKind::Invariant => "invariant clause failed",
+            TrapKind::Assert => "assertion failed",
         }
     }
 }
@@ -38,18 +47,92 @@ impl TrapKind {
 pub struct Trap {
     pub kind: TrapKind,
     pub span: Span,
+    /// Clause-specific description for contract/assert failures; `None` for
+    /// the fixed arithmetic/bounds traps.
+    pub detail: Option<String>,
 }
 
 impl Trap {
     pub fn new(kind: TrapKind, span: Span) -> Self {
-        Self { kind, span }
+        Self {
+            kind,
+            span,
+            detail: None,
+        }
+    }
+
+    /// Construct a failed contract, loop-invariant, or assertion check.
+    pub fn check(kind: CheckKind, span: Span, function: &str, clause: &str) -> Self {
+        let trap_kind = match kind {
+            CheckKind::Requires => TrapKind::Requires,
+            CheckKind::Ensures => TrapKind::Ensures,
+            CheckKind::Invariant => TrapKind::Invariant,
+            CheckKind::Assert => TrapKind::Assert,
+        };
+        Self {
+            kind: trap_kind,
+            span,
+            detail: Some(check_description(kind, function, clause)),
+        }
+    }
+
+    pub fn description(&self) -> &str {
+        self.detail
+            .as_deref()
+            .unwrap_or_else(|| self.kind.description())
     }
 
     /// Source-located runtime error line without a trailing newline:
     /// `<source>:<line>:<col>: runtime error: <description>`.
     pub fn message(&self, source_name: &str) -> String {
-        trap_message(source_name, self.span, self.kind)
+        format!(
+            "{}:{}:{}: runtime error: {}",
+            source_name,
+            self.span.line,
+            self.span.col,
+            self.description()
+        )
     }
+}
+
+/// Clause-specific failure description shared by native checks and the
+/// interpreter.
+pub fn check_description(kind: CheckKind, function: &str, clause: &str) -> String {
+    match kind {
+        CheckKind::Requires => {
+            format!("requires clause `{clause}` failed in function `{function}`")
+        }
+        CheckKind::Ensures => {
+            format!("ensures clause `{clause}` failed in function `{function}`")
+        }
+        CheckKind::Invariant => {
+            format!("invariant clause `{clause}` failed in function `{function}`")
+        }
+        CheckKind::Assert => {
+            if clause.is_empty() {
+                "assertion failed".to_string()
+            } else {
+                format!("assertion `{clause}` failed")
+            }
+        }
+    }
+}
+
+/// Full source-located message for a lowered check, used by LLVM emission.
+pub fn check_message(
+    source_name: &str,
+    span: Span,
+    kind: CheckKind,
+    function: &str,
+    clause: &str,
+) -> String {
+    format!(
+        "{}:{}:{}: runtime error: {}",
+        source_name,
+        span.line,
+        span.col,
+        check_description(kind, function, clause)
+    )
 }
 
 pub fn trap_message(source_name: &str, span: Span, kind: TrapKind) -> String {

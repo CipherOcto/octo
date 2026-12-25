@@ -1,0 +1,9 @@
+def double(x: Int) -> Int:
+    return x * 2
+
+test "doubles":
+    assert double(3) == 6
+
+test "contract checks pass":
+    x = 4
+    assert x + 1 == 5

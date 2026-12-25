@@ -1,0 +1,8 @@
+def add(a: Int, b: Int) -> Int:
+    ensures result == a + b
+    return a + b
+
+def main():
+    x = add(2, 3)
+    assert x == 5
+    print(x)

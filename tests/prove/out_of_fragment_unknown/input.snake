@@ -1,0 +1,13 @@
+def square(x: Int) -> Int:
+    ensures result >= 0
+    return x * x
+
+def ident(x: Int) -> Int:
+    ensures result == x
+    return helper(x)
+
+def helper(x: Int) -> Int:
+    return x
+
+def main():
+    print(square(3))

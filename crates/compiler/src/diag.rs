@@ -3,13 +3,23 @@
 /// A 1-based source location. Columns count Unicode scalar values.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Span {
+    /// Index into the program's source table (0 for single-file compilation).
+    pub source: u32,
     pub line: u32,
     pub col: u32,
 }
 
 impl Span {
     pub const fn new(line: u32, col: u32) -> Self {
-        Self { line, col }
+        Self {
+            source: 0,
+            line,
+            col,
+        }
+    }
+
+    pub const fn with_source(source: u32, line: u32, col: u32) -> Self {
+        Self { source, line, col }
     }
 }
 
@@ -23,6 +33,7 @@ impl Span {
 /// - `E0005`: control-flow placement error (`break`/`continue` outside a loop)
 /// - `E0006`: ownership/borrow error (use after move, borrow conflict)
 /// - `E0007`: match pattern error (duplicate or non-exhaustive arms)
+/// - `E0008`: import error (missing file, cycle, or unsupported import)
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Code {
     Syntax,
@@ -32,6 +43,7 @@ pub enum Code {
     Control,
     Ownership,
     Match,
+    Import,
 }
 
 impl Code {
@@ -44,6 +56,7 @@ impl Code {
             Code::Control => "E0005",
             Code::Ownership => "E0006",
             Code::Match => "E0007",
+            Code::Import => "E0008",
         }
     }
 }
@@ -81,6 +94,17 @@ impl Diagnostic {
     ///
     /// The `help:` line is omitted when there is no hint.
     pub fn render(&self, path: &str) -> String {
+        self.render_with_sources(&[path.to_string()])
+    }
+
+    /// Render choosing the source path from the span's source id when the
+    /// program was compiled from multiple files.
+    pub fn render_with_sources(&self, sources: &[String]) -> String {
+        let path = sources
+            .get(self.span.source as usize)
+            .map(String::as_str)
+            .or_else(|| sources.first().map(String::as_str))
+            .unwrap_or("<unknown>");
         let mut out = String::new();
         out.push_str(&format!(
             "error[{}]: {}\n  --> {}:{}:{}\n",

@@ -1,0 +1,4 @@
+inc: ensures `result == x + 1`: proved
+clamp: ensures `lo <= result and result <= hi`: proved
+flip: ensures `result != p`: proved
+summary: 3 proved, 0 failed, 0 unknown

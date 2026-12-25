@@ -1,0 +1,4 @@
+import "b.snake"
+
+def a() -> Int:
+    return 1

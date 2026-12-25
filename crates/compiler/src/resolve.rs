@@ -49,7 +49,7 @@ struct FuncSig {
 
 /// Resolve names and check types, returning a typed HIR program or every
 /// diagnostic found, sorted by source location.
-pub fn resolve(program: &Program, source_name: &str) -> Result<hir::Program, Vec<Diagnostic>> {
+pub fn resolve(program: &Program, sources: &[String]) -> Result<hir::Program, Vec<Diagnostic>> {
     let mut diags: Vec<Diagnostic> = Vec::new();
 
     let reserved: HashSet<&str> = [
@@ -242,34 +242,41 @@ pub fn resolve(program: &Program, source_name: &str) -> Result<hir::Program, Vec
         });
     }
 
-    let Some(&main_id) = by_name.get("main") else {
-        diags.push(
-            Diagnostic::new(Code::Name, Span::new(1, 1), "missing `main` function")
-                .with_hint("define `def main():`"),
-        );
-        return Err(diags);
+    let synthetic_main = !by_name.contains_key("main") && !program.tests.is_empty();
+    let main_id = match by_name.get("main") {
+        Some(&id) => {
+            let main_sig = &sigs[id as usize];
+            if !main_sig.params.is_empty() {
+                diags.push(
+                    Diagnostic::new(
+                        Code::Name,
+                        main_sig.params[0].span,
+                        "`main` must take no parameters",
+                    )
+                    .with_hint("define `def main():`"),
+                );
+            }
+            if main_sig.ret_ty != Ty::None {
+                diags.push(
+                    Diagnostic::new(
+                        Code::Type,
+                        main_sig.ret_span.unwrap_or(main_sig.name_span),
+                        "`main` must return None",
+                    )
+                    .with_hint("remove the return annotation from `main`"),
+                );
+            }
+            id
+        }
+        None if synthetic_main => u32::MAX,
+        None => {
+            diags.push(
+                Diagnostic::new(Code::Name, Span::new(1, 1), "missing `main` function")
+                    .with_hint("define `def main():`"),
+            );
+            return Err(diags);
+        }
     };
-    let main_sig = &sigs[main_id as usize];
-    if !main_sig.params.is_empty() {
-        diags.push(
-            Diagnostic::new(
-                Code::Name,
-                main_sig.params[0].span,
-                "`main` must take no parameters",
-            )
-            .with_hint("define `def main():`"),
-        );
-    }
-    if main_sig.ret_ty != Ty::None {
-        diags.push(
-            Diagnostic::new(
-                Code::Type,
-                main_sig.ret_span.unwrap_or(main_sig.name_span),
-                "`main` must return None",
-            )
-            .with_hint("remove the return annotation from `main`"),
-        );
-    }
 
     let mut hir_functions = Vec::new();
     for (index, function) in program.functions.iter().enumerate() {
@@ -287,6 +294,8 @@ pub fn resolve(program: &Program, source_name: &str) -> Result<hir::Program, Vec
             defs,
             struct_names: &struct_names,
             enum_names: &enum_names,
+            in_ensures: false,
+            has_result: false,
         };
 
         let mut param_ids = Vec::new();
@@ -317,6 +326,36 @@ pub fn resolve(program: &Program, source_name: &str) -> Result<hir::Program, Vec
             );
             param_ids.push(id);
         }
+        let requires = ctx.resolve_clauses(&function.requires, "requires");
+
+        let result_local =
+            if !function.ensures.is_empty() && matches!(sig.ret_ty, Ty::Int | Ty::Bool) {
+                let id = ctx.declare(
+                    "result",
+                    sig.ret_ty.clone(),
+                    function.name_span,
+                    LocalKind::Local,
+                    true,
+                );
+                ctx.push_scope();
+                ctx.scopes
+                    .last_mut()
+                    .expect("scope stack is never empty")
+                    .names
+                    .insert("result".to_string(), id);
+                Some(id)
+            } else {
+                None
+            };
+        ctx.in_ensures = true;
+        ctx.has_result = result_local.is_some();
+        let ensures = ctx.resolve_clauses(&function.ensures, "ensures");
+        ctx.in_ensures = false;
+        ctx.has_result = false;
+        if result_local.is_some() {
+            ctx.pop_scope();
+        }
+
         let body = ctx.resolve_stmts(&function.body);
         let root_locals = ctx
             .scopes
@@ -351,18 +390,95 @@ pub fn resolve(program: &Program, source_name: &str) -> Result<hir::Program, Vec
             name: function.name.clone(),
             params: param_ids,
             ret_ty: sig.ret_ty.clone(),
+            result_local,
+            requires,
+            ensures,
             locals,
             body,
         });
     }
 
+    let main_id = if synthetic_main {
+        let id = hir_functions.len() as FunctionId;
+        hir_functions.push(hir::Function {
+            name: "main".to_string(),
+            params: Vec::new(),
+            ret_ty: Ty::None,
+            result_local: None,
+            requires: Vec::new(),
+            ensures: Vec::new(),
+            locals: Vec::new(),
+            body: Vec::new(),
+        });
+        id
+    } else {
+        main_id
+    };
+
+    let mut hir_tests = Vec::new();
+    let mut seen_tests = HashSet::new();
+    for (index, test) in program.tests.iter().enumerate() {
+        if !seen_tests.insert(test.name.clone()) {
+            diags.push(
+                Diagnostic::new(
+                    Code::Name,
+                    test.name_span,
+                    format!("duplicate test name `{}`", test.name),
+                )
+                .with_hint("test names must be unique within a program"),
+            );
+        }
+        let mut ctx = FnCtx {
+            ret_ty: Ty::None,
+            locals: Vec::new(),
+            scopes: vec![Scope::default()],
+            loop_depth: 0,
+            loop_counter: 0,
+            diags: &mut diags,
+            by_name: &by_name,
+            sigs: &sigs,
+            defs,
+            struct_names: &struct_names,
+            enum_names: &enum_names,
+            in_ensures: false,
+            has_result: false,
+        };
+        let body = ctx.resolve_stmts(&test.body);
+        let root_locals = ctx
+            .scopes
+            .first()
+            .map(|scope| scope.locals.clone())
+            .unwrap_or_default();
+        let locals = ctx.locals;
+        let function_id = hir_functions.len() as FunctionId;
+        hir_functions.push(hir::Function {
+            name: format!("__snake_test_{index}"),
+            params: Vec::new(),
+            ret_ty: Ty::None,
+            result_local: None,
+            requires: Vec::new(),
+            ensures: Vec::new(),
+            locals,
+            body: vec![hir::Stmt::Block {
+                locals: root_locals,
+                body,
+            }],
+        });
+        hir_tests.push(hir::TestDef {
+            name: test.name.clone(),
+            name_span: test.name_span,
+            function: function_id,
+        });
+    }
+
     if diags.is_empty() {
         Ok(hir::Program {
-            source_name: source_name.to_string(),
+            sources: sources.to_vec(),
             structs,
             enums,
             functions: hir_functions,
             main: main_id,
+            tests: hir_tests,
         })
     } else {
         diags.sort_by_key(|d| (d.span, d.code.as_str()));
@@ -388,9 +504,40 @@ struct FnCtx<'a> {
     defs: TypeDefs<'a>,
     struct_names: &'a HashSet<String>,
     enum_names: &'a HashSet<String>,
+    in_ensures: bool,
+    has_result: bool,
 }
 
 impl<'a> FnCtx<'a> {
+    fn resolve_clauses(&mut self, clauses: &[ast::Clause], keyword: &str) -> Vec<hir::Clause> {
+        let mut out = Vec::new();
+        for clause in clauses {
+            let Some(expr) = self.resolve_expr(&clause.expr, Some(&Ty::Bool)) else {
+                continue;
+            };
+            if expr.ty != Ty::Bool {
+                self.diags.push(
+                    Diagnostic::new(
+                        Code::Type,
+                        expr.span,
+                        format!(
+                            "`{keyword}` clause must be Bool, found `{}`",
+                            expr.ty.display()
+                        ),
+                    )
+                    .with_hint("contracts and invariants are boolean expressions"),
+                );
+                continue;
+            }
+            out.push(hir::Clause {
+                span: clause.span,
+                text: format_clause(&clause.expr),
+                expr,
+            });
+        }
+        out
+    }
+
     fn lookup(&self, name: &str) -> Option<LocalId> {
         for scope in self.scopes.iter().rev() {
             if let Some(id) = scope.names.get(name) {
@@ -652,7 +799,11 @@ impl<'a> FnCtx<'a> {
                     else_body: else_lowered,
                 })
             }
-            Stmt::While { cond, body } => {
+            Stmt::While {
+                cond,
+                invariants,
+                body,
+            } => {
                 let cond = self.resolve_expr(cond, None);
                 if let Some(cond_expr) = &cond
                     && cond_expr.ty != Ty::Bool
@@ -669,12 +820,14 @@ impl<'a> FnCtx<'a> {
                         .with_hint("comparisons and boolean operators produce Bool"),
                     );
                 }
+                let invariants = self.resolve_clauses(invariants, "invariant");
                 self.loop_depth += 1;
                 let lowered_body = self.resolve_block(body);
                 self.loop_depth -= 1;
                 cond.filter(|c| c.ty == Ty::Bool)
                     .map(|cond| hir::Stmt::While {
                         cond,
+                        invariants,
                         body: lowered_body,
                     })
             }
@@ -683,6 +836,7 @@ impl<'a> FnCtx<'a> {
                 var_span,
                 start,
                 end,
+                invariants,
                 body,
             } => {
                 let start = self.resolve_expr(start, None);
@@ -706,6 +860,7 @@ impl<'a> FnCtx<'a> {
                 }
                 self.push_scope();
                 let var_id = self.declare(var, Ty::Int, *var_span, LocalKind::Local, false);
+                let invariants = self.resolve_clauses(invariants, "invariant");
                 self.loop_depth += 1;
                 let lowered_body = self.resolve_block(body);
                 self.loop_depth -= 1;
@@ -720,6 +875,7 @@ impl<'a> FnCtx<'a> {
                         var: var_id,
                         start,
                         end,
+                        invariants,
                         body: lowered_body,
                         loop_id,
                     }),
@@ -730,6 +886,7 @@ impl<'a> FnCtx<'a> {
                 var,
                 var_span,
                 iterable,
+                invariants,
                 body,
             } => {
                 let iterable = self.resolve_expr(iterable, None);
@@ -773,6 +930,7 @@ impl<'a> FnCtx<'a> {
                 }
                 self.push_scope();
                 let var_id = self.declare(var, elem_ty.clone(), *var_span, LocalKind::Local, false);
+                let invariants = self.resolve_clauses(invariants, "invariant");
                 self.loop_depth += 1;
                 let lowered_body = self.resolve_block(body);
                 self.loop_depth -= 1;
@@ -783,6 +941,7 @@ impl<'a> FnCtx<'a> {
                     iterable.map(|iterable| hir::Stmt::ForList {
                         var: var_id,
                         iterable,
+                        invariants,
                         body: lowered_body,
                         loop_id,
                     })
@@ -816,6 +975,29 @@ impl<'a> FnCtx<'a> {
                 } else {
                     Some(hir::Stmt::Continue(*span))
                 }
+            }
+            Stmt::Assert { cond, span } => {
+                let text = format_clause(cond);
+                let cond = self.resolve_expr(cond, Some(&Ty::Bool));
+                if let Some(expr) = &cond
+                    && expr.ty != Ty::Bool
+                {
+                    self.diags.push(
+                        Diagnostic::new(
+                            Code::Type,
+                            expr.span,
+                            format!("`assert` requires Bool, found `{}`", expr.ty.display()),
+                        )
+                        .with_hint("assertions are boolean expressions"),
+                    );
+                    return None;
+                }
+                cond.filter(|e| e.ty == Ty::Bool)
+                    .map(|cond| hir::Stmt::Assert {
+                        cond,
+                        text,
+                        span: *span,
+                    })
             }
         }
     }
@@ -1095,10 +1277,25 @@ impl<'a> FnCtx<'a> {
                     );
                     None
                 } else {
-                    self.diags.push(
-                        Diagnostic::new(Code::Name, *span, format!("unknown variable `{name}`"))
+                    if name == "result" && self.in_ensures && !self.has_result {
+                        self.diags.push(
+                            Diagnostic::new(
+                                Code::Type,
+                                *span,
+                                "`result` is only available in `ensures` when the return type is Int or Bool",
+                            )
+                            .with_hint("use `result` only in Int/Bool functions"),
+                        );
+                    } else {
+                        self.diags.push(
+                            Diagnostic::new(
+                                Code::Name,
+                                *span,
+                                format!("unknown variable `{name}`"),
+                            )
                             .with_hint("assign to it before use"),
-                    );
+                        );
+                    }
                     None
                 }
             }
@@ -2480,6 +2677,94 @@ fn map_binop(op: AstBinOp) -> BinOp {
     }
 }
 
+fn format_clause(expr: &Expr) -> String {
+    format_ast_expr(expr, 0)
+}
+
+fn ast_binop_parts(op: &AstBinOp) -> (u8, &'static str) {
+    match op {
+        AstBinOp::Or => (1, "or"),
+        AstBinOp::And => (2, "and"),
+        AstBinOp::Eq => (3, "=="),
+        AstBinOp::Ne => (3, "!="),
+        AstBinOp::Lt => (3, "<"),
+        AstBinOp::Le => (3, "<="),
+        AstBinOp::Gt => (3, ">"),
+        AstBinOp::Ge => (3, ">="),
+        AstBinOp::Add => (4, "+"),
+        AstBinOp::Sub => (4, "-"),
+        AstBinOp::Mul => (5, "*"),
+        AstBinOp::Div => (5, "/"),
+        AstBinOp::Mod => (5, "%"),
+    }
+}
+
+fn format_ast_expr(expr: &Expr, parent_prec: u8) -> String {
+    let (text, prec) = match expr {
+        Expr::Int(value, _) => (value.to_string(), 8),
+        Expr::Bool(value, _) => (value.to_string(), 8),
+        Expr::Str(value, _) => (format!("{value:?}"), 8),
+        Expr::Ident(name, _) => (name.clone(), 8),
+        Expr::Unary { op, expr, .. } => match op {
+            AstUnaryOp::Neg => {
+                let inner = format_ast_expr(expr, 6);
+                (format!("-{inner}"), 6)
+            }
+            AstUnaryOp::Not => {
+                let inner = format_ast_expr(expr, 6);
+                (format!("not {inner}"), 6)
+            }
+        },
+        Expr::Binary { op, lhs, rhs, .. } => {
+            let (p, symbol) = ast_binop_parts(op);
+            let left = format_ast_expr(lhs, p);
+            let right_prec = if matches!(op, AstBinOp::Sub | AstBinOp::Div | AstBinOp::Mod) {
+                p
+            } else {
+                p.saturating_add(1)
+            };
+            let right = format_ast_expr(rhs, right_prec);
+            (format!("{left} {symbol} {right}"), p)
+        }
+        Expr::Call(call) => {
+            let args: Vec<String> = call
+                .args
+                .iter()
+                .map(|arg| format_ast_expr(arg, 0))
+                .collect();
+            (format!("{}({})", call.callee, args.join(", ")), 7)
+        }
+        Expr::MethodCall {
+            receiver,
+            method,
+            args,
+            ..
+        } => {
+            let base = format_ast_expr(receiver, 7);
+            let args: Vec<String> = args.iter().map(|arg| format_ast_expr(arg, 0)).collect();
+            (format!("{base}.{method}({})", args.join(", ")), 7)
+        }
+        Expr::Field { base, field, .. } => {
+            let base = format_ast_expr(base, 7);
+            (format!("{base}.{field}"), 7)
+        }
+        Expr::Index { base, index, .. } => {
+            let base = format_ast_expr(base, 7);
+            let index = format_ast_expr(index, 0);
+            (format!("{base}[{index}]"), 7)
+        }
+        Expr::ListLit { items, .. } => {
+            let items: Vec<String> = items.iter().map(|item| format_ast_expr(item, 0)).collect();
+            (format!("[{}]", items.join(", ")), 8)
+        }
+    };
+    if prec < parent_prec {
+        format!("({text})")
+    } else {
+        text
+    }
+}
+
 fn always_returns(stmts: &[hir::Stmt]) -> bool {
     stmts.iter().any(stmt_returns)
 }
@@ -2509,7 +2794,7 @@ mod tests {
     fn resolve_str(source: &str) -> Result<hir::Program, Vec<Diagnostic>> {
         let tokens = lexer::lex(source).unwrap_or_else(|e| panic!("lex failed: {e:?}"));
         let program = parser::parse(&tokens).unwrap_or_else(|e| panic!("parse failed: {e:?}"));
-        resolve(&program, "<test>")
+        resolve(&program, &["<test>".to_string()])
     }
 
     #[test]
@@ -2561,6 +2846,59 @@ mod tests {
             resolve_str("struct Node:\n    next: Option[Node]\n\ndef main():\n    return\n")
                 .unwrap_err();
         assert!(diags.iter().any(|d| d.message.contains("recursive type")));
+    }
+
+    #[test]
+    fn resolves_contracts_invariants_asserts_and_tests() {
+        let hir = resolve_str(
+            "def inc(x: Int) -> Int:\n    requires x >= 0\n    ensures result == x + 1\n    while x < 0:\n        invariant x <= 0\n        x = x + 1\n    assert x >= 0\n    return x + 1\n\ntest \"inc works\":\n    assert inc(1) == 2\n",
+        )
+        .unwrap();
+        let f = &hir.functions[0];
+        assert_eq!(f.requires.len(), 1);
+        assert_eq!(f.requires[0].text, "x >= 0");
+        assert_eq!(f.ensures.len(), 1);
+        assert_eq!(f.ensures[0].text, "result == x + 1");
+        assert!(f.result_local.is_some());
+        assert_eq!(hir.tests.len(), 1);
+        assert_eq!(hir.tests[0].name, "inc works");
+        assert_eq!(
+            hir.functions[hir.tests[0].function as usize].name,
+            "__snake_test_0"
+        );
+    }
+
+    #[test]
+    fn rejects_non_bool_contracts_and_result_outside_int_ensures() {
+        let diags = resolve_str(
+            "def f(x: Int) -> Int:\n    requires x + 1\n    return x\n\ndef main():\n    print(f(1))\n",
+        )
+        .unwrap_err();
+        assert!(
+            diags
+                .iter()
+                .any(|d| d.code == Code::Type && d.message.contains("must be Bool"))
+        );
+
+        let diags = resolve_str(
+            "def f(s: Str) -> Str:\n    ensures result == s\n    return s\n\ndef main():\n    print(f(\"a\"))\n",
+        )
+        .unwrap_err();
+        assert!(
+            diags
+                .iter()
+                .any(|d| d.message.contains("`result` is only available"))
+        );
+
+        let diags = resolve_str(
+            "def main():\n    return\n\ntest \"a\":\n    assert True\n\ntest \"a\":\n    assert True\n",
+        )
+        .unwrap_err();
+        assert!(
+            diags
+                .iter()
+                .any(|d| d.message.contains("duplicate test name"))
+        );
     }
 
     #[test]

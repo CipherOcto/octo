@@ -1,0 +1,4 @@
+import "lib/missing.snake"
+
+def main():
+    print(1)

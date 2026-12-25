@@ -1,16 +1,18 @@
-//! `snake` command-line driver for the M0 walking skeleton.
+//! `snake` command-line driver for the M3 prototype.
 
 use std::path::PathBuf;
 use std::process::{Command, ExitCode};
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use snake_compiler::borrow;
 use snake_compiler::driver;
 use snake_compiler::interp;
 use snake_compiler::mir::Program;
-use snake_compiler::{compile_to_mir, emit_ll};
+use snake_compiler::prove;
+use snake_compiler::{compile_to_hir, compile_to_mir, emit_ll};
 
 const HELP: &str = "\
-snake — Python-ish systems language prototype (M2)
+snake — Python-ish systems language prototype (M3)
 
 Usage:
   snake <command> [options]
@@ -20,11 +22,13 @@ Commands:
   build <file> [-o <path>]  Compile a native executable (default output: a.out)
   run <file>                Compile and run a native executable
   trace <file>              Run the MIR interpreter; trace events go to stderr
+  test <file>               Run declared `test` blocks deterministically
+  prove <file>              Report proof-lite verdicts for contracts
   emit <file> --emit=ll     Print LLVM IR text and stop
 
 Options:
   -o <path>       Output path for `build`
-  --emit=ll       Stage to emit for `emit` (only `ll` is supported in M2)
+  --emit=ll       Stage to emit for `emit` (only `ll` is supported)
   -h, --help      Show this help
 
 Environment:
@@ -49,6 +53,8 @@ fn main() -> ExitCode {
         "build" => cmd_build(&args[1..]),
         "run" => cmd_run(&args[1..]),
         "trace" => cmd_trace(&args[1..]),
+        "test" => cmd_test(&args[1..]),
+        "prove" => cmd_prove(&args[1..]),
         "emit" => cmd_emit(&args[1..]),
         other => {
             eprintln!("error: unknown command `{other}`");
@@ -125,10 +131,75 @@ fn cmd_trace(args: &[String]) -> ExitCode {
     eprint!("{trace}");
     match result.trap() {
         Some(trap) => {
-            eprintln!("{}", trap.message(&program.source_name));
+            let message = trap.message(program.source_for(trap.span));
+            eprintln!("{message}");
             ExitCode::from(1)
         }
         None => ExitCode::SUCCESS,
+    }
+}
+
+fn cmd_test(args: &[String]) -> ExitCode {
+    let path = match single_file_arg("test", args) {
+        Ok(path) => path,
+        Err(code) => return code,
+    };
+    let program = match load_and_check(path) {
+        Ok(program) => program,
+        Err(code) => return code,
+    };
+    let total = program.tests.len();
+    let mut failed = 0usize;
+    for test in &program.tests {
+        let result = interp::run_function(&program, test.function);
+        match result.trap() {
+            Some(trap) => {
+                failed += 1;
+                let message = trap.message(program.source_for(trap.span));
+                println!("test {} ... FAILED: {message}", test.name);
+            }
+            None => println!("test {} ... ok", test.name),
+        }
+    }
+    println!(
+        "{total} tests, {} passed, {failed} failed",
+        total.saturating_sub(failed)
+    );
+    if failed == 0 {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::from(1)
+    }
+}
+
+fn cmd_prove(args: &[String]) -> ExitCode {
+    let path = match single_file_arg("prove", args) {
+        Ok(path) => path,
+        Err(code) => return code,
+    };
+    let source = match read_source(path) {
+        Ok(source) => source,
+        Err(code) => return code,
+    };
+    let hir = match compile_to_hir(&source, path) {
+        Ok(hir) => hir,
+        Err(error) => {
+            eprint!("{}", error.render());
+            return ExitCode::from(1);
+        }
+    };
+    if let Err(diagnostics) = borrow::check(&hir) {
+        for diagnostic in diagnostics {
+            eprint!("{}", diagnostic.render_with_sources(&hir.sources));
+        }
+        return ExitCode::from(1);
+    }
+    let report = prove::prove(&hir);
+    print!("{}", report.render());
+    if report.has_failed() {
+        ExitCode::from(1)
+    } else {
+        ExitCode::SUCCESS
     }
 }
 
@@ -239,10 +310,8 @@ fn read_source(path: &str) -> Result<String, ExitCode> {
 
 fn load_and_check(path: &str) -> Result<Program, ExitCode> {
     let source = read_source(path)?;
-    compile_to_mir(&source, path).map_err(|diagnostics| {
-        for diagnostic in diagnostics {
-            eprint!("{}", diagnostic.render(path));
-        }
+    compile_to_mir(&source, path).map_err(|error| {
+        eprint!("{}", error.render());
         ExitCode::from(1)
     })
 }

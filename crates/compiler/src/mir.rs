@@ -12,11 +12,13 @@ use crate::hir::{
 };
 
 pub struct Program {
-    pub source_name: String,
+    /// Source paths indexed by [`Span::source`]; entry 0 is the root file.
+    pub sources: Vec<String>,
     pub structs: Vec<StructDef>,
     pub enums: Vec<EnumDef>,
     pub functions: Vec<Function>,
     pub main: FunctionId,
+    pub tests: Vec<TestDef>,
 }
 
 impl Program {
@@ -26,6 +28,40 @@ impl Program {
             enums: &self.enums,
         }
     }
+
+    pub fn source_for(&self, span: Span) -> &str {
+        self.sources
+            .get(span.source as usize)
+            .map(String::as_str)
+            .or_else(|| self.sources.first().map(String::as_str))
+            .unwrap_or("<unknown>")
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TestDef {
+    pub name: String,
+    pub name_span: Span,
+    pub function: FunctionId,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CheckKind {
+    Requires,
+    Ensures,
+    Invariant,
+    Assert,
+}
+
+/// A runtime check injected by contract or assertion lowering.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Check {
+    pub kind: CheckKind,
+    pub cond: Operand,
+    pub span: Span,
+    pub function: String,
+    /// Normalized clause text (or assertion expression text).
+    pub clause: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -193,6 +229,7 @@ pub enum Stmt {
     },
     Break(Span),
     Continue(Span),
+    Check(Check),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

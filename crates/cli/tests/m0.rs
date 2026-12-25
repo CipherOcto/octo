@@ -218,6 +218,8 @@ fn help_lists_only_implemented_options() {
         "build",
         "run",
         "trace <file>",
+        "test <file>",
+        "prove <file>",
         "emit",
         "--emit=ll",
         "-o",

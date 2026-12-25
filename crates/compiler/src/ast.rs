@@ -4,9 +4,41 @@ use crate::diag::Span;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Program {
+    pub imports: Vec<ImportDecl>,
     pub structs: Vec<StructDecl>,
     pub enums: Vec<EnumDecl>,
     pub functions: Vec<Function>,
+    pub tests: Vec<TestDecl>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ImportDecl {
+    pub target: ImportTarget,
+    pub span: Span,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ImportTarget {
+    /// A relative path string, e.g. `import "lib/math.snake"`.
+    File(String),
+    /// The compiler-embedded minimal prelude, written in snake.
+    Prelude,
+}
+
+/// A contract or loop-invariant clause: a single `Bool` expression with its
+/// source span (the clause keyword's span).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Clause {
+    pub span: Span,
+    pub expr: Expr,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TestDecl {
+    pub name: String,
+    pub name_span: Span,
+    pub body: Vec<Stmt>,
+    pub span: Span,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -46,6 +78,8 @@ pub struct Function {
     pub name_span: Span,
     pub params: Vec<Param>,
     pub ret: Option<TypeAnn>,
+    pub requires: Vec<Clause>,
+    pub ensures: Vec<Clause>,
     pub body: Vec<Stmt>,
     pub span: Span,
 }
@@ -91,6 +125,7 @@ pub enum Stmt {
     },
     While {
         cond: Expr,
+        invariants: Vec<Clause>,
         body: Vec<Stmt>,
     },
     ForRange {
@@ -98,12 +133,14 @@ pub enum Stmt {
         var_span: Span,
         start: Expr,
         end: Expr,
+        invariants: Vec<Clause>,
         body: Vec<Stmt>,
     },
     ForList {
         var: String,
         var_span: Span,
         iterable: Expr,
+        invariants: Vec<Clause>,
         body: Vec<Stmt>,
     },
     Match {
@@ -113,6 +150,10 @@ pub enum Stmt {
     },
     Break(Span),
     Continue(Span),
+    Assert {
+        cond: Expr,
+        span: Span,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

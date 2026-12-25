@@ -13,13 +13,42 @@ pub type FunctionId = u32;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Program {
-    /// Source path used in runtime trap messages (exactly as passed to the
-    /// compiler).
-    pub source_name: String,
+    /// Source paths indexed by [`Span::source`]; entry 0 is the root file.
+    pub sources: Vec<String>,
     pub structs: Vec<StructDef>,
     pub enums: Vec<EnumDef>,
     pub functions: Vec<Function>,
     pub main: FunctionId,
+    /// Test blocks in deterministic order; each names a synthetic function
+    /// appended to `functions`.
+    pub tests: Vec<TestDef>,
+}
+
+impl Program {
+    pub fn source_for(&self, span: Span) -> &str {
+        self.sources
+            .get(span.source as usize)
+            .map(String::as_str)
+            .or_else(|| self.sources.first().map(String::as_str))
+            .unwrap_or("<unknown>")
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TestDef {
+    pub name: String,
+    pub name_span: Span,
+    pub function: FunctionId,
+}
+
+/// A resolved contract or loop-invariant clause.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Clause {
+    /// Span of the clause keyword (`requires`, `ensures`, `invariant`).
+    pub span: Span,
+    /// Normalized source-like text used in runtime contract failures.
+    pub text: String,
+    pub expr: Expr,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -122,6 +151,11 @@ pub struct Function {
     /// Local IDs of parameters, in declaration order.
     pub params: Vec<LocalId>,
     pub ret_ty: Ty,
+    /// Hidden local holding the return value for `ensures` when the return
+    /// type is Int or Bool; also used by the proof-lite analyzer.
+    pub result_local: Option<LocalId>,
+    pub requires: Vec<Clause>,
+    pub ensures: Vec<Clause>,
     /// All locals in this function, indexed by [`LocalId`] (including
     /// parameters and loop variables).
     pub locals: Vec<Local>,
@@ -211,6 +245,7 @@ pub enum Stmt {
     },
     While {
         cond: Expr,
+        invariants: Vec<Clause>,
         body: Vec<Stmt>,
     },
     For {
@@ -218,6 +253,7 @@ pub enum Stmt {
         var: LocalId,
         start: Expr,
         end: Expr,
+        invariants: Vec<Clause>,
         body: Vec<Stmt>,
         /// Unique per function; identifies the hidden iteration counter used
         /// by codegen so mutating `var` in the body cannot affect iteration.
@@ -226,6 +262,7 @@ pub enum Stmt {
     ForList {
         var: LocalId,
         iterable: Expr,
+        invariants: Vec<Clause>,
         body: Vec<Stmt>,
         loop_id: u32,
     },
@@ -236,6 +273,11 @@ pub enum Stmt {
     },
     Break(Span),
     Continue(Span),
+    Assert {
+        cond: Expr,
+        text: String,
+        span: Span,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

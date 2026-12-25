@@ -37,8 +37,9 @@
 //! The parser stops at the first syntax error (`E0001`).
 
 use crate::ast::{
-    BinOp, Binding, Call, EnumDecl, Expr, FieldDecl, Function, MatchArm, Param, Pattern, Program,
-    Stmt, StructDecl, TypeAnn, TypeAnnKind, UnaryOp, VariantDecl,
+    BinOp, Binding, Call, Clause, EnumDecl, Expr, FieldDecl, Function, ImportDecl, ImportTarget,
+    MatchArm, Param, Pattern, Program, Stmt, StructDecl, TestDecl, TypeAnn, TypeAnnKind, UnaryOp,
+    VariantDecl,
 };
 use crate::diag::{Code, Diagnostic, Span};
 use crate::lexer::{Token, TokenKind};
@@ -110,25 +111,76 @@ impl<'a> Parser<'a> {
 
     fn parse_program(&mut self) -> Result<Program, Diagnostic> {
         let mut program = Program {
+            imports: Vec::new(),
             structs: Vec::new(),
             enums: Vec::new(),
             functions: Vec::new(),
+            tests: Vec::new(),
         };
         self.skip_newlines();
         while !self.at(&TokenKind::Eof) {
             match &self.peek().kind {
+                TokenKind::Import => program.imports.push(self.parse_import()?),
                 TokenKind::Def => program.functions.push(self.parse_function()?),
                 TokenKind::Struct => program.structs.push(self.parse_struct()?),
                 TokenKind::Enum => program.enums.push(self.parse_enum()?),
+                TokenKind::Test => program.tests.push(self.parse_test()?),
                 _ => {
                     return Err(self
-                        .unexpected("`def`, `struct`, or `enum`")
-                        .with_hint("top-level items are function, struct, or enum definitions"));
+                        .unexpected("`import`, `def`, `struct`, `enum`, or `test`")
+                        .with_hint(
+                            "top-level items are imports, functions, structs, enums, or tests",
+                        ));
                 }
             }
             self.skip_newlines();
         }
         Ok(program)
+    }
+
+    fn parse_import(&mut self) -> Result<ImportDecl, Diagnostic> {
+        let span = self.bump().span; // `import`
+        let target = match &self.peek().kind {
+            TokenKind::Str(path) => {
+                let path = path.clone();
+                self.bump();
+                ImportTarget::File(path)
+            }
+            TokenKind::Ident(name) if name == "prelude" => {
+                self.bump();
+                ImportTarget::Prelude
+            }
+            _ => {
+                return Err(self
+                    .unexpected("a quoted file path or `prelude`")
+                    .with_hint("write `import \"relative/path.snake\"` or `import prelude`"));
+            }
+        };
+        self.expect_kind(TokenKind::Newline, "newline after import")?;
+        Ok(ImportDecl { target, span })
+    }
+
+    fn parse_test(&mut self) -> Result<TestDecl, Diagnostic> {
+        let span = self.bump().span; // `test`
+        let (name, name_span) = match &self.peek().kind {
+            TokenKind::Str(name) => {
+                let name = name.clone();
+                let name_span = self.bump().span;
+                (name, name_span)
+            }
+            _ => {
+                return Err(self
+                    .unexpected("a quoted test name")
+                    .with_hint("write `test \"name\":`"));
+            }
+        };
+        let body = self.parse_block()?;
+        Ok(TestDecl {
+            name,
+            name_span,
+            body,
+            span,
+        })
     }
 
     fn parse_struct(&mut self) -> Result<StructDecl, Diagnostic> {
@@ -295,15 +347,146 @@ impl<'a> Parser<'a> {
             None
         };
 
-        let body = self.parse_block()?;
+        let (requires, ensures, body) = self.parse_function_body()?;
         Ok(Function {
             name,
             name_span,
             params,
             ret,
+            requires,
+            ensures,
             body,
             span: def_span,
         })
+    }
+
+    /// Parse a function body: leading `requires`/`ensures` clauses followed by
+    /// at least one executable statement.
+    fn parse_function_body(&mut self) -> Result<(Vec<Clause>, Vec<Clause>, Vec<Stmt>), Diagnostic> {
+        self.expect_kind(TokenKind::Colon, "`:` to start block")
+            .map_err(|d| d.with_hint("add `:` at the end of the header line"))?;
+        self.expect_kind(TokenKind::Newline, "newline after `:`")
+            .map_err(|d| d.with_hint("put the body on indented lines below"))?;
+        if !self.at(&TokenKind::Indent) {
+            return Err(self
+                .unexpected("an indented block")
+                .with_hint("indent the block by a consistent number of spaces"));
+        }
+        self.bump();
+        let mut requires = Vec::new();
+        let mut ensures = Vec::new();
+        let mut body = Vec::new();
+        loop {
+            self.skip_newlines();
+            if self.at(&TokenKind::Dedent) {
+                self.bump();
+                break;
+            }
+            if self.at(&TokenKind::Eof) {
+                return Err(self.unexpected("dedent to end the block"));
+            }
+            if self.at(&TokenKind::Requires) || self.at(&TokenKind::Ensures) {
+                if !body.is_empty() {
+                    return Err(Diagnostic::new(
+                        Code::Syntax,
+                        self.peek().span,
+                        "contract clauses must appear before statements",
+                    )
+                    .with_hint("move `requires`/`ensures` to the top of the function body"));
+                }
+                let is_requires = self.at(&TokenKind::Requires);
+                let span = self.bump().span;
+                let expr = self.parse_expr()?;
+                if !self.at(&TokenKind::Newline) {
+                    return Err(self.unexpected("newline after contract clause"));
+                }
+                self.bump();
+                let clause = Clause { span, expr };
+                if is_requires {
+                    requires.push(clause);
+                } else {
+                    ensures.push(clause);
+                }
+                continue;
+            }
+            if self.at(&TokenKind::Invariant) {
+                return Err(Diagnostic::new(
+                    Code::Syntax,
+                    self.peek().span,
+                    "`invariant` is only allowed at the top of a loop body",
+                )
+                .with_hint("move `invariant` into a `while`/`for` body"));
+            }
+            body.push(self.parse_stmt()?);
+        }
+        if body.is_empty() {
+            return Err(
+                Diagnostic::new(Code::Syntax, self.peek().span, "empty block")
+                    .with_hint("a function body needs at least one statement"),
+            );
+        }
+        Ok((requires, ensures, body))
+    }
+
+    /// Parse a loop body: leading `invariant` clauses followed by at least one
+    /// executable statement.
+    fn parse_loop_body(&mut self) -> Result<(Vec<Clause>, Vec<Stmt>), Diagnostic> {
+        self.expect_kind(TokenKind::Colon, "`:` to start block")
+            .map_err(|d| d.with_hint("add `:` at the end of the header line"))?;
+        self.expect_kind(TokenKind::Newline, "newline after `:`")
+            .map_err(|d| d.with_hint("put the loop body on indented lines below"))?;
+        if !self.at(&TokenKind::Indent) {
+            return Err(self
+                .unexpected("an indented block")
+                .with_hint("indent the block by a consistent number of spaces"));
+        }
+        self.bump();
+        let mut invariants = Vec::new();
+        let mut body = Vec::new();
+        loop {
+            self.skip_newlines();
+            if self.at(&TokenKind::Dedent) {
+                self.bump();
+                break;
+            }
+            if self.at(&TokenKind::Eof) {
+                return Err(self.unexpected("dedent to end the loop body"));
+            }
+            if self.at(&TokenKind::Invariant) {
+                if !body.is_empty() {
+                    return Err(Diagnostic::new(
+                        Code::Syntax,
+                        self.peek().span,
+                        "loop invariants must appear before loop statements",
+                    )
+                    .with_hint("move `invariant` to the top of the loop body"));
+                }
+                let span = self.bump().span;
+                let expr = self.parse_expr()?;
+                if !self.at(&TokenKind::Newline) {
+                    return Err(self.unexpected("newline after invariant clause"));
+                }
+                self.bump();
+                invariants.push(Clause { span, expr });
+                continue;
+            }
+            if self.at(&TokenKind::Requires) || self.at(&TokenKind::Ensures) {
+                return Err(Diagnostic::new(
+                    Code::Syntax,
+                    self.peek().span,
+                    "`requires`/`ensures` belong at the top of a function body",
+                )
+                .with_hint("move the clause into the enclosing function"));
+            }
+            body.push(self.parse_stmt()?);
+        }
+        if body.is_empty() {
+            return Err(
+                Diagnostic::new(Code::Syntax, self.peek().span, "empty block")
+                    .with_hint("a loop body needs at least one statement"),
+            );
+        }
+        Ok((invariants, body))
     }
 
     fn parse_type(&mut self) -> Result<TypeAnn, Diagnostic> {
@@ -436,8 +619,12 @@ impl<'a> Parser<'a> {
             TokenKind::While => {
                 self.bump();
                 let cond = self.parse_expr()?;
-                let body = self.parse_block()?;
-                Ok(Stmt::While { cond, body })
+                let (invariants, body) = self.parse_loop_body()?;
+                Ok(Stmt::While {
+                    cond,
+                    invariants,
+                    body,
+                })
             }
             TokenKind::For => {
                 self.bump();
@@ -450,20 +637,22 @@ impl<'a> Parser<'a> {
                 if self.at(&TokenKind::DotDot) {
                     self.bump();
                     let end = self.parse_expr()?;
-                    let body = self.parse_block()?;
+                    let (invariants, body) = self.parse_loop_body()?;
                     Ok(Stmt::ForRange {
                         var,
                         var_span,
                         start: first,
                         end,
+                        invariants,
                         body,
                     })
                 } else {
-                    let body = self.parse_block()?;
+                    let (invariants, body) = self.parse_loop_body()?;
                     Ok(Stmt::ForList {
                         var,
                         var_span,
                         iterable: first,
+                        invariants,
                         body,
                     })
                 }
@@ -478,6 +667,15 @@ impl<'a> Parser<'a> {
                 let span = self.bump().span;
                 self.expect_kind(TokenKind::Newline, "newline after `continue`")?;
                 Ok(Stmt::Continue(span))
+            }
+            TokenKind::Assert => {
+                let span = self.bump().span;
+                let cond = self.parse_expr()?;
+                if !self.at(&TokenKind::Newline) {
+                    return Err(self.unexpected("newline after `assert`"));
+                }
+                self.bump();
+                Ok(Stmt::Assert { cond, span })
             }
             TokenKind::Ident(_)
                 if matches!(self.peek_n(1).kind, TokenKind::Assign | TokenKind::Colon) =>
@@ -959,6 +1157,46 @@ mod tests {
             &f.params[2].ty.kind,
             TypeAnnKind::Ref { mutable: true, .. }
         ));
+    }
+
+    #[test]
+    fn parses_contracts_invariants_tests_and_imports() {
+        let program = parse_str(
+            "import \"lib/math.snake\"\nimport prelude\n\ndef f(x: Int) -> Int:\n    requires x >= 0\n    ensures result == x\n    while x > 0:\n        invariant x >= 0\n        assert x >= 0\n    return x\n\ntest \"works\":\n    assert f(1) == 1\n",
+        )
+        .unwrap();
+        assert_eq!(program.imports.len(), 2);
+        assert!(matches!(
+            &program.imports[0].target,
+            ImportTarget::File(path) if path == "lib/math.snake"
+        ));
+        assert!(matches!(&program.imports[1].target, ImportTarget::Prelude));
+        let f = &program.functions[0];
+        assert_eq!(f.requires.len(), 1);
+        assert_eq!(f.ensures.len(), 1);
+        match &f.body[0] {
+            Stmt::While {
+                invariants, body, ..
+            } => {
+                assert_eq!(invariants.len(), 1);
+                assert!(matches!(body[0], Stmt::Assert { .. }));
+            }
+            other => panic!("unexpected statement: {other:?}"),
+        }
+        assert_eq!(program.tests.len(), 1);
+        assert_eq!(program.tests[0].name, "works");
+    }
+
+    #[test]
+    fn rejects_contract_clauses_after_statements() {
+        let err =
+            parse_str("def f(x: Int) -> Int:\n    y = x\n    requires y >= 0\n    return y\n")
+                .unwrap_err();
+        assert_eq!(err.code, Code::Syntax);
+        assert!(
+            err.message
+                .contains("contract clauses must appear before statements")
+        );
     }
 
     #[test]

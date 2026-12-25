@@ -347,7 +347,8 @@ def main():
   field paths capped at 256 fields per step (D065/D069/D071), and
   constant-index parameter-list places write per-list overrides
   (D063/D064/D065/D069), constant-index elements of `List` fields on
-  struct elements get deterministic element symbols (D070), and modeled
+  struct elements get deterministic element symbols (D070), depth-2 nested
+  `List[List[T]]` elements get deterministic nested ids (D072), and modeled
   list/string lengths live in a tagged
   variable namespace with `len >= 0` enforced by the solver for parameter,
   fresh/havoc, and deterministic element/field lengths (D067/D068); symbolic
@@ -359,8 +360,9 @@ def main():
   fragment scrutinees yield `unknown`. Struct literals, field reads, and
   field-chain place assignment/compound/swap/parallel targets on modeled
   fields are modeled with field-symbol structs (D055/D056); unmodeled fields
-  (field lists of struct elements, field paths deeper than three steps) and
-  out-of-fragment places stay `unknown`; constant-index
+  (field lists of struct elements, nested lists of struct elements, depth-3
+  nested lists, field paths deeper than three steps) and out-of-fragment
+  places stay `unknown`; constant-index
   list-element places update literal-backed lists (D058), `.clone()`
   preserves a modeled value for reads and `match` scrutinees (D059), string
   values model byte length plus concatenation (`len`, `+`, `+=`, D060), and

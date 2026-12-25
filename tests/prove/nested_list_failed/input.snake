@@ -1,0 +1,22 @@
+def wrong_read(xs: List[List[Int]]) -> Int:
+    ensures result == 1
+    return xs[0][0]
+
+def wrong_write(xs: List[List[Int]]) -> Int:
+    ensures result == 4
+    xs[0][0] = 3
+    return xs[0][0]
+
+def distinct_inner(xs: List[List[Int]]) -> Bool:
+    ensures xs[0][0] == xs[0][1]
+    return xs[0][0] == xs[0][1]
+
+def distinct_outer(xs: List[List[Int]]) -> Bool:
+    ensures xs[0][0] == xs[1][0]
+    return xs[0][0] == xs[1][0]
+
+def main():
+    print(wrong_read([[1]]))
+    print(wrong_write([[1]]))
+    print(distinct_inner([[1, 2]]))
+    print(distinct_outer([[1], [2]]))

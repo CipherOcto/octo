@@ -1,0 +1,19 @@
+struct Pair:
+    x: Int
+
+def symbolic_inner(xs: List[List[Int]], j: Int) -> Int:
+    ensures result >= 0
+    return xs[0][j]
+
+def depth_three(xs: List[List[List[Int]]]) -> Int:
+    ensures result >= 0
+    return len(xs[0][0])
+
+def list_of_structs(xs: List[List[Pair]]) -> Int:
+    ensures result >= 0
+    return xs[0][0].x
+
+def main():
+    print(symbolic_inner([[1]], 0))
+    print(depth_three([[[1]]]))
+    print(list_of_structs([[Pair(1)]]))

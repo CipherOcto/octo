@@ -29,8 +29,10 @@
 //!   modeled element symbols for constant-index reads (D057), and
 //!   constant-index places update literal-backed modeled lists (D058) and
 //!   parameter-list overrides (D063/D064/D065/D069), including `List` field
-//!   elements (D070); symbolic indices, nested list elements, and field lists
-//!   of struct elements remain out of fragment. Modeled list/string lengths live in a tagged variable namespace
+//!   elements (D070) and depth-2 nested-list elements via deterministic nested
+//!   ids (D072); symbolic indices, depth-3 nested lists, nested lists of
+//!   struct elements, and field lists of struct elements remain out of
+//!   fragment. Modeled list/string lengths live in a tagged variable namespace
 //!   where the solver enforces `0 <= len` for parameter, fresh/havoc, and
 //!   deterministic element/field lengths (D067/D068).
 //! - `Int` arithmetic is modeled as mathematical integers. `proved` therefore
@@ -234,6 +236,9 @@ const LENGTH_VAR_TAG: LinVar = 1 << 63;
 const FIELD_VAR_TAG: LinVar = 1 << 62;
 /// High bit marking a deterministic field-list element symbol id (D070).
 const ELEM_VAR_TAG: LinVar = 1 << 61;
+/// Marker inside `ELEM_VAR_TAG` ids for nested-list elements (D072); field-list
+/// element payloads stay below this bit.
+const NESTED_ELEM_MARKER: LinVar = 1 << 60;
 /// Largest field-path payload allowed below `FIELD_VAR_TAG`.
 const FIELD_PAYLOAD_MAX: LinVar = 1 << 48;
 /// Maximum number of field steps modeled in a deterministic struct-element
@@ -698,6 +703,23 @@ fn list_param_elem_value(list: &ListVal, var: LinVar) -> Option<Sym> {
             let mut path = Vec::new();
             shape_elem_value(shape, var, &mut path)
         }
+        Ty::List(inner) => {
+            if var & (LENGTH_VAR_TAG | FIELD_VAR_TAG | ELEM_VAR_TAG) != 0 {
+                return None;
+            }
+            let root = u32::try_from(var).ok()?;
+            let offset = root.checked_sub(LIST_ELEM_BASE)?;
+            if offset >= LIST_PARAM_MAX.checked_mul(LIST_INDEX_MAX)? {
+                return None;
+            }
+            Some(Sym::List(ListVal {
+                len: Lin::length_var(var),
+                items: None,
+                elem_ty: Some((**inner).clone()),
+                elem_struct: None,
+                writes: BTreeMap::new(),
+            }))
+        }
         _ => None,
     }
 }
@@ -723,6 +745,12 @@ fn list_param_elem_var(len: &Lin, index: usize) -> Option<LinVar> {
         return Some(ELEM_VAR_TAG | encoded);
     }
     let raw = u32::try_from(var_id & !LENGTH_VAR_TAG).ok()?;
+    if let Some(offset) = raw.checked_sub(LIST_ELEM_BASE) {
+        if offset < LIST_PARAM_MAX.checked_mul(LIST_INDEX_MAX)? {
+            let encoded = NESTED_ELEM_MARKER | (LinVar::from(offset) << 12) | index;
+            return Some(ELEM_VAR_TAG | encoded);
+        }
+    }
     let param = raw.checked_sub(LIST_LEN_BASE)?;
     if param >= LIST_PARAM_MAX {
         return None;

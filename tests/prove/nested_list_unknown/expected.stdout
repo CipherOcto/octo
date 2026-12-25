@@ -1,0 +1,4 @@
+symbolic_inner: ensures `result >= 0`: unknown
+depth_three: ensures `result >= 0`: unknown
+list_of_structs: ensures `result >= 0`: unknown
+summary: 0 proved, 0 failed, 3 unknown

@@ -2679,3 +2679,37 @@ Solution implemented in the driver/compiler:
   reasoning, other `/`/`%` divisors, symbolic-index elements, field paths
   deeper than three steps or with field indices `>= 256`, and user-call
   effects.
+
+## D072 — Proof-lite nested-list elements for parameter lists — 2026-12-25 — accepted, measured
+
+- **Surface/fragment:** `List[List[T]]` parameter lists now model
+  constant-index inner elements (`xs[0][1]`) and inner lengths
+  (`len(xs[0])`) when `T` is a modeled scalar/`Str`/`Option`/`Result`/enum
+  type. Inner element ids use `ELEM_VAR_TAG` plus the `NESTED_ELEM_MARKER`
+  bit reserved by D071, encoding `(outer element offset, inner index)`
+  injectively. Whole-inner-list writes (`xs[0] = [5, 6]`), compound, swap,
+  parallel, string literal writes/equality, and string lengths are modeled.
+  Depth-3 lists (`List[List[List[T]]]`), nested lists of struct elements,
+  field lists of struct elements, symbolic indices, and out-of-range indices
+  remain `unknown`.
+- **Semantics:** repeated inner-element reads agree, distinct inner/outer
+  indices receive distinct deterministic symbols, inner list lengths are
+  non-negative via D068, and inner-list overrides store the updated nested
+  list so later reads observe writes. The change is limited to proof-lite.
+- **Implementation:** `prove.rs` adds `NESTED_ELEM_MARKER`, builds an inner
+  `ListVal` for `Ty::List` elements in `list_param_elem_value`, and decodes
+  outer-element-var list lengths into nested element ids in
+  `list_param_elem_var`. No HIR/MIR/LLVM/interpreter/borrow-checker changes.
+- **Tests (measured 2026-12-25):** prove fixtures `nested_list_proved`
+  (inner length, read consistency, write/compound, swap, whole-inner literal,
+  string write/equality/length), `nested_list_failed` (wrong read/write,
+  distinct inner/outer index counterexamples), and `nested_list_unknown`
+  (symbolic inner index, depth-3 list, nested list of structs);
+  `list_param_elem_unknown`, `list_param_enum_unknown`,
+  `list_param_mutate_unknown`, and `list_place_unknown` were retargeted to
+  depth-3 nested lists; full workspace suite and `cargo fmt --all -- --check`
+  pass (host `clang-19`: 72 compiler unit tests, 92 UI cases, 17 run cases,
+  32 oracle cases, 16 trace cases, 85 prove cases).
+- **Deferred:** depth-3 nested lists, nested lists of struct elements, field
+  lists of struct elements, bounds reasoning, other `/`/`%` divisors,
+  symbolic-index elements, deeper/over-256 field paths, and user-call effects.

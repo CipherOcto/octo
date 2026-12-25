@@ -1,0 +1,8 @@
+len_nonneg: ensures `len(xs[0]) >= 0`: proved
+read_consistent: ensures `result == true`: proved
+write_elem: ensures `result == 7`: proved
+swap_elems: ensures `result == true`: proved
+whole_inner: ensures `result == true`: proved
+names: ensures `result == true`: proved
+name_len: ensures `len(xs[0][0]) >= 0`: proved
+summary: 7 proved, 0 failed, 0 unknown

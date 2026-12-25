@@ -28,8 +28,8 @@ Host/container details: workspace at this commit; Rust 1.96.0 for every leg
 | Clang | Environment | Result |
 | --- | --- | --- |
 | 19.1.7 (`clang-19`) | Ubuntu 20.04 host, apt.llvm.org focal | full workspace suite green |
-| 20.1.8 (`clang-20`) | Debian bookworm container + host Rust 1.96.0 toolchain, apt.llvm.org bookworm, Node 22.24.0 | full workspace suite green via `./scripts/ci.sh clang-20 clang-23` |
-| 23.1.9 (`clang-23`) | Debian bookworm container + host Rust 1.96.0 toolchain, apt.llvm.org bookworm, Node 22.24.0 | full workspace suite green via `./scripts/ci.sh clang-20 clang-23` |
+| 20.1.8 (`clang-20`) | Debian bookworm container + host Rust 1.96.0 toolchain, apt.llvm.org bookworm, Node 22.22.3 | full workspace suite green via `./scripts/ci.sh clang-20 clang-23` |
+| 23.1.9 (`clang-23`) | Debian bookworm container + host Rust 1.96.0 toolchain, apt.llvm.org bookworm, Node 22.22.3 | full workspace suite green via `./scripts/ci.sh clang-20 clang-23` |
 
 The Clang 20/23 container legs were last re-measured after D036 (C-ABI scalar
 lists): 51 compiler unit tests, 24 UI cases, 5 run cases, 5 `cache.rs`, 7
@@ -99,6 +99,14 @@ After D046 (in-place compound-assignment operator methods), the host
 (15 cases), plus the same CLI suites listed above through
 `./scripts/ci.sh clang-19`; the Clang 20/23 container legs have not been
 re-measured since D036.
+
+After D046, the Clang 20 and 23 container legs were re-measured green via
+`./scripts/ci.sh clang-20 clang-23` in a Debian bookworm container with the
+host Rust 1.96.0 toolchain mounted (including `wasm32-unknown-unknown`),
+Clang 20.1.8 / 23.1.9 with `lld-20`/`lld-23` from `apt.llvm.org/bookworm`,
+and Node 22.22.3: 69 compiler unit tests, 80 UI cases, 14 run cases, oracle
+(29 cases), trace (13 cases), prove (15 cases), plus the same CLI suites
+listed above. All three matrix legs are green at D046.
 
 `.github/workflows/ci.yml` runs the same gate on `ubuntu-24.04` with
 `apt.llvm.org/noble` packages for Clang 19, 20, and 23, Rust 1.96.0 with the

@@ -704,8 +704,8 @@ assertions); recorded timings (2026-12-25, debug binary, 9 samples on
 build/run ~81/83 ms, warm build/run ~18 ms (see `docs/benchmarks.md`). No
 performance budgets are enforced. The Clang/LLVM matrix measured green on
 host `clang-19` 19.1.7 (current D046 suite) and in a Debian bookworm
-container with `clang-20` 20.1.8 and `clang-23` 23.1.9 (last re-measured
-after D036; not re-run since D037–D046 — see `docs/ci-matrix.md`);
+container with `clang-20` 20.1.8 and `clang-23` 23.1.9 (both re-measured
+after D046 — see `docs/ci-matrix.md`);
 `.github/workflows/ci.yml` was linted with `actionlint 1.7.7`
 and has not run on a hosted GitHub remote (none configured) — see
 `docs/ci-matrix.md`.

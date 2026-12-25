@@ -346,6 +346,29 @@ The C ABI remains the stable, version-independent interop boundary.
   check updated. Deferred: partial overflow/bounds stripping, per-function
   attributes, manifest/profile settings, and automatic proof-driven stripping.
 
+### M4.5 — Minimal package manifest (D033) — complete
+
+- `snake.toml` in the current directory with `[package] name = "..."`
+  (ASCII letters/digits/`_`/`-`) and `entry = "..."` (relative path);
+  dependency-free parser supporting `#` comments/blank lines and `\"`/`\\`
+  escapes, rejecting unknown sections/keys, duplicates, malformed strings,
+  invalid names, and missing fields with `error: snake.toml:<line>: ...`
+  (exit 1).
+- Omitted `<file>` resolves through `entry` for
+  `check`/`build`/`run`/`trace`/`test`/`prove`/`emit` (including option-only
+  invocations like `test -k`/`--list` and `build --library`). Explicit files
+  ignore the manifest and keep `a.out`/`lib<stem>.a`/`<stem>.wasm`. Missing
+  manifest+file is exit 2. With a manifest, default outputs are `<name>`,
+  `lib<name>.a`, `<name>.wasm`, and the `--rust-crate` package stem; `-o`
+  wins.
+- Exit: `crates/cli/tests/manifest.rs` (5 tests) covers all seven commands,
+  build/library/wasm default names, `-o`, explicit-file override of an invalid
+  manifest, missing file/manifest usage errors for all commands, and a
+  12-case invalid-manifest matrix; `m0.rs` help check updated.
+- Deferred: dependencies/registry, workspaces, profiles/targets, upward
+  discovery/CLI manifest flag, lockfiles, and module object caching (snake is
+  still one translation unit per entry; D030 caches executables).
+
 ## Cross-cutting testing rules
 
 - **UI tests:** each case directory has one source file plus expected

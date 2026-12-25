@@ -93,6 +93,16 @@ silently drift.
     must stay unchanged (wasm attributes/`@llvm.used` are gated on
     `Target::Wasm32`). Freestanding wasm has no stdout: `snake_print*` and
     `snake_abort` trap via `unreachable`.
+- **Package manifest (`snake.toml`, D033):** current directory only and only
+  when `<file>` is omitted; `[package] name` (ASCII letters/digits/`_`/`-`)
+  and `entry` (relative path) are the only supported keys; the parser is
+  dependency-free and strict (`#` comments and `\"`/`\\` escapes allowed;
+  unknown sections/keys, duplicates, malformed strings, invalid names, and
+  missing fields are line-located exit-1 errors). With a manifest, `build`
+  default outputs use `name` (`<name>`, `lib<name>.a`, `<name>.wasm`), `-o`
+  wins, and `--rust-crate` uses `name` as the package stem; explicit files
+  keep the old defaults and ignore the manifest. Do not add dependencies,
+  workspaces, profiles, or upward discovery without a new decision.
 - **No unmeasured claims.** In docs or comments, distinguish measured facts
   from targets or expectations.
 

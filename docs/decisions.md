@@ -1185,3 +1185,56 @@ Solution implemented in the driver/compiler:
 - **Deferred:** partial stripping of arithmetic/bounds checks, per-function
   strip attributes, a manifest/profile setting, and any automatic proof-driven
   stripping (still forbidden by design).
+
+## D033 — Minimal package manifest (`snake.toml`) — 2026-12-25 — accepted, measured
+
+- **Motivation:** M4 lists a package manifest and module/object caching. Snake
+  has relative imports and one compilation unit per entry file, so module
+  object caching has no separate module boundary yet and D030 already caches
+  whole native executables; a small manifest that names the package and entry
+  is the useful, reversible first step.
+- **Format:** `snake.toml` in the current working directory only (no upward
+  search, no environment override, no CLI flag yet). Dependency-free parser.
+  Only one `[package]` section with exactly two keys:
+  `name = "<ascii>"` and `entry = "<path>"`, both double-quoted strings
+  (`\"` and `\\` escapes supported; other escapes rejected). `name` must be
+  non-empty ASCII letters/digits/`_`/`-`; `entry` must be non-empty and is
+  used as a path relative to the manifest directory (the current directory).
+  Blank lines and `#` comments (full-line or trailing outside strings) are
+  allowed. Unknown sections/keys, duplicate sections/keys, malformed lines or
+  strings, invalid names, and missing fields are errors, never ignored:
+  `error: snake.toml:<line>: <message>` on stderr, exit 1. A present but
+  unreadable manifest is also exit 1 (`error: cannot read \`snake.toml\`: ...`).
+  The manifest is not an allowlist: relative `import` paths in the entry file
+  keep working as before.
+- **Resolution rules:** when `<file>` is omitted, `check`, `build`, `run`,
+  `trace`, `test`, `prove`, and `emit` read `entry` from `snake.toml`; options
+  such as `test -k`/`--list`, `build -o/--library/--target/--strip-checks`,
+  `run --link/--strip-checks`, and `emit --emit=ll/--library/--target/
+  --strip-checks` still parse normally without a file. When no file and no
+  manifest exist, the command is a usage error (exit 2):
+  `error: \`<command>\` requires a source file or a snake.toml with
+  \`[package] name\` and \`entry\` in the current directory`.
+  When an explicit `<file>` is given, `snake.toml` is not read at all (even an
+  invalid manifest is ignored) and all previous defaults are unchanged.
+- **Default output names:** when a manifest supplied the entry (`build`
+  without `<file>`), the default output uses `name` instead of the entry
+  file's stem: native executable `<name>`, library `lib<name>.a`, wasm
+  `<name>.wasm`, and `--rust-crate` uses `<name>` as the generated package
+  stem. An explicit `-o` always wins. `build <file>` without a manifest keeps
+  `a.out` / `lib<stem>.a` / `<stem>.wasm` exactly as before.
+- **Not added:** dependencies/registry, workspaces, profiles/optimization
+  settings, multiple targets, manifest discovery upward or via flags,
+  lockfiles, and module object caching. Relative imports and the D030
+  executable cache are unchanged.
+- **Measured verification (2026-12-25):** new `crates/cli/tests/manifest.rs`
+  (5 tests) creates temp directories and checks: with comments/inline comment
+  in `snake.toml`, `check`/`run`/`build`/`emit`/`test`/`test -k --list`/
+  `prove`/`trace` all work without a file; `build` creates `<name>` (not
+  `a.out`) and the binary prints the expected output; `emit` IR contains the
+  entry path; library and wasm builds create `lib<name>.a` and `<name>.wasm`
+  while `-o` overrides; an explicit file works even with an invalid manifest
+  and keeps `a.out`; missing manifest+file exits 2 for all seven commands; a
+  12-case invalid-manifest matrix exits 1 with line-located `snake.toml:`
+  errors. `m0.rs` help test checks `snake.toml`. `cargo fmt --all -- --check`
+  clean; full workspace suite green.

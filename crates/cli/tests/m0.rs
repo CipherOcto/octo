@@ -233,6 +233,7 @@ fn help_lists_only_implemented_options() {
         "wasm32-unknown-unknown",
         "SNAKE_CACHE",
         "SNAKE_CACHE_DIR",
+        "snake.toml",
         "runtime --host",
     ] {
         assert!(

@@ -6,7 +6,8 @@ State: **M0, M1, M2, and M3 complete and green, plus bidirectional post-M3
 Rust interop slices (C ABI D016–D025 and pinned native Rust ABI D026–D028),
 a freestanding wasm32 exporter slice (D029), M4.2 warm native executable
 cache + measured baseline (D030), M4.3 filtered test selection/listing
-(D031), and M4.4 explicit check stripping (D032).** The compiler handles the core typed
+(D031), M4.4 explicit check stripping (D032), and M4.5 the minimal snake.toml
+manifest (D033).** The compiler handles the core typed
 language, structs, enums, `match`, prelude `Option`/`Result`, `List[T]`, owned
 `Str`, moves/`.clone()`, `ref`/`mut ref` parameter borrowing, deterministic
 drops, source-located bounds/arithmetic traps, contracts
@@ -21,7 +22,7 @@ host-compatible runtime archive, and native Rust ABI interop through
 from the same textual IR (`--library --target wasm32-unknown-unknown`). It
 compiles natively via textual LLVM IR and also runs on a MIR trace/oracle
 interpreter. See `docs/decisions.md` for the decision audit trail
-(D001–D032).
+(D001–D033).
 
 ## Where we left off
 
@@ -305,10 +306,11 @@ rustc --edition=2024 examples/rust_host.rs \
 
 Measured: `cargo test --workspace` passes 45 compiler unit tests, 5
 `interop.rs` tests, 2 `rust_to_snake.rs` tests, 3 `rust_native.rs` tests, 3
-`wasm.rs` tests, 5 `cache.rs` tests, 6 `strip.rs` tests, 7 CLI `m0.rs` tests,
-1 oracle suite test (16 cases), 1 trace suite test (4 cases), 1 prove suite
-test (6 cases), and 5 test-runner tests (2 golden cases plus
-`--list`/`-k`/no-match/usage coverage); `cargo fmt --all -- --check` is clean.
+`wasm.rs` tests, 5 `cache.rs` tests, 6 `strip.rs` tests, 5 `manifest.rs` tests,
+7 CLI `m0.rs` tests, 1 oracle suite test (16 cases), 1 trace suite test (4
+cases), 1 prove suite test (6 cases), and 5 test-runner tests (2 golden cases
+plus `--list`/`-k`/no-match/usage coverage); `cargo fmt --all -- --check` is
+clean.
 Fixtures: 22 UI cases, 4 run cases, native snake->Rust interop goldens
 (including the two-bridge fixture), Rust->snake host/IR fixtures under
 `tests/rust_to_snake/`, native Rust ABI fixtures/snapshots under
@@ -453,6 +455,18 @@ performance budgets are enforced.
   hit directly, so do not delete the cached path on exit (only temporary
   uncached executables are removed). Tests use a logging wrapper passed via
   `SNAKE_CLANG` that records args to `SNAKE_CLANG_LOG`.
+- **Manifest pitfalls (D033):** `snake.toml` is read from the current working
+  directory only (no upward search) and only when `<file>` is omitted; an
+  explicit file ignores the manifest entirely, even if invalid. The format is
+  deliberately tiny (`[package] name`/`entry`, `#` comments, `\"`/`\\`
+  escapes) and strict: unknown sections/keys, duplicates, malformed strings,
+  invalid names, and missing fields are line-located exit-1 errors. With a
+  manifest, default build outputs are `<name>`, `lib<name>.a`, `<name>.wasm`,
+  and the `--rust-crate` package stem; explicit `-o` wins. File-based
+  defaults remain `a.out`/`lib<stem>.a`/`<stem>.wasm`. Missing manifest and
+  file is exit 2. Do not add dependencies, profiles, workspaces, or upward
+  discovery without a new decision; module object caching is still deferred
+  (one translation unit per entry, D030 caches executables).
 - **Check-stripping pitfalls (D032):** `--strip-checks <proved|all>` is only
   on `build`/`run`/`emit`; `proved` runs proof-lite on typed HIR before
   lowering and removes `Ensures` MIR checks matching a proved clause by
@@ -483,9 +497,11 @@ performance budgets are enforced.
 
 Read `docs/design.md`, `docs/plan.md`, `docs/decisions.md`, and this handover,
 then continue M4 per `docs/plan.md` §M4. M4.2 (warm executable cache +
-baseline, D030), M4.3 (filtered test selection/listing, D031), and M4.4
-(explicit check stripping, D032) are done. Remaining packaging: package
-manifest/module object cache, `fmt`, and CI/LLVM matrix. The freestanding wasm32 exporter is done (D029): keep it
+baseline, D030), M4.3 (filtered test selection/listing, D031), M4.4 (explicit
+check stripping, D032), and M4.5 (minimal snake.toml manifest, D033) are done.
+Remaining packaging: canonical `fmt` (needs a comment-preservation decision)
+and the CI/LLVM matrix; module object caching waits for real module
+boundaries. The freestanding wasm32 exporter is done (D029): keep it
 library mode/zero-import unless a new decision extends it. Measure before
 setting budgets; keep checks non-silent and honest proof reporting intact.
 Rust interop is at M3.5–M3.7 (D016–D028); do not silently widen its ABI or
@@ -497,9 +513,9 @@ stays pinned to the measured rustc profile until a new decision says otherwise.
 - Struct method syntax and closures.
 - User-defined generics and monomorphization.
 - Separate CFG MIR (deferred past M3; structured MIR + `Check` suffices).
-- Package manifest/module object cache, formatter, CI matrix (M4). Native
-  executable caching/baseline (D030), filtered/listed tests (D031), and
-  explicit check stripping (D032) are done.
+- Module object cache (needs module boundaries), formatter, CI matrix (M4).
+  Native executable caching/baseline (D030), filtered/listed tests (D031),
+  explicit check stripping (D032), and the entry manifest (D033) are done.
 - Rust interop follow-ups: manifest-driven Cargo discovery, a first-party ABI
   helper crate, `List`/struct/enum ABI mappings (including the pinned native
   Rust ABI aggregates), owned `Str` returns on the native ABI, fallible

@@ -1,5 +1,7 @@
 //! `snake` command-line driver for the M3 prototype.
 
+mod manifest;
+
 use std::path::PathBuf;
 use std::process::{Command, ExitCode};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -51,6 +53,10 @@ Options:
   --list          With `test`: list matching test names without running them
   -h, --help      Show this help
 
+If <file> is omitted, `check`, `build`, `run`, `trace`, `test`, `prove`, and
+`emit` read `name` and `entry` from `snake.toml` in the current directory
+(`[package]` section; `name` also names default build outputs).
+
 Environment:
   SNAKE_CLANG     Clang executable to use (default: clang-19)
   SNAKE_RUNTIME   Path to libsnake_runtime.a for executable links
@@ -90,11 +96,15 @@ fn main() -> ExitCode {
 }
 
 fn cmd_check(args: &[String]) -> ExitCode {
-    let path = match single_file_arg("check", args) {
-        Ok(path) => path,
+    let file = match single_optional_file_arg("check", args) {
+        Ok(file) => file,
         Err(code) => return code,
     };
-    match load_and_check(path) {
+    let (path, _) = match resolve_source_file("check", file) {
+        Ok(resolved) => resolved,
+        Err(code) => return code,
+    };
+    match load_and_check(&path) {
         Ok(_) => ExitCode::SUCCESS,
         Err(code) => code,
     }
@@ -210,9 +220,9 @@ fn cmd_emit(args: &[String]) -> ExitCode {
         index += 1;
     }
 
-    let Some(path) = file else {
-        eprintln!("error: `emit` requires a source file");
-        return ExitCode::from(2);
+    let (path, _) = match resolve_source_file("emit", file) {
+        Ok(resolved) => resolved,
+        Err(code) => return code,
     };
     if !emit_ll_flag {
         eprintln!("error: `emit` requires `--emit=ll`");
@@ -225,7 +235,7 @@ fn cmd_emit(args: &[String]) -> ExitCode {
         return ExitCode::from(2);
     }
 
-    match load_and_check_stripping(path, strip_checks) {
+    match load_and_check_stripping(&path, strip_checks) {
         Ok((program, removed)) => {
             report_strip(strip_checks, removed);
             if target == Some(BuildTarget::Wasm32) {
@@ -295,11 +305,15 @@ fn cmd_runtime(args: &[String]) -> ExitCode {
 }
 
 fn cmd_trace(args: &[String]) -> ExitCode {
-    let path = match single_file_arg("trace", args) {
-        Ok(path) => path,
+    let file = match single_optional_file_arg("trace", args) {
+        Ok(file) => file,
         Err(code) => return code,
     };
-    let program = match load_and_check(path) {
+    let (path, _) = match resolve_source_file("trace", file) {
+        Ok(resolved) => resolved,
+        Err(code) => return code,
+    };
+    let program = match load_and_check(&path) {
         Ok(program) => program,
         Err(code) => return code,
     };
@@ -317,7 +331,7 @@ fn cmd_trace(args: &[String]) -> ExitCode {
 }
 
 /// Parse `test <file> [-k <text>] [--list]`, in any option order.
-fn parse_test_args(args: &[String]) -> Result<(&str, Option<&str>, bool), ExitCode> {
+fn parse_test_args(args: &[String]) -> Result<(Option<&str>, Option<&str>, bool), ExitCode> {
     let mut file: Option<&str> = None;
     let mut filter: Option<&str> = None;
     let mut list = false;
@@ -352,19 +366,19 @@ fn parse_test_args(args: &[String]) -> Result<(&str, Option<&str>, bool), ExitCo
         }
         index += 1;
     }
-    let Some(file) = file else {
-        eprintln!("error: `test` requires a source file");
-        return Err(ExitCode::from(2));
-    };
     Ok((file, filter, list))
 }
 
 fn cmd_test(args: &[String]) -> ExitCode {
-    let (path, filter, list) = match parse_test_args(args) {
+    let (file, filter, list) = match parse_test_args(args) {
         Ok(parsed) => parsed,
         Err(code) => return code,
     };
-    let program = match load_and_check(path) {
+    let (path, _) = match resolve_source_file("test", file) {
+        Ok(resolved) => resolved,
+        Err(code) => return code,
+    };
+    let program = match load_and_check(&path) {
         Ok(program) => program,
         Err(code) => return code,
     };
@@ -410,15 +424,19 @@ fn cmd_test(args: &[String]) -> ExitCode {
 }
 
 fn cmd_prove(args: &[String]) -> ExitCode {
-    let path = match single_file_arg("prove", args) {
-        Ok(path) => path,
+    let file = match single_optional_file_arg("prove", args) {
+        Ok(file) => file,
         Err(code) => return code,
     };
-    let source = match read_source(path) {
+    let (path, _) = match resolve_source_file("prove", file) {
+        Ok(resolved) => resolved,
+        Err(code) => return code,
+    };
+    let source = match read_source(&path) {
         Ok(source) => source,
         Err(code) => return code,
     };
-    let hir = match compile_to_hir(&source, path) {
+    let hir = match compile_to_hir(&source, &path) {
         Ok(hir) => hir,
         Err(error) => {
             eprint!("{}", error.render());
@@ -528,9 +546,9 @@ fn cmd_build(args: &[String]) -> ExitCode {
         index += 1;
     }
 
-    let Some(path) = file else {
-        eprintln!("error: `build` requires a source file");
-        return ExitCode::from(2);
+    let (path, manifest) = match resolve_source_file("build", file) {
+        Ok(resolved) => resolved,
+        Err(code) => return code,
     };
     if target == Some(BuildTarget::Wasm32) {
         if rust_crate.is_some() {
@@ -561,36 +579,35 @@ fn cmd_build(args: &[String]) -> ExitCode {
         );
         return ExitCode::from(2);
     }
+    let stem = match &manifest {
+        Some(manifest) => manifest.name.clone(),
+        None => std::path::Path::new(&path)
+            .file_stem()
+            .map(|stem| stem.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "snake".to_string()),
+    };
     let output = match output {
         Some(output) => output,
-        None if target == Some(BuildTarget::Wasm32) => {
-            let stem = std::path::Path::new(path)
-                .file_stem()
-                .map(|stem| stem.to_string_lossy().into_owned())
-                .unwrap_or_else(|| "snake".to_string());
-            PathBuf::from(format!("{stem}.wasm"))
-        }
-        None if library => {
-            let stem = std::path::Path::new(path)
-                .file_stem()
-                .map(|stem| stem.to_string_lossy().into_owned())
-                .unwrap_or_else(|| "snake".to_string());
-            PathBuf::from(format!("lib{stem}.a"))
-        }
+        None if target == Some(BuildTarget::Wasm32) => PathBuf::from(format!("{stem}.wasm")),
+        None if library => PathBuf::from(format!("lib{stem}.a")),
+        None if manifest.is_some() => PathBuf::from(&stem),
         None => PathBuf::from("a.out"),
     };
 
-    let (program, removed) = match load_and_check_stripping(path, strip_checks) {
+    let (program, removed) = match load_and_check_stripping(&path, strip_checks) {
         Ok(loaded) => loaded,
         Err(code) => return code,
     };
     report_strip(strip_checks, removed);
     if let Some(crate_dir) = rust_crate {
-        let stem = std::path::Path::new(path)
-            .file_stem()
-            .map(|stem| stem.to_string_lossy().into_owned())
-            .unwrap_or_else(|| "library".to_string());
-        return build_rust_crate(&program, &stem, &crate_dir);
+        let crate_stem = match &manifest {
+            Some(manifest) => manifest.name.clone(),
+            None => std::path::Path::new(&path)
+                .file_stem()
+                .map(|stem| stem.to_string_lossy().into_owned())
+                .unwrap_or_else(|| "library".to_string()),
+        };
+        return build_rust_crate(&program, &crate_stem, &crate_dir);
     }
     if target == Some(BuildTarget::Wasm32) {
         if let Err(message) = validate_wasm_program(&program) {
@@ -667,11 +684,15 @@ fn build_rust_crate(program: &Program, stem: &str, crate_dir: &std::path::Path) 
 }
 
 fn cmd_run(args: &[String]) -> ExitCode {
-    let (path, links, strip_checks) = match parse_run_args(args) {
+    let (file, links, strip_checks) = match parse_run_args(args) {
         Ok(parsed) => parsed,
         Err(code) => return code,
     };
-    let (program, removed) = match load_and_check_stripping(path, strip_checks) {
+    let (path, _) = match resolve_source_file("run", file) {
+        Ok(resolved) => resolved,
+        Err(code) => return code,
+    };
+    let (program, removed) = match load_and_check_stripping(&path, strip_checks) {
         Ok(loaded) => loaded,
         Err(code) => return code,
     };
@@ -717,7 +738,7 @@ fn cmd_run(args: &[String]) -> ExitCode {
 /// Parse `run <file> [--link <archive>]... [--strip-checks <mode>]`.
 fn parse_run_args(
     args: &[String],
-) -> Result<(&str, Vec<PathBuf>, Option<StripChecksMode>), ExitCode> {
+) -> Result<(Option<&str>, Vec<PathBuf>, Option<StripChecksMode>), ExitCode> {
     let mut file: Option<&str> = None;
     let mut links = Vec::new();
     let mut strip_checks: Option<StripChecksMode> = None;
@@ -759,10 +780,6 @@ fn parse_run_args(
         }
         index += 1;
     }
-    let Some(file) = file else {
-        eprintln!("error: `run` requires a source file");
-        return Err(ExitCode::from(2));
-    };
     Ok((file, links, strip_checks))
 }
 
@@ -785,11 +802,13 @@ fn report_strip(mode: Option<StripChecksMode>, removed: usize) {
     }
 }
 
-/// Parse a command that takes exactly one source file and no options.
-fn single_file_arg<'a>(command: &str, args: &'a [String]) -> Result<&'a str, ExitCode> {
+/// Parse a command that takes at most one source file and no other options.
+fn single_optional_file_arg<'a>(
+    _command: &str,
+    args: &'a [String],
+) -> Result<Option<&'a str>, ExitCode> {
     if args.is_empty() {
-        eprintln!("error: `{command}` requires a source file");
-        return Err(ExitCode::from(2));
+        return Ok(None);
     }
     if args.len() > 1 {
         let extra = &args[1];
@@ -804,7 +823,31 @@ fn single_file_arg<'a>(command: &str, args: &'a [String]) -> Result<&'a str, Exi
         eprintln!("error: unknown option `{}`", args[0]);
         return Err(ExitCode::from(2));
     }
-    Ok(&args[0])
+    Ok(Some(&args[0]))
+}
+
+/// Resolve an explicit `<file>` or, when omitted, the `entry` from
+/// `snake.toml` in the current directory (D033).
+fn resolve_source_file(
+    command: &str,
+    file: Option<&str>,
+) -> Result<(String, Option<manifest::Manifest>), ExitCode> {
+    if let Some(file) = file {
+        return Ok((file.to_string(), None));
+    }
+    match manifest::load_manifest() {
+        Ok(Some(manifest)) => Ok((manifest.entry.clone(), Some(manifest))),
+        Ok(None) => {
+            eprintln!(
+                "error: `{command}` requires a source file or a snake.toml with `[package] name` and `entry` in the current directory"
+            );
+            Err(ExitCode::from(2))
+        }
+        Err(message) => {
+            eprintln!("error: {message}");
+            Err(ExitCode::from(1))
+        }
+    }
 }
 
 fn read_source(path: &str) -> Result<String, ExitCode> {

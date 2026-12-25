@@ -356,6 +356,18 @@ source(s) + imports/prelude
   emission and the interpreter (D015). A separate CFG MIR was deferred past
   M3 as unnecessary for the prototype (D015). Proof-lite consumes typed HIR
   through a separate `prove` stage; it does not alter MIR.
+- Package manifest (D033): `snake.toml` in the current directory supplies
+  `[package] name = "<name>"` and `entry = "<path>"`. When `<file>` is omitted,
+  `check`/`build`/`run`/`trace`/`test`/`prove`/`emit` use `entry`; explicit
+  files ignore the manifest. With a manifest, `build` default outputs use
+  `name` (`<name>`, `lib<name>.a`, `<name>.wasm`) and `--rust-crate` uses it
+  as the package stem; explicit `-o` wins, and file-based defaults are
+  unchanged. The parser is dependency-free, accepts `#` comments and blank
+  lines, supports only `name`/`entry` string keys (`\"`/`\\` escapes), and
+  rejects unknown sections/keys, duplicates, malformed strings, invalid names,
+  and missing fields with `error: snake.toml:<line>: ...` (exit 1). No
+  dependencies/registry, workspaces, profiles, upward discovery, or module
+  object cache yet (snake remains one translation unit per entry).
 - `check` runs the front end/import loader, resolver, borrow checker, and
   lowering, and stops before codegen.
 - `--emit=ast|hir|mir|ll` is the intended stage-emission surface. Only
@@ -503,10 +515,12 @@ source(s) + imports/prelude
   crates/
     cli/
       src/main.rs               # snake binary: check|build|run|trace|test|prove|emit|runtime
+      src/manifest.rs           # dependency-free snake.toml parser (D033)
       tests/m0.rs               # file-based run/ui/IR harness + CLI checks
       tests/cache.rs            # warm executable cache hit/miss/env/bypass tests
       tests/baseline.rs         # ignored timing harness (no assertions)
       tests/strip.rs            # --strip-checks IR/runtime/usage tests
+      tests/manifest.rs         # snake.toml entry/default-output/error tests
       tests/oracle.rs           # interpreter vs native differential suite
       tests/trace.rs            # trace-mode golden tests
       tests/prove.rs            # proof-lite verdict golden tests
@@ -697,12 +711,20 @@ Resolved during the M4.4 check-stripping slice (rationale in
   a stderr note with the removed count is always printed; usage errors exit 2
   (D032).
 
+Resolved during the M4.5 manifest slice (rationale in `docs/decisions.md`):
+
+- Minimal `snake.toml` `[package] name`/`entry` manifest in the current
+  directory; omitted `<file>` resolves through `entry`, explicit files ignore
+  it; default outputs use `name`; strict dependency-free parser with
+  line-located errors (D033). Module object caching remains deferred because
+  snake is one translation unit per entry and D030 caches executables.
+
 Still open for later milestones:
 
 - Struct method syntax and closures (deferred beyond M3).
 - User-defined generics and monomorphization (deferred beyond M3).
-- Separate CFG MIR, package manifest/module object cache, formatter, and CI
-  matrix (M4). Test filtering/listing (D031) and check stripping (D032) are
-  done.
+- Separate CFG MIR, module object cache (needs module boundaries), formatter,
+  and CI matrix (M4). Test filtering/listing (D031), check stripping (D032),
+  and the entry manifest (D033) are done.
 - WASI, standalone wasm executables, wasm host imports/JS glue, and wasm
   optimization work (deferred beyond D029).

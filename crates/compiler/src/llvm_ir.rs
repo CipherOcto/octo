@@ -25,13 +25,32 @@ use crate::trap::{TrapKind, check_message, trap_message};
 const TARGET_TRIPLE: &str = "x86_64-pc-linux-gnu";
 const INT64_MIN: &str = "-9223372036854775808";
 
+/// Executable mode defines `@main` and keeps the historical global internal
+/// symbol names. Library mode omits `@main` and marks all snake-internal
+/// functions/helpers `internal`, leaving only explicit exports and the C
+/// runtime ABI visible to a Rust host or other linked object.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Mode {
+    Executable,
+    Library,
+}
+
 pub fn emit(program: &mir::Program) -> String {
+    emit_mode(program, Mode::Executable)
+}
+
+pub fn emit_library(program: &mir::Program) -> String {
+    emit_mode(program, Mode::Library)
+}
+
+fn emit_mode(program: &mir::Program, mode: Mode) -> String {
     let defs = program.defs();
     let registry = collect_registry(program, defs);
 
     let mut codegen = Codegen {
         program,
         defs,
+        mode,
         strings: Vec::new(),
         traps: Vec::new(),
         code: String::new(),
@@ -42,13 +61,23 @@ pub fn emit(program: &mir::Program) -> String {
     for function in &program.functions {
         codegen.emit_function(function);
     }
+    for function in &program.functions {
+        if function.export_abi.is_some() {
+            codegen.emit_export_wrapper(function);
+        }
+    }
 
     let mut out = String::new();
     out.push_str("; ModuleID = 'snake'\n");
     out.push_str("source_filename = \"snake\"\n");
     let _ = writeln!(out, "\ntarget triple = \"{TARGET_TRIPLE}\"\n");
     out.push_str("%T.Str = type { ptr, i64, i1 }\n");
-    if !program.externs.is_empty() {
+    let has_cstr = !program.externs.is_empty()
+        || program
+            .functions
+            .iter()
+            .any(|function| function.export_abi.is_some());
+    if has_cstr {
         out.push_str("%T.CStr = type { ptr, i64 }\n");
     }
     emit_type_defs(&registry, defs, &mut out);
@@ -94,13 +123,15 @@ pub fn emit(program: &mir::Program) -> String {
     out.push('\n');
     for ty in &registry.ordered {
         if !defs.is_copy(ty) {
-            out.push_str(&emit_drop_helper(ty, defs));
-            out.push_str(&emit_clone_helper(ty, defs));
+            out.push_str(&emit_drop_helper(ty, defs, mode));
+            out.push_str(&emit_clone_helper(ty, defs, mode));
         }
     }
     out.push('\n');
     out.push_str(&codegen.code);
-    out.push_str("\ndefine i32 @main() {\nentry:\n  call void @snake_fn_main()\n  call void @snake_runtime_finish()\n  ret i32 0\n}\n");
+    if mode == Mode::Executable {
+        out.push_str("\ndefine i32 @main() {\nentry:\n  call void @snake_fn_main()\n  call void @snake_runtime_finish()\n  ret i32 0\n}\n");
+    }
     out
 }
 
@@ -367,11 +398,19 @@ impl HelperBuilder {
     }
 }
 
-fn emit_drop_helper(ty: &Ty, defs: TypeDefs<'_>) -> String {
+fn emit_drop_helper(ty: &Ty, defs: TypeDefs<'_>, mode: Mode) -> String {
     let key = ty_key(ty);
     let ty_ll = llvm_ty_name(ty);
+    let linkage = if mode == Mode::Library {
+        "internal "
+    } else {
+        ""
+    };
     let mut b = HelperBuilder::new();
-    let _ = writeln!(b.code, "define void @snake_drop_{key}({ty_ll} %v) {{");
+    let _ = writeln!(
+        b.code,
+        "define {linkage}void @snake_drop_{key}({ty_ll} %v) {{"
+    );
     b.begin("entry");
     match ty {
         Ty::Str => {
@@ -512,11 +551,19 @@ fn emit_enum_drop_fields(
     }
 }
 
-fn emit_clone_helper(ty: &Ty, defs: TypeDefs<'_>) -> String {
+fn emit_clone_helper(ty: &Ty, defs: TypeDefs<'_>, mode: Mode) -> String {
     let key = ty_key(ty);
     let ty_ll = llvm_ty_name(ty);
+    let linkage = if mode == Mode::Library {
+        "internal "
+    } else {
+        ""
+    };
     let mut b = HelperBuilder::new();
-    let _ = writeln!(b.code, "define {ty_ll} @snake_clone_{key}({ty_ll} %v) {{");
+    let _ = writeln!(
+        b.code,
+        "define {linkage}{ty_ll} @snake_clone_{key}({ty_ll} %v) {{"
+    );
     b.begin("entry");
     match ty {
         Ty::Str => {
@@ -782,6 +829,7 @@ struct LoopTargets {
 struct Codegen<'a> {
     program: &'a mir::Program,
     defs: TypeDefs<'a>,
+    mode: Mode,
     strings: Vec<String>,
     traps: Vec<String>,
     code: String,
@@ -989,7 +1037,15 @@ impl Codegen<'_> {
                 let _ = write!(params, "{ll} %arg{index}");
             }
         }
-        let _ = writeln!(self.code, "define {default_ret} {llvm_name}({params}) {{");
+        let linkage = if self.mode == Mode::Library {
+            "internal "
+        } else {
+            ""
+        };
+        let _ = writeln!(
+            self.code,
+            "define {linkage}{default_ret} {llvm_name}({params}) {{"
+        );
         self.begin_block("entry");
         for (id, local) in function.locals.iter().enumerate() {
             if local.kind.is_ref() {
@@ -1030,6 +1086,116 @@ impl Codegen<'_> {
             } else {
                 self.ins("unreachable");
             }
+        }
+        self.code.push_str("}\n");
+    }
+    fn emit_export_wrapper(&mut self, function: &mir::Function) {
+        let mut param_decls = Vec::new();
+        for (index, &local_id) in function.params.iter().enumerate() {
+            let ty = &function.locals[local_id as usize].ty;
+            let decl = match ty {
+                Ty::Int => format!("i64 %arg{index}"),
+                Ty::Bool => format!("i1 zeroext %arg{index}"),
+                Ty::Str => format!("%T.CStr %arg{index}"),
+                _ => unreachable!("resolver restricts export parameter types"),
+            };
+            param_decls.push(decl);
+        }
+        let ret_decl = match &function.ret_ty {
+            Ty::None => "void".to_string(),
+            Ty::Int => "i64".to_string(),
+            Ty::Bool => "zeroext i1".to_string(),
+            Ty::Str => "%T.CStr".to_string(),
+            _ => unreachable!("resolver restricts export return types"),
+        };
+        let _ = writeln!(
+            self.code,
+            "define {ret_decl} @{}({}) {{",
+            function.name,
+            param_decls.join(", ")
+        );
+        self.begin_block("entry");
+        let mut call_args = Vec::new();
+        for (index, &local_id) in function.params.iter().enumerate() {
+            let ty = &function.locals[local_id as usize].ty;
+            match ty {
+                Ty::Int => call_args.push(format!("i64 %arg{index}")),
+                Ty::Bool => call_args.push(format!("i1 %arg{index}")),
+                Ty::Str => {
+                    // Borrowed view from the Rust caller: non-owned snake
+                    // `Str`, so snake's drop helper does not free it.
+                    let ptr = self.new_temp();
+                    self.ins(&format!("{ptr} = extractvalue %T.CStr %arg{index}, 0"));
+                    let len = self.new_temp();
+                    self.ins(&format!("{len} = extractvalue %T.CStr %arg{index}, 1"));
+                    let v0 = self.new_temp();
+                    self.ins(&format!("{v0} = insertvalue %T.Str undef, ptr {ptr}, 0"));
+                    let v1 = self.new_temp();
+                    self.ins(&format!("{v1} = insertvalue %T.Str {v0}, i64 {len}, 1"));
+                    let v2 = self.new_temp();
+                    self.ins(&format!("{v2} = insertvalue %T.Str {v1}, i1 false, 2"));
+                    call_args.push(format!("%T.Str {v2}"));
+                }
+                _ => unreachable!("resolver restricts export parameter types"),
+            }
+        }
+        let args_text = call_args.join(", ");
+        let inner = format!("@snake_fn_{}", function.name);
+        match &function.ret_ty {
+            Ty::None => {
+                self.ins(&format!("call void {inner}({args_text})"));
+                self.ins("ret void");
+            }
+            Ty::Int => {
+                let result = self.new_temp();
+                self.ins(&format!("{result} = call i64 {inner}({args_text})"));
+                self.ins(&format!("ret i64 {result}"));
+            }
+            Ty::Bool => {
+                let result = self.new_temp();
+                self.ins(&format!("{result} = call zeroext i1 {inner}({args_text})"));
+                self.ins(&format!("ret i1 {result}"));
+            }
+            Ty::Str => {
+                // Exported `Str` returns are always caller-owned and allocated
+                // through the snake runtime, so the Rust host frees them with
+                // `snake_free` uniformly (literals are cloned first).
+                let result = self.new_temp();
+                self.ins(&format!("{result} = call %T.Str {inner}({args_text})"));
+                let ptr = self.new_temp();
+                self.ins(&format!("{ptr} = extractvalue %T.Str {result}, 0"));
+                let len = self.new_temp();
+                self.ins(&format!("{len} = extractvalue %T.Str {result}, 1"));
+                let owned = self.new_temp();
+                self.ins(&format!("{owned} = extractvalue %T.Str {result}, 2"));
+                let owned_label = self.new_label("export_owned");
+                let clone_label = self.new_label("export_clone");
+                let done_label = self.new_label("export_done");
+                self.ins(&format!(
+                    "br i1 {owned}, label %{owned_label}, label %{clone_label}"
+                ));
+                self.begin_block(&owned_label);
+                self.ins(&format!("br label %{done_label}"));
+                self.begin_block(&clone_label);
+                let cloned = self.new_temp();
+                self.ins(&format!(
+                    "{cloned} = call ptr @snake_str_clone(ptr {ptr}, i64 {len})"
+                ));
+                self.ins(&format!("br label %{done_label}"));
+                self.begin_block(&done_label);
+                let out_ptr = self.new_temp();
+                self.ins(&format!(
+                    "{out_ptr} = phi ptr [ {ptr}, %{owned_label} ], [ {cloned}, %{clone_label} ]"
+                ));
+                let v0 = self.new_temp();
+                self.ins(&format!(
+                    "{v0} = insertvalue %T.CStr undef, ptr {out_ptr}, 0"
+                ));
+                let v1 = self.new_temp();
+                self.ins(&format!("{v1} = insertvalue %T.CStr {v0}, i64 {len}, 1"));
+                self.ins(&format!("ret %T.CStr {v1}"));
+            }
+            _ => unreachable!("resolver restricts export return types"),
         }
         self.code.push_str("}\n");
     }

@@ -1,52 +1,91 @@
-//! Build script: compile the `snake-runtime` crate source into a static archive
-//! and place it in OUT_DIR so `snake-compiler` can embed it.
+//! Build script: compile the `snake-runtime` crate source into two embedded
+//! archives placed in OUT_DIR so `snake-compiler` can embed them.
+//!
+//! - `libsnake_runtime.a`: the full `#![no_std]` staticlib with a panic
+//!   handler and `rust_eh_personality` shim, linked by Clang into snake
+//!   executables and snake->Rust `cdylib` bridges.
+//! - `libsnake_runtime_host.a`: the same `snake_*` C ABI compiled from
+//!   `host.rs` without the panic handler/personality shim, for Rust `std`
+//!   hosts that link snake static libraries (D022).
 //!
 //! The runtime is `#![no_std]` with `panic = "abort"`, so it cannot be built
 //! as a normal Rust library dependency under `cargo test` (the test profile
 //! forces unwinding and links `std`). Compiling it here with `rustc` produces
-//! the same staticlib artifact as `cargo build -p snake-runtime` while keeping
+//! the same artifacts as `cargo build -p snake-runtime` while keeping
 //! `cargo test` and `cargo run -p snake-cli` self-contained.
 
 use std::env;
 use std::path::PathBuf;
 use std::process::Command;
 
+const RUNTIME_FLAGS: [&str; 11] = [
+    "--edition=2024",
+    "-C",
+    "panic=abort",
+    "-C",
+    "opt-level=2",
+    "-C",
+    "debuginfo=0",
+    "-C",
+    "overflow-checks=off",
+    "-C",
+    "debug-assertions=off",
+];
+
 fn main() {
     let manifest_dir = PathBuf::from(env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR"));
-    let runtime_src = manifest_dir
-        .join("..")
-        .join("runtime")
-        .join("src")
-        .join("lib.rs");
+    let runtime_dir = manifest_dir.join("..").join("runtime").join("src");
+    let lib_src = runtime_dir.join("lib.rs");
+    let host_src = runtime_dir.join("host.rs");
+    let core_src = runtime_dir.join("runtime_core.rs");
     let out_dir = PathBuf::from(env::var("OUT_DIR").expect("OUT_DIR"));
     let archive = out_dir.join("libsnake_runtime.a");
+    let host_archive = out_dir.join("libsnake_runtime_host.a");
+    let host_object = out_dir.join("snake_runtime_host.o");
 
-    println!("cargo:rerun-if-changed={}", runtime_src.display());
+    println!("cargo:rerun-if-changed={}", lib_src.display());
+    println!("cargo:rerun-if-changed={}", host_src.display());
+    println!("cargo:rerun-if-changed={}", core_src.display());
     println!("cargo:rerun-if-env-changed=RUSTC");
+    println!("cargo:rerun-if-env-changed=AR");
 
     let rustc = env::var("RUSTC").unwrap_or_else(|_| "rustc".to_string());
-    let status = Command::new(&rustc)
-        .args([
-            "--edition=2024",
-            "--crate-name=snake_runtime",
-            "--crate-type=staticlib",
-            "-C",
-            "panic=abort",
-            "-C",
-            "opt-level=2",
-            "-C",
-            "debuginfo=0",
-            "-C",
-            "overflow-checks=off",
-            "-C",
-            "debug-assertions=off",
-        ])
-        .arg(&runtime_src)
+
+    let mut full = Command::new(&rustc);
+    full.args(RUNTIME_FLAGS)
+        .args(["--crate-name=snake_runtime", "--crate-type=staticlib"])
+        .arg(&lib_src)
         .arg("-o")
-        .arg(&archive)
+        .arg(&archive);
+    run(full, "full snake-runtime staticlib");
+
+    let mut host = Command::new(&rustc);
+    host.args(RUNTIME_FLAGS)
+        .args([
+            "--crate-name=snake_runtime_host",
+            "--crate-type=rlib",
+            "--emit=obj",
+        ])
+        .arg(&host_src)
+        .arg("-o")
+        .arg(&host_object);
+    run(host, "host-compatible snake runtime object");
+
+    let ar = env::var("AR").unwrap_or_else(|_| "ar".to_string());
+    let mut archive_host = Command::new(&ar);
+    archive_host
+        .args(["rcs"])
+        .arg(&host_archive)
+        .arg(&host_object);
+    run(archive_host, "host-compatible snake runtime archive");
+}
+
+fn run(mut command: Command, what: &str) {
+    let program = command.get_program().to_string_lossy().into_owned();
+    let status = command
         .status()
-        .unwrap_or_else(|error| panic!("failed to run rustc `{rustc}`: {error}"));
+        .unwrap_or_else(|error| panic!("failed to run `{program}` for {what}: {error}"));
     if !status.success() {
-        panic!("failed to build snake-runtime staticlib");
+        panic!("{what} failed with status {status}");
     }
 }

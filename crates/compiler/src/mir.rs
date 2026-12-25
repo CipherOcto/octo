@@ -85,6 +85,8 @@ pub struct Check {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Function {
     pub name: String,
+    /// `Some("C")` when this function has a C-ABI export wrapper.
+    pub export_abi: Option<String>,
     pub params: Vec<LocalId>,
     pub ret_ty: Ty,
     pub locals: Vec<Local>,

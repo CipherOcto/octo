@@ -165,9 +165,45 @@ muddying the language or claiming a second runtime.
   and 2 test-runner cases pass; the Cargo example build was verified
   manually with an isolated target dir. No performance timings are recorded.
 
-Explicitly deferred beyond this slice: reverse Rust->snake exports, Cargo/
-manifest library discovery, a published ABI helper crate, `List`/struct/enum
-ABI mappings, fallible error/status conventions, callbacks, and threads.
+Explicitly deferred beyond this slice: reverse Rust->snake exports (implemented
+by M3.6 below), Cargo/manifest library discovery, a published ABI helper
+crate, `List`/struct/enum ABI mappings, fallible error/status conventions,
+callbacks, and threads.
+
+## M3.6 — Reverse Rust -> snake interop slice (complete, 2026-12-25)
+
+Goal: let Rust `std` hosts call exported snake functions in one or more snake
+libraries without symbol clashes, preserving the narrow stable-C-ABI rule.
+
+- `export "C" def name(...):` top-level syntax with `E0009` validation:
+  only `"C"`, no `main`/`snake_`-prefixed export names, no reference params,
+  and only `Int`/`Bool`/`Str` ABI types; export-only files get a synthetic
+  empty `main` (D021).
+- Export wrappers map borrowed `Str` parameters to non-owned snake `Str` and
+  return uniformly caller-owned `Str` buffers (cloning non-owned literals)
+  that the Rust host frees with `snake_free`; leak checks via
+  `snake_runtime_finish` (D021).
+- Library mode IR omits `@main`, marks `@snake_fn_*` and drop/clone helpers
+  `internal`, and keeps only export wrappers global. `snake build --library`
+  emits a snake-only static archive (deterministic `snake.o`, `-fPIC`);
+  `snake emit --emit=ll --library` prints the IR (D022–D023).
+- Runtime split into shared `runtime_core.rs`, full `lib.rs` (panic handler +
+  `rust_eh_personality` shim), and host `host.rs` (same `snake_*` C ABI
+  without those symbols); `build.rs` embeds both archives and `snake runtime
+  --host -o <path>` writes the host-compatible one so a Rust `std` host links
+  snake libraries plus one runtime without duplicate panic symbols (D022).
+- Exit: `cargo test --workspace` passes the new two-library Rust-host test
+  (default unwind and `panic=abort`), the library IR snapshot, export
+  diagnostics, unit tests, and all prior suites; `cargo fmt --all -- --check`
+  is clean; examples/rust_library.snake + examples/rust_host.rs run manually.
+  Measured 2026-12-25: 41 compiler unit tests, 3 interop tests, 2
+  rust_to_snake tests, 7 `m0` tests, 20 UI cases, 4 run cases, 16 oracle
+  cases, 4 trace cases, 6 prove cases, 2 test-runner cases. No performance
+  timings are recorded.
+
+Explicitly deferred beyond this slice: automatic Cargo/manifest discovery, a
+published ABI helper crate, `List`/struct/enum ABI mappings, fallible
+error/status conventions, callbacks, and threads (D020/D024).
 
 ## M4 — Packaging and polish
 

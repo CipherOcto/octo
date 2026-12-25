@@ -32,6 +32,7 @@ pub enum TokenKind {
     Assert,
     Import,
     Extern,
+    Export,
     Break,
     Continue,
     And,
@@ -95,6 +96,7 @@ impl TokenKind {
             TokenKind::Assert => "`assert`".to_string(),
             TokenKind::Import => "`import`".to_string(),
             TokenKind::Extern => "`extern`".to_string(),
+            TokenKind::Export => "`export`".to_string(),
             TokenKind::Break => "`break`".to_string(),
             TokenKind::Continue => "`continue`".to_string(),
             TokenKind::And => "`and`".to_string(),
@@ -569,6 +571,7 @@ fn lex_content(
                     "assert" => TokenKind::Assert,
                     "import" => TokenKind::Import,
                     "extern" => TokenKind::Extern,
+                    "export" => TokenKind::Export,
                     "break" => TokenKind::Break,
                     "continue" => TokenKind::Continue,
                     "and" => TokenKind::And,
@@ -712,10 +715,11 @@ mod tests {
 
     #[test]
     fn lexes_m3_keywords_and_source_ids() {
-        let source = "extern \"C\":\n    def rs_add(a: Int, b: Int) -> Int\nimport \"lib.snake\"\nimport prelude\ndef f() -> Int:\n    requires True\n    ensures result == 1\n    while True:\n        invariant True\n        assert True\n    return 1\ntest \"t\":\n    assert True\n";
+        let source = "extern \"C\":\n    def rs_add(a: Int, b: Int) -> Int\nexport \"C\" def rs_echo(x: Int) -> Int:\n    return x\nimport \"lib.snake\"\nimport prelude\ndef f() -> Int:\n    requires True\n    ensures result == 1\n    while True:\n        invariant True\n        assert True\n    return 1\ntest \"t\":\n    assert True\n";
         let tokens = lex_with_source(source, 7).unwrap();
         for kind in [
             TokenKind::Extern,
+            TokenKind::Export,
             TokenKind::Import,
             TokenKind::Requires,
             TokenKind::Ensures,

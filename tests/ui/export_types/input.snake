@@ -1,0 +1,2 @@
+export "C" def bad(x: ref Int, xs: List[Int]) -> List[Int]:
+    return xs

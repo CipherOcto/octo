@@ -97,9 +97,17 @@ pub struct Function {
     pub name_span: Span,
     pub params: Vec<Param>,
     pub ret: Option<TypeAnn>,
+    /// Present for `export "C" def ...` functions; absent for normal ones.
+    pub export: Option<ExportSpec>,
     pub requires: Vec<Clause>,
     pub ensures: Vec<Clause>,
     pub body: Vec<Stmt>,
+    pub span: Span,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ExportSpec {
+    pub abi: String,
     pub span: Span,
 }
 

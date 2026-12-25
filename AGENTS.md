@@ -60,9 +60,12 @@ silently drift.
   a C ABI (`extern "C"`), linked by Clang. Port the runtime to the new language
   only after the language stabilizes.
 - **No `unsafe` in programs written in the new language.** General C FFI is
-  out of scope; the narrow stable-C-ABI Rust bridge (`extern "C":` plus
-  `--link`, design §3.5, D016–D020) is the only exception, and it must stay
-  explicit and auditable. Reverse Rust->snake exports, callbacks, and Cargo
+  out of scope; the narrow stable-C-ABI Rust bridge in both directions
+  (`extern "C":` + `--link`, `export "C"` + `--library` + `runtime --host`,
+  design §3.5, D016–D024) is the only exception, and it must stay explicit
+  and auditable. Library mode keeps snake internals `internal` and emits no
+  `@main`; Rust `std` hosts link snake libraries plus one host-compatible
+  runtime archive (never the full runtime). Callbacks, threads, and Cargo
   automation are deferred.
 - **No unmeasured claims.** In docs or comments, distinguish measured facts
   from targets or expectations.

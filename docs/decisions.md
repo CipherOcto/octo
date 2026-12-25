@@ -614,3 +614,153 @@ library. Unit tests live next to lexer/parser/resolver/IR code.
   prove suite over 6 cases, and 1 runner suite over 2 cases; run fixtures
   remain 4. `cargo fmt --all -- --check` is clean. No performance timings are
   recorded.
+
+## D021 — Rust -> snake exports: surface syntax, C ABI, and ownership — 2026-12-25 — accepted
+
+- Surface syntax is `export "C" def name(params) -> Type:` with a normal snake
+  body. Only `"C"` is accepted; `export "C"` is a top-level item. `E0009`
+  (D004/D017) covers an unsupported export ABI, `main` as an export, and any
+  export name beginning with `snake_` (reserved for runtime symbols). Export
+  functions share the single top-level namespace with ordinary functions,
+  structs, and enums; duplicate names remain `E0003`.
+- Supported export ABI types are the same as D017: `Int` <-> `i64`, `Bool`
+  <-> `zeroext i1`, `Str` <-> `%T.CStr = { ptr, i64 }`, and no/`None` return
+  <-> `void`. Reference parameters (`ref`/`mut ref`) and `List`, structs,
+  enums, `Option`, and `Result` are rejected with `E0009`. Exports have no
+  separate contract or proof rule; their bodies are ordinary snake functions
+  whose runtime checks and traps remain in force.
+- Ownership contract:
+  - A `Str` export parameter is a borrowed `{ptr, len}` view. The wrapper
+    builds a non-owned snake `%T.Str` (`owned = false`), so snake never frees
+    the Rust caller's buffer; the view is valid only for the call.
+  - A `Str` export return is always caller-owned and allocated through the
+    snake runtime. The wrapper returns an already-owned snake `Str` buffer
+    directly and clones a non-owned one (for example a string literal) with
+    `snake_str_clone` first. The Rust host must release every returned buffer
+    with `snake_free`; buffers are never static literals from the host's point
+    of view. `snake_runtime_finish` can be called after freeing all returns to
+    check for snake leaks.
+  - `Int` and `Bool` are copied values; host buffers never cross.
+- Files that contain exports but no `main` receive the same hidden empty
+  `main` as test-only files, so `check`/`emit` work; library artifacts omit
+  `@main` entirely (D022). Exported symbols use the function name verbatim as
+  a raw linker symbol; names must not collide with host/libc symbols (only
+  `main` and `snake_`-prefixed names are reserved by the compiler).
+- A normal executable build of a file with `export "C"` functions still
+  defines `@main` and emits the export wrappers alongside it; unused symbolic
+  warnings from Clang do not fail the build.
+
+## D022 — Symbol-clash avoidance: internal linkage, static archives, one host runtime — 2026-12-25 — accepted, measured
+
+Problem: Rust -> snake calls need snake code linked into a Rust `std` host,
+possibly with several snake libraries. Three symbol families would otherwise
+collide: (a) snake's internal `@snake_fn_<name>`, drop/clone, string, and trap
+symbols across libraries; (b) the full snake runtime's panic handler and
+`rust_eh_personality` shim against Rust's own `std`/`core` runtime; and (c)
+duplicate copies of `snake_*` runtime symbols if each library bundled a
+runtime.
+
+Solution implemented in the driver/compiler:
+
+- **Library mode IR** (`llvm_ir::Mode::Library`, `emit_library`): no `@main`;
+  every snake function (`@snake_fn_*`) and generated `@snake_drop_*`/
+  `@snake_clone_*` helper is emitted with LLVM `internal` linkage; string and
+  trap constants remain `private`; only explicit `export "C"` wrappers keep
+  default external linkage. Exported wrappers call the internal function and
+  are the entire public snake symbol surface (plus the runtime C ABI).
+- **Library artifact**: `snake build --library` compiles library-mode IR with
+  `clang-19 -O0 -g -fPIC -c` and archives it with `ar rcs`. The archive holds
+  only the snake object (deterministic member name `snake.o`; no runtime
+  objects bundled), so each library can be linked with others and with one
+  runtime copy. The build uses a unique temporary directory and copies the
+  final archive to the requested output, which also works across filesystems.
+- **Host-compatible runtime**: `crates/runtime/src/runtime_core.rs` holds the
+  shared `#![no_std]` `snake_*` implementation. `lib.rs` wraps it with the
+  panic handler and `rust_eh_personality` shim for snake executables and
+  snake->Rust `cdylib` bridges. `host.rs` exposes the same `snake_*` C ABI
+  without those two symbols; `build.rs` compiles it with
+  `rustc --crate-type=rlib --emit=obj` and archives it as
+  `libsnake_runtime_host.a`, embedded in the compiler. `snake runtime --host
+  -o <path>` writes that archive. A Rust `std` host links its snake library
+  archives first and the host runtime archive last, exactly once:
+  `rustc host.rs -L native=<dir> -l static=<lib> ... -l static=snake_runtime_host`.
+  The host's own `std` supplies `rust_begin_unwind`/`rust_eh_personality`.
+- **Measured on this host (2026-12-25):** `nm -g --defined-only
+  libsnake_runtime_host.a` lists only `snake_abort`, `snake_alloc`,
+  `snake_free`, `snake_print`, `snake_print_bool`, `snake_print_int`,
+  `snake_runtime_finish`, `snake_str_clone`, `snake_str_concat`, and
+  `snake_str_eq` — no `rust_begin_unwind` or `rust_eh_personality`. The full
+  `libsnake_runtime.a` still defines `rust_eh_personality` for standalone
+  snake executables. Two snake libraries that both define an internal
+  `helper`, both use `Str` drop/clone helpers and string literals, and both
+  export distinct C functions link into one Rust `std` host without duplicate
+  symbols; the host passes under both the default unwinding profile and
+  `-C panic=abort`, runs to exit 0, and `snake_runtime_finish` succeeds after
+  the host frees returned strings. A scratched host that skipped `snake_free`
+  aborted with `snake runtime: memory leak detected`, confirming one shared
+  runtime leak counter across libraries. `nm -g --defined-only` on a library
+  archive shows only its explicit export wrappers.
+- Rejected alternatives: bundling the full runtime in each library duplicates
+  `snake_*` and collides with Rust `std`; embedding the no-panic-handler
+  runtime into every library still duplicates `snake_*` across libraries and
+  breaks the single leak counter; exporting snake internals with unique
+  per-library prefixes would hide collisions but leave dead global symbols and
+  complicate host linking; compiling snake libraries as shared objects was
+  unnecessary for the static-archive host recipe and adds runtime interposition
+  questions. The archive + internal-linkage + one host runtime design is the
+  smallest auditable option.
+
+## D023 — Library CLI and driver surface — 2026-12-25 — accepted
+
+- `snake build <file> --library [-o <path>]` emits library-mode IR and writes
+  a static archive. Default output is `lib<stem>.a` in the current directory.
+  `--library` cannot be combined with `--link` (usage error exit 2): the Rust
+  host links snake archives and the host runtime, not the snake build.
+- `snake emit <file> --emit=ll --library` prints the exact library-mode IR for
+  inspection and snapshot tests. Without `--library`, `emit` keeps the
+  executable IR shape (including `@main`).
+- `snake runtime --host -o <path>` writes the embedded host-compatible runtime
+  archive. `--host` and `-o` are required; missing/duplicate options are usage
+  errors (exit 2). No other runtime artifact is advertised.
+- `--help` lists `--library` and `runtime --host`; `--library` is not accepted
+  by `check`, `run`, `trace`, `test`, or `prove`. The driver resolves Clang as
+  before (`SNAKE_CLANG`, then `clang-19`), uses `ar` (or `$AR`) for archives,
+  and reports missing output directories and tool failures clearly. No Cargo
+  invocation or manifest discovery is added (still D020-deferred).
+
+## D024 — Reverse-interop tests, examples, and measured verification — 2026-12-25 — accepted, measured
+
+- Fixtures/examples:
+  - `examples/rust_library.snake` exports `example_add`, `example_not`,
+    `example_greet`, and `example_literal`, with an internal `helper`.
+  - `examples/rust_host.rs` is a standalone Rust `std` host with the
+    `SnakeStr` shim, borrowed-parameter/owned-return rules, `snake_free`, and
+    `snake_runtime_finish`; its build/link recipe is documented in the file and
+    README and was verified manually on this host (`rust host: ok`, exit 0).
+  - `tests/rust_to_snake/{a.snake,b.snake,host.rs,expected.stdout}` exercise
+    two libraries with colliding internal names, exported `Int`/`Bool`/`Str`
+    (including literal and concatenated returns), leak checking, and default
+    `--library` output naming.
+  - `tests/rust_to_snake/expected.ll` is the exact library-mode IR snapshot
+    for `a.snake` (internal linkage, no `@main`, export wrappers with borrowed
+    param / owned-return conversion).
+  - UI diagnostics: `tests/ui/export_abi` (unsupported export ABI),
+    `tests/ui/export_reserved` (`main` and `snake_` prefix),
+    `tests/ui/export_types` (ref parameter, unsupported param/return types).
+  - Unit tests in `parser.rs`/`resolve.rs` cover export parsing, export-only
+    synthetic main, and invalid export diagnostics.
+  - `crates/cli/tests/rust_to_snake.rs` covers native Rust-host linking under
+    unwind and abort profiles, archive member naming, the library IR snapshot,
+    and `--library`/`runtime` usage errors. `m0.rs` help expectations now list
+    `--library` and `runtime --host`.
+- Still deferred (unchanged D020 boundaries): automatic Cargo/manifest
+  discovery, a published ABI shim crate, callbacks/threads, richer ABI types,
+  fallible result/error conventions, and any non-C ABI. Exported `Str` ABI
+  types are the same three as D017; no struct/enum/list mapping exists.
+- Measured test/fixture counts on this host (2026-12-25): `cargo test
+  --workspace` passes 41 compiler unit tests, 3 `interop.rs` tests, 2
+  `rust_to_snake.rs` tests, 7 `m0.rs` tests, 1 oracle suite (16 cases), 1
+  trace suite (4 cases), 1 prove suite (6 cases), and 1 test-runner suite
+  (2 cases); UI cases are 20, run cases remain 4, native interop goldens are
+  1 (snake->Rust) plus the Rust->snake host/IR fixtures. `cargo fmt --all --
+  --check` is clean. No performance timings are recorded.

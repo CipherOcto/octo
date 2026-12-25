@@ -1,0 +1,11 @@
+def helper(x: Int) -> Int:
+    return x * 2
+
+export "C" def lib_b_double(x: Int) -> Int:
+    return helper(x) + 100
+
+export "C" def lib_b_not(flag: Bool) -> Bool:
+    return not flag
+
+export "C" def lib_b_buy() -> Str:
+    return "b-" + "value"

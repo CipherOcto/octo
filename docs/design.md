@@ -1,6 +1,7 @@
 # Design: snake (working name)
 
-Status: M0–M3 plus a first Rust-interop slice implemented (2026-12-25). This
+Status: M0–M3 plus bidirectional Rust-interop slices (snake->Rust and
+Rust->snake) implemented (2026-12-25). This
 document is normative for the prototype; decisions that settle open questions
 are recorded in `docs/decisions.md` and summarized in `docs/handover.md`.
 
@@ -75,8 +76,10 @@ def main():
 - Function signatures require parameter annotations (`name: Type`); the return
   annotation is optional and defaults to `None`. `main` takes no parameters and
   returns `None`; calling `main` from a program is rejected (D007).
-- Top-level declarations (`def`, `struct`, `enum`) may appear in any order.
-  `struct Name:` has indented `field: Type` lines; `enum Name:` has indented
+- Top-level declarations (`def`, `export "C" def`, `extern "C":`,
+  `struct`, `enum`) may appear in any order. `export "C" def name(...):`
+  defines a normal function plus a C-ABI export wrapper for Rust callers
+  (D021). `struct Name:` has indented `field: Type` lines; `enum Name:` has indented
   variants `Name` or `Name(Type, ...)`. Structs are constructed positionally;
   user enum variants are qualified (`Shape.Line(1, 2)`).
 - Locals are inferred from first assignment (`x = expr`) or declared with an
@@ -213,44 +216,75 @@ def main():
 
 ### 3.5 Rust interop boundary
 
-- **Direction and ABI:** the first slice is snake calling Rust through a
-  stable C ABI (D016). Rust exposes `#[unsafe(no_mangle)] pub extern "C"`
-  wrappers; `#[repr(Rust)]` and `extern "Rust"` are never crossed. No
-  unwinding, exceptions, callbacks, or threads cross the boundary in this
-  slice. Reverse calls from Rust to snake are deferred. Rust panics must abort
-  (`panic = "abort"`), matching snake's no-unwinding model.
-- **Surface syntax:** top-level `extern "C":` blocks declare bodyless
-  functions (`def rs_add(a: Int, b: Int) -> Int`). The symbol name is the
-  declaration name verbatim; `main` and `snake_`-prefixed symbols are rejected.
-  `E0009` covers unsupported ABIs and ABI-incompatible parameter/return types
-  (D017).
-- **Value mapping (D017):** `Int` <-> `int64_t`, `Bool` <-> C `bool` with
-  `zeroext i1`, `None` return <-> `void`. A `Str` parameter is a borrowed
-  `{ptr, len}` view; the snake owner is not moved and drops normally. A `Str`
-  return is an owned `{ptr, len}` buffer that the Rust bridge must allocate
-  through `snake_alloc`; snake converts it to `%T.Str` with `owned = true` and
-  releases it with `snake_free`. Lists, structs, enums, `Option`, `Result`, and
-  `ref`/`mut ref` parameters are not ABI-mapped in this slice.
-- **Linking (D018):** `snake build`/`snake run` accept repeatable
-  `--link <library>` arguments after the snake object and before the runtime.
-  Rust `cdylib` shared libraries are the supported recipe for `std` crates;
-  linking adds `--export-dynamic` and an rpath so the library can call snake
-  runtime symbols and the executable is relocatable across working
-  directories. Normal Rust `std` staticlibs are not supported because their
-  panic/unwind symbols collide with the snake runtime. The driver does not
-  invoke Cargo automatically; users build the Rust artifact first (D020).
+- **Direction and ABI:** both directions cross a stable C ABI only (D016,
+  D021). Rust exposes `#[unsafe(no_mangle)] pub extern "C"` wrappers; snake
+  exports `export "C" def ...` wrappers. `#[repr(Rust)]` and `extern "Rust"`
+  are never crossed. No unwinding, exceptions, callbacks, or threads cross the
+  boundary in this slice. Rust panics must abort (`panic = "abort"`), matching
+  snake's no-unwinding model.
+- **Snake -> Rust surface syntax:** top-level `extern "C":` blocks declare
+  bodyless functions (`def rs_add(a: Int, b: Int) -> Int`). The symbol name is
+  the declaration name verbatim; `main` and `snake_`-prefixed symbols are
+  rejected. `E0009` covers unsupported ABIs and ABI-incompatible
+  parameter/return types (D017).
+- **Rust -> snake surface syntax:** top-level `export "C" def name(params) ->
+  Type:` declares a normal snake function with a C-ABI wrapper using the
+  function name as the symbol (D021). Only `"C"` is accepted; `main` and
+  `snake_`-prefixed export names are rejected with `E0009`, as are reference
+  parameters and non-ABI types. Export-only files receive a synthetic empty
+  `main` for checking/executable mode; library artifacts omit `@main`.
+- **Value mapping (D017, D021):** `Int` <-> `int64_t` / LLVM `i64`, `Bool`
+  <-> C `bool` with `zeroext i1`, `None` return <-> `void`.
+  - `Str` parameter in either direction is a borrowed `{ptr, len}` view
+    (`%T.CStr`); the caller keeps ownership and the view is valid only for the
+    call. In snake->Rust the snake owner is not moved; in Rust->snake the
+    wrapper builds a non-owned snake `Str` so snake never frees the host's
+    buffer.
+  - `Str` return in either direction is caller-owned. A snake->Rust bridge
+    must allocate it through `snake_alloc`; snake converts it to `%T.Str` with
+    `owned = true` and releases it with `snake_free`. A Rust->snake wrapper
+    returns an owned snake buffer directly and clones a non-owned one (for
+    example a literal) with `snake_str_clone`; the Rust host must release every
+    returned buffer with `snake_free` and may call `snake_runtime_finish` after
+    freeing all returns to check for snake leaks.
+  Lists, structs, enums, `Option`, `Result`, and `ref`/`mut ref` parameters are
+  not ABI-mapped in this slice.
+- **Linking snake -> Rust (D018):** `snake build`/`snake run` accept
+  repeatable `--link <library>` arguments after the snake object and before
+  the runtime. Rust `cdylib` shared libraries are the supported recipe for
+  `std` crates; linking adds `--export-dynamic` and an rpath so the library can
+  call snake runtime symbols and the executable is relocatable across working
+  directories. Normal Rust `std` staticlibs are not supported in that
+  direction because their panic/unwind symbols collide with the snake runtime.
+  The driver does not invoke Cargo automatically; users build the Rust artifact
+  first (D020).
+- **Linking Rust -> snake (D022–D023):** `snake build <file> --library [-o
+  <path>]` emits library-mode IR (no `@main`; all snake functions and
+  drop/clone helpers `internal`; string/trap constants `private`; only explicit
+  `export "C"` wrappers global) and archives the single snake object as a
+  static archive (default `lib<stem>.a`). No runtime is bundled. `snake runtime
+  --host -o <path>` writes the embedded host-compatible runtime archive built
+  from the same `snake_*` implementation without the panic handler or
+  `rust_eh_personality` shim. A Rust `std` host links snake library archives
+  first and `libsnake_runtime_host.a` last, exactly once, so several snake
+  libraries and the host's own panic/unwind runtime coexist without symbol
+  clashes and share one leak counter. `--library` cannot be combined with
+  `--link`; `snake emit --emit=ll --library` prints the exact library-mode IR.
 - **Interpreter/proof boundary (D019):** native execution is authoritative.
   The MIR interpreter evaluates arguments and then reports a source-located
   `external function ... cannot be called by the interpreter; use native
   execution` error; `snake trace`/`snake test` do not simulate Rust calls.
   Extern calls are outside the proof-lite fragment, so clauses depending on
   them remain `unknown` (`tests/prove/extern_unknown`); all snake runtime
-  checks continue to run.
-- **Workflow (D020):** `examples/rust_bridge/` is a standalone Cargo `cdylib`
-  example with a small `SnakeStr` ABI shim; `examples/rust_interop.snake`
-  calls it via `--link`. A first-party support crate, Cargo/manifest
-  automation, richer ABI types, fallible error conventions, and reverse
-  exports are deferred.
+  checks continue to run. Exported snake functions remain ordinary functions
+  for the interpreter and proof-lite.
+- **Workflow (D020, D024):** `examples/rust_bridge/` is a standalone Cargo
+  `cdylib` example with a small `SnakeStr` ABI shim; `examples/rust_interop.snake`
+  calls it via `--link`. `examples/rust_library.snake` exports C-ABI functions
+  and `examples/rust_host.rs` is a standalone Rust `std` host using
+  `snake_free`/`snake_runtime_finish`. A first-party support crate, Cargo/
+  manifest automation, richer ABI types, and fallible error conventions remain
+  deferred.
 
 ## 4. Pipeline
 
@@ -328,6 +362,11 @@ source(s) + imports/prelude
   continuing in a `check_ok` block (D015). Extern declarations add
   `%T.CStr = { ptr, i64 }` and C-ABI `declare`s only when externs are present;
   calls pass `Str` as `%T.CStr` views and `Bool` with `zeroext i1` (D017).
+  `export "C"` functions add a global wrapper `@<name>` with the same C-ABI
+  signature calling the internal `@snake_fn_<name>` and converting borrowed/
+  owned `Str` views (D021). Library-mode IR omits `@main`, marks every snake
+  function and drop/clone helper `internal`, and leaves only export wrappers
+  and runtime C symbols visible (D022).
 
 ## 6. Bootstrap and runtime
 
@@ -343,6 +382,11 @@ source(s) + imports/prelude
   - `snake_alloc`/`snake_free` for string and list buffers with live-allocation
     counting, leak detection in `snake_runtime_finish`, and double-free/negative
     size guards;
+  - one shared `snake_*` implementation (`runtime_core.rs`) compiled as the
+    full runtime (`lib.rs`, with panic handler and `rust_eh_personality` shim)
+    for snake executables/cdylibs and as the host-compatible object (`host.rs`,
+    without those two symbols) for Rust `std` hosts linking snake libraries
+    (D022);
   - abort paths for overflow/division/bounds/contract failures with a
     source-location string (`snake_abort`);
   - process exit codes (0 success, nonzero failure).
@@ -351,9 +395,11 @@ source(s) + imports/prelude
   runtime archive is compiled from `crates/runtime/src/lib.rs` by
   `crates/compiler/build.rs` and embedded in the compiler binary; the driver
   materializes it to a temporary file for the link, and `SNAKE_RUNTIME`
-  overrides the embedded archive. The runtime defines a no-op
+  overrides the embedded archive. The full runtime defines a no-op
   `rust_eh_personality` shim so the toolchain's unwinding-built `core` objects
-  link under `panic = "abort"`.
+  link under `panic = "abort"`. The compiler also embeds
+  `libsnake_runtime_host.a` (no panic handler/`rust_eh_personality`), written
+  by `snake runtime --host -o <path>` for Rust `std` hosts (D022).
 - Self-hosting is explicitly out of scope for the prototype. Port the runtime
   to the new language later only after the surface language is stable.
 - Do not implement a Cranelift/JIT path. LLVM native compilation is fast
@@ -368,31 +414,37 @@ source(s) + imports/prelude
   rust-toolchain.toml           # 1.96.0
   crates/
     cli/
-      src/main.rs               # snake binary: check|build|run|trace|test|prove|emit
+      src/main.rs               # snake binary: check|build|run|trace|test|prove|emit|runtime
       tests/m0.rs               # file-based run/ui/IR harness + CLI checks
       tests/oracle.rs           # interpreter vs native differential suite
       tests/trace.rs            # trace-mode golden tests
       tests/prove.rs            # proof-lite verdict golden tests
       tests/runner.rs           # deterministic `snake test` golden tests
-      tests/interop.rs          # native Rust cdylib bridge/ABI tests
+      tests/interop.rs          # native snake -> Rust cdylib bridge/ABI tests
+      tests/rust_to_snake.rs    # Rust std host + multi-library interop tests
     compiler/
-      build.rs                  # compiles + embeds the runtime staticlib
+      build.rs                  # compiles + embeds full and host runtime archives
       src/
         lexer.rs  parser.rs  ast.rs  diag.rs
         resolve.rs  hir.rs  borrow.rs  lower.rs  mir.rs  trap.rs
         prove.rs  interp.rs  llvm_ir.rs  driver.rs  lib.rs
     runtime/
-      src/lib.rs                # no_std Rust staticlib (test = false)
+      src/lib.rs                # no_std staticlib: core + panic handler/shim
+      src/host.rs               # host-compatible object (no panic handler)
+      src/runtime_core.rs       # shared snake_* C ABI implementation
   examples/hello.snake
   examples/fib.snake
   examples/rust_interop.snake   # snake -> Rust cdylib example
   examples/rust_bridge/         # standalone Cargo cdylib ABI shim
+  examples/rust_library.snake   # Rust -> snake exported C-ABI library example
+  examples/rust_host.rs         # standalone Rust std host example
   tests/
     run/<name>/                 # input.snake, expected.stdout/exit[/stderr]
     ui/<name>/                  # input.snake, expected.stderr or expected.ll
     oracle/<name>/              # input.snake, expected.stdout/stderr/exit
     trace/<name>/               # input.snake, expected.stdout/stderr/exit
     interop/                    # linked Rust-bridge native golden
+    rust_to_snake/              # Rust host fixtures + library IR snapshot
   docs/
     decisions.md                # decision audit trail
 ```
@@ -400,7 +452,9 @@ source(s) + imports/prelude
 M3 implements data types, ownership, contracts, imports/prelude, the test
 runner, and proof-lite through structured MIR, the trace interpreter, and
 native LLVM. The post-M3 interop slice adds `extern "C":` declarations,
-`--link`, and a Rust `cdylib` bridge example (D016–D020). Still to arrive in
+`--link`, and a Rust `cdylib` bridge example (D016–D020); the reverse slice
+adds `export "C"`, library-mode static archives, a host-compatible runtime
+archive, and a two-library Rust `std` host example (D021–D024). Still to arrive in
 later milestones: CFG MIR, `types.rs` split, `lib/`, `tests/budget/`. The
 generated IR is deterministic (fixed `source_filename`,
 `x86_64-pc-linux-gnu` triple, stable temporary numbering, embedded source
@@ -418,8 +472,8 @@ path in trap strings) and snapshotted exactly.
 - Async, traits/macros, rich stdlib, package registry, formatter polish,
   general C FFI beyond the narrow Rust/C-ABI bridge in §3.5, WASM, GPU/AI
   features; user-defined generics, struct methods, and closures in M2.
-  Reverse Rust->snake exports, Cargo automation, callbacks, and richer ABI
-  types are deferred (D020).
+  Cargo/manifest automation, a first-party ABI crate, callbacks/threads,
+  fallible error conventions, and richer ABI types are deferred (D020, D024).
 
 ## 9. Open decisions
 
@@ -472,6 +526,21 @@ Resolved during the post-M3 Rust interop slice (rationale in
   staticlib limitation, and no automatic Cargo invocation (D018).
 - Interpreter/proof/IR boundary and native-only interop tests (D019).
 - Example Rust bridge workflow and deferred ecosystem features (D020).
+
+Resolved during the reverse Rust->snake interop slice (rationale in
+`docs/decisions.md`):
+
+- `export "C" def ...` surface syntax, export ABI/ownership (borrowed `Str`
+  parameters, uniformly caller-owned `Str` returns freed with `snake_free`),
+  reserved names, and export-only synthetic main (D021).
+- Symbol-clash avoidance: library-mode IR with `internal` snake symbols and
+  no `@main`, snake-only static archives (deterministic member name), a
+  host-compatible runtime archive without panic handler/`rust_eh_personality`
+  linked once by the Rust host, and measured two-library verification (D022).
+- `--library` on `build`/`emit`, `runtime --host -o`, default `lib<stem>.a`
+  naming, and usage errors (D023).
+- Reverse-interop fixtures/examples, parser/resolver/UI/IR coverage, and
+  measured test counts (D024).
 
 Still open for later milestones:
 

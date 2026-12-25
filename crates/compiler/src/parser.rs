@@ -37,9 +37,9 @@
 //! The parser stops at the first syntax error (`E0001`).
 
 use crate::ast::{
-    BinOp, Binding, Call, Clause, EnumDecl, Expr, ExternBlock, ExternFunction, FieldDecl, Function,
-    ImportDecl, ImportTarget, MatchArm, Param, Pattern, Program, Stmt, StructDecl, TestDecl,
-    TypeAnn, TypeAnnKind, UnaryOp, VariantDecl,
+    BinOp, Binding, Call, Clause, EnumDecl, ExportSpec, Expr, ExternBlock, ExternFunction,
+    FieldDecl, Function, ImportDecl, ImportTarget, MatchArm, Param, Pattern, Program, Stmt,
+    StructDecl, TestDecl, TypeAnn, TypeAnnKind, UnaryOp, VariantDecl,
 };
 use crate::diag::{Code, Diagnostic, Span};
 use crate::lexer::{Token, TokenKind};
@@ -123,15 +123,18 @@ impl<'a> Parser<'a> {
             match &self.peek().kind {
                 TokenKind::Import => program.imports.push(self.parse_import()?),
                 TokenKind::Extern => program.externs.push(self.parse_extern()?),
+                TokenKind::Export => program.functions.push(self.parse_export_function()?),
                 TokenKind::Def => program.functions.push(self.parse_function()?),
                 TokenKind::Struct => program.structs.push(self.parse_struct()?),
                 TokenKind::Enum => program.enums.push(self.parse_enum()?),
                 TokenKind::Test => program.tests.push(self.parse_test()?),
                 _ => {
                     return Err(self
-                        .unexpected("`import`, `extern`, `def`, `struct`, `enum`, or `test`")
+                        .unexpected(
+                            "`import`, `extern`, `export`, `def`, `struct`, `enum`, or `test`",
+                        )
                         .with_hint(
-                            "top-level items are imports, extern blocks, functions, structs, enums, or tests",
+                            "top-level items are imports, extern blocks, exported functions, functions, structs, enums, or tests",
                         ));
                 }
             }
@@ -416,8 +419,40 @@ impl<'a> Parser<'a> {
         }
     }
 
+    fn parse_export_function(&mut self) -> Result<Function, Diagnostic> {
+        self.bump(); // `export`
+        let (abi, export_span) = match &self.peek().kind {
+            TokenKind::Str(abi) => {
+                let abi = abi.clone();
+                let export_span = self.bump().span;
+                (abi, export_span)
+            }
+            _ => {
+                return Err(self
+                    .unexpected("a quoted ABI name")
+                    .with_hint("write `export \"C\" def name(...):` to expose a C-ABI function"));
+            }
+        };
+        if !self.at(&TokenKind::Def) {
+            return Err(self
+                .unexpected("`def` after the export ABI")
+                .with_hint("write `export \"C\" def name(...):`"));
+        }
+        let def_span = self.bump().span; // `def`
+        let mut function = self.parse_function_after_def(def_span)?;
+        function.export = Some(ExportSpec {
+            abi,
+            span: export_span,
+        });
+        Ok(function)
+    }
+
     fn parse_function(&mut self) -> Result<Function, Diagnostic> {
         let def_span = self.bump().span; // `def`
+        self.parse_function_after_def(def_span)
+    }
+
+    fn parse_function_after_def(&mut self, def_span: Span) -> Result<Function, Diagnostic> {
         let (name, name_span) = self
             .expect_ident("function name")
             .map_err(|d| d.with_hint("function names are identifiers, e.g. `def main():`"))?;
@@ -432,6 +467,7 @@ impl<'a> Parser<'a> {
             name_span,
             params,
             ret,
+            export: None,
             requires,
             ensures,
             body,
@@ -1239,6 +1275,28 @@ mod tests {
     }
 
     #[test]
+    #[test]
+    fn parses_export_functions() {
+        let program = parse_str(
+            "export \"C\" def add(a: Int, b: Int) -> Int:\n    return a + b\n\nexport \"C\" def ping():\n    return\n",
+        )
+        .unwrap();
+        assert_eq!(program.functions.len(), 2);
+        assert_eq!(program.functions[0].name, "add");
+        let export = program.functions[0].export.as_ref().unwrap();
+        assert_eq!(export.abi, "C");
+        assert_eq!(program.functions[0].params.len(), 2);
+        assert!(program.functions[1].export.is_some());
+        assert!(program.functions[1].ret.is_none());
+
+        let err = parse_str("export \"C\" def \n").unwrap_err();
+        assert_eq!(err.code, Code::Syntax);
+        let err = parse_str("export def x():\n    return\n").unwrap_err();
+        assert_eq!(err.code, Code::Syntax);
+        let err = parse_str("export \"C\" x():\n    return\n").unwrap_err();
+        assert_eq!(err.code, Code::Syntax);
+    }
+
     fn parses_extern_block() {
         let program = parse_str(
             "extern \"C\":\n    def rs_add(a: Int, b: Int) -> Int\n    def rs_not(flag: Bool) -> Bool\n\ndef main():\n    print(rs_add(1, 2))\n",

@@ -1,0 +1,11 @@
+def helper(x: Int) -> Int:
+    return x + 1
+
+export "C" def lib_a_add(x: Int) -> Int:
+    return helper(x) + 10
+
+export "C" def lib_a_greet(name: Str) -> Str:
+    return "hello " + name
+
+export "C" def lib_a_lit() -> Str:
+    return "literal"

@@ -96,9 +96,16 @@ pub fn compile_to_mir(source: &str, source_name: &str) -> Result<mir::Program, C
     Ok(lower::lower(&hir))
 }
 
-/// Lower MIR to LLVM IR text.
+/// Lower MIR to LLVM IR text for an executable (defines `@main`).
 pub fn emit_ll(program: &mir::Program) -> String {
     llvm_ir::emit(program)
+}
+
+/// Lower MIR to LLVM IR text for a static library: no `@main`, all
+/// snake-internal functions/helpers `internal`, only `export "C"` wrappers
+/// global (D021/D022).
+pub fn emit_library_ll(program: &mir::Program) -> String {
+    llvm_ir::emit_library(program)
 }
 
 /// Convenience: source text straight to LLVM IR text.

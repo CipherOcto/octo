@@ -121,7 +121,22 @@ Python compatibility and multiple execution backends early.
   wrapper, a small ABI shim (`SnakeStr` + `snake_alloc` for owned returns), a
   prebuilt artifact linked with `--link`, and explicit honest boundaries
   (interpreter cannot execute externs; std staticlibs collide with the no_std
-  runtime; reverse exports/Cargo automation deferred).
+  runtime; reverse exports/Cargo automation deferred at D020 and reverse
+  exports later implemented in D021–D024).
+- Symbol-clash investigation for Rust -> snake (D022): a Rust `std` host
+  already defines panic/unwind symbols (`rust_begin_unwind` and
+  `rust_eh_personality`), while the full snake runtime defines its own panic
+  handler and a `rust_eh_personality` shim. Linking the full runtime into a
+  Rust `std` host therefore collides. A `#![no_std]` runtime object built
+  without the panic handler and shim exposes only the `snake_*` C ABI
+  (measured with `nm -g --defined-only`), so the host's own Rust runtime stays
+  authoritative. The remaining clashes are snake-internal symbols across
+  multiple libraries and duplicate runtime copies, solved by emitting library
+  IR with `internal` snake functions/helpers and no `@main`, archiving only
+  the snake object, and having the Rust host link library archives plus one
+  host-compatible runtime archive. This mirrors Rust's own boundary rule:
+  only explicit `extern "C"` symbols are stable cross-language entry points;
+  everything else is private to the unit. No Rust compiler source was copied.
 
 ## Synthesis that produced this design
 
@@ -135,8 +150,10 @@ Python compatibility and multiple execution backends early.
   a bounded fragment later, always with honest `proved`/`unknown`/`failed`.
 - Keep ownership simple: moves, explicit clones, parameter-only references, no
   lifetime annotations, no GC.
-- Keep FFI narrow: after M3, add only the stable-C-ABI Rust bridge (D016–D020)
-  with `extern "C":`, `Int`/`Bool`/`Str`, and explicit `--link`; defer reverse
-  exports, Cargo automation, callbacks, and richer ABI types.
+- Keep FFI narrow: after M3, add only the stable-C-ABI Rust bridge in both
+  directions (D016–D024): `extern "C":`/`export "C"`, `Int`/`Bool`/`Str`,
+  explicit `--link` for snake->Rust, and library-mode internal linkage plus a
+  host-compatible runtime archive for Rust->snake; defer Cargo automation,
+  callbacks, and richer ABI types.
 - Defer everything else: proof assistant, Python compatibility, multiple
   backends, self-hosting, WASM, rich stdlib, async, general C FFI.

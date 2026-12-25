@@ -162,6 +162,8 @@ impl<'a> TypeDefs<'a> {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Function {
     pub name: String,
+    /// `Some("C")` when declared `export "C" def ...`.
+    pub export_abi: Option<String>,
     /// Local IDs of parameters, in declaration order.
     pub params: Vec<LocalId>,
     pub ret_ty: Ty,

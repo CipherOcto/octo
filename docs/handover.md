@@ -2,26 +2,29 @@
 
 Date: 2026-12-25
 Repo: `/mnt/kingston/projects/tools/snake`
-State: **M0, M1, M2, and M3 complete and green, plus the post-M3 Rust interop
-slice (D016–D020).** The compiler handles the core typed language, structs,
-enums, `match`, prelude `Option`/`Result`, `List[T]`, owned `Str`,
-moves/`.clone()`, `ref`/`mut ref` parameter borrowing, deterministic drops,
-source-located bounds/arithmetic traps, contracts (`requires`/`ensures`), loop
-`invariant`s, `assert`, `test` blocks, relative imports with an embedded snake
-prelude, runtime contract checks, in-tree proof-lite verdicts (`snake prove`),
-and calling Rust `cdylib` bridges through `extern "C":` + `--link`. It compiles
-natively via textual LLVM IR and also runs on a MIR trace/oracle interpreter.
-See `docs/decisions.md` for the decision audit trail (D001–D020).
+State: **M0, M1, M2, and M3 complete and green, plus bidirectional post-M3
+Rust interop slices (D016–D024).** The compiler handles the core typed
+language, structs, enums, `match`, prelude `Option`/`Result`, `List[T]`, owned
+`Str`, moves/`.clone()`, `ref`/`mut ref` parameter borrowing, deterministic
+drops, source-located bounds/arithmetic traps, contracts
+(`requires`/`ensures`), loop `invariant`s, `assert`, `test` blocks, relative
+imports with an embedded snake prelude, runtime contract checks, in-tree
+proof-lite verdicts (`snake prove`), calling Rust `cdylib` bridges through
+`extern "C":` + `--link`, and exporting C-ABI snake functions to Rust `std`
+hosts through `export "C"` + library-mode static archives + the
+host-compatible runtime archive. It compiles natively via textual LLVM IR and
+also runs on a MIR trace/oracle interpreter. See `docs/decisions.md` for the
+decision audit trail (D001–D024).
 
 ## Where we left off
 
 M3 was implemented on top of the M2 language. The canonical pipeline is now:
 
 ```text
-source(s) + imports/prelude (+ extern "C" declarations)
+source(s) + imports/prelude (+ extern "C" declarations / export "C" defs)
   -> lexer (source-tagged spans) -> AST (merged) -> resolve/types -> typed HIR
   -> borrow check -> owner lowering (contracts/asserts become Check stmts)
-  -> structured MIR -> LLVM IR text -> clang-19
+  -> structured MIR -> LLVM IR text (executable or library mode) -> clang-19
                     \-> trace interpreter            (--link libraries optional)
 typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
 ```
@@ -61,6 +64,41 @@ typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
   `ir_extern`; prove golden `extern_unknown`; parser/resolver unit tests.
   Existing IR snapshots are unchanged
   because `%T.CStr` and extern declarations appear only when externs are used.
+
+### Reverse Rust -> snake interop slice (D021–D024)
+
+- **Export syntax/ABI (`export "C" def name(...):`):** lexer/parser/AST/HIR/
+  MIR carry `export_abi`. `E0009` rejects non-`"C"` ABIs, `main`/`snake_`-
+  prefixed export names, reference parameters, and non-`Int`/`Bool`/`Str`
+  types. Export-only files get a synthetic empty `main`; library IR omits
+  `@main`. `Int` <-> `i64`, `Bool` <-> `zeroext i1`, borrowed `Str` params
+  become non-owned snake `Str`, and `Str` returns are always caller-owned
+  buffers (owned snake results pass through; literals are cloned with
+  `snake_str_clone`) that the Rust host frees with `snake_free`.
+- **Symbol-clash solution:** library-mode IR (`llvm_ir::Mode::Library`,
+  `emit_library`) marks all `@snake_fn_*` and drop/clone helpers `internal`,
+  keeps string/trap constants `private`, and leaves only explicit export
+  wrappers global. `snake build --library` compiles with
+  `clang-19 -O0 -g -fPIC -c` and `ar rcs` into a snake-only archive with
+  deterministic member `snake.o` (default output `lib<stem>.a`; `--library`
+  cannot combine with `--link`). `snake emit --emit=ll --library` prints the
+  same IR.
+- **Host-compatible runtime:** runtime source is split into
+  `runtime_core.rs` (shared `snake_*`), `lib.rs` (full staticlib with panic
+  handler + `rust_eh_personality` shim), and `host.rs` (same C ABI, no panic
+  handler/shim). `build.rs` embeds full `libsnake_runtime.a` and host
+  `libsnake_runtime_host.a`; `snake runtime --host -o <path>` writes the host
+  archive. Rust `std` hosts link snake libraries first and the host runtime
+  once: `rustc host.rs -L native=<dir> -l static=<lib> -l
+  static=snake_runtime_host`. Measured: two snake libraries with colliding
+  internal helpers link and run under default unwind and `-C panic=abort`
+  hosts; skipping `snake_free` triggers `snake runtime: memory leak detected`.
+- **Examples/tests:** `examples/rust_library.snake` + `examples/rust_host.rs`
+  (manual recipe verified); `tests/rust_to_snake/{a.snake,b.snake,host.rs,
+  expected.stdout,expected.ll}`; `crates/cli/tests/rust_to_snake.rs`; UI
+  fixtures `export_abi`, `export_reserved`, `export_types`; parser/resolver
+  unit tests; `m0.rs` help checks updated. `libsnake_runtime_host.a` exports
+  only `snake_*` symbols (no `rust_begin_unwind`/`rust_eh_personality`).
 
 ### M3 additions
 
@@ -151,16 +189,27 @@ cargo run -q -p snake-cli -- test tests/test/passing/input.snake
 cargo build --release --manifest-path examples/rust_bridge/Cargo.toml
 cargo run -q -p snake-cli -- run examples/rust_interop.snake \
   --link examples/rust_bridge/target/release/libsnake_bridge.so
+mkdir -p /tmp/snake_example
+cargo run -q -p snake-cli -- build examples/rust_library.snake --library \
+  -o /tmp/snake_example/libsnake_example.a
+cargo run -q -p snake-cli -- runtime --host \
+  -o /tmp/snake_example/libsnake_runtime_host.a
+rustc --edition=2024 examples/rust_host.rs \
+  -L native=/tmp/snake_example -l static=snake_example \
+  -l static=snake_runtime_host -o /tmp/snake_example/host
+/tmp/snake_example/host    # prints "rust host: ok"
 ```
 
-Measured: `cargo test --workspace` passes 38 compiler unit tests, 3
-`interop.rs` tests, 7 CLI `m0.rs` tests, 1 oracle suite test (16 cases), 1
-trace suite test (4 cases), 1 prove suite test (6 cases), and 1 test-runner
-suite test (2 cases); `cargo fmt --all -- --check` is clean. Fixtures: 17 UI
-cases, 4 run cases, 1 native interop golden. The standalone Cargo bridge
-example builds as a `cdylib` and links/runs via `--link`; the test harness
-compiles the same Rust source directly with `rustc`. No performance timings
-are recorded yet.
+Measured: `cargo test --workspace` passes 41 compiler unit tests, 3
+`interop.rs` tests, 2 `rust_to_snake.rs` tests, 7 CLI `m0.rs` tests, 1 oracle
+suite test (16 cases), 1 trace suite test (4 cases), 1 prove suite test (6
+cases), and 1 test-runner suite test (2 cases); `cargo fmt --all -- --check`
+is clean. Fixtures: 20 UI cases, 4 run cases, 1 native snake->Rust interop
+golden, and Rust->snake host/IR fixtures under `tests/rust_to_snake/`. The
+standalone Cargo bridge example builds as a `cdylib` and links/runs via
+`--link`; the Rust->snake example builds and runs manually with the commands
+above. Both test harnesses compile the Rust sources directly with `rustc`.
+No performance timings are recorded yet.
 
 ## Pitfalls and notes to carry forward
 
@@ -169,10 +218,13 @@ are recorded yet.
   after inspecting diffs; add new snapshots as fixtures under `tests/ui/`.
   Contract checks add `check_ok`/`check_fail` blocks and `.trap.N` strings
   before arithmetic traps in emission order.
-- **Runtime embedding:** the staticlib is compiled by `crates/compiler/build.rs`
-  and embedded with `include_bytes!`; do not turn it into a normal Cargo
-  dependency (test builds unwind and use `std`, conflicting with the
-  `#![no_std]` panic handler). Keep the `rust_eh_personality` shim.
+- **Runtime embedding:** both runtime archives are compiled by
+  `crates/compiler/build.rs` and embedded with `include_bytes!`; do not turn
+  `snake-runtime` into a normal Cargo dependency (test builds unwind and use
+  `std`, conflicting with the `#![no_std]` panic handler). Keep the
+  `rust_eh_personality` shim in the full runtime (`lib.rs`), and keep it out
+  of `host.rs`; `runtime_core.rs` is shared and must stay `#![no_std]`-free
+  internally (the crate root sets `#![no_std]`).
 - **Ref syntax:** parameters are `name: ref T` / `name: mut ref T`; calls pass
   a variable directly (`bump(n)`), not `bump(ref n)`. Ref args must be a local
   variable or another ref parameter.
@@ -210,19 +262,34 @@ are recorded yet.
 - **Defaults to preserve:** integer literals must fit `i64` (`INT64_MIN` via
   arithmetic); `/`/`%` truncate toward zero; comparisons do not chain; loops
   are not treated as definitely returning; trace is `snake trace`; no
-  `unsafe` in snake programs beyond the narrow `extern "C"` declaration bridge
-  in §3.5 of the design.
-- **Rust interop pitfalls:** use a Rust `cdylib` (not a `std` `staticlib`) so
-  the bridge has its own Rust runtime without colliding with snake's runtime;
-  linking must keep user libraries before the snake runtime archive and add
-  `--export-dynamic`/rpath for `.so`. Extern names must be real unmangled
-  linker symbols (`#[unsafe(no_mangle)] pub extern "C"`). A `Str` return must
-  be allocated with `snake_alloc`, or snake will later free the wrong memory;
-  borrowed `Str` arguments are only valid during the call. The interpreter
-  intentionally cannot execute externs (argument evaluation happens first,
-  then `TrapKind::ExternalCall`), and extern calls keep proof-lite clauses
-  `unknown`. Adding an extern makes `%T.CStr`/declarations appear in IR; do
-  not add them unconditionally or existing snapshots will churn.
+  `unsafe` in snake programs beyond the narrow `extern "C"`/`export "C"` C-ABI
+  bridge in §3.5 of the design.
+- **Rust interop pitfalls (snake -> Rust):** use a Rust `cdylib` (not a
+  `std` `staticlib`) so the bridge has its own Rust runtime without colliding
+  with snake's runtime; linking must keep user libraries before the snake
+  runtime archive and add `--export-dynamic`/rpath for `.so`. Extern names
+  must be real unmangled linker symbols (`#[unsafe(no_mangle)] pub extern
+  "C"`). A `Str` return must be allocated with `snake_alloc`, or snake will
+  later free the wrong memory; borrowed `Str` arguments are only valid during
+  the call. The interpreter intentionally cannot execute externs (argument
+  evaluation happens first, then `TrapKind::ExternalCall`), and extern calls
+  keep proof-lite clauses `unknown`. Adding an extern makes
+  `%T.CStr`/declarations appear in IR; do not add them unconditionally or
+  existing snapshots will churn. Export-only files also add `%T.CStr` and
+  wrappers; existing IR snapshots stay unchanged only while export-free.
+- **Rust interop pitfalls (Rust -> snake):** exported names are raw linker
+  symbols; `main` and the `snake_` prefix are rejected (`E0009`), but other
+  names can still collide with host/libc symbols. Library mode must keep all
+  snake internals `internal` and omit `@main`; never bundle runtime objects in
+  library archives. A Rust `std` host must link snake libraries before the
+  host-compatible runtime archive and link that runtime exactly once; do not
+  link the full `libsnake_runtime.a` into a Rust `std` host (panic-handler and
+  `rust_eh_personality` clashes). Exported `Str` parameters are borrowed for
+  the call only; every exported `Str` return is caller-owned, including
+  literals (wrapped with `snake_str_clone`), and must be freed with
+  `snake_free`; call `snake_runtime_finish` after freeing all returns. Library
+  builds require `-fPIC` for Rust PIE hosts and use deterministic archive
+  member `snake.o`.
 - **Measured vs target:** counts above are measured; no timing budgets are
   set or measured. Do not state unmeasured claims.
 
@@ -232,9 +299,9 @@ Read `docs/design.md`, `docs/plan.md`, `docs/decisions.md`, and this handover,
 then implement M4 per `docs/plan.md` §M4 (package manifest/module caching,
 `fmt`, explicit check-stripping switch, optional WASM through textual IR,
 CI/LLVM matrix, performance baseline). Measure before setting budgets; keep
-checks non-silent and honest proof reporting intact. Rust interop is already
-at M3.5 (D016–D020); do not silently widen its ABI or automate Cargo without a
-new recorded decision and tests.
+checks non-silent and honest proof reporting intact. Rust interop is at
+M3.5/M3.6 (D016–D024); do not silently widen its ABI or automate Cargo without
+a new recorded decision and tests.
 
 ## Deferred items
 
@@ -243,9 +310,9 @@ new recorded decision and tests.
 - Separate CFG MIR (deferred past M3; structured MIR + `Check` suffices).
 - Package manifest/module caching, formatter, strip-checks switch, WASM,
   CI matrix, performance baseline (M4).
-- Rust interop follow-ups: reverse Rust->snake exports, Cargo/manifest
-  discovery, a first-party ABI helper crate, `List`/struct/enum ABI mappings,
-  fallible result/status conventions, callbacks, and threads (D020).
+- Rust interop follow-ups: Cargo/manifest discovery, a first-party ABI helper
+  crate, `List`/struct/enum ABI mappings, fallible result/status conventions,
+  callbacks, and threads (D020/D024).
 
 ## Host and environment
 

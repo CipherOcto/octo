@@ -9,7 +9,7 @@ use snake_compiler::driver;
 use snake_compiler::interp;
 use snake_compiler::mir::Program;
 use snake_compiler::prove;
-use snake_compiler::{compile_to_hir, compile_to_mir, emit_ll};
+use snake_compiler::{compile_to_hir, compile_to_mir, emit_library_ll, emit_ll};
 
 const HELP: &str = "\
 snake — Python-ish systems language prototype (M3 + Rust interop)
@@ -25,16 +25,19 @@ Commands:
   test <file>               Run declared `test` blocks deterministically
   prove <file>              Report proof-lite verdicts for contracts
   emit <file> --emit=ll     Print LLVM IR text and stop
+  runtime --host -o <path>  Write the host-compatible snake runtime archive
 
 Options:
-  -o <path>       Output path for `build`
+  -o <path>       Output path for `build` and `runtime`
   --link <library>  Link a static archive or shared library into `build`/`run` (repeatable)
+  --library       With `build`/`emit`: library mode (no main, internal snake symbols,
+                  only explicit `export \"C\"` functions global; default output lib<stem>.a)
   --emit=ll       Stage to emit for `emit` (only `ll` is supported)
   -h, --help      Show this help
 
 Environment:
   SNAKE_CLANG     Clang executable to use (default: clang-19)
-  SNAKE_RUNTIME   Path to libsnake_runtime.a
+  SNAKE_RUNTIME   Path to libsnake_runtime.a for executable links
 ";
 
 static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
@@ -57,6 +60,7 @@ fn main() -> ExitCode {
         "test" => cmd_test(&args[1..]),
         "prove" => cmd_prove(&args[1..]),
         "emit" => cmd_emit(&args[1..]),
+        "runtime" => cmd_runtime(&args[1..]),
         other => {
             eprintln!("error: unknown command `{other}`");
             eprintln!();
@@ -80,11 +84,14 @@ fn cmd_check(args: &[String]) -> ExitCode {
 fn cmd_emit(args: &[String]) -> ExitCode {
     let mut file: Option<&str> = None;
     let mut emit_ll_flag = false;
+    let mut library = false;
     let mut index = 0;
     while index < args.len() {
         let arg = args[index].as_str();
         if arg == "--emit=ll" {
             emit_ll_flag = true;
+        } else if arg == "--library" {
+            library = true;
         } else if let Some(stage) = arg.strip_prefix("--emit=") {
             eprintln!("error: unsupported --emit stage `{stage}`; only `ll` is supported");
             return ExitCode::from(2);
@@ -110,11 +117,64 @@ fn cmd_emit(args: &[String]) -> ExitCode {
     }
 
     match load_and_check(path) {
-        Ok(hir) => {
-            print!("{}", emit_ll(&hir));
+        Ok(program) => {
+            if library {
+                print!("{}", emit_library_ll(&program));
+            } else {
+                print!("{}", emit_ll(&program));
+            }
             ExitCode::SUCCESS
         }
         Err(code) => code,
+    }
+}
+
+fn cmd_runtime(args: &[String]) -> ExitCode {
+    let mut host = false;
+    let mut output: Option<PathBuf> = None;
+    let mut index = 0;
+    while index < args.len() {
+        let arg = args[index].as_str();
+        if arg == "--host" {
+            if host {
+                eprintln!("error: `--host` specified more than once");
+                return ExitCode::from(2);
+            }
+            host = true;
+        } else if arg == "-o" {
+            index += 1;
+            let Some(value) = args.get(index) else {
+                eprintln!("error: `-o` requires a path");
+                return ExitCode::from(2);
+            };
+            if output.is_some() {
+                eprintln!("error: `-o` specified more than once");
+                return ExitCode::from(2);
+            }
+            output = Some(PathBuf::from(value));
+        } else if arg.starts_with('-') {
+            eprintln!("error: unknown option `{arg}`");
+            return ExitCode::from(2);
+        } else {
+            eprintln!("error: unexpected extra argument `{arg}`");
+            return ExitCode::from(2);
+        }
+        index += 1;
+    }
+    if !host {
+        eprintln!("error: `runtime` requires `--host` (the only implemented runtime artifact)");
+        return ExitCode::from(2);
+    }
+    let Some(output) = output else {
+        eprintln!("error: `runtime` requires `-o <path>`");
+        return ExitCode::from(2);
+    };
+    match driver::write_host_runtime(&output) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(message) => {
+            eprintln!("error: {message}");
+            ExitCode::from(1)
+        }
     }
 }
 
@@ -208,10 +268,13 @@ fn cmd_build(args: &[String]) -> ExitCode {
     let mut file: Option<&str> = None;
     let mut output: Option<PathBuf> = None;
     let mut links: Vec<PathBuf> = Vec::new();
+    let mut library = false;
     let mut index = 0;
     while index < args.len() {
         let arg = args[index].as_str();
-        if arg == "-o" {
+        if arg == "--library" {
+            library = true;
+        } else if arg == "-o" {
             index += 1;
             let Some(value) = args.get(index) else {
                 eprintln!("error: `-o` requires a path");
@@ -245,14 +308,36 @@ fn cmd_build(args: &[String]) -> ExitCode {
         eprintln!("error: `build` requires a source file");
         return ExitCode::from(2);
     };
-    let output = output.unwrap_or_else(|| PathBuf::from("a.out"));
+    if library && !links.is_empty() {
+        eprintln!(
+            "error: `--library` cannot be combined with `--link`; link snake libraries and the host runtime into the Rust host instead"
+        );
+        return ExitCode::from(2);
+    }
+    let output = match output {
+        Some(output) => output,
+        None if library => {
+            let stem = std::path::Path::new(path)
+                .file_stem()
+                .map(|stem| stem.to_string_lossy().into_owned())
+                .unwrap_or_else(|| "snake".to_string());
+            PathBuf::from(format!("lib{stem}.a"))
+        }
+        None => PathBuf::from("a.out"),
+    };
 
-    let hir = match load_and_check(path) {
-        Ok(hir) => hir,
+    let program = match load_and_check(path) {
+        Ok(program) => program,
         Err(code) => return code,
     };
-    let ir = emit_ll(&hir);
-    match driver::compile_ll_to_exe_with_links(&ir, &output, &links) {
+    let result = if library {
+        let ir = emit_library_ll(&program);
+        driver::compile_ll_to_library(&ir, &output)
+    } else {
+        let ir = emit_ll(&program);
+        driver::compile_ll_to_exe_with_links(&ir, &output, &links)
+    };
+    match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(message) => {
             eprintln!("error: {message}");

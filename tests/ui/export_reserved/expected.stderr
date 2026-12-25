@@ -1,0 +1,6 @@
+error[E0009]: `main` cannot be exported as a C-ABI symbol
+  --> tests/ui/export_reserved/input.snake:1:16
+  help: export a separate function and call it from the Rust host
+error[E0009]: export symbol `snake_foo` uses the reserved `snake_` prefix
+  --> tests/ui/export_reserved/input.snake:4:16
+  help: rename the function so the symbol does not collide with runtime symbols

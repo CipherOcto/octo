@@ -1,0 +1,3 @@
+error[E0009]: unsupported export ABI `Rust`
+  --> tests/ui/export_abi/input.snake:1:8
+  help: only `export "C" def ...` is supported; Rust callers use the C ABI

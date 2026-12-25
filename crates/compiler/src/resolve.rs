@@ -131,7 +131,49 @@ pub fn resolve(program: &Program, sources: &[String]) -> Result<hir::Program, Ve
         }
     }
     for (index, function) in program.functions.iter().enumerate() {
-        accepted_functions[index] = accept(&function.name, function.name_span, &mut diags);
+        let mut accepted = accept(&function.name, function.name_span, &mut diags);
+        if let Some(export) = &function.export {
+            if export.abi != "C" {
+                diags.push(
+                    Diagnostic::new(
+                        Code::Extern,
+                        export.span,
+                        format!("unsupported export ABI `{}`", export.abi),
+                    )
+                    .with_hint(
+                        "only `export \"C\" def ...` is supported; Rust callers use the C ABI",
+                    ),
+                );
+                accepted = false;
+            }
+            if function.name == "main" {
+                diags.push(
+                    Diagnostic::new(
+                        Code::Extern,
+                        function.name_span,
+                        "`main` cannot be exported as a C-ABI symbol",
+                    )
+                    .with_hint("export a separate function and call it from the Rust host"),
+                );
+                accepted = false;
+            } else if function.name.starts_with("snake_") {
+                diags.push(
+                    Diagnostic::new(
+                        Code::Extern,
+                        function.name_span,
+                        format!(
+                            "export symbol `{}` uses the reserved `snake_` prefix",
+                            function.name
+                        ),
+                    )
+                    .with_hint(
+                        "rename the function so the symbol does not collide with runtime symbols",
+                    ),
+                );
+                accepted = false;
+            }
+        }
+        accepted_functions[index] = accepted;
     }
     for (index, (_, function)) in extern_decls.iter().enumerate() {
         let mut accepted = accept(&function.name, function.name_span, &mut diags);
@@ -276,9 +318,54 @@ pub fn resolve(program: &Program, sources: &[String]) -> Result<hir::Program, Ve
             Some(ann) => resolve_type_ann(ann, false, &struct_names, &enum_names, &mut diags),
             None => Ty::None,
         };
+        let exported = function.export.is_some();
+        if exported && ret_ty != Ty::None && !is_extern_abi_type(&ret_ty) {
+            diags.push(
+                Diagnostic::new(
+                    Code::Extern,
+                    function
+                        .ret
+                        .as_ref()
+                        .map(|ann| ann.span)
+                        .unwrap_or(function.name_span),
+                    format!(
+                        "export return type `{}` is not supported by the C ABI bridge",
+                        ret_ty.display()
+                    ),
+                )
+                .with_hint("supported export types are `Int`, `Bool`, and `Str`"),
+            );
+        }
         let mut params = Vec::new();
         for param in &function.params {
             let (ty, mode) = resolve_param_type(&param.ty, &struct_names, &enum_names, &mut diags);
+            if exported {
+                if mode != ParamMode::Value {
+                    diags.push(
+                        Diagnostic::new(
+                            Code::Extern,
+                            param.ty.span,
+                            format!("exported parameter `{}` cannot be a reference", param.name),
+                        )
+                        .with_hint(
+                            "C ABI exports pass values by value; copy or return a value instead",
+                        ),
+                    );
+                } else if ty != Ty::None && !is_extern_abi_type(&ty) {
+                    diags.push(
+                        Diagnostic::new(
+                            Code::Extern,
+                            param.ty.span,
+                            format!(
+                                "exported parameter `{}` has unsupported C ABI type `{}`",
+                                param.name,
+                                ty.display()
+                            ),
+                        )
+                        .with_hint("supported export types are `Int`, `Bool`, and `Str`"),
+                    );
+                }
+            }
             if ty == Ty::None {
                 diags.push(
                     Diagnostic::new(
@@ -374,7 +461,12 @@ pub fn resolve(program: &Program, sources: &[String]) -> Result<hir::Program, Ve
         extern_sigs.push(ExternSig { params, ret_ty });
     }
 
-    let synthetic_main = !by_name.contains_key("main") && !program.tests.is_empty();
+    let has_exports = program
+        .functions
+        .iter()
+        .any(|function| function.export.is_some());
+    let synthetic_main =
+        !by_name.contains_key("main") && (!program.tests.is_empty() || has_exports);
     let main_id = match by_name.get("main") {
         Some(&id) => {
             let main_sig = &sigs[id as usize];
@@ -522,6 +614,7 @@ pub fn resolve(program: &Program, sources: &[String]) -> Result<hir::Program, Ve
 
         hir_functions.push(hir::Function {
             name: function.name.clone(),
+            export_abi: function.export.as_ref().map(|spec| spec.abi.clone()),
             params: param_ids,
             ret_ty: sig.ret_ty.clone(),
             result_local,
@@ -536,6 +629,7 @@ pub fn resolve(program: &Program, sources: &[String]) -> Result<hir::Program, Ve
         let id = hir_functions.len() as FunctionId;
         hir_functions.push(hir::Function {
             name: "main".to_string(),
+            export_abi: None,
             params: Vec::new(),
             ret_ty: Ty::None,
             result_local: None,
@@ -589,6 +683,7 @@ pub fn resolve(program: &Program, sources: &[String]) -> Result<hir::Program, Ve
         let function_id = hir_functions.len() as FunctionId;
         hir_functions.push(hir::Function {
             name: format!("__snake_test_{index}"),
+            export_abi: None,
             params: Vec::new(),
             ret_ty: Ty::None,
             result_local: None,
@@ -3117,6 +3212,68 @@ mod tests {
     }
 
     #[test]
+    #[test]
+    fn resolves_exports_and_allows_export_only_files() {
+        let hir = resolve_str(
+            "export \"C\" def add(a: Int, b: Int) -> Int:\n    return a + b\nexport \"C\" def greet(name: Str) -> Str:\n    return name\nexport \"C\" def notify():\n    return\n",
+        )
+        .unwrap();
+        assert_eq!(hir.functions[0].export_abi.as_deref(), Some("C"));
+        assert_eq!(hir.functions[1].export_abi.as_deref(), Some("C"));
+        assert_eq!(hir.functions[2].export_abi.as_deref(), Some("C"));
+        // Export-only files receive a synthetic main; it is not exportable.
+        let main = hir
+            .functions
+            .iter()
+            .find(|function| function.name == "main")
+            .expect("synthetic main");
+        assert!(main.export_abi.is_none());
+    }
+
+    #[test]
+    fn rejects_unsupported_exports() {
+        let diags =
+            resolve_str("export \"Rust\" def f(x: Int) -> Int:\n    return x\n").unwrap_err();
+        assert!(
+            diags
+                .iter()
+                .any(|d| d.code == Code::Extern && d.message.contains("unsupported export ABI"))
+        );
+        let diags = resolve_str("export \"C\" def main():\n    print(0)\n").unwrap_err();
+        assert!(
+            diags
+                .iter()
+                .any(|d| d.code == Code::Extern && d.message.contains("`main` cannot be exported"))
+        );
+        let diags =
+            resolve_str("export \"C\" def snake_add(a: Int, b: Int) -> Int:\n    return a + b\n")
+                .unwrap_err();
+        assert!(
+            diags
+                .iter()
+                .any(|d| d.code == Code::Extern && d.message.contains("reserved `snake_` prefix"))
+        );
+        let diags = resolve_str("export \"C\" def bad(x: ref Int) -> List[Int]:\n    return [1]\n")
+            .unwrap_err();
+        assert!(
+            diags
+                .iter()
+                .any(|d| d.code == Code::Extern && d.message.contains("cannot be a reference"))
+        );
+        assert!(
+            diags
+                .iter()
+                .any(|d| d.code == Code::Extern && d.message.contains("not supported by the C ABI"))
+        );
+        let diags =
+            resolve_str("export \"C\" def bad(xs: List[Int]) -> Int:\n    return 0\n").unwrap_err();
+        assert!(
+            diags
+                .iter()
+                .any(|d| d.code == Code::Extern && d.message.contains("unsupported C ABI type"))
+        );
+    }
+
     fn resolves_extern_declarations_and_calls() {
         let hir = resolve_str(
             "extern \"C\":\n    def rs_add(a: Int, b: Int) -> Int\n    def rs_greet(name: Str) -> Str\n\ndef main():\n    print(rs_add(1, 2))\n    s = rs_greet(\"x\")\n    print(s)\n",

@@ -3,16 +3,17 @@
 A fresh Python-ish systems language prototype: static typing with local
 inference, move semantics without surface lifetimes, explicit contracts with
 proof-lite verdicts, a single LLVM native backend driven by textual IR, and a
-narrow stable-C-ABI bridge for calling Rust `cdylib` libraries. The compiler
-bootstrap is Rust.
+narrow stable-C-ABI bridge in both directions between snake and Rust. The
+compiler bootstrap is Rust.
 
 Working name and file extension (`.snake`) are placeholders and can change
 cheaply before the language stabilizes.
 
 ## Status
 
-**M3 contracts and proof-lite is complete**, and the post-M3 **Rust interop
-slice** is implemented, on top of the M0/M1/M2 core:
+**M3 contracts and proof-lite is complete**, and both post-M3 **Rust interop
+slices** (snake -> Rust and Rust -> snake) are implemented, on top of the
+M0/M1/M2 core:
 `struct`/`enum`/`match`, prelude `Option[T]`/`Result[T, E]`, owned `Str` and
 `List[T]` with runtime allocation/free and leak checking, move-by-default with
 explicit `.clone()`, `ref`/`mut ref` parameters with a borrow checker,
@@ -22,16 +23,18 @@ runtime checks, `assert`, deterministic `test "name":` blocks
 (`snake test`), relative imports with an embedded snake prelude
 (`import prelude`), in-tree proof-lite verdicts (`snake prove`:
 `proved`/`failed`/`unknown`), a MIR trace/oracle interpreter (`snake trace`),
-and `extern "C":` declarations linked to Rust `cdylib` bridges with
-`--link <library>` (D016–D020). M4 packaging and polish is next (see
-[docs/plan.md](docs/plan.md)).
+`extern "C":` declarations linked to Rust `cdylib` bridges with `--link
+<library>`, and `export "C"` functions built as library-mode static archives
+for Rust `std` hosts with a host-compatible runtime archive (D016–D024). M4
+packaging and polish is next (see [docs/plan.md](docs/plan.md)).
 
 Measured on the current host (2026-12-25): `cargo test --workspace` passes
-(38 compiler unit tests, 3 `interop.rs` tests, 7 CLI `m0.rs` integration
-tests, 1 oracle suite test over 16 cases, 1 trace suite test over 4 cases, 1
-prove suite test over 6 cases, 1 test-runner suite test over 2 cases);
-`cargo fmt --all -- --check` is clean. Fixtures: 17 UI cases, 4 run cases, 1
-native interop golden. No performance timings are recorded yet.
+(41 compiler unit tests, 3 `interop.rs` tests, 2 `rust_to_snake.rs` tests, 7
+CLI `m0.rs` integration tests, 1 oracle suite test over 16 cases, 1 trace
+suite test over 4 cases, 1 prove suite test over 6 cases, 1 test-runner suite
+test over 2 cases); `cargo fmt --all -- --check` is clean. Fixtures: 20 UI
+cases, 4 run cases, 1 native snake->Rust interop golden, and Rust->snake host
++ library IR fixtures. No performance timings are recorded yet.
 
 ## Quick start
 
@@ -47,10 +50,22 @@ cargo run -p snake-cli -- emit examples/hello.snake --emit=ll
 cargo run -p snake-cli -- build examples/hello.snake -o hello
 ./hello
 
-# Rust interop: build the example cdylib bridge and link it from snake
+# Rust interop (snake -> Rust): build the example cdylib bridge and link it
 cargo build --release --manifest-path examples/rust_bridge/Cargo.toml
 cargo run -p snake-cli -- run examples/rust_interop.snake \
   --link examples/rust_bridge/target/release/libsnake_bridge.so
+
+# Rust interop (Rust -> snake): build a snake library + host runtime, then
+# link a Rust std host against them (see examples/rust_host.rs)
+mkdir -p /tmp/snake_example
+cargo run -p snake-cli -- build examples/rust_library.snake --library \
+  -o /tmp/snake_example/libsnake_example.a
+cargo run -p snake-cli -- runtime --host \
+  -o /tmp/snake_example/libsnake_runtime_host.a
+rustc --edition=2024 examples/rust_host.rs \
+  -L native=/tmp/snake_example -l static=snake_example \
+  -l static=snake_runtime_host -o /tmp/snake_example/host
+/tmp/snake_example/host    # prints "rust host: ok"
 ```
 
 `snake run` compiles a native executable through LLVM IR + Clang and runs it;
@@ -60,12 +75,20 @@ honest `proved`/`failed`/`unknown` verdicts for `ensures` clauses in the
 bounded linear `Int`/`Bool` fragment (exit 1 if anything is `failed`);
 `snake test` runs `test "name":` blocks deterministically on the interpreter;
 `check` and `build` are silent on success. `print` appends a newline.
-`extern "C":` declares bodyless C-ABI functions; `build`/`run` accept
-repeatable `--link <library>` entries. The narrow bridge supports `Int`,
-`Bool`, and `Str` (borrowed parameters, and owned returns allocated by the
-bridge through `snake_alloc`); normal Rust crates are wrapped as `cdylib`
-libraries with `extern "C"` exports. Native execution is authoritative for
-extern calls; `trace`/`test` report them as unavailable in the interpreter.
+`extern "C":` declares bodyless C-ABI functions and `export "C" def ...:`
+marks snake functions for C-ABI export; `build`/`run` accept repeatable
+`--link <library>` entries. The narrow bridge supports `Int`, `Bool`, and
+`Str` (borrowed parameters and caller-owned returns). For snake -> Rust,
+normal Rust crates are wrapped as `cdylib` libraries with `extern "C"` exports
+and `Str` returns are allocated with `snake_alloc`; for Rust -> snake,
+`build --library` emits a snake-only static archive (snake internals are
+LLVM `internal`, no `@main`), `runtime --host -o <path>` writes the
+host-compatible runtime archive without Rust panic/unwind symbols, and the
+Rust host links libraries first and that runtime once. Exported `Str` returns
+from snake are owned and freed by the host with `snake_free`; call
+`snake_runtime_finish` afterwards to check for leaks. Native execution is
+authoritative for extern calls; `trace`/`test` report them as unavailable in
+the interpreter.
 
 M3 semantics in brief: `/` and `%` truncate toward zero (`-7 / 2 == -3`),
 comparisons do not chain (use `and`), `Str` concatenation uses `+`, and
@@ -87,29 +110,33 @@ snake prelude. Full decisions are in
    next task (M4).
 3. [docs/design.md](docs/design.md) — language, pipeline, toolchain, and
    deliberate non-goals.
-4. [docs/decisions.md](docs/decisions.md) — decision audit trail (D001–D020).
+4. [docs/decisions.md](docs/decisions.md) — decision audit trail (D001–D024).
 5. [docs/plan.md](docs/plan.md) — milestones with exit criteria.
 6. [docs/research-notes.md](docs/research-notes.md) — what was learned from the
    Blood, Rattle, Ahsare, and Rust sibling exploration that shaped the design.
 
-## Repository layout (M3 + Rust interop)
+## Repository layout (M3 + bidirectional Rust interop)
 
 - `crates/compiler` — lexer, parser, AST, source-table import loader,
   resolver + types, typed HIR, borrow checker, owner lowering, structured MIR
   with contract `Check` statements, shared trap formatting, proof-lite
   (`prove.rs`), LLVM IR text emitter, Clang driver, MIR interpreter.
   `build.rs` compiles and embeds the runtime staticlib.
-- `crates/runtime` — `#![no_std]` Rust staticlib with C ABI (`snake_print`,
+- `crates/runtime` — `#![no_std]` Rust runtime with C ABI (`snake_print`,
   `snake_print_int`, `snake_print_bool`, `snake_str_concat`, `snake_str_eq`,
   `snake_str_clone`, `snake_alloc`, `snake_free`, `snake_runtime_finish`,
-  `snake_abort`).
+  `snake_abort`); shared `runtime_core.rs`, full `lib.rs` (panic handler +
+  `rust_eh_personality` shim), and host-compatible `host.rs`.
 - `crates/cli` — the `snake` binary (`check`, `build`, `run`, `trace`,
-  `test`, `prove`, `emit --emit=ll`) and integration test harnesses
-  (`m0.rs`, `interop.rs`, `oracle.rs`, `trace.rs`, `prove.rs`, `runner.rs`).
+  `test`, `prove`, `emit --emit=ll`, `runtime --host`; `--library` on
+  `build`/`emit`) and integration test harnesses (`m0.rs`, `interop.rs`,
+  `rust_to_snake.rs`, `oracle.rs`, `trace.rs`, `prove.rs`, `runner.rs`).
 - `examples/hello.snake`, `examples/fib.snake`, `examples/rust_interop.snake`,
-  `examples/rust_bridge/` (standalone Cargo `cdylib` ABI shim), `tests/run/`,
-  `tests/ui/`, `tests/interop/`, `tests/oracle/`, `tests/trace/`,
-  `tests/prove/`, `tests/test/` — fixtures and golden tests.
+  `examples/rust_bridge/` (standalone Cargo `cdylib` ABI shim),
+  `examples/rust_library.snake`, `examples/rust_host.rs` (standalone Rust
+  `std` host), `tests/run/`, `tests/ui/`, `tests/interop/`,
+  `tests/rust_to_snake/`, `tests/oracle/`, `tests/trace/`, `tests/prove/`,
+  `tests/test/` — fixtures and golden tests.
 - `docs/` — handover, design, plan, decision log, research notes.
 
 ## Host toolchain

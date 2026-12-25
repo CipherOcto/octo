@@ -224,6 +224,8 @@ fn help_lists_only_implemented_options() {
         "--emit=ll",
         "-o",
         "--link <library>",
+        "--library",
+        "runtime --host",
     ] {
         assert!(
             help.contains(expected),

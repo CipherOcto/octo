@@ -1,0 +1,26 @@
+# Example snake static library exported to Rust.
+#
+# Build:
+#   cargo run -q -p snake-cli -- build examples/rust_library.snake --library \
+#     -o /tmp/snake_example/libsnake_example.a
+#   cargo run -q -p snake-cli -- runtime --host \
+#     -o /tmp/snake_example/libsnake_runtime_host.a
+#
+# The internal helper and all string drop/clone helpers stay `internal`, so
+# several snake libraries (and the Rust host's own symbols) can be linked
+# together without collisions (D021/D022).
+
+def helper(x: Int) -> Int:
+    return x * 2
+
+export "C" def example_add(a: Int, b: Int) -> Int:
+    return helper(a) + b
+
+export "C" def example_not(flag: Bool) -> Bool:
+    return not flag
+
+export "C" def example_greet(name: Str) -> Str:
+    return "hello, " + name
+
+export "C" def example_literal() -> Str:
+    return "snake-literal"

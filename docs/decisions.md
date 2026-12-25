@@ -764,3 +764,45 @@ Solution implemented in the driver/compiler:
   (2 cases); UI cases are 20, run cases remain 4, native interop goldens are
   1 (snake->Rust) plus the Rust->snake host/IR fixtures. `cargo fmt --all --
   --check` is clean. No performance timings are recorded.
+
+## D025 — snake -> Rust dynamic export surface and multi-cdylib hygiene — 2026-12-25 — accepted, measured
+
+- Audit of the snake -> Rust direction found that `--export-dynamic` alone
+  makes the snake executable export every global symbol into its dynamic
+  symbol table: snake internals (`snake_fn_*`, `snake_drop_*`,
+  `snake_clone_*`), `rust_eh_personality`, and many Rust `core` monomorphized
+  symbols. Current Rust `cdylib` libraries keep their internal Rust symbols
+  local/hidden, so the existing bridge did not crash, but the executable's
+  process-wide surface was unnecessarily large and could interpose on future
+  shared libraries or host symbols.
+- Fix: when any `.so` is linked, the driver still passes `--export-dynamic`
+  but also generates a temporary GNU ld version script listing exactly the ten
+  runtime C ABI symbols (`snake_print`, `snake_print_int`, `snake_print_bool`,
+  `snake_str_concat`, `snake_str_eq`, `snake_str_clone`, `snake_alloc`,
+  `snake_free`, `snake_abort`, `snake_runtime_finish`) as `global` and marks
+  everything else `local: *`. The list is the constant
+  `RUNTIME_EXPORT_SYMBOLS` in `driver.rs`, kept in sync with
+  `runtime_core.rs` and the LLVM declarations. The version script is written
+  to a temporary file and removed after the link, like the `.ll` and runtime
+  archive.
+- Measured on this host (2026-12-25): after linking
+  `tests/interop/input.snake` with the Rust bridge, `nm -D --defined-only`
+  on the executable lists only those ten runtime symbols — no snake
+  internals, no `rust_eh_personality`, no `rust_begin_unwind`, and no `core`
+  symbols. The executable still runs the existing bridge fixture with
+  unchanged output. Two Rust `cdylib` bridges with distinct export names but
+  intentionally identical private helper/type names both link into one snake
+  executable and produce the expected output under
+  `tests/interop/two_bridges/`.
+- Tests: `crates/cli/tests/interop.rs` gains two tests (exact executable
+  dynamic export set; two-cdylib linking) plus the fixture
+  `tests/interop/second_bridge.rs` and `tests/interop/two_bridges/`. Measured
+  suite counts become 5 `interop.rs` tests, 2 `rust_to_snake.rs` tests, 41
+  compiler unit tests, 7 `m0.rs` tests, 1 oracle suite (16 cases), 1 trace
+  suite (4 cases), 1 prove suite (6 cases), and 1 test-runner suite (2
+  cases); UI cases remain 20, run cases remain 4. `cargo fmt --all --
+  --check` is clean. No performance timings are recorded.
+- Boundary preserved: the supported snake -> Rust recipe is still a Rust
+  `cdylib` shared library built with `panic = "abort"` and passed via
+  `--link`; this decision narrows the executable's dynamic export surface, it
+  does not add a new ABI or change `snake_*` runtime semantics.

@@ -6,6 +6,7 @@
 //! or shared Cargo target directory. Native execution is authoritative; the
 //! interpreter is expected to reject extern calls with a source-located error.
 
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -54,10 +55,7 @@ impl Drop for TempDir {
     }
 }
 
-fn build_bridge(dir: &Path) -> PathBuf {
-    let root = repo_root();
-    let source = root.join("examples/rust_bridge/src/lib.rs");
-    let output = dir.join("libsnake_bridge.so");
+fn build_cdylib(source: &Path, output: &Path) {
     let rustc = std::env::var("RUSTC").unwrap_or_else(|_| "rustc".to_string());
     let build = Command::new(rustc)
         .args([
@@ -69,8 +67,8 @@ fn build_bridge(dir: &Path) -> PathBuf {
             "--crate-type=cdylib",
             "-o",
         ])
-        .arg(&output)
-        .arg(&source)
+        .arg(output)
+        .arg(source)
         .output()
         .expect("rustc starts");
     assert!(
@@ -79,6 +77,21 @@ fn build_bridge(dir: &Path) -> PathBuf {
         String::from_utf8_lossy(&build.stderr)
     );
     assert!(output.is_file(), "rustc did not produce the cdylib");
+}
+
+fn build_bridge(dir: &Path) -> PathBuf {
+    let root = repo_root();
+    let source = root.join("examples/rust_bridge/src/lib.rs");
+    let output = dir.join("libsnake_bridge.so");
+    build_cdylib(&source, &output);
+    output
+}
+
+fn build_second_bridge(dir: &Path) -> PathBuf {
+    let root = repo_root();
+    let source = root.join("tests/interop/second_bridge.rs");
+    let output = dir.join("libsnake_second_bridge.so");
+    build_cdylib(&source, &output);
     output
 }
 
@@ -218,4 +231,87 @@ fn link_usage_and_missing_library_errors_are_clear() {
         help.contains("--link <library>"),
         "help missing --link:\n{help}"
     );
+}
+
+#[test]
+fn linked_executable_exports_only_runtime_abi() {
+    let dir = TempDir::new("exports");
+    let bridge = build_bridge(dir.path());
+    let app = dir.path().join("exports-app");
+    let build = snake()
+        .args(["build", "tests/interop/input.snake", "--link"])
+        .arg(&bridge)
+        .arg("-o")
+        .arg(&app)
+        .output()
+        .expect("snake build starts");
+    assert!(
+        build.status.success(),
+        "build failed: {}",
+        String::from_utf8_lossy(&build.stderr)
+    );
+
+    let nm = Command::new("nm")
+        .args(["-D", "--defined-only"])
+        .arg(&app)
+        .output()
+        .expect("nm starts");
+    assert!(
+        nm.status.success(),
+        "nm failed: {}",
+        String::from_utf8_lossy(&nm.stderr)
+    );
+    let mut exported = BTreeSet::new();
+    for line in String::from_utf8_lossy(&nm.stdout).lines() {
+        if let Some(symbol) = line.split_whitespace().last() {
+            exported.insert(symbol.to_string());
+        }
+    }
+    let expected: BTreeSet<String> = [
+        "snake_abort",
+        "snake_alloc",
+        "snake_free",
+        "snake_print",
+        "snake_print_bool",
+        "snake_print_int",
+        "snake_runtime_finish",
+        "snake_str_clone",
+        "snake_str_concat",
+        "snake_str_eq",
+    ]
+    .into_iter()
+    .map(str::to_string)
+    .collect();
+    assert_eq!(
+        exported, expected,
+        "linked executable dynamic exports must be exactly the runtime C ABI"
+    );
+}
+
+#[test]
+fn multiple_rust_cdylibs_link_without_symbol_clashes() {
+    let dir = TempDir::new("multi");
+    let first = build_bridge(dir.path());
+    let second = build_second_bridge(dir.path());
+    let run = snake()
+        .args(["run", "tests/interop/two_bridges/input.snake", "--link"])
+        .arg(&first)
+        .arg("--link")
+        .arg(&second)
+        .output()
+        .expect("snake run starts");
+    let expected =
+        fs::read_to_string(repo_root().join("tests/interop/two_bridges/expected.stdout"))
+            .expect("read two-bridge expected stdout");
+    assert_eq!(
+        String::from_utf8_lossy(&run.stdout),
+        expected,
+        "two-bridge stdout mismatch"
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&run.stderr),
+        "",
+        "two-bridge stderr mismatch"
+    );
+    assert_eq!(run.status.code(), Some(0), "two-bridge exit mismatch");
 }

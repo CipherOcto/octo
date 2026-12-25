@@ -201,6 +201,12 @@ libraries without symbol clashes, preserving the narrow stable-C-ABI rule.
   cases, 4 trace cases, 6 prove cases, 2 test-runner cases. No performance
   timings are recorded.
 
+Follow-up (D025): snake->Rust executables linked against `.so` libraries now
+export only the ten runtime C ABI symbols via a generated version script
+(hiding snake internals, `rust_eh_personality`, and `core` symbols); tests
+cover the exact dynamic export set and two Rust cdylibs in one snake
+executable.
+
 Explicitly deferred beyond this slice: automatic Cargo/manifest discovery, a
 published ABI helper crate, `List`/struct/enum ABI mappings, fallible
 error/status conventions, callbacks, and threads (D020/D024).

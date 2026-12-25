@@ -249,12 +249,14 @@ def main():
     freeing all returns to check for snake leaks.
   Lists, structs, enums, `Option`, `Result`, and `ref`/`mut ref` parameters are
   not ABI-mapped in this slice.
-- **Linking snake -> Rust (D018):** `snake build`/`snake run` accept
+- **Linking snake -> Rust (D018, D025):** `snake build`/`snake run` accept
   repeatable `--link <library>` arguments after the snake object and before
   the runtime. Rust `cdylib` shared libraries are the supported recipe for
-  `std` crates; linking adds `--export-dynamic` and an rpath so the library can
-  call snake runtime symbols and the executable is relocatable across working
-  directories. Normal Rust `std` staticlibs are not supported in that
+  `std` crates; linking adds `--export-dynamic` plus a generated version
+  script that exports only the ten snake runtime C ABI symbols (hiding snake
+  internals, `rust_eh_personality`, and `core` symbols from the dynamic
+  table) and an rpath so the library can call snake runtime symbols and the
+  executable is relocatable across working directories. Normal Rust `std` staticlibs are not supported in that
   direction because their panic/unwind symbols collide with the snake runtime.
   The driver does not invoke Cargo automatically; users build the Rust artifact
   first (D020).
@@ -541,6 +543,8 @@ Resolved during the reverse Rust->snake interop slice (rationale in
   naming, and usage errors (D023).
 - Reverse-interop fixtures/examples, parser/resolver/UI/IR coverage, and
   measured test counts (D024).
+- snake->Rust executable dynamic export surface limited to the runtime C ABI
+  via a version script, with multi-cdylib linking tests (D025).
 
 Still open for later milestones:
 

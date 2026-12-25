@@ -50,9 +50,10 @@ typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
   Proof-lite leaves extern calls out of fragment (`unknown`).
 - **Driver/CLI:** `--link <library>` (repeatable) on `build`/`run`; link order
   is snake object, user libraries in order, runtime archive. Paths are
-  validated/canonicalized. `.so` links add `-Wl,--export-dynamic` and an rpath
-  for the library's directory; measured working recipe is a Rust `cdylib` with
-  `panic = "abort"`. Normal Rust `std` `staticlib` is unsupported (duplicate
+  validated/canonicalized. `.so` links add `-Wl,--export-dynamic` plus a
+  generated version script exporting only the ten snake runtime C ABI symbols
+  (D025) and an rpath for the library's directory; measured working recipe is
+  a Rust `cdylib` with `panic = "abort"`. Normal Rust `std` `staticlib` is unsupported (duplicate
   `rust_begin_unwind`/`rust_eh_personality`, unresolved pthread/dlsym).
   `--link` is not accepted by `emit`/`check`/`trace`/`test`/`prove`, and no
   Cargo invocation is automatic.
@@ -204,8 +205,9 @@ Measured: `cargo test --workspace` passes 41 compiler unit tests, 3
 `interop.rs` tests, 2 `rust_to_snake.rs` tests, 7 CLI `m0.rs` tests, 1 oracle
 suite test (16 cases), 1 trace suite test (4 cases), 1 prove suite test (6
 cases), and 1 test-runner suite test (2 cases); `cargo fmt --all -- --check`
-is clean. Fixtures: 20 UI cases, 4 run cases, 1 native snake->Rust interop
-golden, and Rust->snake host/IR fixtures under `tests/rust_to_snake/`. The
+is clean. Fixtures: 20 UI cases, 4 run cases, native snake->Rust interop
+goldens (including the two-bridge fixture), and Rust->snake host/IR fixtures
+under `tests/rust_to_snake/`. The
 standalone Cargo bridge example builds as a `cdylib` and links/runs via
 `--link`; the Rust->snake example builds and runs manually with the commands
 above. Both test harnesses compile the Rust sources directly with `rustc`.
@@ -267,7 +269,11 @@ No performance timings are recorded yet.
 - **Rust interop pitfalls (snake -> Rust):** use a Rust `cdylib` (not a
   `std` `staticlib`) so the bridge has its own Rust runtime without colliding
   with snake's runtime; linking must keep user libraries before the snake
-  runtime archive and add `--export-dynamic`/rpath for `.so`. Extern names
+  runtime archive and add the export-dynamic/version-script/rpath handling for
+  `.so` (D025). Never pass raw `--export-dynamic` without the version script:
+  it exposes snake internals, `rust_eh_personality`, and `core` symbols into
+  the dynamic table. Keep `RUNTIME_EXPORT_SYMBOLS` in `driver.rs` in sync
+  with `runtime_core.rs` and `llvm_ir::emit_declarations`. Extern names
   must be real unmangled linker symbols (`#[unsafe(no_mangle)] pub extern
   "C"`). A `Str` return must be allocated with `snake_alloc`, or snake will
   later free the wrong memory; borrowed `Str` arguments are only valid during

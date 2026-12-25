@@ -27,6 +27,23 @@ use std::sync::atomic::{AtomicU64, Ordering};
 /// Compile flags used in M0 development builds (see docs/design.md §5).
 const CLANG_COMPILE_FLAGS: [&str; 2] = ["-O0", "-g"];
 
+/// Runtime symbols exported to Rust shared libraries linked into a snake
+/// executable. Kept in sync with `runtime_core.rs` and the IR declarations in
+/// `llvm_ir::emit_declarations` (D025). Everything else in the executable is
+/// hidden from the dynamic symbol table with a version script.
+const RUNTIME_EXPORT_SYMBOLS: [&str; 10] = [
+    "snake_abort",
+    "snake_alloc",
+    "snake_free",
+    "snake_print",
+    "snake_print_bool",
+    "snake_print_int",
+    "snake_runtime_finish",
+    "snake_str_clone",
+    "snake_str_concat",
+    "snake_str_eq",
+];
+
 /// Runtime staticlib built by `build.rs`.
 const EMBEDDED_RUNTIME: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/libsnake_runtime.a"));
 /// Host-compatible runtime archive built by `build.rs` (no panic handler).
@@ -77,9 +94,12 @@ pub fn compile_ll_to_exe(ir: &str, output: &Path) -> Result<(), String> {
 /// reference `snake_alloc`/`snake_free`/`snake_abort`.
 ///
 /// Shared libraries (`.so`, e.g. a Rust `cdylib`) may call back into runtime
-/// symbols, so the executable is linked with `--export-dynamic` and given an
-/// rpath for each shared library's directory. Link paths are canonicalized so
-/// the resulting executable does not depend on the link-time working directory.
+/// symbols, so the executable exports exactly the snake runtime C ABI (D025)
+/// through a generated version script: `--export-dynamic` alone would also
+/// expose snake internals (`snake_fn_*`, drop/clone helpers),
+/// `rust_eh_personality`, and `core` symbols process-wide. Each shared library
+/// also gets an rpath for its directory. Link paths are canonicalized so the
+/// resulting executable does not depend on the link-time working directory.
 pub fn compile_ll_to_exe_with_links(
     ir: &str,
     output: &Path,
@@ -102,6 +122,7 @@ pub fn compile_ll_to_exe_with_links(
     let clang = resolve_clang()?;
     let runtime = resolve_runtime()?;
     let ll_path = temp_path("ll");
+    let exports_path = has_shared.then(|| temp_path("map"));
 
     let result = (|| -> Result<(), String> {
         std::fs::write(&ll_path, ir).map_err(|error| {
@@ -110,8 +131,16 @@ pub fn compile_ll_to_exe_with_links(
 
         let mut command = Command::new(&clang);
         command.args(CLANG_COMPILE_FLAGS).arg(&ll_path);
-        if has_shared {
-            command.arg("-Wl,--export-dynamic");
+        if let Some(exports_path) = &exports_path {
+            std::fs::write(exports_path, runtime_export_script()).map_err(|error| {
+                format!(
+                    "cannot write temporary export script `{}`: {error}",
+                    exports_path.display()
+                )
+            })?;
+            command
+                .arg("-Wl,--export-dynamic")
+                .arg(format!("-Wl,--version-script={}", exports_path.display()));
         }
         for link in &resolved_links {
             command.arg(link);
@@ -138,6 +167,9 @@ pub fn compile_ll_to_exe_with_links(
     })();
 
     let _ = std::fs::remove_file(&ll_path);
+    if let Some(exports_path) = exports_path {
+        let _ = std::fs::remove_file(exports_path);
+    }
     runtime.cleanup();
     result
 }
@@ -241,6 +273,17 @@ pub fn compile_ll_to_library(ir: &str, output: &Path) -> Result<(), String> {
 
     let _ = std::fs::remove_dir_all(&dir);
     result
+}
+
+fn runtime_export_script() -> String {
+    let mut script = String::from("{\n  global:\n");
+    for symbol in RUNTIME_EXPORT_SYMBOLS {
+        script.push_str("    ");
+        script.push_str(symbol);
+        script.push_str(";\n");
+    }
+    script.push_str("  local:\n    *;\n};\n");
+    script
 }
 
 enum RuntimeArchive {

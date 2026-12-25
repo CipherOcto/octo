@@ -29,12 +29,12 @@ for Rust `std` hosts with a host-compatible runtime archive (D016–D024). M4
 packaging and polish is next (see [docs/plan.md](docs/plan.md)).
 
 Measured on the current host (2026-12-25): `cargo test --workspace` passes
-(41 compiler unit tests, 3 `interop.rs` tests, 2 `rust_to_snake.rs` tests, 7
+(41 compiler unit tests, 5 `interop.rs` tests, 2 `rust_to_snake.rs` tests, 7
 CLI `m0.rs` integration tests, 1 oracle suite test over 16 cases, 1 trace
 suite test over 4 cases, 1 prove suite test over 6 cases, 1 test-runner suite
 test over 2 cases); `cargo fmt --all -- --check` is clean. Fixtures: 20 UI
-cases, 4 run cases, 1 native snake->Rust interop golden, and Rust->snake host
-+ library IR fixtures. No performance timings are recorded yet.
+cases, 4 run cases, native snake->Rust interop goldens (including the
+two-bridge fixture), and Rust->snake host + library IR fixtures. No performance timings are recorded yet.
 
 ## Quick start
 
@@ -80,7 +80,8 @@ marks snake functions for C-ABI export; `build`/`run` accept repeatable
 `--link <library>` entries. The narrow bridge supports `Int`, `Bool`, and
 `Str` (borrowed parameters and caller-owned returns). For snake -> Rust,
 normal Rust crates are wrapped as `cdylib` libraries with `extern "C"` exports
-and `Str` returns are allocated with `snake_alloc`; for Rust -> snake,
+and `Str` returns are allocated with `snake_alloc` (linked executables export
+only the snake runtime C ABI to shared libraries, not snake internals); for Rust -> snake,
 `build --library` emits a snake-only static archive (snake internals are
 LLVM `internal`, no `@main`), `runtime --host -o <path>` writes the
 host-compatible runtime archive without Rust panic/unwind symbols, and the

@@ -1,0 +1,11 @@
+extern "C":
+    def rs_add(a: Int, b: Int) -> Int
+    def rs_greet(name: Str) -> Str
+    def rs_mul(a: Int, b: Int) -> Int
+    def rs_second_greet(name: Str) -> Str
+
+def main():
+    print(rs_add(2, 3))
+    print(rs_mul(6, 7))
+    print(rs_greet("a"))
+    print(rs_second_greet("b"))

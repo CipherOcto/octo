@@ -1,0 +1,23 @@
+struct Point:
+    x: Int
+
+def struct_elem(xs: List[Point]) -> Int:
+    ensures result >= 0
+    return xs[0].x
+
+def nested_list(xs: List[List[Int]]) -> Int:
+    ensures result >= 0
+    return len(xs[0])
+
+def symbolic_option(xs: List[Option[Int]], i: Int) -> Int:
+    ensures result >= 0
+    match xs[i]:
+        case Some(v):
+            return v - v
+        case None:
+            return 0
+
+def main():
+    print(struct_elem([Point(1)]))
+    print(nested_list([[1]]))
+    print(symbolic_option([Some(1)], 0))

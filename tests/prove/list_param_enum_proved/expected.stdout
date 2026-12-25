@@ -1,0 +1,8 @@
+classify_option: ensures `result >= 0`: proved
+same_variant: ensures `result == true`: proved
+write_option: ensures `result == 5`: proved
+result_elem: ensures `result >= 0`: proved
+mode_elem: ensures `result >= 0`: proved
+write_mode: ensures `result == 0`: proved
+write_result: ensures `result == 7`: proved
+summary: 7 proved, 0 failed, 0 unknown

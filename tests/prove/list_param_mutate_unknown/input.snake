@@ -3,9 +3,12 @@ def symbolic_assign(xs: List[Int], i: Int) -> Int:
     xs[i] = 5
     return 1
 
-def option_assign(xs: List[Option[Int]]) -> Int:
+struct Point:
+    x: Int
+
+def struct_assign(xs: List[Point]) -> Int:
     ensures result >= 0
-    xs[0] = Some(5)
+    xs[0] = Point(5)
     return 1
 
 def nested_assign(xs: List[List[Int]]) -> Int:
@@ -20,6 +23,6 @@ def large_index_assign(xs: List[Int]) -> Int:
 
 def main():
     print(symbolic_assign([1], 0))
-    print(option_assign([Some(1)]))
+    print(struct_assign([Point(1)]))
     print(nested_assign([[1]]))
     print(large_index_assign([1]))

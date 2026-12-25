@@ -124,8 +124,8 @@ list-element places for constant-index updates in M3.30/D058, and
 proof-lite `.clone()` evaluation in M3.31/D059, and proof-lite string
 lengths/concatenation in M3.32/D060, and proof-lite parameter-list element
 reads in M3.33/D061, and proof-lite string literal contents/equality in
-M3.34/D062, and proof-lite parameter-list element writes in M3.35/D063;
-closures remain deferred), as do user generics.
+M3.34/D062, and proof-lite parameter-list element writes in M3.35/D063, and proof-lite enum/`Option`/`Result` parameter-list elements in
+M3.36/D064; closures remain deferred), as do user generics.
 
 ## M3 — Contracts and proof-lite (complete, 2026-12-24)
 
@@ -948,6 +948,23 @@ and aggregate element places out of fragment.
   `clang-19`): 72 compiler unit tests, 92 UI cases, 17 run cases, 32 oracle
   cases, 16 trace cases, 61 prove cases.
 - Deferred: symbolic-index and aggregate/nested list elements, bounds
+  reasoning, length non-negativity axioms, and user-call effects.
+
+## M3.36 — Proof-lite enum/`Option`/`Result` element reads and writes for parameter lists (D064) — complete
+
+Goal: extend D061/D063 parameter-list element modeling to enum-like element
+types using deterministic variant discriminants.
+
+- `List[Option[_]]`, `List[Result[_, _]]`, and `List[Enum]` parameter elements
+  support constant-index reads (arbitrary variant with stable discriminant),
+  writes (literal variant overrides), and `match` payload binding; struct and
+  nested-list element types remain `unknown`. Canonical details/tests:
+  `docs/decisions.md` D064.
+- Exit (measured 2026-12-25): prove fixtures `list_param_enum_proved`,
+  `list_param_enum_failed`, `list_param_enum_unknown`; full gate (host
+  `clang-19`): 72 compiler unit tests, 92 UI cases, 17 run cases, 32 oracle
+  cases, 16 trace cases, 64 prove cases.
+- Deferred: struct/nested-list element types, symbolic-index elements, bounds
   reasoning, length non-negativity axioms, and user-call effects.
 
 ## M4 — Packaging and polish

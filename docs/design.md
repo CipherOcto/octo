@@ -340,9 +340,10 @@ def main():
   modeled element symbols for constant-index reads (D057), constant-index
   places update literal-backed lists (D058), and constant-index reads of
   parameter lists yield deterministic arbitrary scalar element symbols (D061),
-  and constant-index parameter-list places write per-list overrides (D063);
-  symbolic indices stay out of fragment. `match` on modeled enum/`Option`/
-  `Result` values executes
+  enum-like element types (`Option`/`Result`/enum) carry deterministic variant
+  discriminants (D064), and constant-index parameter-list places write
+  per-list overrides (D063/D064); symbolic indices stay out of fragment.
+  `match` on modeled enum/`Option`/`Result` values executes
   a known variant's arm with modeled payload bindings, or splits unknown-
   variant matches into one path per arm with a discriminant equality
   condition and arbitrary fresh modeled payload bindings (D054); out-of-
@@ -356,8 +357,8 @@ def main():
   `==`/`!=` is proved for literal-backed string contents while unknown
   contents stay out of fragment (D062). Loops without invariants, calls,
   non-linear multiplication, `/`, `%`, unknown-content string equality,
-  symbolic list indexing, and aggregate/nested list element reads/writes are
-  out of fragment and yield `unknown`.
+  symbolic list indexing, and struct/nested list element reads/writes are out
+  of fragment and yield `unknown`.
   The solver is in-tree
   and deterministic (exact rational Fourier–Motzkin elimination plus
   branch-and-bound integer search with `i64` variable bounds, checked `i128`

@@ -2420,3 +2420,36 @@ Solution implemented in the driver/compiler:
   cases).
 - **Deferred:** symbolic-index and aggregate/nested list elements, bounds
   reasoning, length non-negativity axioms, and user-call effects.
+
+## D064 — Proof-lite enum/`Option`/`Result` element reads and writes for parameter lists — 2026-12-25 — accepted, measured
+
+- **Surface/fragment:** constant-index parameter-list elements whose type is
+  `Option[_]`, `Result[_, _]`, or a user enum now yield unknown-variant enum
+  symbols with the deterministic D061 discriminant id, so `match` on
+  parameter-list elements and repeated variant tests are modeled for all
+  discriminants. Assigning a known enum/Option/Result literal to a parameter
+  list element stores an override, so later `match` sees the known variant and
+  modeled payloads. This extends both D061 reads and D063 writes to enum-like
+  element types (`List[Option]`, `List[Result]`, `List[Enum]`).
+- **Semantics:** default reads remain arbitrary but have a stable variant
+  discriminant per `(parameter, index)`; unknown-variant match arms still bind
+  fresh modeled payloads and split paths with `disc == variant`, matching D054.
+  Writes use the same override semantics as D063, so `Some(5)`/`Ok(7)`/enum
+  constructors flow through `match` payload bindings. Struct and nested-list
+  element types remain unsupported (`unknown`).
+- **Implementation:** `prove.rs` extends `list_param_elem_value` to return a
+  deterministic-discriminant `Sym::Enum` for `Option`/`Result`/`Enum`; no
+  HIR/MIR/LLVM/interpreter/borrow-checker changes are involved.
+- **Tests (measured 2026-12-25):** prove fixtures `list_param_enum_proved`
+  (Option classification, same-variant consistency across nested matches,
+  `Some(5)` write, Result element arithmetic, user enum element, enum/Result
+  writes), `list_param_enum_failed` (wrong Option/Result counters), and
+  `list_param_enum_unknown` (struct element, nested list, symbolic index);
+  `list_param_elem_unknown/option_elem`,
+  `list_param_mutate_unknown/option_assign`, and
+  `list_place_unknown/param_assign` were retargeted to struct element types
+  to retain out-of-fragment coverage; full workspace suite and
+  `cargo fmt --all -- --check` pass (host `clang-19`: 72 compiler unit tests,
+  92 UI cases, 17 run cases, 32 oracle cases, 16 trace cases, 64 prove cases).
+- **Deferred:** struct/nested-list element types, symbolic-index elements,
+  bounds reasoning, length non-negativity axioms, and user-call effects.

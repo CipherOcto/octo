@@ -1,5 +1,5 @@
 symbolic_assign: ensures `result >= 0`: unknown
-option_assign: ensures `result >= 0`: unknown
+struct_assign: ensures `result >= 0`: unknown
 nested_assign: ensures `result >= 0`: unknown
 large_index_assign: ensures `result >= 0`: unknown
 summary: 0 proved, 0 failed, 4 unknown

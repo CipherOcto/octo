@@ -1,0 +1,81 @@
+enum Mode:
+    Fast
+    Slow(Int)
+
+def classify_option(xs: List[Option[Int]]) -> Int:
+    ensures result >= 0
+    match xs[0]:
+        case Some(v):
+            return 1
+        case None:
+            return 0
+
+def same_variant(xs: List[Option[Int]]) -> Bool:
+    ensures result == True
+    match xs[0]:
+        case Some(v):
+            match xs[0]:
+                case Some(w):
+                    return True
+                case None:
+                    return False
+        case None:
+            match xs[0]:
+                case Some(w):
+                    return False
+                case None:
+                    return True
+
+def write_option(xs: List[Option[Int]]) -> Int:
+    ensures result == 5
+    xs[0] = Some(5)
+    match xs[0]:
+        case Some(v):
+            return v
+        case None:
+            return 0
+
+def result_elem(rs: List[Result[Int, Bool]]) -> Int:
+    ensures result >= 0
+    match rs[0]:
+        case Ok(v):
+            return v - v
+        case Err(flag):
+            if flag:
+                return 1
+            return 0
+
+def mode_elem(ms: List[Mode]) -> Int:
+    ensures result >= 0
+    match ms[0]:
+        case Mode.Fast:
+            return 0
+        case Mode.Slow(v):
+            return v - v
+
+def write_mode(ms: List[Mode]) -> Int:
+    ensures result == 0
+    ms[0] = Mode.Fast
+    match ms[0]:
+        case Mode.Fast:
+            return 0
+        case Mode.Slow(v):
+            return v
+
+def write_result(rs: List[Result[Int, Bool]]) -> Int:
+    ensures result == 7
+    rs[0] = Ok(7)
+    match rs[0]:
+        case Ok(v):
+            return v
+        case Err(flag):
+            return 0
+
+def main():
+    print(classify_option([Some(1)]))
+    print(same_variant([Some(1)]))
+    print(write_option([None]))
+    print(result_elem([Ok(1)]))
+    print(mode_elem([Mode.Fast]))
+    print(write_mode([Mode.Slow(1)]))
+    print(write_result([Err(True)]))

@@ -1,0 +1,20 @@
+def wrong_option(xs: List[Option[Int]]) -> Int:
+    ensures result == 5
+    match xs[0]:
+        case Some(v):
+            return v - v
+        case None:
+            return 0
+
+def wrong_write(rs: List[Result[Int, Bool]]) -> Int:
+    ensures result == 8
+    rs[0] = Ok(7)
+    match rs[0]:
+        case Ok(v):
+            return v
+        case Err(flag):
+            return 0
+
+def main():
+    print(wrong_option([Some(1)]))
+    print(wrong_write([Err(True)]))

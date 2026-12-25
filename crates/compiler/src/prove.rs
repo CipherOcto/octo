@@ -14,8 +14,10 @@
 //!   fragment; string values model byte length and concatenation (D060), and
 //!   literal-backed contents prove equality/inequality on literal strings
 //!   (D062). Constant-index reads of parameter lists produce deterministic
-//!   arbitrary element symbols for modeled scalar element types (D061), and
-//!   constant-index places write per-list overrides for those elements (D063). `match` on modeled
+//!   arbitrary element symbols for modeled scalar element types (D061),
+//!   `Option`/`Result`/enum elements use deterministic variant
+//!   discriminants (D064), and constant-index places write per-list
+//!   overrides for those elements (D063/D064). `match` on modeled
 //!   enum/Option/Result values splits paths by variant and binds modeled
 //!   payloads (D054). Struct literals and nested field reads/writes are
 //!   modeled with field-symbol structs (D055). Pure list literals retain
@@ -544,6 +546,11 @@ fn list_param_elem_value(elem_ty: &Ty, var: u32) -> Option<Sym> {
         Ty::Str => Some(Sym::Str(StrVal {
             len: Lin::var(var),
             content: None,
+        })),
+        Ty::Option(_) | Ty::Result(_, _) | Ty::Enum(_) => Some(Sym::Enum(EnumVal {
+            variant: None,
+            disc: Some(Lin::var(var)),
+            fields: Vec::new(),
         })),
         _ => None,
     }

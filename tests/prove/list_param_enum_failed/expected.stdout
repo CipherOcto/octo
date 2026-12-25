@@ -1,0 +1,3 @@
+wrong_option: ensures `result == 5`: failed
+wrong_write: ensures `result == 8`: failed
+summary: 0 proved, 2 failed, 0 unknown

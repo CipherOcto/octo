@@ -2812,3 +2812,40 @@ Solution implemented in the driver/compiler:
 - **Deferred:** bounds reasoning, other `/`/`%` divisors, symbolic-index
   element paths, user-call effects, and the existing language/ABI/CI
   deferred items.
+
+## D076 — Proof-lite constant-index bounds assumptions — 2026-12-25 — accepted, measured
+
+- **Surface/fragment:** proof-lite now records bounds assumptions for constant
+  list indexing on modeled lists. Whenever a non-trapping execution evaluates
+  a constant-index read or write at index `k` on a modeled list, the path
+  assumes `k + 1 <= len(list)` (equivalently `k < len(list)`). This proves
+  clauses such as `ensures len(xs) >= 1` after `x = xs[0]`, `ensures len(xs)
+  >= 3` after `xs[2] += 1`, nested/field-list bounds, and `requires xs[0] > 0`
+  implying `len(xs) >= 1`.
+- **Semantics/soundness:** the assumption is valid on non-trapping executions
+  because reading or writing an out-of-bounds constant index traps; proof-lite
+  still excludes trapping executions (`proved` means the clause cannot
+  evaluate false on any non-trapping execution). Bounds are collected from
+  evaluated expressions only, and `and`/`or` right-operand bounds are wrapped
+  conditionally (`not(left) or bound` for `and`, `left or bound` for `or`) so
+  a short-circuited operand adds no unsound assumption; `bounds_failed`
+  guards this with `False and xs[0] == 1` and `True or xs[0] == 1`.
+  Symbolic indices, out-of-range indices (`>= 4096`), literal out-of-bounds
+  reads, and unmodeled shapes remain `unknown`.
+- **Implementation:** `crates/compiler/src/prove.rs` threads a bounds vector
+  through `eval_expr`, `place_chain`, `read_place_path`, `write_place_path`,
+  and `eval_loop_cond`, applies collected bounds to state paths
+  (`apply_bounds`) and clause/invariant/loop checks
+  (`with_assumption_bounds`), and covers `Stmt::Expr` `print`/`len` argument
+  evaluation. No HIR/MIR/LLVM/interpreter/borrow-checker changes.
+- **Tests (measured 2026-12-25):** new prove fixtures `bounds_proved` (reads,
+  returns, constant-expression index, writes/compound/swap/parallel, nested
+  and field-list bounds, requires bounds, branch bounds, loop bounds,
+  short-circuit true case, `assert`, `print` arguments), `bounds_failed`
+  (no-read and short-circuit `and`/`or` counterexamples), and `bounds_unknown`
+  (symbolic read/write, base index 5000, literal out-of-bounds read); all
+  existing prove fixtures remain unchanged. Full workspace suite and
+  `cargo fmt --all -- --check` pass (host `clang-19`: 73 compiler unit tests,
+  92 UI cases, 17 run cases, 32 oracle cases, 16 trace cases, 91 prove cases).
+- **Deferred:** symbolic-index element paths, other `/`/`%` divisors,
+  user-call effects, and the existing language/ABI/CI deferred items.

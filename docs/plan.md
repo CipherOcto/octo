@@ -129,7 +129,7 @@ M3.36/D064, proof-lite struct parameter-list elements in M3.37/D065, and
 proof-lite division/modulo by constant `±1` in M3.38/D066, and proof-lite
 non-negative length axioms in M3.39/D067, and tagged universal length
 non-negativity in M3.40/D068, and proof-lite nested struct-element fields in
-M3.41/D069, and proof-lite field-list elements in M3.42/D070, and the proof-lite field-path encoding fix in M3.43/D071, and proof-lite depth-2 nested-list elements in M3.44/D072, and proof-lite nested-list depth paths in M3.45/D073, and the front-end no-panic corpus test in M3.46/D074, and proof-lite unified mixed struct/list path symbols in M3.47/D075; closures
+M3.41/D069, and proof-lite field-list elements in M3.42/D070, and the proof-lite field-path encoding fix in M3.43/D071, and proof-lite depth-2 nested-list elements in M3.44/D072, and proof-lite nested-list depth paths in M3.45/D073, and the front-end no-panic corpus test in M3.46/D074, and proof-lite unified mixed struct/list path symbols in M3.47/D075, and proof-lite constant-index bounds assumptions in M3.48/D076; closures
 remain deferred), as do user generics.
 
 ## M3 — Contracts and proof-lite (complete, 2026-12-24)
@@ -1156,6 +1156,26 @@ namespaces.
 - Canonical details/tests: `docs/decisions.md` D075. Deferred: bounds
   reasoning, other `/`/`%` divisors, symbolic-index element paths, user-call
   effects, and the existing language/ABI/CI deferred items.
+
+## M3.48 — Proof-lite constant-index bounds assumptions (D076) — complete
+
+Goal: use non-trapping constant-index list reads/writes to assume
+`index + 1 <= len(list)` in proof-lite paths without unsound short-circuit
+assumptions.
+
+- Bounds are threaded through expression, place-chain, branch, loop,
+  `print` argument, `assert`, and clause/invariant evaluation; `and`/`or`
+  right-operand bounds are conditional on the left operand. Covers direct
+  reads/writes/compound/swap/parallel, nested and field-list bounds, and
+  requires-derived bounds.
+- Exit (measured 2026-12-25): new `bounds_proved` (19 clauses proved),
+  `bounds_failed` (no-read and short-circuit counterexamples), and
+  `bounds_unknown` (symbolic/out-of-range reads) fixtures; existing prove
+  fixtures unchanged; host `clang-19`: 73 compiler unit tests, 92 UI cases,
+  17 run cases, 32 oracle cases, 16 trace cases, 91 prove cases.
+- Canonical details/tests: `docs/decisions.md` D076. Deferred: symbolic-index
+  element paths, other `/`/`%` divisors, user-call effects, and the existing
+  language/ABI/CI deferred items.
 
 ## M4 — Packaging and polish
 

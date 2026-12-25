@@ -1,0 +1,20 @@
+def no_read(xs: List[Int]) -> Bool:
+    ensures len(xs) >= 1
+    return True
+
+def short_circuit_and(xs: List[Int]) -> Bool:
+    ensures len(xs) >= 1
+    if False and xs[0] == 1:
+        return False
+    return True
+
+def short_circuit_or(xs: List[Int]) -> Bool:
+    ensures len(xs) >= 1
+    if True or xs[0] == 1:
+        return True
+    return False
+
+def main():
+    print(no_read([1]))
+    print(short_circuit_and([1]))
+    print(short_circuit_or([1]))

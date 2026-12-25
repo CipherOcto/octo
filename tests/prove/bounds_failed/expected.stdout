@@ -1,0 +1,4 @@
+no_read: ensures `len(xs) >= 1`: failed
+short_circuit_and: ensures `len(xs) >= 1`: failed
+short_circuit_or: ensures `len(xs) >= 1`: failed
+summary: 0 proved, 3 failed, 0 unknown

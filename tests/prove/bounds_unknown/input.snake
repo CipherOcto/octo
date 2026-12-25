@@ -1,0 +1,26 @@
+def symbolic_index(xs: List[Int], i: Int) -> Bool:
+    ensures len(xs) >= 1
+    x = xs[i]
+    return True
+
+def symbolic_place(xs: List[Int], i: Int) -> Bool:
+    ensures len(xs) >= 1
+    xs[i] = 1
+    return True
+
+def large_index(xs: List[Int]) -> Bool:
+    ensures len(xs) >= 5001
+    x = xs[5000]
+    return True
+
+def literal_out_of_bounds() -> Int:
+    ensures result == 1
+    xs = [1]
+    y = xs[3]
+    return 1
+
+def main():
+    print(symbolic_index([1], 0))
+    print(symbolic_place([1], 0))
+    print(large_index([1]))
+    print(literal_out_of_bounds())

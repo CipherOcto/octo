@@ -351,9 +351,15 @@ def main():
   (writes, compound, swap/parallel, D063/D065/D069/D070/D072/D073/D075).
   Modeled list/string lengths live in a tagged variable namespace with
   `len >= 0` enforced by the solver for parameter, fresh/havoc, and
-  deterministic element/field lengths (D067/D068). Symbolic indices, paths
-  deeper than four steps, per-step indices `>= 256`, base indices `>= 4096`,
-  and recursive/over-budget shapes stay out of fragment. `match` on modeled
+  deterministic element/field lengths (D067/D068). On non-trapping
+  executions, evaluating a constant-index read or write on a modeled list
+  assumes `index + 1 <= len(list)` on the path (expression reads, place
+  chains, branches, loops, `print` arguments, `assert`, and clause/invariant
+  evaluation), with `and`/`or` right-operand bounds conditional on the left
+  operand so short-circuited expressions add no assumption (D076). Symbolic
+  indices, paths deeper than four steps, per-step indices `>= 256`, base
+  indices `>= 4096`, out-of-range literal reads, and recursive/over-budget
+  shapes stay out of fragment. `match` on modeled
   enum/`Option`/`Result` values executes a known variant's arm with modeled
   payload bindings, or splits unknown-variant matches into one path per arm
   with a discriminant equality condition and arbitrary fresh modeled payload
@@ -368,8 +374,8 @@ def main():
   contents while unknown contents stay out of fragment (D062). Loops without
   invariants, calls, non-linear multiplication, `/`/`%` with any divisor
   other than constant `±1` (D066), unknown-content string equality, symbolic
-  list indexing, and paths outside the D075 path bounds are out of fragment
-  and yield `unknown`.
+  list indexing, and paths outside the D075 path bounds (or unmodeled
+  out-of-range indices) are out of fragment and yield `unknown`.
   The solver is in-tree
   and deterministic (exact rational Fourier–Motzkin elimination plus
   branch-and-bound integer search with `i64` variable bounds, checked `i128`

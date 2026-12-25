@@ -1,0 +1,20 @@
+first_read: ensures `len(xs) > 0`: proved
+two_reads: ensures `len(xs) >= 2`: proved
+read_return: ensures `len(xs) >= 1`: proved
+const_expr_index: ensures `len(xs) >= 3`: proved
+write_bound: ensures `len(xs) >= 4`: proved
+compound_bound: ensures `len(xs) >= 3`: proved
+swap_bound: ensures `len(xs) >= 3`: proved
+parallel_bound: ensures `len(xs) >= 3`: proved
+nested_list_bound: ensures `len(xs) >= 1`: proved
+nested_list_bound: ensures `len(xs[0]) >= 2`: proved
+field_list_bound: ensures `len(xs) >= 1`: proved
+field_list_bound: ensures `len(xs[0].nums) >= 2`: proved
+requires_bound: ensures `len(xs) >= 1`: proved
+branch_read_bound: ensures `result >= 1`: proved
+loop_uses_bound: ensures `len(xs) >= 1`: proved
+short_circuit_true: ensures `len(xs) >= 1`: proved
+if_read_bound: ensures `len(xs) >= 1`: proved
+assert_bound: ensures `len(xs) >= 1`: proved
+print_bound: ensures `len(xs) >= 1`: proved
+summary: 19 proved, 0 failed, 0 unknown

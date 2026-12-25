@@ -1,0 +1,114 @@
+struct Bag:
+    nums: List[Int]
+
+def first_read(xs: List[Int]) -> Bool:
+    ensures len(xs) > 0
+    x = xs[0]
+    return True
+
+def two_reads(xs: List[Int]) -> Bool:
+    ensures len(xs) >= 2
+    x = xs[0]
+    y = xs[1]
+    return True
+
+def read_return(xs: List[Int]) -> Int:
+    ensures len(xs) >= 1
+    return xs[0]
+
+def const_expr_index(xs: List[Str]) -> Bool:
+    ensures len(xs) >= 3
+    x = xs[1 + 1].clone()
+    return True
+
+def write_bound(xs: List[Int]) -> Int:
+    ensures len(xs) >= 4
+    xs[3] = 7
+    return xs[3]
+
+def compound_bound(xs: List[Int]) -> Bool:
+    ensures len(xs) >= 3
+    xs[2] += 1
+    return True
+
+def swap_bound(xs: List[Int]) -> Bool:
+    ensures len(xs) >= 3
+    xs[0], xs[2] = xs[2], xs[0]
+    return True
+
+def parallel_bound(xs: List[Int]) -> Bool:
+    ensures len(xs) >= 3
+    xs[0], xs[2] = xs[2] + 1, xs[0] + 1
+    return True
+
+def nested_list_bound(xs: List[List[Int]]) -> Bool:
+    ensures len(xs) >= 1
+    ensures len(xs[0]) >= 2
+    x = xs[0][1]
+    return True
+
+def field_list_bound(xs: List[Bag]) -> Bool:
+    ensures len(xs) >= 1
+    ensures len(xs[0].nums) >= 2
+    x = xs[0].nums[1]
+    return True
+
+def requires_bound(xs: List[Int]) -> Bool:
+    requires xs[0] > 0
+    ensures len(xs) >= 1
+    return True
+
+def branch_read_bound(xs: List[Int]) -> Int:
+    ensures result >= 1
+    if len(xs) == 0:
+        return 1
+    x = xs[0]
+    return len(xs)
+
+def loop_uses_bound(xs: List[List[Int]]) -> Bool:
+    ensures len(xs) >= 1
+    for row in xs[0].clone():
+        invariant len(xs) >= 1
+        print(row)
+    return True
+
+def short_circuit_true(xs: List[Int]) -> Int:
+    ensures len(xs) >= 1
+    if True and xs[0] == xs[0]:
+        return 1
+    return 1
+
+def if_read_bound(xs: List[Int]) -> Bool:
+    ensures len(xs) >= 1
+    if xs[0] == 1:
+        return True
+    return True
+
+def assert_bound(xs: List[Int]) -> Bool:
+    ensures len(xs) >= 1
+    assert xs[0] == xs[0]
+    return True
+
+def print_bound(xs: List[Int]) -> Bool:
+    ensures len(xs) >= 1
+    print(xs[0])
+    return True
+
+def main():
+    print(first_read([1]))
+    print(two_reads([1, 2]))
+    print(read_return([1]))
+    print(const_expr_index(["a", "b", "c"]))
+    print(write_bound([1, 2, 3, 4]))
+    print(compound_bound([1, 2, 3]))
+    print(swap_bound([1, 2, 3]))
+    print(parallel_bound([1, 2, 3]))
+    print(nested_list_bound([[1, 2]]))
+    print(field_list_bound([Bag([1, 2])]))
+    print(requires_bound([1]))
+    print(branch_read_bound([1]))
+    print(loop_uses_bound([[1, 2]]))
+    print(short_circuit_true([1]))
+    print(if_read_bound([1]))
+    print(assert_bound([1]))
+    print(print_bound([1]))

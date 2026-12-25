@@ -1,0 +1,43 @@
+def count_nonneg(xs: List[Int]) -> Int:
+    requires len(xs) >= 0
+    ensures result >= 0
+    total = 0
+    for x in xs:
+        invariant total >= 0
+        if x >= 0:
+            total = total + 1
+    return total
+
+def count_true(flags: List[Bool]) -> Int:
+    requires len(flags) >= 0
+    ensures result >= 0
+    total = 0
+    for flag in flags:
+        invariant total >= 0
+        if flag:
+            total = total + 1
+    return total
+
+def literal_len() -> Int:
+    ensures result == 3
+    xs = [1, 2, 3]
+    return len(xs)
+
+def count_literal() -> Int:
+    ensures result >= 0
+    total = 0
+    for x in [1, 2, 3]:
+        invariant total >= 0
+        total = total + 1
+    return total
+
+def param_len(xs: List[Int]) -> Int:
+    ensures result == len(xs)
+    return len(xs)
+
+def main():
+    print(count_nonneg([1, -2, 3]))
+    print(count_true([True, False]))
+    print(literal_len())
+    print(count_literal())
+    print(param_len([1, 2]))

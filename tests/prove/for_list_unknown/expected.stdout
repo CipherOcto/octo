@@ -1,0 +1,3 @@
+no_invariant: ensures `result >= 0`: unknown
+call_list: ensures `result >= 0`: unknown
+summary: 0 proved, 0 failed, 2 unknown

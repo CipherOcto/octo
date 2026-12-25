@@ -330,13 +330,15 @@ def main():
   `requires` clauses are assumptions. The bounded fragment covers `Int`/`Bool`
   locals and parameters, literals, unary `-`/`not`, linear `+`/`-`,
   multiplication by a constant, comparisons (including `Bool ==`/`!=`),
-  `and`/`or`, and path conditions from `if`/`return`. `while` and
-  range-`for` loops are analyzed only with explicit invariants (entry and
-  preservation obligations, invariant assumed at loop exit); range-`for`
-  models once-evaluated bounds and the hidden iteration counter (D051). Loops
-  without invariants, `for ... in list` loops, `match`, calls, non-linear
-  multiplication, `/`, `%`, strings, lists, and aggregates are out of fragment
-  and yield `unknown`. The solver is in-tree
+  `and`/`or`, and path conditions from `if`/`return`. `while`,
+  range-`for`, and `for ... in list` loops are analyzed only with explicit
+  invariants (entry and preservation obligations, invariant assumed at loop
+  exit); range-`for` models once-evaluated bounds and the hidden iteration
+  counter (D051), and `for ... in list` models list lengths with an arbitrary
+  fresh `Int`/`Bool` element per iteration (D052; list elements/indexing stay
+  out of fragment). Loops without invariants, `match`, calls, non-linear
+  multiplication, `/`, `%`, strings, list elements, and aggregates are out of
+  fragment and yield `unknown`. The solver is in-tree
   and deterministic (exact rational Fourier–Motzkin elimination plus
   branch-and-bound integer search with `i64` variable bounds, checked `i128`
   arithmetic, and expansion/node limits that return `unknown`).
@@ -1039,8 +1041,17 @@ Resolved during the post-M4 proof-lite range-`for` slice (rationale in
 
 - Proof-lite analyzes range-`for` loops with explicit invariants, modeling
   once-evaluated bounds and a hidden iteration counter independent of body
-  assignments to the loop variable; `for ... in list` loops and loops without
-  invariants remain `unknown` (D051).
+  assignments to the loop variable; loops without invariants remain `unknown`
+  (D051).
+
+Resolved during the post-M4 proof-lite `for ... in list` slice (rationale in
+`docs/decisions.md`):
+
+- Proof-lite models list lengths (`len(list)`, pure list-literal lengths, and
+  arbitrary parameter list lengths) and analyzes `for ... in list` loops with
+  explicit invariants using an arbitrary fresh `Int`/`Bool` element each
+  iteration; element values, indexing, and loops without invariants remain
+  `unknown` (D052).
 
 Still open for later milestones:
 

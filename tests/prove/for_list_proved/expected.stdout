@@ -1,0 +1,6 @@
+count_nonneg: ensures `result >= 0`: proved
+count_true: ensures `result >= 0`: proved
+literal_len: ensures `result == 3`: proved
+count_literal: ensures `result >= 0`: proved
+param_len: ensures `result == len(xs)`: proved
+summary: 5 proved, 0 failed, 0 unknown

@@ -19,7 +19,8 @@ automatic `!=` (D045), M3.18 in-place compound-assignment operator methods
 M3.20 proof-lite whole-local compound assignment and swap modeling (D048),
 M3.21 proof-lite whole-local parallel-assignment modeling (D049), and M3.22
 boolean operator overloading (D050), and M3.23 proof-lite range-`for`
-invariant modeling (D051).**
+invariant modeling (D051), and M3.24 proof-lite `for ... in list` invariants
+and list lengths (D052).**
 The compiler handles the core typed
 language, structs, enums, `match`, prelude `Option`/`Result`, `List[T]`, owned
 `Str`, moves/`.clone()`, `ref`/`mut ref` parameter borrowing, struct and enum
@@ -40,7 +41,7 @@ host-compatible runtime archive, and native Rust ABI interop through
 from the same textual IR (`--library --target wasm32-unknown-unknown`). It
 compiles natively via textual LLVM IR and also runs on a MIR trace/oracle
 interpreter. See `docs/decisions.md` for the decision audit trail
-(D001–D051).
+(D001–D052).
 
 ## Where we left off
 
@@ -620,8 +621,16 @@ typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
 - Proof-lite analyzes `for i in start..end` with explicit invariants,
   modeling once-evaluated bounds and the hidden iteration counter (body
   assignments to the visible loop variable do not affect iteration);
-  `for ... in list`, missing invariants, and out-of-fragment bounds remain
-  `unknown`. Canonical details/tests: `docs/decisions.md` D051.
+  missing invariants and out-of-fragment bounds remain `unknown`. Canonical
+  details/tests: `docs/decisions.md` D051.
+
+### Proof-lite `for ... in list` slice (D052)
+
+- Proof-lite models list lengths (`len(list)`, pure list-literal lengths, and
+  arbitrary parameter list lengths) and analyzes `for x in xs` with explicit
+  invariants using an arbitrary fresh `Int`/`Bool` element per iteration;
+  element values/indexing, missing invariants, and out-of-fragment iterables
+  remain `unknown`. Canonical details/tests: `docs/decisions.md` D052.
 
 ### M3 additions
 
@@ -740,7 +749,7 @@ Measured: `cargo test --workspace` passes 71 compiler unit tests, 5
 `interop.rs` tests, 2 `rust_to_snake.rs` tests, 3 `rust_native.rs` tests, 3
 `wasm.rs` tests, 5 `cache.rs` tests, 6 `strip.rs` tests, 5 `manifest.rs`
 tests, 7 `fmt.rs` tests, 7 CLI `m0.rs` tests, 1 oracle suite test (31 cases),
-1 trace suite test (15 cases), 1 prove suite test (27 cases), and 5
+1 trace suite test (15 cases), 1 prove suite test (30 cases), and 5
 test-runner tests (2 golden cases plus `--list`/`-k`/no-match/usage coverage);
 `cargo fmt --all -- --check` is clean. Fixtures: 88 UI cases, 16 run
 cases, native snake->Rust interop goldens (including
@@ -758,9 +767,9 @@ assertions); recorded timings (2026-12-25, debug binary, 9 samples on
 `examples/fib.snake`): check ~0.99 ms median, emit-ir ~1.06 ms, cold
 build/run ~81/83 ms, warm build/run ~18 ms (see `docs/benchmarks.md`). No
 performance budgets are enforced. The Clang/LLVM matrix measured green on
-host `clang-19` 19.1.7 (current D051 suite) and in a Debian bookworm
+host `clang-19` 19.1.7 (current D052 suite) and in a Debian bookworm
 container with `clang-20` 20.1.8 and `clang-23` 23.1.9 (container legs last
-re-measured after D046; host only since D047–D051 — see `docs/ci-matrix.md`);
+re-measured after D046; host only since D047–D052 — see `docs/ci-matrix.md`);
 `.github/workflows/ci.yml` was linted with `actionlint 1.7.7`
 and has not run on a hosted GitHub remote (none configured) — see
 `docs/ci-matrix.md`.
@@ -903,9 +912,9 @@ and has not run on a hosted GitHub remote (none configured) — see
   `proved`/`failed`/`unknown`; solver limits must stay `unknown`. `requires`
   clauses are assumptions (no call-site proof in M3). `proved` assumes
   mathematical-integer evaluation on non-trapping paths; `failed` reports a
-  solver counterexample model. Range-`for` loops with invariants are modeled
-  by D051; `for ... in list` loops and `match` remain out-of-fragment even
-  with invariants.
+  solver counterexample model. Range-`for` loops and `for ... in list` loops
+  with invariants are modeled by D051/D052; list element values/indexing and
+  `match` remain out-of-fragment even with invariants.
 - **Imports:** flat namespace (no module qualifiers); deterministic merge
   order; repeated normalized paths load once; missing/absolute/empty/cycle
   paths are `E0008`. Runtime/diagnostic paths use the source table, so
@@ -1095,7 +1104,8 @@ operator overloading (D044), reverse operator dispatch plus automatic `!=`
 compound-assignment binary operator fallback (D047), proof-lite whole-local
 compound/swap modeling (D048), proof-lite whole-local parallel-assignment
 modeling (D049), boolean operator overloading (D050), and proof-lite
-range-`for` invariant modeling (D051). Re-run
+range-`for` invariant modeling (D051), and proof-lite `for ... in list`
+list-length/invariant modeling (D052). Re-run
 `./scripts/ci.sh` after changes;
 keep module object caching
 deferred until real module boundaries exist. The freestanding wasm32 exporter
@@ -1105,7 +1115,7 @@ reporting intact. Rust interop is at M3.5–M3.8 (D016–D028, D036); do not
 silently widen its ABI or automate Cargo without a new recorded decision and
 tests. The native Rust ABI stays pinned to the measured rustc profile until a
 new decision says otherwise. Pick the next slice from the deferred list
-below, record a new decision (D052+) with tests, and update
+below, record a new decision (D053+) with tests, and update
 design/plan/handover in the same change.
 
 ## Deferred items
@@ -1113,10 +1123,10 @@ design/plan/handover in the same change.
 - Closures; traits, reverse in-place/boolean/unary operators, field/list-element
   targets for overloaded compound operators, short-circuit user `and`/`or`,
   or overloading built-in types, tuple/pattern destructuring, and user
-  generics (D037–D051). Proof-lite still treats `for ... in list` loops,
+  generics (D037–D052). Proof-lite still treats list element values/indexing,
   `match`, field/index place updates, `/`/`%`/non-linear arithmetic,
   strings/structs/enums, and user-call effects as out of fragment
-  (D048/D049/D051).
+  (D048/D049/D051/D052).
 - User-defined generics and monomorphization.
 - Separate CFG MIR (deferred past M3; structured MIR + `Check` suffices).
 - Module object cache (needs module boundaries). Native executable
@@ -1130,8 +1140,8 @@ design/plan/handover in the same change.
   methods (D046), compound-assignment binary operator fallback (D047),
   proof-lite whole-local compound/swap modeling (D048), proof-lite
   whole-local parallel-assignment modeling (D049), boolean operator
-  overloading (D050), and proof-lite range-`for` invariant modeling (D051)
-  are done.
+  overloading (D050), proof-lite range-`for` invariant modeling (D051), and
+  proof-lite `for ... in list` invariants/list lengths (D052) are done.
 - CI follow-ups: Windows/macOS runners, sanitizers, coverage, Cargo/apt
   caching, aarch64, and running the workflow on a hosted remote (no remote
   exists here).

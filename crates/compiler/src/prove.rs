@@ -20,12 +20,16 @@
 //!   environment and then stores them left-to-right. `/`, `%`, `Str`, and
 //!   field/index places remain out of fragment (`unknown`).
 //! - `if`/`return` paths are split and tracked with path conditions.
-//! - `while` and range-`for` loops are analyzed only with explicit `invariant`
-//!   clauses; entry and preservation obligations are checked and the invariant
-//!   is assumed on loop exit. Range-`for` models the once-evaluated bounds and
-//!   hidden iteration counter (body assignments to the loop variable do not
-//!   affect iteration). A loop without invariants makes the function `unknown`.
-//!   `for ... in list` loops and `match` are out of fragment (`unknown`).
+//! - `while`, range-`for`, and `for ... in list` loops are analyzed only with
+//!   explicit `invariant` clauses; entry and preservation obligations are
+//!   checked and the invariant is assumed on loop exit. Range-`for` models the
+//!   once-evaluated bounds and hidden iteration counter (body assignments to
+//!   the loop variable do not affect iteration). `for ... in list` models list
+//!   lengths (`len(list)`, list-literal lengths, and arbitrary parameter
+//!   lengths) with an arbitrary fresh `Int`/`Bool` element symbol each
+//!   iteration; list elements and indexing remain out of fragment. A loop
+//!   without invariants makes the function `unknown`. `match` is out of
+//!   fragment (`unknown`).
 //! - No external SMT solver and no floating point are used; constants and
 //!   coefficients use checked 128-bit integers and exact rationals. Solver
 //!   limits turn into `unknown` rather than an unsound answer.
@@ -337,10 +341,18 @@ fn bf_le(lin: Lin) -> BF {
     }
 }
 
+/// Symbolic variables for list lengths of parameters use ids in this range so
+/// they never collide with HIR `LocalId`s (which start at 0) or havoc/fresh
+/// ids (which start at `0x4000_0000`).
+const LIST_LEN_BASE: u32 = 0x3000_0000;
+
 #[derive(Clone, Debug)]
 enum Sym {
     Int(Lin),
     Bool(BF),
+    /// Only the list length is modeled; elements and indexing are out of
+    /// fragment (D052).
+    List(Lin),
 }
 
 fn eval_expr(expr: &Expr, env: &BTreeMap<u32, Sym>) -> Option<Sym> {
@@ -348,6 +360,22 @@ fn eval_expr(expr: &Expr, env: &BTreeMap<u32, Sym>) -> Option<Sym> {
         ExprKind::Int(value) => Some(Sym::Int(Lin::constant(*value as i128))),
         ExprKind::Bool(value) => Some(Sym::Bool(BF::Const(*value))),
         ExprKind::Local(id) => env.get(&(*id as u32)).cloned(),
+        ExprKind::Call { callee, args } => {
+            if matches!(callee, Callee::Len) && args.len() == 1 {
+                return match eval_expr(&args[0], env)? {
+                    Sym::List(len) => Some(Sym::Int(len)),
+                    _ => None,
+                };
+            }
+            None
+        }
+        ExprKind::ListLit(items) => {
+            if items.iter().all(expr_has_no_user_call) {
+                Some(Sym::List(Lin::constant(items.len() as i128)))
+            } else {
+                None
+            }
+        }
         ExprKind::Unary { op, expr } => {
             let inner = eval_expr(expr, env)?;
             match (op, inner) {
@@ -362,12 +390,10 @@ fn eval_expr(expr: &Expr, env: &BTreeMap<u32, Sym>) -> Option<Sym> {
             eval_binary(*op, left, right)
         }
         ExprKind::Str(_)
-        | ExprKind::Call { .. }
         | ExprKind::ReverseCall { .. }
         | ExprKind::Clone { .. }
         | ExprKind::Field { .. }
         | ExprKind::Index { .. }
-        | ExprKind::ListLit(_)
         | ExprKind::StructLit { .. }
         | ExprKind::EnumLit { .. } => None,
     }
@@ -472,6 +498,7 @@ struct Flow {
 enum LoopCondition<'a> {
     While(&'a Expr),
     ForRange { var: u32, end: Sym },
+    ForList { var: u32, index: u32, len: Lin },
 }
 
 fn eval_loop_cond(cond: &LoopCondition<'_>, env: &BTreeMap<u32, Sym>) -> Option<Sym> {
@@ -485,6 +512,12 @@ fn eval_loop_cond(cond: &LoopCondition<'_>, env: &BTreeMap<u32, Sym>) -> Option<
                 return None;
             };
             eval_binary(BinOp::Lt, Sym::Int(index), end.clone())
+        }
+        LoopCondition::ForList { index, len, .. } => {
+            let Sym::Int(index) = env.get(index)?.clone() else {
+                return None;
+            };
+            eval_binary(BinOp::Lt, Sym::Int(index), Sym::Int(len.clone()))
         }
     }
 }
@@ -511,6 +544,15 @@ impl<'a> ExecCtx<'a> {
         match sym {
             Sym::Int(_) => Sym::Int(Lin::var(self.fresh_var())),
             Sym::Bool(_) => Sym::Bool(BF::Var(self.fresh_var())),
+            Sym::List(_) => Sym::List(Lin::var(self.fresh_var())),
+        }
+    }
+
+    fn fresh_local(&mut self, id: u32) -> Option<Sym> {
+        match self.function.locals.get(id as usize)?.ty {
+            Ty::Int => Some(Sym::Int(Lin::var(self.fresh_var()))),
+            Ty::Bool => Some(Sym::Bool(BF::Var(self.fresh_var()))),
+            _ => None,
         }
     }
 
@@ -877,7 +919,49 @@ impl<'a> ExecCtx<'a> {
                     ..Flow::default()
                 }
             }
-            Stmt::ForList { .. } | Stmt::Match { .. } => Flow {
+            Stmt::ForList {
+                var,
+                iterable,
+                invariants,
+                body,
+                ..
+            } => {
+                if invariants.is_empty() {
+                    return Flow {
+                        normal: states.into_iter().map(State::unknown).collect(),
+                        ..Flow::default()
+                    };
+                }
+                let mut normal = Vec::new();
+                for mut state in states {
+                    if !state.ok {
+                        normal.push(state);
+                        continue;
+                    }
+                    let Some(Sym::List(len)) = eval_expr(iterable, &state.env) else {
+                        normal.push(state.unknown());
+                        continue;
+                    };
+                    let Some(element) = self.fresh_local(*var as u32) else {
+                        normal.push(state.unknown());
+                        continue;
+                    };
+                    state.env.insert(*var as u32, element);
+                    let index = self.fresh_var();
+                    state.env.insert(index, Sym::Int(Lin::var(index)));
+                    let cond = LoopCondition::ForList {
+                        var: *var as u32,
+                        index,
+                        len,
+                    };
+                    normal.extend(self.exec_loop_invariants(&cond, invariants, body, state));
+                }
+                Flow {
+                    normal,
+                    ..Flow::default()
+                }
+            }
+            Stmt::Match { .. } => Flow {
                 normal: states.into_iter().map(State::unknown).collect(),
                 ..Flow::default()
             },
@@ -947,8 +1031,15 @@ impl<'a> ExecCtx<'a> {
 
         let mut modified = BTreeSet::new();
         collect_modified_stmts(body, &mut modified);
-        if let LoopCondition::ForRange { var, .. } = cond {
-            modified.insert(*var);
+        match cond {
+            LoopCondition::ForRange { var, .. } => {
+                modified.insert(*var);
+            }
+            LoopCondition::ForList { var, index, .. } => {
+                modified.insert(*var);
+                modified.insert(*index);
+            }
+            LoopCondition::While(_) => {}
         }
         let mut havoc_env = state.env.clone();
         for id in modified {
@@ -965,7 +1056,7 @@ impl<'a> ExecCtx<'a> {
                 Some(Sym::Int(counter)) => Some((*var, counter)),
                 _ => return vec![state.unknown()],
             },
-            LoopCondition::While(_) => None,
+            LoopCondition::While(_) | LoopCondition::ForList { .. } => None,
         };
         let mut havoc_invariants = Vec::new();
         for invariant in invariants {
@@ -999,6 +1090,18 @@ impl<'a> ExecCtx<'a> {
                 match counter.add_const(1) {
                     Some(next) => {
                         end_state.env.insert(var, Sym::Int(next));
+                    }
+                    None => {
+                        loop_ok = false;
+                        continue;
+                    }
+                }
+            }
+            if let LoopCondition::ForList { var, .. } = cond {
+                // The next iteration binds an arbitrary fresh element.
+                match self.fresh_local(*var) {
+                    Some(element) => {
+                        end_state.env.insert(*var, element);
                     }
                     None => {
                         loop_ok = false;
@@ -1152,6 +1255,9 @@ fn analyze_function(function: &Function) -> FunctionAnalysis {
             }
             Ty::Bool => {
                 initial_env.insert(param, Sym::Bool(BF::Var(param)));
+            }
+            Ty::List(_) => {
+                initial_env.insert(param, Sym::List(Lin::var(LIST_LEN_BASE + param)));
             }
             _ => {}
         }

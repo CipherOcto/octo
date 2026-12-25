@@ -1,0 +1,2 @@
+bad_count: ensures `result > 0`: failed
+summary: 0 proved, 1 failed, 0 unknown

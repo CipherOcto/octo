@@ -1988,7 +1988,8 @@ Solution implemented in the driver/compiler:
 - **Surface/fragment:** proof-lite now analyzes range-`for` loops
   (`for i in start..end:`) that have explicit `invariant` clauses. A
   range-`for` without invariants remains `unknown`, matching `while`;
-  `for ... in list` loops and `match` remain out of fragment.
+  `for ... in list` loops (completed in D052) and `match` remain out of
+  fragment at D051.
 - **Semantics:** `start` and `end` are evaluated once against the pre-loop
   environment; non-`Int` or out-of-fragment bounds make the state unknown.
   The loop variable is initialized to `start` for the entry invariant check.
@@ -2012,6 +2013,40 @@ Solution implemented in the driver/compiler:
   out-of-fragment `/` bound stay unknown); full workspace suite and
   `cargo fmt --all -- --check` pass (host `clang-19`: 71 compiler unit tests,
   88 UI cases, 16 run cases, 31 oracle cases, 15 trace cases, 27 prove cases).
-- **Deferred:** proof-lite modeling of `for ... in list` loops, `match`,
+- **Deferred:** proof-lite modeling of `for ... in list` loops (completed in
+  D052), `match`, field/index place updates, `/`/`%`/non-linear arithmetic,
+  strings/structs/enums, and user-call effects.
+
+## D052 — Proof-lite `for ... in list` loop invariants and list lengths — 2026-12-25 — accepted, measured
+
+- **Surface/fragment:** proof-lite now analyzes `for x in xs:` loops with
+  explicit `invariant` clauses when `xs` evaluates to a modeled list and the
+  element type is modeled (`Int` or `Bool`). Lists are represented by their
+  length only (`Sym::List(Lin)`): `len(list)` on a modeled list, list-literal
+  lengths (when literal elements contain no user calls), parameter lists of
+  any element type, and list copies preserve the length symbol. List elements
+  and indexing remain out of fragment (`unknown`).
+- **Semantics:** the iterable is evaluated once to a length symbol; missing
+  invariants or an out-of-fragment iterable/length leave the state `unknown`.
+  The loop variable is bound to an arbitrary fresh `Int`/`Bool` element each
+  iteration (entry, body start, and preservation); a hidden fresh index is
+  modeled with condition `index < len` but cannot be named by source
+  invariants. Entry and preservation obligations follow the D051 loop rules;
+  exit assumes invariants and `not (index < len)`. Body-modified locals are
+  havoced as usual, and body mutations to the loop variable do not affect the
+  hidden index.
+- **Implementation:** `prove.rs` adds `Sym::List(Lin)`, `Callee::Len`
+  evaluation on modeled lists, pure list-literal length evaluation, symbolic
+  parameter list lengths (reserved `0x3000_0000 + LocalId` ids), and a
+  `LoopCondition::ForList` variant; no HIR/MIR/LLVM/interpreter/borrow-checker
+  changes are involved.
+- **Tests (measured 2026-12-25):** prove fixtures `for_list_proved`
+  (Int/Bool element loops with invariants, list-literal length and `len(xs)`
+  proofs), `for_list_failed` (wrong postcondition reported failed), and
+  `for_list_unknown` (missing invariants and a user-call iterable stay
+  unknown); full workspace suite and `cargo fmt --all -- --check` pass (host
+  `clang-19`: 71 compiler unit tests, 88 UI cases, 16 run cases, 31 oracle
+  cases, 15 trace cases, 30 prove cases).
+- **Deferred:** proof-lite modeling of list element values/indexing, `match`,
   field/index place updates, `/`/`%`/non-linear arithmetic,
   strings/structs/enums, and user-call effects.

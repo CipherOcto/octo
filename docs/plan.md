@@ -114,7 +114,8 @@ compound operator methods in M3.18/D046, compound-assignment binary
 fallback in M3.19/D047, and proof-lite whole-local compound/swap modeling in
 M3.20/D048, proof-lite whole-local parallel-assignment modeling in
 M3.21/D049, boolean operator overloading in M3.22/D050, and proof-lite
-range-`for` invariant modeling in M3.23/D051; closures remain deferred), as
+range-`for` invariant modeling in M3.23/D051, and proof-lite `for ... in list`
+list-length/invariant modeling in M3.24/D052; closures remain deferred), as
 do user generics.
 
 ## M3 — Contracts and proof-lite (complete, 2026-12-24)
@@ -730,7 +731,27 @@ explicit invariants, preserving the hidden iteration-counter semantics.
   `for_invariant_failed`, `for_invariant_unknown`; full gate (host
   `clang-19`): 71 compiler unit tests, 88 UI cases, 16 run cases, 31 oracle
   cases, 15 trace cases, 27 prove cases.
-- Deferred: `for ... in list` proof-lite, `match`, field/index place updates,
+- Deferred: `for ... in list` proof-lite (completed in M3.24/D052), `match`,
+  field/index place updates, `/`/`%`/non-linear arithmetic,
+  strings/structs/enums, user-call effects.
+
+## M3.24 — Proof-lite `for ... in list` invariants and list lengths (D052) — complete
+
+Goal: extend proof-lite loop analysis to list iteration with explicit
+invariants while keeping element values and indexing conservatively out of
+fragment.
+
+- Lists are modeled by length only (`len(list)`, pure list-literal lengths,
+  arbitrary parameter lengths); `for x in xs` with invariants binds `x` to an
+  arbitrary fresh `Int`/`Bool` element each iteration and models a hidden
+  index with `index < len`. Missing invariants, out-of-fragment iterables, and
+  list element indexing stay `unknown`. Canonical details/tests:
+  `docs/decisions.md` D052.
+- Exit (measured 2026-12-25): prove fixtures `for_list_proved`,
+  `for_list_failed`, `for_list_unknown`; full gate (host `clang-19`):
+  71 compiler unit tests, 88 UI cases, 16 run cases, 31 oracle cases, 15 trace
+  cases, 30 prove cases.
+- Deferred: list element values/indexing, `match`, field/index place updates,
   `/`/`%`/non-linear arithmetic, strings/structs/enums, user-call effects.
 
 ## M4 — Packaging and polish

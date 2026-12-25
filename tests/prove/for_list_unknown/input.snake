@@ -1,0 +1,22 @@
+def no_invariant(xs: List[Int]) -> Int:
+    requires len(xs) >= 0
+    ensures result >= 0
+    total = 0
+    for x in xs:
+        total = total + 1
+    return total
+
+def make_list() -> List[Int]:
+    return [1, 2, 3]
+
+def call_list() -> Int:
+    ensures result >= 0
+    total = 0
+    for x in make_list():
+        invariant total >= 0
+        total = total + 1
+    return total
+
+def main():
+    print(no_invariant([1, 2]))
+    print(call_list())

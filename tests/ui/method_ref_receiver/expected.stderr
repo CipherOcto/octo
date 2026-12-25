@@ -1,0 +1,3 @@
+error[E0006]: cannot pass `p` as `mut ref`: it is an immutable reference
+  --> tests/ui/method_ref_receiver/input.snake:8:5
+  help: declare the parameter as `mut ref`

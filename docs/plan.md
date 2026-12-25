@@ -108,7 +108,7 @@ aborts on live allocations at normal `main` exit. Exit criteria are covered by
 `tests/ui/ownership_move_field`, `tests/ui/match_non_exhaustive`,
 `tests/oracle/m2_data`, `tests/oracle/m2_drops`, and
 `tests/oracle/m2_bounds`; heap cases exit 0 under the runtime leak counter.
-Struct methods/closures and user generics remain deferred.
+Struct methods and closures were deferred beyond M2 (methods were later added in M3.9/D037; closures remain deferred), as do user generics.
 
 ## M3 — Contracts and proof-lite (complete, 2026-12-24)
 
@@ -270,6 +270,30 @@ existing `List` ownership and the runtime `snake_alloc`/`snake_free` pair.
   `rust_to_snake`, 3 wasm, etc.); `cargo fmt --all -- --check` is clean.
 - Deferred: `List[Str]`/nested lists, struct/enum/`Option`/`Result` mapping,
   references and callbacks/threads.
+
+## M3.9 — Struct methods (D037) — complete
+
+Goal: add the smallest useful method surface on top of existing function-call
+machinery without introducing a second semantics or dynamic dispatch.
+
+- Top-level `def Type.method(self: Type | ref Type | mut ref Type, ...):`
+  on user structs only; first parameter must be `self` of the receiver type;
+  methods cannot be exported, duplicates are per struct, and `.clone()` is a
+  reserved method name.
+- `receiver.method(args)` resolves to an ordinary HIR `Callee::Function` call
+  with the receiver as the first argument; value receivers copy/move, while
+  `ref`/`mut ref` receivers require a variable and reuse call-scoped borrowing
+  and mutability diagnostics. HIR names are `Type.method` (LLVM
+  `@snake_fn_Type.method`); contracts, trace, proof-lite, drops, and the
+  interpreter work unchanged. A `mut ref` method may reassign `self`.
+- Exit (measured 2026-12-25): parser/resolver unit tests, `tests/run/methods`,
+  `tests/oracle/methods` (native/interpreter parity including owned fields and
+  contracts), UI diagnostics `method_signature`/`method_unknown`/
+  `method_ref_receiver`, exact IR snapshot `tests/ui/ir_methods`, formatter
+  fixture sweep, and full workspace tests pass; `cargo fmt --all -- --check`
+  is clean.
+- Deferred: closures, associated/static methods, enum methods, traits,
+  operator overloading, field/index assignment, and user generics.
 
 ## M4 — Packaging and polish
 

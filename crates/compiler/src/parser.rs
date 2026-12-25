@@ -8,7 +8,7 @@
 //! struct     := "struct" IDENT ":" NEWLINE INDENT (IDENT ":" type NEWLINE)+ DEDENT
 //! enum       := "enum" IDENT ":" NEWLINE INDENT variant+ DEDENT
 //! variant    := IDENT ("(" (type ("," type)*)? ")")? NEWLINE
-//! function   := "def" IDENT "(" params? ")" ("->" type)? ":" block
+//! function   := "def" (IDENT ".")? IDENT "(" params? ")" ("->" type)? ":" block
 //! type       := "ref" type | "mut" "ref" type | IDENT ("[" type ("," type)* "]")?
 //! statement  := IDENT ":" type "=" expr NEWLINE
 //!             | IDENT "=" expr NEWLINE
@@ -453,9 +453,18 @@ impl<'a> Parser<'a> {
     }
 
     fn parse_function_after_def(&mut self, def_span: Span) -> Result<Function, Diagnostic> {
-        let (name, name_span) = self
+        let (first, first_span) = self
             .expect_ident("function name")
             .map_err(|d| d.with_hint("function names are identifiers, e.g. `def main():`"))?;
+        let (name, name_span, method_of) = if self.at(&TokenKind::Dot) {
+            self.bump();
+            let (method, method_span) = self
+                .expect_ident("method name after `.`")
+                .map_err(|d| d.with_hint("write `def Type.name(self: ...):`"))?;
+            (format!("{first}.{method}"), method_span, Some(first))
+        } else {
+            (first, first_span, None)
+        };
         self.expect_kind(TokenKind::LParen, "`(` after function name")
             .map_err(|d| d.with_hint("functions are written `def name(...):`"))?;
         let params = self.parse_params()?;
@@ -465,6 +474,7 @@ impl<'a> Parser<'a> {
         Ok(Function {
             name,
             name_span,
+            method_of,
             params,
             ret,
             export: None,
@@ -1310,6 +1320,20 @@ mod tests {
         let export = program.functions[0].export.as_ref().unwrap();
         assert_eq!(export.abi, "Rust");
         assert_eq!(program.functions[0].name, "native_not");
+    }
+
+    #[test]
+    fn parses_struct_method_declarations_and_calls() {
+        let program = parse_str(
+            "struct Point:\n    x: Int\n    y: Int\n\ndef Point.norm(self: ref Point) -> Int:\n    return self.x + self.y\n\ndef main():\n    p = Point(1, 2)\n    print(p.norm())\n",
+        )
+        .unwrap();
+        assert_eq!(program.functions.len(), 2);
+        let method = &program.functions[0];
+        assert_eq!(method.name, "Point.norm");
+        assert_eq!(method.method_of.as_deref(), Some("Point"));
+        assert_eq!(method.params[0].name, "self");
+        assert!(program.functions[1].method_of.is_none());
     }
 
     #[test]

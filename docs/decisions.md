@@ -292,7 +292,7 @@ library. Unit tests live next to lexer/parser/resolver/IR code.
   `_` is a discard binding. Non-exhaustive matches and duplicate arms are
   `E0007`; pattern arity/type/binding errors are `E0004`. Bindings are
   by-value locals scoped to the arm, and matching an affine scrutinee moves
-  it. Struct methods and closures are deferred beyond M2.
+  it. Struct methods and closures were deferred beyond M2 (methods were added later in D037; closures remain deferred).
 - **Codes:** `E0006` covers ownership/borrow diagnostics and `E0007` covers
   match diagnostics, appended to the D004 table.
 
@@ -1409,3 +1409,42 @@ Solution implemented in the driver/compiler:
 - **Deferred:** `List[Str]`/nested lists, struct/enum/`Option`/`Result` ABI
   mapping, `ref`/`mut ref` across the boundary, native Rust ABI aggregates,
   callbacks/threads, and automatic Cargo/manifest discovery.
+
+## D037 — Struct methods — 2026-12-25 — accepted, measured
+
+- **Surface:** struct methods are top-level declarations written
+  `def Type.method(self: Type | ref Type | mut ref Type, ...):` and called
+  with `receiver.method(args...)`. Methods are only allowed on user structs
+  (not enums or built-in types); the first parameter must be named `self` and
+  have the receiver struct type (value, `ref`, or `mut ref`). A method cannot
+  be declared with `export`, duplicates per struct are `E0003`, and the method
+  name `clone` is reserved because `.clone()` is built in. Associated/static
+  methods, enum methods, closures, and field/index assignment are out of this
+  slice. A `mut ref` method can reassign the whole `self` value.
+- **Desugaring and semantics:** a method call resolves to an ordinary HIR
+  `Callee::Function` call with the receiver passed as the first argument. The
+  method's HIR name is `Type.method` (LLVM symbol
+  `@snake_fn_Type.method`), so diagnostics, contracts, trace output, and
+  proof-lite use the qualified name. Receiver modes reuse the existing
+  value/reference rules: a value receiver accepts any expression and
+  copies/moves it like a normal argument; a `ref`/`mut ref` receiver requires
+  a variable (or another reference parameter) and takes a call-scoped borrow
+  through the existing borrow checker; passing an immutable reference to a
+  `mut ref` receiver is `E0006`. No runtime method table or dynamic dispatch
+  exists, and no borrow/lowering/LLVM/interpreter/proof stage needed a
+  method-specific path.
+- **Diagnostics:** unknown receiver struct, method/name issues, and duplicate
+  methods are `E0003`; receiver/argument type mismatches and non-struct
+  receivers are `E0004`; `mut ref` receiver mutability conflicts are `E0006`;
+  exported methods are `E0009`.
+- **Tests (measured 2026-12-25):** parser test for dotted declarations;
+  resolver tests covering receiver modes, desugared first-argument calls, and
+  invalid declarations/calls; `tests/run/methods` and
+  `tests/oracle/methods` exercise value/ref/mut-ref receivers, nested method
+  calls, owned `Str`/`List` struct fields, contracts, and native/interpreter
+  parity; UI diagnostics `method_signature`, `method_unknown`,
+  `method_ref_receiver`; exact IR snapshot `tests/ui/ir_methods`; formatter
+  fixture sweep covers the new fixtures. Full workspace tests and
+  `cargo fmt --all -- --check` pass.
+- **Deferred:** closures, associated/static methods, enum methods, traits,
+  operator overloading, field/index assignment, and user generics.

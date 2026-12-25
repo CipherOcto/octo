@@ -1,0 +1,9 @@
+struct Point:
+    x: Int
+
+def Point.norm(self: ref Point) -> Int:
+    return self.x
+
+def main():
+    p = Point(1)
+    print(p.missing())

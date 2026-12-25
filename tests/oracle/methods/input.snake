@@ -1,0 +1,51 @@
+struct Point:
+    x: Int
+    y: Int
+
+struct Bag:
+    label: Str
+    nums: List[Int]
+
+def Point.norm(self: ref Point) -> Int:
+    return self.x + self.y
+
+def Point.scaled(self: ref Point, k: Int) -> Point:
+    return Point(self.x * k, self.y * k)
+
+def Point.bump(self: mut ref Point, dx: Int):
+    self = Point(self.x + dx, self.y)
+
+def Point.zero(self: Point) -> Point:
+    return Point(0, 0)
+
+def Point.doubled_norm(self: ref Point) -> Int:
+    return self.norm() * 2
+
+def Point.checked(self: ref Point) -> Int:
+    requires self.x >= 0
+    ensures result == self.x + self.y
+    return self.norm()
+
+def Bag.total(self: ref Bag) -> Int:
+    total = 0
+    for i in 0..len(self.nums):
+        total = total + self.nums[i]
+    return total
+
+def Bag.describe(self: ref Bag) -> Str:
+    return self.label + "!"
+
+def main():
+    p = Point(1, 2)
+    print(p.norm())
+    q = p.scaled(3)
+    print(q.norm())
+    p.bump(4)
+    print(p.norm())
+    z = Point(5, 6).zero()
+    print(z.norm())
+    print(p.doubled_norm())
+    print(p.checked())
+    b = Bag("bag", [3, 4, 5])
+    print(b.describe())
+    print(b.total())

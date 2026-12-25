@@ -34,6 +34,16 @@ silently drift.
 - **One canonical pipeline:**
   `tokens → AST → resolve/types → typed HIR → borrow → owner lowering →
   structured MIR (with contract Checks) → LLVM IR text → clang-19 → executable`.
+- **Struct methods (D037):** top-level
+  `def Type.method(self: Type | ref Type | mut ref Type, ...):` on user
+  structs only; first parameter must be `self` with the receiver struct type,
+  methods cannot be exported, and `.clone()` is a reserved method name. Calls
+  are `value.method(args)` and desugar to ordinary function calls with the
+  receiver as the first argument (HIR `Type.method`, LLVM
+  `@snake_fn_Type.method`); value receivers copy/move, `ref`/`mut ref`
+  receivers require a variable and reuse call-scoped borrowing. Do not add
+  field/index assignment, static/enum methods, traits, closures, or dynamic
+  dispatch without a new recorded decision and tests.
 - **One LLVM backend.** LLVM IR is emitted as text and compiled by
   `clang-19` (or `SNAKE_CLANG`). Do not add inkwell/llvm-sys, Cranelift, a JIT,
   or a C99 backend. The freestanding wasm32 library target is part of the

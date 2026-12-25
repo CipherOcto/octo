@@ -1,0 +1,13 @@
+struct Point:
+    x: Int
+
+def Point.bump(self: mut ref Point):
+    self = Point(self.x + 1)
+
+def outer(p: ref Point):
+    p.bump()
+
+def main():
+    q = Point(1)
+    outer(q)
+    print(q.x)

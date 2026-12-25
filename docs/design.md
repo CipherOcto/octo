@@ -110,11 +110,19 @@ def main():
 - No exceptions. `return`, `break`, and `continue` are the only non-local
   control flow in the first slice; `break`/`continue` outside a loop is
   diagnosed (`E0005`).
-- Expressions support postfix `.field`, `[index]`, and `.clone()`, plus list
-  literals `[...]`. `.clone()` is a compiler-recognized method restricted to
-  place expressions (variable, field, or element chain). Indexing and field
-  reads are read-only in M2; there is no field/index assignment syntax.
-  Struct methods and closures are deferred beyond M2.
+- Expressions support postfix `.field`, `[index]`, `.clone()`, and struct
+  method calls `value.method(args)`, plus list literals `[...]`. `.clone()` is
+  a compiler-recognized method restricted to place expressions (variable,
+  field, or element chain). Struct methods (D037) are declared top-level as
+  `def Type.method(self: Type | ref Type | mut ref Type, ...):` on a user
+  struct; the first parameter must be named `self` with the receiver struct
+  type, methods cannot be exported, and `.clone()` is a reserved method name.
+  Receiver modes reuse value/`ref`/`mut ref` rules (a `ref`/`mut ref` receiver
+  requires a variable at the call site), and methods desugar to ordinary
+  function calls with the receiver as the first argument. Indexing and field
+  reads are read-only; field/index assignment is not supported (a `mut ref`
+  method may reassign the whole `self`). Closures, associated/static methods,
+  enum methods, and traits are deferred beyond M3.
 
 ### 3.2 Types and values
 
@@ -163,6 +171,14 @@ def main():
   and drops the previous value. `for x in xs` holds an immutable borrow of a
   local list for the loop body. No references escape calls, cannot be
   returned, and have no surface lifetime syntax (D012).
+- Struct methods (D037) desugar to ordinary function calls with the receiver
+  as the first argument (HIR name `Type.method`, LLVM symbol
+  `@snake_fn_Type.method`); diagnostics, trace output, contracts, proof-lite,
+  borrow checking, and drops are therefore shared with functions. A value
+  receiver copies or moves like a normal argument; a `ref`/`mut ref` receiver
+  takes a call-scoped borrow of a variable or another reference parameter,
+  with the same `E0006` mutability rules. No runtime method table or dynamic
+  dispatch exists.
 - No GC. Drop of owned values is deterministic at scope exit in reverse
   declaration order, including early `return`, `break`, and `continue`; match
   bindings drop at arm exit; moved-from locals do not drop again; value
@@ -620,8 +636,9 @@ path in trap strings) and snapshotted exactly.
 - Self-hosting the compiler or runtime early.
 - Async, traits/macros, rich stdlib, package registry, formatter reflow/config
   polish, general C FFI beyond the narrow Rust/C-ABI and pinned native Rust ABI bridge
-  in §3.5, GPU/AI features; user-defined generics, struct methods, and
-  closures in M2. WASI, standalone wasm executables/`@main`/stdout, host
+  in §3.5, GPU/AI features; user-defined generics, closures, traits,
+  associated/static or enum methods, operator overloading, and field/index
+  assignment. WASI, standalone wasm executables/`@main`/stdout, host
   imports or wasm-bindgen-style JS glue, multi-value/SIMD/LTO wasm tuning,
   and the native Rust ABI on wasm are deferred beyond the freestanding wasm32
   library slice (D029). Manifest-driven Cargo automation, a first-party ABI
@@ -777,10 +794,23 @@ Resolved during the post-M4 C-ABI list slice (rationale in
   freed with `snake_free`); other list shapes and the native Rust ABI remain
   unmapped; same wrappers apply to wasm32 C exports (D036).
 
+Resolved during the post-M4 struct method slice (rationale in
+`docs/decisions.md`):
+
+- Struct methods are top-level `def Type.method(self: Type | ref Type |
+  mut ref Type, ...):` declarations on user structs, called as
+  `value.method(args)`, desugaring to ordinary function calls with the
+  receiver first; receiver modes reuse value/ref/mut-ref borrowing rules;
+  methods cannot be exported, `.clone()` is reserved, and field/index
+  assignment, static/enum methods, closures, and traits remain deferred
+  (D037).
+
 Still open for later milestones:
 
-- Struct method syntax and closures (deferred beyond M3).
+- Closures.
 - User-defined generics and monomorphization (deferred beyond M3).
+- Associated/static methods, enum methods, traits, operator overloading, and
+  field/index assignment.
 - Separate CFG MIR and module object cache (needs module boundaries).
 - M4 packaging/polish items are complete; see `docs/plan.md` §M4.
 - WASI, standalone wasm executables, wasm host imports/JS glue, and wasm

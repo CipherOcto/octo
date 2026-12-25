@@ -193,7 +193,65 @@ pub fn resolve(program: &Program, sources: &[String]) -> Result<hir::Program, Ve
             accepted_enums.push(decl);
         }
     }
+    let mut method_names: HashSet<(String, String)> = HashSet::new();
     for (index, function) in program.functions.iter().enumerate() {
+        if let Some(owner) = &function.method_of {
+            let mut accepted = true;
+            if !struct_names.contains(owner) {
+                diags.push(
+                    Diagnostic::new(
+                        Code::Name,
+                        function.name_span,
+                        format!("unknown struct `{owner}` for method `{}`", function.name),
+                    )
+                    .with_hint("methods are declared on structs with `def Type.name(self: ...):`"),
+                );
+                accepted = false;
+            }
+            if let Some(export) = &function.export {
+                diags.push(
+                    Diagnostic::new(
+                        Code::Extern,
+                        export.span,
+                        format!("method `{}` cannot be exported", function.name),
+                    )
+                    .with_hint(
+                        "define a top-level `export \"C\" def`/`export \"Rust\" def` wrapper that calls the method",
+                    ),
+                );
+                accepted = false;
+            }
+            let method_name = function
+                .name
+                .strip_prefix(&format!("{owner}."))
+                .unwrap_or(&function.name)
+                .to_string();
+            if method_name == "clone" {
+                diags.push(
+                    Diagnostic::new(
+                        Code::Name,
+                        function.name_span,
+                        "`clone` is a reserved method name",
+                    )
+                    .with_hint("`.clone()` is built in; rename the method"),
+                );
+                accepted = false;
+            }
+            if !method_names.insert((owner.clone(), method_name)) {
+                diags.push(
+                    Diagnostic::new(
+                        Code::Name,
+                        function.name_span,
+                        format!("duplicate method `{}`", function.name),
+                    )
+                    .with_hint("method names must be unique per struct"),
+                );
+                accepted = false;
+            }
+            accepted_functions[index] = accepted;
+            continue;
+        }
+
         let mut accepted = accept(&function.name, function.name_span, &mut diags);
         if let Some(export) = &function.export {
             if export.abi != "C" && export.abi != "Rust" {
@@ -391,6 +449,7 @@ pub fn resolve(program: &Program, sources: &[String]) -> Result<hir::Program, Ve
     // Function signatures.
     let mut sigs: Vec<FuncSig> = Vec::with_capacity(program.functions.len());
     let mut by_name: HashMap<String, FunctionId> = HashMap::new();
+    let mut methods_by_key: HashMap<(String, String), FunctionId> = HashMap::new();
     for (index, function) in program.functions.iter().enumerate() {
         let ret_ty = match &function.ret {
             Some(ann) => resolve_type_ann(ann, false, &struct_names, &enum_names, &mut diags),
@@ -503,8 +562,75 @@ pub fn resolve(program: &Program, sources: &[String]) -> Result<hir::Program, Ve
                 span: param.name_span,
             });
         }
+        if let Some(owner) = &function.method_of {
+            let receiver_ok = match params.first() {
+                None => {
+                    diags.push(
+                        Diagnostic::new(
+                            Code::Name,
+                            function.name_span,
+                            format!(
+                                "method `{}` must take `self` as its first parameter",
+                                function.name
+                            ),
+                        )
+                        .with_hint(format!(
+                            "write `def {}.{}(self: ref {owner}, ...):`",
+                            owner,
+                            function
+                                .name
+                                .strip_prefix(&format!("{owner}."))
+                                .unwrap_or(&function.name)
+                        )),
+                    );
+                    false
+                }
+                Some(first) if first.name != "self" => {
+                    diags.push(
+                        Diagnostic::new(
+                            Code::Name,
+                            first.span,
+                            format!(
+                                "first parameter of method `{}` must be named `self`",
+                                function.name
+                            ),
+                        )
+                        .with_hint("rename the first parameter to `self`"),
+                    );
+                    false
+                }
+                Some(first) if first.ty != Ty::Struct(owner.clone()) => {
+                    diags.push(
+                        Diagnostic::new(
+                            Code::Type,
+                            first.span,
+                            format!(
+                                "receiver `self` of method `{}` must have type `{owner}` (or `ref {owner}` / `mut ref {owner}`), found `{}`",
+                                function.name,
+                                first.ty.display()
+                            ),
+                        )
+                        .with_hint("methods can only be declared on their receiver struct type"),
+                    );
+                    false
+                }
+                Some(_) => true,
+            };
+            if !receiver_ok {
+                accepted_functions[index] = false;
+            }
+        }
         if accepted_functions[index] {
-            by_name.insert(function.name.clone(), index as FunctionId);
+            if let Some(owner) = &function.method_of {
+                let method_name = function
+                    .name
+                    .strip_prefix(&format!("{owner}."))
+                    .unwrap_or(&function.name)
+                    .to_string();
+                methods_by_key.insert((owner.clone(), method_name), index as FunctionId);
+            } else {
+                by_name.insert(function.name.clone(), index as FunctionId);
+            }
         }
         sigs.push(FuncSig {
             name: function.name.clone(),
@@ -670,6 +796,7 @@ pub fn resolve(program: &Program, sources: &[String]) -> Result<hir::Program, Ve
             loop_counter: 0,
             diags: &mut diags,
             by_name: &by_name,
+            methods: &methods_by_key,
             sigs: &sigs,
             extern_by_name: &extern_by_name,
             extern_sigs: &extern_sigs,
@@ -820,6 +947,7 @@ pub fn resolve(program: &Program, sources: &[String]) -> Result<hir::Program, Ve
             loop_counter: 0,
             diags: &mut diags,
             by_name: &by_name,
+            methods: &methods_by_key,
             sigs: &sigs,
             extern_by_name: &extern_by_name,
             extern_sigs: &extern_sigs,
@@ -904,6 +1032,7 @@ struct FnCtx<'a> {
     loop_counter: u32,
     diags: &'a mut Vec<Diagnostic>,
     by_name: &'a HashMap<String, FunctionId>,
+    methods: &'a HashMap<(String, String), FunctionId>,
     sigs: &'a [FuncSig],
     extern_by_name: &'a HashMap<String, ExternId>,
     extern_sigs: &'a [ExternSig],
@@ -2011,6 +2140,96 @@ impl<'a> FnCtx<'a> {
         })
     }
 
+    /// Resolve one positional argument against a function/method parameter,
+    /// enforcing value type checking and reference-variable rules.
+    fn resolve_direct_arg(
+        &mut self,
+        arg_ast: &Expr,
+        param: &ParamSig,
+        callee: &str,
+    ) -> Option<hir::Expr> {
+        match param.mode {
+            ParamMode::Value => {
+                let expr = self.resolve_expr(arg_ast, Some(&param.ty))?;
+                if expr.ty != param.ty {
+                    self.diags.push(
+                        Diagnostic::new(
+                            Code::Type,
+                            expr.span,
+                            format!(
+                                "argument of `{callee}` must be `{}`, found `{}`",
+                                param.ty.display(),
+                                expr.ty.display()
+                            ),
+                        )
+                        .with_hint("no implicit conversions"),
+                    );
+                    return None;
+                }
+                Some(expr)
+            }
+            ParamMode::Ref | ParamMode::MutRef => {
+                let Expr::Ident(name, span) = arg_ast else {
+                    self.diags.push(
+                        Diagnostic::new(
+                            Code::Type,
+                            arg_ast.span(),
+                            format!(
+                                "parameter `{}` of `{callee}` is a reference; pass a variable",
+                                param.name
+                            ),
+                        )
+                        .with_hint("bind the value to a variable and pass it"),
+                    );
+                    return None;
+                };
+                let Some(local_id) = self.lookup(name) else {
+                    self.diags.push(
+                        Diagnostic::new(Code::Name, *span, format!("unknown variable `{name}`"))
+                            .with_hint("assign to it before using it as a reference"),
+                    );
+                    return None;
+                };
+                let local = &self.locals[local_id as usize];
+                if local.ty != param.ty {
+                    self.diags.push(
+                        Diagnostic::new(
+                            Code::Type,
+                            *span,
+                            format!(
+                                "argument of `{callee}` must be `{}`, found `{}`",
+                                param.ty.display(),
+                                local.ty.display()
+                            ),
+                        )
+                        .with_hint("no implicit conversions"),
+                    );
+                    return None;
+                }
+                if param.mode == ParamMode::MutRef
+                    && matches!(local.kind, LocalKind::ParamRef { mutable: false })
+                {
+                    self.diags.push(
+                        Diagnostic::new(
+                            Code::Ownership,
+                            *span,
+                            format!(
+                                "cannot pass `{name}` as `mut ref`: it is an immutable reference"
+                            ),
+                        )
+                        .with_hint("declare the parameter as `mut ref`"),
+                    );
+                    return None;
+                }
+                Some(hir::Expr {
+                    kind: hir::ExprKind::Local(local_id),
+                    ty: local.ty.clone(),
+                    span: *span,
+                })
+            }
+        }
+    }
+
     fn resolve_method_call(
         &mut self,
         receiver: &Expr,
@@ -2126,15 +2345,90 @@ impl<'a> FnCtx<'a> {
             });
         }
 
-        self.diags.push(
-            Diagnostic::new(
-                Code::Name,
-                method_span,
-                format!("unknown method `{method}`"),
-            )
-            .with_hint("only `.clone()` is supported; enum constructors are `Enum.Variant(...)`"),
-        );
-        None
+        let receiver_hir = self.resolve_expr(receiver, None)?;
+        let owner = match &receiver_hir.ty {
+            Ty::Struct(name) => name.clone(),
+            other => {
+                self.diags.push(
+                    Diagnostic::new(
+                        Code::Name,
+                        method_span,
+                        format!("type `{}` has no methods", other.display()),
+                    )
+                    .with_hint("methods are declared on structs with `def Type.name(self: ...):`"),
+                );
+                return None;
+            }
+        };
+        let Some(&id) = self.methods.get(&(owner.clone(), method.to_string())) else {
+            self.diags.push(
+                Diagnostic::new(
+                    Code::Name,
+                    method_span,
+                    format!("struct `{owner}` has no method `{method}`"),
+                )
+                .with_hint(format!(
+                    "define `def {owner}.{method}(self: ref {owner}, ...):` or check the spelling"
+                )),
+            );
+            return None;
+        };
+        let sig = &self.sigs[id as usize];
+        let expected_args = sig.params.len().saturating_sub(1);
+        if args.len() != expected_args {
+            for arg in args {
+                let _ = self.resolve_expr(arg, None);
+            }
+            self.diags.push(
+                Diagnostic::new(
+                    Code::Type,
+                    span,
+                    format!(
+                        "method `{}` expects {} arguments, found {}",
+                        sig.name,
+                        expected_args,
+                        args.len()
+                    ),
+                )
+                .with_hint("the receiver is implicit; arguments are never optional"),
+            );
+            return None;
+        }
+        let receiver_param = &sig.params[0];
+        let receiver_arg = if receiver_param.mode == ParamMode::Value {
+            if receiver_hir.ty != receiver_param.ty {
+                self.diags.push(
+                    Diagnostic::new(
+                        Code::Type,
+                        receiver_hir.span,
+                        format!(
+                            "receiver of method `{}` must be `{}`, found `{}`",
+                            sig.name,
+                            receiver_param.ty.display(),
+                            receiver_hir.ty.display()
+                        ),
+                    )
+                    .with_hint("no implicit conversions"),
+                );
+                return None;
+            }
+            receiver_hir
+        } else {
+            self.resolve_direct_arg(receiver, receiver_param, &sig.name)?
+        };
+        let mut all_args = Vec::with_capacity(args.len() + 1);
+        all_args.push(receiver_arg);
+        for (arg_ast, param) in args.iter().zip(&sig.params[1..]) {
+            all_args.push(self.resolve_direct_arg(arg_ast, param, &sig.name)?);
+        }
+        Some(hir::Expr {
+            kind: hir::ExprKind::Call {
+                callee: Callee::Function(id),
+                args: all_args,
+            },
+            ty: sig.ret_ty.clone(),
+            span,
+        })
     }
 
     fn resolve_call(&mut self, call: &ast::Call, expected: Option<&Ty>) -> Option<hir::Expr> {
@@ -2497,102 +2791,8 @@ impl<'a> FnCtx<'a> {
             return None;
         }
         let mut args = Vec::with_capacity(call.args.len());
-        let mut ok = true;
         for (arg_ast, param) in call.args.iter().zip(&sig.params) {
-            match param.mode {
-                ParamMode::Value => {
-                    let expr = self.resolve_expr(arg_ast, Some(&param.ty))?;
-                    if expr.ty != param.ty {
-                        self.diags.push(
-                            Diagnostic::new(
-                                Code::Type,
-                                expr.span,
-                                format!(
-                                    "argument of `{}` must be `{}`, found `{}`",
-                                    call.callee,
-                                    param.ty.display(),
-                                    expr.ty.display()
-                                ),
-                            )
-                            .with_hint("no implicit conversions"),
-                        );
-                        ok = false;
-                        continue;
-                    }
-                    args.push(expr);
-                }
-                ParamMode::Ref | ParamMode::MutRef => {
-                    let Expr::Ident(name, span) = arg_ast else {
-                        self.diags.push(
-                            Diagnostic::new(
-                                Code::Type,
-                                arg_ast.span(),
-                                format!(
-                                    "parameter `{}` of `{}` is a reference; pass a variable",
-                                    param.name, call.callee
-                                ),
-                            )
-                            .with_hint(format!("bind the value to a variable and pass it")),
-                        );
-                        ok = false;
-                        continue;
-                    };
-                    let Some(local_id) = self.lookup(name) else {
-                        self.diags.push(
-                            Diagnostic::new(
-                                Code::Name,
-                                *span,
-                                format!("unknown variable `{name}`"),
-                            )
-                            .with_hint("assign to it before using it as a reference"),
-                        );
-                        ok = false;
-                        continue;
-                    };
-                    let local = &self.locals[local_id as usize];
-                    if local.ty != param.ty {
-                        self.diags.push(
-                            Diagnostic::new(
-                                Code::Type,
-                                *span,
-                                format!(
-                                    "argument of `{}` must be `{}`, found `{}`",
-                                    call.callee,
-                                    param.ty.display(),
-                                    local.ty.display()
-                                ),
-                            )
-                            .with_hint("no implicit conversions"),
-                        );
-                        ok = false;
-                        continue;
-                    }
-                    if param.mode == ParamMode::MutRef
-                        && matches!(local.kind, LocalKind::ParamRef { mutable: false })
-                    {
-                        self.diags.push(
-                            Diagnostic::new(
-                                Code::Ownership,
-                                *span,
-                                format!(
-                                    "cannot pass `{name}` as `mut ref`: it is an immutable reference"
-                                ),
-                            )
-                            .with_hint("declare the parameter as `mut ref`"),
-                        );
-                        ok = false;
-                        continue;
-                    }
-                    args.push(hir::Expr {
-                        kind: hir::ExprKind::Local(local_id),
-                        ty: local.ty.clone(),
-                        span: *span,
-                    });
-                }
-            }
-        }
-        if !ok {
-            return None;
+            args.push(self.resolve_direct_arg(arg_ast, param, &call.callee)?);
         }
         Some(hir::Expr {
             kind: hir::ExprKind::Call {
@@ -3552,6 +3752,135 @@ mod tests {
             diags
                 .iter()
                 .any(|d| d.code == Code::Extern && d.message.contains("unsupported C ABI type"))
+        );
+    }
+
+    #[test]
+    fn resolves_struct_methods_and_receiver_modes() {
+        let hir = resolve_str(
+            "struct Point:\n    x: Int\n    y: Int\n\ndef Point.norm(self: ref Point) -> Int:\n    return self.x + self.y\n\ndef Point.bump(self: mut ref Point, dx: Int):\n    self = Point(self.x + dx, self.y)\n\ndef Point.zero(self: Point) -> Point:\n    return Point(0, 0)\n\ndef main():\n    p = Point(1, 2)\n    print(p.norm())\n    p.bump(3)\n    q = p.zero()\n    print(q.norm())\n",
+        )
+        .unwrap();
+        assert_eq!(hir.functions.len(), 4);
+        assert_eq!(hir.functions[0].name, "Point.norm");
+        assert_eq!(hir.functions[1].name, "Point.bump");
+        assert_eq!(
+            hir.functions[1].locals[0].kind,
+            LocalKind::ParamRef { mutable: true }
+        );
+        assert_eq!(hir.functions[2].locals[0].kind, LocalKind::ParamValue);
+        let main = &hir.functions[3];
+        match &main.body[0] {
+            hir::Stmt::Block { body, .. } => {
+                let mut found_call = false;
+                for stmt in body {
+                    if let hir::Stmt::Expr(expr) = stmt
+                        && let hir::ExprKind::Call {
+                            callee: Callee::Print,
+                            args,
+                        } = &expr.kind
+                        && let hir::ExprKind::Call { args: inner, .. } = &args[0].kind
+                    {
+                        assert_eq!(inner.len(), 1, "receiver becomes the first argument");
+                        found_call = true;
+                    }
+                }
+                assert!(found_call, "expected a resolved method call");
+            }
+            other => panic!("unexpected main body: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn rejects_invalid_method_declarations_and_calls() {
+        let diags = resolve_str(
+            "def Point.norm(self: ref Point) -> Int:\n    return 0\n\ndef main():\n    print(0)\n",
+        )
+        .unwrap_err();
+        assert!(
+            diags
+                .iter()
+                .any(|d| d.code == Code::Name && d.message.contains("unknown struct `Point`"))
+        );
+
+        let diags = resolve_str(
+            "struct Point:\n    x: Int\n\ndef Point.bad(self: ref Int) -> Int:\n    return 0\n\ndef main():\n    print(0)\n",
+        )
+        .unwrap_err();
+        assert!(
+            diags
+                .iter()
+                .any(|d| d.code == Code::Type && d.message.contains("receiver `self`"))
+        );
+
+        let diags = resolve_str(
+            "struct Point:\n    x: Int\n\ndef Point.bad(other: ref Point) -> Int:\n    return 0\n\ndef main():\n    print(0)\n",
+        )
+        .unwrap_err();
+        assert!(
+            diags
+                .iter()
+                .any(|d| d.code == Code::Name && d.message.contains("must be named `self`"))
+        );
+
+        let diags = resolve_str(
+            "struct Point:\n    x: Int\n\ndef Point.bad() -> Int:\n    return 0\n\ndef main():\n    print(0)\n",
+        )
+        .unwrap_err();
+        assert!(
+            diags
+                .iter()
+                .any(|d| d.code == Code::Name && d.message.contains("must take `self`"))
+        );
+
+        let diags = resolve_str(
+            "struct Point:\n    x: Int\n\ndef Point.norm(self: ref Point) -> Int:\n    return 0\n\ndef Point.norm(self: ref Point) -> Int:\n    return 1\n\ndef main():\n    print(0)\n",
+        )
+        .unwrap_err();
+        assert!(
+            diags
+                .iter()
+                .any(|d| d.code == Code::Name && d.message.contains("duplicate method"))
+        );
+
+        let diags = resolve_str(
+            "struct Point:\n    x: Int\n\ndef Point.clone(self: ref Point) -> Point:\n    return self.clone()\n\ndef main():\n    print(0)\n",
+        )
+        .unwrap_err();
+        assert!(
+            diags
+                .iter()
+                .any(|d| d.code == Code::Name && d.message.contains("reserved method name"))
+        );
+
+        let diags = resolve_str(
+            "struct Point:\n    x: Int\n\nexport \"C\" def Point.add(self: Point) -> Int:\n    return self.x\n\ndef main():\n    print(0)\n",
+        )
+        .unwrap_err();
+        assert!(
+            diags
+                .iter()
+                .any(|d| d.code == Code::Extern && d.message.contains("cannot be exported"))
+        );
+
+        let diags = resolve_str(
+            "struct Point:\n    x: Int\n\ndef Point.norm(self: ref Point) -> Int:\n    return self.x\n\ndef main():\n    p = Point(1)\n    print(p.missing())\n",
+        )
+        .unwrap_err();
+        assert!(
+            diags
+                .iter()
+                .any(|d| d.code == Code::Name && d.message.contains("has no method `missing`"))
+        );
+
+        let diags = resolve_str(
+            "struct Point:\n    x: Int\n\ndef Point.norm(self: ref Point) -> Int:\n    return self.x\n\ndef main():\n    print((1).norm())\n",
+        )
+        .unwrap_err();
+        assert!(
+            diags
+                .iter()
+                .any(|d| d.code == Code::Name && d.message.contains("has no methods"))
         );
     }
 

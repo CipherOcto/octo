@@ -1,0 +1,10 @@
+struct Point:
+    x: Int
+    y: Int
+
+def Point.norm(self: ref Point) -> Int:
+    return self.x + self.y
+
+def main():
+    p = Point(1, 2)
+    print(p.norm())

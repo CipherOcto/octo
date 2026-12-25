@@ -8,12 +8,12 @@ D026–D028), a freestanding wasm32 exporter slice (D029), M4.2 warm native
 executable cache + measured baseline (D030), M4.3 filtered test
 selection/listing (D031), M4.4 explicit check stripping (D032), M4.5 the
 minimal snake.toml manifest (D033), M4.6 the canonical formatter (D034),
-M4.7 the Clang/LLVM CI matrix (D035), and post-M4 M3.8 C-ABI scalar lists
-(`List[Int]`/`List[Bool]`, D036).** The compiler
-handles the core typed
+M4.7 the Clang/LLVM CI matrix (D035), post-M4 M3.8 C-ABI scalar lists
+(`List[Int]`/`List[Bool]`, D036), and M3.9 struct methods (D037).** The
+compiler handles the core typed
 language, structs, enums, `match`, prelude `Option`/`Result`, `List[T]`, owned
-`Str`, moves/`.clone()`, `ref`/`mut ref` parameter borrowing, deterministic
-drops, source-located bounds/arithmetic traps, contracts
+`Str`, moves/`.clone()`, `ref`/`mut ref` parameter borrowing, struct methods,
+deterministic drops, source-located bounds/arithmetic traps, contracts
 (`requires`/`ensures`), loop `invariant`s, `assert`, `test` blocks, relative
 imports with an embedded snake prelude, runtime contract checks, in-tree
 proof-lite verdicts (`snake prove`), calling Rust `cdylib` bridges through
@@ -25,7 +25,7 @@ host-compatible runtime archive, and native Rust ABI interop through
 from the same textual IR (`--library --target wasm32-unknown-unknown`). It
 compiles natively via textual LLVM IR and also runs on a MIR trace/oracle
 interpreter. See `docs/decisions.md` for the decision audit trail
-(D001–D036).
+(D001–D037).
 
 ## Where we left off
 
@@ -236,6 +236,31 @@ typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
   `wasm_invert`); `examples/wasm_library.snake` + `examples/wasm_host.mjs`
   (`sum=42`).
 
+### Struct method slice (D037)
+
+- **Surface:** top-level `def Type.method(self: Type | ref Type |
+  mut ref Type, ...):` declarations on user structs only; first parameter must
+  be named `self` with the receiver struct type. Methods cannot be exported,
+  duplicate methods per struct are rejected, `.clone()` is reserved, and
+  unknown structs/non-struct receivers are diagnosed. Calls are
+  `receiver.method(args)`.
+- **Desugaring:** the resolver turns a method call into an ordinary HIR
+  `Callee::Function` call with the receiver as the first argument; HIR names
+  are `Type.method` and LLVM symbols `@snake_fn_Type.method`. Value receivers
+  accept any expression and copy/move like normal arguments; `ref`/`mut ref`
+  receivers require a variable (or reference parameter) and reuse
+  call-scoped borrow checking. A `mut ref` method may reassign `self`; no
+  field/index assignment, runtime method table, dynamic dispatch, static or
+  enum methods, closures, or traits exist. Contracts, trace, proof-lite,
+  drops, and interpreter paths needed no method-specific changes.
+- **Tests/examples:** parser test for dotted declarations; resolver tests for
+  receiver modes/call desugaring and invalid declarations/calls;
+  `tests/run/methods` and `tests/oracle/methods` (value/ref/mut-ref receivers,
+  nested method calls, owned `Str`/`List` fields, contracts, native/interpreter
+  parity); UI diagnostics `method_signature`, `method_unknown`,
+  `method_ref_receiver`; exact IR snapshot `tests/ui/ir_methods`; formatter
+  sweep covers the fixtures.
+
 ### M3 additions
 
 - **Front end** (`diag.rs`, `lexer.rs`, `ast.rs`, `parser.rs`):
@@ -349,15 +374,17 @@ rustc --edition=2024 examples/rust_host.rs \
 /tmp/snake_example/host    # prints "rust host: ok"
 ```
 
-Measured: `cargo test --workspace` passes 51 compiler unit tests (45 + 5
-formatter + 1 C-ABI scalar-list resolver test), 5 `interop.rs` tests, 2
+Measured: `cargo test --workspace` passes 54 compiler unit tests (45 + 5
+formatter + parser/resolver method tests + 1 C-ABI scalar-list resolver
+test), 5 `interop.rs` tests, 2
 `rust_to_snake.rs` tests, 3 `rust_native.rs` tests, 3 `wasm.rs` tests, 5
 `cache.rs` tests, 6 `strip.rs` tests, 5 `manifest.rs` tests, 7 `fmt.rs`
-tests, 7 CLI `m0.rs` tests, 1 oracle suite test (16 cases), 1 trace suite test
+tests, 7 CLI `m0.rs` tests, 1 oracle suite test (17 cases), 1 trace suite test
 (4 cases), 1 prove suite test (6 cases), and 5 test-runner tests (2 golden
 cases plus `--list`/`-k`/no-match/usage coverage); `cargo fmt --all --
---check` is clean. Fixtures: 24 UI cases (including `extern_list_move` and
-`ir_cabi_list`), 4 run cases, native snake->Rust interop goldens (including
+--check` is clean. Fixtures: 28 UI cases (including `extern_list_move`,
+`ir_cabi_list`, `method_signature`, `method_unknown`, `method_ref_receiver`,
+and `ir_methods`), 5 run cases, native snake->Rust interop goldens (including
 the two-bridge fixture and D036 list transfers), Rust->snake host/IR fixtures
 under `tests/rust_to_snake/` (including `List[Int]`/`List[Bool]` both
 directions), native Rust ABI fixtures/snapshots under `tests/rust_native/`,
@@ -395,6 +422,14 @@ and has not run on a hosted GitHub remote (none configured) — see
 - **Ref syntax:** parameters are `name: ref T` / `name: mut ref T`; calls pass
   a variable directly (`bump(n)`), not `bump(ref n)`. Ref args must be a local
   variable or another ref parameter.
+- **Struct methods (D037):** declarations are top-level
+  `def Type.method(self: ..., ...):` on structs only; first param is `self`
+  of the owner type, methods cannot be exported, and `.clone()` is reserved.
+  Calls desugar to `Callee::Function` with receiver first; HIR/LLVM names are
+  `Type.method` / `@snake_fn_Type.method`. `ref`/`mut ref` receivers require a
+  variable like ordinary ref arguments (no chained temporary receivers for
+  those modes). Do not add field/index assignment, static/enum methods, or
+  dynamic dispatch without a new decision/tests.
 - **`.clone()` is place-only:** `x.clone()`, `obj.field.clone()`,
   `xs[i].clone()`. Literals/call results need a temporary variable. Moving an
   affine field/index requires `.clone()`; non-owning reads (print/len/
@@ -596,7 +631,8 @@ D030), M4.3 (filtered test selection/listing, D031), M4.4 (explicit check
 stripping, D032), M4.5 (minimal snake.toml manifest, D033), M4.6 (canonical
 formatter, D034), and M4.7 (Clang/LLVM CI matrix, D035) are done, as is the
 post-M4 C-ABI scalar list slice (D036: `List[Int]`/`List[Bool]` ownership
-transfer). Re-run `./scripts/ci.sh` after changes; keep module object caching
+transfer) and struct methods (D037). Re-run `./scripts/ci.sh` after changes;
+keep module object caching
 deferred until real module boundaries exist. The freestanding wasm32 exporter
 is done (D029): keep it library mode/zero-import unless a new decision extends
 it. Measure before setting budgets; keep checks non-silent and honest proof
@@ -604,19 +640,20 @@ reporting intact. Rust interop is at M3.5–M3.8 (D016–D028, D036); do not
 silently widen its ABI or automate Cargo without a new recorded decision and
 tests. The native Rust ABI stays pinned to the measured rustc profile until a
 new decision says otherwise. Pick the next slice from the deferred list
-below, record a new decision (D037+) with tests, and update
+below, record a new decision (D038+) with tests, and update
 design/plan/handover in the same change.
 
 ## Deferred items
 
-- Struct method syntax and closures.
+- Closures; associated/static methods, enum methods, traits, operator
+  overloading, and field/index assignment (D037).
 - User-defined generics and monomorphization.
 - Separate CFG MIR (deferred past M3; structured MIR + `Check` suffices).
 - Module object cache (needs module boundaries). Native executable
   caching/baseline (D030), filtered/listed tests (D031), explicit check
   stripping (D032), the entry manifest (D033), the canonical formatter
-  (D034), the Clang/LLVM CI matrix (D035), and C-ABI scalar lists (D036) are
-  done.
+  (D034), the Clang/LLVM CI matrix (D035), C-ABI scalar lists (D036), and
+  struct methods (D037) are done.
 - CI follow-ups: Windows/macOS runners, sanitizers, coverage, Cargo/apt
   caching, aarch64, and running the workflow on a hosted remote (no remote
   exists here).

@@ -93,8 +93,11 @@ pub struct VariantDecl {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Function {
+    /// Bare name for functions; `Type.method` for struct methods.
     pub name: String,
     pub name_span: Span,
+    /// `Some("Type")` for `def Type.method(...)` declarations (D037).
+    pub method_of: Option<String>,
     pub params: Vec<Param>,
     pub ret: Option<TypeAnn>,
     /// Present for `export "C" def ...` functions; absent for normal ones.

@@ -1,0 +1,49 @@
+struct Box:
+    s: Str
+
+def Box.op_rand(self: Box, left: Bool) -> Bool:
+    print("BOX_RAND")
+    return left and len(self.s) > 0
+
+def Box.op_ror(self: Box, left: Bool) -> Bool:
+    print("BOX_ROR")
+    return left or len(self.s) > 0
+
+enum Flag:
+    Set
+    Clear
+
+def Flag.op_rand(self: ref Flag, left: Bool) -> Bool:
+    print("FRAND")
+    match self:
+        case Flag.Set:
+            return left
+        case Flag.Clear:
+            return False
+
+def Flag.op_ror(self: ref Flag, left: Bool) -> Bool:
+    print("FROR")
+    match self:
+        case Flag.Set:
+            return True
+        case Flag.Clear:
+            return left
+
+def make_box(label: Str) -> Box:
+    print("MAKE")
+    return Box(label)
+
+def left(v: Bool) -> Bool:
+    print("LEFT")
+    return v
+
+def main():
+    f = Flag.Clear
+    print(left(False) and make_box("a"))
+    print(left(True) or make_box("b"))
+    print(left(False) or make_box("c"))
+    print(left(True) and make_box("d"))
+    print(False and f)
+    print(True or f)
+    print(False or f)
+    print(True and f)

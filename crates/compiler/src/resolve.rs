@@ -3159,7 +3159,8 @@ impl<'a> FnCtx<'a> {
             self.resolve_direct_arg(rhs_ast, receiver_param, &sig.name)?
         };
         let operand_param = &sig.params[1];
-        let operand_arg = if operand_param.mode == ParamMode::Value {
+        let operand_is_value = operand_param.mode == ParamMode::Value;
+        let operand_arg = if operand_is_value {
             if lhs_hir.ty != operand_param.ty {
                 self.diags.push(
                     Diagnostic::new(
@@ -3181,12 +3182,22 @@ impl<'a> FnCtx<'a> {
             self.resolve_direct_arg(lhs_ast, operand_param, &sig.name)?
         };
         let ret_ty = sig.ret_ty.clone();
-        Some(hir::Expr {
-            kind: hir::ExprKind::ReverseCall {
+        let kind = if matches!(op, BinOp::And | BinOp::Or) && operand_is_value {
+            hir::ExprKind::ShortCircuitReverseCall {
                 callee: id,
                 receiver: Box::new(receiver_arg),
                 operand: Box::new(operand_arg),
-            },
+                op,
+            }
+        } else {
+            hir::ExprKind::ReverseCall {
+                callee: id,
+                receiver: Box::new(receiver_arg),
+                operand: Box::new(operand_arg),
+            }
+        };
+        Some(hir::Expr {
+            kind,
             ty: ret_ty,
             span: op_span,
         })
@@ -6003,6 +6014,9 @@ mod tests {
         fn count_expr(expr: &hir::Expr) -> (usize, usize) {
             match &expr.kind {
                 hir::ExprKind::ReverseCall {
+                    receiver, operand, ..
+                }
+                | hir::ExprKind::ShortCircuitReverseCall {
                     receiver, operand, ..
                 } => {
                     let (r, b) = count_expr(receiver);

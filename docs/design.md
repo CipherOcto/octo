@@ -135,9 +135,13 @@ def main():
   `op_req`, `op_rne`, `op_rlt`, `op_rle`, `op_rgt`, and `op_rge` dispatch on
   the right type (`4 * vec`, D045). `and`/`or` overload through `op_and`/
   `op_or` on a user left operand with a `Bool` return, and reverse `op_rand`/
-  `op_ror` on a user right operand when the left is `Bool`, all with ordinary
-  call lowering so both operands evaluate left-to-right without short-circuit
-  (D050, D053). Built-in Int/Bool/Str rules take precedence, binary
+  `op_ror` on a user right operand when the left is `Bool` (D050, D053).
+  Forward overloaded calls stay eager ordinary calls; reverse boolean calls
+  with a value `Bool` left parameter short-circuit (D084): the Bool left
+  operand is evaluated once, `False and value`/`True or value` skip the right
+  receiver and method call and return the decided Bool, otherwise the right
+  receiver evaluates and `op_rand`/`op_ror` receives `[receiver, left]`.
+  Built-in Int/Bool/Str rules take precedence, binary
   operator methods take self plus one operand, unary methods take self only,
   and comparison plus boolean operator methods must return `Bool`. For a user
   struct/enum target, `+=`, `-=`,
@@ -240,7 +244,10 @@ def main():
   `def Type.op_name(...)` hint. Reverse operators (D045) resolve to the right
   operand type's `op_r*` method through HIR `ReverseCall`, which evaluates the
   left operand before the right receiver to preserve source order while the
-  lowered call still passes receiver first; automatic `!=` wraps the `op_eq`
+  lowered call still passes receiver first; reverse Bool `op_rand`/`op_ror`
+  instead use HIR `ShortCircuitReverseCall`, lowering to an existing MIR
+  branch and call so the receiver/call are skipped when the Bool left decides
+  the result (D084); automatic `!=` wraps the `op_eq`
   or `op_req` call in HIR unary `not`. In-place compound operators (D046)
   resolve `target op= value` on a user type to an ordinary HIR expression
   call `Type.op_i*(ref target, value)`, so they reuse the same lowering and
@@ -1060,7 +1067,8 @@ Resolved during the post-M4 operator-overloading slice (rationale in
   one operand, unary methods take self only, and built-in types are not
   overloadable (compound operator methods were added later in D046; boolean
   operators in D050 with reverse `op_rand`/`op_ror` added in D053, where
-  overloaded calls do not short-circuit).
+  forward overloaded calls do not short-circuit; reverse `op_rand`/`op_ror`
+  with a value `Bool` left parameter short-circuit since D084).
 
 Resolved during the post-M4 reverse-operator slice (rationale in
 `docs/decisions.md`):
@@ -1138,7 +1146,12 @@ Resolved during the post-M4 reverse-boolean slice (rationale in
 - `Bool and value` / `Bool or value` dispatch to reverse `op_rand`/`op_ror`
   methods on a user right type after built-in and forward dispatch, using
   HIR `ReverseCall` (left operand evaluates first), `Bool` returns, and no
-  short-circuiting for overloaded calls (D053).
+  short-circuiting for overloaded calls (D053). D084 supersedes the
+  short-circuit rule for reverse Bool calls with a value `Bool` left
+  parameter: HIR `ShortCircuitReverseCall` evaluates the left Bool once and
+  skips the receiver/call when `False and value` or `True or value` already
+  decides the result; forward overloaded `and`/`or` and ref-Bool left
+  parameters remain eager.
 
 Still open for later milestones:
 

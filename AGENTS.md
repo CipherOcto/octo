@@ -63,9 +63,11 @@ silently drift.
   the method exists; built-in Int/Bool/Str rules take precedence, binary
   methods take self plus one operand, unary methods take self only, and
   comparison and boolean (`and`/`or`) methods must return `Bool`. Overloaded
-  `and`/`or` lower to ordinary calls, so they do not short-circuit (D050);
-  reverse `op_rand`/`op_ror` handle a user right operand with a `Bool` left
-  operand (D053). Reverse
+  `and`/`or` lower to ordinary calls, so forward overloads do not
+  short-circuit (D050); reverse `op_rand`/`op_ror` handle a user right
+  operand with a `Bool` left operand (D053) and, when that operand parameter
+  is by value, short-circuit the receiver/call for decisive `False and value`
+  / `True or value` while evaluating the Bool left once (D084). Reverse
   instance methods `op_radd`, `op_rsub`, `op_rmul`, `op_rdiv`, `op_rmod`,
   `op_req`, `op_rne`, `op_rlt`, `op_rle`, `op_rgt`, `op_rge`, `op_rand`, and
   `op_ror` dispatch on
@@ -92,9 +94,9 @@ silently drift.
   MIR/codegen path); missing methods are `E0004` with a
   `def Type.op_name(...)` hint. Do not add traits, closures, dynamic
   dispatch, reverse in-place operators, field/list-element targets for
-  overloaded compound operators, reverse boolean or reverse unary operators,
-  short-circuit user `and`/`or`, or built-in operator overloading without a
-  new recorded decision and tests.
+  overloaded compound operators, reverse unary operators, short-circuit
+  forward user `and`/`or`, or built-in operator overloading without a new
+  recorded decision and tests.
 - **Places and assignment (D038):** `target = value` accepts field and
   list-element place chains rooted in a local or reference parameter
   (`p.x`, `p.inner.x`, `xs[i]`, `b.nums[1]`, `xs[i].field`, `self.x`).

@@ -2,9 +2,7 @@ RAND
 true
 ROR
 true
-ROR
 true
-RAND
 false
 L
 G
@@ -15,16 +13,12 @@ G
 ROR
 false
 L
-G
-RAND
 false
 false
 true
 MRAND
 true
-MRAND
 false
 MROR
 false
-MROR
 true

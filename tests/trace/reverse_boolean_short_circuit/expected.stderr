@@ -1,0 +1,41 @@
+call main() | locals: (none)
+assign f = Flag.Clear | locals: f=Flag.Clear
+  call left(false) | locals: v=false
+  print "LEFT"
+  return false | locals: v=false
+print false
+  call left(true) | locals: v=true
+  print "LEFT"
+  return true | locals: v=true
+print true
+  call left(false) | locals: v=false
+  print "LEFT"
+  return false | locals: v=false
+  call make_box("c") | locals: label="c"
+  print "MAKE"
+  return Box("c") | locals: (none)
+  call Box.op_ror(Box("c"), false) | locals: self=Box("c"), left=false
+  print "BOX_ROR"
+  return true | locals: left=false
+print true
+  call left(true) | locals: v=true
+  print "LEFT"
+  return true | locals: v=true
+  call make_box("d") | locals: label="d"
+  print "MAKE"
+  return Box("d") | locals: (none)
+  call Box.op_rand(Box("d"), true) | locals: self=Box("d"), left=true
+  print "BOX_RAND"
+  return true | locals: left=true
+print true
+print false
+print true
+  call Flag.op_ror(Flag.Clear, false) | locals: self=Flag.Clear, left=false
+  print "FROR"
+  return false | locals: self=Flag.Clear, left=false
+print false
+  call Flag.op_rand(Flag.Clear, true) | locals: self=Flag.Clear, left=true
+  print "FRAND"
+  return false | locals: self=Flag.Clear, left=true
+print false
+return | locals: f=Flag.Clear

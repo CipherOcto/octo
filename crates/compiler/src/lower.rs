@@ -310,6 +310,12 @@ impl<'a> Lowerer<'a> {
                 receiver,
                 operand,
             } => self.lower_reverse_call(*callee, receiver, operand, expr, out),
+            ExprKind::ShortCircuitReverseCall {
+                callee,
+                receiver,
+                operand,
+                op,
+            } => self.lower_short_circuit_reverse_call(*callee, receiver, operand, *op, expr, out),
             ExprKind::Clone { expr: inner } => {
                 let place = self.lower_place(inner, out);
                 let ty = expr.ty.clone();
@@ -683,6 +689,69 @@ impl<'a> Lowerer<'a> {
             });
             self.lowered_from_temp(temp, &ty)
         }
+    }
+
+    fn lower_short_circuit_reverse_call(
+        &mut self,
+        callee: FunctionId,
+        receiver: &Expr,
+        operand: &Expr,
+        op: BinOp,
+        expr: &Expr,
+        out: &mut Vec<Stmt>,
+    ) -> Lowered {
+        let callee_fn = &self.program.functions[callee as usize];
+        let params: Vec<(Ty, LocalKind)> = callee_fn
+            .params
+            .iter()
+            .map(|param| {
+                let local = &callee_fn.locals[*param as usize];
+                (local.ty.clone(), local.kind)
+            })
+            .collect();
+        // The left Bool operand is evaluated once; the receiver and call run
+        // only when that value does not already decide `and`/`or` (D084).
+        let result = self.scoped_temp(Ty::Bool, expr.span);
+        let initial = op == BinOp::Or;
+        out.push(Stmt::Assign {
+            local: result,
+            value: RValue::Copy(Operand::Bool(initial)),
+        });
+        let left_lowered = self.lower_expr(operand, out);
+        let left_op = self.into_copy(left_lowered);
+        let left_temp = self.scoped_temp(Ty::Bool, operand.span);
+        out.push(Stmt::Assign {
+            local: left_temp,
+            value: RValue::Copy(left_op),
+        });
+        let mut branch = Vec::new();
+        self.push_raw_scope(Vec::new());
+        let receiver_arg = self
+            .lower_function_arg(receiver, &params[0].0, params[0].1, &mut branch)
+            .expect("receiver parameter is not a local");
+        branch.push(Stmt::Assign {
+            local: result,
+            value: RValue::Call {
+                callee: Callee::Function(callee),
+                args: vec![receiver_arg, CallArg::Value(Operand::Local(left_temp))],
+                ret_ty: Ty::Bool,
+            },
+        });
+        self.pop_scope_into(&mut branch);
+        if op == BinOp::And {
+            out.push(Stmt::If {
+                cond: Operand::Local(left_temp),
+                then_body: branch,
+                else_body: Vec::new(),
+            });
+        } else {
+            out.push(Stmt::If {
+                cond: Operand::Local(left_temp),
+                then_body: Vec::new(),
+                else_body: branch,
+            });
+        }
+        Lowered::Copy(Operand::Local(result))
     }
 
     fn lower_condition(&mut self, cond: &Expr, out: &mut Vec<Stmt>) -> Operand {

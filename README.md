@@ -74,18 +74,19 @@ operator fallback for compound assignment on built-in local targets (D079),
 proof-lite string content origins for unknown-content equality (D080),
 proof-lite flattened string concatenation origins (D081), proof-lite
 length-aware unknown-content string equality (D082), and deterministic
-symmetric opaque string predicates (D083). M4 packaging and polish is
-complete; deferred work is tracked in
+symmetric opaque string predicates (D083), and short-circuit reverse boolean
+operator calls (D084). M4 packaging and polish is complete; deferred work is
+tracked in
 [docs/plan.md](docs/plan.md) and [docs/handover.md](docs/handover.md).
 
 Measured on the current host (2026-12-25): `cargo test --workspace` passes
 (74 compiler unit tests, 5 `interop.rs` tests, 2 `rust_to_snake.rs` tests, 3
 `rust_native.rs` tests, 3 `wasm.rs` tests, 5 CLI `cache.rs` tests, 6 CLI
 `strip.rs` tests, 5 CLI `manifest.rs` tests, 7 CLI `fmt.rs` tests, 7 CLI
-`m0.rs` integration tests, 1 oracle suite test over 33 cases, 1 trace suite
-test over 17 cases, 1 prove suite test over 94 cases, 5 test-runner tests over 2
+`m0.rs` integration tests, 1 oracle suite test over 34 cases, 1 trace suite
+test over 18 cases, 1 prove suite test over 94 cases, 5 test-runner tests over 2
 golden cases plus `--list`/`-k`/no-match/usage coverage); `cargo fmt --all --
---check` is clean. Fixtures: 95 UI cases, 18
+--check` is clean. Fixtures: 96 UI cases, 19
 run cases, native snake->Rust interop goldens (including the two-bridge
 fixture), Rust->snake host + library IR fixtures, native Rust ABI fixtures,
 and freestanding wasm fixtures with a Node 22 host (`tests/wasm/`). Baseline
@@ -285,8 +286,10 @@ models whole-local parallel assignment against the pre-statement environment,
 and treats field/list targets and out-of-fragment values as `unknown`
 (D048/D049). Boolean `and`/`or` overload through `op_and`/`op_or` (2 params,
 `Bool` return) and reverse `op_rand`/`op_ror` on a user right operand
-(`Bool and value`) as ordinary calls without short-circuit; built-in Bool
-rules stay short-circuiting (D050, D053). Imports are relative
+(`Bool and value`) short-circuit on a by-value Bool left operand through HIR
+`ShortCircuitReverseCall` (D053, D084); forward overloaded `and`/`or` remain
+eager ordinary calls (D050), and built-in Bool rules stay short-circuiting.
+Imports are relative
 paths merged into one flat namespace; `import prelude` loads the embedded
 snake prelude. Full decisions are in
 [docs/decisions.md](docs/decisions.md).
@@ -298,7 +301,7 @@ snake prelude. Full decisions are in
    post-M4 directions.
 3. [docs/design.md](docs/design.md) — language, pipeline, toolchain, and
    deliberate non-goals.
-4. [docs/decisions.md](docs/decisions.md) — decision audit trail (D001–D083).
+4. [docs/decisions.md](docs/decisions.md) — decision audit trail (D001–D084).
 5. [docs/plan.md](docs/plan.md) — milestones with exit criteria.
 6. [docs/research-notes.md](docs/research-notes.md) — what was learned from the
    Blood, Rattle, Ahsare, and Rust sibling exploration that shaped the design.

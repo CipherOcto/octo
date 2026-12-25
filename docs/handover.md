@@ -47,7 +47,8 @@ compound assignment on built-in local targets (D079), M3.52 proof-lite
 string content origins for unknown-content equality (D080), M3.53
 proof-lite flattened string concatenation origins (D081), M3.54 proof-lite
 length-aware unknown-content string equality (D082), and M3.55 deterministic
-symmetric opaque string predicates (D083).**
+symmetric opaque string predicates (D083), and M3.56 short-circuit reverse
+boolean operator calls (D084).**
 The Clang 20/23 Debian container legs were re-measured green after D068 with
 the same full workspace suite (`./scripts/ci.sh clang-20` and
 `./scripts/ci.sh clang-23`); see `docs/ci-matrix.md`.
@@ -71,7 +72,7 @@ host-compatible runtime archive, and native Rust ABI interop through
 from the same textual IR (`--library --target wasm32-unknown-unknown`). It
 compiles natively via textual LLVM IR and also runs on a MIR trace/oracle
 interpreter. See `docs/decisions.md` for the decision audit trail
-(D001–D083).
+(D001–D084).
 
 ## Where we left off
 
@@ -666,9 +667,10 @@ typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
 
 - `Bool and value`/`Bool or value` dispatch to reverse `op_rand`/`op_ror`
   methods on a user right type after built-in/forward dispatch, via HIR
-  `ReverseCall` (left evaluated first), requiring `Bool` returns and no
-  short-circuit; built-in Bool short-circuit unchanged. Canonical
-  details/tests: `docs/decisions.md` D053.
+  `ReverseCall` (left evaluated first), requiring `Bool` returns; D084 later
+  added short-circuiting for by-value Bool left parameters via HIR
+  `ShortCircuitReverseCall`. Built-in Bool short-circuit unchanged. Canonical
+  details/tests: `docs/decisions.md` D053, D084.
 
 ### Proof-lite `match` slice (D054)
 
@@ -908,6 +910,15 @@ typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
   predicate (`requires s == t` proves `s == t`, `t == s`, and `s != t`
   false), while unrelated comparisons remain `unknown`. Canonical
   details/tests: `docs/decisions.md` D083.
+
+### Short-circuit reverse boolean slice (D084)
+
+- Reverse `op_rand`/`op_ror` calls with a value `Bool` left parameter now
+  short-circuit through HIR `ShortCircuitReverseCall` lowered to an existing
+  MIR `If` + call: the left Bool is evaluated once, `False and value` /
+  `True or value` skip the receiver/call, and forward overloads or ref-Bool
+  left parameters stay eager. Canonical details/tests: `docs/decisions.md`
+  D084.
 
 ### M3 additions
 
@@ -1166,11 +1177,12 @@ and has not run on a hosted GitHub remote (none configured) — see
   missing in-place methods fall back to binary `op_*`/`op_r*` dispatch plus
   local assignment (D047), and built-in compound rules stay unchanged.
   `and`/`or` overload via `op_and`/`op_or` (2 params, `Bool` return, user
-  left operand) and reverse `op_rand`/`op_ror` (user right operand) as
-  ordinary non-short-circuiting calls (D050, D053). Do not add reverse
-  in-place operators, field/list-element targets for overloaded compound
-  operators, reverse unary operators, short-circuit user `and`/`or`, or
-  built-in overloading without a new decision.
+  left operand) as ordinary eager calls (D050), and reverse `op_rand`/
+  `op_ror` (user right operand) short-circuit with a value `Bool` left
+  parameter via HIR `ShortCircuitReverseCall` (D053, D084). Do not add
+  reverse in-place operators, field/list-element targets for overloaded
+  compound operators, reverse unary operators, short-circuit forward user
+  `and`/`or`, or built-in overloading without a new decision.
 - **`.clone()` is place-only:** `x.clone()`, `obj.field.clone()`,
   `xs[i].clone()`. Literals/call results need a temporary variable. Moving an
   affine field/index requires `.clone()`; non-owning reads (print/len/
@@ -1401,17 +1413,18 @@ design/plan/handover in the same change.
 ## Deferred items
 
 - Closures; traits, reverse in-place/unary operator methods, field/list-element
-  targets for overloaded compound operators, short-circuit user `and`/`or`,
-  or overloading built-in types, tuple/pattern destructuring, and user
-  generics (D037–D083). Proof-lite still treats symbolic-index element paths,
+  targets for overloaded compound operators, short-circuit forward user
+  `and`/`or` (reverse Bool short-circuit is D084), or overloading built-in
+  types, tuple/pattern destructuring, and user
+  generics (D037–D084). Proof-lite still treats symbolic-index element paths,
   paths deeper than four steps, per-step indices `>= 256`, base indices
   `>= 4096`, recursive/over-budget shapes, match scrutinees on calls, enum
   equality/discriminant inspection, symbolic-index places, unknown-content
   string equality between distinct or literal-mixed contents beyond
   length/origin/pair reasoning (D080/D081/D082/D083), `/`/`%` with
-  variable/zero divisors or non-linear arithmetic, and user-call effects as
-  out of fragment
-  (D048/D049/D051/D052/D054/D055/D056/D057/D058/D059/D060/D061/D062/D063/D064/D065/D066/D067/D068/D069/D070/D071/D072/D073/D074/D075/D077/D080/D081/D082/D083).
+  variable/zero divisors or non-linear arithmetic, and user-call effects
+  (including `ShortCircuitReverseCall`) as out of fragment
+  (D048/D049/D051/D052/D054/D055/D056/D057/D058/D059/D060/D061/D062/D063/D064/D065/D066/D067/D068/D069/D070/D071/D072/D073/D074/D075/D077/D080/D081/D082/D083/D084).
 - User-defined generics and monomorphization.
 - Separate CFG MIR (deferred past M3; structured MIR + `Check` suffices).
 - Module object cache (needs module boundaries). Native executable
@@ -1448,8 +1461,8 @@ design/plan/handover in the same change.
   assignment on built-in local targets (D079), proof-lite string content
   origins for unknown-content equality (D080), proof-lite flattened string
   concatenation origins (D081), proof-lite length-aware unknown-content
-  string equality (D082), and deterministic symmetric opaque string
-  predicates (D083) are done.
+  string equality (D082), deterministic symmetric opaque string predicates
+  (D083), and short-circuit reverse boolean operator calls (D084) are done.
 - CI follow-ups: Windows/macOS runners, sanitizers, coverage, Cargo/apt
   caching, aarch64, and running the workflow on a hosted remote (no remote
   exists here).

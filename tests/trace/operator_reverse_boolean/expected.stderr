@@ -8,13 +8,7 @@ print true
   print "ROR"
   return true | locals: self=Gate(true), left=false
 print true
-  call Gate.op_ror(Gate(true), true) | locals: self=Gate(true), left=true
-  print "ROR"
-  return true | locals: self=Gate(true), left=true
 print true
-  call Gate.op_rand(Gate(true), false) | locals: self=Gate(true), left=false
-  print "RAND"
-  return false | locals: self=Gate(true), left=false
 print false
   call left(true) | locals: v=true
   print "L"
@@ -39,12 +33,6 @@ print false
   call left(false) | locals: v=false
   print "L"
   return false | locals: v=false
-  call make_gate(true) | locals: open=true
-  print "G"
-  return Gate(true) | locals: open=true
-  call Gate.op_rand(Gate(true), false) | locals: self=Gate(true), left=false
-  print "RAND"
-  return false | locals: self=Gate(true), left=false
 print false
 print false
 print true
@@ -52,16 +40,10 @@ print true
   print "MRAND"
   return true | locals: self=Mode.On, left=true
 print true
-  call Mode.op_rand(Mode.Off, false) | locals: self=Mode.Off, left=false
-  print "MRAND"
-  return false | locals: self=Mode.Off, left=false
 print false
   call Mode.op_ror(Mode.Off, false) | locals: self=Mode.Off, left=false
   print "MROR"
   return false | locals: self=Mode.Off, left=false
 print false
-  call Mode.op_ror(Mode.Off, true) | locals: self=Mode.Off, left=true
-  print "MROR"
-  return true | locals: self=Mode.Off, left=true
 print true
 return | locals: g=Gate(true)

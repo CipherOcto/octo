@@ -525,6 +525,12 @@ impl Checker<'_> {
                 callee,
                 receiver,
                 operand,
+            }
+            | ExprKind::ShortCircuitReverseCall {
+                callee,
+                receiver,
+                operand,
+                ..
             } => {
                 self.check_reverse_call(*callee, receiver, operand, state);
             }

@@ -822,7 +822,7 @@ fn eval_expr(
             origin: None,
         })),
         ExprKind::Clone { expr } => eval_expr(expr, env, bounds, fresh),
-        ExprKind::ReverseCall { .. } => None,
+        ExprKind::ReverseCall { .. } | ExprKind::ShortCircuitReverseCall { .. } => None,
     }
 }
 
@@ -2325,7 +2325,7 @@ fn expr_has_no_user_call(expr: &Expr) -> bool {
         ExprKind::Call { callee, args } => {
             matches!(callee, Callee::Print | Callee::Len) && args.iter().all(expr_has_no_user_call)
         }
-        ExprKind::ReverseCall { .. } => false,
+        ExprKind::ReverseCall { .. } | ExprKind::ShortCircuitReverseCall { .. } => false,
         ExprKind::Field { base, .. } => expr_has_no_user_call(base),
         ExprKind::Index { base, index } => {
             expr_has_no_user_call(base) && expr_has_no_user_call(index)

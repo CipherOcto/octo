@@ -3132,3 +3132,45 @@ Solution implemented in the driver/compiler:
   equality/inequality between unrelated unknown contents, string
   indexing/lexicographic ordering if added, and the existing
   proof-lite/language/ABI/CI deferred items.
+
+## D084 — Short-circuit reverse boolean operator calls — 2026-12-25 — accepted, measured
+
+- **Surface/semantics:** `Bool and user` / `Bool or user` dispatched to
+  reverse `op_rand`/`op_ror` (D053) now short-circuit when the left operand
+  parameter is `Bool` by value: the Bool left operand is evaluated exactly
+  once; if it is `False` for `and` or `True` for `or`, the expression returns
+  that deciding Bool without evaluating the right receiver or calling the
+  method; otherwise the right receiver is evaluated and the method is called
+  with `[receiver, left]`. Forward overloaded `op_and`/`op_or` remain eager
+  ordinary calls (D050), as do reverse boolean methods that take the left
+  Bool by `ref`/`mut ref`.
+- **Lowering/ownership:** resolver emits HIR `ShortCircuitReverseCall`;
+  lowering snapshots the left Bool into a temporary and emits an existing MIR
+  `If` whose branch lowers the receiver and call, preserving source
+  evaluation order and normal call-scoped borrows/drops. No new MIR, LLVM,
+  or interpreter path is added. Borrow checking conservatively applies the
+  existing reverse-call checks as if the receiver may run (conditionally
+  moved affine receivers still have runtime drop flags cleared only on the
+  taken path). Proof-lite reports user calls/`ShortCircuitReverseCall` as
+  `unknown` as before.
+- **Implementation:** `crates/compiler/src/hir.rs` adds
+  `ExprKind::ShortCircuitReverseCall`; `resolve.rs` emits it for reverse
+  `And`/`Or` with a by-value operand parameter; `borrow.rs` reuses
+  `check_reverse_call`; `lower.rs` adds
+  `lower_short_circuit_reverse_call` built from `Stmt::If`/`RValue::Call`;
+  `prove.rs` treats it as out of fragment. Docs (`design.md`, `AGENTS.md`)
+  record the superseding rule for reverse Bool short-circuit.
+- **Tests (measured 2026-12-25):** updated `tests/run/operator_reverse_boolean`,
+  `tests/oracle/operator_reverse_boolean`,
+  `tests/trace/operator_reverse_boolean` expectations, and regenerated the
+  exact IR snapshot `tests/ui/ir_operator_reverse_boolean`; new run/oracle/
+  trace fixtures `reverse_boolean_short_circuit` cover skipped receiver/side
+  effects, left-once evaluation, affine receiver skip/call/drop, and enum
+  `ref` receiver calls across `and`/`or`; compiler unit test updated for the
+  new HIR variant. Full workspace suite and `cargo fmt --all -- --check` pass
+  (host `clang-19`: 74 compiler unit tests, 96 UI cases, 19 run cases, 34
+  oracle cases, 18 trace cases, 94 prove cases).
+- **Deferred:** forward short-circuit user `and`/`or`, ref-parameter reverse
+  boolean short-circuit, reverse in-place/unary operator methods,
+  field/list-element targets for overloaded compound operators, and the
+  existing language/ABI/CI deferred items.

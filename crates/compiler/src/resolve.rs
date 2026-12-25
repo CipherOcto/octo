@@ -1400,6 +1400,120 @@ impl<'a> FnCtx<'a> {
                     );
                     return None;
                 }
+                let op_hir = map_binop(*op);
+                let sym = compound_symbol(op_hir);
+                if let Some(owner) = user_owner(&target_ty) {
+                    let method =
+                        compound_operator_method(op_hir).expect("compound operator method");
+                    let Some(&id) = self.methods.get(&(owner.clone(), method.to_string())) else {
+                        let value_hir = self.resolve_expr(value, None)?;
+                        if value_hir.ty == Ty::None {
+                            self.diags.push(
+                                Diagnostic::new(
+                                    Code::Type,
+                                    value_hir.span,
+                                    "cannot assign a value of type None",
+                                )
+                                .with_hint(
+                                    "call statements returning None cannot be used as values",
+                                ),
+                            );
+                            return None;
+                        }
+                        let symbol = op_hir.symbol();
+                        self.diags.push(
+                            Diagnostic::new(
+                                Code::Type,
+                                *op_span,
+                                format!("operator `{sym}` is not defined for `{owner}`"),
+                            )
+                            .with_hint(format!(
+                                "define `def {owner}.{method}(self: mut ref {owner}, other: ...):` or write `target = target {symbol} value`"
+                            )),
+                        );
+                        return None;
+                    };
+                    let (sig_name, params_len, ret_ty, receiver_mode) = {
+                        let sig = &self.sigs[id as usize];
+                        (
+                            sig.name.clone(),
+                            sig.params.len(),
+                            sig.ret_ty.clone(),
+                            sig.params[0].mode,
+                        )
+                    };
+                    if params_len != 2 {
+                        self.diags.push(
+                            Diagnostic::new(
+                                Code::Type,
+                                *op_span,
+                                format!(
+                                    "operator `{sym}` method `{sig_name}` must take 2 parameters (self and one operand), found {params_len}"
+                                ),
+                            )
+                            .with_hint(format!(
+                                "define `def {owner}.{method}(self: mut ref {owner}, other: ...):`"
+                            )),
+                        );
+                        return None;
+                    }
+                    if receiver_mode != ParamMode::MutRef {
+                        self.diags.push(
+                            Diagnostic::new(
+                                Code::Type,
+                                *op_span,
+                                format!(
+                                    "operator `{sym}` method `{sig_name}` must take `self` as `mut ref {owner}`"
+                                ),
+                            )
+                            .with_hint("in-place operator methods mutate the target in place"),
+                        );
+                        return None;
+                    }
+                    if ret_ty != Ty::None {
+                        self.diags.push(
+                            Diagnostic::new(
+                                Code::Type,
+                                *op_span,
+                                format!(
+                                    "operator `{sym}` method `{sig_name}` must return `None`, found `{}`",
+                                    ret_ty.display()
+                                ),
+                            )
+                            .with_hint("in-place operator methods mutate `self` and return None"),
+                        );
+                        return None;
+                    }
+                    if !matches!(target, Expr::Ident(..)) {
+                        let symbol = op_hir.symbol();
+                        self.diags.push(
+                            Diagnostic::new(
+                                Code::Type,
+                                target.span(),
+                                format!(
+                                    "compound assignment `{sym}` requires a variable target for `{sig_name}`"
+                                ),
+                            )
+                            .with_hint(format!(
+                                "bind the target to a variable or write `target = target {symbol} value`"
+                            )),
+                        );
+                        return None;
+                    }
+                    let receiver_param = self.sigs[id as usize].params[0].clone();
+                    let operand_param = self.sigs[id as usize].params[1].clone();
+                    let receiver_arg =
+                        self.resolve_direct_arg(target, &receiver_param, &sig_name)?;
+                    let operand_arg = self.resolve_direct_arg(value, &operand_param, &sig_name)?;
+                    return Some(hir::Stmt::Expr(hir::Expr {
+                        kind: hir::ExprKind::Call {
+                            callee: hir::Callee::Function(id),
+                            args: vec![receiver_arg, operand_arg],
+                        },
+                        ty: Ty::None,
+                        span: *op_span,
+                    }));
+                }
                 let value_hir = self.resolve_expr(value, None)?;
                 if value_hir.ty == Ty::None {
                     self.diags.push(
@@ -1412,14 +1526,8 @@ impl<'a> FnCtx<'a> {
                     );
                     return None;
                 }
-                let op_hir = map_binop(*op);
-                let result_ty = self.check_binary(
-                    op_hir,
-                    &target_hir,
-                    &value_hir,
-                    *op_span,
-                    compound_symbol(op_hir),
-                )?;
+                let result_ty =
+                    self.check_binary(op_hir, &target_hir, &value_hir, *op_span, sym)?;
                 if result_ty != target_ty {
                     self.diags.push(
                         Diagnostic::new(
@@ -4255,6 +4363,17 @@ fn compound_symbol(op: BinOp) -> &'static str {
     }
 }
 
+fn compound_operator_method(op: BinOp) -> Option<&'static str> {
+    match op {
+        BinOp::Add => Some("op_iadd"),
+        BinOp::Sub => Some("op_isub"),
+        BinOp::Mul => Some("op_imul"),
+        BinOp::Div => Some("op_idiv"),
+        BinOp::Mod => Some("op_imod"),
+        _ => None,
+    }
+}
+
 fn map_binop(op: AstBinOp) -> BinOp {
     match op {
         AstBinOp::Add => BinOp::Add,
@@ -5076,6 +5195,101 @@ mod tests {
                 .iter()
                 .any(|d| d.code == Code::Ownership && d.message.contains("immutable reference"))
         );
+    }
+
+    #[test]
+    fn resolves_compound_operator_overloading_and_rejects_invalid_methods() {
+        let hir = resolve_str(
+            "struct Point:\n    x: Int\n\ndef Point.op_iadd(self: mut ref Point, other: ref Point) -> None:\n    self.x = self.x + other.x\n\ndef main():\n    p = Point(1)\n    q = Point(2)\n    p += q\n    p.op_iadd(q)\n    print(p.x)\n",
+        )
+        .unwrap();
+        let main = hir.functions.iter().find(|f| f.name == "main").unwrap();
+        fn count_function_calls(stmts: &[hir::Stmt]) -> usize {
+            fn expr_calls(expr: &hir::Expr) -> usize {
+                match &expr.kind {
+                    hir::ExprKind::Call { callee, args } => {
+                        matches!(callee, Callee::Function(_)) as usize
+                            + args.iter().map(expr_calls).sum::<usize>()
+                    }
+                    hir::ExprKind::Unary { expr, .. } | hir::ExprKind::Clone { expr } => {
+                        expr_calls(expr)
+                    }
+                    _ => 0,
+                }
+            }
+            stmts
+                .iter()
+                .map(|stmt| match stmt {
+                    hir::Stmt::Expr(e) => expr_calls(e),
+                    hir::Stmt::Block { body, .. } => count_function_calls(body),
+                    _ => 0,
+                })
+                .sum()
+        }
+        assert_eq!(count_function_calls(&main.body), 2);
+        let has_compound = main
+            .body
+            .iter()
+            .any(|stmt| matches!(stmt, hir::Stmt::CompoundAssign { .. }));
+        assert!(!has_compound, "user compound operator desugars to a call");
+
+        let diags =
+            resolve_str("struct Point:\n    x: Int\n\ndef main():\n    p = Point(1)\n    p += p\n")
+                .unwrap_err();
+        assert!(
+            diags
+                .iter()
+                .any(|d| d.code == Code::Type && d.message.contains("is not defined for `Point`"))
+        );
+
+        let diags = resolve_str(
+            "struct Point:\n    x: Int\n\ndef Point.op_iadd(self: mut ref Point) -> None:\n    return\n\ndef main():\n    p = Point(1)\n    p += p\n",
+        )
+        .unwrap_err();
+        assert!(
+            diags
+                .iter()
+                .any(|d| d.code == Code::Type && d.message.contains("must take 2 parameters"))
+        );
+
+        let diags = resolve_str(
+            "struct Point:\n    x: Int\n\ndef Point.op_iadd(self: ref Point, other: ref Point) -> None:\n    return\n\ndef main():\n    p = Point(1)\n    q = Point(2)\n    p += q\n",
+        )
+        .unwrap_err();
+        assert!(
+            diags.iter().any(|d| d.code == Code::Type
+                && d.message.contains("must take `self` as `mut ref Point`"))
+        );
+
+        let diags = resolve_str(
+            "struct Point:\n    x: Int\n\ndef Point.op_iadd(self: mut ref Point, other: Int) -> Int:\n    return 1\n\ndef main():\n    p = Point(1)\n    p += 2\n",
+        )
+        .unwrap_err();
+        assert!(
+            diags
+                .iter()
+                .any(|d| d.code == Code::Type && d.message.contains("must return `None`"))
+        );
+
+        let diags = resolve_str(
+            "struct Point:\n    x: Int\n\nstruct Outer:\n    inner: Point\n\ndef Point.op_iadd(self: mut ref Point, other: ref Point) -> None:\n    self.x = self.x + other.x\n\ndef main():\n    o = Outer(Point(1))\n    q = Point(2)\n    o.inner += q\n",
+        )
+        .unwrap_err();
+        assert!(
+            diags
+                .iter()
+                .any(|d| d.code == Code::Type && d.message.contains("requires a variable target"))
+        );
+
+        let diags = resolve_str(
+            "struct Point:\n    x: Int\n\ndef Point.op_iadd(self: mut ref Point, other: ref Point) -> None:\n    self.x = self.x + other.x\n\ndef main():\n    p = Point(1)\n    n = 2\n    p += n\n",
+        )
+        .unwrap_err();
+        assert!(diags.iter().any(|d| {
+            d.code == Code::Type
+                && d.message
+                    .contains("argument of `Point.op_iadd` must be `Point`")
+        }));
     }
 
     #[test]

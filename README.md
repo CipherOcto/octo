@@ -44,19 +44,20 @@ assignment (`+=`, `-=`, `*=`, `/=`, `%=`, D039), enum methods (D040),
 associated functions (`def Type.name(args...)`, D041), swap statements
 (`a, b = b, a`, D042), multi-target parallel assignment
 (`p1, p2 = e1, e2`, D043), operator overloading via `op_*` methods (D044),
-and reverse operator dispatch via `op_r*` methods with automatic `!=` from
-`op_eq` (D045). M4
+reverse operator dispatch via `op_r*` methods with automatic `!=` from
+`op_eq` (D045), and in-place compound-assignment operator methods `op_iadd`/
+`op_isub`/`op_imul`/`op_idiv`/`op_imod` (D046). M4
 packaging and polish is complete; deferred work is tracked in
 [docs/plan.md](docs/plan.md) and [docs/handover.md](docs/handover.md).
 
 Measured on the current host (2026-12-25): `cargo test --workspace` passes
-(68 compiler unit tests, 5 `interop.rs` tests, 2 `rust_to_snake.rs` tests, 3
+(69 compiler unit tests, 5 `interop.rs` tests, 2 `rust_to_snake.rs` tests, 3
 `rust_native.rs` tests, 3 `wasm.rs` tests, 5 CLI `cache.rs` tests, 6 CLI
 `strip.rs` tests, 5 CLI `manifest.rs` tests, 7 CLI `fmt.rs` tests, 7 CLI
-`m0.rs` integration tests, 1 oracle suite test over 28 cases, 1 trace suite
-test over 12 cases, 1 prove suite test over 14 cases, 5 test-runner tests over 2
+`m0.rs` integration tests, 1 oracle suite test over 29 cases, 1 trace suite
+test over 13 cases, 1 prove suite test over 15 cases, 5 test-runner tests over 2
 golden cases plus `--list`/`-k`/no-match/usage coverage); `cargo fmt --all --
---check` is clean. Fixtures: 71 UI cases, 13
+--check` is clean. Fixtures: 80 UI cases, 14
 run cases, native snake->Rust interop goldens (including the two-bridge
 fixture), Rust->snake host + library IR fixtures, native Rust ABI fixtures,
 and freestanding wasm fixtures with a Node 22 host (`tests/wasm/`). Baseline
@@ -244,7 +245,10 @@ comparison methods must return `Bool` (D044). Reverse methods `op_radd`,
 `op_rle`, `op_rgt`, and `op_rge` dispatch on a user right operand after
 built-in/forward dispatch, preserving left-before-right evaluation order, and
 a missing `!=` negates `op_eq`/`op_req` unless an explicit `op_ne`/`op_rne`
-exists (D045). Imports are relative
+exists (D045). User struct/enum targets of `+=`, `-=`, `*=`, `/=`, `%=`
+dispatch to in-place `op_iadd`, `op_isub`, `op_imul`, `op_idiv`, `op_imod`
+methods taking `self: mut ref T` and returning `None`; targets must be
+variables and built-in compound rules stay unchanged (D046). Imports are relative
 paths merged into one flat namespace; `import prelude` loads the embedded
 snake prelude. Full decisions are in
 [docs/decisions.md](docs/decisions.md).
@@ -256,7 +260,7 @@ snake prelude. Full decisions are in
    post-M4 directions.
 3. [docs/design.md](docs/design.md) — language, pipeline, toolchain, and
    deliberate non-goals.
-4. [docs/decisions.md](docs/decisions.md) — decision audit trail (D001–D045).
+4. [docs/decisions.md](docs/decisions.md) — decision audit trail (D001–D046).
 5. [docs/plan.md](docs/plan.md) — milestones with exit criteria.
 6. [docs/research-notes.md](docs/research-notes.md) — what was learned from the
    Blood, Rattle, Ahsare, and Rust sibling exploration that shaped the design.

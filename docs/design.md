@@ -4,8 +4,8 @@ Status: M0–M3, bidirectional Rust-interop slices (C ABI and pinned native
 Rust ABI, including a generated native Rust crate), freestanding wasm32,
 M4 packaging/polish, struct and enum methods, associated functions, place
 assignment, compound assignment, swap statements, multi-target parallel
-assignment, operator overloading, reverse operator dispatch, and automatic
-`!=` implemented (2026-12-25). This
+assignment, operator overloading, reverse operator dispatch, automatic `!=`,
+and in-place compound-assignment operator methods implemented (2026-12-25). This
 document is normative for the prototype; decisions that settle open questions
 are recorded in `docs/decisions.md` and summarized in `docs/handover.md`.
 
@@ -132,12 +132,15 @@ def main():
   applicable forward method, a user struct/enum right operand may supply
   reverse methods `op_radd`, `op_rsub`, `op_rmul`, `op_rdiv`, `op_rmod`,
   `op_req`, `op_rne`, `op_rlt`, `op_rle`, `op_rgt`, and `op_rge` dispatch on
-  the right type
-  `op_rlt`, `op_rle`, `op_rgt`, and `op_rge` dispatch on the right type
-  (`4 * vec`, D045). Built-in Int/Bool/Str rules take precedence,
-  `and`/`or` and compound assignment are not overloadable, binary operator
-  methods take self plus one operand, unary methods take self only, and
-  comparison methods must return `Bool`. A missing `!=` falls back to
+  the right type (`4 * vec`, D045). Built-in Int/Bool/Str rules take
+  precedence, `and`/`or` are not overloadable, binary operator methods take
+  self plus one operand, unary methods take self only, and comparison
+  methods must return `Bool`. For a user struct/enum target, `+=`, `-=`,
+  `*=`, `/=`, `%=` dispatch to in-place instance methods `op_iadd`,
+  `op_isub`, `op_imul`, `op_idiv`, `op_imod` taking `self: mut ref T` plus
+  one operand and returning `None`; those user-type compound targets must be
+  variables, while built-in Int/Str compound rules stay non-overloadable
+  (D046). A missing `!=` falls back to
   `not (op_eq call)` (forward or reverse) when `op_eq`/`op_req` exists; an
   explicit `op_ne`/`op_rne` wins.
   Receiver modes reuse value/`ref`/`mut ref` rules (a `ref`/`mut ref` receiver
@@ -225,7 +228,11 @@ def main():
   operand type's `op_r*` method through HIR `ReverseCall`, which evaluates the
   left operand before the right receiver to preserve source order while the
   lowered call still passes receiver first; automatic `!=` wraps the `op_eq`
-  or `op_req` call in HIR unary `not`. Diagnostics, trace output, contracts,
+  or `op_req` call in HIR unary `not`. In-place compound operators (D046)
+  resolve `target op= value` on a user type to an ordinary HIR expression
+  call `Type.op_i*(ref target, value)`, so they reuse the same lowering and
+  borrow rules with a `mut ref` receiver and a `None` return.
+  Diagnostics, trace output, contracts,
   proof-lite, borrow checking, and drops are therefore shared with functions. A value
   receiver copies or moves like a normal argument; a `ref`/`mut ref` receiver
   takes a call-scoped borrow of a variable or another reference parameter,
@@ -246,7 +253,12 @@ def main():
   binary operator's trap rules (trap span is the compound operator), drops
   the old affine value after computing the new one, and then stores it; RHS
   operands are read non-moving. Proof-lite treats compound assignment as out
-  of fragment.
+  of fragment. For a user struct/enum target, D046 instead dispatches
+  `op_iadd`/`op_isub`/`op_imul`/`op_idiv`/`op_imod` with `self: mut ref T`
+  returning `None`, mutating the target in place; the target must be a
+  variable (field/list-element targets are rejected), missing methods are
+  `E0004` with a `def T.op_iadd(...)` or `target = target + value` hint,
+  and trace/proof-lite reuse the ordinary call path.
 - Swap statements (D042) accept `place1, place2 = place2, place1` only.
   Targets are locals or D038 place chains with equal types; each place is
   evaluated once (left then right) and values exchange without drops or
@@ -724,8 +736,9 @@ path in trap strings) and snapshotted exactly.
 - Async, traits/macros, rich stdlib, package registry, formatter reflow/config
   polish, general C FFI beyond the narrow Rust/C-ABI and pinned native Rust ABI bridge
   in §3.5, GPU/AI features; user-defined generics, closures, traits,
-  compound-assignment operator overloading or overloading built-in types,
-  reverse unary operators, tuple/pattern destructuring, and custom indexing. WASI,
+  overloadable built-in types, reverse in-place or reverse unary operator
+  methods, field/list-element targets for overloaded compound operators,
+  tuple/pattern destructuring, and custom indexing. WASI,
   standalone
   wasm executables/`@main`/stdout, host
   imports or wasm-bindgen-style JS glue, multi-value/SIMD/LTO wasm tuning,
@@ -952,7 +965,8 @@ Resolved during the post-M4 operator-overloading slice (rationale in
   operand is a user type and resolves to an ordinary HIR function call with
   receiver-first arguments. Comparison methods must return `Bool`, binary
   methods take self plus one operand, unary methods take self only, and
-  `and`/`or`/compound assignment/built-ins are not overloadable (D044).
+  `and`/`or`/built-ins are not overloadable (compound operator methods were
+  added later in D046).
 
 Resolved during the post-M4 reverse-operator slice (rationale in
 `docs/decisions.md`):
@@ -963,13 +977,22 @@ Resolved during the post-M4 reverse-operator slice (rationale in
   receiver first), and a missing `!=` falls back to `not (op_eq)` forward or
   reverse while explicit `op_ne`/`op_rne` wins (D045).
 
+Resolved during the post-M4 compound-operator slice (rationale in
+`docs/decisions.md`):
+
+- User-type `target op= value` dispatches to in-place `op_iadd`/`op_isub`/
+  `op_imul`/`op_idiv`/`op_imod` methods (`self: mut ref T`, 2 params,
+  return `None`) as ordinary HIR calls; targets must be variables, built-in
+  compound rules stay unchanged, and missing methods do not fall back to
+  `op_*` (D046).
+
 Still open for later milestones:
 
 - Closures.
 - User-defined generics and monomorphization (deferred beyond M3).
-- Traits, dynamic dispatch, compound-assignment operator overloading,
-  overloading built-in types, reverse unary operators, tuple/pattern
-  destructuring, and custom indexing.
+- Traits, dynamic dispatch, overloading built-in types, reverse in-place or
+  reverse unary operator methods, field/list-element targets for overloaded
+  compound operators, tuple/pattern destructuring, and custom indexing.
 - Separate CFG MIR and module object cache (needs module boundaries).
 - M4 packaging/polish items are complete; see `docs/plan.md` §M4.
 - WASI, standalone wasm executables, wasm host imports/JS glue, and wasm

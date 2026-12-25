@@ -1728,10 +1728,10 @@ Solution implemented in the driver/compiler:
   `tests/trace/operator_overloading`; prove golden
   `tests/prove/operator_unknown`; formatter fixture sweep covers the fixtures;
   full workspace tests and `cargo fmt --all -- --check` pass.
-- **Deferred:** compound-assignment overloading, rhs/cross-type dispatch
-  (completed in D045), automatic `!=` from `==` (completed in D045),
-  overloadable `and`/`or`, overloading built-in types, and traits/dynamic
-  dispatch.
+- **Deferred:** compound-assignment overloading (completed in D046),
+  rhs/cross-type dispatch (completed in D045), automatic `!=` from `==`
+  (completed in D045), overloadable `and`/`or`, overloading built-in types,
+  and traits/dynamic dispatch.
 
 ## D045 — Reverse operator dispatch and automatic `!=` — 2026-12-25 — accepted, measured
 
@@ -1779,6 +1779,59 @@ Solution implemented in the driver/compiler:
   `tests/ui/ir_operator_reverse`; prove golden `tests/prove/reverse_unknown`;
   formatter fixture sweep covers the fixtures; full workspace tests and
   `cargo fmt --all -- --check` pass (host `clang-19`).
-- **Deferred:** compound-assignment overloading, overloadable `and`/`or`,
-  overloading built-in types, traits/dynamic dispatch, and reverse unary
-  operators.
+- **Deferred:** compound-assignment overloading (completed in D046),
+  overloadable `and`/`or`, overloading built-in types, traits/dynamic
+  dispatch, and reverse unary operators.
+
+## D046 — In-place compound-assignment operator methods — 2026-12-25 — accepted, measured
+
+- **Surface:** when the target of `x op= y` (`+=`, `-=`, `*=`, `/=`, `%=`)
+  has a user struct/enum type `T`, the resolver dispatches to the in-place
+  instance method `T.op_iadd`, `T.op_isub`, `T.op_imul`, `T.op_idiv`, or
+  `T.op_imod` on the target type. Built-in `Int`/`Str` compound assignment
+  keeps D039 rules and cannot be overloaded; there are no reverse in-place
+  methods, and a missing `op_i*` method never falls back to `op_add` plus
+  assignment.
+- **Method rules:** in-place operator methods are ordinary instance methods
+  with exactly 2 parameters (`self` plus one operand), a `self: mut ref T`
+  receiver, and return type `None`; operand modes reuse ordinary method
+  argument rules (value copies/moves, `ref`/`mut ref` require a variable and
+  call-scoped borrow). Because `mut ref self` requires a variable, user-type
+  compound targets must be plain locals or reference parameters; a field or
+  list-element target is rejected with
+  `compound assignment \`+=\` requires a variable target for \`T.op_iadd\``
+  (built-in `Int`/`Str` compound assignment keeps full D038 place chains).
+  Missing methods are `E0004` `operator \`+=\` is not defined for \`T\`` with
+  a `def T.op_iadd(self: mut ref T, other: ...):` or
+  `target = target + value` hint; wrong arity, non-`mut ref` self, or a
+  non-`None` return are `E0004` naming `T.op_iadd`.
+- **Semantics/lowering:** the resolver desugars `x op= y` to an ordinary HIR
+  expression-statement call `T.op_i*(ref x, y)` with arguments `[x, y]`; no
+  new HIR/MIR variant, codegen, interpreter, or proof-lite path is added.
+  The RHS is evaluated before the call; the target is mutably borrowed as
+  `self` for the call and the method mutates it in place (including `self.x
+  = ...`, `self.s += ...`, or reassigning `self`), so there is no post-call
+  old-value drop/store sequence. Aliasing the target in the operand
+  (`p += p`, value or ref mode) is `E0006`, and moved targets are `E0006`.
+  Trace shows the desugared call and proof-lite reports `unknown`; `op_i*`
+  methods remain directly callable as ordinary methods.
+- **Tests (measured 2026-12-25):** resolver test
+  `resolves_compound_operator_overloading_and_rejects_invalid_methods`
+  (desugaring to calls with no `CompoundAssign`, missing method, arity,
+  non-`mut ref` self, non-`None` return, field target, operand type);
+  `tests/run/operator_compound`, `tests/oracle/operator_compound`, and
+  `tests/trace/operator_compound` (all five operators, affine `Str` target,
+  enum target with `self` reassignment, direct `op_iadd` call, and RHS
+  evaluation before the in-place call); UI `compound_overload_missing`,
+  `compound_overload_arity`, `compound_overload_self`,
+  `compound_overload_return`, `compound_overload_target`,
+  `compound_overload_operand`, `compound_overload_borrow`,
+  `compound_overload_moved`, and exact IR snapshot
+  `tests/ui/ir_operator_compound`; prove golden
+  `tests/prove/compound_overload_unknown`; formatter fixture sweep covers the
+  fixtures; full workspace tests and `cargo fmt --all -- --check` pass (host
+  `clang-19`).
+- **Deferred:** reverse in-place operators, fallback from `op_i*` to
+  `op_*` plus assignment, field/list-element targets for overloaded compound
+  operators, overloadable built-in types, overloadable `and`/`or`, reverse
+  unary operators, and traits/dynamic dispatch.

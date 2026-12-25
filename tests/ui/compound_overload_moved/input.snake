@@ -1,0 +1,15 @@
+struct Bag:
+    s: Str
+
+def Bag.op_iadd(self: mut ref Bag, other: ref Bag) -> None:
+    self.s += other.s
+
+def consume(b: Bag) -> Int:
+    return len(b.s)
+
+def main():
+    a = Bag("a")
+    b = Bag("b")
+    n = consume(a)
+    a += b
+    print(n)

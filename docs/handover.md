@@ -13,15 +13,16 @@ M4.7 the Clang/LLVM CI matrix (D035), post-M4 M3.8 C-ABI scalar lists
 field/list-element place assignment (D038), M3.11 compound assignment
 (D039), M3.12 enum methods (D040), M3.13 associated functions (D041), M3.14
 swap statements (D042), M3.15 multi-target parallel assignment (D043), and
-M3.16 operator overloading (D044), and M3.17 reverse operator dispatch plus
-automatic `!=` (D045).**
+M3.16 operator overloading (D044), M3.17 reverse operator dispatch plus
+automatic `!=` (D045), and M3.18 in-place compound-assignment operator
+methods (D046).**
 The compiler handles the core typed
 language, structs, enums, `match`, prelude `Option`/`Result`, `List[T]`, owned
 `Str`, moves/`.clone()`, `ref`/`mut ref` parameter borrowing, struct and enum
 methods, associated functions, field/list-element place
 assignment, compound assignment, swap statements, parallel assignment,
-operator overloading with reverse dispatch and automatic `!=`, deterministic
-drops, source-located
+operator overloading with reverse dispatch and automatic `!=` plus in-place
+compound operator methods, deterministic drops, source-located
 bounds/arithmetic traps, contracts
 (`requires`/`ensures`), loop `invariant`s, `assert`, `test` blocks, relative
 imports with an embedded snake prelude, runtime contract checks, in-tree
@@ -34,7 +35,7 @@ host-compatible runtime archive, and native Rust ABI interop through
 from the same textual IR (`--library --target wasm32-unknown-unknown`). It
 compiles natively via textual LLVM IR and also runs on a MIR trace/oracle
 interpreter. See `docs/decisions.md` for the decision audit trail
-(D001–D045).
+(D001–D046).
 
 ## Where we left off
 
@@ -504,6 +505,38 @@ typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
   snapshot `tests/ui/ir_operator_reverse`; prove golden
   `tests/prove/reverse_unknown`; formatter sweep covers the fixtures.
 
+### In-place compound-operator slice (D046)
+
+- **Surface:** user struct/enum targets of `+=`, `-=`, `*=`, `/=`, `%=`
+  dispatch to in-place instance methods `op_iadd`, `op_isub`, `op_imul`,
+  `op_idiv`, `op_imod` on the target type. Built-in `Int`/`Str` compound
+  assignment keeps D039 place chains and is not overloadable; no reverse
+  in-place methods and no fallback to `op_add` plus assignment.
+- **Rules/lowering:** methods take exactly 2 parameters (`self: mut ref T`
+  plus one operand) and return `None`; operand modes reuse ordinary method
+  argument rules. User-type compound targets must be variables (locals or
+  reference params) because `mut ref self` requires a variable; field/list
+  targets are `E0004`, missing methods are `E0004` with a `def T.op_iadd(...)`
+  or `target = target + value` hint, and wrong arity/self/return are `E0004`.
+  The resolver emits an ordinary HIR `Stmt::Expr(Call { callee, args })` with
+  args `[target, operand]`; the RHS evaluates before the call, the target is
+  mutably borrowed for the call, and the method mutates it in place. No new
+  HIR/MIR/codegen/interpreter/proof-lite path; trace shows the call and
+  proof-lite reports `unknown`. `p += p` (value or ref operand) and moved
+  targets are `E0006`.
+- **Tests/examples (measured 2026-12-25):** resolver test
+  `resolves_compound_operator_overloading_and_rejects_invalid_methods`;
+  `tests/run/operator_compound`, `tests/oracle/operator_compound`, and
+  `tests/trace/operator_compound` (all five operators, affine `Str` target,
+  enum `self` reassignment, direct `op_iadd` call, RHS-before-call); UI
+  `compound_overload_missing`, `compound_overload_arity`,
+  `compound_overload_self`, `compound_overload_return`,
+  `compound_overload_target`, `compound_overload_operand`,
+  `compound_overload_borrow`, `compound_overload_moved`, exact IR snapshot
+  `tests/ui/ir_operator_compound`; prove golden
+  `tests/prove/compound_overload_unknown`; formatter sweep covers the
+  fixtures.
+
 ### M3 additions
 
 - **Front end** (`diag.rs`, `lexer.rs`, `ast.rs`, `parser.rs`):
@@ -617,19 +650,19 @@ rustc --edition=2024 examples/rust_host.rs \
 /tmp/snake_example/host    # prints "rust host: ok"
 ```
 
-Measured: `cargo test --workspace` passes 68 compiler unit tests (45 + 5
+Measured: `cargo test --workspace` passes 69 compiler unit tests (45 + 5
 formatter + parser/resolver method tests + 1 C-ABI scalar-list resolver
 test + parser/resolver place-assignment tests + lexer/parser/resolver/
 formatter compound-assignment tests + enum-method resolver test +
 associated-function resolver test + parser/resolver swap tests +
-parser/resolver parallel-assignment tests + operator-overloading and
-reverse-operator resolver tests), 5
+parser/resolver parallel-assignment tests + operator-overloading,
+reverse-operator, and compound-operator resolver tests), 5
 `interop.rs` tests, 2 `rust_to_snake.rs` tests, 3 `rust_native.rs` tests, 3
 `wasm.rs` tests, 5 `cache.rs` tests, 6 `strip.rs` tests, 5 `manifest.rs`
-tests, 7 `fmt.rs` tests, 7 CLI `m0.rs` tests, 1 oracle suite test (28 cases),
-1 trace suite test (12 cases), 1 prove suite test (14 cases), and 5
+tests, 7 `fmt.rs` tests, 7 CLI `m0.rs` tests, 1 oracle suite test (29 cases),
+1 trace suite test (13 cases), 1 prove suite test (15 cases), and 5
 test-runner tests (2 golden cases plus `--list`/`-k`/no-match/usage coverage);
-`cargo fmt --all -- --check` is clean. Fixtures: 71 UI cases (including
+`cargo fmt --all -- --check` is clean. Fixtures: 80 UI cases (including
 `extern_list_move`,
 `ir_cabi_list`, `method_signature`, `method_unknown`, `method_ref_receiver`,
 `ir_methods`, `place_assign_immutable`, `place_assign_borrow`,
@@ -649,7 +682,12 @@ test-runner tests (2 golden cases plus `--list`/`-k`/no-match/usage coverage);
 `operator_overload_operand_ref`, `operator_overload_not_return`,
 `ir_operator_overloading`, `operator_reverse_arity`,
 `operator_reverse_return`, `operator_reverse_receiver_ref`,
-`operator_auto_ne_return`, and `ir_operator_reverse`), 13 run
+`operator_auto_ne_return`, `ir_operator_reverse`,
+`compound_overload_missing`, `compound_overload_arity`,
+`compound_overload_self`, `compound_overload_return`,
+`compound_overload_target`, `compound_overload_operand`,
+`compound_overload_borrow`, `compound_overload_moved`, and
+`ir_operator_compound`), 14 run
 cases, native snake->Rust interop goldens (including
 the two-bridge fixture and D036 list transfers), Rust->snake host/IR fixtures
 under `tests/rust_to_snake/` (including `List[Int]`/`List[Bool]` both
@@ -665,9 +703,9 @@ assertions); recorded timings (2026-12-25, debug binary, 9 samples on
 `examples/fib.snake`): check ~0.99 ms median, emit-ir ~1.06 ms, cold
 build/run ~81/83 ms, warm build/run ~18 ms (see `docs/benchmarks.md`). No
 performance budgets are enforced. The Clang/LLVM matrix measured green on
-host `clang-19` 19.1.7 (current D045 suite) and in a Debian bookworm
+host `clang-19` 19.1.7 (current D046 suite) and in a Debian bookworm
 container with `clang-20` 20.1.8 and `clang-23` 23.1.9 (last re-measured
-after D036; not re-run since D037–D045 — see `docs/ci-matrix.md`);
+after D036; not re-run since D037–D046 — see `docs/ci-matrix.md`);
 `.github/workflows/ci.yml` was linted with `actionlint 1.7.7`
 and has not run on a hosted GitHub remote (none configured) — see
 `docs/ci-matrix.md`.
@@ -723,8 +761,10 @@ and has not run on a hosted GitHub remote (none configured) — see
   value drops after computing the new value, and then the store happens. RHS
   operands are read non-moving like binary operands. Keep the lexer/formatter
   token spelling and the interpreter's local-vs-place trace logging in sync;
-  proof-lite reports `unknown`. Do not add tuple/pattern destructuring,
-  compound-assignment operator overloading, custom indexing, or compound
+  proof-lite reports `unknown`. For user struct/enum targets, D046 dispatches
+  to in-place `op_iadd`/`op_isub`/`op_imul`/`op_idiv`/`op_imod` methods
+  (`self: mut ref T`, return `None`, variable targets only) as ordinary HIR
+  calls. Do not add tuple/pattern destructuring, custom indexing, or compound
   assignment through temporaries without a new decision/tests.
 - **Swap statements (D042):** `place1, place2 = place2, place1` parses to
   `Stmt::Swap` only in the exact reversed two-place form; other multi-target
@@ -756,8 +796,8 @@ and has not run on a hosted GitHub remote (none configured) — see
   `op_sub`, `op_mul`, `op_div`, `op_mod`, `op_eq`, `op_ne`, `op_lt`, `op_le`,
   `op_gt`, `op_ge`, `op_neg`, `op_not` only when the left/unary operand is a
   user struct/enum and the method exists. Built-in Int/Bool/Str rules take
-  precedence, and `and`/`or`, compound assignment, indexing, and built-in
-  types are not overloadable. Binary methods must take exactly 2 params
+  precedence, and `and`/`or`, indexing, and built-in types are not
+  overloadable. Binary methods must take exactly 2 params
   (self + operand), unary exactly 1 (self); comparisons must return `Bool`,
   arithmetic/`op_neg`/`op_not` any non-`None`; receiver/operand modes reuse
   method rules. Resolver desugars to HIR `Callee::Function` calls with
@@ -770,9 +810,13 @@ and has not run on a hosted GitHub remote (none configured) — see
   operand before the right receiver while MIR passes `[receiver, operand]`.
   Missing `!=` auto-negates an existing `op_eq`/`op_req` call; explicit
   `op_ne`/`op_rne` wins, and forward `op_eq` fallback precedes reverse
-  dispatch. Do not add compound-assignment overloads, reverse unary
-  operators, overloadable `and`/`or`, or built-in overloading without a new
-  decision.
+  dispatch. In-place compound methods `op_iadd`/`op_isub`/`op_imul`/`op_idiv`/
+  `op_imod` (`self: mut ref T`, 2 params, return `None`) handle user-type
+  `target op= value` as ordinary HIR calls on variable targets (D046); no
+  fallback to `op_*`, and built-in compound rules stay unchanged. Do not add
+  reverse in-place operators, field/list-element targets for overloaded
+  compound operators, reverse unary operators, overloadable `and`/`or`, or
+  built-in overloading without a new decision.
 - **`.clone()` is place-only:** `x.clone()`, `obj.field.clone()`,
   `xs[i].clone()`. Literals/call results need a temporary variable. Moving an
   affine field/index requires `.clone()`; non-owning reads (print/len/
@@ -977,8 +1021,9 @@ post-M4 C-ABI scalar list slice (D036: `List[Int]`/`List[Bool]` ownership
 transfer), struct methods (D037), field/list-element place assignment
 (D038), compound assignment (D039), enum methods (D040), associated
 functions (D041), swap statements (D042), parallel assignment (D043),
-operator overloading (D044), and reverse operator dispatch plus automatic
-`!=` (D045). Re-run `./scripts/ci.sh` after changes;
+operator overloading (D044), reverse operator dispatch plus automatic `!=`
+(D045), and in-place compound-assignment operator methods (D046). Re-run
+`./scripts/ci.sh` after changes;
 keep module object caching
 deferred until real module boundaries exist. The freestanding wasm32 exporter
 is done (D029): keep it library mode/zero-import unless a new decision extends
@@ -987,14 +1032,15 @@ reporting intact. Rust interop is at M3.5–M3.8 (D016–D028, D036); do not
 silently widen its ABI or automate Cargo without a new recorded decision and
 tests. The native Rust ABI stays pinned to the measured rustc profile until a
 new decision says otherwise. Pick the next slice from the deferred list
-below, record a new decision (D046+) with tests, and update
+below, record a new decision (D047+) with tests, and update
 design/plan/handover in the same change.
 
 ## Deferred items
 
-- Closures; traits, compound-assignment operator overloading, reverse unary
-  operators, overloadable `and`/`or`, or overloading built-in types,
-  tuple/pattern destructuring, and user generics (D037–D045).
+- Closures; traits, reverse in-place or reverse unary operators,
+  field/list-element targets for overloaded compound operators, overloadable
+  `and`/`or`, or overloading built-in types, tuple/pattern destructuring, and
+  user generics (D037–D046).
 - User-defined generics and monomorphization.
 - Separate CFG MIR (deferred past M3; structured MIR + `Check` suffices).
 - Module object cache (needs module boundaries). Native executable
@@ -1003,8 +1049,9 @@ design/plan/handover in the same change.
   (D034), the Clang/LLVM CI matrix (D035), C-ABI scalar lists (D036),
   struct methods (D037), place assignment (D038), compound assignment (D039),
   enum methods (D040), associated functions (D041), swap statements (D042),
-  parallel assignment (D043), operator overloading (D044), and reverse
-  operator dispatch plus automatic `!=` (D045) are done.
+  parallel assignment (D043), operator overloading (D044), reverse operator
+  dispatch plus automatic `!=` (D045), and in-place compound-assignment
+  operator methods (D046) are done.
 - CI follow-ups: Windows/macOS runners, sanitizers, coverage, Cargo/apt
   caching, aarch64, and running the workflow on a hosted remote (no remote
   exists here).

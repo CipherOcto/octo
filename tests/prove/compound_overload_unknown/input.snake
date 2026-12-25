@@ -1,0 +1,17 @@
+struct Vec2:
+    x: Int
+    y: Int
+
+def Vec2.op_iadd(self: mut ref Vec2, other: ref Vec2) -> None:
+    self.x = self.x + other.x
+    self.y = self.y + other.y
+
+def add_pair() -> Int:
+    ensures result == 4
+    a = Vec2(1, 2)
+    b = Vec2(3, 4)
+    a += b
+    return a.x
+
+def main():
+    print(add_pair())

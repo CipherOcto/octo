@@ -108,9 +108,10 @@ aborts on live allocations at normal `main` exit. Exit criteria are covered by
 `tests/ui/ownership_move_field`, `tests/ui/match_non_exhaustive`,
 `tests/oracle/m2_data`, `tests/oracle/m2_drops`, and
 `tests/oracle/m2_bounds`; heap cases exit 0 under the runtime leak counter.
-Struct methods and closures were deferred beyond M2 (struct methods were added in M3.9/D037, enum methods in M3.12/D040, associated functions in M3.13/D041, swap statements in M3.14/D042, parallel assignment in M3.15/D043, operator overloading in M3.16/D044, and
-reverse operator dispatch plus automatic `!=` in M3.17/D045; closures remain
-deferred), as do user generics.
+Struct methods and closures were deferred beyond M2 (struct methods were added in M3.9/D037, enum methods in M3.12/D040, associated functions in M3.13/D041, swap statements in M3.14/D042, parallel assignment in M3.15/D043, operator overloading in M3.16/D044,
+reverse operator dispatch plus automatic `!=` in M3.17/D045, and in-place
+compound operator methods in M3.18/D046; closures remain deferred), as do
+user generics.
 
 ## M3 — Contracts and proof-lite (complete, 2026-12-24)
 
@@ -298,8 +299,8 @@ machinery without introducing a second semantics or dynamic dispatch.
   added in M3.10/D038, compound assignment in M3.11/D039, enum methods in
   M3.12/D040, associated functions in M3.13/D041, swap statements in
   M3.14/D042, parallel assignment in M3.15/D043, operator overloading in
-  M3.16/D044, and reverse operator dispatch plus automatic `!=` in
-  M3.17/D045; compound-assignment overloads remain deferred).
+  M3.16/D044, reverse operator dispatch plus automatic `!=` in M3.17/D045,
+  and in-place compound operator methods in M3.18/D046).
 
 ## M3.10 — Field and list-element place assignment (D038) — complete
 
@@ -364,8 +365,8 @@ or ownership path.
   sweep, and full workspace tests pass; `cargo fmt --all -- --check` is clean.
 - Deferred: tuple/pattern destructuring (swap statements were added in
   M3.14/D042 and parallel assignment in M3.15/D043; operator overloading was
-  added in M3.16/D044 and reverse dispatch/automatic `!=` in M3.17/D045, but
-  compound-assignment overloading remains deferred),
+  added in M3.16/D044, reverse dispatch/automatic `!=` in M3.17/D045, and
+  in-place compound operator methods in M3.18/D046),
   custom indexing, and compound assignment through temporaries/call results.
 
 ## M3.12 — Enum methods (D040) — complete
@@ -522,8 +523,9 @@ operators without adding a new IR node or codegen path.
   `tests/prove/operator_unknown`; formatter fixture sweep and full workspace
   tests pass; `cargo fmt --all -- --check` is clean.
 - Deferred at M3.16 (rhs/cross-type dispatch and automatic `!=` were completed
-  in M3.17/D045): compound-assignment overloading, overloadable `and`/`or`,
-  overloading built-in types, and traits/dynamic dispatch.
+  in M3.17/D045 and compound-assignment overloading in M3.18/D046):
+  overloadable `and`/`or`, overloading built-in types, and traits/dynamic
+  dispatch.
 
 ## M3.17 — Reverse operator dispatch and automatic `!=` (D045) — complete
 
@@ -536,8 +538,8 @@ without adding a codegen path.
   `op_rgt`, and `op_rge`; there are no reverse unary methods. Dispatch order:
   built-in Int/Bool/Str rules first, then a forward `op_*` on the left user
   type, then a reverse `op_r*` on the right user type, then the existing
-  missing-operator diagnostic. `and`/`or`, compound assignment, indexing, and
-  built-in types stay non-overloadable.
+  missing-operator diagnostic. `and`/`or`, compound assignment (completed in
+  M3.18/D046), indexing, and built-in types were not overloadable.
 - A missing `!=` uses `not (op_eq call)` automatically (forward `op_eq` or
   reverse `op_req`); an explicit `op_ne`/`op_rne` wins. Forward `op_eq`
   fallback runs before reverse dispatch.
@@ -561,8 +563,48 @@ without adding a codegen path.
   `tests/ui/ir_operator_reverse`; prove golden `tests/prove/reverse_unknown`;
   formatter fixture sweep and full workspace tests pass; `cargo fmt --all --
   --check` is clean.
-- Deferred: compound-assignment overloading, overloadable `and`/`or`,
-  overloading built-in types, reverse unary operators, and
+- Deferred: compound-assignment overloading (completed in M3.18/D046),
+  overloadable `and`/`or`, overloading built-in types, reverse unary
+  operators, and traits/dynamic dispatch.
+
+## M3.18 — In-place compound-assignment operator methods (D046) — complete
+
+Goal: let user structs/enums overload `+=`, `-=`, `*=`, `/=`, and `%=`
+without adding a codegen path or changing built-in compound semantics.
+
+- When the target of `target op= value` has a user struct/enum type `T`,
+  dispatch to the in-place instance method `T.op_iadd`/`op_isub`/`op_imul`/
+  `op_idiv`/`op_imod` on the target type. Built-in `Int`/`Str` compound rules
+  keep D039 place chains; there are no reverse in-place methods, and a
+  missing method is `E0004` with a `def T.op_iadd(self: mut ref T, other:
+  ...):` or `target = target + value` hint (no fallback to `op_add`).
+- In-place methods must take exactly 2 parameters (`self: mut ref T` plus one
+  operand) and return `None`. Operand modes reuse ordinary method argument
+  rules. Because `mut ref self` requires a variable, user-type compound
+  targets must be locals or reference parameters; field/list-element targets
+  are rejected (`compound assignment ... requires a variable target`).
+  Aliasing the target in the operand (`p += p`) or using a moved target is
+  `E0006`.
+- The resolver desugars the statement to an ordinary HIR
+  `Stmt::Expr(Call { callee: Function(id), args: [target, operand] })`; the
+  RHS is evaluated before the call and the method mutates the target in
+  place. No new HIR/MIR variant, codegen, interpreter, or proof-lite path is
+  added; trace shows the call and proof-lite reports `unknown`.
+- Exit (measured 2026-12-25): resolver test
+  `resolves_compound_operator_overloading_and_rejects_invalid_methods`;
+  `tests/run/operator_compound`, `tests/oracle/operator_compound`, and
+  `tests/trace/operator_compound` (all five operators, affine `Str` target,
+  enum `self` reassignment, direct `op_iadd` call, RHS-before-call); UI
+  `compound_overload_missing`, `compound_overload_arity`,
+  `compound_overload_self`, `compound_overload_return`,
+  `compound_overload_target`, `compound_overload_operand`,
+  `compound_overload_borrow`, `compound_overload_moved`, exact IR snapshot
+  `tests/ui/ir_operator_compound`; prove golden
+  `tests/prove/compound_overload_unknown`; formatter fixture sweep and full
+  workspace tests pass; `cargo fmt --all -- --check` is clean.
+- Deferred: reverse in-place operators, `op_i*`-to-`op_*` fallback,
+  field/list-element targets for overloaded compound operators, overloadable
+  built-in types, overloadable `and`/`or`, reverse unary operators, and
   traits/dynamic dispatch.
 
 ## M4 — Packaging and polish

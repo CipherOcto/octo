@@ -1,0 +1,3 @@
+error[E0004]: argument of `Point.op_iadd` must be `Point`, found `Int`
+  --> tests/ui/compound_overload_operand/input.snake:10:10
+  help: no implicit conversions

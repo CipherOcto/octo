@@ -1,0 +1,2 @@
+add_pair: ensures `result == 4`: unknown
+summary: 0 proved, 0 failed, 1 unknown

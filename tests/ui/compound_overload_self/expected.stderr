@@ -1,0 +1,3 @@
+error[E0004]: operator `+=` method `Point.op_iadd` must take `self` as `mut ref Point`
+  --> tests/ui/compound_overload_self/input.snake:10:7
+  help: in-place operator methods mutate the target in place

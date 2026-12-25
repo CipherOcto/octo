@@ -54,9 +54,9 @@ silently drift.
   `op_mul`, `op_div`, `op_mod`, `op_eq`, `op_ne`, `op_lt`, `op_le`, `op_gt`,
   `op_ge`, `op_neg`, and `op_not` (D044). Dispatch applies only when the
   left/unary operand is a user struct/enum and the method exists; built-in
-  Int/Bool/Str rules take precedence, `and`/`or` and compound assignment are
-  not overloadable, binary methods take self plus one operand, unary methods
-  take self only, and comparison methods must return `Bool`. Reverse
+  Int/Bool/Str rules take precedence, `and`/`or` are not overloadable, binary
+  methods take self plus one operand, unary methods take self only, and
+  comparison methods must return `Bool`. Reverse
   instance methods `op_radd`, `op_rsub`, `op_rmul`, `op_rdiv`, `op_rmod`,
   `op_req`, `op_rne`, `op_rlt`, `op_rle`, `op_rgt`, and `op_rge` dispatch on
   a user struct/enum right operand after built-in and forward dispatch
@@ -64,11 +64,19 @@ silently drift.
   receiver while the lowered MIR call passes receiver first, and a missing
   `!=` automatically negates an existing `op_eq`/`op_req` call (explicit
   `op_ne`/`op_rne` wins; forward `op_eq` fallback precedes reverse dispatch).
+  For a user struct/enum target, `+=`, `-=`, `*=`, `/=`, `%=` dispatch to
+  in-place instance methods `op_iadd`, `op_isub`, `op_imul`, `op_idiv`, and
+  `op_imod` (D046) with exactly 2 params (`self: mut ref T` plus one
+  operand), return `None`, and a variable target only; they desugar to an
+  ordinary HIR call with args `[target, operand]`, evaluate the RHS before
+  the call, have no fallback to `op_*`, and report missing methods as `E0004`
+  with a `def T.op_iadd(...)` or `target = target + value` hint.
   Operators desugar to ordinary HIR calls with receiver first (no new
   MIR/codegen path); missing methods are `E0004` with a
   `def Type.op_name(...)` hint. Do not add traits, closures, dynamic
-  dispatch, compound-assignment overloading, reverse unary operators, or
-  built-in operator overloading without a new recorded decision and tests.
+  dispatch, reverse in-place operators, field/list-element targets for
+  overloaded compound operators, reverse unary operators, or built-in
+  operator overloading without a new recorded decision and tests.
 - **Places and assignment (D038):** `target = value` accepts field and
   list-element place chains rooted in a local or reference parameter
   (`p.x`, `p.inner.x`, `xs[i]`, `b.nums[1]`, `xs[i].field`, `self.x`).
@@ -110,10 +118,10 @@ silently drift.
   `E0006`; non-place targets are `E0001`. Lowering emits MIR
   `Stmt::CompoundAssign { place, ty, op, value, span }`; LLVM reuses the
   binary operation path; the interpreter logs local/place assignment events;
-  proof-lite reports `unknown`. Do not add tuple/pattern destructuring,
-  compound-assignment operator overloading, custom indexing, or compound
-  assignment through temporaries/call results without a new recorded
-  decision and tests.
+  proof-lite reports `unknown`. User struct/enum targets use D046 in-place
+  `op_i*` methods instead (variable targets only). Do not add
+  tuple/pattern destructuring, custom indexing, or compound assignment
+  through temporaries/call results without a new recorded decision and tests.
 - **One LLVM backend.** LLVM IR is emitted as text and compiled by
   `clang-19` (or `SNAKE_CLANG`). Do not add inkwell/llvm-sys, Cranelift, a JIT,
   or a C99 backend. The freestanding wasm32 library target is part of the

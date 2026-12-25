@@ -1,0 +1,9 @@
+struct Point:
+    x: Int
+
+def Point.op_iadd(self: mut ref Point) -> None:
+    return
+
+def main():
+    p = Point(1)
+    p += p

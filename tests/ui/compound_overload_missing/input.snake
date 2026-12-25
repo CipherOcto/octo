@@ -1,0 +1,6 @@
+struct Point:
+    x: Int
+
+def main():
+    p = Point(1)
+    p += p

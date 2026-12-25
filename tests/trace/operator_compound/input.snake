@@ -1,0 +1,84 @@
+struct Vec2:
+    x: Int
+    y: Int
+
+struct Bag:
+    s: Str
+
+enum Box:
+    Full(Int)
+    Empty
+
+def Vec2.op_iadd(self: mut ref Vec2, other: Vec2) -> None:
+    self.x = self.x + other.x
+    self.y = self.y + other.y
+
+def Vec2.op_isub(self: mut ref Vec2, other: ref Vec2) -> None:
+    self.x = self.x - other.x
+    self.y = self.y - other.y
+
+def Vec2.op_imul(self: mut ref Vec2, k: Int) -> None:
+    self.x = self.x * k
+    self.y = self.y * k
+
+def Vec2.op_idiv(self: mut ref Vec2, k: Int) -> None:
+    self.x = self.x / k
+    self.y = self.y / k
+
+def Vec2.op_imod(self: mut ref Vec2, k: Int) -> None:
+    self.x = self.x % k
+    self.y = self.y % k
+
+def Bag.op_iadd(self: mut ref Bag, other: ref Bag) -> None:
+    self.s += other.s
+
+def Box.op_iadd(self: mut ref Box, n: Int) -> None:
+    match self:
+        case Box.Full(v):
+            self = Box.Full(v + n)
+        case Box.Empty:
+            self = Box.Full(n)
+
+def make_delta(counter: mut ref Int) -> Vec2:
+    counter = counter + 1
+    return Vec2(counter, 0)
+
+def main():
+    v = Vec2(1, 2)
+    w = Vec2(3, 4)
+    v += w
+    print(v.x)
+    print(v.y)
+    v -= w
+    print(v.x)
+    print(v.y)
+    v *= 3
+    print(v.x)
+    print(v.y)
+    v /= 2
+    print(v.x)
+    print(v.y)
+    v %= 2
+    print(v.x)
+    print(v.y)
+    a = Bag("ab")
+    b = Bag("cd")
+    a += b
+    print(a.s)
+    box = Box.Empty
+    box += 3
+    box += 4
+    match box:
+        case Box.Full(val):
+            print(val)
+        case Box.Empty:
+            print(0)
+    v = Vec2(1, 2)
+    v.op_iadd(w)
+    print(v.x)
+    print(v.y)
+    counter = 0
+    v = Vec2(0, 0)
+    v += make_delta(counter)
+    print(v.x)
+    print(counter)

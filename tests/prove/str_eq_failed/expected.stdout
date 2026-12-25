@@ -6,4 +6,7 @@ wrong_concat_assoc_ne: ensures `result == true`: failed
 wrong_length_diff_eq: ensures `result == true`: failed
 distinct_suffix_eq: ensures `result == true`: failed
 concat_regroup_eq: ensures `result == true`: failed
-summary: 0 proved, 8 failed, 0 unknown
+cancel_to_empty_wrong_eq: ensures `result == true`: failed
+cancel_to_empty_wrong_ne: ensures `result == true`: failed
+cancel_to_empty_unconstrained_eq: ensures `result == true`: failed
+summary: 0 proved, 11 failed, 0 unknown

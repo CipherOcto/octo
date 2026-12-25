@@ -40,9 +40,10 @@
 //!   (D083/D088/D090), and equality congruence/
 //!   transitivity axioms over up to twelve enrolled origins propagate chains
 //!   and shared-literal equalities while subsuming the literal-conflict
-//!   implications (D085/D086); comparisons involving the empty literal
+//!   implications (D085/D086); comparisons involving the empty literal,
+//!   including a canonical core that becomes empty after cancellation,
 //!   reduce to length equality because the empty string is uniquely
-//!   determined by length zero (D089).
+//!   determined by length zero (D089/D091).
 //!   Constant-index reads of parameter lists produce deterministic
 //!   arbitrary element symbols for modeled scalar element types (D061),
 //!   `Option`/`Result`/enum elements use deterministic variant
@@ -872,9 +873,17 @@ impl Fresh {
     /// is cancellative for shared literal prefixes/suffixes, so these
     /// invariants are universally valid; they make shared literal equalities
     /// and chained assumed equalities propagate, and subsume the D085
-    /// literal-conflict implications.
+    /// literal-conflict implications. If cancellation leaves the empty
+    /// literal on one side, the remaining content equality is determined by
+    /// length equality (D089/D091), so no opaque predicate or axiom is
+    /// emitted and the caller's length conjunct decides the comparison.
     fn str_equality_predicate(&mut self, left: &StrOrigin, right: &StrOrigin) -> BF {
         let (left, right) = str_cancel_pair(left, right);
+        if matches!(&left, StrOrigin::Lit(text) if text.is_empty())
+            || matches!(&right, StrOrigin::Lit(text) if text.is_empty())
+        {
+            return BF::Const(true);
+        }
         let old_len = self.origins.len();
         let mut grew = false;
         if self.register_origin(&left) {
@@ -1271,6 +1280,8 @@ fn eval_binary(
                             // The empty string is the unique string of length
                             // zero (D089), so no opaque content predicate is
                             // needed when either side is the empty literal.
+                            // `str_equality_predicate` applies the same rule
+                            // when cancellation leaves an empty core (D091).
                             len_equal
                         } else {
                             let opaque = match (str_origin(&a), str_origin(&b)) {

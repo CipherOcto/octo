@@ -3421,3 +3421,47 @@ Solution implemented in the driver/compiler:
   cancellation, and empty-literal length exactness (including cancellation
   through non-identical pieces, string indexing/lexicographic ordering if
   added), and the existing proof-lite/language/ABI/CI deferred items.
+
+## D091 — Proof-lite empty-string equality after origin cancellation — 2026-12-25 — accepted, measured
+
+- **Motivation:** D089 reduced `Str` comparisons to length equality when an
+  unsimplified operand was the empty literal, but after D088/D090 cancellation
+  the core pair can expose the empty literal indirectly. For example
+  `s + "a" == "a"` cancels the shared suffix `"a"` to `s == ""`; without
+  handling that core, the comparison kept an opaque content predicate and
+  could not be proved from `len(s) == 0`, even though the empty string is the
+  unique length-zero string.
+- **Semantics and soundness:** `str_cancel_pair` is exact for shared literal
+  and `Atom` boundary cancellation, so a canonical core equal to `Lit("")`
+  leaves content equality fully determined by byte-length equality. In
+  `Fresh::str_equality_predicate`, when either canonical core is `Lit("")`,
+  the predicate returns `BF::Const(true)` before registering origins or
+  emitting congruence axioms; `eval_binary` still conjoins the byte-length
+  equality, so the whole comparison reduces to length equality. No axioms are
+  enrolled for empty-literal pairs, which avoids unsound transitivity through
+  an unconditional empty-content constant.
+- **Precision changes:** proved cases include `requires len(s) == 0` implying
+  `s + "a" == "a"`, `"a" + s == "a"`, and `s + "ab" == "ab"`;
+  `requires len(s) > 0` implying `s + "a" != "a"`; `s + "a" == "a"` implying
+  `len(s) == 0`; and `s + "a" != "a"` implying `len(s) > 0`. Unconstrained
+  `s + "a" == "a"` now has a realizable `len(s) != 0` counterexample and
+  reports honest `failed` instead of `unknown`; wrong claims under
+  `len(s) == 1` or `len(s) == 0` fail honestly. Non-empty cancellation cores
+  keep their opaque/`unknown` behavior.
+- **Implementation:** `crates/compiler/src/prove.rs` adds the canonical-empty
+  early return in `Fresh::str_equality_predicate` and updates its doc comment
+  and the module-level proof-lite fragment description. No HIR/MIR/LLVM/
+  interpreter/resolver/borrow changes.
+- **Tests (measured 2026-12-25):** `str_eq_proved` adds six
+  cancellation-to-empty cases (67 proved total); `str_eq_unknown` stays at 13
+  unknown; `str_eq_failed` adds the unconstrained cancellation case plus wrong
+  `len(s) == 1`/`len(s) == 0` claims (11 failed total). Full workspace suite
+  and `cargo fmt --all -- --check` pass (host `clang-19`: 75 compiler unit
+  tests, 97 UI cases, 20 run cases, 35 oracle cases, 19 trace cases, 94 prove
+  cases).
+- **Deferred:** content reasoning beyond equal origins, length inequality,
+  literal conflicts, congruence/transitivity, literal/non-literal boundary
+  cancellation, and empty-literal length exactness after cancellation
+  (including cancellation through non-identical pieces, string
+  indexing/lexicographic ordering if added), and the existing proof-lite/
+  language/ABI/CI deferred items.

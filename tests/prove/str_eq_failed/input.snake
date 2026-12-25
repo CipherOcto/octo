@@ -30,6 +30,20 @@ def concat_regroup_eq(s: Str) -> Bool:
     ensures result == True
     return (s + "a") + "bc" == s + "abd"
 
+def cancel_to_empty_wrong_eq(s: Str) -> Bool:
+    requires len(s) == 1
+    ensures result == True
+    return s + "a" == "a"
+
+def cancel_to_empty_wrong_ne(s: Str) -> Bool:
+    requires len(s) == 0
+    ensures result == True
+    return s + "a" != "a"
+
+def cancel_to_empty_unconstrained_eq(s: Str) -> Bool:
+    ensures result == True
+    return s + "a" == "a"
+
 def main():
     print(wrong_eq())
     print(wrong_ne())
@@ -39,3 +53,6 @@ def main():
     print(wrong_length_diff_eq("abc"))
     print(distinct_suffix_eq("abc"))
     print(concat_regroup_eq("abc"))
+    print(cancel_to_empty_wrong_eq("x"))
+    print(cancel_to_empty_wrong_ne(""))
+    print(cancel_to_empty_unconstrained_eq("a"))

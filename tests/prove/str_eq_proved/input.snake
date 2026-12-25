@@ -304,6 +304,36 @@ def assumed_literal_origin_cancel_eq(s: Str, t: Str, u: Str) -> Bool:
     ensures result == True
     return s == u
 
+def cancel_to_empty_suffix_eq(s: Str) -> Bool:
+    requires len(s) == 0
+    ensures result == True
+    return s + "a" == "a"
+
+def cancel_to_empty_prefix_eq(s: Str) -> Bool:
+    requires len(s) == 0
+    ensures result == True
+    return "a" + s == "a"
+
+def cancel_to_empty_long_eq(s: Str) -> Bool:
+    requires len(s) == 0
+    ensures result == True
+    return s + "ab" == "ab"
+
+def cancel_to_empty_ne(s: Str) -> Bool:
+    requires len(s) > 0
+    ensures result == True
+    return s + "a" != "a"
+
+def cancel_to_empty_implies_len_eq(s: Str) -> Bool:
+    requires s + "a" == "a"
+    ensures result == True
+    return len(s) == 0
+
+def cancel_to_empty_ne_implies_len_pos(s: Str) -> Bool:
+    requires s + "a" != "a"
+    ensures result == True
+    return len(s) > 0
+
 def main():
     print(literal_eq())
     print(literal_ne())
@@ -366,3 +396,9 @@ def main():
     print(assumed_origin_cancel_ne_false("a", "t", "a"))
     print(assumed_multi_origin_cancel_eq("a", "t", "u", "a"))
     print(assumed_literal_origin_cancel_eq("a", "t", "a"))
+    print(cancel_to_empty_suffix_eq(""))
+    print(cancel_to_empty_prefix_eq(""))
+    print(cancel_to_empty_long_eq(""))
+    print(cancel_to_empty_ne("x"))
+    print(cancel_to_empty_implies_len_eq(""))
+    print(cancel_to_empty_ne_implies_len_pos("x"))

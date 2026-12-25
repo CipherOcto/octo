@@ -355,7 +355,8 @@ def main():
   fragment scrutinees yield `unknown`. Struct literals, field reads, and
   field-chain place assignment/compound/swap/parallel targets on modeled
   fields are modeled with field-symbol structs (D055/D056); unmodeled fields
-  (such as `Str`) and out-of-fragment places stay `unknown`; constant-index
+  (nested structs, nested list elements) and out-of-fragment places stay
+  `unknown`; constant-index
   list-element places update literal-backed lists (D058), `.clone()`
   preserves a modeled value for reads and `match` scrutinees (D059), string
   values model byte length plus concatenation (`len`, `+`, `+=`, D060), and

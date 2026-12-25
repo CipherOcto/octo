@@ -1,7 +1,12 @@
-def swap_unknown(a: Int, b: Int) -> Int:
-    ensures result == a
-    a, b = b, a
-    return b
+struct Pair:
+    x: Int
+    y: Int
+
+def swap_fields(p: mut ref Pair) -> Int:
+    ensures result == 1
+    p.x, p.y = p.y, p.x
+    return 1
 
 def main():
-    print(swap_unknown(1, 2))
+    p = Pair(1, 2)
+    print(swap_fields(p))

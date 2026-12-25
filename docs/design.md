@@ -258,8 +258,10 @@ def main():
   target index expressions, evaluates target indices once, computes with the
   binary operator's trap rules (trap span is the compound operator), drops
   the old affine value after computing the new one, and then stores it; RHS
-  operands are read non-moving. Proof-lite treats compound assignment as out
-  of fragment. For a user struct/enum target, D046 instead dispatches
+  operands are read non-moving. Proof-lite treats field/list-element compound
+  assignment as out of fragment (`unknown`), while D048 models whole-local
+  built-in compound assignment in the linear fragment. For a user
+  struct/enum target, D046 instead dispatches
   `op_iadd`/`op_isub`/`op_imul`/`op_idiv`/`op_imod` with `self: mut ref T`
   returning `None`, mutating the target in place; the target must be a
   variable (field/list-element targets are rejected). If that method is
@@ -277,8 +279,9 @@ def main():
   mismatches are `E0004`; non-place targets and non-reversed forms are
   `E0001`. HIR `Stmt::Swap` lowers to one MIR `Stmt::Swap { left, right, ty }`;
   LLVM loads both places then stores them swapped, the interpreter exchanges
-  shared slots and logs `swap <left> <-> <right>`, and proof-lite reports
-  `unknown` and havocs both roots.
+  shared slots and logs `swap <left> <-> <right>`; proof-lite exchanges
+  whole-local modeled symbols and reports `unknown` for place-chain swaps
+  while havocing both roots (D048).
 - Parallel assignment (D043) accepts `p1, p2, ... = e1, e2, ...` on existing
   locals/places with one value per target; the exact reversed two-place form
   remains D042 `Swap`. All RHS expressions evaluate left-to-right into hidden
@@ -938,8 +941,9 @@ Resolved during the post-M4 compound-assignment slice (rationale in
   non-moving RHS operands, old-affine drop before store, and the same
   immutable-ref/borrowed/moved-root rejections as D038. Lowering emits one MIR
   `Stmt::CompoundAssign`; LLVM reuses the binary operation path; the
-  interpreter logs local/place assignment events; proof-lite marks it out of
-  fragment (D039).
+  interpreter logs local/place assignment events; proof-lite marks
+  field/list-element targets out of fragment, while whole-local built-in
+  targets are modeled later in D048 (D039).
 
 Resolved during the post-M4 associated-functions slice (rationale in
 `docs/decisions.md`):
@@ -954,8 +958,8 @@ Resolved during the post-M4 swap slice (rationale in `docs/decisions.md`):
 - Swap statements accept only the reversed-place form `a, b = b, a` for
   locals and place chains with equal types; places are evaluated once each,
   values exchange without drops or move-state changes, and lowering emits one
-  MIR `Stmt::Swap` with LLVM/interpreter support and proof-lite `unknown`
-  (D042).
+  MIR `Stmt::Swap` with LLVM/interpreter support; proof-lite reports `unknown`
+  for place chains and models whole-local swaps in D048 (D042).
 
 Resolved during the post-M4 parallel-assignment slice (rationale in
 `docs/decisions.md`):
@@ -1002,6 +1006,15 @@ Resolved during the post-M4 compound-fallback slice (rationale in
   `x op y`, desugaring to a local assignment when the result type matches the
   target; in-place methods still take precedence, mismatched result types are
   `E0004`, and user compound targets remain variable-only (D047).
+
+Resolved during the post-M4 proof-lite compound/swap slice (rationale in
+`docs/decisions.md`):
+
+- Proof-lite models built-in whole-local compound assignment (`+=`, `-=`,
+  `*=` on modeled `Int` with constant multiplication) and whole-local swap
+  (`Int`/`Bool` modeled symbols) by sharing `eval_binary` and exchanging
+  environment symbols; field/list-element targets, `/=`/`%=`/`Str`, and
+  parallel assignment remain `unknown` (D048).
 
 Still open for later milestones:
 

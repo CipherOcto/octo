@@ -14,6 +14,9 @@
 //! - `Int` arithmetic is modeled as mathematical integers. `proved` therefore
 //!   means the clause cannot evaluate to false on any non-trapping execution
 //!   in the fragment; overflow traps are separately enforced at runtime.
+//! - Whole-local built-in compound assignment (`+=`, `-=`, `*=`) and
+//!   whole-local swap exchange modeled symbols; `/`, `%`, `Str`, field/index
+//!   places, and parallel assignment are out of fragment (`unknown`).
 //! - `if`/`return` paths are split and tracked with path conditions.
 //! - `while` loops are analyzed only with explicit `invariant` clauses; entry
 //!   and preservation obligations are checked and the invariant is assumed on
@@ -352,78 +355,7 @@ fn eval_expr(expr: &Expr, env: &BTreeMap<u32, Sym>) -> Option<Sym> {
         ExprKind::Binary { op, lhs, rhs } => {
             let left = eval_expr(lhs, env)?;
             let right = eval_expr(rhs, env)?;
-            match op {
-                BinOp::Add => match (left, right) {
-                    (Sym::Int(a), Sym::Int(b)) => Some(Sym::Int(a.add(&b)?)),
-                    _ => None,
-                },
-                BinOp::Sub => match (left, right) {
-                    (Sym::Int(a), Sym::Int(b)) => Some(Sym::Int(a.sub(&b)?)),
-                    _ => None,
-                },
-                BinOp::Mul => match (left, right) {
-                    (Sym::Int(a), Sym::Int(b)) => {
-                        if let Some(factor) = a.constant_value() {
-                            Some(Sym::Int(b.scale(factor)?))
-                        } else if let Some(factor) = b.constant_value() {
-                            Some(Sym::Int(a.scale(factor)?))
-                        } else {
-                            None
-                        }
-                    }
-                    _ => None,
-                },
-                BinOp::Div | BinOp::Mod => None,
-                BinOp::And => match (left, right) {
-                    (Sym::Bool(a), Sym::Bool(b)) => Some(Sym::Bool(bf_and(vec![a, b]))),
-                    _ => None,
-                },
-                BinOp::Or => match (left, right) {
-                    (Sym::Bool(a), Sym::Bool(b)) => Some(Sym::Bool(bf_or(vec![a, b]))),
-                    _ => None,
-                },
-                BinOp::Eq | BinOp::Ne => match (left, right) {
-                    (Sym::Bool(a), Sym::Bool(b)) => {
-                        let eq = bf_or(vec![
-                            bf_and(vec![a.clone(), b.clone()]),
-                            bf_and(vec![bf_not(a.clone()), bf_not(b.clone())]),
-                        ]);
-                        let bf = if matches!(op, BinOp::Ne) {
-                            bf_not(eq)
-                        } else {
-                            eq
-                        };
-                        Some(Sym::Bool(bf))
-                    }
-                    (Sym::Int(a), Sym::Int(b)) => {
-                        let diff = a.sub(&b)?;
-                        let bf = if matches!(op, BinOp::Ne) {
-                            bf_or(vec![
-                                bf_le(diff.add_const(1)?),
-                                bf_le(diff.neg()?.add_const(1)?),
-                            ])
-                        } else {
-                            bf_and(vec![bf_le(diff.clone()), bf_le(diff.neg()?)])
-                        };
-                        Some(Sym::Bool(bf))
-                    }
-                    _ => None,
-                },
-                BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => {
-                    let (Sym::Int(a), Sym::Int(b)) = (left, right) else {
-                        return None;
-                    };
-                    let diff = a.sub(&b)?;
-                    let bf = match op {
-                        BinOp::Le => bf_le(diff),
-                        BinOp::Lt => bf_le(diff.add_const(1)?),
-                        BinOp::Ge => bf_le(diff.neg()?),
-                        BinOp::Gt => bf_le(diff.neg()?.add_const(1)?),
-                        _ => unreachable!(),
-                    };
-                    Some(Sym::Bool(bf))
-                }
-            }
+            eval_binary(*op, left, right)
         }
         ExprKind::Str(_)
         | ExprKind::Call { .. }
@@ -434,6 +366,81 @@ fn eval_expr(expr: &Expr, env: &BTreeMap<u32, Sym>) -> Option<Sym> {
         | ExprKind::ListLit(_)
         | ExprKind::StructLit { .. }
         | ExprKind::EnumLit { .. } => None,
+    }
+}
+
+fn eval_binary(op: BinOp, left: Sym, right: Sym) -> Option<Sym> {
+    match op {
+        BinOp::Add => match (left, right) {
+            (Sym::Int(a), Sym::Int(b)) => Some(Sym::Int(a.add(&b)?)),
+            _ => None,
+        },
+        BinOp::Sub => match (left, right) {
+            (Sym::Int(a), Sym::Int(b)) => Some(Sym::Int(a.sub(&b)?)),
+            _ => None,
+        },
+        BinOp::Mul => match (left, right) {
+            (Sym::Int(a), Sym::Int(b)) => {
+                if let Some(factor) = a.constant_value() {
+                    Some(Sym::Int(b.scale(factor)?))
+                } else if let Some(factor) = b.constant_value() {
+                    Some(Sym::Int(a.scale(factor)?))
+                } else {
+                    None
+                }
+            }
+            _ => None,
+        },
+        BinOp::Div | BinOp::Mod => None,
+        BinOp::And => match (left, right) {
+            (Sym::Bool(a), Sym::Bool(b)) => Some(Sym::Bool(bf_and(vec![a, b]))),
+            _ => None,
+        },
+        BinOp::Or => match (left, right) {
+            (Sym::Bool(a), Sym::Bool(b)) => Some(Sym::Bool(bf_or(vec![a, b]))),
+            _ => None,
+        },
+        BinOp::Eq | BinOp::Ne => match (left, right) {
+            (Sym::Bool(a), Sym::Bool(b)) => {
+                let eq = bf_or(vec![
+                    bf_and(vec![a.clone(), b.clone()]),
+                    bf_and(vec![bf_not(a.clone()), bf_not(b.clone())]),
+                ]);
+                let bf = if matches!(op, BinOp::Ne) {
+                    bf_not(eq)
+                } else {
+                    eq
+                };
+                Some(Sym::Bool(bf))
+            }
+            (Sym::Int(a), Sym::Int(b)) => {
+                let diff = a.sub(&b)?;
+                let bf = if matches!(op, BinOp::Ne) {
+                    bf_or(vec![
+                        bf_le(diff.add_const(1)?),
+                        bf_le(diff.neg()?.add_const(1)?),
+                    ])
+                } else {
+                    bf_and(vec![bf_le(diff.clone()), bf_le(diff.neg()?)])
+                };
+                Some(Sym::Bool(bf))
+            }
+            _ => None,
+        },
+        BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => {
+            let (Sym::Int(a), Sym::Int(b)) = (left, right) else {
+                return None;
+            };
+            let diff = a.sub(&b)?;
+            let bf = match op {
+                BinOp::Le => bf_le(diff),
+                BinOp::Lt => bf_le(diff.add_const(1)?),
+                BinOp::Ge => bf_le(diff.neg()?),
+                BinOp::Gt => bf_le(diff.neg()?.add_const(1)?),
+                _ => unreachable!(),
+            };
+            Some(Sym::Bool(bf))
+        }
     }
 }
 
@@ -536,7 +543,7 @@ impl<'a> ExecCtx<'a> {
                     ..Flow::default()
                 }
             }
-            Stmt::AssignPlace { target, .. } | Stmt::CompoundAssign { target, .. } => {
+            Stmt::AssignPlace { target, .. } => {
                 let root = target.place_root_local();
                 let normal = states
                     .into_iter()
@@ -555,20 +562,82 @@ impl<'a> ExecCtx<'a> {
                     ..Flow::default()
                 }
             }
-            Stmt::Swap { first, second, .. } => {
-                let roots = [first.place_root_local(), second.place_root_local()];
+            Stmt::CompoundAssign {
+                target, op, value, ..
+            } => {
                 let normal = states
                     .into_iter()
                     .map(|mut state| {
                         if !state.ok {
                             return state;
                         }
-                        for root in roots {
-                            if let Some(id) = root {
+                        // Only a whole-local built-in Int target is in
+                        // fragment; field/index chains stay `unknown` (D048).
+                        let ExprKind::Local(id) = &target.kind else {
+                            if let Some(root) = target.place_root_local() {
+                                state.env.remove(&root);
+                            }
+                            return state.unknown();
+                        };
+                        let id = *id as u32;
+                        let Some(old) = state.env.get(&id).cloned() else {
+                            state.env.remove(&id);
+                            return state.unknown();
+                        };
+                        let Some(rhs) = eval_expr(value, &state.env) else {
+                            state.env.remove(&id);
+                            return state.unknown();
+                        };
+                        match eval_binary(*op, old, rhs) {
+                            Some(sym) => {
+                                state.env.insert(id, sym);
+                                state
+                            }
+                            None => {
                                 state.env.remove(&id);
+                                state.unknown()
                             }
                         }
-                        state.unknown()
+                    })
+                    .collect();
+                Flow {
+                    normal,
+                    ..Flow::default()
+                }
+            }
+            Stmt::Swap { first, second, .. } => {
+                let normal = states
+                    .into_iter()
+                    .map(|mut state| {
+                        if !state.ok {
+                            return state;
+                        }
+                        // Whole-local swap exchanges modeled symbols; place
+                        // chains stay `unknown` (D048).
+                        let (ExprKind::Local(a), ExprKind::Local(b)) = (&first.kind, &second.kind)
+                        else {
+                            for root in [first.place_root_local(), second.place_root_local()] {
+                                if let Some(id) = root {
+                                    state.env.remove(&id);
+                                }
+                            }
+                            return state.unknown();
+                        };
+                        let (a, b) = (*a as u32, *b as u32);
+                        let first_sym = state.env.get(&a).cloned();
+                        let second_sym = state.env.get(&b).cloned();
+                        match (first_sym, second_sym) {
+                            (Some(left), Some(right)) => {
+                                state.env.insert(a, right);
+                                state.env.insert(b, left);
+                                state
+                            }
+                            _ => {
+                                state.env.remove(&a);
+                                state.env.remove(&b);
+                                state.unknown()
+                            }
+                        }
                     })
                     .collect();
                 Flow {

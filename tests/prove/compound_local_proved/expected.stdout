@@ -1,0 +1,2 @@
+compound_local_proved: ensures `result == (y + 2) * 2 - 3`: proved
+summary: 1 proved, 0 failed, 0 unknown

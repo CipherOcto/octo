@@ -99,8 +99,10 @@ silently drift.
   immutable-ref/borrowed/moved roots are `E0006`, type mismatches `E0004`, and
   non-place/non-reversed forms `E0001`; HIR `Stmt::Swap` lowers to one MIR
   `Stmt::Swap`, LLVM loads both places then stores them swapped, the
-  interpreter logs `swap <left> <-> <right>`, and proof-lite reports
-  `unknown`. Multi-target parallel assignment (D043) accepts
+  interpreter logs `swap <left> <-> <right>`, and proof-lite models
+  whole-local swaps by exchanging modeled symbols while reporting `unknown`
+  for place-chain swaps and havocing both roots (D048). Multi-target parallel
+  assignment (D043) accepts
   `p1, p2, ... = e1, e2, ...` on existing locals and D038 place chains with
   one value per target; all RHS expressions lower to hidden temporaries
   left-to-right, then target indices left-to-right, then stores left-to-right
@@ -121,7 +123,9 @@ silently drift.
   `E0006`; non-place targets are `E0001`. Lowering emits MIR
   `Stmt::CompoundAssign { place, ty, op, value, span }`; LLVM reuses the
   binary operation path; the interpreter logs local/place assignment events;
-  proof-lite reports `unknown`. User struct/enum targets use D046 in-place
+  proof-lite reports `unknown` for field/list-element and out-of-fragment
+  compound assignment, while D048 models built-in whole-local `+=`/`-=`/`*=`
+  in the linear fragment. User struct/enum targets use D046 in-place
   `op_i*` methods or D047 binary-method fallback plus local assignment
   (variable targets only). Do not add tuple/pattern destructuring, custom
   indexing, or compound assignment through temporaries/call results without a

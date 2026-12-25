@@ -1,0 +1,7 @@
+def compound_div(x: Int) -> Int:
+    ensures result >= 0
+    x /= 2
+    return x
+
+def main():
+    print(compound_div(4))

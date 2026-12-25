@@ -1,2 +1,2 @@
-swap_unknown: ensures `result == a`: unknown
+swap_fields: ensures `result == 1`: unknown
 summary: 0 proved, 0 failed, 1 unknown

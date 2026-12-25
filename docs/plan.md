@@ -110,8 +110,9 @@ aborts on live allocations at normal `main` exit. Exit criteria are covered by
 `tests/oracle/m2_bounds`; heap cases exit 0 under the runtime leak counter.
 Struct methods and closures were deferred beyond M2 (struct methods were added in M3.9/D037, enum methods in M3.12/D040, associated functions in M3.13/D041, swap statements in M3.14/D042, parallel assignment in M3.15/D043, operator overloading in M3.16/D044,
 reverse operator dispatch plus automatic `!=` in M3.17/D045, and in-place
-compound operator methods in M3.18/D046, and compound-assignment binary
-fallback in M3.19/D047; closures remain deferred), as do user generics.
+compound operator methods in M3.18/D046, compound-assignment binary
+fallback in M3.19/D047, and proof-lite whole-local compound/swap modeling in
+M3.20/D048; closures remain deferred), as do user generics.
 
 ## M3 — Contracts and proof-lite (complete, 2026-12-24)
 
@@ -354,7 +355,8 @@ or ownership path.
   binary arithmetic/string path, drops old when affine, and stores. The
   interpreter reads the place, uses the shared binary evaluator, stores, and
   logs `assign <name> = ...`/`assign <place> = ...`; proof-lite reports
-  `unknown`.
+  `unknown` (whole-local built-in compound assignment was modeled later in
+  M3.20/D048).
 - Exit (measured 2026-12-25): lexer/parser/resolver/formatter unit tests;
   `tests/run/compound_assign` and `tests/oracle/compound_assign` (all five
   operators, `Str +=`, methods, owned/nested fields, list elements,
@@ -449,7 +451,8 @@ general destructuring or parallel assignment.
   `Stmt::Swap { left, right, ty }`. LLVM loads both places then stores them
   swapped; the interpreter exchanges shared slots and logs
   `swap <left> <-> <right> | locals: ...`; proof-lite reports `unknown` and
-  havocs both roots; the formatter fixture sweep covers the syntax.
+  havocs both roots for place chains (whole-local swap was modeled later in
+  M3.20/D048); the formatter fixture sweep covers the syntax.
 - Exit (measured 2026-12-25): parser and resolver swap tests;
   `tests/run/swap` and `tests/oracle/swap`; UI `swap_target`, `swap_type`,
   `swap_immutable`, `swap_moved`, `swap_borrow` (`swap_form` was replaced by
@@ -642,6 +645,30 @@ methods when no D046 in-place method exists, without adding new lowering.
 - Deferred: field/list-element targets for user compound operators, reverse
   in-place operators, built-in-type fallback, overloadable `and`/`or`, reverse
   unary operators, and traits/dynamic dispatch.
+
+## M3.20 — Proof-lite whole-local compound assignment and swap (D048) — complete
+
+Goal: close the proof-lite gap for built-in whole-local compound assignment
+and whole-local swap without expanding the linear fragment or adding new
+lowering.
+
+- Model whole-local built-in compound assignment (`x op= v` where the target
+  is a plain local) with the existing linear fragment rules for `+=`, `-=`,
+  and `*=` (constant multiplication); share binary-operator modeling through
+  `eval_binary`. `/=`/`%=`, `Str +=`, field/list-element targets, and
+  missing/out-of-fragment target symbols stay `unknown` (removing the target).
+- Model whole-local swap (`a, b = b, a` with two plain locals) by exchanging
+  modeled `Int`/`Bool` symbols; field/list-element swap targets remain
+  `unknown` and havoc both roots. Parallel assignment remains `unknown`.
+- Exit (measured 2026-12-25): prove fixtures `compound_local_proved`,
+  `compound_local_failed`, `compound_local_unknown`, `swap_proved`, and
+  `swap_unknown` updated to field swap; prove suite 20 cases; full workspace
+  tests and `cargo fmt --all -- --check` pass (host `clang-19`: 70 compiler
+  unit tests, 84 UI cases, 15 run cases, 30 oracle cases, 14 trace cases, 20
+  prove cases).
+- Deferred: proof-lite modeling of field/index place updates, parallel
+  assignment, `/`/`%`/non-linear arithmetic, strings/structs/enums, and
+  user-call effects.
 
 ## M4 — Packaging and polish
 

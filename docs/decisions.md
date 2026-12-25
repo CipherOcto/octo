@@ -1523,7 +1523,8 @@ Solution implemented in the driver/compiler:
   place, evaluates the binary operation, stores the result, and logs
   `assign <name> = ...` for local targets and `assign <place> = ...` for
   chains. Proof-lite treats compound assignment as out of fragment
-  (`unknown`); the formatter preserves the operator tokens.
+  (`unknown`; whole-local built-in compound assignment was modeled later in
+  D048); the formatter preserves the operator tokens.
 - **Tests (measured 2026-12-25):** lexer/parser/resolver/formatter unit tests;
   `tests/run/compound_assign` and `tests/oracle/compound_assign` (all five
   integer operators, `Str +=`, owned fields, nested fields, methods including
@@ -1633,8 +1634,8 @@ Solution implemented in the driver/compiler:
   swapped. The interpreter evaluates both old values before assigning them
   back, keeps shared-slot/ref mutation, and logs
   `swap <left> <-> <right> | locals: <locals>` when tracing. Proof-lite treats
-  swap as out of fragment (`unknown`) and marks both roots modified for loop
-  havoc.
+  swap as out of fragment (`unknown`; whole-local swap was modeled later in
+  D048) and marks both roots modified for loop havoc.
 - **Tests (measured 2026-12-25):** parser test for local/field/index swap
   forms and syntax rejections; resolver test for swap lowering plus type and
   immutable-ref diagnostics; `tests/run/swap` and `tests/oracle/swap` (locals,
@@ -1881,3 +1882,37 @@ Solution implemented in the driver/compiler:
 - **Deferred:** field/list-element targets for user compound operators,
   reverse in-place operators, fallback for built-in types, overloadable
   `and`/`or`, reverse unary operators, and traits/dynamic dispatch.
+
+## D048 — Proof-lite models whole-local compound assignment and swap — 2026-12-25 — accepted, measured
+
+- **Surface/fragment:** proof-lite now models built-in whole-local compound
+  assignment (`x op= v` where the target is a plain local and the operation
+  stays in the linear fragment: `+=`, `-=`, `*=` on modeled `Int` values with
+  constant multiplication) and whole-local swap (`a, b = b, a` where both
+  targets are plain locals holding modeled `Int`/`Bool` symbols). Operand and
+  arithmetic evaluation reuse the ordinary binary-expression fragment rules
+  (mathematical integers, linear expressions).
+- **Out of fragment:** `/=`/`%=` compound, `Str +=`, field/list-element
+  compound targets, field/list-element swap targets, and parallel assignment
+  remain `unknown` and remove/havoc the relevant roots. Whole-local compound
+  on a missing/out-of-fragment target symbol marks the state unknown and
+  removes the target; whole-local swap with either symbol missing removes both
+  roots and marks the state unknown.
+- **Implementation:** `prove.rs` factors binary operator modeling into a
+  shared `eval_binary(op, left, right)` used by both expressions and compound
+  statements; whole-local `CompoundAssign` evaluates the RHS then the old
+  target symbol and stores the modeled result, and whole-local `Swap` exchanges
+  environment symbols. No HIR, MIR, LLVM, interpreter, or borrow-checker
+  changes are involved.
+- **Tests (measured 2026-12-25):** prove fixtures `compound_local_proved`
+  (`+=`, `*=`, `-=` transformation proved), `compound_local_failed` (wrong
+  post-state expectation reported `failed`), `compound_local_unknown`
+  (`x /= 2` stays `unknown`), `swap_proved` (Int and Bool whole-local swap
+  proved via a captured parameter), and `swap_unknown` converted to a field
+  swap (`p.x, p.y = p.y, p.x`) to keep place-chain `unknown` coverage; full
+  prove suite is 20 cases; full workspace tests and
+  `cargo fmt --all -- --check` pass (host `clang-19`: 70 compiler unit tests,
+  84 UI cases, 15 run cases, 30 oracle cases, 14 trace cases, 20 prove cases).
+- **Deferred:** proof-lite modeling of field/index place updates, parallel
+  assignment, `/`/`%`/non-linear arithmetic, strings/structs/enums, and
+  user-call effects.

@@ -1,0 +1,10 @@
+def compound_local_proved(x: Int, y: Int) -> Int:
+    ensures result == (y + 2) * 2 - 3
+    x = y
+    x += 2
+    x *= 2
+    x -= 3
+    return x
+
+def main():
+    print(compound_local_proved(1, 4))

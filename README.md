@@ -70,7 +70,7 @@ packaging and polish is complete; deferred work is tracked in
 [docs/plan.md](docs/plan.md) and [docs/handover.md](docs/handover.md).
 
 Measured on the current host (2026-12-25): `cargo test --workspace` passes
-(72 compiler unit tests, 5 `interop.rs` tests, 2 `rust_to_snake.rs` tests, 3
+(73 compiler unit tests, 5 `interop.rs` tests, 2 `rust_to_snake.rs` tests, 3
 `rust_native.rs` tests, 3 `wasm.rs` tests, 5 CLI `cache.rs` tests, 6 CLI
 `strip.rs` tests, 5 CLI `manifest.rs` tests, 7 CLI `fmt.rs` tests, 7 CLI
 `m0.rs` integration tests, 1 oracle suite test over 32 cases, 1 trace suite
@@ -289,7 +289,7 @@ snake prelude. Full decisions are in
    post-M4 directions.
 3. [docs/design.md](docs/design.md) — language, pipeline, toolchain, and
    deliberate non-goals.
-4. [docs/decisions.md](docs/decisions.md) — decision audit trail (D001–D073).
+4. [docs/decisions.md](docs/decisions.md) — decision audit trail (D001–D074).
 5. [docs/plan.md](docs/plan.md) — milestones with exit criteria.
 6. [docs/research-notes.md](docs/research-notes.md) — what was learned from the
    Blood, Rattle, Ahsare, and Rust sibling exploration that shaped the design.

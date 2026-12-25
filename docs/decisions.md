@@ -2747,3 +2747,22 @@ Solution implemented in the driver/compiler:
 - **Deferred:** five-level nested lists, nested lists of struct elements,
   field lists of struct elements, bounds reasoning, other `/`/`%` divisors,
   symbolic-index elements, deeper/over-256 field paths, and user-call effects.
+
+## D074 — Front-end no-panic corpus test — 2026-12-25 — accepted, measured
+
+- **Scope:** adds `arbitrary_sources_do_not_panic_through_front_end` in
+  `crates/compiler/src/lib.rs`, covering the plan's parser/checker no-panic
+  rule beyond the existing lexer-only sample. The corpus runs fixed malformed
+  inputs (empty, NUL, unterminated string, bad indentation, unicode, missing
+  import), byte-truncation/mutation variants of a representative program, and
+  200 deterministic pseudo-random token-ish sources through both
+  `compile_to_hir` and `compile_to_mir` using a nonexistent base path so
+  import resolution stays deterministic.
+- **Implementation:** test-only change; no compiler behavior, diagnostics, or
+  output changes. No new dependencies or randomness sources.
+- **Tests (measured 2026-12-25):** `cargo test -q -p snake-compiler` passes
+  73 unit tests; full workspace suite and `cargo fmt --all -- --check` pass
+  (host `clang-19`: 73 compiler unit tests, 92 UI cases, 17 run cases,
+  32 oracle cases, 16 trace cases, 85 prove cases).
+- **Deferred:** fuzzing tool integration/corpus minimization and larger
+  deferred language/ABI/CI items remain unchanged.

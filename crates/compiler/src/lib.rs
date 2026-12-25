@@ -403,3 +403,97 @@ fn normalize_path(path: &Path) -> PathBuf {
     }
     out
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn arbitrary_sources_do_not_panic_through_front_end() {
+        const BASE: &str = "\
+struct Point:
+    x: Int
+    y: Bool
+
+enum Mode:
+    A
+    B(Int)
+
+def Point.op_add(self: ref Point, other: ref Point) -> Point:
+    return Point(self.x + other.x, self.y or other.y)
+
+def choose(m: Mode, xs: List[Int]) -> Int:
+    requires len(xs) >= 0
+    ensures result >= 0
+    match m:
+        case A:
+            return 0
+        case B(v):
+            return v
+    return 0
+
+def main():
+    p = Point(1, True)
+    q = Point(2, False)
+    r = p + q
+    xs = [1, 2, 3]
+    for i in 0..len(xs):
+        invariant len(xs) >= 0
+        xs[i] += 1
+    print(choose(Mode.B(r.x), xs))
+";
+        let mut samples: Vec<String> = vec![
+            String::new(),
+            "\0".to_string(),
+            "\"unterminated".to_string(),
+            "def main(:\n\t\t\n".to_string(),
+            "x = 1 .. 2".to_string(),
+            "é\0\u{1f600}".to_string(),
+            "    ".to_string(),
+            "def f(x: Int) -> Int:\n    return x / 0\n".to_string(),
+            "import missing\n".to_string(),
+        ]
+        .into_iter()
+        .collect();
+
+        let chars: Vec<char> = BASE.chars().collect();
+        let mut step = 0usize;
+        while step <= chars.len() {
+            samples.push(chars[..step].iter().collect());
+            step += 7;
+        }
+        for cut in 1..chars.len().min(200) {
+            let mut mutated = chars.clone();
+            mutated.remove(cut);
+            if cut + 1 < mutated.len() {
+                mutated.swap(cut, cut + 1);
+            }
+            samples.push(mutated.into_iter().collect());
+        }
+
+        let alphabet: Vec<char> =
+            "def main():\n    return if else match case print x y z = + - * / % < <= > >= == != and or not True False \"abc\" 123 [] . , : # \\ \0 é"
+                .chars()
+                .collect();
+        let mut state = 0x1234_5678_9abc_def0u64;
+        for _ in 0..200 {
+            state = state
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            let len = (state >> 33) as usize % 80;
+            let mut source = String::new();
+            for _ in 0..len {
+                state = state
+                    .wrapping_mul(6364136223846793005)
+                    .wrapping_add(1442695040888963407);
+                source.push(alphabet[(state >> 33) as usize % alphabet.len()]);
+            }
+            samples.push(source);
+        }
+
+        for source in &samples {
+            let _ = compile_to_hir(source, "/nonexistent/snake-fuzz.snake");
+            let _ = compile_to_mir(source, "/nonexistent/snake-fuzz.snake");
+        }
+    }
+}

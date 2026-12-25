@@ -62,7 +62,7 @@ host-compatible runtime archive, and native Rust ABI interop through
 from the same textual IR (`--library --target wasm32-unknown-unknown`). It
 compiles natively via textual LLVM IR and also runs on a MIR trace/oracle
 interpreter. See `docs/decisions.md` for the decision audit trail
-(D001–D073).
+(D001–D074).
 
 ## Where we left off
 
@@ -814,6 +814,12 @@ typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
   of structs, symbolic indices, and field lists of structs stay `unknown`.
   Canonical details/tests: `docs/decisions.md` D073.
 
+### Front-end no-panic corpus slice (D074)
+
+- Added a deterministic corpus test running malformed, truncated, mutated,
+  and pseudo-random sources through `compile_to_hir` and `compile_to_mir`.
+  Canonical details/tests: `docs/decisions.md` D074.
+
 ### M3 additions
 
 - **Front end** (`diag.rs`, `lexer.rs`, `ast.rs`, `parser.rs`):
@@ -1314,7 +1320,7 @@ design/plan/handover in the same change.
   equality/discriminant inspection, symbolic-index places, unknown-content
   string equality, `/`/`%` with non-`±1` divisors/non-linear arithmetic, and
   user-call effects as out of fragment
-  (D048/D049/D051/D052/D054/D055/D056/D057/D058/D059/D060/D061/D062/D063/D064/D065/D066/D067/D068/D069/D070/D071/D072/D073).
+  (D048/D049/D051/D052/D054/D055/D056/D057/D058/D059/D060/D061/D062/D063/D064/D065/D066/D067/D068/D069/D070/D071/D072/D073/D074).
 - User-defined generics and monomorphization.
 - Separate CFG MIR (deferred past M3; structured MIR + `Check` suffices).
 - Module object cache (needs module boundaries). Native executable

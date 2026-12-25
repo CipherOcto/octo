@@ -1,2 +1,3 @@
 compound_local_failed: ensures `result == y`: failed
-summary: 0 proved, 1 failed, 0 unknown
+compound_div_failed: ensures `result >= 0`: failed
+summary: 0 proved, 2 failed, 0 unknown

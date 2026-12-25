@@ -6,6 +6,42 @@ def wrong_mod(x: Int) -> Int:
     ensures result == 1
     return x % 1
 
+def div_two(x: Int) -> Int:
+    ensures result >= 0
+    return x / 2
+
+def mod_three(x: Int) -> Int:
+    ensures result >= 0
+    return x % 3
+
+def wrong_mod_sign(x: Int) -> Int:
+    ensures result >= 0
+    return x % 2
+
+def wrong_div_two(x: Int) -> Int:
+    ensures result == x
+    return x / 2
+
+def wrong_div_identity(x: Int) -> Bool:
+    ensures result == True
+    return x / 2 * 2 == x
+
+def wrong_mod_bound(x: Int) -> Int:
+    ensures result <= 1
+    return x % 3
+
+def wrong_div_neg(x: Int) -> Int:
+    requires x >= 0
+    ensures result >= 1
+    return x / 2
+
 def main():
     print(wrong_div(3))
     print(wrong_mod(3))
+    print(div_two(4))
+    print(mod_three(5))
+    print(wrong_mod_sign(-1))
+    print(wrong_div_two(2))
+    print(wrong_div_identity(1))
+    print(wrong_mod_bound(2))
+    print(wrong_div_neg(0))

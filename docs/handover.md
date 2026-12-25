@@ -40,7 +40,8 @@ field-list elements (D070), and M3.43 proof-lite field-path encoding fix
 (D071), and M3.44 proof-lite depth-2 nested-list elements (D072), and M3.45 proof-lite
 nested-list depth paths (D073), and M3.46 front-end no-panic corpus test (D074),
 and M3.47 proof-lite unified mixed struct/list path symbols (D075), and M3.48
-proof-lite constant-index bounds assumptions (D076).**
+proof-lite constant-index bounds assumptions (D076), and M3.49 proof-lite
+constant-divisor `/` and `%` modeling (D077).**
 The Clang 20/23 Debian container legs were re-measured green after D068 with
 the same full workspace suite (`./scripts/ci.sh clang-20` and
 `./scripts/ci.sh clang-23`); see `docs/ci-matrix.md`.
@@ -64,7 +65,7 @@ host-compatible runtime archive, and native Rust ABI interop through
 from the same textual IR (`--library --target wasm32-unknown-unknown`). It
 compiles natively via textual LLVM IR and also runs on a MIR trace/oracle
 interpreter. See `docs/decisions.md` for the decision audit trail
-(D001–D076).
+(D001–D077).
 
 ## Where we left off
 
@@ -842,6 +843,13 @@ typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
   short-circuited `and`/`or` right-operand bounds are conditional so skipped
   reads add no assumption. Canonical details/tests: `docs/decisions.md` D076.
 
+### Proof-lite constant-divisor div/mod slice (D077)
+
+- `/` and `%` by any non-zero constant divisor now use exact constant folding
+  or linear quotient/remainder constraints with truncation-toward-zero sign
+  rules; variable/zero divisors and integrality-heavy solver-limit obligations
+  stay `unknown`. Canonical details/tests: `docs/decisions.md` D077.
+
 ### M3 additions
 
 - **Front end** (`diag.rs`, `lexer.rs`, `ast.rs`, `parser.rs`):
@@ -1373,7 +1381,8 @@ design/plan/handover in the same change.
   (D070), the proof-lite field-path encoding fix (D071), proof-lite
   nested-list elements/depth paths (D072/D073), the front-end no-panic corpus
   test (D074), proof-lite unified mixed struct/list path symbols (D075), and
-  proof-lite constant-index bounds assumptions (D076) are done.
+  proof-lite constant-index bounds assumptions (D076), and proof-lite
+  constant-divisor `/`/`%` modeling (D077) are done.
 - CI follow-ups: Windows/macOS runners, sanitizers, coverage, Cargo/apt
   caching, aarch64, and running the workflow on a hosted remote (no remote
   exists here).

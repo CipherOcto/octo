@@ -9,9 +9,13 @@
 //! Fragment and honesty rules:
 //! - Only `Int` and `Bool` locals/parameters/literals, unary `-`/`not`,
 //!   linear `+`/`-` (and multiplication by a constant), comparisons,
-//!   `and`/`or`, and division/modulo by constant `±1` are modeled (D066).
-//!   Calls, non-linear multiplication, other `/`/`%` divisors, string
+//!   `and`/`or`, and division/modulo by constant `±1` (D066) or other
+//!   non-zero constant divisors via linear quotient/remainder constraints
+//!   with truncation-toward-zero sign rules (D077) are modeled. Calls,
+//!   non-linear multiplication, variable or zero `/`/`%` divisors, string
 //!   contents of unknown values, and user-call effects are out of fragment;
+//!   obligations whose proof needs quotient/remainder integrality beyond the
+//!   solver limits may still report `unknown` (D077);
 //!   string values model byte length and concatenation (D060), and
 //!   literal-backed contents prove equality/inequality on literal strings
 //!   (D062). Constant-index reads of parameter lists produce deterministic
@@ -50,8 +54,8 @@
 //!   environment and then stores them left-to-right. Field-chain place
 //!   assignment, compound assignment, swap, and parallel targets rooted at a
 //!   local update modeled struct fields and constant-index list elements
-//!   (D055/D056/D058); symbolic indices, `/`/`%` with divisors other than
-//!   constant `±1`, and user-call effects remain out of fragment (`unknown`).
+//!   (D055/D056/D058); symbolic indices, variable/zero `/`/`%` divisors, and
+//!   user-call effects remain out of fragment (`unknown`).
 //! - `if`/`return` paths are split and tracked with path conditions.
 //! - `while`, range-`for`, and `for ... in list` loops are analyzed only with
 //!   explicit `invariant` clauses; entry and preservation obligations are
@@ -570,14 +574,25 @@ fn list_index_bound(list: &ListVal, index: usize, bounds: &mut Vec<BF>) -> Optio
     Some(())
 }
 
-fn eval_expr(expr: &Expr, env: &BTreeMap<u32, Sym>, bounds: &mut Vec<BF>) -> Option<Sym> {
+fn fresh_id(fresh: &mut u32) -> LinVar {
+    let id = *fresh;
+    *fresh = fresh.wrapping_add(1);
+    id as LinVar
+}
+
+fn eval_expr(
+    expr: &Expr,
+    env: &BTreeMap<u32, Sym>,
+    bounds: &mut Vec<BF>,
+    fresh: &mut u32,
+) -> Option<Sym> {
     match &expr.kind {
         ExprKind::Int(value) => Some(Sym::Int(Lin::constant(*value as i128))),
         ExprKind::Bool(value) => Some(Sym::Bool(BF::Const(*value))),
         ExprKind::Local(id) => env.get(&(*id as u32)).cloned(),
         ExprKind::Call { callee, args } => {
             if matches!(callee, Callee::Len) && args.len() == 1 {
-                return match eval_expr(&args[0], env, bounds)? {
+                return match eval_expr(&args[0], env, bounds, fresh)? {
                     Sym::List(list) => Some(Sym::Int(list.len)),
                     Sym::Str(value) => Some(Sym::Int(value.len)),
                     _ => None,
@@ -589,7 +604,7 @@ fn eval_expr(expr: &Expr, env: &BTreeMap<u32, Sym>, bounds: &mut Vec<BF>) -> Opt
             if items.iter().all(expr_has_no_user_call) {
                 let values = items
                     .iter()
-                    .map(|item| eval_expr(item, env, bounds))
+                    .map(|item| eval_expr(item, env, bounds, fresh))
                     .collect();
                 Some(Sym::List(ListVal {
                     len: Lin::constant(items.len() as i128),
@@ -602,7 +617,7 @@ fn eval_expr(expr: &Expr, env: &BTreeMap<u32, Sym>, bounds: &mut Vec<BF>) -> Opt
             }
         }
         ExprKind::Unary { op, expr } => {
-            let inner = eval_expr(expr, env, bounds)?;
+            let inner = eval_expr(expr, env, bounds, fresh)?;
             match (op, inner) {
                 (UnaryOp::Neg, Sym::Int(lin)) => Some(Sym::Int(lin.neg()?)),
                 (UnaryOp::Not, Sym::Bool(bf)) => Some(Sym::Bool(bf_not(bf))),
@@ -612,13 +627,13 @@ fn eval_expr(expr: &Expr, env: &BTreeMap<u32, Sym>, bounds: &mut Vec<BF>) -> Opt
         ExprKind::Binary { op, lhs, rhs } => {
             if matches!(op, BinOp::And | BinOp::Or) {
                 let mut left_bounds = Vec::new();
-                let left = eval_expr(lhs, env, &mut left_bounds)?;
+                let left = eval_expr(lhs, env, &mut left_bounds, fresh)?;
                 bounds.extend(left_bounds);
                 let Sym::Bool(left_bf) = left else {
                     return None;
                 };
                 let mut right_bounds = Vec::new();
-                let right = eval_expr(rhs, env, &mut right_bounds)?;
+                let right = eval_expr(rhs, env, &mut right_bounds, fresh)?;
                 for bound in right_bounds {
                     let implied = if matches!(op, BinOp::And) {
                         bf_or(vec![bf_not(left_bf.clone()), bound])
@@ -627,11 +642,11 @@ fn eval_expr(expr: &Expr, env: &BTreeMap<u32, Sym>, bounds: &mut Vec<BF>) -> Opt
                     };
                     bounds.push(implied);
                 }
-                eval_binary(*op, Sym::Bool(left_bf), right)
+                eval_binary(*op, Sym::Bool(left_bf), right, bounds, fresh)
             } else {
-                let left = eval_expr(lhs, env, bounds)?;
-                let right = eval_expr(rhs, env, bounds)?;
-                eval_binary(*op, left, right)
+                let left = eval_expr(lhs, env, bounds, fresh)?;
+                let right = eval_expr(rhs, env, bounds, fresh)?;
+                eval_binary(*op, left, right, bounds, fresh)
             }
         }
         ExprKind::EnumLit {
@@ -641,26 +656,26 @@ fn eval_expr(expr: &Expr, env: &BTreeMap<u32, Sym>, bounds: &mut Vec<BF>) -> Opt
             disc: None,
             fields: fields
                 .iter()
-                .map(|field| eval_expr(field, env, bounds))
+                .map(|field| eval_expr(field, env, bounds, fresh))
                 .collect(),
         })),
         ExprKind::StructLit { fields, .. } => Some(Sym::Struct(StructVal {
             fields: fields
                 .iter()
-                .map(|field| eval_expr(field, env, bounds))
+                .map(|field| eval_expr(field, env, bounds, fresh))
                 .collect(),
         })),
         ExprKind::Field { base, field } => {
-            let Sym::Struct(value) = eval_expr(base, env, bounds)? else {
+            let Sym::Struct(value) = eval_expr(base, env, bounds, fresh)? else {
                 return None;
             };
             value.fields.get(*field)?.clone()
         }
         ExprKind::Index { base, index } => {
-            let Sym::List(list) = eval_expr(base, env, bounds)? else {
+            let Sym::List(list) = eval_expr(base, env, bounds, fresh)? else {
                 return None;
             };
-            let Sym::Int(value) = eval_expr(index, env, bounds)? else {
+            let Sym::Int(value) = eval_expr(index, env, bounds, fresh)? else {
                 return None;
             };
             let index = value.constant_value()?;
@@ -686,7 +701,7 @@ fn eval_expr(expr: &Expr, env: &BTreeMap<u32, Sym>, bounds: &mut Vec<BF>) -> Opt
             len: Lin::constant(value.len() as i128),
             content: Some(value.clone()),
         })),
-        ExprKind::Clone { expr } => eval_expr(expr, env, bounds),
+        ExprKind::Clone { expr } => eval_expr(expr, env, bounds, fresh),
         ExprKind::ReverseCall { .. } => None,
     }
 }
@@ -791,7 +806,60 @@ fn list_param_elem_var(len: &Lin, index: usize) -> Option<LinVar> {
     path_id(offset, &[])
 }
 
-fn eval_binary(op: BinOp, left: Sym, right: Sym) -> Option<Sym> {
+fn eval_divmod(
+    dividend: Lin,
+    divisor: Lin,
+    quotient: bool,
+    bounds: &mut Vec<BF>,
+    fresh: &mut u32,
+) -> Option<Lin> {
+    let divisor = divisor.constant_value()?;
+    if divisor == 0 {
+        return None;
+    }
+    if divisor == 1 {
+        return Some(if quotient { dividend } else { Lin::constant(0) });
+    }
+    if divisor == -1 {
+        return Some(if quotient {
+            dividend.neg()?
+        } else {
+            Lin::constant(0)
+        });
+    }
+    if let Some(value) = dividend.constant_value() {
+        let result = if quotient {
+            value / divisor
+        } else {
+            value % divisor
+        };
+        return Some(Lin::constant(result));
+    }
+    let q = Lin::var(fresh_id(fresh));
+    let r = Lin::var(fresh_id(fresh));
+    let scaled = q.scale(divisor)?;
+    let diff = r.clone().sub(&dividend)?.add(&scaled)?;
+    bounds.push(bf_le(diff.clone()));
+    bounds.push(bf_le(diff.neg()?));
+    let max_rem = divisor.abs().checked_sub(1)?;
+    bounds.push(bf_le(r.clone().add_const(-max_rem)?));
+    bounds.push(bf_le(r.neg()?.add_const(-max_rem)?));
+    let dividend_negative = bf_le(dividend.clone().add_const(1)?);
+    let remainder_nonnegative = bf_le(r.neg()?);
+    bounds.push(bf_or(vec![dividend_negative, remainder_nonnegative]));
+    let dividend_positive = bf_not(bf_le(dividend.clone()));
+    let remainder_nonpositive = bf_le(r.clone());
+    bounds.push(bf_or(vec![dividend_positive, remainder_nonpositive]));
+    Some(if quotient { q } else { r })
+}
+
+fn eval_binary(
+    op: BinOp,
+    left: Sym,
+    right: Sym,
+    bounds: &mut Vec<BF>,
+    fresh: &mut u32,
+) -> Option<Sym> {
     match op {
         BinOp::Add => match (left, right) {
             (Sym::Int(a), Sym::Int(b)) => Some(Sym::Int(a.add(&b)?)),
@@ -815,18 +883,11 @@ fn eval_binary(op: BinOp, left: Sym, right: Sym) -> Option<Sym> {
             _ => None,
         },
         BinOp::Div => match (left, right) {
-            (Sym::Int(a), Sym::Int(b)) => match b.constant_value()? {
-                1 => Some(Sym::Int(a)),
-                -1 => Some(Sym::Int(a.neg()?)),
-                _ => None,
-            },
+            (Sym::Int(a), Sym::Int(b)) => Some(Sym::Int(eval_divmod(a, b, true, bounds, fresh)?)),
             _ => None,
         },
         BinOp::Mod => match (left, right) {
-            (Sym::Int(_), Sym::Int(b)) => match b.constant_value()? {
-                1 | -1 => Some(Sym::Int(Lin::constant(0))),
-                _ => None,
-            },
+            (Sym::Int(a), Sym::Int(b)) => Some(Sym::Int(eval_divmod(a, b, false, bounds, fresh)?)),
             _ => None,
         },
         BinOp::And => match (left, right) {
@@ -903,17 +964,18 @@ fn place_chain(
     expr: &Expr,
     env: &BTreeMap<u32, Sym>,
     bounds: &mut Vec<BF>,
+    fresh: &mut u32,
 ) -> Option<(u32, Vec<PlaceStep>)> {
     match &expr.kind {
         ExprKind::Local(id) => Some((*id as u32, Vec::new())),
         ExprKind::Field { base, field } => {
-            let (root, mut path) = place_chain(base, env, bounds)?;
+            let (root, mut path) = place_chain(base, env, bounds, fresh)?;
             path.push(PlaceStep::Field(*field));
             Some((root, path))
         }
         ExprKind::Index { base, index } => {
-            let (root, mut path) = place_chain(base, env, bounds)?;
-            let Sym::Int(value) = eval_expr(index, env, bounds)? else {
+            let (root, mut path) = place_chain(base, env, bounds, fresh)?;
+            let Sym::Int(value) = eval_expr(index, env, bounds, fresh)? else {
                 return None;
             };
             let value = value.constant_value()?;
@@ -927,7 +989,12 @@ fn place_chain(
     }
 }
 
-fn read_place_path(sym: &Sym, path: &[PlaceStep], bounds: &mut Vec<BF>) -> Option<Sym> {
+fn read_place_path(
+    sym: &Sym,
+    path: &[PlaceStep],
+    bounds: &mut Vec<BF>,
+    fresh: &mut u32,
+) -> Option<Sym> {
     let Some((step, rest)) = path.split_first() else {
         return Some(sym.clone());
     };
@@ -937,7 +1004,7 @@ fn read_place_path(sym: &Sym, path: &[PlaceStep], bounds: &mut Vec<BF>) -> Optio
                 return None;
             };
             let field = container.fields.get(*index)?.clone()?;
-            read_place_path(&field, rest, bounds)
+            read_place_path(&field, rest, bounds, fresh)
         }
         PlaceStep::Index(index) => {
             let Sym::List(list) = sym else {
@@ -946,21 +1013,27 @@ fn read_place_path(sym: &Sym, path: &[PlaceStep], bounds: &mut Vec<BF>) -> Optio
             if let Some(items) = list.items.as_ref() {
                 let item = items.get(*index)?.clone()?;
                 list_index_bound(list, *index, bounds)?;
-                return read_place_path(&item, rest, bounds);
+                return read_place_path(&item, rest, bounds, fresh);
             }
             if let Some(value) = list.writes.get(index) {
                 list_index_bound(list, *index, bounds)?;
-                return read_place_path(value, rest, bounds);
+                return read_place_path(value, rest, bounds, fresh);
             }
             let var = list_param_elem_var(&list.len, *index)?;
             let element = list_param_elem_value(list, var)?;
             list_index_bound(list, *index, bounds)?;
-            read_place_path(&element, rest, bounds)
+            read_place_path(&element, rest, bounds, fresh)
         }
     }
 }
 
-fn write_place_path(sym: &mut Sym, path: &[PlaceStep], value: Sym, bounds: &mut Vec<BF>) -> bool {
+fn write_place_path(
+    sym: &mut Sym,
+    path: &[PlaceStep],
+    value: Sym,
+    bounds: &mut Vec<BF>,
+    fresh: &mut u32,
+) -> bool {
     let Some((step, rest)) = path.split_first() else {
         *sym = value;
         return true;
@@ -976,7 +1049,7 @@ fn write_place_path(sym: &mut Sym, path: &[PlaceStep], value: Sym, bounds: &mut 
             let Some(inner) = slot else {
                 return false;
             };
-            write_place_path(inner, rest, value, bounds)
+            write_place_path(inner, rest, value, bounds, fresh)
         }
         PlaceStep::Index(index) => {
             let Sym::List(list) = sym else {
@@ -989,7 +1062,7 @@ fn write_place_path(sym: &mut Sym, path: &[PlaceStep], value: Sym, bounds: &mut 
                 let Some(inner) = slot else {
                     return false;
                 };
-                return write_place_path(inner, rest, value, bounds);
+                return write_place_path(inner, rest, value, bounds, fresh);
             }
             let Some(var) = list_param_elem_var(&list.len, *index) else {
                 return false;
@@ -1011,7 +1084,7 @@ fn write_place_path(sym: &mut Sym, path: &[PlaceStep], value: Sym, bounds: &mut 
             let Some(mut element) = current else {
                 return false;
             };
-            if !write_place_path(&mut element, rest, value, bounds) {
+            if !write_place_path(&mut element, rest, value, bounds, fresh) {
                 return false;
             }
             list.writes.insert(*index, element);
@@ -1067,9 +1140,10 @@ fn eval_loop_cond(
     cond: &LoopCondition<'_>,
     env: &BTreeMap<u32, Sym>,
     bounds: &mut Vec<BF>,
+    fresh: &mut u32,
 ) -> Option<Sym> {
     match cond {
-        LoopCondition::While(expr) => match eval_expr(expr, env, bounds)? {
+        LoopCondition::While(expr) => match eval_expr(expr, env, bounds, fresh)? {
             Sym::Bool(bf) => Some(Sym::Bool(bf)),
             _ => None,
         },
@@ -1077,13 +1151,19 @@ fn eval_loop_cond(
             let Sym::Int(index) = env.get(var)?.clone() else {
                 return None;
             };
-            eval_binary(BinOp::Lt, Sym::Int(index), end.clone())
+            eval_binary(BinOp::Lt, Sym::Int(index), end.clone(), bounds, fresh)
         }
         LoopCondition::ForList { index, len, .. } => {
             let Sym::Int(index) = env.get(index)?.clone() else {
                 return None;
             };
-            eval_binary(BinOp::Lt, Sym::Int(index), Sym::Int(len.clone()))
+            eval_binary(
+                BinOp::Lt,
+                Sym::Int(index),
+                Sym::Int(len.clone()),
+                bounds,
+                fresh,
+            )
         }
     }
 }
@@ -1224,7 +1304,9 @@ impl<'a> ExecCtx<'a> {
                 continue;
             }
             let mut bounds = Vec::new();
-            let Some(Sym::Enum(value)) = eval_expr(scrutinee, &state.env, &mut bounds) else {
+            let Some(Sym::Enum(value)) =
+                eval_expr(scrutinee, &state.env, &mut bounds, &mut self.fresh)
+            else {
                 normal.push(state.unknown());
                 continue;
             };
@@ -1309,7 +1391,7 @@ impl<'a> ExecCtx<'a> {
                         continue;
                     }
                     let mut bounds = Vec::new();
-                    match eval_expr(expr, &state.env, &mut bounds) {
+                    match eval_expr(expr, &state.env, &mut bounds, &mut self.fresh) {
                         Some(sym) => {
                             apply_bounds(&mut state, bounds);
                             state.env.insert(*local as u32, sym);
@@ -1334,14 +1416,18 @@ impl<'a> ExecCtx<'a> {
                         continue;
                     }
                     let mut bounds = Vec::new();
-                    let Some(value_sym) = eval_expr(value, &state.env, &mut bounds) else {
+                    let Some(value_sym) =
+                        eval_expr(value, &state.env, &mut bounds, &mut self.fresh)
+                    else {
                         if let Some(root) = target.place_root_local() {
                             state.env.remove(&root);
                         }
                         normal.push(state.unknown());
                         continue;
                     };
-                    let Some((root, path)) = place_chain(target, &state.env, &mut bounds) else {
+                    let Some((root, path)) =
+                        place_chain(target, &state.env, &mut bounds, &mut self.fresh)
+                    else {
                         if let Some(root) = target.place_root_local() {
                             state.env.remove(&root);
                         }
@@ -1354,7 +1440,8 @@ impl<'a> ExecCtx<'a> {
                         continue;
                     }
                     let updated = state.env.get(&root).cloned().and_then(|mut base| {
-                        write_place_path(&mut base, &path, value_sym, &mut bounds).then_some(base)
+                        write_place_path(&mut base, &path, value_sym, &mut bounds, &mut self.fresh)
+                            .then_some(base)
                     });
                     match updated {
                         Some(base) => {
@@ -1390,12 +1477,13 @@ impl<'a> ExecCtx<'a> {
                             continue;
                         };
                         let mut bounds = Vec::new();
-                        let Some(rhs) = eval_expr(value, &state.env, &mut bounds) else {
+                        let Some(rhs) = eval_expr(value, &state.env, &mut bounds, &mut self.fresh)
+                        else {
                             state.env.remove(&id);
                             normal.push(state.unknown());
                             continue;
                         };
-                        match eval_binary(*op, old, rhs) {
+                        match eval_binary(*op, old, rhs, &mut bounds, &mut self.fresh) {
                             Some(sym) => {
                                 apply_bounds(&mut state, bounds);
                                 state.env.insert(id, sym);
@@ -1412,14 +1500,17 @@ impl<'a> ExecCtx<'a> {
                     // symbolic indices and unmodeled places stay `unknown`
                     // (D055/D058).
                     let mut bounds = Vec::new();
-                    let Some(rhs) = eval_expr(value, &state.env, &mut bounds) else {
+                    let Some(rhs) = eval_expr(value, &state.env, &mut bounds, &mut self.fresh)
+                    else {
                         if let Some(root) = target.place_root_local() {
                             state.env.remove(&root);
                         }
                         normal.push(state.unknown());
                         continue;
                     };
-                    let Some((root, path)) = place_chain(target, &state.env, &mut bounds) else {
+                    let Some((root, path)) =
+                        place_chain(target, &state.env, &mut bounds, &mut self.fresh)
+                    else {
                         if let Some(root) = target.place_root_local() {
                             state.env.remove(&root);
                         }
@@ -1432,9 +1523,10 @@ impl<'a> ExecCtx<'a> {
                         continue;
                     }
                     let updated = state.env.get(&root).cloned().and_then(|mut base| {
-                        let old = read_place_path(&base, &path, &mut bounds)?;
-                        let result = eval_binary(*op, old, rhs)?;
-                        write_place_path(&mut base, &path, result, &mut bounds).then_some(base)
+                        let old = read_place_path(&base, &path, &mut bounds, &mut self.fresh)?;
+                        let result = eval_binary(*op, old, rhs, &mut bounds, &mut self.fresh)?;
+                        write_place_path(&mut base, &path, result, &mut bounds, &mut self.fresh)
+                            .then_some(base)
                     });
                     match updated {
                         Some(base) => {
@@ -1472,25 +1564,26 @@ impl<'a> ExecCtx<'a> {
                         }
                     };
                     let mut bounds = Vec::new();
-                    let Some((root_a, path_a)) = place_chain(first, &state.env, &mut bounds) else {
-                        remove_roots(&mut state);
-                        normal.push(state.unknown());
-                        continue;
-                    };
-                    let Some((root_b, path_b)) = place_chain(second, &state.env, &mut bounds)
+                    let Some((root_a, path_a)) =
+                        place_chain(first, &state.env, &mut bounds, &mut self.fresh)
                     else {
                         remove_roots(&mut state);
                         normal.push(state.unknown());
                         continue;
                     };
-                    let first_sym = state
-                        .env
-                        .get(&root_a)
-                        .and_then(|base| read_place_path(base, &path_a, &mut bounds));
-                    let second_sym = state
-                        .env
-                        .get(&root_b)
-                        .and_then(|base| read_place_path(base, &path_b, &mut bounds));
+                    let Some((root_b, path_b)) =
+                        place_chain(second, &state.env, &mut bounds, &mut self.fresh)
+                    else {
+                        remove_roots(&mut state);
+                        normal.push(state.unknown());
+                        continue;
+                    };
+                    let first_sym = state.env.get(&root_a).and_then(|base| {
+                        read_place_path(base, &path_a, &mut bounds, &mut self.fresh)
+                    });
+                    let second_sym = state.env.get(&root_b).and_then(|base| {
+                        read_place_path(base, &path_b, &mut bounds, &mut self.fresh)
+                    });
                     let (Some(left), Some(right)) = (first_sym, second_sym) else {
                         remove_roots(&mut state);
                         normal.push(state.unknown());
@@ -1505,7 +1598,7 @@ impl<'a> ExecCtx<'a> {
                             ok = false;
                             break;
                         };
-                        if !write_place_path(&mut base, path, value, &mut bounds) {
+                        if !write_place_path(&mut base, path, value, &mut bounds, &mut self.fresh) {
                             ok = false;
                             break;
                         }
@@ -1543,7 +1636,7 @@ impl<'a> ExecCtx<'a> {
                     let mut bounds = Vec::new();
                     let mut results = Vec::with_capacity(values.len());
                     for value in values {
-                        match eval_expr(value, &state.env, &mut bounds) {
+                        match eval_expr(value, &state.env, &mut bounds, &mut self.fresh) {
                             Some(sym) => results.push(sym),
                             None => {
                                 valid = false;
@@ -1554,7 +1647,7 @@ impl<'a> ExecCtx<'a> {
                     let mut places = Vec::with_capacity(targets.len());
                     if valid {
                         for target in targets {
-                            match place_chain(target, &state.env, &mut bounds) {
+                            match place_chain(target, &state.env, &mut bounds, &mut self.fresh) {
                                 Some(place) => places.push(place),
                                 None => {
                                     valid = false;
@@ -1578,7 +1671,7 @@ impl<'a> ExecCtx<'a> {
                             ok = false;
                             break;
                         };
-                        if !write_place_path(&mut base, &path, sym, &mut bounds) {
+                        if !write_place_path(&mut base, &path, sym, &mut bounds, &mut self.fresh) {
                             ok = false;
                             break;
                         }
@@ -1615,7 +1708,7 @@ impl<'a> ExecCtx<'a> {
                         if let ExprKind::Call { args, .. } = &expr.kind {
                             let mut bounds = Vec::new();
                             for arg in args {
-                                let _ = eval_expr(arg, &state.env, &mut bounds);
+                                let _ = eval_expr(arg, &state.env, &mut bounds, &mut self.fresh);
                             }
                             apply_bounds(&mut state, bounds);
                         }
@@ -1634,7 +1727,7 @@ impl<'a> ExecCtx<'a> {
                     if let Some(expr) = value {
                         if state.ok {
                             let mut bounds = Vec::new();
-                            match eval_expr(expr, &state.env, &mut bounds) {
+                            match eval_expr(expr, &state.env, &mut bounds, &mut self.fresh) {
                                 Some(sym) => {
                                     apply_bounds(&mut state, bounds);
                                     if let Some(result_local) = self.function.result_local {
@@ -1676,7 +1769,7 @@ impl<'a> ExecCtx<'a> {
                         continue;
                     }
                     let mut bounds = Vec::new();
-                    match eval_expr(cond, &state.env, &mut bounds) {
+                    match eval_expr(cond, &state.env, &mut bounds, &mut self.fresh) {
                         Some(Sym::Bool(bf)) => {
                             let mut base = state;
                             apply_bounds(&mut base, bounds);
@@ -1756,8 +1849,8 @@ impl<'a> ExecCtx<'a> {
                         continue;
                     }
                     let mut bounds = Vec::new();
-                    let start_sym = eval_expr(start, &state.env, &mut bounds);
-                    let end_sym = eval_expr(end, &state.env, &mut bounds);
+                    let start_sym = eval_expr(start, &state.env, &mut bounds, &mut self.fresh);
+                    let end_sym = eval_expr(end, &state.env, &mut bounds, &mut self.fresh);
                     let (Some(Sym::Int(start_sym)), Some(Sym::Int(end_sym))) = (start_sym, end_sym)
                     else {
                         normal.push(state.unknown());
@@ -1796,7 +1889,9 @@ impl<'a> ExecCtx<'a> {
                         continue;
                     }
                     let mut bounds = Vec::new();
-                    let Some(Sym::List(list)) = eval_expr(iterable, &state.env, &mut bounds) else {
+                    let Some(Sym::List(list)) =
+                        eval_expr(iterable, &state.env, &mut bounds, &mut self.fresh)
+                    else {
                         normal.push(state.unknown());
                         continue;
                     };
@@ -1848,7 +1943,7 @@ impl<'a> ExecCtx<'a> {
                         continue;
                     }
                     let mut bounds = Vec::new();
-                    match eval_expr(cond, &state.env, &mut bounds) {
+                    match eval_expr(cond, &state.env, &mut bounds, &mut self.fresh) {
                         Some(Sym::Bool(bf)) => {
                             apply_bounds(&mut state, bounds);
                             state.path = bf_and(vec![state.path, bf]);
@@ -1879,7 +1974,12 @@ impl<'a> ExecCtx<'a> {
         let mut entry_invariants = Vec::new();
         let mut entry_bounds = Vec::new();
         for invariant in invariants {
-            match eval_expr(&invariant.expr, &state.env, &mut entry_bounds) {
+            match eval_expr(
+                &invariant.expr,
+                &state.env,
+                &mut entry_bounds,
+                &mut self.fresh,
+            ) {
                 Some(Sym::Bool(bf)) => entry_invariants.push(bf),
                 _ => {
                     entry_ok = false;
@@ -1932,13 +2032,18 @@ impl<'a> ExecCtx<'a> {
         let mut havoc_invariants = Vec::new();
         let mut havoc_bounds = Vec::new();
         for invariant in invariants {
-            match eval_expr(&invariant.expr, &havoc_env, &mut havoc_bounds) {
+            match eval_expr(
+                &invariant.expr,
+                &havoc_env,
+                &mut havoc_bounds,
+                &mut self.fresh,
+            ) {
                 Some(Sym::Bool(bf)) => havoc_invariants.push(bf),
                 _ => return vec![state.unknown()],
             }
         }
         let mut cond_bounds = Vec::new();
-        let cond_bf = match eval_loop_cond(cond, &havoc_env, &mut cond_bounds) {
+        let cond_bf = match eval_loop_cond(cond, &havoc_env, &mut cond_bounds, &mut self.fresh) {
             Some(Sym::Bool(bf)) => bf,
             _ => return vec![state.unknown()],
         };
@@ -1990,7 +2095,12 @@ impl<'a> ExecCtx<'a> {
             }
             let mut invariant_bounds = Vec::new();
             for invariant in invariants {
-                match eval_expr(&invariant.expr, &end_state.env, &mut invariant_bounds) {
+                match eval_expr(
+                    &invariant.expr,
+                    &end_state.env,
+                    &mut invariant_bounds,
+                    &mut self.fresh,
+                ) {
                     Some(Sym::Bool(bf)) => {
                         let assumptions =
                             with_assumption_bounds(&self.requires_assumptions, &invariant_bounds);
@@ -2009,7 +2119,12 @@ impl<'a> ExecCtx<'a> {
             if break_ok {
                 let mut invariant_bounds = Vec::new();
                 for invariant in invariants {
-                    match eval_expr(&invariant.expr, &break_state.env, &mut invariant_bounds) {
+                    match eval_expr(
+                        &invariant.expr,
+                        &break_state.env,
+                        &mut invariant_bounds,
+                        &mut self.fresh,
+                    ) {
                         Some(Sym::Bool(bf)) => {
                             let assumptions = with_assumption_bounds(
                                 &self.requires_assumptions,
@@ -2198,7 +2313,9 @@ fn analyze_function<'a>(function: &'a Function, defs: TypeDefs<'a>) -> FunctionA
     let mut assumptions = BF::Const(true);
     for clause in &function.requires {
         let mut bounds = Vec::new();
-        if let Some(Sym::Bool(bf)) = eval_expr(&clause.expr, &initial_env, &mut bounds) {
+        if let Some(Sym::Bool(bf)) =
+            eval_expr(&clause.expr, &initial_env, &mut bounds, &mut ctx.fresh)
+        {
             assumptions = bf_and(vec![assumptions, bf]);
             if !bounds.is_empty() {
                 assumptions = bf_and(vec![assumptions, bf_and(bounds)]);
@@ -2232,7 +2349,7 @@ fn analyze_function<'a>(function: &'a Function, defs: TypeDefs<'a>) -> FunctionA
                 continue;
             }
             let mut bounds = Vec::new();
-            match eval_expr(&clause.expr, &state.env, &mut bounds) {
+            match eval_expr(&clause.expr, &state.env, &mut bounds, &mut ctx.fresh) {
                 Some(Sym::Bool(bf)) => {
                     let assumptions = with_assumption_bounds(&ctx.requires_assumptions, &bounds);
                     match check_valid(&assumptions, &state.path, &bf) {

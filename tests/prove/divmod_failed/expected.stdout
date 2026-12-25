@@ -1,3 +1,10 @@
 wrong_div: ensures `result == x + 1`: failed
 wrong_mod: ensures `result == 1`: failed
-summary: 0 proved, 2 failed, 0 unknown
+div_two: ensures `result >= 0`: failed
+mod_three: ensures `result >= 0`: failed
+wrong_mod_sign: ensures `result >= 0`: failed
+wrong_div_two: ensures `result == x`: failed
+wrong_div_identity: ensures `result == true`: failed
+wrong_mod_bound: ensures `result <= 1`: failed
+wrong_div_neg: ensures `result >= 1`: failed
+summary: 0 proved, 9 failed, 0 unknown

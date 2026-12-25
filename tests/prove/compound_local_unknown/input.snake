@@ -1,7 +1,7 @@
-def compound_div(x: Int) -> Int:
+def compound_div_param(x: Int, y: Int) -> Int:
     ensures result >= 0
-    x /= 2
+    x /= y
     return x
 
 def main():
-    print(compound_div(4))
+    print(compound_div_param(4, 2))

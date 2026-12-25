@@ -1,11 +1,11 @@
-def mod_len(x: Int) -> Int:
-    ensures x % 2 == 0
-    return x % 2
+def mod_len(x: Int, y: Int) -> Int:
+    ensures x % y == 0
+    return x % y
 
 def symbolic_index(xs: List[Int], i: Int) -> Int:
     ensures len(xs) >= 0
     return xs[i]
 
 def main():
-    print(mod_len(4))
+    print(mod_len(4, 2))
     print(symbolic_index([1, 2], 0))

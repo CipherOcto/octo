@@ -22,6 +22,73 @@ def literal_div() -> Int:
     ensures result == 5
     return 5 / 1
 
+def div_two_nonneg(x: Int) -> Int:
+    requires x >= 0
+    ensures result >= 0
+    return x / 2
+
+def div_two_floor(x: Int) -> Int:
+    requires x >= 0
+    ensures result * 2 <= x
+    return x / 2
+
+def div_two_trunc(x: Int) -> Int:
+    requires x >= 0
+    ensures x - result * 2 <= 1
+    return x / 2
+
+def mod_two_bounds(x: Int) -> Int:
+    requires x >= 0
+    ensures result >= 0
+    ensures result <= 1
+    return x % 2
+
+def mod_three_neg(x: Int) -> Int:
+    requires x <= 0
+    ensures result <= 0
+    ensures result >= -2
+    return x % 3
+
+def mod_neg_divisor(x: Int) -> Int:
+    requires x >= 0
+    ensures result >= 0
+    ensures result <= 2
+    return x % -3
+
+def div_neg_divisor(x: Int) -> Int:
+    requires x >= 0
+    ensures result <= 0
+    return x / -2
+
+def div_trunc_negative(x: Int) -> Int:
+    requires x <= 0
+    ensures result <= 0
+    return x / 2
+
+def constant_divs() -> Int:
+    ensures result == 3
+    return 10 / 3
+
+def constant_div_neg_dividend() -> Int:
+    ensures result == -3
+    return -7 / 2
+
+def constant_div_neg_divisor() -> Int:
+    ensures result == -3
+    return 7 / -2
+
+def constant_mod_neg_dividend() -> Int:
+    ensures result == -1
+    return -7 % 2
+
+def constant_mod_neg_divisor() -> Int:
+    ensures result == 1
+    return 7 % -2
+
+def constant_mod_both_neg() -> Int:
+    ensures result == -1
+    return -10 % -3
+
 def main():
     print(div_one(3))
     print(mod_one(3))
@@ -29,3 +96,17 @@ def main():
     print(mod_neg(3))
     print(cancel_div_neg(3))
     print(literal_div())
+    print(div_two_nonneg(4))
+    print(div_two_floor(4))
+    print(div_two_trunc(5))
+    print(mod_two_bounds(5))
+    print(mod_three_neg(-5))
+    print(mod_neg_divisor(5))
+    print(div_neg_divisor(4))
+    print(div_trunc_negative(-3))
+    print(constant_divs())
+    print(constant_div_neg_dividend())
+    print(constant_div_neg_divisor())
+    print(constant_mod_neg_dividend())
+    print(constant_mod_neg_divisor())
+    print(constant_mod_both_neg())

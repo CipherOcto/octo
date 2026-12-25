@@ -330,7 +330,9 @@ def main():
   visible verdicts `proved`, `unknown`, or `failed` for `ensures` clauses;
   `requires` clauses are assumptions. The bounded fragment covers `Int`/`Bool`
   locals and parameters, literals, unary `-`/`not`, linear `+`/`-`,
-  multiplication by a constant, division/modulo by constant `±1` (D066),
+  multiplication by a constant, division/modulo by constant `±1` (D066) or
+  other non-zero constant divisors via linear quotient/remainder constraints
+  with truncation-toward-zero sign rules (D077),
   comparisons (including `Bool ==`/`!=`), `and`/`or`, and path conditions
   from `if`/`return`. `while`,
   range-`for`, and `for ... in list` loops are analyzed only with explicit
@@ -372,10 +374,12 @@ def main():
   scrutinees (D059), string values model byte length plus concatenation
   (`len`, `+`, `+=`, D060), and `==`/`!=` is proved for literal-backed string
   contents while unknown contents stay out of fragment (D062). Loops without
-  invariants, calls, non-linear multiplication, `/`/`%` with any divisor
-  other than constant `±1` (D066), unknown-content string equality, symbolic
-  list indexing, and paths outside the D075 path bounds (or unmodeled
-  out-of-range indices) are out of fragment and yield `unknown`.
+  invariants, calls, non-linear multiplication, variable or zero `/`/`%`
+  divisors (D066/D077), unknown-content string equality, symbolic list
+  indexing, and paths outside the D075 path bounds (or unmodeled out-of-range
+  indices) are out of fragment and yield `unknown`; obligations whose proof
+  needs quotient/remainder integrality beyond solver limits also stay
+  `unknown` (D077).
   The solver is in-tree
   and deterministic (exact rational Fourier–Motzkin elimination plus
   branch-and-bound integer search with `i64` variable bounds, checked `i128`

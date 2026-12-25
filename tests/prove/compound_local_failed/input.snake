@@ -4,5 +4,11 @@ def compound_local_failed(x: Int, y: Int) -> Int:
     x += 2
     return x
 
+def compound_div_failed(x: Int) -> Int:
+    ensures result >= 0
+    x /= 2
+    return x
+
 def main():
     print(compound_local_failed(1, 4))
+    print(compound_div_failed(4))

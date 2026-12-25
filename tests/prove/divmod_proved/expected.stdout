@@ -4,4 +4,21 @@ div_neg: ensures `result == -x`: proved
 mod_neg: ensures `result == 0`: proved
 cancel_div_neg: ensures `result == 0`: proved
 literal_div: ensures `result == 5`: proved
-summary: 6 proved, 0 failed, 0 unknown
+div_two_nonneg: ensures `result >= 0`: proved
+div_two_floor: ensures `result * 2 <= x`: proved
+div_two_trunc: ensures `x - result * 2 <= 1`: proved
+mod_two_bounds: ensures `result >= 0`: proved
+mod_two_bounds: ensures `result <= 1`: proved
+mod_three_neg: ensures `result <= 0`: proved
+mod_three_neg: ensures `result >= -2`: proved
+mod_neg_divisor: ensures `result >= 0`: proved
+mod_neg_divisor: ensures `result <= 2`: proved
+div_neg_divisor: ensures `result <= 0`: proved
+div_trunc_negative: ensures `result <= 0`: proved
+constant_divs: ensures `result == 3`: proved
+constant_div_neg_dividend: ensures `result == -3`: proved
+constant_div_neg_divisor: ensures `result == -3`: proved
+constant_mod_neg_dividend: ensures `result == -1`: proved
+constant_mod_neg_divisor: ensures `result == 1`: proved
+constant_mod_both_neg: ensures `result == -1`: proved
+summary: 23 proved, 0 failed, 0 unknown

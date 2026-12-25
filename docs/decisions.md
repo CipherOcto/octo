@@ -2849,3 +2849,40 @@ Solution implemented in the driver/compiler:
   92 UI cases, 17 run cases, 32 oracle cases, 16 trace cases, 91 prove cases).
 - **Deferred:** symbolic-index element paths, other `/`/`%` divisors,
   user-call effects, and the existing language/ABI/CI deferred items.
+
+## D077 — Proof-lite division/modulo by constant divisors — 2026-12-25 — accepted, measured
+
+- **Surface/fragment:** proof-lite now models `x / c` and `x % c` for any
+  non-zero constant `c` (in addition to constant `±1`, D066), including
+  `Int` compound `/=`, `%=`. Constant dividers and constants fold exactly
+  with truncation-toward-zero semantics (`-7 / 2 == -3`, `-7 % 2 == -1`,
+  `7 % -2 == 1`). Non-constant dividends use fresh quotient `q` and
+  remainder `r` variables with linear constraints `x = c*q + r`,
+  `|r| <= |c|-1`, and remainder sign matching the dividend (zero allowed),
+  which uniquely characterizes truncating integer division.
+- **Soundness:** constraints are added as path assumptions via the existing
+  bounds channel and apply wherever expressions are evaluated (expressions,
+  places, branches, loops, `print` arguments, `assert`, clauses/invariants).
+  Variable divisors, zero divisors, and unsupported operand shapes stay
+  `unknown`. Obligations that require deriving quotient/remainder integrality
+  from the constraints (for example `x / 2 * 2 + x % 2 - x == 0` or
+  `x / 2 == x / 2`) currently hit solver limits and report `unknown`;
+  `failed` still requires a solver-produced counterexample model.
+- **Implementation:** `crates/compiler/src/prove.rs` adds `eval_divmod` with
+  fresh quotient/remainder ids (sharing the `ExecCtx` fresh allocator) and
+  threads a `fresh` parameter through `eval_expr`, `eval_binary`,
+  `place_chain`, `read_place_path`, `write_place_path`, and `eval_loop_cond`.
+  No HIR/MIR/LLVM/interpreter/borrow-checker changes.
+- **Tests (measured 2026-12-25):** `divmod_proved` covers bounds, truncation,
+  negative dividends/divisors, and constant folds; `divmod_failed` covers
+  sign/identity/bound counterexamples; `divmod_unknown` covers variable
+  divisors, zero divisors, and solver-limit identity/consistency cases;
+  formerly unknown constant-divisor uses were retargeted to variable divisors
+  in `compound_local_unknown`, `elem_len_unknown`, `len_nonneg_unknown`,
+  `for_invariant_unknown`, and `parallel_local_unknown`, with the now-modeled
+  compound case added to `compound_local_failed`. All prove fixtures and
+  `cargo fmt --all -- --check` pass (host `clang-19`: 73 compiler unit tests,
+  92 UI cases, 17 run cases, 32 oracle cases, 16 trace cases, 91 prove cases).
+- **Deferred:** variable/zero divisors, solver integrality strengthening,
+  symbolic-index element paths, user-call effects, and the existing
+  language/ABI/CI deferred items.

@@ -1,21 +1,31 @@
-def div_two(x: Int) -> Int:
-    ensures result >= 0
-    return x / 2
-
-def mod_three(x: Int) -> Int:
-    ensures result >= 0
-    return x % 3
-
 def div_var(x: Int, y: Int) -> Int:
     ensures result >= 0
     return x / y
+
+def mod_var(x: Int, y: Int) -> Int:
+    ensures result >= 0
+    return x % y
 
 def div_zero(x: Int) -> Int:
     ensures result >= 0
     return x / 0
 
+def mod_zero(x: Int) -> Int:
+    ensures result >= 0
+    return x % 0
+
+def divmod_identity(x: Int) -> Int:
+    ensures result == 0
+    return x / 2 * 2 + x % 2 - x
+
+def div_consistency(x: Int) -> Bool:
+    ensures result == True
+    return x / 2 == x / 2
+
 def main():
-    print(div_two(4))
-    print(mod_three(5))
     print(div_var(4, 2))
+    print(mod_var(5, 2))
     print(div_zero(4))
+    print(mod_zero(4))
+    print(divmod_identity(5))
+    print(div_consistency(5))

@@ -68,7 +68,8 @@ proof-lite field-list elements (D070), and the proof-lite field-path
 encoding fix (D071), proof-lite nested-list elements and depth paths
 (D072/D073), a front-end no-panic corpus test (D074), and proof-lite
 unified mixed struct/list path symbols (D075), and proof-lite constant-index
-bounds assumptions (D076). M4
+bounds assumptions (D076), and proof-lite constant-divisor `/`/`%` modeling
+(D077). M4
 packaging and polish is complete; deferred work is tracked in
 [docs/plan.md](docs/plan.md) and [docs/handover.md](docs/handover.md).
 
@@ -292,7 +293,7 @@ snake prelude. Full decisions are in
    post-M4 directions.
 3. [docs/design.md](docs/design.md) — language, pipeline, toolchain, and
    deliberate non-goals.
-4. [docs/decisions.md](docs/decisions.md) — decision audit trail (D001–D076).
+4. [docs/decisions.md](docs/decisions.md) — decision audit trail (D001–D077).
 5. [docs/plan.md](docs/plan.md) — milestones with exit criteria.
 6. [docs/research-notes.md](docs/research-notes.md) — what was learned from the
    Blood, Rattle, Ahsare, and Rust sibling exploration that shaped the design.

@@ -129,7 +129,7 @@ M3.36/D064, proof-lite struct parameter-list elements in M3.37/D065, and
 proof-lite division/modulo by constant `±1` in M3.38/D066, and proof-lite
 non-negative length axioms in M3.39/D067, and tagged universal length
 non-negativity in M3.40/D068, and proof-lite nested struct-element fields in
-M3.41/D069, and proof-lite field-list elements in M3.42/D070, and the proof-lite field-path encoding fix in M3.43/D071, and proof-lite depth-2 nested-list elements in M3.44/D072, and proof-lite nested-list depth paths in M3.45/D073, and the front-end no-panic corpus test in M3.46/D074, and proof-lite unified mixed struct/list path symbols in M3.47/D075, and proof-lite constant-index bounds assumptions in M3.48/D076; closures
+M3.41/D069, and proof-lite field-list elements in M3.42/D070, and the proof-lite field-path encoding fix in M3.43/D071, and proof-lite depth-2 nested-list elements in M3.44/D072, and proof-lite nested-list depth paths in M3.45/D073, and the front-end no-panic corpus test in M3.46/D074, and proof-lite unified mixed struct/list path symbols in M3.47/D075, and proof-lite constant-index bounds assumptions in M3.48/D076, and proof-lite constant-divisor `/`/`%` modeling in M3.49/D077; closures
 remain deferred), as do user generics.
 
 ## M3 — Contracts and proof-lite (complete, 2026-12-24)
@@ -1176,6 +1176,24 @@ assumptions.
 - Canonical details/tests: `docs/decisions.md` D076. Deferred: symbolic-index
   element paths, other `/`/`%` divisors, user-call effects, and the existing
   language/ABI/CI deferred items.
+
+## M3.49 — Proof-lite division/modulo by constant divisors (D077) — complete
+
+Goal: model `/` and `%` by any non-zero constant divisor with
+truncation-toward-zero semantics instead of only constant `±1`.
+
+- Constant operands fold exactly; non-constant dividends get fresh quotient
+  and remainder variables constrained linearly (`x = c*q + r`, `|r| <=
+  |c|-1`, sign(remainder) matches sign(dividend) or zero). Variable and zero
+  divisors stay `unknown`; obligations needing quotient/remainder integrality
+  beyond solver limits also stay `unknown`.
+- Exit (measured 2026-12-25): expanded `divmod_proved`/`divmod_failed`/
+  `divmod_unknown`; retargeted old constant-divisor unknown cases to variable
+  divisors; host `clang-19`: 73 compiler unit tests, 92 UI cases, 17 run
+  cases, 32 oracle cases, 16 trace cases, 91 prove cases.
+- Canonical details/tests: `docs/decisions.md` D077. Deferred: variable/zero
+  divisors, solver integrality strengthening, symbolic-index element paths,
+  user-call effects, and the existing language/ABI/CI deferred items.
 
 ## M4 — Packaging and polish
 

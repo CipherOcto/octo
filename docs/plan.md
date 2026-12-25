@@ -113,8 +113,9 @@ reverse operator dispatch plus automatic `!=` in M3.17/D045, and in-place
 compound operator methods in M3.18/D046, compound-assignment binary
 fallback in M3.19/D047, and proof-lite whole-local compound/swap modeling in
 M3.20/D048, proof-lite whole-local parallel-assignment modeling in
-M3.21/D049, and boolean operator overloading in M3.22/D050; closures remain
-deferred), as do user generics.
+M3.21/D049, boolean operator overloading in M3.22/D050, and proof-lite
+range-`for` invariant modeling in M3.23/D051; closures remain deferred), as
+do user generics.
 
 ## M3 — Contracts and proof-lite (complete, 2026-12-24)
 
@@ -714,6 +715,23 @@ keeping built-in Bool short-circuit semantics and ordinary call lowering.
 - Deferred: reverse `and`/`or`, short-circuit user boolean operators,
   overloadable built-in types, reverse unary operators, traits/dynamic
   dispatch.
+
+## M3.23 — Proof-lite range-`for` loop invariants (D051) — complete
+
+Goal: extend proof-lite loop analysis from `while` to range-`for` loops with
+explicit invariants, preserving the hidden iteration-counter semantics.
+
+- Range-`for` bounds are evaluated once; body entry havocs the iteration index
+  and body-modified locals, body exit resets the visible loop variable to
+  `index + 1` for preservation, and loop exit assumes invariants and
+  `not index < end`. `for ... in list`, missing invariants, and out-of-fragment
+  bounds stay `unknown`. Canonical details: `docs/decisions.md` D051.
+- Exit (measured 2026-12-25): prove fixtures `for_invariant_proved`,
+  `for_invariant_failed`, `for_invariant_unknown`; full gate (host
+  `clang-19`): 71 compiler unit tests, 88 UI cases, 16 run cases, 31 oracle
+  cases, 15 trace cases, 27 prove cases.
+- Deferred: `for ... in list` proof-lite, `match`, field/index place updates,
+  `/`/`%`/non-linear arithmetic, strings/structs/enums, user-call effects.
 
 ## M4 — Packaging and polish
 

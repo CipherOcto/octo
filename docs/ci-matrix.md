@@ -136,6 +136,12 @@ After D050 (boolean operator overloading via `op_and`/`op_or`), the host
 `./scripts/ci.sh clang-19`; the Clang 20/23 container legs have not been
 re-measured since D046.
 
+After D051 (proof-lite range-`for` loop invariants), the host `clang-19`
+19.1.7 leg was re-measured green with 71 compiler unit tests, 88 UI cases,
+16 run cases, oracle (31 cases), trace (15 cases), prove (27 cases), plus the
+same CLI suites listed above through `./scripts/ci.sh clang-19`; the Clang
+20/23 container legs have not been re-measured since D046.
+
 `.github/workflows/ci.yml` runs the same gate on `ubuntu-24.04` with
 `apt.llvm.org/noble` packages for Clang 19, 20, and 23, Rust 1.96.0 with the
 wasm target, and Node 22. The workflow YAML was validated locally with

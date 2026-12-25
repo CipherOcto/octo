@@ -444,8 +444,9 @@ library. Unit tests live next to lexer/parser/resolver/IR code.
   `==`/`!=`, `and`/`or`, `if`/`return` path splitting, `assert` assumption).
   `requires` clauses are assumptions, not obligations. `while` loops are
   supported only with explicit invariants (entry and preservation obligations
-  proved, body havoced, invariant assumed at loop exit); loops without
-  invariants, `for` loops, `match`, calls, non-linear multiplication, `/`,
+  proved, body havoced, invariant assumed at loop exit; range-`for` loops were
+  added later in D051); loops without invariants, `for ... in list` loops,
+  `match`, calls, non-linear multiplication, `/`,
   `%`, strings, lists, structs, and enums yield `unknown`. Solver: DNF cubes
   (cap 256) over exact rational Fourier–Motzkin elimination with
   branch-and-bound integer search and `i64` variable bounds, checked `i128`
@@ -1981,3 +1982,36 @@ Solution implemented in the driver/compiler:
 - **Deferred:** reverse `and`/`or` methods, short-circuiting user boolean
   operators, overloadable built-in types, reverse unary operators, and
   traits/dynamic dispatch.
+
+## D051 — Proof-lite range-`for` loop invariants — 2026-12-25 — accepted, measured
+
+- **Surface/fragment:** proof-lite now analyzes range-`for` loops
+  (`for i in start..end:`) that have explicit `invariant` clauses. A
+  range-`for` without invariants remains `unknown`, matching `while`;
+  `for ... in list` loops and `match` remain out of fragment.
+- **Semantics:** `start` and `end` are evaluated once against the pre-loop
+  environment; non-`Int` or out-of-fragment bounds make the state unknown.
+  The loop variable is initialized to `start` for the entry invariant check.
+  The loop body is havoced with a fresh symbolic iteration index plus
+  body-modified locals, assuming the invariants and `index < end`; after a
+  normal or `continue` body exit, the modeled loop variable is reset to
+  `index + 1` regardless of body assignments to the visible loop variable
+  (matching the hidden MIR iteration counter), and preservation proves the
+  invariants at the next iteration. The captured `end` symbol is unaffected
+  by body mutations to variables used in the bound expression. Loop exit
+  assumes the invariants and `not (index < end)`; `break` handling follows
+  the existing `while` invariant rules.
+- **Implementation:** `prove.rs` generalizes `exec_while_invariants` into
+  `exec_loop_invariants` with a `LoopCondition::{While, ForRange}` enum and a
+  shared `eval_loop_cond`; no HIR/MIR/LLVM/interpreter/borrow-checker changes
+  are involved.
+- **Tests (measured 2026-12-25):** prove fixtures `for_invariant_proved`
+  (plain `sum_to` proved, loop-variable mutation ignored for iteration, and
+  once-captured `end` bound), `for_invariant_failed` (wrong postcondition
+  reported failed), and `for_invariant_unknown` (missing invariants and an
+  out-of-fragment `/` bound stay unknown); full workspace suite and
+  `cargo fmt --all -- --check` pass (host `clang-19`: 71 compiler unit tests,
+  88 UI cases, 16 run cases, 31 oracle cases, 15 trace cases, 27 prove cases).
+- **Deferred:** proof-lite modeling of `for ... in list` loops, `match`,
+  field/index place updates, `/`/`%`/non-linear arithmetic,
+  strings/structs/enums, and user-call effects.

@@ -1,0 +1,34 @@
+def sum_to(n: Int) -> Int:
+    requires n >= 0
+    ensures result == n
+    total = 0
+    for i in 0..n:
+        invariant total == i and i <= n
+        total = total + 1
+    return total
+
+def mutate_loop_var(n: Int) -> Int:
+    requires n >= 0
+    ensures result == n
+    total = 0
+    for i in 0..n:
+        invariant total == i and i <= n
+        i = 100
+        total = total + 1
+    return total
+
+def capture_end(n: Int) -> Int:
+    requires n >= 0
+    ensures result == n
+    total = 0
+    end = n
+    for i in 0..end:
+        invariant total == i and i <= n
+        end = 0
+        total = total + 1
+    return total
+
+def main():
+    print(sum_to(3))
+    print(mutate_loop_var(3))
+    print(capture_end(3))

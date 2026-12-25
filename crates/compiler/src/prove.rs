@@ -20,10 +20,12 @@
 //!   environment and then stores them left-to-right. `/`, `%`, `Str`, and
 //!   field/index places remain out of fragment (`unknown`).
 //! - `if`/`return` paths are split and tracked with path conditions.
-//! - `while` loops are analyzed only with explicit `invariant` clauses; entry
-//!   and preservation obligations are checked and the invariant is assumed on
-//!   loop exit. A loop without invariants makes the function `unknown`.
-//!   `for` loops and `match` are out of fragment (`unknown`).
+//! - `while` and range-`for` loops are analyzed only with explicit `invariant`
+//!   clauses; entry and preservation obligations are checked and the invariant
+//!   is assumed on loop exit. Range-`for` models the once-evaluated bounds and
+//!   hidden iteration counter (body assignments to the loop variable do not
+//!   affect iteration). A loop without invariants makes the function `unknown`.
+//!   `for ... in list` loops and `match` are out of fragment (`unknown`).
 //! - No external SMT solver and no floating point are used; constants and
 //!   coefficients use checked 128-bit integers and exact rationals. Solver
 //!   limits turn into `unknown` rather than an unsound answer.
@@ -467,6 +469,26 @@ struct Flow {
     continues: Vec<State>,
 }
 
+enum LoopCondition<'a> {
+    While(&'a Expr),
+    ForRange { var: u32, end: Sym },
+}
+
+fn eval_loop_cond(cond: &LoopCondition<'_>, env: &BTreeMap<u32, Sym>) -> Option<Sym> {
+    match cond {
+        LoopCondition::While(expr) => match eval_expr(expr, env)? {
+            Sym::Bool(bf) => Some(Sym::Bool(bf)),
+            _ => None,
+        },
+        LoopCondition::ForRange { var, end } => {
+            let Sym::Int(index) = env.get(var)?.clone() else {
+                return None;
+            };
+            eval_binary(BinOp::Lt, Sym::Int(index), end.clone())
+        }
+    }
+}
+
 struct ExecCtx<'a> {
     function: &'a Function,
     requires_assumptions: BF,
@@ -806,16 +828,56 @@ impl<'a> ExecCtx<'a> {
                         ..Flow::default()
                     };
                 }
+                let cond = LoopCondition::While(cond);
                 let mut normal = Vec::new();
                 for state in states {
-                    normal.extend(self.exec_while_invariants(cond, invariants, body, state));
+                    normal.extend(self.exec_loop_invariants(&cond, invariants, body, state));
                 }
                 Flow {
                     normal,
                     ..Flow::default()
                 }
             }
-            Stmt::For { .. } | Stmt::ForList { .. } | Stmt::Match { .. } => Flow {
+            Stmt::For {
+                var,
+                start,
+                end,
+                invariants,
+                body,
+                ..
+            } => {
+                if invariants.is_empty() {
+                    return Flow {
+                        normal: states.into_iter().map(State::unknown).collect(),
+                        ..Flow::default()
+                    };
+                }
+                let mut normal = Vec::new();
+                for mut state in states {
+                    if !state.ok {
+                        normal.push(state);
+                        continue;
+                    }
+                    let start_sym = eval_expr(start, &state.env);
+                    let end_sym = eval_expr(end, &state.env);
+                    let (Some(Sym::Int(start_sym)), Some(Sym::Int(end_sym))) = (start_sym, end_sym)
+                    else {
+                        normal.push(state.unknown());
+                        continue;
+                    };
+                    state.env.insert(*var as u32, Sym::Int(start_sym));
+                    let cond = LoopCondition::ForRange {
+                        var: *var as u32,
+                        end: Sym::Int(end_sym),
+                    };
+                    normal.extend(self.exec_loop_invariants(&cond, invariants, body, state));
+                }
+                Flow {
+                    normal,
+                    ..Flow::default()
+                }
+            }
+            Stmt::ForList { .. } | Stmt::Match { .. } => Flow {
                 normal: states.into_iter().map(State::unknown).collect(),
                 ..Flow::default()
             },
@@ -850,9 +912,9 @@ impl<'a> ExecCtx<'a> {
         }
     }
 
-    fn exec_while_invariants(
+    fn exec_loop_invariants(
         &mut self,
-        cond: &Expr,
+        cond: &LoopCondition<'_>,
         invariants: &[crate::hir::Clause],
         body: &[Stmt],
         state: State,
@@ -885,6 +947,9 @@ impl<'a> ExecCtx<'a> {
 
         let mut modified = BTreeSet::new();
         collect_modified_stmts(body, &mut modified);
+        if let LoopCondition::ForRange { var, .. } = cond {
+            modified.insert(*var);
+        }
         let mut havoc_env = state.env.clone();
         for id in modified {
             if let Some(current) = havoc_env.get(&id).cloned() {
@@ -892,6 +957,16 @@ impl<'a> ExecCtx<'a> {
                 havoc_env.insert(id, fresh);
             }
         }
+        // Range-for advances a hidden counter independent of the visible loop
+        // variable, so remember the arbitrary iteration index before the body
+        // can overwrite the visible variable.
+        let for_counter = match cond {
+            LoopCondition::ForRange { var, .. } => match havoc_env.get(var).cloned() {
+                Some(Sym::Int(counter)) => Some((*var, counter)),
+                _ => return vec![state.unknown()],
+            },
+            LoopCondition::While(_) => None,
+        };
         let mut havoc_invariants = Vec::new();
         for invariant in invariants {
             match eval_expr(&invariant.expr, &havoc_env) {
@@ -899,7 +974,7 @@ impl<'a> ExecCtx<'a> {
                 _ => return vec![state.unknown()],
             }
         }
-        let cond_bf = match eval_expr(cond, &havoc_env) {
+        let cond_bf = match eval_loop_cond(cond, &havoc_env) {
             Some(Sym::Bool(bf)) => bf,
             _ => return vec![state.unknown()],
         };
@@ -913,10 +988,23 @@ impl<'a> ExecCtx<'a> {
         };
         let body_flow = self.exec_stmts(body, vec![body_start]);
         let mut loop_ok = true;
-        for end_state in body_flow.normal.iter().chain(body_flow.continues.iter()) {
+        let mut end_states = body_flow.normal;
+        end_states.extend(body_flow.continues);
+        for mut end_state in end_states {
             if !end_state.ok {
                 loop_ok = false;
                 continue;
+            }
+            if let Some((var, ref counter)) = for_counter {
+                match counter.add_const(1) {
+                    Some(next) => {
+                        end_state.env.insert(var, Sym::Int(next));
+                    }
+                    None => {
+                        loop_ok = false;
+                        continue;
+                    }
+                }
             }
             for invariant in invariants {
                 match eval_expr(&invariant.expr, &end_state.env) {

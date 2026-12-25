@@ -330,11 +330,13 @@ def main():
   `requires` clauses are assumptions. The bounded fragment covers `Int`/`Bool`
   locals and parameters, literals, unary `-`/`not`, linear `+`/`-`,
   multiplication by a constant, comparisons (including `Bool ==`/`!=`),
-  `and`/`or`, and path conditions from `if`/`return`. `while` loops are
-  analyzed only with explicit invariants (entry and preservation obligations,
-  invariant assumed at loop exit); loops without invariants, `for` loops,
-  `match`, calls, non-linear multiplication, `/`, `%`, strings, lists, and
-  aggregates are out of fragment and yield `unknown`. The solver is in-tree
+  `and`/`or`, and path conditions from `if`/`return`. `while` and
+  range-`for` loops are analyzed only with explicit invariants (entry and
+  preservation obligations, invariant assumed at loop exit); range-`for`
+  models once-evaluated bounds and the hidden iteration counter (D051). Loops
+  without invariants, `for ... in list` loops, `match`, calls, non-linear
+  multiplication, `/`, `%`, strings, lists, and aggregates are out of fragment
+  and yield `unknown`. The solver is in-tree
   and deterministic (exact rational Fourier–Motzkin elimination plus
   branch-and-bound integer search with `i64` variable bounds, checked `i128`
   arithmetic, and expansion/node limits that return `unknown`).
@@ -1031,6 +1033,14 @@ Resolved during the post-M4 proof-lite parallel-assignment slice (rationale in
   expressions against the pre-statement environment and storing modeled
   symbols left-to-right; field/list targets and out-of-fragment values remain
   `unknown` and havoc all target roots (D049).
+
+Resolved during the post-M4 proof-lite range-`for` slice (rationale in
+`docs/decisions.md`):
+
+- Proof-lite analyzes range-`for` loops with explicit invariants, modeling
+  once-evaluated bounds and a hidden iteration counter independent of body
+  assignments to the loop variable; `for ... in list` loops and loops without
+  invariants remain `unknown` (D051).
 
 Still open for later milestones:
 

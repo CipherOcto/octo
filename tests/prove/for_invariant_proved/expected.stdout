@@ -1,0 +1,4 @@
+sum_to: ensures `result == n`: proved
+mutate_loop_var: ensures `result == n`: proved
+capture_end: ensures `result == n`: proved
+summary: 3 proved, 0 failed, 0 unknown

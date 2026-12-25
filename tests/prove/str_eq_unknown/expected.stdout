@@ -5,6 +5,7 @@ distinct_concat_eq: ensures `result == true`: unknown
 distinct_suffix_eq: ensures `result == true`: unknown
 same_len_param_eq: ensures `result == true`: unknown
 assumed_unrelated_param_eq: ensures `result == true`: unknown
+assumed_literal_other_eq: ensures `result == true`: unknown
 concat_regroup_eq: ensures `result == true`: unknown
 field_eq: ensures `result == true`: unknown
-summary: 0 proved, 0 failed, 9 unknown
+summary: 0 proved, 0 failed, 10 unknown

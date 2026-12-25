@@ -3174,3 +3174,40 @@ Solution implemented in the driver/compiler:
   boolean short-circuit, reverse in-place/unary operator methods,
   field/list-element targets for overloaded compound operators, and the
   existing language/ABI/CI deferred items.
+
+## D085 — Proof-lite literal-content conflict axioms for string origins — 2026-12-25 — accepted, measured
+
+- **Fragment:** with interned opaque predicates (D083), `requires s == "abc"`
+  constrained predicate `opaque(s, Lit("abc"))` but a later comparison
+  `s == "abd"` used independent predicate `opaque(s, Lit("abd"))`. When an
+  opaque predicate pairs a non-literal `StrOrigin` with a `Lit` origin, and
+  another predicate for the same non-literal origin pairs it with a different
+  literal string, the analyzer now adds the implication
+  `not (new AND existing)` to the path bounds. This encodes that two distinct
+  literal contents cannot both equal the same string origin; it applies to
+  concatenation origins as well (`s + "!"` against `"abc!"` vs `"abd!"`).
+- **Soundness:** actual string equality is functional on contents, so a
+  single origin cannot equal two different literal byte strings; the added
+  clauses are valid invariants, not approximations. Different literals with
+  equal lengths are handled by this axiom, different lengths already by D082
+  length equality. Opaque-counterexample downgrade (D082) still applies, so
+  equal-length unrelated or plain failed obligations remain `unknown`.
+- **Implementation:** `crates/compiler/src/prove.rs` adds
+  `Fresh::opaque_var_with_conflicts`, which interns the pair, finds existing
+  opaque predicates sharing the non-literal anchor with a different literal,
+  and returns deduplicated `not (v_new AND v_other)` constraints; `eval_binary`
+  extends the current bounds with those constraints. No HIR/MIR/LLVM/
+  interpreter/resolver/borrow changes.
+- **Tests (measured 2026-12-25):** `str_eq_proved` adds assumed literal
+  conflict `==` refutation, `!=` proof, and concatenation-origin literal
+  conflict (32 proved total); `str_eq_unknown` adds the unproved `s == "abd"`
+  under `requires s == "abc"` to verify opaque-counterexample honesty
+  (10 unknown total); `str_eq_failed` remains 6 failed. Full workspace suite
+  and `cargo fmt --all -- --check` pass (host `clang-19`: 74 compiler unit
+  tests, 96 UI cases, 19 run cases, 34 oracle cases, 18 trace cases, 94 prove
+  cases).
+- **Deferred:** content refinement beyond equal origins, length inequality,
+  and literal conflict axioms (including transitivity across distinct opaque
+  origins and literal-vs-literal cancellation), string indexing/lexicographic
+  ordering if added, and the existing proof-lite/language/ABI/CI deferred
+  items.

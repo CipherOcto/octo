@@ -395,10 +395,11 @@ def main():
   modeled as equal byte lengths plus an opaque content predicate, so
   length-implied string inequalities prove, opaque content predicates are
   keyed by canonical origin pairs so repeated and symmetric comparisons share
-  one predicate (D083), `failed` counterexamples that still depend on an
+  one predicate (D083), predicates equating one origin to distinct literal
+  contents carry conflict implications (D085), `failed` counterexamples that still depend on an
   opaque content predicate are conservatively reported `unknown`, and
   missing origins/out-of-fragment comparisons stay out of fragment
-  (D062/D080/D081/D082/D083). Loops
+  (D062/D080/D081/D082/D083/D085). Loops
   without invariants, calls, non-linear multiplication, variable or zero
   `/`/`%` divisors (D066/D077), unknown-content string equality beyond D082
   length/origin reasoning, symbolic list

@@ -134,6 +134,21 @@ def assumed_param_ne_true(s: Str, t: Str) -> Bool:
     ensures result == True
     return s != t
 
+def assumed_literal_conflict_eq(s: Str) -> Bool:
+    requires s == "abc"
+    ensures result == False
+    return s == "abd"
+
+def assumed_literal_conflict_ne(s: Str) -> Bool:
+    requires s == "abc"
+    ensures result == True
+    return s != "abd"
+
+def assumed_concat_literal_conflict(s: Str) -> Bool:
+    requires s + "!" == "abc!"
+    ensures result == False
+    return s + "!" == "abd!"
+
 def main():
     print(literal_eq())
     print(literal_ne())
@@ -164,3 +179,6 @@ def main():
     print(assumed_literal_eq("abc"))
     print(assumed_param_ne("abc", "abc"))
     print(assumed_param_ne_true("abc", "def"))
+    print(assumed_literal_conflict_eq("abc"))
+    print(assumed_literal_conflict_ne("abc"))
+    print(assumed_concat_literal_conflict("abc"))

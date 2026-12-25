@@ -34,7 +34,9 @@
 //!   `failed` counterexample that still depends on an opaque content
 //!   predicate is conservatively reported `unknown` (D082); opaque predicates
 //!   are keyed by canonical origin pairs so repeated and symmetric
-//!   comparisons share one predicate (D083).
+//!   comparisons share one predicate (D083), and predicates that equate one
+//!   origin to distinct literal contents carry conflict implications so two
+//!   different literals cannot both equal that origin (D085).
 //!   Constant-index reads of parameter lists produce deterministic
 //!   arbitrary element symbols for modeled scalar element types (D061),
 //!   `Option`/`Result`/enum elements use deterministic variant
@@ -697,6 +699,51 @@ impl Fresh {
         self.opaque.insert(key, id);
         id
     }
+
+    /// Intern an opaque predicate for `left`/`right` and return implication
+    /// constraints against existing predicates that share one non-literal
+    /// origin but compare it to a different literal string (D085). Two
+    /// distinct literal contents cannot both equal the same origin.
+    fn opaque_var_with_conflicts(
+        &mut self,
+        left: &StrOrigin,
+        right: &StrOrigin,
+    ) -> (LinVar, Vec<BF>) {
+        let var = self.opaque_var(left, right);
+        let key = if left <= right {
+            (left.clone(), right.clone())
+        } else {
+            (right.clone(), left.clone())
+        };
+        let (anchor, literal) = match &key {
+            (StrOrigin::Lit(literal), other) if !matches!(other, StrOrigin::Lit(_)) => {
+                (other, literal)
+            }
+            (other, StrOrigin::Lit(literal)) if !matches!(other, StrOrigin::Lit(_)) => {
+                (other, literal)
+            }
+            _ => return (var, Vec::new()),
+        };
+        let mut conflicts = BTreeSet::new();
+        for ((other_left, other_right), &other_var) in &self.opaque {
+            if other_var == var {
+                continue;
+            }
+            let other_literal = match (other_left, other_right) {
+                (StrOrigin::Lit(literal), other) if other == anchor => literal,
+                (other, StrOrigin::Lit(literal)) if other == anchor => literal,
+                _ => continue,
+            };
+            if other_literal != literal {
+                conflicts.insert(other_var);
+            }
+        }
+        let constraints = conflicts
+            .into_iter()
+            .map(|other| bf_not(bf_and(vec![BF::Var(var), BF::Var(other)])))
+            .collect();
+        (var, constraints)
+    }
 }
 
 fn eval_expr(
@@ -1058,7 +1105,12 @@ fn eval_binary(
                         let diff = a.len.sub(&b.len)?;
                         let len_equal = bf_and(vec![bf_le(diff.clone()), bf_le(diff.neg()?)]);
                         let opaque = match (str_origin(&a), str_origin(&b)) {
-                            (Some(left), Some(right)) => BF::Var(fresh.opaque_var(&left, &right)),
+                            (Some(left), Some(right)) => {
+                                let (var, conflicts) =
+                                    fresh.opaque_var_with_conflicts(&left, &right);
+                                bounds.extend(conflicts);
+                                BF::Var(var)
+                            }
                             _ => BF::Var(OPAQUE_VAR_TAG | fresh.next_id()),
                         };
                         bf_and(vec![len_equal, opaque])

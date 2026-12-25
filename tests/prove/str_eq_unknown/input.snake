@@ -31,6 +31,11 @@ def assumed_unrelated_param_eq(s: Str, t: Str) -> Bool:
     ensures result == True
     return s == "abc"
 
+def assumed_literal_other_eq(s: Str) -> Bool:
+    requires s == "abc"
+    ensures result == True
+    return s == "abd"
+
 def concat_regroup_eq(s: Str) -> Bool:
     ensures result == True
     return (s + "a") + "bc" == s + "abd"
@@ -47,5 +52,6 @@ def main():
     print(distinct_suffix_eq("abc"))
     print(same_len_param_eq("abc"))
     print(assumed_unrelated_param_eq("abc", "abc"))
+    print(assumed_literal_other_eq("abc"))
     print(concat_regroup_eq("abc"))
     print(field_eq(Named("abc")))

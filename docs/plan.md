@@ -309,11 +309,21 @@ The C ABI remains the stable, version-independent interop boundary.
 - Deferred: package manifests, incremental/module object caches, cache size
   eviction, cross-machine caches.
 
-### M4.3 — Filtered test selection and listing (candidate, not yet recorded)
+### M4.3 — Filtered test selection and listing (D031) — complete
 
-- Blood-style `snake test -k <text>` and `snake test --list` over existing
-  `test "name":` blocks; no parser change; explicit no-match exit status;
-  decision record + runner tests.
+- Blood-style `snake test <file> [-k <text>] [--list]` (options in any order)
+  over existing `test "name":` blocks; no parser/HIR/MIR change. `-k` is a
+  case-sensitive substring filter applied to running and listing; `--list`
+  prints matching names one per line in declaration order without running and
+  without a summary. A filter matching zero tests is exit 2 with
+  `error: no tests match filter \`...\`` on stderr; without `-k`, zero-test
+  files keep the old summary (exit 0). Summary counts and lines cover only
+  selected tests. Usage errors (missing file/`-k` value, duplicate flags,
+  unknown option, extra argument) exit 2. `--help` updated.
+- Exit: `tests/runner.rs` covers listing, filtering (pass and fail fixtures,
+  order, case sensitivity), no-match exit 2, and usage errors; `m0.rs` help
+  check updated. Deferred: regex/glob matching, tags, seeds/replay/fuzz, and
+  parallel test execution.
 
 ## Cross-cutting testing rules
 

@@ -41,6 +41,118 @@ fn case_names() -> Vec<String> {
     names
 }
 
+fn run_test(args: &[&str]) -> std::process::Output {
+    snake().args(args).output().expect("snake test starts")
+}
+
+#[test]
+fn test_list_prints_names_without_running() {
+    let output = run_test(&["test", "--list", "tests/test/failing/input.snake"]);
+    assert_eq!(output.status.code(), Some(0));
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "first\nsecond\n");
+    assert_eq!(String::from_utf8_lossy(&output.stderr), "");
+}
+
+#[test]
+fn test_filter_selects_by_case_sensitive_name_substring() {
+    let output = run_test(&["test", "tests/test/failing/input.snake", "-k", "first"]);
+    assert_eq!(output.status.code(), Some(0));
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        "test first ... ok\n1 tests, 1 passed, 0 failed\n"
+    );
+    assert_eq!(String::from_utf8_lossy(&output.stderr), "");
+
+    let output = run_test(&["test", "-k", "second", "tests/test/failing/input.snake"]);
+    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        "test second ... FAILED: tests/test/failing/input.snake:9:5: runtime error: assertion `x == 3` failed\n1 tests, 0 passed, 1 failed\n"
+    );
+
+    let output = run_test(&[
+        "test",
+        "--list",
+        "-k",
+        "contract",
+        "tests/test/passing/input.snake",
+    ]);
+    assert_eq!(output.status.code(), Some(0));
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        "contract checks pass\n"
+    );
+
+    let output = run_test(&[
+        "test",
+        "--list",
+        "-k",
+        "CONTRACT",
+        "tests/test/passing/input.snake",
+    ]);
+    assert_eq!(output.status.code(), Some(2));
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "");
+    assert_eq!(
+        String::from_utf8_lossy(&output.stderr),
+        "error: no tests match filter `CONTRACT`\n"
+    );
+}
+
+#[test]
+fn test_filter_with_no_match_is_exit_two() {
+    let output = run_test(&["test", "tests/test/passing/input.snake", "-k", "missing"]);
+    assert_eq!(output.status.code(), Some(2));
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "");
+    assert_eq!(
+        String::from_utf8_lossy(&output.stderr),
+        "error: no tests match filter `missing`\n"
+    );
+}
+
+#[test]
+fn test_options_usage_errors() {
+    for (args, expected) in [
+        (&["test"][..], "error: `test` requires a source file"),
+        (&["test", "-k"][..], "error: `-k` requires a text value"),
+        (
+            &[
+                "test",
+                "tests/test/passing/input.snake",
+                "-k",
+                "a",
+                "-k",
+                "b",
+            ][..],
+            "error: `-k` specified more than once",
+        ),
+        (
+            &["test", "tests/test/passing/input.snake", "--list", "--list"][..],
+            "error: `--list` specified more than once",
+        ),
+        (
+            &["test", "tests/test/passing/input.snake", "--nope"][..],
+            "error: unknown option `--nope`",
+        ),
+        (
+            &["test", "tests/test/passing/input.snake", "extra.snake"][..],
+            "error: unexpected extra argument `extra.snake`",
+        ),
+    ] {
+        let output = run_test(args);
+        assert_eq!(output.status.code(), Some(2), "args: {args:?}");
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout),
+            "",
+            "args: {args:?}"
+        );
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            stderr.contains(expected),
+            "args {args:?} stderr missing `{expected}`: {stderr}"
+        );
+    }
+}
+
 #[test]
 fn test_runner_suite_matches_expected_output() {
     let root = repo_root();

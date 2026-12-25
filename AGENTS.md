@@ -117,6 +117,12 @@ silently drift.
   `cargo test -p snake-cli --test baseline -- --ignored --nocapture` and
   append dated results to `docs/benchmarks.md`; the harness makes no timing
   assertions and no performance budgets are enforced.
+- `snake test <file> [-k <text>] [--list]` (D031): `-k` is a case-sensitive
+  substring filter on test names applied to both running and listing;
+  `--list` prints matching names one per line in declaration order with no
+  summary; a filter matching zero tests exits 2 with an explicit error on
+  stderr and empty stdout; usage errors exit 2. Keep this behavior stable
+  unless a new decision extends it (no regex/tags/seeds/parallelism yet).
 
 ## Working style
 

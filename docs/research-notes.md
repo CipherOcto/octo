@@ -65,10 +65,10 @@ a decision record):
    flags; `SNAKE_CACHE=0` disables; measured warm build/run ~18 ms vs ~81 ms
    cold on `examples/fib.snake`; baseline harness in
    `crates/cli/tests/baseline.rs` and `docs/benchmarks.md`.
-2. **Filtered tests / listing** (candidate next slice, not yet recorded):
-   Blood-style `snake test -k <text>` and `snake test --list` over the existing
-   deterministic `test "name":` blocks, with an explicit no-match exit code
-   and no language/parser change.
+2. **Filtered tests / listing** (D031, implemented): `snake test -k <text>`
+   (case-sensitive substring) and `snake test --list` over the existing
+   deterministic `test "name":` blocks, with an explicit no-match exit 2 and
+   no language/parser change.
 3. **Deferred until the language has the prerequisites:** property testing
    with shrinking, model checking, capability injection, profiler/benchmark
    subcommands, and a guided tour. Snake's interpreter already provides

@@ -219,6 +219,8 @@ fn help_lists_only_implemented_options() {
         "run",
         "trace <file>",
         "test <file>",
+        "-k <text>",
+        "--list",
         "prove <file>",
         "emit",
         "--emit=ll",

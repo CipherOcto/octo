@@ -32,15 +32,17 @@ generated native Rust crates (`snake build --rust-crate`, D026–D028), and a
 freestanding zero-import wasm32 library exporter (`--target
 wasm32-unknown-unknown`, D029), plus a Blood-inspired warm native executable
 cache for `build`/`run` and a measured performance baseline (D030; see
-[docs/benchmarks.md](docs/benchmarks.md)). Remaining M4 packaging and polish
+[docs/benchmarks.md](docs/benchmarks.md)), plus Blood-inspired test selection
+(`snake test -k <text>` / `--list`, D031). Remaining M4 packaging and polish
 is next (see [docs/plan.md](docs/plan.md)).
 
 Measured on the current host (2026-12-25): `cargo test --workspace` passes
 (45 compiler unit tests, 5 `interop.rs` tests, 2 `rust_to_snake.rs` tests, 3
 `rust_native.rs` tests, 3 `wasm.rs` tests, 5 CLI `cache.rs` tests, 7 CLI
 `m0.rs` integration tests, 1 oracle suite test over 16 cases, 1 trace suite
-test over 4 cases, 1 prove suite test over 6 cases, 1 test-runner suite test
-over 2 cases); `cargo fmt --all -- --check` is clean. Fixtures: 22 UI cases, 4
+test over 4 cases, 1 prove suite test over 6 cases, 5 test-runner tests over 2
+golden cases plus `--list`/`-k`/no-match/usage coverage); `cargo fmt --all --
+--check` is clean. Fixtures: 22 UI cases, 4
 run cases, native snake->Rust interop goldens (including the two-bridge
 fixture), Rust->snake host + library IR fixtures, native Rust ABI fixtures,
 and freestanding wasm fixtures with a Node 22 host (`tests/wasm/`). Baseline
@@ -58,6 +60,8 @@ cargo run -p snake-cli -- run examples/fib.snake        # 0 1 1 2 3 5 8 13 21 34
 cargo run -p snake-cli -- trace examples/fib.snake      # trace events on stderr
 cargo run -p snake-cli -- prove tests/prove/linear_true/input.snake
 cargo run -p snake-cli -- test tests/test/passing/input.snake
+cargo run -p snake-cli -- test tests/test/passing/input.snake --list
+cargo run -p snake-cli -- test tests/test/passing/input.snake -k doubles
 cargo run -p snake-cli -- emit examples/hello.snake --emit=ll
 cargo run -p snake-cli -- build examples/hello.snake -o hello
 ./hello
@@ -110,6 +114,8 @@ output, stderr is trace events plus any trap line); `snake prove` reports
 honest `proved`/`failed`/`unknown` verdicts for `ensures` clauses in the
 bounded linear `Int`/`Bool` fragment (exit 1 if anything is `failed`);
 `snake test` runs `test "name":` blocks deterministically on the interpreter;
+`-k <text>` filters by case-sensitive name substring and `--list` prints
+matching names in declaration order (a filter matching nothing exits 2);
 `check` and `build` are silent on success. `print` appends a newline.
 `extern "C":`/`extern "Rust":` declare bodyless foreign functions and
 `export "C" def ...:`/`export "Rust" def ...:` mark snake functions for
@@ -166,7 +172,7 @@ snake prelude. Full decisions are in
    next task (M4).
 3. [docs/design.md](docs/design.md) — language, pipeline, toolchain, and
    deliberate non-goals.
-4. [docs/decisions.md](docs/decisions.md) — decision audit trail (D001–D030).
+4. [docs/decisions.md](docs/decisions.md) — decision audit trail (D001–D031).
 5. [docs/plan.md](docs/plan.md) — milestones with exit criteria.
 6. [docs/research-notes.md](docs/research-notes.md) — what was learned from the
    Blood, Rattle, Ahsare, and Rust sibling exploration that shaped the design.

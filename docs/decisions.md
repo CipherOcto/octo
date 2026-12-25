@@ -1087,3 +1087,41 @@ Solution implemented in the driver/compiler:
   self-cleaning cache size policy, hashing a persistent file digest instead of
   the `--version` probe, and cross-machine/shared caches (identity is
   host-local).
+
+## D031 — Filtered test selection and test listing (`snake test -k`, `--list`) — 2026-12-25 — accepted, measured
+
+- **Motivation (Blood-inspired):** Blood's test runner exposes `-k TEXT` and
+  `--list` so a developer can focus a subset of tests and enumerate names
+  without running them. Snake already had deterministic declaration-order
+  `test "name":` blocks on the MIR interpreter (`snake test`); adding the same
+  two ergonomics needs no parser, HIR, MIR, or runtime change.
+- **Syntax/CLI:** `snake test <file> [-k <text>] [--list]`, with options
+  accepted before or after `<file>`. `-k <text>` keeps only test blocks whose
+  declared name contains `<text>` as a **case-sensitive substring** (no
+  regex, no tags yet). `--list` prints the selected test names one per line in
+  declaration order and exits 0 without running tests or printing the summary.
+  `-k` applies to both running and listing. No new command or flag is added to
+  other commands.
+- **No-match and usage behavior:** a `-k` filter that selects zero tests is an
+  explicit error: stderr `error: no tests match filter \`<text>\``, empty
+  stdout, exit 2 (distinct from a failing test's exit 1). Without `-k`, a file
+  with no test blocks keeps the previous `0 tests, 0 passed, 0 failed` summary
+  (exit 0), and `--list` prints nothing (exit 0). Usage errors are exit 2:
+  missing file, missing `-k` value, duplicate `-k`, duplicate `--list`,
+  unknown option, extra positional argument. Normal run output is unchanged
+  except that the summary counts only the selected tests
+  (`N tests, P passed, F failed`); each selected test still prints
+  `test <name> ... ok` or `... FAILED: <source-located message>`. Test blocks
+  still run on the interpreter and still do not simulate `extern` calls.
+  `--help` documents `-k <text>` and `--list`.
+- **Deliberately not added:** regex/glob matching, case-insensitive matching,
+  `--tag`/`--skip-tag`, seed/replay/fuzz flags, and parallel test execution;
+  they need language/runtime prerequisites or a separate decision.
+- **Verification (measured 2026-12-25):** `crates/cli/tests/runner.rs` grows
+  from 1 to 5 tests: `--list` names/order/no summary/no stderr;
+  `-k` selection on passing and failing fixtures (exit 0 vs 1 with the
+  expected source-located failure line), filter-before-file order, list with
+  filter, and case-sensitivity via the uppercase no-match; no-match exit 2 with
+  the exact stderr and empty stdout; usage-error matrix. `m0.rs` help test
+  checks `-k <text>` and `--list`. Existing golden cases are unchanged and
+  `cargo fmt --all -- --check` is clean.

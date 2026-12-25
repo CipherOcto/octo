@@ -671,11 +671,19 @@ Resolved during the M4.2 performance slice (rationale in `docs/decisions.md`):
 - Ignored timing baseline harness (`crates/cli/tests/baseline.rs`) and dated
   measured results in `docs/benchmarks.md`; no timing budgets (D030).
 
+Resolved during the M4.3 test-ergonomics slice (rationale in
+`docs/decisions.md`):
+
+- `snake test <file> [-k <text>] [--list]`: case-sensitive substring filter
+  applied to running and listing, names listed one per line in declaration
+  order, no-match filter is exit 2 with an explicit error, summary covers only
+  selected tests, usage errors exit 2, no parser/HIR/MIR change (D031).
+
 Still open for later milestones:
 
 - Struct method syntax and closures (deferred beyond M3).
 - User-defined generics and monomorphization (deferred beyond M3).
 - Separate CFG MIR, check stripping switch, package manifest/module object
-  cache, formatter, CI matrix, and test filtering/listing (M4).
+  cache, formatter, and CI matrix (M4). Test filtering/listing is done (D031).
 - WASI, standalone wasm executables, wasm host imports/JS glue, and wasm
   optimization work (deferred beyond D029).

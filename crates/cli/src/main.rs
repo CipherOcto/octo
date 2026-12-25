@@ -25,7 +25,7 @@ Commands:
   build <file> [-o <path>]  Compile a native executable (default output: a.out)
   run <file>                Compile and run a native executable
   trace <file>              Run the MIR interpreter; trace events go to stderr
-  test <file>               Run declared `test` blocks deterministically
+  test <file> [-k <text>] [--list]  Run declared `test` blocks deterministically
   prove <file>              Report proof-lite verdicts for contracts
   emit <file> --emit=ll     Print LLVM IR text and stop
   runtime --host -o <path>  Write the host-compatible snake runtime archive
@@ -41,6 +41,9 @@ Options:
                   freestanding wasm32 library module (requires `--library`;
                   default output `<stem>.wasm`)
   --emit=ll       Stage to emit for `emit` (only `ll` is supported)
+  -k <text>       With `test`: only run/list tests whose name contains <text>
+                  (case-sensitive substring)
+  --list          With `test`: list matching test names without running them
   -h, --help      Show this help
 
 Environment:
@@ -289,18 +292,78 @@ fn cmd_trace(args: &[String]) -> ExitCode {
     }
 }
 
+/// Parse `test <file> [-k <text>] [--list]`, in any option order.
+fn parse_test_args(args: &[String]) -> Result<(&str, Option<&str>, bool), ExitCode> {
+    let mut file: Option<&str> = None;
+    let mut filter: Option<&str> = None;
+    let mut list = false;
+    let mut index = 0;
+    while index < args.len() {
+        let arg = args[index].as_str();
+        if arg == "-k" {
+            index += 1;
+            let Some(value) = args.get(index) else {
+                eprintln!("error: `-k` requires a text value");
+                return Err(ExitCode::from(2));
+            };
+            if filter.is_some() {
+                eprintln!("error: `-k` specified more than once");
+                return Err(ExitCode::from(2));
+            }
+            filter = Some(value.as_str());
+        } else if arg == "--list" {
+            if list {
+                eprintln!("error: `--list` specified more than once");
+                return Err(ExitCode::from(2));
+            }
+            list = true;
+        } else if arg.starts_with('-') {
+            eprintln!("error: unknown option `{arg}`");
+            return Err(ExitCode::from(2));
+        } else if file.is_some() {
+            eprintln!("error: unexpected extra argument `{arg}`");
+            return Err(ExitCode::from(2));
+        } else {
+            file = Some(arg);
+        }
+        index += 1;
+    }
+    let Some(file) = file else {
+        eprintln!("error: `test` requires a source file");
+        return Err(ExitCode::from(2));
+    };
+    Ok((file, filter, list))
+}
+
 fn cmd_test(args: &[String]) -> ExitCode {
-    let path = match single_file_arg("test", args) {
-        Ok(path) => path,
+    let (path, filter, list) = match parse_test_args(args) {
+        Ok(parsed) => parsed,
         Err(code) => return code,
     };
     let program = match load_and_check(path) {
         Ok(program) => program,
         Err(code) => return code,
     };
-    let total = program.tests.len();
+    let selected: Vec<&snake_compiler::mir::TestDef> = program
+        .tests
+        .iter()
+        .filter(|test| filter.is_none_or(|text| test.name.contains(text)))
+        .collect();
+    if let Some(text) = filter
+        && selected.is_empty()
+    {
+        eprintln!("error: no tests match filter `{text}`");
+        return ExitCode::from(2);
+    }
+    if list {
+        for test in &selected {
+            println!("{}", test.name);
+        }
+        return ExitCode::SUCCESS;
+    }
+    let total = selected.len();
     let mut failed = 0usize;
-    for test in &program.tests {
+    for test in &selected {
         let result = interp::run_function(&program, test.function);
         match result.trap() {
             Some(trap) => {

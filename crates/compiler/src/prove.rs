@@ -34,9 +34,10 @@
 //!   `failed` counterexample that still depends on an opaque content
 //!   predicate is conservatively reported `unknown` (D082); opaque predicates
 //!   are keyed by canonical origin pairs after canceling matching literal
-//!   prefix/suffix characters from both origins, so repeated and symmetric
-//!   comparisons share one predicate and concatenation equalities cancel to
-//!   their non-literal cores (D083/D088), and equality congruence/
+//!   prefix/suffix characters and matching non-literal origin pieces from
+//!   both origins, so repeated and symmetric comparisons share one predicate
+//!   and concatenation equalities cancel to their non-literal cores
+//!   (D083/D088/D090), and equality congruence/
 //!   transitivity axioms over up to twelve enrolled origins propagate chains
 //!   and shared-literal equalities while subsuming the literal-conflict
 //!   implications (D085/D086); comparisons involving the empty literal
@@ -665,9 +666,11 @@ fn common_suffix_chars(a: &str, b: &str) -> usize {
 }
 
 /// Canonicalize an origin pair for equality by canceling matching literal
-/// prefix/suffix characters from both sides (D088). For byte strings,
-/// `P + C == Q + C` and `C + P == C + Q` hold exactly when `P == Q`, so the
-/// pair predicate can be interned for the stripped core pair directly.
+/// prefix/suffix characters and matching non-literal origin pieces from both
+/// sides (D088/D090). For strings, `P + C == Q + C` and `C + P == C + Q`
+/// hold exactly when `P == Q` (including when `C` is an unknown-content
+/// origin shared by both sides), so the pair predicate can be interned for
+/// the stripped core pair directly.
 fn str_cancel_pair(left: &StrOrigin, right: &StrOrigin) -> (StrOrigin, StrOrigin) {
     let mut left_parts = str_origin_pieces(left);
     let mut right_parts = str_origin_pieces(right);
@@ -695,6 +698,14 @@ fn str_cancel_pair(left: &StrOrigin, right: &StrOrigin) -> (StrOrigin, StrOrigin
                 changed = true;
             }
         }
+        if let (Some(l), Some(r)) = (left_parts.last(), right_parts.last())
+            && l == r
+            && matches!(l, StrOrigin::Atom(_))
+        {
+            left_parts.pop();
+            right_parts.pop();
+            changed = true;
+        }
         if let (Some(StrOrigin::Lit(l)), Some(StrOrigin::Lit(r))) =
             (left_parts.first().cloned(), right_parts.first().cloned())
         {
@@ -714,6 +725,14 @@ fn str_cancel_pair(left: &StrOrigin, right: &StrOrigin) -> (StrOrigin, StrOrigin
                 }
                 changed = true;
             }
+        }
+        if let (Some(l), Some(r)) = (left_parts.first(), right_parts.first())
+            && l == r
+            && matches!(l, StrOrigin::Atom(_))
+        {
+            left_parts.remove(0);
+            right_parts.remove(0);
+            changed = true;
         }
         if !changed {
             break;

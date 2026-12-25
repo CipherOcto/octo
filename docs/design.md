@@ -399,20 +399,21 @@ def main():
   modeled as equal byte lengths plus an opaque content predicate, so
   length-implied string inequalities prove, opaque content predicates are
   keyed by canonical origin pairs after canceling matching literal prefix/
-  suffix characters from both sides so repeated and symmetric comparisons
-  share one predicate and shared-literal boundaries cancel (D083/D088),
-  equality congruence/transitivity axioms over up to twelve enrolled core
-  origins propagate chains and shared-literal equalities and subsume
-  literal-conflict implications (D085/D086), `failed` counterexamples
+  suffix characters and matching non-literal origin pieces from both sides
+  so repeated and symmetric comparisons share one predicate and shared-
+  literal or shared-origin boundaries cancel (D083/D088/D090), equality
+  congruence/transitivity axioms over up to twelve enrolled core origins
+  propagate chains and shared-literal equalities and subsume literal-conflict
+  implications (D085/D086), `failed` counterexamples
   that still depend on an opaque content predicate are conservatively
   reported `unknown`, comparisons with the empty literal reduce exactly to
   length equality because the empty string is the unique length-zero string
   (D089), and missing origins/out-of-fragment comparisons stay out of
-  fragment (D062/D080/D081/D082/D083/D085/D086/D088/D089). Loops
+  fragment (D062/D080/D081/D082/D083/D085/D086/D088/D089/D090). Loops
   without invariants, calls, non-linear multiplication, variable or zero
   `/`/`%` divisors (D066/D077), unknown-content string equality beyond
-  D082/D086/D088/D089 length/origin/congruence/cancellation/empty-literal
-  reasoning, symbolic list
+  D082/D086/D088/D089/D090 length/origin/congruence/cancellation/empty-
+  literal reasoning, symbolic list
   indexing, and paths outside the D075 path bounds (or unmodeled out-of-range
   indices) are out of fragment and yield `unknown`; obligations beyond the
   solver's expansion/node limits or needing reasoning beyond single-row

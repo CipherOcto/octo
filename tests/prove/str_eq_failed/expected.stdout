@@ -4,4 +4,6 @@ wrong_self_ne: ensures `result == true`: failed
 wrong_concat_self_ne: ensures `result == true`: failed
 wrong_concat_assoc_ne: ensures `result == true`: failed
 wrong_length_diff_eq: ensures `result == true`: failed
-summary: 0 proved, 6 failed, 0 unknown
+distinct_suffix_eq: ensures `result == true`: failed
+concat_regroup_eq: ensures `result == true`: failed
+summary: 0 proved, 8 failed, 0 unknown

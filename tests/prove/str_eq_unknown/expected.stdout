@@ -2,14 +2,13 @@ param_eq: ensures `result == true`: unknown
 distinct_param_eq: ensures `result == true`: unknown
 concat_param_eq: ensures `result == true`: unknown
 distinct_concat_eq: ensures `result == true`: unknown
-distinct_suffix_eq: ensures `result == true`: unknown
 same_len_param_eq: ensures `result == true`: unknown
 assumed_unrelated_param_eq: ensures `result == true`: unknown
 assumed_literal_other_eq: ensures `result == true`: unknown
-concat_regroup_eq: ensures `result == true`: unknown
 field_eq: ensures `result == true`: unknown
 assumed_unrelated_third_eq: ensures `result == true`: unknown
 assumed_suffix_mismatch_eq: ensures `result == true`: unknown
 assumed_concat_no_boundary_eq: ensures `result == true`: unknown
 nonempty_same_len_eq: ensures `result == true`: unknown
-summary: 0 proved, 0 failed, 14 unknown
+assumed_origin_mismatch_eq: ensures `result == true`: unknown
+summary: 0 proved, 0 failed, 13 unknown

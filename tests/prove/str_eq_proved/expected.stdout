@@ -54,4 +54,9 @@ empty_len_sym_eq: ensures `result == true`: proved
 empty_len_ne: ensures `result == true`: proved
 empty_concat_implies_empty_eq: ensures `result == true`: proved
 nonempty_ne_empty: ensures `result == true`: proved
-summary: 56 proved, 0 failed, 0 unknown
+assumed_suffix_origin_cancel_eq: ensures `result == true`: proved
+assumed_prefix_origin_cancel_eq: ensures `result == true`: proved
+assumed_origin_cancel_ne_false: ensures `result == false`: proved
+assumed_multi_origin_cancel_eq: ensures `result == true`: proved
+assumed_literal_origin_cancel_eq: ensures `result == true`: proved
+summary: 61 proved, 0 failed, 0 unknown

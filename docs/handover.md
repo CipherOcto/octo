@@ -52,8 +52,9 @@ boolean operator calls (D084), and M3.57 proof-lite literal-content conflict
 axioms for string origins (D085), M3.58 proof-lite string-origin equality
 congruence/transitivity (D086), M3.59 short-circuit reverse boolean calls
 with ref-Bool operands (D087), M3.60 proof-lite literal prefix/suffix
-cancellation for string origins (D088), and M3.61 proof-lite exact
-empty-string equality by length (D089).**
+cancellation for string origins (D088), M3.61 proof-lite exact empty-string
+equality by length (D089), and M3.62 proof-lite non-literal origin-piece
+cancellation (D090).**
 The Clang 20/23 Debian container legs were re-measured green after D068 with
 the same full workspace suite (`./scripts/ci.sh clang-20` and
 `./scripts/ci.sh clang-23`); see `docs/ci-matrix.md`.
@@ -77,7 +78,7 @@ host-compatible runtime archive, and native Rust ABI interop through
 from the same textual IR (`--library --target wasm32-unknown-unknown`). It
 compiles natively via textual LLVM IR and also runs on a MIR trace/oracle
 interpreter. See `docs/decisions.md` for the decision audit trail
-(D001–D089).
+(D001–D090).
 
 ## Where we left off
 
@@ -969,6 +970,14 @@ typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
   comparisons keep their opaque/`unknown` behavior. Canonical details/tests:
   `docs/decisions.md` D089.
 
+### Proof-lite origin-piece cancellation slice (D090)
+
+- Origin pairs now also cancel matching non-literal `Atom` pieces at prefix/
+  suffix boundaries, alongside literal character cancellation, so
+  `s + t == u + t` proves `s == u` and repeated piece matches cancel; two
+  always-false `s + "a" == s + "b"`-style cases now report honest `failed`.
+  Canonical details/tests: `docs/decisions.md` D090.
+
 ### M3 additions
 
 - **Front end** (`diag.rs`, `lexer.rs`, `ast.rs`, `parser.rs`):
@@ -1472,10 +1481,10 @@ design/plan/handover in the same change.
   equality/discriminant inspection, symbolic-index places, unknown-content
   string equality between distinct or literal-mixed contents beyond
   length/origin/pair/conflict/congruence/cancellation/empty-literal reasoning
-  (D080/D081/D082/D083/D085/D086/D088/D089), `/`/`%`
+  (D080/D081/D082/D083/D085/D086/D088/D089/D090), `/`/`%`
   with variable/zero divisors or non-linear arithmetic, and user-call effects
   (including `ShortCircuitReverseCall`) as out of fragment
-  (D048/D049/D051/D052/D054/D055/D056/D057/D058/D059/D060/D061/D062/D063/D064/D065/D066/D067/D068/D069/D070/D071/D072/D073/D074/D075/D077/D080/D081/D082/D083/D084/D085/D086/D087/D088/D089).
+  (D048/D049/D051/D052/D054/D055/D056/D057/D058/D059/D060/D061/D062/D063/D064/D065/D066/D067/D068/D069/D070/D071/D072/D073/D074/D075/D077/D080/D081/D082/D083/D084/D085/D086/D087/D088/D089/D090).
 - User-defined generics and monomorphization.
 - Separate CFG MIR (deferred past M3; structured MIR + `Check` suffices).
 - Module object cache (needs module boundaries). Native executable
@@ -1518,7 +1527,8 @@ design/plan/handover in the same change.
   proof-lite string-origin equality congruence/transitivity (D086), and
   short-circuit reverse boolean calls with ref-Bool operands (D087), and
   proof-lite literal prefix/suffix string-origin cancellation (D088), and
-  proof-lite exact empty-string equality by length (D089) are done.
+  proof-lite exact empty-string equality by length (D089), and proof-lite
+  non-literal origin-piece cancellation (D090) are done.
 - CI follow-ups: Windows/macOS runners, sanitizers, coverage, Cargo/apt
   caching, aarch64, and running the workflow on a hosted remote (no remote
   exists here).

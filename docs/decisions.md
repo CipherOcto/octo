@@ -3383,3 +3383,41 @@ Solution implemented in the driver/compiler:
   unknown strings known length-zero, non-empty known-length content,
   string indexing/lexicographic ordering if added), and the existing
   proof-lite/language/ABI/CI deferred items.
+## D090 — Proof-lite non-literal origin-piece cancellation — 2026-12-25 — accepted, measured
+
+- **Fragment:** D088 canceled matching literal prefix/suffix characters from
+  string origin piece sequences, but `requires s + t == u + t` did not relate
+  to `s == u` because the shared `t` is an opaque `StrOrigin::Atom`. String
+  equality is cancellative for any identical content piece on the right or
+  left, so `str_cancel_pair` now also cancels matching non-literal origin
+  pieces (`Atom` pieces) at both ends, repeatedly, alongside literal character
+  cancellation. Thus `requires s + t == u + t` proves `s == u`, `requires
+  t + s == t + u` proves `s == u`, multi-piece suffix/prefix matches cancel
+  (`(s + t) + u == v + (t + u)` proves `s == v`), and literal plus atom
+  cancellation (`s + t + "!" == u + t + "!"`) proves `s == u`.
+- **Soundness and precision:** in byte-string concatenation, `P + C == Q + C`
+  and `C + P == C + Q` hold exactly when `P == Q` for any content `C`,
+  including unknown-content origins, so canonicalizing the pair before opaque
+  interning is exact. Canceling matching prefix atoms can expose distinct
+  literal cores (`s + "a" == s + "b"` cancels `s` to `"a" == "b"`), so the
+  formerly `unknown` `distinct_suffix_eq` and `concat_regroup_eq` fixtures now
+  report realizable `failed` verdicts. Unrelated four-origin concatenations
+  with no matching boundary remain `unknown`, and the D082 opaque-counterexample
+  downgrade is unchanged.
+- **Implementation:** `crates/compiler/src/prove.rs` extends `str_cancel_pair`
+  with matching `StrOrigin::Atom` suffix/prefix cancellation in the existing
+  strip loop and updates the module/design comments. No HIR/MIR/LLVM/
+  interpreter/resolver/borrow changes.
+- **Tests (measured 2026-12-25):** `str_eq_proved` adds right/left atom
+  cancellation, `!=` refutation, multi-piece and literal+atom cancellation
+  (61 proved total); `str_eq_unknown` moves the two refined cases out and adds
+  an unrelated four-origin concatenation (13 unknown total); `str_eq_failed`
+  receives `distinct_suffix_eq` and `concat_regroup_eq` (8 failed total). Full
+  workspace suite and `cargo fmt --all -- --check` pass (host `clang-19`:
+  75 compiler unit tests, 97 UI cases, 20 run cases, 35 oracle cases, 19
+  trace cases, 94 prove cases).
+- **Deferred:** content reasoning beyond equal origins, length inequality,
+  literal conflicts, congruence/transitivity, literal/non-literal boundary
+  cancellation, and empty-literal length exactness (including cancellation
+  through non-identical pieces, string indexing/lexicographic ordering if
+  added), and the existing proof-lite/language/ABI/CI deferred items.

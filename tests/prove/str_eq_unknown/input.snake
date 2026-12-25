@@ -17,10 +17,6 @@ def distinct_concat_eq(s: Str, t: Str) -> Bool:
     ensures result == True
     return s + "!" == t + "!"
 
-def distinct_suffix_eq(s: Str) -> Bool:
-    ensures result == True
-    return s + "a" == s + "b"
-
 def same_len_param_eq(s: Str) -> Bool:
     requires len(s) == 3
     ensures result == True
@@ -35,10 +31,6 @@ def assumed_literal_other_eq(s: Str) -> Bool:
     requires s == "abc"
     ensures result == True
     return s == "abd"
-
-def concat_regroup_eq(s: Str) -> Bool:
-    ensures result == True
-    return (s + "a") + "bc" == s + "abd"
 
 def field_eq(n: Named) -> Bool:
     ensures result == True
@@ -64,18 +56,22 @@ def nonempty_same_len_eq(s: Str) -> Bool:
     ensures result == True
     return s == "a"
 
+def assumed_origin_mismatch_eq(s: Str, t: Str, u: Str, v: Str) -> Bool:
+    requires s + t == u + v
+    ensures result == True
+    return s == u
+
 def main():
     print(param_eq("abc"))
     print(distinct_param_eq("abc", "def"))
     print(concat_param_eq("abc"))
     print(distinct_concat_eq("abc", "def"))
-    print(distinct_suffix_eq("abc"))
     print(same_len_param_eq("abc"))
     print(assumed_unrelated_param_eq("abc", "abc"))
     print(assumed_literal_other_eq("abc"))
-    print(concat_regroup_eq("abc"))
     print(field_eq(Named("abc")))
     print(assumed_unrelated_third_eq("abc", "abc", "def"))
     print(assumed_suffix_mismatch_eq("abc"))
     print(assumed_concat_no_boundary_eq("abc", "abc"))
     print(nonempty_same_len_eq("a"))
+    print(assumed_origin_mismatch_eq("a", "b", "c", "d"))

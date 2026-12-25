@@ -279,6 +279,31 @@ def nonempty_ne_empty(s: Str) -> Bool:
     ensures result == True
     return len(s) > 0
 
+def assumed_suffix_origin_cancel_eq(s: Str, t: Str, u: Str) -> Bool:
+    requires s + t == u + t
+    ensures result == True
+    return s == u
+
+def assumed_prefix_origin_cancel_eq(s: Str, t: Str, u: Str) -> Bool:
+    requires t + s == t + u
+    ensures result == True
+    return s == u
+
+def assumed_origin_cancel_ne_false(s: Str, t: Str, u: Str) -> Bool:
+    requires s + t == u + t
+    ensures result == False
+    return s != u
+
+def assumed_multi_origin_cancel_eq(s: Str, t: Str, u: Str, v: Str) -> Bool:
+    requires (s + t) + u == v + (t + u)
+    ensures result == True
+    return s == v
+
+def assumed_literal_origin_cancel_eq(s: Str, t: Str, u: Str) -> Bool:
+    requires s + t + "!" == u + t + "!"
+    ensures result == True
+    return s == u
+
 def main():
     print(literal_eq())
     print(literal_ne())
@@ -336,3 +361,8 @@ def main():
     print(empty_len_ne("a"))
     print(empty_concat_implies_empty_eq("", ""))
     print(nonempty_ne_empty("a"))
+    print(assumed_suffix_origin_cancel_eq("a", "t", "a"))
+    print(assumed_prefix_origin_cancel_eq("a", "t", "a"))
+    print(assumed_origin_cancel_ne_false("a", "t", "a"))
+    print(assumed_multi_origin_cancel_eq("a", "t", "u", "a"))
+    print(assumed_literal_origin_cancel_eq("a", "t", "a"))

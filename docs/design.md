@@ -388,8 +388,23 @@ source(s) + imports/prelude
   `-Wl,--export-dynamic` plus an rpath for their directory (D018).
 - First target: Linux x86-64 GNU only. M0 emits the host Clang triple
   `x86_64-pc-linux-gnu` (conceptually the same target as
-  `x86_64-unknown-linux-gnu`) to avoid `-Woverride-module`; see D003. WASM
-  (`wasm32` via `wasm-ld-19`) is a deferred M4+ option.
+  `x86_64-unknown-linux-gnu`) to avoid `-Woverride-module`; see D003.
+- Freestanding WASM target (D029): `build --library --target
+  wasm32-unknown-unknown` (alias `wasm32`) emits the same textual IR with
+  `target triple = "wasm32-unknown-unknown"` (no hardcoded datalayout; Clang
+  supplies its pinned target layout) and compiles it through `clang-19
+  --target=wasm32-unknown-unknown -O0 -nostdlib`, which drives `wasm-ld`
+  (`-Wl,--no-entry -Wl,--export-memory` plus explicit runtime exports). The
+  module is zero-import: `export "C"` wrappers carry
+  `"wasm-export-name"="<name>"` and are anchored in `@llvm.used`; runtime
+  exports are `snake_alloc`, `snake_free`, and `snake_runtime_finish`. Extern
+  declarations, `export "Rust"`, and export-free modules are rejected for this
+  target. The wasm runtime (`crates/runtime/src/wasm.rs`, `#![no_std]`) is
+  compiled by `build.rs` with `rustc --target wasm32-unknown-unknown -C
+  panic=abort` into an embedded object: a bump heap from `@__heap_base` grown
+  with `memory.grow`, live-allocation leak accounting, and `unreachable` traps.
+  `snake_print*` traps (no stdout) and `snake_abort` traps without a message;
+  no WASI, standalone wasm executable, host imports, or JS glue is provided.
 - Debugging in M0–M3: source locations for runtime failures and contract
   checks are passed as constants by the compiler, so useful errors do not
   depend on DWARF. Rich DWARF line tables are a later milestone; the trace
@@ -412,7 +427,11 @@ source(s) + imports/prelude
   declarations use `zeroext i1` for `Bool` and expand borrowed `Str` to two
   arguments `(ptr, i64)`; `export "Rust"` wrappers have that signature and
   construct a non-owned `%T.Str` from the borrowed view; Rust-only programs
-  emit no `%T.CStr` (D026).
+  emit no `%T.CStr` (D026). Wasm32 library IR adds the `"wasm-export-name"`
+  attribute and `@llvm.used` anchors to `export "C"` wrappers; the C ABI
+  (`%T.CStr`, `i64`, `zeroext i1`) lowers through the wasm32 C ABI (`Str`
+  params flatten to `(ptr i32, len i64)`, `Str` returns use a 16-byte sret
+  out buffer) (D029).
 
 ## 6. Bootstrap and runtime
 
@@ -445,7 +464,10 @@ source(s) + imports/prelude
   `rust_eh_personality` shim so the toolchain's unwinding-built `core` objects
   link under `panic = "abort"`. The compiler also embeds
   `libsnake_runtime_host.a` (no panic handler/`rust_eh_personality`), written
-  by `snake runtime --host -o <path>` for Rust `std` hosts (D022).
+  by `snake runtime --host -o <path>` for Rust `std` hosts (D022). The
+  freestanding wasm runtime object (`crates/runtime/src/wasm.rs`, embedded as
+  `snake_runtime_wasm.o`) is linked with Clang/wasm-ld for
+  `--target wasm32-unknown-unknown` modules (D029).
 - Self-hosting is explicitly out of scope for the prototype. Port the runtime
   to the new language later only after the surface language is stable.
 - Do not implement a Cranelift/JIT path. LLVM native compilation is fast
@@ -469,8 +491,9 @@ source(s) + imports/prelude
       tests/interop.rs          # native snake -> Rust cdylib bridge/ABI tests
       tests/rust_to_snake.rs    # Rust std host + multi-library C-ABI tests
       tests/rust_native.rs      # native Rust ABI cdylib + generated-crate tests
+      tests/wasm.rs             # freestanding wasm32 build/IR/host/usage tests
     compiler/
-      build.rs                  # compiles + embeds full and host runtime archives
+      build.rs                  # compiles + embeds native and wasm runtime objects
       src/
         lexer.rs  parser.rs  ast.rs  diag.rs
         resolve.rs  hir.rs  borrow.rs  lower.rs  mir.rs  trap.rs
@@ -479,6 +502,7 @@ source(s) + imports/prelude
       src/lib.rs                # no_std staticlib: core + panic handler/shim
       src/host.rs               # host-compatible object (no panic handler)
       src/runtime_core.rs       # shared snake_* C ABI implementation
+      src/wasm.rs               # freestanding wasm32 runtime (zero imports)
   examples/hello.snake
   examples/fib.snake
   examples/rust_interop.snake   # snake -> Rust cdylib example
@@ -489,6 +513,8 @@ source(s) + imports/prelude
   examples/rust_native_host/    # Cargo host consuming generated native crate
   examples/rust_native_bridge/  # cdylib with #[no_mangle] Rust ABI functions
   examples/rust_native_interop.snake  # extern "Rust" example
+  examples/wasm_library.snake   # freestanding wasm32 export example
+  examples/wasm_host.mjs        # Node host for the wasm example
   tests/
     run/<name>/                 # input.snake, expected.stdout/exit[/stderr]
     ui/<name>/                  # input.snake, expected.stderr or expected.ll
@@ -497,6 +523,7 @@ source(s) + imports/prelude
     interop/                    # linked Rust-bridge native golden
     rust_to_snake/              # Rust host fixtures + library IR snapshot
     rust_native/                # native Rust ABI fixtures + IR snapshots
+    wasm/                       # wasm fixture, IR snapshot, Node host, rejects
   docs/
     decisions.md                # decision audit trail
 ```
@@ -523,9 +550,12 @@ path in trap strings) and snapshotted exactly.
 - Self-hosting the compiler or runtime early.
 - Async, traits/macros, rich stdlib, package registry, formatter polish,
   general C FFI beyond the narrow Rust/C-ABI and pinned native Rust ABI bridge
-  in §3.5, WASM, GPU/AI features; user-defined generics, struct methods, and
-  closures in M2. Manifest-driven Cargo automation, a first-party ABI crate,
-  callbacks/threads, fallible error conventions, and richer ABI types
+  in §3.5, GPU/AI features; user-defined generics, struct methods, and
+  closures in M2. WASI, standalone wasm executables/`@main`/stdout, host
+  imports or wasm-bindgen-style JS glue, multi-value/SIMD/LTO wasm tuning,
+  and the native Rust ABI on wasm are deferred beyond the freestanding wasm32
+  library slice (D029). Manifest-driven Cargo automation, a first-party ABI
+  crate, callbacks/threads, fallible error conventions, and richer ABI types
   (including aggregates or owned `Str` returns on the native Rust ABI) are
   deferred (D020, D024, D026–D028).
 
@@ -609,9 +639,19 @@ Resolved during the native Rust ABI slice (rationale in `docs/decisions.md`):
 - Native ABI fixtures, Cargo host test, examples, and measured counts
   (D028).
 
+Resolved during the freestanding WASM slice (rationale in
+`docs/decisions.md`):
+
+- `--target wasm32-unknown-unknown` library-only scope, zero-import module,
+  `"wasm-export-name"` + `@llvm.used` exports, wasm32 CStr ABI, freestanding
+  `no_std` runtime/allocator/traps, and explicit rejection of externs,
+  `export "Rust"`, and export-free modules (D029).
+
 Still open for later milestones:
 
 - Struct method syntax and closures (deferred beyond M3).
 - User-defined generics and monomorphization (deferred beyond M3).
 - Separate CFG MIR, check stripping switch, package manifest/caching,
-  formatter, WASM, CI matrix, and performance baseline (M4).
+  formatter, CI matrix, and performance baseline (M4).
+- WASI, standalone wasm executables, wasm host imports/JS glue, and wasm
+  optimization work (deferred beyond D029).

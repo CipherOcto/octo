@@ -34,10 +34,13 @@ silently drift.
 - **One canonical pipeline:**
   `tokens → AST → resolve/types → typed HIR → borrow → owner lowering →
   structured MIR (with contract Checks) → LLVM IR text → clang-19 → executable`.
-- **One native backend.** LLVM IR is emitted as text and compiled by
+- **One LLVM backend.** LLVM IR is emitted as text and compiled by
   `clang-19` (or `SNAKE_CLANG`). Do not add inkwell/llvm-sys, Cranelift, a JIT,
-  a C99 backend, or a WASM path in the prototype unless the design changes
-  explicitly. WASM is deferred to M4+.
+  or a C99 backend. The freestanding wasm32 library target is part of the
+  design as of D029 and uses the same textual IR and `clang-19`/`wasm-ld`
+  (`--library --target wasm32-unknown-unknown`, zero imports); do not add
+  WASI, standalone wasm executables/`@main`, host imports, or a second wasm
+  backend without a new recorded decision.
 - **One interpreter, no second semantics.** The trace interpreter consumes the
   same typed HIR and enforces the same overflow, bounds, and contract checks.
   Native execution is the source of truth; the interpreter exists for
@@ -72,6 +75,19 @@ silently drift.
   `std` hosts link snake libraries plus one host-compatible runtime archive
   (never the full runtime). Callbacks, threads, and manifest-driven Cargo
   automation are deferred.
+  - freestanding wasm32 library module: `--library --target
+    wasm32-unknown-unknown` on `build`/`emit`, `export "C"` only (exactly one
+    C export required; `extern` declarations, `export "Rust"`, `--link`, and
+    `--rust-crate` rejected), `"wasm-export-name"` + `@llvm.used` exports,
+    memory + `snake_alloc`/`snake_free`/`snake_runtime_finish` exported, and
+    the zero-import `#![no_std]` runtime in `crates/runtime/src/wasm.rs`
+    (D029). That runtime is compiled by `build.rs` with
+    `rustc --target wasm32-unknown-unknown -C panic=abort`, so the compiler
+    build requires the `wasm32-unknown-unknown` rustup target; runtime C ABI
+    lengths must stay `i64` to match the IR declarations. Native IR snapshots
+    must stay unchanged (wasm attributes/`@llvm.used` are gated on
+    `Target::Wasm32`). Freestanding wasm has no stdout: `snake_print*` and
+    `snake_abort` trap via `unreachable`.
 - **No unmeasured claims.** In docs or comments, distinguish measured facts
   from targets or expectations.
 
@@ -85,6 +101,10 @@ silently drift.
   to `clang` 10 on this host.
 - llvm-19 is the pinned reference. Newer LLVM versions are tested through the
   same textual-IR tests; upgrading is a driver change, not a compiler rewrite.
+- `clang-19 --target=wasm32-unknown-unknown` drives `wasm-ld`; the
+  `wasm32-unknown-unknown` Rust target must be installed for `build.rs` to
+  compile the freestanding wasm runtime (D029). Node 22 is the wasm host used
+  by tests/examples (`tests/wasm/host.mjs`, `examples/wasm_host.mjs`).
 
 ## Working style
 

@@ -10,7 +10,8 @@ use snake_compiler::interp;
 use snake_compiler::mir::Program;
 use snake_compiler::prove;
 use snake_compiler::{
-    compile_to_hir, compile_to_mir, emit_library_ll, emit_ll, generate_rust_crate,
+    compile_to_hir, compile_to_mir, emit_library_ll, emit_ll, emit_wasm_library_ll,
+    generate_rust_crate,
 };
 
 const HELP: &str = "\
@@ -36,6 +37,9 @@ Options:
                   only explicit `export` functions global; default output lib<stem>.a)
   --rust-crate <dir>  With `build`: emit a native Rust crate (implies `--library`;
                   binds `export \"Rust\"` functions; no `-o`/`--link`)
+  --target <target>  With `build`/`emit`: `wasm32-unknown-unknown` selects a
+                  freestanding wasm32 library module (requires `--library`;
+                  default output `<stem>.wasm`)
   --emit=ll       Stage to emit for `emit` (only `ll` is supported)
   -h, --help      Show this help
 
@@ -85,10 +89,59 @@ fn cmd_check(args: &[String]) -> ExitCode {
     }
 }
 
+/// Build target selected with `--target`; absence means the native target.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum BuildTarget {
+    Wasm32,
+}
+
+fn parse_target(value: &str) -> Result<BuildTarget, String> {
+    match value {
+        "wasm32-unknown-unknown" | "wasm32" => Ok(BuildTarget::Wasm32),
+        other => Err(format!(
+            "unsupported target `{other}`; only `wasm32-unknown-unknown` is supported"
+        )),
+    }
+}
+
+/// Reject language features the freestanding wasm slice does not support:
+/// host imports (extern declarations), the native Rust ABI, and modules with
+/// no `export "C"` entry point.
+fn validate_wasm_program(program: &Program) -> Result<(), String> {
+    if let Some(extern_function) = program.externs.first() {
+        return Err(format!(
+            "external declaration `{}` is not supported with `--target wasm32-unknown-unknown`: freestanding wasm modules have zero imports",
+            extern_function.name
+        ));
+    }
+    if let Some(function) = program
+        .functions
+        .iter()
+        .find(|function| function.export_abi.as_deref() == Some("Rust"))
+    {
+        return Err(format!(
+            "`export \"Rust\"` function `{}` is not supported with `--target wasm32-unknown-unknown`; use `export \"C\"`",
+            function.name
+        ));
+    }
+    if !program
+        .functions
+        .iter()
+        .any(|function| function.export_abi.as_deref() == Some("C"))
+    {
+        return Err(
+            "`--target wasm32-unknown-unknown` requires at least one `export \"C\"` function"
+                .to_string(),
+        );
+    }
+    Ok(())
+}
+
 fn cmd_emit(args: &[String]) -> ExitCode {
     let mut file: Option<&str> = None;
     let mut emit_ll_flag = false;
     let mut library = false;
+    let mut target: Option<BuildTarget> = None;
     let mut index = 0;
     while index < args.len() {
         let arg = args[index].as_str();
@@ -96,6 +149,23 @@ fn cmd_emit(args: &[String]) -> ExitCode {
             emit_ll_flag = true;
         } else if arg == "--library" {
             library = true;
+        } else if arg == "--target" {
+            index += 1;
+            let Some(value) = args.get(index) else {
+                eprintln!("error: `--target` requires a value");
+                return ExitCode::from(2);
+            };
+            if target.is_some() {
+                eprintln!("error: `--target` specified more than once");
+                return ExitCode::from(2);
+            }
+            match parse_target(value) {
+                Ok(parsed) => target = Some(parsed),
+                Err(message) => {
+                    eprintln!("error: {message}");
+                    return ExitCode::from(2);
+                }
+            }
         } else if let Some(stage) = arg.strip_prefix("--emit=") {
             eprintln!("error: unsupported --emit stage `{stage}`; only `ll` is supported");
             return ExitCode::from(2);
@@ -119,10 +189,22 @@ fn cmd_emit(args: &[String]) -> ExitCode {
         eprintln!("error: `emit` requires `--emit=ll`");
         return ExitCode::from(2);
     }
+    if target == Some(BuildTarget::Wasm32) && !library {
+        eprintln!(
+            "error: `--target wasm32-unknown-unknown` requires `--library` (only library modules are supported for wasm)"
+        );
+        return ExitCode::from(2);
+    }
 
     match load_and_check(path) {
         Ok(program) => {
-            if library {
+            if target == Some(BuildTarget::Wasm32) {
+                if let Err(message) = validate_wasm_program(&program) {
+                    eprintln!("error: {message}");
+                    return ExitCode::from(1);
+                }
+                print!("{}", emit_wasm_library_ll(&program));
+            } else if library {
                 print!("{}", emit_library_ll(&program));
             } else {
                 print!("{}", emit_ll(&program));
@@ -274,11 +356,29 @@ fn cmd_build(args: &[String]) -> ExitCode {
     let mut links: Vec<PathBuf> = Vec::new();
     let mut library = false;
     let mut rust_crate: Option<PathBuf> = None;
+    let mut target: Option<BuildTarget> = None;
     let mut index = 0;
     while index < args.len() {
         let arg = args[index].as_str();
         if arg == "--library" {
             library = true;
+        } else if arg == "--target" {
+            index += 1;
+            let Some(value) = args.get(index) else {
+                eprintln!("error: `--target` requires a value");
+                return ExitCode::from(2);
+            };
+            if target.is_some() {
+                eprintln!("error: `--target` specified more than once");
+                return ExitCode::from(2);
+            }
+            match parse_target(value) {
+                Ok(parsed) => target = Some(parsed),
+                Err(message) => {
+                    eprintln!("error: {message}");
+                    return ExitCode::from(2);
+                }
+            }
         } else if arg == "--rust-crate" {
             index += 1;
             let Some(value) = args.get(index) else {
@@ -324,6 +424,20 @@ fn cmd_build(args: &[String]) -> ExitCode {
         eprintln!("error: `build` requires a source file");
         return ExitCode::from(2);
     };
+    if target == Some(BuildTarget::Wasm32) {
+        if rust_crate.is_some() {
+            eprintln!(
+                "error: `--rust-crate` cannot be combined with `--target wasm32-unknown-unknown`"
+            );
+            return ExitCode::from(2);
+        }
+        if !library {
+            eprintln!(
+                "error: `--target wasm32-unknown-unknown` requires `--library` (only library modules are supported for wasm)"
+            );
+            return ExitCode::from(2);
+        }
+    }
     if rust_crate.is_some() {
         if output.is_some() {
             eprintln!(
@@ -341,6 +455,13 @@ fn cmd_build(args: &[String]) -> ExitCode {
     }
     let output = match output {
         Some(output) => output,
+        None if target == Some(BuildTarget::Wasm32) => {
+            let stem = std::path::Path::new(path)
+                .file_stem()
+                .map(|stem| stem.to_string_lossy().into_owned())
+                .unwrap_or_else(|| "snake".to_string());
+            PathBuf::from(format!("{stem}.wasm"))
+        }
         None if library => {
             let stem = std::path::Path::new(path)
                 .file_stem()
@@ -361,6 +482,20 @@ fn cmd_build(args: &[String]) -> ExitCode {
             .map(|stem| stem.to_string_lossy().into_owned())
             .unwrap_or_else(|| "library".to_string());
         return build_rust_crate(&program, &stem, &crate_dir);
+    }
+    if target == Some(BuildTarget::Wasm32) {
+        if let Err(message) = validate_wasm_program(&program) {
+            eprintln!("error: {message}");
+            return ExitCode::from(1);
+        }
+        let ir = emit_wasm_library_ll(&program);
+        return match driver::compile_ll_to_wasm_library(&ir, &output) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(message) => {
+                eprintln!("error: {message}");
+                ExitCode::from(1)
+            }
+        };
     }
     let result = if library {
         let ir = emit_library_ll(&program);

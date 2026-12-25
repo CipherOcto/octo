@@ -109,6 +109,13 @@ pub fn emit_library_ll(program: &mir::Program) -> String {
     llvm_ir::emit_library(program)
 }
 
+/// Lower MIR to freestanding `wasm32-unknown-unknown` library IR (D029):
+/// library-mode symbols, `export "C"` wrappers marked `"wasm-export-name"`,
+/// no `@main`.
+pub fn emit_wasm_library_ll(program: &mir::Program) -> String {
+    llvm_ir::emit_wasm_library(program)
+}
+
 /// Generate a native Rust crate for `export "Rust"` functions (D026/D027).
 pub fn generate_rust_crate(
     program: &mir::Program,

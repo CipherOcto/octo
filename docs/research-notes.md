@@ -159,6 +159,70 @@ Python compatibility and multiple execution backends early.
   This is idea-level integration only; no Rust compiler source or std code was
   copied.
 
+## WASM exporter investigation (D029)
+
+- **Blood (`compiler/llvm`, `compiler/llvm/unit/export.blood`,
+  `compiler/codegen/export.blood`, `compiler/llvm/runtime/wasm.blood`):**
+  Blood supports freestanding `wasm32-unknown-unknown` and `wasm32-wasip1`
+  through its textual LLVM IR (no separate wasm backend). Export wrappers stay
+  on the ordinary C ABI (`ccc`) and, on wasm targets, add
+  `"wasm-export-name"="<name>"` to the wrapper plus an `@llvm.used` anchor;
+  internal runtime hooks get `"wasm-export-name"` too when exported
+  (`blood_alloc`, `blood_free`, `__blood_last_trap_ptr`). Raw exports of
+  struct/slice types imply host-buffer allocation demands, which is why
+  allocator exports are kept in the module. Freestanding wasm traps use
+  `@llvm.trap`/`unreachable` with a trap record and no stdio; the freestanding
+  runtime supplies a bump/coalescing allocator over `@__heap_base` and
+  `@llvm.wasm.memory.size/grow.i32`. Blood links with
+  `wasm-ld --no-entry --gc-sections --stack-first -z stack-size=...` and
+  `--export-memory`. Lesson borrowed: reuse the textual IR + C ABI, attach
+  `wasm-export-name` + `@llvm.used`, export the allocator/free helpers, and
+  make freestanding failure an explicit trap.
+- **Rust (`compiler/rustc_codegen_llvm`, `tests/codegen-llvm/wasm-abi`,
+  `tests/codegen-llvm/wasm_custom_section.rs`):** rustc emits LLVM IR for the
+  wasm target and marks exported functions with LLVM attributes
+  (`wasm-import-module`/`wasm-export-name`-style attributes are applied in
+  `rustc_codegen_llvm::attributes`); a `wasm32-unknown-unknown` `cdylib`
+  built from `#[unsafe(no_mangle)] pub extern "C" fn` exports those raw
+  symbols with zero imports (measured on Rust 1.96.0: exports were
+  `memory`, `__data_end`, `__heap_base`, and the two `no_mangle` functions;
+  `i64` returns map to wasm `i64`/JS BigInt, `bool` to `i32`; instantiating
+  with `{}` succeeded). The Rust wasm runtime still carries `std`, so the
+  module was ~1.4 MB; snake's `#![no_std]` runtime object is much smaller.
+  Lesson borrowed: scalar C ABI maps directly to wasm types with zero
+  imports; i64/Bool/Str ABI choices should be measured rather than assumed.
+- **Measured host facts (clang-19 19.1.7, LLVM 19, wasm-ld 19.1.7, Node
+  22.22.3):**
+  - `clang-19 --target=wasm32-unknown-unknown` emits the default datalayout
+    `e-m:e-p:32:32-p10:8:8-p20:8:8-i64:64-n32:64-S128-ni:1:10:20` and
+    triple `wasm32-unknown-unknown`; hand-written snake-like IR without a
+    datalayout compiles/link fine and Clang supplies this layout. Blood's
+    pinned LLVM 22/23 layout includes `i128:128`, so snake does not embed a
+    wasm datalayout.
+  - A function with `"wasm-export-name"="add"` is exported without extra
+    `--export` flags when linked through `clang-19 ... -Wl,--no-entry
+    -Wl,--export-memory`; `wasm-ld` is invoked by the clang driver.
+  - `%T.CStr { ptr, i64 }` on wasm32: a parameter is lowered byval and
+    flattened to `(ptr i32, i64 len)`; a return uses a caller-provided
+    16-byte sret out buffer (pointer at offset 0, `i64` length at offset 8).
+    JS must pass `i64` args as BigInt; `Bool` is an i32 number; a struct
+    return is not a multi-value return in this lowering.
+  - A `no_std` wasm runtime compiled with
+    `rustc --target=wasm32-unknown-unknown -C panic=abort --emit=obj` links
+    with zero imports using `extern "C" { static __heap_base: u8; }` and
+    `core::arch::wasm32::{memory_grow, unreachable}`.
+  - ABI mismatch trap: snake's IR declares `snake_str_concat(ptr, i64, ptr,
+    i64)` / `snake_alloc(i64)`, but wasm32 Rust `usize` is 32-bit; a runtime
+    exporting `usize` lengths made wasm-ld warn `function signature mismatch`.
+    The wasm runtime therefore uses `i64` lengths at the C boundary and
+    converts internally.
+- **Design chosen for snake:** library-mode only (`--library --target
+  wasm32-unknown-unknown`), zero imports, `export "C"` only, `wasm-export-name`
+  + `@llvm.used`, exported memory and allocator/free/finish, freestanding
+  `no_std` bump runtime with leak counting, `unreachable` traps, and no
+  stdout (`snake_print*` traps). WASI, standalone wasm exe, host imports, and
+  optimization tuning remain deferred.
+
 ## Synthesis that produced this design
 
 - Start with one front end, one typed IR, one native LLVM backend, and one HIR
@@ -178,6 +242,9 @@ Python compatibility and multiple execution backends early.
   Rust ABI (`export "Rust"`/`extern "Rust"`, D026–D028) with borrowed `&str`
   and generated Rust crates, keeping the C ABI as the stable boundary for
   owned strings and cross-version use; defer manifest-driven Cargo discovery,
-  callbacks, richer ABI types, and threads.
+  callbacks, richer ABI types, and threads; the freestanding wasm32 library
+  exporter (D029) reuses the same textual IR and C ABI (zero imports,
+  `wasm-export-name` + `@llvm.used`, embedded `no_std` wasm runtime).
 - Defer everything else: proof assistant, Python compatibility, multiple
-  backends, self-hosting, WASM, rich stdlib, async, general C FFI.
+  backends, self-hosting, WASI/standalone wasm executables/host imports, rich
+  stdlib, async, general C FFI.

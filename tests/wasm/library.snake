@@ -1,0 +1,20 @@
+def helper(x: Int) -> Int:
+    return x + 1
+
+export "C" def wasm_add(a: Int, b: Int) -> Int:
+    return helper(a) + b
+
+export "C" def wasm_flag(b: Bool) -> Bool:
+    return not b
+
+export "C" def wasm_greet(name: Str) -> Str:
+    return "hello " + name
+
+export "C" def wasm_lit() -> Str:
+    return "literal"
+
+export "C" def wasm_eq(a: Str, b: Str) -> Bool:
+    return a == b
+
+export "C" def wasm_overflow(a: Int) -> Int:
+    return a + 1

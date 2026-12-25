@@ -1275,7 +1275,6 @@ mod tests {
     }
 
     #[test]
-    #[test]
     fn parses_export_functions() {
         let program = parse_str(
             "export \"C\" def add(a: Int, b: Int) -> Int:\n    return a + b\n\nexport \"C\" def ping():\n    return\n",
@@ -1313,6 +1312,7 @@ mod tests {
         assert_eq!(program.functions[0].name, "native_not");
     }
 
+    #[test]
     fn parses_extern_block() {
         let program = parse_str(
             "extern \"C\":\n    def rs_add(a: Int, b: Int) -> Int\n    def rs_not(flag: Bool) -> Bool\n\ndef main():\n    print(rs_add(1, 2))\n",

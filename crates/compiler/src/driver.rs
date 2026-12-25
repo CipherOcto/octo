@@ -44,8 +44,20 @@ const RUNTIME_EXPORT_SYMBOLS: [&str; 10] = [
     "snake_str_eq",
 ];
 
+/// Canonical freestanding WebAssembly target triple (D029).
+pub const WASM_TARGET_TRIPLE: &str = "wasm32-unknown-unknown";
+
+/// Runtime C ABI symbols exported from a `wasm32-unknown-unknown` module so
+/// JavaScript/Rust hosts can allocate/free `Str` buffers and run the leak
+/// check. Kept in sync with `crates/runtime/src/wasm.rs` (D029).
+const WASM_RUNTIME_EXPORT_SYMBOLS: [&str; 3] =
+    ["snake_alloc", "snake_free", "snake_runtime_finish"];
+
 /// Runtime staticlib built by `build.rs`.
 const EMBEDDED_RUNTIME: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/libsnake_runtime.a"));
+/// Freestanding wasm32 runtime object built by `build.rs` (zero imports).
+const EMBEDDED_WASM_RUNTIME: &[u8] =
+    include_bytes!(concat!(env!("OUT_DIR"), "/snake_runtime_wasm.o"));
 /// Host-compatible runtime archive built by `build.rs` (no panic handler).
 const EMBEDDED_HOST_RUNTIME: &[u8] =
     include_bytes!(concat!(env!("OUT_DIR"), "/libsnake_runtime_host.a"));
@@ -272,6 +284,74 @@ pub fn compile_ll_to_library(ir: &str, output: &Path) -> Result<(), String> {
     })();
 
     let _ = std::fs::remove_dir_all(&dir);
+    result
+}
+
+/// Compile library-mode LLVM IR text into a freestanding
+/// `wasm32-unknown-unknown` WebAssembly module at `output` (D029).
+///
+/// The module has zero imports and exports:
+/// - every `export "C"` function (via `"wasm-export-name"` and `@llvm.used`);
+/// - `memory` (`--export-memory`);
+/// - `snake_alloc`, `snake_free`, and `snake_runtime_finish` for host-side
+///   buffer management and leak checking.
+///
+/// Clang 19 drives `wasm-ld` itself (`--target=wasm32-unknown-unknown`);
+/// `-nostdlib` keeps libc out. Undefined symbols are errors, so a missing
+/// runtime symbol or an unsupported extern fails at link time.
+pub fn compile_ll_to_wasm_library(ir: &str, output: &Path) -> Result<(), String> {
+    if let Some(parent) = output.parent()
+        && !parent.as_os_str().is_empty()
+        && !parent.is_dir()
+    {
+        return Err(format!(
+            "output directory `{}` does not exist",
+            parent.display()
+        ));
+    }
+    let clang = resolve_clang()?;
+    let ll_path = temp_path("ll");
+    let runtime_path = temp_path("o");
+
+    let result = (|| -> Result<(), String> {
+        std::fs::write(&ll_path, ir).map_err(|error| {
+            format!("cannot write temporary IR `{}`: {error}", ll_path.display())
+        })?;
+        std::fs::write(&runtime_path, EMBEDDED_WASM_RUNTIME).map_err(|error| {
+            format!(
+                "cannot write temporary wasm runtime `{}`: {error}",
+                runtime_path.display()
+            )
+        })?;
+
+        let mut command = Command::new(&clang);
+        command
+            .arg(format!("--target={WASM_TARGET_TRIPLE}"))
+            .args(["-O0", "-nostdlib"])
+            .arg(&ll_path)
+            .arg(&runtime_path)
+            .args(["-Wl,--no-entry", "-Wl,--export-memory"]);
+        for symbol in WASM_RUNTIME_EXPORT_SYMBOLS {
+            command.arg(format!("-Wl,--export={symbol}"));
+        }
+        command.arg("-o").arg(output);
+        let process = command
+            .output()
+            .map_err(|error| format!("failed to run clang (`{clang}`): {error}"))?;
+
+        if process.status.success() {
+            Ok(())
+        } else {
+            Err(format!(
+                "clang (`{clang}`) failed with status {}:\n{}",
+                process.status,
+                String::from_utf8_lossy(&process.stderr).trim_end()
+            ))
+        }
+    })();
+
+    let _ = std::fs::remove_file(&ll_path);
+    let _ = std::fs::remove_file(&runtime_path);
     result
 }
 

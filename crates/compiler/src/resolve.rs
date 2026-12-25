@@ -3341,7 +3341,6 @@ mod tests {
     }
 
     #[test]
-    #[test]
     fn resolves_exports_and_allows_export_only_files() {
         let hir = resolve_str(
             "export \"C\" def add(a: Int, b: Int) -> Int:\n    return a + b\nexport \"C\" def greet(name: Str) -> Str:\n    return name\nexport \"C\" def notify():\n    return\n",
@@ -3458,6 +3457,7 @@ mod tests {
         );
     }
 
+    #[test]
     fn resolves_extern_declarations_and_calls() {
         let hir = resolve_str(
             "extern \"C\":\n    def rs_add(a: Int, b: Int) -> Int\n    def rs_greet(name: Str) -> Str\n\ndef main():\n    print(rs_add(1, 2))\n    s = rs_greet(\"x\")\n    print(s)\n",

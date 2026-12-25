@@ -23,6 +23,10 @@ use crate::mir::{self, Arm, CallArg, Init, Operand, OwnedVal, Place, RValue, Stm
 use crate::trap::{TrapKind, check_message, trap_message};
 
 const TARGET_TRIPLE: &str = "x86_64-pc-linux-gnu";
+/// Freestanding WebAssembly target (D029). The textual IR still uses the
+/// native pointer-sized `ptr` type and `i64` lengths; the wasm32 data layout
+/// is supplied by Clang instead of being embedded here.
+const WASM_TARGET_TRIPLE: &str = "wasm32-unknown-unknown";
 const INT64_MIN: &str = "-9223372036854775808";
 
 /// Executable mode defines `@main` and keeps the historical global internal
@@ -35,15 +39,30 @@ pub enum Mode {
     Library,
 }
 
+/// Target selected for generated textual IR.
+///
+/// `Wasm32` is a freestanding `wasm32-unknown-unknown` library module: export
+/// wrappers get a `"wasm-export-name"` attribute, are anchored in
+/// `@llvm.used`, and the module has no `@main` (D029).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Target {
+    Native,
+    Wasm32,
+}
+
 pub fn emit(program: &mir::Program) -> String {
-    emit_mode(program, Mode::Executable)
+    emit_mode(program, Mode::Executable, Target::Native)
 }
 
 pub fn emit_library(program: &mir::Program) -> String {
-    emit_mode(program, Mode::Library)
+    emit_mode(program, Mode::Library, Target::Native)
 }
 
-fn emit_mode(program: &mir::Program, mode: Mode) -> String {
+pub fn emit_wasm_library(program: &mir::Program) -> String {
+    emit_mode(program, Mode::Library, Target::Wasm32)
+}
+
+fn emit_mode(program: &mir::Program, mode: Mode, target: Target) -> String {
     let defs = program.defs();
     let registry = collect_registry(program, defs);
 
@@ -51,6 +70,7 @@ fn emit_mode(program: &mir::Program, mode: Mode) -> String {
         program,
         defs,
         mode,
+        target,
         strings: Vec::new(),
         traps: Vec::new(),
         code: String::new(),
@@ -72,7 +92,11 @@ fn emit_mode(program: &mir::Program, mode: Mode) -> String {
     let mut out = String::new();
     out.push_str("; ModuleID = 'snake'\n");
     out.push_str("source_filename = \"snake\"\n");
-    let _ = writeln!(out, "\ntarget triple = \"{TARGET_TRIPLE}\"\n");
+    let triple = match target {
+        Target::Native => TARGET_TRIPLE,
+        Target::Wasm32 => WASM_TARGET_TRIPLE,
+    };
+    let _ = writeln!(out, "\ntarget triple = \"{triple}\"\n");
     out.push_str("%T.Str = type { ptr, i64, i1 }\n");
     let has_cstr = program.externs.iter().any(|function| function.abi == "C")
         || program
@@ -118,6 +142,28 @@ fn emit_mode(program: &mir::Program, mode: Mode) -> String {
                 "@.trap.{index} = private unnamed_addr constant [{} x i8] c\"{}\", align 1",
                 message.len(),
                 escape_bytes(message)
+            );
+        }
+    }
+
+    if target == Target::Wasm32 {
+        // Keep every `export "C"` wrapper alive/exported through `--gc-sections`
+        // and mark it for wasm-ld with `"wasm-export-name"` (D029), matching
+        // the blood/rust wasm export pattern.
+        let exports: Vec<&str> = program
+            .functions
+            .iter()
+            .filter(|function| function.export_abi.as_deref() == Some("C"))
+            .map(|function| function.name.as_str())
+            .collect();
+        if !exports.is_empty() {
+            out.push('\n');
+            let refs: Vec<String> = exports.iter().map(|name| format!("ptr @{name}")).collect();
+            let _ = writeln!(
+                out,
+                "@llvm.used = appending global [{} x ptr] [{}], section \"llvm.metadata\"",
+                exports.len(),
+                refs.join(", ")
             );
         }
     }
@@ -854,6 +900,7 @@ struct Codegen<'a> {
     program: &'a mir::Program,
     defs: TypeDefs<'a>,
     mode: Mode,
+    target: Target,
     strings: Vec<String>,
     traps: Vec<String>,
     code: String,
@@ -1132,9 +1179,13 @@ impl Codegen<'_> {
             Ty::Str => "%T.CStr".to_string(),
             _ => unreachable!("resolver restricts export return types"),
         };
+        let wasm_attr = match self.target {
+            Target::Native => String::new(),
+            Target::Wasm32 => format!(" \"wasm-export-name\"=\"{}\"", function.name),
+        };
         let _ = writeln!(
             self.code,
-            "define {ret_decl} @{}({}) {{",
+            "define {ret_decl} @{}({}){wasm_attr} {{",
             function.name,
             param_decls.join(", ")
         );

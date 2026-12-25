@@ -1,0 +1,8 @@
+wasm_add=43
+wasm_flag=01
+wasm_greet=hello snake
+wasm_lit=literal
+wasm_eq=10
+wasm_grow=true
+wasm_finish=ok
+wasm_overflow=trap

@@ -1,0 +1,5 @@
+extern "C":
+    def host_add(a: Int, b: Int) -> Int
+
+export "C" def app_add(a: Int, b: Int) -> Int:
+    return host_add(a, b)

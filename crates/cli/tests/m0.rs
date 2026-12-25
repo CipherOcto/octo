@@ -226,6 +226,8 @@ fn help_lists_only_implemented_options() {
         "--link <library>",
         "--library",
         "--rust-crate <dir>",
+        "--target <target>",
+        "wasm32-unknown-unknown",
         "runtime --host",
     ] {
         assert!(

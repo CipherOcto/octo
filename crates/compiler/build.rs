@@ -7,6 +7,8 @@
 //! - `libsnake_runtime_host.a`: the same `snake_*` C ABI compiled from
 //!   `host.rs` without the panic handler/personality shim, for Rust `std`
 //!   hosts that link snake static libraries (D022).
+//! - `snake_runtime_wasm.o`: the freestanding `wasm32-unknown-unknown`
+//!   runtime (D029), requiring the `wasm32-unknown-unknown` rustup target.
 //!
 //! The runtime is `#![no_std]` with `panic = "abort"`, so it cannot be built
 //! as a normal Rust library dependency under `cargo test` (the test profile
@@ -39,13 +41,16 @@ fn main() {
     let host_src = runtime_dir.join("host.rs");
     let core_src = runtime_dir.join("runtime_core.rs");
     let out_dir = PathBuf::from(env::var("OUT_DIR").expect("OUT_DIR"));
+    let wasm_src = runtime_dir.join("wasm.rs");
     let archive = out_dir.join("libsnake_runtime.a");
     let host_archive = out_dir.join("libsnake_runtime_host.a");
     let host_object = out_dir.join("snake_runtime_host.o");
+    let wasm_object = out_dir.join("snake_runtime_wasm.o");
 
     println!("cargo:rerun-if-changed={}", lib_src.display());
     println!("cargo:rerun-if-changed={}", host_src.display());
     println!("cargo:rerun-if-changed={}", core_src.display());
+    println!("cargo:rerun-if-changed={}", wasm_src.display());
     println!("cargo:rerun-if-env-changed=RUSTC");
     println!("cargo:rerun-if-env-changed=AR");
 
@@ -78,6 +83,31 @@ fn main() {
         .arg(&host_archive)
         .arg(&host_object);
     run(archive_host, "host-compatible snake runtime archive");
+
+    // Freestanding `wasm32-unknown-unknown` runtime object (D029). This is an
+    // `rlib` object only; the wasm target must be installed (`rustup target
+    // add wasm32-unknown-unknown`). A missing target fails the build loudly
+    // instead of silently omitting wasm support.
+    let mut wasm = Command::new(&rustc);
+    wasm.args(RUNTIME_FLAGS)
+        .args([
+            "--target=wasm32-unknown-unknown",
+            "--crate-name=snake_runtime_wasm",
+            "--crate-type=rlib",
+            "--emit=obj",
+        ])
+        .arg(&wasm_src)
+        .arg("-o")
+        .arg(&wasm_object);
+    let status = wasm.status().unwrap_or_else(|error| {
+        panic!("failed to run `{rustc}` for the freestanding wasm32 snake runtime: {error}")
+    });
+    if !status.success() {
+        panic!(
+            "freestanding wasm32 snake runtime failed with status {status}; \
+             install the `wasm32-unknown-unknown` rustup target"
+        );
+    }
 }
 
 fn run(mut command: Command, what: &str) {

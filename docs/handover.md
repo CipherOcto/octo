@@ -3,7 +3,8 @@
 Date: 2026-12-25
 Repo: `/mnt/kingston/projects/tools/snake`
 State: **M0, M1, M2, and M3 complete and green, plus bidirectional post-M3
-Rust interop slices (C ABI D016–D025 and pinned native Rust ABI D026–D028).** The compiler handles the core typed
+Rust interop slices (C ABI D016–D025 and pinned native Rust ABI D026–D028)
+and a freestanding wasm32 exporter slice (D029).** The compiler handles the core typed
 language, structs, enums, `match`, prelude `Option`/`Result`, `List[T]`, owned
 `Str`, moves/`.clone()`, `ref`/`mut ref` parameter borrowing, deterministic
 drops, source-located bounds/arithmetic traps, contracts
@@ -14,9 +15,11 @@ proof-lite verdicts (`snake prove`), calling Rust `cdylib` bridges through
 hosts through `export "C"` + library-mode static archives + the
 host-compatible runtime archive, and native Rust ABI interop through
 `export "Rust"` / `extern "Rust"` plus generated native Rust crates
-(`--rust-crate`). It compiles natively via textual LLVM IR and also runs on a
-MIR trace/oracle interpreter. See `docs/decisions.md` for the decision audit
-trail (D001–D028).
+(`--rust-crate`), and emits freestanding zero-import wasm32 library modules
+from the same textual IR (`--library --target wasm32-unknown-unknown`). It
+compiles natively via textual LLVM IR and also runs on a MIR trace/oracle
+interpreter. See `docs/decisions.md` for the decision audit trail
+(D001–D029).
 
 ## Where we left off
 
@@ -142,6 +145,51 @@ typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
   (existing `extern_abi`/`export_abi` now use `"System"`); parser/resolver
   unit tests; `rust_crate.rs` package-name test; `m0.rs` help check updated.
 
+### Freestanding wasm32 slice (D029)
+
+- **CLI/target:** `--target wasm32-unknown-unknown` (alias `wasm32`) on
+  `build`/`emit`, library mode only (`--library` required; error exit 2
+  otherwise). `build` default output is `<stem>.wasm`; explicit `-o` works.
+  `--link` and `--rust-crate` are rejected with the wasm target; unknown
+  targets, missing/duplicate `--target` values are exit 2 usage errors.
+  `validate_wasm_program` rejects (exit 1): `extern` declarations
+  (freestanding zero-import modules), `export "Rust"` functions (use
+  `export "C"`), and modules with no `export "C"` function.
+- **IR (`llvm_ir::Target::Wasm32`, `emit_wasm_library_ll`):** same textual
+  pipeline; `target triple = "wasm32-unknown-unknown"` with no hardcoded
+  datalayout (Clang-19 supplies its own). `export "C"` wrappers get
+  `"wasm-export-name"="<name>"` and are anchored in
+  `@llvm.used = appending global [N x ptr] [...], section "llvm.metadata"`.
+  Native IR is unchanged. `%T.CStr` keeps the wasm32 C ABI: `Str` parameters
+  flatten to `(ptr i32, len i64)`, `Str` returns use a 16-byte sret out buffer
+  (i32 ptr at offset 0, i64 len at offset 8); `Int` = i64, `Bool` = i32.
+- **Runtime (`crates/runtime/src/wasm.rs`):** new `#![no_std]` freestanding
+  runtime compiled by `build.rs` with
+  `rustc --target wasm32-unknown-unknown -C panic=abort -C opt-level=2
+  --crate-type=rlib --emit=obj` into embedded `snake_runtime_wasm.o` (build
+  fails with a hint if the `wasm32-unknown-unknown` rustup target is missing).
+  Bump heap from `@__heap_base`, `memory.grow` in 64 KiB pages, 8-byte
+  aligned, capped below 2 GiB; `snake_free` decrements the live counter (no
+  reuse) and traps on underflow; `snake_runtime_finish` traps on live
+  allocations. Runtime C ABI lengths are `i64` to match IR declarations (using
+  wasm32 `usize`/u32 makes wasm-ld warn about signature mismatch). Traps use
+  `unreachable`; `snake_print*` and `snake_abort` trap (no stdout/message in
+  freestanding wasm).
+- **Driver:** `driver::compile_ll_to_wasm_library` runs resolved `clang-19`
+  with `--target=wasm32-unknown-unknown -O0 -nostdlib <ll> <runtime.o>
+  -Wl,--no-entry -Wl,--export-memory
+  -Wl,--export=snake_alloc --export=snake_free --export=snake_runtime_finish
+  -o <out>`; Clang drives `wasm-ld`; no `--allow-undefined` (zero imports).
+- **Tests/examples:** `tests/wasm/library.snake`,
+  `tests/wasm/host.mjs` (Node 22 host: zero-import assertion, BigInt i64,
+  CStr flat/sret calls, 1 MiB memory growth, leak finish, overflow trap),
+  `tests/wasm/expected.ll`, `tests/wasm/expected.stdout`, rejection fixtures
+  `unsupported_extern.snake`, `unsupported_rust_export.snake`,
+  `no_exports.snake`; `crates/cli/tests/wasm.rs` (3 tests). Examples:
+  `examples/wasm_library.snake` + `examples/wasm_host.mjs`. `m0.rs` help check
+  includes `--target <target>` and `wasm32-unknown-unknown`. Node checks are
+  skipped only if `node` is absent (present on this host, 22.22.3).
+
 ### M3 additions
 
 - **Front end** (`diag.rs`, `lexer.rs`, `ast.rs`, `parser.rs`):
@@ -237,6 +285,11 @@ cargo run -q -p snake-cli -- run examples/rust_native_interop.snake \
 cargo run -q -p snake-cli -- build examples/rust_native_library.snake \
   --rust-crate examples/rust_native_crate
 cargo run --manifest-path examples/rust_native_host/Cargo.toml
+cargo run -q -p snake-cli -- build examples/wasm_library.snake \
+  --library --target wasm32-unknown-unknown -o /tmp/wasm_library.wasm
+node examples/wasm_host.mjs /tmp/wasm_library.wasm
+cargo run -q -p snake-cli -- emit tests/wasm/library.snake --emit=ll \
+  --library --target wasm32-unknown-unknown
 mkdir -p /tmp/snake_example
 cargo run -q -p snake-cli -- build examples/rust_library.snake --library \
   -o /tmp/snake_example/libsnake_example.a
@@ -249,13 +302,16 @@ rustc --edition=2024 examples/rust_host.rs \
 ```
 
 Measured: `cargo test --workspace` passes 45 compiler unit tests, 5
-`interop.rs` tests, 2 `rust_to_snake.rs` tests, 3 `rust_native.rs` tests, 7
-CLI `m0.rs` tests, 1 oracle suite test (16 cases), 1 trace suite test (4
-cases), 1 prove suite test (6 cases), and 1 test-runner suite test (2 cases);
-`cargo fmt --all -- --check` is clean. Fixtures: 22 UI cases, 4 run cases,
-native snake->Rust interop goldens (including the two-bridge fixture),
-Rust->snake host/IR fixtures under `tests/rust_to_snake/`, and native Rust ABI
-fixtures/snapshots under `tests/rust_native/`. The
+`interop.rs` tests, 2 `rust_to_snake.rs` tests, 3 `rust_native.rs` tests, 3
+`wasm.rs` tests, 7 CLI `m0.rs` tests, 1 oracle suite test (16 cases), 1 trace
+suite test (4 cases), 1 prove suite test (6 cases), and 1 test-runner suite
+test (2 cases); `cargo fmt --all -- --check` is clean. Fixtures: 22 UI cases,
+4 run cases, native snake->Rust interop goldens (including the two-bridge
+fixture), Rust->snake host/IR fixtures under `tests/rust_to_snake/`, native
+Rust ABI fixtures/snapshots under `tests/rust_native/`, and freestanding wasm
+fixtures/host/snapshot under `tests/wasm/`. The node host checks run with Node
+22.22.3 and assert zero wasm imports; `examples/wasm_library.snake` +
+`examples/wasm_host.mjs` print `add=42` and `flip=01`. The
 standalone Cargo bridge example builds as a `cdylib` and links/runs via
 `--link`; the Rust->snake example builds and runs manually with the commands
 above. Both test harnesses compile the Rust sources directly with `rustc`.
@@ -358,31 +414,53 @@ No performance timings are recorded yet.
   the consuming host's workspace directory (sibling path dependency works;
   `examples/rust_native_crate/` is git-ignored). The compiler does not invoke
   Cargo outside tests.
+- **WASM pitfalls (D029):** snake's runtime C ABI declarations use `i64`
+  lengths/sizes (`snake_alloc(i64)`, `snake_str_concat(ptr, i64, ptr, i64)`),
+  while wasm32 Rust `usize` is 32-bit: the wasm runtime must export `i64`
+  lengths or wasm-ld warns about a function signature mismatch. `clang-19`'s
+  wasm32 datalayout is `e-m:e-p:32:32-p10:8:8-p20:8:8-i64:64-n32:64-S128-ni:1:10:20`
+  (newer LLVM used by blood includes `i128:128`), so snake emits no datalayout
+  for wasm and lets Clang supply it. `%T.CStr {ptr, i64}` on wasm32 lowers to
+  a flattened `(ptr i32, len i64)` param and a 16-byte sret out buffer for
+  returns (`ptr` at offset 0, `i64` len at offset 8); JS passes `i64` as
+  BigInt. Exports need `"wasm-export-name"` and `@llvm.used` to survive wasm
+  linker GC; runtime exports are passed as `-Wl,--export=...`. Freestanding
+  wasm has no stdout/message channel: `snake_print*` and `snake_abort` trap
+  with `unreachable`; there are no imports (non-`--allow-undefined`). Building
+  the compiler requires the `wasm32-unknown-unknown` rustup target installed
+  because `build.rs` compiles `crates/runtime/src/wasm.rs` unconditionally.
+  Native IR must stay byte-identical: wasm-only attributes/`@llvm.used` are
+  gated on `Target::Wasm32`. `--target` requires `--library`; do not add
+  `run`/WASI/host imports without a new decision.
 - **Measured vs target:** counts above are measured; no timing budgets are
   set or measured. Do not state unmeasured claims.
 
-## Next task: M4 — Packaging and polish
+## Next task: M4 — remaining packaging and polish
 
 Read `docs/design.md`, `docs/plan.md`, `docs/decisions.md`, and this handover,
-then implement M4 per `docs/plan.md` §M4 (package manifest/module caching,
-`fmt`, explicit check-stripping switch, optional WASM through textual IR,
-CI/LLVM matrix, performance baseline). Measure before setting budgets; keep
-checks non-silent and honest proof reporting intact. Rust interop is at
-M3.5–M3.7 (D016–D028); do not silently widen its ABI or automate Cargo without
-a new recorded decision and tests. The native Rust ABI stays pinned to the
-measured rustc profile until a new decision says otherwise.
+then continue M4 per `docs/plan.md` §M4 (package manifest/module caching,
+`fmt`, explicit check-stripping switch, CI/LLVM matrix, performance
+baseline). The freestanding wasm32 exporter is done (D029): keep it library
+mode/zero-import unless a new decision extends it. Measure before setting
+budgets; keep checks non-silent and honest proof reporting intact. Rust
+interop is at M3.5–M3.7 (D016–D028); do not silently widen its ABI or automate
+Cargo without a new recorded decision and tests. The native Rust ABI stays
+pinned to the measured rustc profile until a new decision says otherwise.
 
 ## Deferred items
 
 - Struct method syntax and closures.
 - User-defined generics and monomorphization.
 - Separate CFG MIR (deferred past M3; structured MIR + `Check` suffices).
-- Package manifest/module caching, formatter, strip-checks switch, WASM,
-  CI matrix, performance baseline (M4).
+- Package manifest/module caching, formatter, strip-checks switch, CI matrix,
+  performance baseline (M4).
 - Rust interop follow-ups: manifest-driven Cargo discovery, a first-party ABI
   helper crate, `List`/struct/enum ABI mappings (including the pinned native
   Rust ABI aggregates), owned `Str` returns on the native ABI, fallible
   result/status conventions, callbacks, and threads (D020/D024/D026–D028).
+- WASM follow-ups: WASI, standalone wasm executables/`@main`/stdout, wasm host
+  imports or JS glue, multi-value returns, SIMD/LTO/size optimization, native
+  Rust ABI on wasm, and non-scalar exports (D029).
 
 ## Host and environment
 
@@ -391,5 +469,9 @@ measured rustc profile until a new decision says otherwise.
 - Rust: 1.96.0 (`/home/mmacedoeu/.cargo/bin/{rustc,cargo}`).
 - Clang: `/usr/bin/clang-19` (19.1.7); LLVM 19 tools in
   `/usr/lib/llvm-19/bin`. Default `/usr/bin/clang` is 10.0 — do not use it.
-- `wasm-ld` is only at `/usr/lib/llvm-19/bin/wasm-ld`, not in `/usr/bin`.
+- `wasm-ld` is only at `/usr/lib/llvm-19/bin/wasm-ld`, not in `/usr/bin`;
+  `clang-19 --target=wasm32-unknown-unknown` invokes it successfully.
+- Rust target `wasm32-unknown-unknown` is installed for Rust 1.96.0 and is
+  required by `crates/compiler/build.rs` (D029). Node 22.22.3 is available for
+  the wasm host tests (`tests/wasm/host.mjs`, `examples/wasm_host.mjs`).
 - No Bazel; no passwordless sudo. Tools in the host user's `~/.cargo/bin`.

@@ -254,6 +254,37 @@ The C ABI remains the stable, version-independent interop boundary.
 - Performance baseline harness for check/compile/run latency (recorded
   numbers, not arbitrary assertions).
 
+### M4.1 — Freestanding wasm32 exporter (D029) — complete
+
+- `snake build <file> --library --target wasm32-unknown-unknown` (alias
+  `wasm32`) emits a zero-import `.wasm` through the same textual LLVM IR and
+  `clang-19`/`wasm-ld`: `export "C"` wrappers get `"wasm-export-name"` plus
+  `@llvm.used` anchors, `memory` and `snake_alloc`/`snake_free`/
+  `snake_runtime_finish` are exported, and `--target` is rejected unless
+  `--library` is set (no standalone wasm exe/`run`, no WASI, no host imports).
+- `snake emit <file> --emit=ll --library --target wasm32-unknown-unknown`
+  prints the exact wasm IR snapshot; default build output is `<stem>.wasm`.
+- New freestanding `#![no_std]` runtime `crates/runtime/src/wasm.rs`
+  (bump heap from `@__heap_base` + `memory.grow`, live-allocation leak
+  accounting, `unreachable` traps; `i64` runtime lengths matching IR
+  declarations; `snake_print*` traps because there is no stdout). `build.rs`
+  compiles it with `rustc --target wasm32-unknown-unknown -C panic=abort`
+  (target must be installed; missing target fails the build with a hint).
+- Validation: wasm target rejects `extern` declarations, `export "Rust"`, and
+  modules without `export "C"` (exit 1 with explicit messages).
+- Exit: `tests/wasm/host.mjs` (Node 22) instantiates the fixture with zero
+  imports and checks scalar/`Str` C-ABI calls (BigInt `i64`, flattened CStr
+  params, 16-byte sret `Str` returns), 1 MiB memory growth, leak check, and
+  overflow trap; exact IR snapshot `tests/wasm/expected.ll`; usage/rejection
+  errors tested; `examples/wasm_library.snake` + `examples/wasm_host.mjs` run.
+  Measured 2026-12-25: 45 compiler unit tests, 5 `interop.rs`, 7 `m0.rs`, 3
+  `rust_native.rs`, 2 `rust_to_snake.rs`, 3 `wasm.rs`, 1 oracle (16 cases), 1
+  trace (4 cases), 1 prove (6 cases), 1 test-runner (2 cases); 22 UI cases, 4
+  run cases. No performance timings are recorded.
+- Deferred: WASI, standalone wasm exe/`@main`/stdout, host imports or JS glue,
+  multi-value returns, SIMD/LTO/size tuning, native Rust ABI on wasm, and
+  non-scalar/aggregate exports.
+
 ## Cross-cutting testing rules
 
 - **UI tests:** each case directory has one source file plus expected

@@ -932,3 +932,84 @@ Solution implemented in the driver/compiler:
 - Still deferred: aggregates/enums/`Option`/`Result` in the native ABI,
   owned `Str` returns on the native ABI, Rust version detection/refusal beyond
   the documented profile, Cargo/manifest discovery, and callbacks/threads.
+
+## D029 — Freestanding wasm32 exporter (`--target wasm32-unknown-unknown`) — 2026-12-25 — accepted, measured
+
+- **Scope:** the first WASM slice is a *freestanding library module* target:
+  `snake build <file> --library --target wasm32-unknown-unknown` (alias
+  `wasm32`) produces a `.wasm` with **zero imports** and exports every
+  `export "C"` function plus `memory`, `snake_alloc`, `snake_free`, and
+  `snake_runtime_finish`. `snake emit <file> --emit=ll --library --target
+  wasm32-unknown-unknown` prints the same textual LLVM IR that is compiled.
+  `--target` is accepted only on `build` and `emit`; both require `--library`
+  (no standalone wasm executable/`run`, no WASI, no host imports yet).
+  `--rust-crate` and `--link` are rejected with the wasm target; default output
+  is `<stem>.wasm`; unknown targets and missing/duplicate `--target` values are
+  usage errors (exit 2). `validate_wasm_program` rejects, before emitting:
+  `extern` declarations (`E0001`-level user error, message names the extern;
+  freestanding modules have no imports), `export "Rust"` functions (use
+  `export "C"`), and modules with no `export "C"` function (exit 1).
+- **Same textual pipeline:** target selection is an emitter option
+  (`llvm_ir::Target::{Native,Wasm32}`, `emit_wasm_library_ll`), not a second
+  backend. For wasm the IR emits `target triple = "wasm32-unknown-unknown"`
+  and no `target datalayout` (Clang supplies the pinned target layout;
+  measured clang-19 default:
+  `e-m:e-p:32:32-p10:8:8-p20:8:8-i64:64-n32:64-S128-ni:1:10:20`, which
+  differs from the LLVM 22/23 layout used by blood, so snake does not hardcode
+  it). `export "C"` wrappers get a `"wasm-export-name"="<name>"` attribute and
+  are anchored in
+  `@llvm.used = appending global [N x ptr] [...], section "llvm.metadata"`,
+  mirroring the blood/rustc wasm export pattern so exports survive
+  `--gc-sections` and appear in the wasm export section. Native IR is
+  byte-identical to before (no attributes, no `@llvm.used`).
+- **C ABI on wasm32 (measured with clang-19/wasm-ld + Node 22):** `Int` is
+  `i64` (JS `BigInt`), `Bool` is `i32` (`zeroext i1`, JS number), `None` is
+  void. `%T.CStr = { ptr, i64 }` (`Str`) uses the wasm32 C ABI: a `Str`
+  parameter is passed byval and flattened by the wasm backend to two wasm
+  arguments `(ptr i32, len i64)`; a `Str` return uses a caller-provided
+  16-byte sret out buffer (pointer at offset 0, length `i64` at offset 8).
+  Returned `Str` buffers remain caller-owned (`snake_free`), as in the native
+  C ABI. Multi-value returns are not used; `blood` keeps the same C ABI and
+  host-allocator model, while rustc `wasm32-unknown-unknown` `cdylib` exports
+  raw `#[no_mangle] pub extern "C"` scalars with zero imports.
+- **Runtime:** `crates/runtime/src/wasm.rs` is a new `#![no_std]` runtime
+  compiled by `crates/compiler/build.rs` with
+  `rustc --target wasm32-unknown-unknown -C panic=abort -C opt-level=2
+  --crate-type=rlib --emit=obj` and embedded as `snake_runtime_wasm.o`
+  (requires the `wasm32-unknown-unknown` rustup target; a missing target fails
+  the build with an explicit hint). It is a bump allocator starting at
+  `@__heap_base`, growing linear memory with `memory.grow` in 64 KiB pages,
+  8-byte aligned, capped below 2 GiB; `snake_free` only decrements the live
+  allocation counter and traps on underflow; `snake_runtime_finish` traps when
+  any allocation is still live. Exported runtime C ABI lengths are `i64` to
+  match the compiler's IR declarations exactly — using wasm32 `usize` (u32)
+  makes wasm-ld warn about a function-signature mismatch (measured).
+  Traps (`snake_abort`, overflow/bounds checks, `panic_handler`) use the
+  WebAssembly `unreachable` instruction: no message text is available in a
+  freestanding module. `snake_print*` also traps because freestanding wasm has
+  no stdout; this is honest (no silent no-op) and documented.
+- **Driver:** `driver::compile_ll_to_wasm_library` invokes the resolved
+  `clang-19` with `--target=wasm32-unknown-unknown -O0 -nostdlib`, the `.ll`,
+  the embedded runtime object, `-Wl,--no-entry`, `-Wl,--export-memory`, and
+  `-Wl,--export=snake_alloc|snake_free|snake_runtime_finish`. Clang drives
+  `wasm-ld` itself; no `--allow-undefined` is passed, so unresolved symbols
+  fail the link (zero-import guarantee). Temporary IR/object files are removed
+  after the invocation.
+- **Measured verification (2026-12-25):** `cargo test --workspace` passes 45
+  compiler unit tests, 5 `interop.rs`, 7 `m0.rs`, 3 `rust_native.rs`, 2
+  `rust_to_snake.rs`, 3 `wasm.rs`, 1 oracle (16 cases), 1 trace (4 cases), 1
+  prove (6 cases), and 1 test-runner (2 cases); `cargo fmt --all -- --check`
+  clean. `tests/wasm/host.mjs` (Node 22.22.3) instantiates
+  `tests/wasm/library.snake` with zero imports (asserted via
+  `WebAssembly.Module.imports`), checks `wasm_add(20,22)=43` (BigInt),
+  `wasm_flag(1)=0`/`wasm_flag(0)=1`, `wasm_greet("snake")="hello snake"` via
+  the flat CStr ABI and sret out buffer, `wasm_lit()="literal"`,
+  `wasm_eq` equal/unequal over two `Str` params, a 1 MiB `snake_alloc` that
+  grows linear memory and is writable, `snake_runtime_finish` after freeing all
+  buffers, and an `Int` overflow export trapping as `WebAssembly.RuntimeError`.
+  `examples/wasm_library.snake` + `examples/wasm_host.mjs` run manually
+  (`add=42`, `flip=01`). Exact IR snapshot: `tests/wasm/expected.ll`.
+- **Deferred:** WASI, standalone wasm executables/`@main`/stdout, imported
+  host functions or wasm-bindgen-style JS glue, multi-value returns, SIMD/LTO/
+  size optimization, the native Rust ABI on wasm, and non-scalar/`List`/
+  struct/enum exports.

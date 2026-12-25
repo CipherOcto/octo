@@ -30,18 +30,23 @@ for Rust `std` hosts with a host-compatible runtime archive (D016–D024);
 plus a pinned native Rust ABI (`export "Rust"` / `extern "Rust"`) and
 generated native Rust crates (`snake build --rust-crate`, D026–D028), and a
 freestanding zero-import wasm32 library exporter (`--target
-wasm32-unknown-unknown`, D029). Remaining M4 packaging and polish is next
-(see [docs/plan.md](docs/plan.md)).
+wasm32-unknown-unknown`, D029), plus a Blood-inspired warm native executable
+cache for `build`/`run` and a measured performance baseline (D030; see
+[docs/benchmarks.md](docs/benchmarks.md)). Remaining M4 packaging and polish
+is next (see [docs/plan.md](docs/plan.md)).
 
 Measured on the current host (2026-12-25): `cargo test --workspace` passes
 (45 compiler unit tests, 5 `interop.rs` tests, 2 `rust_to_snake.rs` tests, 3
-`rust_native.rs` tests, 3 `wasm.rs` tests, 7 CLI `m0.rs` integration tests, 1
-oracle suite test over 16 cases, 1 trace suite test over 4 cases, 1 prove
-suite test over 6 cases, 1 test-runner suite test over 2 cases);
-`cargo fmt --all -- --check` is clean. Fixtures: 22 UI cases, 4 run cases,
-native snake->Rust interop goldens (including the two-bridge fixture),
-Rust->snake host + library IR fixtures, native Rust ABI fixtures, and
-freestanding wasm fixtures with a Node 22 host (`tests/wasm/`). No performance timings are recorded yet.
+`rust_native.rs` tests, 3 `wasm.rs` tests, 5 CLI `cache.rs` tests, 7 CLI
+`m0.rs` integration tests, 1 oracle suite test over 16 cases, 1 trace suite
+test over 4 cases, 1 prove suite test over 6 cases, 1 test-runner suite test
+over 2 cases); `cargo fmt --all -- --check` is clean. Fixtures: 22 UI cases, 4
+run cases, native snake->Rust interop goldens (including the two-bridge
+fixture), Rust->snake host + library IR fixtures, native Rust ABI fixtures,
+and freestanding wasm fixtures with a Node 22 host (`tests/wasm/`). Baseline
+timings are recorded in [docs/benchmarks.md](docs/benchmarks.md); warm
+`build`/`run` on `examples/fib.snake` measured ~18 ms vs ~81 ms cold (9
+samples, debug binary).
 
 ## Quick start
 
@@ -91,6 +96,12 @@ cargo run -p snake-cli -- build examples/wasm_library.snake --library \
 node examples/wasm_host.mjs /tmp/wasm_library.wasm   # add=42, flip=01
 cargo run -p snake-cli -- emit tests/wasm/library.snake --emit=ll \
   --library --target wasm32-unknown-unknown
+
+# Warm executable cache (D030): second build/run skips clang compile+link.
+# Disable with SNAKE_CACHE=0; override the directory with SNAKE_CACHE_DIR.
+cargo run -p snake-cli -- run examples/fib.snake
+# Performance baseline (ignored; prints min/median/mean, no assertions):
+cargo test -p snake-cli --test baseline -- --ignored --nocapture
 ```
 
 `snake run` compiles a native executable through LLVM IR + Clang and runs it;
@@ -155,10 +166,12 @@ snake prelude. Full decisions are in
    next task (M4).
 3. [docs/design.md](docs/design.md) — language, pipeline, toolchain, and
    deliberate non-goals.
-4. [docs/decisions.md](docs/decisions.md) — decision audit trail (D001–D029).
+4. [docs/decisions.md](docs/decisions.md) — decision audit trail (D001–D030).
 5. [docs/plan.md](docs/plan.md) — milestones with exit criteria.
 6. [docs/research-notes.md](docs/research-notes.md) — what was learned from the
    Blood, Rattle, Ahsare, and Rust sibling exploration that shaped the design.
+7. [docs/benchmarks.md](docs/benchmarks.md) — recorded development-loop timings
+   with host, date, and reproduce command.
 
 ## Repository layout (M3 + Rust interop + wasm32 library target)
 
@@ -180,9 +193,9 @@ snake prelude. Full decisions are in
 - `crates/cli` — the `snake` binary (`check`, `build`, `run`, `trace`,
   `test`, `prove`, `emit --emit=ll`, `runtime --host`; `--library` on
   `build`/`emit`; `--target wasm32-unknown-unknown` on `build`/`emit`) and
-  integration test harnesses (`m0.rs`, `interop.rs`, `rust_to_snake.rs`,
-  `rust_native.rs`, `wasm.rs`, `oracle.rs`, `trace.rs`, `prove.rs`,
-  `runner.rs`).
+  integration test harnesses (`m0.rs`, `cache.rs`, `baseline.rs`,
+  `interop.rs`, `rust_to_snake.rs`, `rust_native.rs`, `wasm.rs`, `oracle.rs`,
+  `trace.rs`, `prove.rs`, `runner.rs`).
 - `examples/hello.snake`, `examples/fib.snake`, `examples/rust_interop.snake`,
   `examples/rust_bridge/` (standalone Cargo `cdylib` ABI shim),
   `examples/rust_library.snake`, `examples/rust_host.rs` (standalone Rust
@@ -193,7 +206,8 @@ snake prelude. Full decisions are in
   `tests/rust_to_snake/`, `tests/rust_native/`, `tests/wasm/`,
   `tests/oracle/`, `tests/trace/`, `tests/prove/`, `tests/test/` — fixtures
   and golden tests.
-- `docs/` — handover, design, plan, decision log, research notes.
+- `docs/` — handover, design, plan, decision log, research notes, benchmark
+  baseline.
 
 ## Host toolchain
 
@@ -201,6 +215,9 @@ snake prelude. Full decisions are in
   installed (required by the compiler build for the freestanding wasm runtime)
 - Clang 19: `/usr/bin/clang-19` (LLVM 19 tools under `/usr/lib/llvm-19/bin`);
   override with `SNAKE_CLANG`; clang drives `wasm-ld` for the wasm target
+- Native executable cache: enabled by default under
+  `$XDG_CACHE_HOME/snake` or `$HOME/.cache/snake`; `SNAKE_CACHE=0` disables,
+  `SNAKE_CACHE_DIR` overrides the directory
 - Node 22 (22.22.3 on the current host) for the wasm host tests/examples
 - Linux x86-64; default `clang` on this host is 10 and must not be used.
 - No Bazel, no sudo assumption.

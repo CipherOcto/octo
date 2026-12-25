@@ -285,6 +285,36 @@ The C ABI remains the stable, version-independent interop boundary.
   multi-value returns, SIMD/LTO/size tuning, native Rust ABI on wasm, and
   non-scalar/aggregate exports.
 
+### M4.2 — Warm native executable cache + baseline (D030) — complete
+
+- Blood-inspired warm executable cache for native `build`/`run` without
+  `--link`: cache key = format version + emitted textual IR + resolved Clang
+  path and `--version` + runtime identity + compile flags; atomic
+  temp-file/rename entries under `$XDG_CACHE_HOME/snake` (or
+  `$HOME/.cache/snake`), overridable with `SNAKE_CACHE_DIR` (empty = error),
+  disabled with `SNAKE_CACHE=0`. `build` copies the cached executable to `-o`;
+  `run` executes it directly on a hit. Linked/library/wasm/`--rust-crate`
+  builds bypass the cache.
+- Runtime identity is a build-time digest (`SNAKE_RUNTIME_DIGEST` from
+  `crates/compiler/build.rs`) of the embedded runtime archive, avoiding hashing
+  the 7.3 MB archive per lookup; an external `SNAKE_RUNTIME` is content-hashed.
+- Baseline harness `crates/cli/tests/baseline.rs` (`#[ignore]`, no timing
+  assertions) prints min/median/mean for `check`, `emit-ir`, cold/warm `build`,
+  and cold/warm `run`; results are recorded in `docs/benchmarks.md`.
+- Exit: `crates/cli/tests/cache.rs` (5 tests) uses a logging `clang-19` wrapper
+  to verify hit/miss behavior, `SNAKE_CACHE=0`, source-change keys, empty
+  `SNAKE_CACHE_DIR`, and `--link` bypass; measured 2026-12-25 warm
+  `build`/`run` ~18 ms vs ~81 ms cold (min/median/mean in
+  `docs/benchmarks.md`).
+- Deferred: package manifests, incremental/module object caches, cache size
+  eviction, cross-machine caches.
+
+### M4.3 — Filtered test selection and listing (candidate, not yet recorded)
+
+- Blood-style `snake test -k <text>` and `snake test --list` over existing
+  `test "name":` blocks; no parser change; explicit no-match exit status;
+  decision record + runner tests.
+
 ## Cross-cutting testing rules
 
 - **UI tests:** each case directory has one source file plus expected

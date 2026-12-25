@@ -46,6 +46,9 @@ Options:
 Environment:
   SNAKE_CLANG     Clang executable to use (default: clang-19)
   SNAKE_RUNTIME   Path to libsnake_runtime.a for executable links
+  SNAKE_CACHE     Set to 0 to disable the native executable cache
+  SNAKE_CACHE_DIR Directory for cached executables (default:
+                  $XDG_CACHE_HOME/snake or $HOME/.cache/snake)
 ";
 
 static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
@@ -567,14 +570,34 @@ fn cmd_run(args: &[String]) -> ExitCode {
         Err(code) => return code,
     };
     let ir = emit_ll(&hir);
-    let exe = temp_exe_path();
-    if let Err(message) = driver::compile_ll_to_exe_with_links(&ir, &exe, &links) {
-        eprintln!("error: {message}");
-        let _ = std::fs::remove_file(&exe);
-        return ExitCode::from(1);
+    // Native `run` without `--link` executes the cached executable directly on
+    // a cache hit (D030); linked builds keep the temporary-file path.
+    let cached = if links.is_empty() {
+        match driver::cached_exe(&ir) {
+            Ok(cached) => cached,
+            Err(message) => {
+                eprintln!("error: {message}");
+                return ExitCode::from(1);
+            }
+        }
+    } else {
+        None
+    };
+    let (exe, temporary) = match cached {
+        Some(path) => (path, false),
+        None => (temp_exe_path(), true),
+    };
+    if temporary {
+        if let Err(message) = driver::compile_ll_to_exe_with_links(&ir, &exe, &links) {
+            eprintln!("error: {message}");
+            let _ = std::fs::remove_file(&exe);
+            return ExitCode::from(1);
+        }
     }
     let status = Command::new(&exe).status();
-    let _ = std::fs::remove_file(&exe);
+    if temporary {
+        let _ = std::fs::remove_file(&exe);
+    }
     match status {
         Ok(status) => ExitCode::from(u8::try_from(status.code().unwrap_or(1)).unwrap_or(1)),
         Err(error) => {

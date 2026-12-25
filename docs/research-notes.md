@@ -36,6 +36,48 @@ Lesson for this project: keep one canonical pipeline and invest early in
 inspectable stages, runtime diagnostics, and deterministic tests. Borrow the
 ergonomics, not Blood's full architecture or self-hosting burden.
 
+### What Blood advertises beyond Rust (surveyed 2026-12-25)
+
+Re-read Blood's `README.md` and guides (`docs/guide/testing.md`,
+`effects.md`, `perf.md`, `ownership.md`) to separate capabilities Rust also
+has from things Blood calls out as differentiators:
+
+- **Fast incremental feedback:** a query/store pipeline with warm checks/tests
+  and an object cache; `BLOOD_OBJ_CACHE=0` is the documented escape hatch.
+  `blood test -k <text>` filters tests, `--list` enumerates them, and
+  `--tag`/`--seeds`/`--replay` support focused/rerun workflows. `blood guide`
+  offers an in-tool tour.
+- **Capability-injected testing:** `needs`/`provide` declarations inject test
+  capabilities instead of ambient test setup.
+- **Property testing with shrinking/replay** and **model checking** are
+  first-class CLI workflows, not external crates.
+- **Performance tooling:** `blood profile` (save/compare) and `blood bench`
+  are built in.
+- **Small wasm output:** a published six-workload gzip comparison claimed
+  ~25–27% smaller wasm than Rust 1.100.1 (narrow scope; speed numbers were
+  withheld; do not generalize).
+
+Adopted or planned for snake, in small auditable slices (each with tests and
+a decision record):
+
+1. **Warm native executable cache** (D030, implemented): `build`/`run` reuse
+   cached executables keyed by IR, Clang identity, runtime identity, and
+   flags; `SNAKE_CACHE=0` disables; measured warm build/run ~18 ms vs ~81 ms
+   cold on `examples/fib.snake`; baseline harness in
+   `crates/cli/tests/baseline.rs` and `docs/benchmarks.md`.
+2. **Filtered tests / listing** (candidate next slice, not yet recorded):
+   Blood-style `snake test -k <text>` and `snake test --list` over the existing
+   deterministic `test "name":` blocks, with an explicit no-match exit code
+   and no language/parser change.
+3. **Deferred until the language has the prerequisites:** property testing
+   with shrinking, model checking, capability injection, profiler/benchmark
+   subcommands, and a guided tour. Snake's interpreter already provides
+   `--trace` and differential oracle tests; that remains the diagnostics
+   counterpart to Blood's `--trace`.
+
+Not adopted: Blood's effects system and self-hosting architecture are outside
+snake's design; snake keeps its own small, explicit surface.
+
 ## Rattle (`/home/mmacedoeu/_w/ai/tools/rattle`)
 
 - Anthropic research preview of a Rust-like dependently typed language with

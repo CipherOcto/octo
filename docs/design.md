@@ -382,6 +382,19 @@ source(s) + imports/prelude
   pass the IR test suite.
 - Default compile modes: development uses `-O0 -g`; release uses `-O2` (or
   `-O3` once measured). Linking flags are hidden behind the driver.
+- Warm native executable cache (D030): native `build`/`run` without `--link`
+  look up a content-addressed executable keyed by a 128-bit local digest over
+  the cache format version, emitted textual IR, resolved Clang path and
+  `--version` output, runtime identity (build-time digest of the embedded
+  runtime, or a content digest for an external `SNAKE_RUNTIME`), and compile
+  flags. Entries are written atomically under `$XDG_CACHE_HOME/snake` (or
+  `$HOME/.cache/snake`; `SNAKE_CACHE_DIR` override, empty value is an error;
+  `SNAKE_CACHE=0`/`off`/`false` disables). `build` copies the cached
+  executable to `-o`; `run` executes it directly on a hit. `--link`, library,
+  wasm, and `--rust-crate` builds bypass the cache. The cache is host-local
+  build hygiene, not a semantic optimization: the executable is byte-identical
+  to the one the same Clang/runtime/flags would produce. `snake check` and IR
+  emission are already ~1 ms; only Clang invocation is cached.
 - Rust interop linking extends the driver with user `--link <library>` entries:
   the emitted `.ll` object is linked with the user libraries followed by the
   snake runtime archive. Shared libraries (`.so`) are canonicalized and get
@@ -484,6 +497,8 @@ source(s) + imports/prelude
     cli/
       src/main.rs               # snake binary: check|build|run|trace|test|prove|emit|runtime
       tests/m0.rs               # file-based run/ui/IR harness + CLI checks
+      tests/cache.rs            # warm executable cache hit/miss/env/bypass tests
+      tests/baseline.rs         # ignored timing harness (no assertions)
       tests/oracle.rs           # interpreter vs native differential suite
       tests/trace.rs            # trace-mode golden tests
       tests/prove.rs            # proof-lite verdict golden tests
@@ -526,6 +541,7 @@ source(s) + imports/prelude
     wasm/                       # wasm fixture, IR snapshot, Node host, rejects
   docs/
     decisions.md                # decision audit trail
+    benchmarks.md               # dated baseline measurements + reproduce command
 ```
 
 M3 implements data types, ownership, contracts, imports/prelude, the test
@@ -647,11 +663,19 @@ Resolved during the freestanding WASM slice (rationale in
   `no_std` runtime/allocator/traps, and explicit rejection of externs,
   `export "Rust"`, and export-free modules (D029).
 
+Resolved during the M4.2 performance slice (rationale in `docs/decisions.md`):
+
+- Warm native executable cache for `build`/`run` without `--link`, keyed by
+  IR/Clang/runtime identity/flags, with `SNAKE_CACHE`/`SNAKE_CACHE_DIR`
+  controls and atomic entries; linked/library/wasm builds bypass it (D030).
+- Ignored timing baseline harness (`crates/cli/tests/baseline.rs`) and dated
+  measured results in `docs/benchmarks.md`; no timing budgets (D030).
+
 Still open for later milestones:
 
 - Struct method syntax and closures (deferred beyond M3).
 - User-defined generics and monomorphization (deferred beyond M3).
-- Separate CFG MIR, check stripping switch, package manifest/caching,
-  formatter, CI matrix, and performance baseline (M4).
+- Separate CFG MIR, check stripping switch, package manifest/module object
+  cache, formatter, CI matrix, and test filtering/listing (M4).
 - WASI, standalone wasm executables, wasm host imports/JS glue, and wasm
   optimization work (deferred beyond D029).

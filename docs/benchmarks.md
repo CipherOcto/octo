@@ -1,0 +1,49 @@
+# Performance baseline
+
+Recorded wall-clock measurements for the development loop. These are
+observations on one host, not budgets or guarantees; no test asserts timings.
+Re-run the command below and replace/append the table when the pipeline
+changes.
+
+## Reproduce
+
+```sh
+cargo test -p snake-cli --test baseline -- --ignored --nocapture
+```
+
+The harness spawns the debug `snake` binary on `examples/fib.snake` for 9
+samples per case (`check`, `emit --emit=ll`, `build` with cache disabled,
+`build` with a warm cache, `run` with cache disabled, `run` with a warm
+cache). Cold cases set `SNAKE_CACHE=0`; warm cases use a fresh temporary
+`SNAKE_CACHE_DIR`. It prints min/median/mean milliseconds.
+
+## 2026-12-25 — warm executable cache (D030)
+
+Host: Ubuntu 20.04.6 x86-64, kernel 5.15, i9-9900K; Rust 1.96.0 (debug
+build), clang-19 19.1.7, 9 samples, fresh cache directory, fixture
+`examples/fib.snake`.
+
+| case | min (ms) | median (ms) | mean (ms) |
+| --- | ---: | ---: | ---: |
+| check | 0.95 | 0.99 | 1.01 |
+| emit-ir | 1.02 | 1.06 | 1.06 |
+| build-cold (`SNAKE_CACHE=0`) | 79.92 | 81.06 | 81.22 |
+| build-warm | 17.59 | 18.05 | 18.04 |
+| run-cold (`SNAKE_CACHE=0`) | 80.75 | 82.68 | 82.47 |
+| run-warm | 17.35 | 17.58 | 17.70 |
+
+Observations:
+
+- `check` and IR emission are ~1 ms; cold native compile/link (~80 ms) is
+  dominated by the `clang-19` invocation and link of the runtime archive.
+- Warm `build`/`run` (~18 ms) is ~4.5x faster than cold. The remaining time is
+  dominated by the `clang-19 --version` identity probe (~10 ms measured
+  separately) plus process startup, IR emission, cache-key hashing, and file
+  copy.
+- Hashing the 7.3 MB embedded runtime archive in the cache key made warm
+  builds ~74 ms; the build-time runtime digest (`SNAKE_RUNTIME_DIGEST`,
+  D030) removed that overhead.
+
+No earlier baseline was recorded before D030 (the pre-cache figures above
+under "cold" are the baseline for comparison). Future slices should append a
+new dated table rather than overwrite history.

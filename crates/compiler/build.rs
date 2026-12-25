@@ -16,9 +16,31 @@
 //! the same artifacts as `cargo build -p snake-runtime` while keeping
 //! `cargo test` and `cargo run -p snake-cli` self-contained.
 
+use std::collections::hash_map::DefaultHasher;
 use std::env;
+use std::hash::{Hash, Hasher};
 use std::path::PathBuf;
 use std::process::Command;
+
+/// Same two-pass deterministic digest as `driver::cache_digest`; keep them in
+/// sync. Computed here once so the executable cache key can include the
+/// embedded runtime identity without hashing the multi-MB archive per run.
+fn cache_digest(parts: &[&[u8]]) -> String {
+    fn pass(salt: &str, parts: &[&[u8]]) -> u64 {
+        let mut hasher = DefaultHasher::new();
+        salt.hash(&mut hasher);
+        for part in parts {
+            (part.len() as u64).hash(&mut hasher);
+            hasher.write(part);
+        }
+        hasher.finish()
+    }
+    format!(
+        "{:016x}{:016x}",
+        pass("snake-exe-cache-a", parts),
+        pass("snake-exe-cache-b", parts)
+    )
+}
 
 const RUNTIME_FLAGS: [&str; 11] = [
     "--edition=2024",
@@ -63,6 +85,9 @@ fn main() {
         .arg("-o")
         .arg(&archive);
     run(full, "full snake-runtime staticlib");
+    let runtime_bytes = std::fs::read(&archive).expect("read embedded runtime archive");
+    let runtime_digest = cache_digest(&[b"embedded-runtime", runtime_bytes.as_slice()]);
+    println!("cargo:rustc-env=SNAKE_RUNTIME_DIGEST={runtime_digest}");
 
     let mut host = Command::new(&rustc);
     host.args(RUNTIME_FLAGS)

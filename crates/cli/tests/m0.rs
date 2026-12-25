@@ -228,6 +228,8 @@ fn help_lists_only_implemented_options() {
         "--rust-crate <dir>",
         "--target <target>",
         "wasm32-unknown-unknown",
+        "SNAKE_CACHE",
+        "SNAKE_CACHE_DIR",
         "runtime --host",
     ] {
         assert!(

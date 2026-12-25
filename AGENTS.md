@@ -105,6 +105,18 @@ silently drift.
   `wasm32-unknown-unknown` Rust target must be installed for `build.rs` to
   compile the freestanding wasm runtime (D029). Node 22 is the wasm host used
   by tests/examples (`tests/wasm/host.mjs`, `examples/wasm_host.mjs`).
+- Native `build`/`run` without `--link` use a warm executable cache (D030)
+  keyed by IR, Clang path/version, runtime digest, and compile flags; entries
+  live under `$XDG_CACHE_HOME/snake` or `$HOME/.cache/snake`. `SNAKE_CACHE=0`
+  disables the cache, `SNAKE_CACHE_DIR` overrides the directory (empty is an
+  error), and tests should isolate caches with `SNAKE_CACHE_DIR`. `--link`,
+  library, wasm, and `--rust-crate` builds bypass the cache. `crates/compiler/build.rs`
+  exposes the embedded runtime digest as `SNAKE_RUNTIME_DIGEST`; keep its
+  digest helper in sync with `driver::cache_digest`.
+- Record development-loop timings with
+  `cargo test -p snake-cli --test baseline -- --ignored --nocapture` and
+  append dated results to `docs/benchmarks.md`; the harness makes no timing
+  assertions and no performance budgets are enforced.
 
 ## Working style
 

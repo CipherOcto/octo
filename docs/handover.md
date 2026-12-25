@@ -3,8 +3,9 @@
 Date: 2026-12-25
 Repo: `/mnt/kingston/projects/tools/snake`
 State: **M0, M1, M2, and M3 complete and green, plus bidirectional post-M3
-Rust interop slices (C ABI D016–D025 and pinned native Rust ABI D026–D028)
-and a freestanding wasm32 exporter slice (D029).** The compiler handles the core typed
+Rust interop slices (C ABI D016–D025 and pinned native Rust ABI D026–D028),
+a freestanding wasm32 exporter slice (D029), and M4.2 warm native executable
+cache + measured baseline (D030).** The compiler handles the core typed
 language, structs, enums, `match`, prelude `Option`/`Result`, `List[T]`, owned
 `Str`, moves/`.clone()`, `ref`/`mut ref` parameter borrowing, deterministic
 drops, source-located bounds/arithmetic traps, contracts
@@ -19,7 +20,7 @@ host-compatible runtime archive, and native Rust ABI interop through
 from the same textual IR (`--library --target wasm32-unknown-unknown`). It
 compiles natively via textual LLVM IR and also runs on a MIR trace/oracle
 interpreter. See `docs/decisions.md` for the decision audit trail
-(D001–D029).
+(D001–D030).
 
 ## Where we left off
 
@@ -303,19 +304,23 @@ rustc --edition=2024 examples/rust_host.rs \
 
 Measured: `cargo test --workspace` passes 45 compiler unit tests, 5
 `interop.rs` tests, 2 `rust_to_snake.rs` tests, 3 `rust_native.rs` tests, 3
-`wasm.rs` tests, 7 CLI `m0.rs` tests, 1 oracle suite test (16 cases), 1 trace
-suite test (4 cases), 1 prove suite test (6 cases), and 1 test-runner suite
-test (2 cases); `cargo fmt --all -- --check` is clean. Fixtures: 22 UI cases,
-4 run cases, native snake->Rust interop goldens (including the two-bridge
-fixture), Rust->snake host/IR fixtures under `tests/rust_to_snake/`, native
-Rust ABI fixtures/snapshots under `tests/rust_native/`, and freestanding wasm
-fixtures/host/snapshot under `tests/wasm/`. The node host checks run with Node
-22.22.3 and assert zero wasm imports; `examples/wasm_library.snake` +
-`examples/wasm_host.mjs` print `add=42` and `flip=01`. The
-standalone Cargo bridge example builds as a `cdylib` and links/runs via
-`--link`; the Rust->snake example builds and runs manually with the commands
-above. Both test harnesses compile the Rust sources directly with `rustc`.
-No performance timings are recorded yet.
+`wasm.rs` tests, 5 `cache.rs` tests, 7 CLI `m0.rs` tests, 1 oracle suite test
+(16 cases), 1 trace suite test (4 cases), 1 prove suite test (6 cases), and 1
+test-runner suite test (2 cases); `cargo fmt --all -- --check` is clean.
+Fixtures: 22 UI cases, 4 run cases, native snake->Rust interop goldens
+(including the two-bridge fixture), Rust->snake host/IR fixtures under
+`tests/rust_to_snake/`, native Rust ABI fixtures/snapshots under
+`tests/rust_native/`, and freestanding wasm fixtures/host/snapshot under
+`tests/wasm/`. The node host checks run with Node 22.22.3 and assert zero wasm
+imports; `examples/wasm_library.snake` + `examples/wasm_host.mjs` print
+`add=42` and `flip=01`. The standalone Cargo bridge example builds as a
+`cdylib` and links/runs via `--link`; the Rust->snake example builds and runs
+manually with the commands above. Both test harnesses compile the Rust sources
+directly with `rustc`. `crates/cli/tests/baseline.rs` is `#[ignore]`d (no
+assertions); recorded timings (2026-12-25, debug binary, 9 samples on
+`examples/fib.snake`): check ~0.99 ms median, emit-ir ~1.06 ms, cold
+build/run ~81/83 ms, warm build/run ~18 ms (see `docs/benchmarks.md`). No
+performance budgets are enforced.
 
 ## Pitfalls and notes to carry forward
 
@@ -432,28 +437,46 @@ No performance timings are recorded yet.
   Native IR must stay byte-identical: wasm-only attributes/`@llvm.used` are
   gated on `Target::Wasm32`. `--target` requires `--library`; do not add
   `run`/WASI/host imports without a new decision.
-- **Measured vs target:** counts above are measured; no timing budgets are
-  set or measured. Do not state unmeasured claims.
+- **Warm executable cache pitfalls (D030):** cache entries are keyed by
+  format version `snake-exe-cache-v1`, emitted textual IR, resolved Clang path
+  and `--version` output, runtime identity, and `CLANG_COMPILE_FLAGS`. The
+  embedded runtime digest is computed once in `crates/compiler/build.rs`
+  (`cargo:rustc-env=SNAKE_RUNTIME_DIGEST`) using the same two-pass digest as
+  `driver::cache_digest`; keep those two helpers in sync when changing the
+  digest. Do not hash the multi-MB embedded archive per lookup (measured: warm
+  builds regressed from ~18 ms to ~74 ms when it was hashed per run). An
+  external `SNAKE_RUNTIME` is content-hashed. `SNAKE_CACHE_DIR=""` must stay an
+  explicit error, not a silent fallback. Linked (`--link`), library, wasm, and
+  `--rust-crate` builds intentionally bypass the cache; `run` executes a cache
+  hit directly, so do not delete the cached path on exit (only temporary
+  uncached executables are removed). Tests use a logging wrapper passed via
+  `SNAKE_CLANG` that records args to `SNAKE_CLANG_LOG`.
+- **Measured vs target:** counts above are measured; timing results are
+  measured in `docs/benchmarks.md` (no timing budgets are asserted). Do not
+  state unmeasured claims.
 
 ## Next task: M4 — remaining packaging and polish
 
 Read `docs/design.md`, `docs/plan.md`, `docs/decisions.md`, and this handover,
-then continue M4 per `docs/plan.md` §M4 (package manifest/module caching,
-`fmt`, explicit check-stripping switch, CI/LLVM matrix, performance
-baseline). The freestanding wasm32 exporter is done (D029): keep it library
-mode/zero-import unless a new decision extends it. Measure before setting
-budgets; keep checks non-silent and honest proof reporting intact. Rust
-interop is at M3.5–M3.7 (D016–D028); do not silently widen its ABI or automate
-Cargo without a new recorded decision and tests. The native Rust ABI stays
-pinned to the measured rustc profile until a new decision says otherwise.
+then continue M4 per `docs/plan.md` §M4. M4.2 (warm executable cache +
+baseline, D030) is done. Next candidate: Blood-style `snake test -k <text>`
+filtering and `snake test --list` (plan §M4.3), then remaining packaging:
+package manifest/module object cache, `fmt`, explicit check-stripping switch,
+and CI/LLVM matrix. The freestanding wasm32 exporter is done (D029): keep it
+library mode/zero-import unless a new decision extends it. Measure before
+setting budgets; keep checks non-silent and honest proof reporting intact.
+Rust interop is at M3.5–M3.7 (D016–D028); do not silently widen its ABI or
+automate Cargo without a new recorded decision and tests. The native Rust ABI
+stays pinned to the measured rustc profile until a new decision says otherwise.
 
 ## Deferred items
 
 - Struct method syntax and closures.
 - User-defined generics and monomorphization.
 - Separate CFG MIR (deferred past M3; structured MIR + `Check` suffices).
-- Package manifest/module caching, formatter, strip-checks switch, CI matrix,
-  performance baseline (M4).
+- Package manifest/module object cache, formatter, strip-checks switch, CI
+  matrix, filtered/listed tests (M4). Native executable caching and the timing
+  baseline are done (D030).
 - Rust interop follow-ups: manifest-driven Cargo discovery, a first-party ABI
   helper crate, `List`/struct/enum ABI mappings (including the pinned native
   Rust ABI aggregates), owned `Str` returns on the native ABI, fallible

@@ -20,6 +20,8 @@
 //! Both the `.ll` file and an embedded runtime archive are written to unique
 //! temporary files and removed after the Clang invocation.
 
+use std::collections::hash_map::DefaultHasher;
+use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -64,8 +66,8 @@ const EMBEDDED_HOST_RUNTIME: &[u8] =
 
 static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
-/// Resolve the Clang executable and verify it runs.
-pub fn resolve_clang() -> Result<String, String> {
+/// Resolve the Clang executable and return `(command, version output)`.
+fn resolve_clang_info() -> Result<(String, String), String> {
     let (command, source) = match std::env::var("SNAKE_CLANG") {
         Ok(value) => {
             let trimmed = value.trim();
@@ -81,7 +83,10 @@ pub fn resolve_clang() -> Result<String, String> {
     };
 
     match Command::new(&command).arg("--version").output() {
-        Ok(output) if output.status.success() => Ok(command),
+        Ok(output) if output.status.success() => {
+            let version = String::from_utf8_lossy(&output.stdout).into_owned();
+            Ok((command, version))
+        }
         Ok(output) => Err(format!(
             "clang from {source} (`{command}`) failed `--version` with status {}; \
              set SNAKE_CLANG to a working clang-19",
@@ -91,6 +96,166 @@ pub fn resolve_clang() -> Result<String, String> {
             "cannot run clang from {source} (`{command}`): {error}; \
              install clang-19 or set SNAKE_CLANG"
         )),
+    }
+}
+
+/// Resolve the Clang executable and verify it runs.
+pub fn resolve_clang() -> Result<String, String> {
+    resolve_clang_info().map(|(command, _)| command)
+}
+
+/// Format version for the native executable cache. Bump this whenever the
+/// cache layout, compile flags, or key composition changes (D030).
+const EXE_CACHE_FORMAT: &str = "snake-exe-cache-v1";
+
+/// Resolve the executable cache root, or `None` when caching is disabled.
+///
+/// `SNAKE_CACHE=0` (also `off`/`false`) disables caching; `SNAKE_CACHE_DIR`
+/// overrides the directory (an empty value is an error, like `SNAKE_CLANG`);
+/// otherwise `$XDG_CACHE_HOME/snake` or `$HOME/.cache/snake` is used. If no
+/// directory can be resolved, caching is skipped.
+fn exe_cache_root() -> Result<Option<PathBuf>, String> {
+    if let Ok(value) = std::env::var("SNAKE_CACHE") {
+        let trimmed = value.trim();
+        if trimmed == "0"
+            || trimmed.eq_ignore_ascii_case("off")
+            || trimmed.eq_ignore_ascii_case("false")
+        {
+            return Ok(None);
+        }
+    }
+    if let Ok(value) = std::env::var("SNAKE_CACHE_DIR") {
+        let trimmed = value.trim();
+        if trimmed.is_empty() {
+            return Err(
+                "SNAKE_CACHE_DIR is set but empty; set it to a directory or unset it".to_string(),
+            );
+        }
+        return Ok(Some(PathBuf::from(trimmed)));
+    }
+    if let Ok(value) = std::env::var("XDG_CACHE_HOME") {
+        let trimmed = value.trim();
+        if !trimmed.is_empty() {
+            return Ok(Some(PathBuf::from(trimmed).join("snake")));
+        }
+    }
+    if let Ok(value) = std::env::var("HOME") {
+        let trimmed = value.trim();
+        if !trimmed.is_empty() {
+            return Ok(Some(PathBuf::from(trimmed).join(".cache").join("snake")));
+        }
+    }
+    Ok(None)
+}
+
+/// Digest of the embedded runtime archive, computed once by `build.rs`.
+const EMBEDDED_RUNTIME_DIGEST: &str = env!("SNAKE_RUNTIME_DIGEST");
+
+/// The compact runtime identity that participates in a native executable's
+/// cache key: the build-time digest for the embedded runtime, or a content
+/// digest of the external `SNAKE_RUNTIME` archive when set. This avoids
+/// hashing the multi-MB embedded archive on every cache lookup.
+fn runtime_cache_identity() -> Result<Vec<u8>, String> {
+    if let Ok(value) = std::env::var("SNAKE_RUNTIME") {
+        let trimmed = value.trim();
+        if trimmed.is_empty() {
+            return Err(
+                "SNAKE_RUNTIME is set but empty; set it to libsnake_runtime.a or unset it"
+                    .to_string(),
+            );
+        }
+        let path = PathBuf::from(trimmed);
+        if !path.is_file() {
+            return Err(format!(
+                "SNAKE_RUNTIME points to `{}`, which is not a file",
+                path.display()
+            ));
+        }
+        let bytes = std::fs::read(&path)
+            .map_err(|error| format!("cannot read SNAKE_RUNTIME `{}`: {error}", path.display()))?;
+        return Ok(cache_digest(&[b"external-runtime", bytes.as_slice()]).into_bytes());
+    }
+    Ok(EMBEDDED_RUNTIME_DIGEST.as_bytes().to_vec())
+}
+
+/// Deterministic 128-bit (two independent 64-bit SipHash passes) content
+/// digest used only as a local cache filename, not as a security boundary.
+fn cache_digest(parts: &[&[u8]]) -> String {
+    fn pass(salt: &str, parts: &[&[u8]]) -> u64 {
+        let mut hasher = DefaultHasher::new();
+        salt.hash(&mut hasher);
+        for part in parts {
+            (part.len() as u64).hash(&mut hasher);
+            hasher.write(part);
+        }
+        hasher.finish()
+    }
+    format!(
+        "{:016x}{:016x}",
+        pass("snake-exe-cache-a", parts),
+        pass("snake-exe-cache-b", parts)
+    )
+}
+
+fn exe_cache_key(ir: &str, clang: &str, clang_version: &str) -> Result<String, String> {
+    let runtime = runtime_cache_identity()?;
+    let mut parts: Vec<&[u8]> = vec![
+        EXE_CACHE_FORMAT.as_bytes(),
+        ir.as_bytes(),
+        clang.as_bytes(),
+        clang_version.as_bytes(),
+        runtime.as_slice(),
+    ];
+    for flag in CLANG_COMPILE_FLAGS {
+        parts.push(flag.as_bytes());
+    }
+    Ok(cache_digest(&parts))
+}
+
+/// Return a cached native executable for `ir`, compiling it on a cache miss.
+///
+/// Applies only to native executables built without `--link` (linked
+/// interop builds always link fresh). Returns `Ok(None)` when caching is
+/// disabled, and `Err` when the cache directory or compiler cannot be
+/// resolved. Cache entries are content-addressed by the textual IR, the
+/// build-time runtime digest (or a content digest of an external
+/// `SNAKE_RUNTIME` archive), Clang path/version, and compile flags, and are
+/// stored atomically under the cache root (D030).
+pub fn cached_exe(ir: &str) -> Result<Option<PathBuf>, String> {
+    let Some(root) = exe_cache_root()? else {
+        return Ok(None);
+    };
+    let (clang, clang_version) = resolve_clang_info()?;
+    let key = exe_cache_key(ir, &clang, &clang_version)?;
+    std::fs::create_dir_all(&root).map_err(|error| {
+        format!(
+            "cannot create executable cache directory `{}`: {error}",
+            root.display()
+        )
+    })?;
+    let target = root.join(format!("exe-{key}"));
+    if target.is_file() {
+        return Ok(Some(target));
+    }
+    let counter = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
+    let temporary = root.join(format!(".tmp-{}-{key}-{counter}", std::process::id()));
+    if let Err(error) = compile_ll_to_exe_with_links_uncached(ir, &temporary, &[]) {
+        let _ = std::fs::remove_file(&temporary);
+        return Err(error);
+    }
+    match std::fs::rename(&temporary, &target) {
+        Ok(()) => Ok(Some(target)),
+        Err(_) if target.is_file() => {
+            let _ = std::fs::remove_file(&temporary);
+            Ok(Some(target))
+        }
+        Err(error) => {
+            let _ = std::fs::remove_file(&temporary);
+            Err(format!(
+                "cannot store cached executable `{}`: {error}",
+                target.display()
+            ))
+        }
     }
 }
 
@@ -112,7 +277,38 @@ pub fn compile_ll_to_exe(ir: &str, output: &Path) -> Result<(), String> {
 /// `rust_eh_personality`, and `core` symbols process-wide. Each shared library
 /// also gets an rpath for its directory. Link paths are canonicalized so the
 /// resulting executable does not depend on the link-time working directory.
+///
+/// Native builds without `--link` go through the warm executable cache
+/// (`cached_exe`, D030); linked builds always compile and link fresh. On a
+/// cache hit the stored executable is copied to `output`.
 pub fn compile_ll_to_exe_with_links(
+    ir: &str,
+    output: &Path,
+    links: &[PathBuf],
+) -> Result<(), String> {
+    if links.is_empty()
+        && let Some(cached) = cached_exe(ir)?
+    {
+        if let Some(parent) = output.parent()
+            && !parent.as_os_str().is_empty()
+            && !parent.is_dir()
+        {
+            return Err(format!(
+                "output directory `{}` does not exist",
+                parent.display()
+            ));
+        }
+        if cached != output {
+            std::fs::copy(&cached, output).map_err(|error| {
+                format!("cannot write executable `{}`: {error}", output.display())
+            })?;
+        }
+        return Ok(());
+    }
+    compile_ll_to_exe_with_links_uncached(ir, output, links)
+}
+
+fn compile_ll_to_exe_with_links_uncached(
     ir: &str,
     output: &Path,
     links: &[PathBuf],

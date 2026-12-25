@@ -1013,3 +1013,77 @@ Solution implemented in the driver/compiler:
   host functions or wasm-bindgen-style JS glue, multi-value returns, SIMD/LTO/
   size optimization, the native Rust ABI on wasm, and non-scalar/`List`/
   struct/enum exports.
+
+## D030 — Warm native executable cache and performance baseline — 2026-12-25 — accepted, measured
+
+- **Motivation (Blood-inspired):** Blood's development loop advertises a warm
+  store/object cache (`BLOOD_OBJ_CACHE=0` escape hatch) so repeated builds and
+  runs avoid re-invoking the LLVM backend. Snake's measured cold native
+  `build`/`run` on `examples/fib.snake` were ~82 ms while `check` was ~1 ms
+  and `emit --emit=ll` ~1 ms, so almost all loop latency was `clang-19`
+  invocation and linking. A warm executable cache removes that repeated work
+  without changing language semantics or the textual-IR pipeline.
+- **Scope:** built-in cache for native executables produced by `snake build`
+  and `snake run` **without `--link`**. Cache entries are keyed by a
+  deterministic 128-bit digest (two independent `DefaultHasher`/SipHash passes,
+  a cache filename only, not a security boundary) over: cache format version
+  `snake-exe-cache-v1` (bump on layout/flag/key changes), the exact emitted
+  textual LLVM IR, the resolved Clang executable path and its `--version`
+  output, the runtime identity, and `CLANG_COMPILE_FLAGS`. Cache entries are
+  written atomically (temp file + rename) under the cache root; on a hit the
+  stored executable is copied to the requested `-o` path (`build`) or run
+  directly (`run`). Linked builds (`--link`), library builds, wasm targets,
+  and `--rust-crate` bypass the cache. No package/manifest or module-object
+  cache is added yet.
+- **Runtime identity:** hashing the embedded 7.3 MB `libsnake_runtime.a` on
+  every lookup cost roughly the same order as the warm path saved, so
+  `crates/compiler/build.rs` computes the same two-pass digest of the embedded
+  runtime bytes once at build time and exposes it via
+  `cargo:rustc-env=SNAKE_RUNTIME_DIGEST`; `driver::runtime_cache_identity()`
+  uses that value. When `SNAKE_RUNTIME` overrides the archive, the driver
+  digests the external file's bytes so a different runtime still gets a fresh
+  key. `build.rs` duplicates the small digest helper; a comment keeps the two
+  implementations in sync (the key is local cache hygiene, not a protocol).
+- **Environment controls:** `SNAKE_CACHE=0` (also `off`/`false`,
+  case-insensitive) disables the cache so builds always compile; any other
+  value leaves it enabled (documented switch is `0`). `SNAKE_CACHE_DIR`
+  overrides the cache directory; an empty `SNAKE_CACHE_DIR` is an explicit
+  error (exit 1) rather than silently falling back. Default root is
+  `$XDG_CACHE_HOME/snake` when `XDG_CACHE_HOME` is non-empty, else
+  `$HOME/.cache/snake`; if neither is available caching is skipped (build
+  still succeeds). `--help` lists `SNAKE_CACHE` and `SNAKE_CACHE_DIR`.
+- **Failure behavior:** a cache directory that cannot be created or an entry
+  that cannot be stored is reported as an error (exit 1), not silently
+  ignored; if a rename race leaves another process's valid entry at the
+  target path, that entry is accepted. Compilation failures never leave a
+  partial entry (temporary file removed). The key includes the Clang version
+  string, so changing `SNAKE_CLANG` or upgrading Clang naturally misses old
+  entries.
+- **Performance baseline harness:** `crates/cli/tests/baseline.rs` is an
+  `#[ignore]`d test (no timing assertions and no CI budget) that spawns the
+  built binary on `examples/fib.snake` for 9 samples each of `check`,
+  `emit-ir`, `build-cold` (`SNAKE_CACHE=0`), `build-warm`, `run-cold`, and
+  `run-warm`, printing min/median/mean wall times. Run with
+  `cargo test -p snake-cli --test baseline -- --ignored --nocapture`.
+  Recorded results live in `docs/benchmarks.md` with host, date, and
+  reproduce command.
+- **Measured (2026-12-25, host Ubuntu 20.04 x86-64, clang-19 19.1.7, debug
+  `snake` binary, fresh temp cache; 9 samples, ms):** check 0.95/0.99/1.01,
+  emit-ir 1.02/1.06/1.06, build-cold 79.92/81.06/81.22, build-warm
+  17.59/18.05/18.04, run-cold 80.75/82.68/82.47, run-warm 17.35/17.58/17.70
+  (min/median/mean). Warm `build`/`run` improves ~4.5x over cold. The remaining
+  warm-path ~18 ms is dominated by the `clang-19 --version` probe (measured
+  ~10 ms) plus process startup, IR emission, hashing, and file copy; no
+  further optimization is claimed. Before the build-time runtime digest fix
+  warm builds were ~74 ms, confirming the digest change was necessary.
+- **Tests:** new `crates/cli/tests/cache.rs` (5 tests) uses a logging wrapper
+  around `clang-19` (the wrapper appends its args to `SNAKE_CLANG_LOG`) to
+  prove: cold `build` + warm `build`/`run` invoke only
+  `clang-19 --version` on hits; `SNAKE_CACHE=0` recompiles and leaves the
+  cache empty; changing the source produces a new cache entry; empty
+  `SNAKE_CACHE_DIR` is an exit-1 error; `--link` builds bypass the cache.
+  `m0.rs` help test checks the new env lines. All measured green.
+- **Deferred:** package manifests, incremental/module object caches, a
+  self-cleaning cache size policy, hashing a persistent file digest instead of
+  the `--version` probe, and cross-machine/shared caches (identity is
+  host-local).

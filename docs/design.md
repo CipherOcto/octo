@@ -239,7 +239,9 @@ def main():
   `v[i] op= x`, swap/parallel targets) through a `Place::Lane` MIR place with
   the same bracket-span trap and vector load/modify/store lowering; D118 adds
   `len(v)`/`v.len()` (compile-time lane count `N`, argument evaluated once) and
-  `v.reduce_min()`/`v.reduce_max()` for `Vector[Int, N]`; `mask.any()`,
+  `v.reduce_min()`/`v.reduce_max()` for `Vector[Int, N]`; D119 adds
+  `print(v)` rendering `[lane, ...]` under the output lock through a hidden
+  runtime helper (conditional IR declaration); `mask.any()`,
   `mask.all()`, `mask.select(a, b)`, and `v.reduce_add()` (checked
   left-to-right `Int` sum) work on matching masks/vectors. Built-in vector
   operators dispatch before user operator methods: same-type `Vector[Int, N]`
@@ -247,14 +249,14 @@ def main():
   supports non-short-circuit `and`/`or` and unary `not`; both support
   lane-wise `== !=` (with ordering for `Int`) producing `Vector[Bool, N]`.
   Mismatched lanes/elements, scalar-vector mixing, and unsupported lane
-  operations are `E0004`. Vectors are not printable with `print`, are outside
-  proof-lite (contracts involving vectors report `unknown`), and have no C or
+  operations are `E0004`. Vectors are outside proof-lite (contracts involving
+  vectors report `unknown`) and have no C or
   native Rust ABI mapping (`E0009` on ABI signatures). LLVM lowers them to
   `<N x i64>`/`<N x i1>` through the D112 typed IR primitives (with checked
   vector overflow intrinsics only when used). No floats, tensors, dynamic
   widths, vector slices/swizzles, or automatic vectorization guarantees are
-  added (D116 adds `v[i]` reads, D117 adds `v[i]` assignment places, and D118
-  adds vector length/min/max); D115 adds
+  added (D116 adds `v[i]` reads, D117 adds `v[i]` assignment places, D118
+  adds vector length/min/max, and D119 adds vector print); D115 adds
   only the structured `parallel_map` execution-parallelism builtin, and
   further execution-parallelism/GPU/Burn-style surfaces remain staged behind
   later decisions.
@@ -1137,8 +1139,8 @@ path in trap strings) and snapshotted exactly.
   D114 implements fixed-width `Vector[Int|Bool, N]` SIMD vectors, D115 adds
   the structured no-shared-state `parallel_map` builtin with synchronized
   runtime output/allocation, D116/D117 add vector lane indexing and lane
-  assignment places, D118 adds vector length and min/max reductions, and
-  later execution-parallelism extensions and
+  assignment places, D118 adds vector length and min/max reductions, D119 adds
+  synchronized vector printing, and later execution-parallelism extensions and
   GPU/Burn-style tracks require their own decisions. WASI,
   standalone
   wasm executables/`@main`/stdout, host
@@ -1535,7 +1537,8 @@ Resolved as post-M4 direction (rationale in `docs/decisions.md`):
   checked vector operators, interpreter/trace parity, proof-lite `unknown`
   behavior, and ABI rejection; D116 adds read-only `v[i]` lane indexing lowered
   to the existing `VectorLane` HIR/MIR path, D117 extends `v[i]` to
-  assignment places, and D118 adds vector length and min/max reductions; D115 implements the first stage-3
+  assignment places, D118 adds vector length and min/max reductions, and D119
+  adds vector printing; D115 implements the first stage-3
   slice:
   structured `parallel_map(worker, count)` over top-level `(Int) -> Int`
   workers with no shared mutable state, native pthread workers, sequential
@@ -1567,7 +1570,7 @@ Still open for later milestones:
 - Higher staged meta-programming levels (D107; level 1 pure compile-time
   constants is implemented in D113; reflection/derive, quote/splice, and
   syntax blocks need new decisions and measurement evidence).
-- Remaining acceleration stages (D112/D114/D115/D116/D117/D118): wider execution
+- Remaining acceleration stages (D112/D114/D115/D116/D117/D118/D119): wider execution
   parallelism (shared-memory/atomics/synchronization surface, spawn/join or
   task handles, channels/cancellation, wasm threads), GPU/Burn-style
   acceleration, vector floats/tensors/ABI mappings, and any automatic

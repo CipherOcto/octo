@@ -1987,7 +1987,7 @@ elements or the native Rust ABI.
   order, public-CLI documentation checks, decisions.md error-code allowlist,
   and cross-checking test names/behaviors beyond snapshot refresh.
 
-## Future goals — direction and roadmap (D106, D107, D108, D109, D110, D111, D112, D113, D114, D115, D116, D117, D118)
+## Future goals — direction and roadmap (D106, D107, D108, D109, D110, D111, D112, D113, D114, D115, D116, D117, D118, D119)
 
 Current state and D106 guardrails are recorded in `docs/decisions.md` D106;
 the post-M4 direction review is D107; external surveys and LLVM backend
@@ -2087,7 +2087,7 @@ measurements.
      repair cost on a documented corpus; record results in
      `docs/benchmarks.md` or a dated research note. No placeholders in
      `--help`.
-6. **Acceleration track: vectorization/SIMD, execution parallelism, and GPU/Burn-style (D112 first slice; D114 SIMD vectors; D115 structured `parallel_map`; D116 vector indexing; D117 lane assignment places; D118 length and min/max reductions).**
+6. **Acceleration track: vectorization/SIMD, execution parallelism, and GPU/Burn-style (D112 first slice; D114 SIMD vectors; D115 structured `parallel_map`; D116 vector indexing; D117 lane assignment places; D118 length/min/max; D119 vector print).**
    - Keep the canonical pipeline and textual LLVM backend; acceleration is
      opt-in and never slows the default development loop (`-O0 -g` native,
      `-O0` wasm) or requires third-party workspace dependencies without a new
@@ -2097,7 +2097,7 @@ measurements.
      `build`/`run` with per-target validation and cache-isolated flags, typed
      textual IR vector/lane primitives (`<N x T>`, lane ops, extract/insert),
      and measured dev-loop timings in `docs/benchmarks.md`.
-   - **Stage 2 (implemented in D114; indexing in D116; lane assignment in D117; length/reductions in D118):** first-class
+   - **Stage 2 (implemented in D114; indexing in D116; lane assignment in D117; length/reductions in D118; printing in D119):** first-class
      fixed-width `Vector[Int|Bool, N]` types/lane operations inspired by
      Blood's `simd<T, N>` notes, with `Copy` ownership, interpreter/oracle
      parity, proof-lite `unknown` behavior, exact IR snapshot coverage (reusing
@@ -2108,9 +2108,9 @@ measurements.
      span trap); D117 makes `v[i]` an assignment place (`v[i] = x`, compound,
      swap/parallel targets) through MIR `Place::Lane` and value
      load/modify/store lowering with the same bracket-span trap; D118 adds
-     vector `len(v)`/`v.len()` and `reduce_min`/`reduce_max`. Floats,
-     tensors, dynamic widths, slices/swizzles, `print`, and automatic
-     vectorization remain deferred.
+     vector `len(v)`/`v.len()` and `reduce_min`/`reduce_max`; D119 adds
+     `print(v)` with synchronized runtime formatting. Floats, tensors, dynamic
+     widths, slices/swizzles, and automatic vectorization remain deferred.
    - **Stage 3 (first slice implemented in D115; wider surface gated):**
      structured `parallel_map(worker, count) -> List[Int]` with top-level
      `(Int) -> Int` workers, no shared mutable state or captures, disjoint

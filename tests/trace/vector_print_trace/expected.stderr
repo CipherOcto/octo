@@ -1,0 +1,7 @@
+call main() | locals: (none)
+assign v = Vector[Int, 4](1, -2, 3, -4) | locals: v=Vector[Int, 4](1, -2, 3, -4)
+assign m = Vector[Bool, 4](true, false, true, false) | locals: v=Vector[Int, 4](1, -2, 3, -4), m=Vector[Bool, 4](true, false, true, false)
+print Vector[Int, 4](1, -2, 3, -4)
+print Vector[Bool, 4](true, false, true, false)
+print Vector[Int, 4](2, -4, 6, -8)
+return | locals: v=Vector[Int, 4](1, -2, 3, -4), m=Vector[Bool, 4](true, false, true, false)

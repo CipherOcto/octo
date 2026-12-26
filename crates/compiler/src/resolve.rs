@@ -5460,18 +5460,18 @@ impl<'a> FnCtx<'a> {
                 }
                 let arg = self.resolve_expr(&call.args[0], None)?;
                 match arg.ty {
-                    Ty::Int | Ty::Bool | Ty::Str => {}
+                    Ty::Int | Ty::Bool | Ty::Str | Ty::Vector(_, _) => {}
                     other => {
                         self.diags.push(
                             Diagnostic::new(
                                 Code::Type,
                                 arg.span,
                                 format!(
-                                    "argument 1 of `print` must be Int, Bool, or Str, found `{}`",
+                                    "argument 1 of `print` must be Int, Bool, Str, or Vector, found `{}`",
                                     other.display()
                                 ),
                             )
-                            .with_hint("`print` accepts an Int, Bool, or Str value"),
+                            .with_hint("`print` accepts Int, Bool, Str, or Vector values"),
                         );
                         return None;
                     }
@@ -7218,6 +7218,25 @@ mod tests {
         .unwrap_err();
         assert!(swap_diags.iter().any(|diag| {
             diag.code == Code::Type && diag.message.contains("cannot swap values of types")
+        }));
+    }
+
+    #[test]
+    fn resolves_vector_print_and_rejects_non_printable_values() {
+        resolve_str(
+            "def main():\n    v: Vector[Int, 4] = [1, 2, 3, 4]\n    m: Vector[Bool, 4] = v < v\n    print(v)\n    print(m)\n    print(v + v)\n",
+        )
+        .unwrap();
+
+        let diags = resolve_str(
+            "struct P:\n    x: Int\n\ndef main():\n    print(P(1))\n    print([1, 2])\n",
+        )
+        .unwrap_err();
+        assert!(diags.iter().any(|diag| {
+            diag.code == Code::Type
+                && diag
+                    .message
+                    .contains("argument 1 of `print` must be Int, Bool, Str, or Vector")
         }));
     }
 

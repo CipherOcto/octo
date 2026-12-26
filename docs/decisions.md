@@ -5219,3 +5219,49 @@ Solution implemented in the driver/compiler:
   pre-D118 default IR snapshots remain byte-identical; `ir_vector_len_reduce`
   fixes the constant length and min/max reduction IR, and native/interpreter
   parity is covered by `vector_len_reduce_run`.
+
+## D119 — Synchronized vector printing (`print(v)`) — 2026-12-26 — accepted
+
+- **Motivation and surface:** allow `print` on any `Vector[Int, N]` or
+  `Vector[Bool, N]` value with the deterministic one-line format
+  `[1, 2, 3, 4]` / `[true, false, ...]` and a trailing newline. The argument
+  is evaluated once like other `print` arguments (so side effects/traps are
+  preserved); vector `print` remains type-checked and rejects non-vector
+  arguments through the existing `print` diagnostics (now naming Vector as an
+  accepted category).
+- **Runtime and atomicity:** a new internal runtime helper
+  `snake_print_vector(ptr, lanes, is_bool)` formats all lanes under the
+  existing `OUTPUT_LOCK` and writes `[`, comma-separated lane text, `]\n` in a
+  single locked region, so D115 `parallel_map` workers cannot interleave
+  parts of a vector line. The helper reads an `i64` lane array (`Bool` lanes
+  normalized to 0/1) built by compiler-side LLVM stores; no vector type is
+  passed across the runtime boundary. Freestanding wasm32 gets a matching
+  trapping stub (no stdout); the host-compatible runtime picks up the shared
+  implementation automatically. The symbol stays hidden from the D025 dynamic
+  export list; no public CLI, ABI signature, or wasm export surface changes.
+- **Lowering:** LLVM's `RValue::Print` handles `Ty::Vector` by storing each
+  lane into a stack `[N x i64]` and calling `@snake_print_vector(ptr, i64
+  lanes, i8 is_bool)`; the declaration is emitted only in modules that print a
+  vector so all pre-D119 default IR snapshots stay byte-identical. The
+  interpreter renders the same bracketed text and retains its existing trace
+  value display (`Vector[Int, N](...)`). Proof-lite keeps print-containing
+  contract paths out of fragment (`unknown`) as before.
+- **Non-goals / deferred:** no custom formatting/width/precision, no vector
+  `Str` conversion, no `print` change for structs/enums/lists/options/results,
+  no new runtime export symbols, and no automatic vectorization changes.
+- **Tests:** resolver unit coverage accepts vector `print` and rejects
+  non-printable values; UI fixture `ir_vector_print` pins the conditional
+  helper declaration and lane-array codegen; run/oracle fixture
+  `vector_print_run` covers Int/Bool vectors, expressions, and evaluation
+  order; trace fixture `vector_print_trace` covers interpreter output/trace.
+- **Verification (measured 2026-12-26):** `cargo test --workspace` and
+  `./scripts/ci.sh clang-19 clang-20 clang-23` pass with `matrix: ok` and 114
+  compiler unit tests, 139 UI cases, 40 run cases, 53 oracle cases, 26 trace
+  cases, 102 prove cases, 32 wasm C exports, and all CLI/interop/wasm/devtool
+  suites (including the unchanged ten-symbol linked-export check); `snake-dev
+  audit`, `counts --check`, `refresh --check`, `cargo fmt --all -- --check`,
+  and `git diff --check` are clean. Existing pre-D119 default IR snapshots
+  remain byte-identical; `ir_vector_print` pins the conditional helper
+  declaration, and native/interpreter parity is covered by
+  `vector_print_run`. A freestanding wasm32 library using `print(v)` builds
+  against the trapping runtime stub.

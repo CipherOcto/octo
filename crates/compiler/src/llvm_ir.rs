@@ -120,6 +120,7 @@ fn emit_mode(program: &mir::Program, mode: Mode, target: Target, scope: Option<&
         temp_counter: 0,
         cabi_slot_next: 0,
         vector_ovf_intrinsics: Vec::new(),
+        vector_print_used: false,
         parallel_map_used: false,
         loops: std::cell::RefCell::new(Vec::new()),
     };
@@ -272,6 +273,17 @@ fn emit_mode(program: &mir::Program, mode: Mode, target: Target, scope: Option<&
     }
     emit_type_defs(&registry, defs, &mut module.types);
     module.runtime_declarations = runtime_declarations();
+    if codegen.vector_print_used {
+        module.runtime_declarations.push(ir::Declaration::new(
+            "@snake_print_vector",
+            RetType::plain(Type::Void),
+            vec![
+                Param::unnamed(Type::Ptr),
+                Param::unnamed(Type::I64),
+                Param::unnamed(Type::I8),
+            ],
+        ));
+    }
     if target == Target::Native && codegen.parallel_map_used {
         module.runtime_declarations.push(ir::Declaration::new(
             "@snake_parallel_map",
@@ -1568,6 +1580,8 @@ struct Codegen<'a> {
     /// Vector with-overflow intrinsics used in this module (D114); declared
     /// only when used so default IR snapshots stay unchanged.
     vector_ovf_intrinsics: Vec<(String, u32)>,
+    /// Vector print helper used in this module (D119); declared only when used.
+    vector_print_used: bool,
     /// True when this module uses the native `@snake_parallel_map` helper
     /// (D115); its declaration is emitted only when used.
     parallel_map_used: bool,
@@ -5209,6 +5223,61 @@ impl Codegen<'_> {
         }
     }
 
+    fn emit_print_vector(&mut self, value: &Val, elem: &Ty, lanes: u32) {
+        let vec_ty = vector_ir_type(elem, lanes);
+        let arr_ty = Type::array(lanes as usize, Type::I64);
+        let slot = self.new_temp();
+        self.ins(Instruction::alloca(slot.clone(), arr_ty.clone()));
+        for lane in 0..lanes {
+            let raw = self.new_temp();
+            self.ins(Instruction::extract_element(
+                raw.clone(),
+                vec_ty.clone(),
+                Value::from(value.value.clone()),
+                lane,
+            ));
+            let widened = if *elem == Ty::Bool {
+                let z = self.new_temp();
+                self.ins(Instruction::zext(
+                    z.clone(),
+                    Type::I1,
+                    Value::from(raw),
+                    Type::I64,
+                ));
+                z
+            } else {
+                raw
+            };
+            let ep = self.new_temp();
+            self.ins(Instruction::gep(
+                ep.clone(),
+                arr_ty.clone(),
+                Value::from(slot.clone()),
+                vec![
+                    (Type::I64, Value::from("0")),
+                    (Type::I64, Value::from(lane.to_string())),
+                ],
+            ));
+            self.ins(Instruction::store(
+                Type::I64,
+                Value::from(widened),
+                Value::from(ep),
+            ));
+        }
+        let is_bool = if *elem == Ty::Bool { "1" } else { "0" };
+        self.ins(Instruction::call(
+            None,
+            RetType::plain(Type::Void),
+            Value::global("@snake_print_vector"),
+            vec![
+                ir::CallArg::new(Type::Ptr, Value::from(slot)),
+                ir::CallArg::new(Type::I64, Value::from(lanes.to_string())),
+                ir::CallArg::new(Type::I8, Value::from(is_bool)),
+            ],
+        ));
+        self.vector_print_used = true;
+    }
+
     fn emit_rvalue(&mut self, rv: &RValue, function: &mir::Function) -> Option<Val> {
         match rv {
             RValue::Copy(operand) => Some(self.emit_operand(operand, function)),
@@ -5506,6 +5575,9 @@ impl Codegen<'_> {
                             Value::global("@snake_print_bool"),
                             vec![ir::CallArg::new(Type::I8, Value::from(byte.clone()))],
                         ));
+                    }
+                    Ty::Vector(elem, lanes) => {
+                        self.emit_print_vector(&value, &elem, lanes);
                     }
                     _ => unreachable!("resolver restricts print argument types"),
                 }

@@ -103,15 +103,15 @@ tracked in
 [docs/plan.md](docs/plan.md) and [docs/handover.md](docs/handover.md).
 
 Measured on the current host (2026-12-26): `cargo test --workspace` passes
-(113 compiler unit tests, 2 `snake-dev` unit tests, 6 `snake-dev` integration
+(114 compiler unit tests, 2 `snake-dev` unit tests, 6 `snake-dev` integration
 tests, 6 `accel.rs` tests, 5 `interop.rs` tests, 2 `rust_to_snake.rs` tests,
 3 `rust_native.rs` tests, 3 `wasm.rs` tests, 5 CLI `cache.rs` tests, 2 CLI
 `modules.rs` tests, 6 CLI `strip.rs` tests, 5 CLI `manifest.rs` tests, 7 CLI
 `fmt.rs` tests, 7 CLI `m0.rs` integration tests, 2 CLI `parallel.rs` tests,
-1 oracle suite test over 52 cases, 1 trace suite test over 25 cases, 1 prove
+1 oracle suite test over 53 cases, 1 trace suite test over 26 cases, 1 prove
 suite test over 102 cases, 5 test-runner tests over 2 golden cases plus
 `--list`/`-k`/no-match/usage coverage); `cargo fmt --all -- --check` is clean.
-Fixtures: 138 UI cases, 39 run cases, 52 oracle cases, native snake->Rust
+Fixtures: 139 UI cases, 40 run cases, 53 oracle cases, native snake->Rust
 interop goldens (including the two-bridge fixture), Rust->snake host + library
 IR fixtures, native Rust ABI fixtures, and freestanding wasm fixtures with a
 Node 22 host (`tests/wasm/`, 32 C exports including D101 `Option[Str]`, D102
@@ -355,7 +355,8 @@ with a bracket-span bounds trap); D117 makes `v[i]` an assignment place
 (`v[i] = x`, `v[i] += x`, and lane swap/parallel targets) through a new
 `Place::Lane` MIR place with the same bracket-span bounds trap and value
 read-modify-write lowering. D118 adds vector length (`len(v)`/`v.len()`) and
-integer reductions `reduce_min`/`reduce_max`.
+integer reductions `reduce_min`/`reduce_max`. D119 adds synchronized vector
+printing (`print(v)` in `[lane, ...]` form).
 D115 adds the structured `parallel_map(worker, count) -> List[Int]` builtin:
 workers are top-level `(Int) -> Int` functions with no shared mutable state,
 results are ordered by index, native execution uses bounded pthread workers
@@ -370,7 +371,7 @@ the loop sequentially. Full decisions are in
    post-M4 directions.
 3. [docs/design.md](docs/design.md) — language, pipeline, toolchain, and
    deliberate non-goals.
-4. [docs/decisions.md](docs/decisions.md) — decision audit trail (D001–D118).
+4. [docs/decisions.md](docs/decisions.md) — decision audit trail (D001–D119).
 5. [docs/plan.md](docs/plan.md) — milestones with exit criteria.
 6. [docs/research-notes.md](docs/research-notes.md) — what was learned from the
    Blood, Rattle, Ahsare, and Rust sibling exploration that shaped the design.

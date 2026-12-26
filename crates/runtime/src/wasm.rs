@@ -215,6 +215,12 @@ pub extern "C" fn snake_print_bool(_flag: u8) {
     trap();
 }
 
+/// Freestanding wasm has no stdout: printing traps.
+#[unsafe(no_mangle)]
+pub extern "C" fn snake_print_vector(_ptr: *const i64, _lanes: i64, _is_bool: u8) {
+    trap();
+}
+
 /// Runtime abort path: no message channel exists, so trap.
 #[unsafe(no_mangle)]
 pub extern "C" fn snake_abort(_msg: *const u8, _len: i64) -> ! {

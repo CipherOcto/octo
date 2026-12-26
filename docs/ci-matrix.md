@@ -27,9 +27,9 @@ Host/container details: workspace at this commit; Rust 1.96.0 for every leg
 
 | Clang | Environment | Result |
 | --- | --- | --- |
-| 19.1.7 (`clang-19`) | Ubuntu 20.04 host, Rust 1.96.0, Node 22.22.3 | full workspace suite green via `./scripts/ci.sh clang-19`, re-measured on the host after D118 |
-| 20.1.8 (`clang-20`) | Ubuntu 20.04 host, apt.llvm.org focal, Rust 1.96.0, Node 22.22.3 | full workspace suite green via `./scripts/ci.sh clang-20`, re-measured on the host after D118 (earlier container legs through D099) |
-| 23.1.9 (`clang-23`) | Ubuntu 20.04 host, apt.llvm.org focal, Rust 1.96.0, Node 22.22.3 | full workspace suite green via `./scripts/ci.sh clang-23`, re-measured on the host after D118 (earlier container legs through D099) |
+| 19.1.7 (`clang-19`) | Ubuntu 20.04 host, Rust 1.96.0, Node 22.22.3 | full workspace suite green via `./scripts/ci.sh clang-19`, re-measured on the host after D119 |
+| 20.1.8 (`clang-20`) | Ubuntu 20.04 host, apt.llvm.org focal, Rust 1.96.0, Node 22.22.3 | full workspace suite green via `./scripts/ci.sh clang-20`, re-measured on the host after D119 (earlier container legs through D099) |
+| 23.1.9 (`clang-23`) | Ubuntu 20.04 host, apt.llvm.org focal, Rust 1.96.0, Node 22.22.3 | full workspace suite green via `./scripts/ci.sh clang-23`, re-measured on the host after D119 (earlier container legs through D099) |
 
 After D108 (typed textual LLVM IR substrate and Clang/LLVM version gate), the
 full matrix was re-measured on the Ubuntu 20.04 host after installing
@@ -110,6 +110,13 @@ clang-19 clang-20 clang-23` reported `matrix: ok` for all three legs with 113
 compiler unit tests, 138 UI cases, 39 run cases, oracle 52 cases, trace 25
 cases, prove 102 cases, and all CLI/interop/wasm/devtool suites (including
 the length/reduction fixtures).
+
+After D119 (synchronized vector `print(v)`), the full matrix was re-measured
+on the Ubuntu 20.04 host: `./scripts/ci.sh clang-19 clang-20 clang-23`
+reported `matrix: ok` for all three legs with 114 compiler unit tests, 139 UI
+cases, 40 run cases, oracle 53 cases, trace 26 cases, prove 102 cases, and all
+CLI/interop/wasm/devtool suites (including the vector-print fixture and
+unchanged runtime dynamic export check).
 
 The Clang 20/23 container legs were re-measured after D068 (proof-lite tagged
 length variables): `./scripts/ci.sh clang-20` and `./scripts/ci.sh clang-23`

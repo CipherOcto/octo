@@ -99,20 +99,15 @@ pub extern "C" fn snake_print(ptr: *const u8, len: usize) {
     unlock_output();
 }
 
-/// `print` for `Int`: format the 64-bit signed value in decimal and write it
-/// with a trailing newline.
-#[unsafe(no_mangle)]
-pub extern "C" fn snake_print_int(value: i64) {
+/// Format a 64-bit signed value into `buf`, returning the start index.
+fn format_i64(value: i64, buf: &mut [u8; 24]) -> usize {
     let negative = value < 0;
     let mut magnitude = if negative {
         (value as u64).wrapping_neg()
     } else {
         value as u64
     };
-    let mut buf = [0u8; 24];
     let mut pos = buf.len();
-    pos -= 1;
-    buf[pos] = b'\n';
     loop {
         pos -= 1;
         buf[pos] = b'0' + (magnitude % 10) as u8;
@@ -125,9 +120,20 @@ pub extern "C" fn snake_print_int(value: i64) {
         pos -= 1;
         buf[pos] = b'-';
     }
+    pos
+}
+
+/// `print` for `Int`: format the 64-bit signed value in decimal and write it
+/// with a trailing newline.
+#[unsafe(no_mangle)]
+pub extern "C" fn snake_print_int(value: i64) {
+    let mut buf = [0u8; 24];
+    let start = format_i64(value, &mut buf);
     lock_output();
     unsafe {
-        write_all(1, buf.as_ptr().add(pos), buf.len() - pos);
+        write_all(1, buf.as_ptr().add(start), buf.len() - start);
+        let nl: u8 = b'\n';
+        write_all(1, &nl, 1);
     }
     unlock_output();
 }
@@ -140,6 +146,33 @@ pub extern "C" fn snake_print_bool(flag: u8) {
     lock_output();
     unsafe {
         write_all(1, bytes.as_ptr(), bytes.len());
+    }
+    unlock_output();
+}
+
+/// `print` for fixed-width vectors (D119): format `[lane, lane, ...]` with a
+/// trailing newline under one output lock so parallel workers cannot split a
+/// vector line. `lanes` points at `lanes` i64 slots; Bool lanes are 0/1.
+#[unsafe(no_mangle)]
+pub extern "C" fn snake_print_vector(ptr: *const i64, lanes: usize, is_bool: u8) {
+    lock_output();
+    unsafe {
+        write_all(1, b"[".as_ptr(), 1);
+        for index in 0..lanes {
+            if index > 0 {
+                write_all(1, b", ".as_ptr(), 2);
+            }
+            let value = *ptr.add(index);
+            if is_bool != 0 {
+                let bytes: &[u8] = if value != 0 { b"true" } else { b"false" };
+                write_all(1, bytes.as_ptr(), bytes.len());
+            } else {
+                let mut buf = [0u8; 24];
+                let start = format_i64(value, &mut buf);
+                write_all(1, buf.as_ptr().add(start), buf.len() - start);
+            }
+        }
+        write_all(1, b"]\n".as_ptr(), 2);
     }
     unlock_output();
 }

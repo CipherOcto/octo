@@ -1,0 +1,18 @@
+def base() -> Vector[Int, 4]:
+    print("base")
+    return [1, -2, 3, -4]
+
+def main():
+    v: Vector[Int, 4] = [1, 2, 3, 4]
+    m: Vector[Bool, 4] = [True, False, True, False]
+    print(v)
+    print(m)
+    print(v + v)
+    print(base())
+    print(v.with_lane(2, 9))
+    v[1] = -20
+    print(v)
+    m[0] = False
+    print(m)
+    for i in 0..2:
+        print(m)

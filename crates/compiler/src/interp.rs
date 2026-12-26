@@ -242,6 +242,22 @@ impl<'a> Interpreter<'a> {
         }
     }
 
+    fn vector_print_text(values: &[Value]) -> String {
+        let mut out = String::from("[");
+        for (index, lane) in values.iter().enumerate() {
+            if index > 0 {
+                out.push_str(", ");
+            }
+            match lane {
+                Value::Int(number) => out.push_str(&number.to_string()),
+                Value::Bool(flag) => out.push_str(if *flag { "true" } else { "false" }),
+                _ => {}
+            }
+        }
+        out.push(']');
+        out
+    }
+
     fn place_text(&self, place: &Place, function: &mir::Function, env: &[Slot]) -> String {
         match place {
             Place::Local(id) => function.locals[*id as usize].name.clone(),
@@ -1081,6 +1097,9 @@ impl<'a> Interpreter<'a> {
                     Value::Int(number) => self.stdout.push_str(&number.to_string()),
                     Value::Bool(flag) => self.stdout.push_str(if *flag { "true" } else { "false" }),
                     Value::Str(text) => self.stdout.push_str(text),
+                    Value::Vector { values, .. } => {
+                        self.stdout.push_str(&Self::vector_print_text(values));
+                    }
                     _ => {}
                 }
                 self.stdout.push('\n');
@@ -1256,6 +1275,9 @@ impl<'a> Interpreter<'a> {
                             self.stdout.push_str(if *flag { "true" } else { "false" })
                         }
                         Value::Str(text) => self.stdout.push_str(text),
+                        Value::Vector { values, .. } => {
+                            self.stdout.push_str(&Self::vector_print_text(values));
+                        }
                         _ => {}
                     }
                     self.stdout.push('\n');

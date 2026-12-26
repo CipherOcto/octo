@@ -318,6 +318,25 @@ silently drift.
   stderr and empty stdout; usage errors exit 2. Keep this behavior stable
   unless a new decision extends it (no regex/tags/seeds/parallelism yet).
 
+## Token-efficient code rules
+
+- Prefer one generic / `impl Trait` (or equivalent) API over near-copies;
+  extract shared logic when it appears twice.
+- Prefer derives and existing macros over hand-rolled trait impls; do not
+  paste macro-expanded output into chat or the repo.
+- Prefer iterators, `?`, and early returns over nested match boilerplate.
+- Let types and bounds document the code; do not restate them in comments.
+  Name a standard pattern when it fits instead of re-explaining it.
+- Change the smallest surface: the generic/helper, not every call site;
+  edit unexpanded source only.
+- After each change, typecheck/compile before rewriting; fix the error do not
+  regenerate the whole file.
+- Per task: state the goal and reuse constraint, verify with the check/build
+  and named tests, and leave drive-by refactors outside that API out of scope.
+- Do not copy-paste functions to tweak types, hand-write trait impls when a
+  derive/generic impl exists, or rewrite for clarity without a reuse
+  constraint.
+
 ## Working style
 
 - Start with the smallest end-to-end slice. Get `main → LLVM IR text → clang-19

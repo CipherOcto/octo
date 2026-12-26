@@ -35,3 +35,20 @@ export "C" def lib_a_str_pair(a: Str, b: Str) -> List[Str]:
 
 export "C" def lib_a_empty_strs() -> List[Str]:
     return []
+
+export "C" def lib_a_nested_echo(xs: List[List[Int]]) -> List[List[Int]]:
+    return xs
+
+export "C" def lib_a_nested_make() -> List[List[Int]]:
+    return [[1, 2], [3]]
+
+export "C" def lib_a_nested_str_make() -> List[List[Str]]:
+    return [["a", "b"], ["c"]]
+
+export "C" def lib_a_nested_str_join(xs: List[List[Str]]) -> Str:
+    out = ""
+    for i in 0..len(xs):
+        row = xs[i].clone()
+        for j in 0..len(row):
+            out += row[j].clone()
+    return out

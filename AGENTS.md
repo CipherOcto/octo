@@ -189,17 +189,18 @@ silently drift.
   exception, and it must stay explicit and auditable:
   - stable C ABI: `extern "C":` + `--link`, `export "C"` + `--library` +
     `runtime --host` (design §3.5, D016–D025);
-  - C ABI lists (D036, D095): `List[Int]`, `List[Bool]`, and `List[Str]` map
-    to `%T.CList { ptr, i64 }` with ownership transfer in both directions
-    (snake->Rust moves the local; Rust->snake wrapper takes ownership and
-    snake drops/frees; returns are caller-owned and freed with `snake_free`;
-    `Int` elements are contiguous `i64`, `Bool` elements one byte `0`/`1`, and
-    `Str` elements are `%T.CStr { ptr, i64 }` whose string buffers also
-    transfer ownership, with non-owned snake elements cloned via
-    `snake_str_clone`; `%T.CList` is emitted only when used). Other list
-    shapes/aggregates, references, and all lists on the native Rust ABI stay
-    rejected (`E0009`). The same wrappers apply to freestanding wasm32 C
-    exports.
+  - C ABI lists (D036, D095, D097): `List[T]` over `Int`, `Bool`, `Str`, and
+    recursively nested lists maps to `%T.CList { ptr, i64 }` with ownership
+    transfer in both directions (snake->Rust moves the local; Rust->snake
+    wrapper takes ownership and snake drops/frees; returns are caller-owned
+    and freed with `snake_free`; `Int` elements are contiguous `i64`, `Bool`
+    elements one byte `0`/`1`, `Str` elements are `%T.CStr { ptr, i64 }` whose
+    string buffers also transfer ownership with non-owned snake elements
+    cloned via `snake_str_clone`, and nested-list elements are `%T.CList`
+    converted recursively with every level's array ownership transferring;
+    `%T.CList` is emitted only when used). Other element types/aggregates,
+    references, and all lists on the native Rust ABI stay rejected (`E0009`).
+    The same wrappers apply to freestanding wasm32 C exports.
   - pinned native Rust ABI: `extern "Rust":` / `export "Rust"` and
     `build --rust-crate` generated Rust crates (D026–D028), pinned to the
     measured `rust-1.96.0-x86_64-unknown-linux-gnu` profile (no aggregates or

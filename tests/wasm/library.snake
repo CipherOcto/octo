@@ -51,3 +51,25 @@ export "C" def wasm_echo_strs(xs: List[Str]) -> List[Str]:
 
 export "C" def wasm_make_strs(a: Str) -> List[Str]:
     return ["lit", a + "!"]
+
+export "C" def wasm_nested_sum(xs: List[List[Int]]) -> Int:
+    total = 0
+    for i in 0..len(xs):
+        row = xs[i].clone()
+        for j in 0..len(row):
+            total = total + row[j]
+    return total
+
+export "C" def wasm_nested_make() -> List[List[Int]]:
+    return [[1, 2], [3, 4]]
+
+export "C" def wasm_nested_str_make() -> List[List[Str]]:
+    return [["a", "b"], ["c"]]
+
+export "C" def wasm_nested_str_join(xs: List[List[Str]]) -> Str:
+    out = ""
+    for i in 0..len(xs):
+        row = xs[i].clone()
+        for j in 0..len(row):
+            out += row[j].clone()
+    return out

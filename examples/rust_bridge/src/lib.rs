@@ -14,6 +14,7 @@
 //! Do not unwind across these functions; snake links with `panic = "abort"`.
 
 #[repr(C)]
+#[derive(Clone, Copy)]
 pub struct SnakeStr {
     pub ptr: *const u8,
     pub len: usize,
@@ -26,12 +27,14 @@ pub struct SnakeStr {
 /// (and, for `List[Str]`, every element buffer) with `snake_free` after copying
 /// out any values it needs.
 #[repr(C)]
+#[derive(Clone, Copy)]
 pub struct SnakeIntList {
     pub ptr: *mut i64,
     pub len: i64,
 }
 
 #[repr(C)]
+#[derive(Clone, Copy)]
 pub struct SnakeBoolList {
     pub ptr: *mut u8,
     pub len: i64,
@@ -41,8 +44,26 @@ pub struct SnakeBoolList {
 /// string buffer transfers with the list; the bridge releases both with
 /// `snake_free` after copying out what it needs.
 #[repr(C)]
+#[derive(Clone, Copy)]
 pub struct SnakeStrList {
     pub ptr: *mut SnakeStr,
+    pub len: i64,
+}
+
+/// Nested C-ABI list views (D097): the outer element array holds `%T.CList`
+/// entries, so each element is the same `{ptr, len}` layout as the scalar
+/// list structs, and ownership of every nested array transfers recursively.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct SnakeIntListList {
+    pub ptr: *mut SnakeIntList,
+    pub len: i64,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct SnakeStrListList {
+    pub ptr: *mut SnakeStrList,
     pub len: i64,
 }
 
@@ -137,6 +158,64 @@ fn owned_strs(values: &[Vec<u8>]) -> SnakeStrList {
     SnakeStrList {
         ptr,
         len: values.len() as i64,
+    }
+}
+
+fn take_nested_ints(list: SnakeIntListList) -> Vec<Vec<i64>> {
+    let mut rows = Vec::new();
+    if list.len > 0 {
+        // SAFETY: each outer element is an owned `SnakeIntList` view.
+        let elements = unsafe { std::slice::from_raw_parts(list.ptr, list.len as usize) };
+        for &element in elements {
+            rows.push(take_ints(element));
+        }
+    }
+    // SAFETY: ownership of the outer element array transfers to this bridge.
+    unsafe { snake_free(list.ptr as *mut u8) };
+    rows
+}
+
+fn owned_nested_ints(rows: &[Vec<i64>]) -> SnakeIntListList {
+    let byte_len = rows.len() * std::mem::size_of::<SnakeIntList>();
+    // SAFETY: ownership of the returned outer array transfers to snake.
+    let ptr = unsafe { snake_alloc(byte_len as i64) } as *mut SnakeIntList;
+    for (index, row) in rows.iter().enumerate() {
+        let inner = owned_ints(row);
+        // SAFETY: `ptr` has room for `rows.len()` elements; index is in range.
+        unsafe { std::ptr::write(ptr.add(index), inner) };
+    }
+    SnakeIntListList {
+        ptr,
+        len: rows.len() as i64,
+    }
+}
+
+fn take_nested_strs(list: SnakeStrListList) -> Vec<Vec<Vec<u8>>> {
+    let mut rows = Vec::new();
+    if list.len > 0 {
+        // SAFETY: each outer element is an owned `SnakeStrList` view.
+        let elements = unsafe { std::slice::from_raw_parts(list.ptr, list.len as usize) };
+        for &element in elements {
+            rows.push(take_strs(element));
+        }
+    }
+    // SAFETY: ownership of the outer element array transfers to this bridge.
+    unsafe { snake_free(list.ptr as *mut u8) };
+    rows
+}
+
+fn owned_nested_strs(rows: &[Vec<Vec<u8>>]) -> SnakeStrListList {
+    let byte_len = rows.len() * std::mem::size_of::<SnakeStrList>();
+    // SAFETY: ownership of the returned outer array transfers to snake.
+    let ptr = unsafe { snake_alloc(byte_len as i64) } as *mut SnakeStrList;
+    for (index, row) in rows.iter().enumerate() {
+        let inner = owned_strs(row);
+        // SAFETY: `ptr` has room for `rows.len()` elements; index is in range.
+        unsafe { std::ptr::write(ptr.add(index), inner) };
+    }
+    SnakeStrListList {
+        ptr,
+        len: rows.len() as i64,
     }
 }
 
@@ -239,4 +318,54 @@ pub extern "C" fn rs_str_reverse(xs: SnakeStrList) -> SnakeStrList {
     let mut values = take_strs(xs);
     values.reverse();
     owned_strs(&values)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_nested_sum(xs: SnakeIntListList) -> i64 {
+    take_nested_ints(xs)
+        .into_iter()
+        .flatten()
+        .fold(0i64, i64::wrapping_add)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_nested_double(xs: SnakeIntListList) -> SnakeIntListList {
+    let doubled: Vec<Vec<i64>> = take_nested_ints(xs)
+        .into_iter()
+        .map(|row| row.into_iter().map(|value| value.wrapping_mul(2)).collect())
+        .collect();
+    owned_nested_ints(&doubled)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_nested_str_join(xs: SnakeStrListList) -> SnakeStr {
+    let mut out = Vec::new();
+    for (row_index, row) in take_nested_strs(xs).into_iter().enumerate() {
+        if row_index > 0 {
+            out.push(b'/');
+        }
+        for (column_index, value) in row.into_iter().enumerate() {
+            if column_index > 0 {
+                out.push(b',');
+            }
+            out.extend_from_slice(&value);
+        }
+    }
+    owned_bytes(&out)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_nested_str_wrap(xs: SnakeStrListList) -> SnakeStrListList {
+    let wrapped: Vec<Vec<Vec<u8>>> = take_nested_strs(xs)
+        .into_iter()
+        .map(|row| {
+            row.into_iter()
+                .map(|mut value| {
+                    value.push(b'!');
+                    value
+                })
+                .collect()
+        })
+        .collect();
+    owned_nested_strs(&wrapped)
 }

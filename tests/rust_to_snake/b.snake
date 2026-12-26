@@ -22,3 +22,6 @@ export "C" def lib_b_invert(flags: List[Bool]) -> List[Bool]:
 
 export "C" def lib_b_swap_strs(xs: List[Str]) -> List[Str]:
     return [xs[1].clone(), xs[0].clone()]
+
+export "C" def lib_b_nested_len(xs: List[List[Int]]) -> Int:
+    return len(xs)

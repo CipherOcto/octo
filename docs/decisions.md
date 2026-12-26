@@ -3716,3 +3716,75 @@ Solution implemented in the driver/compiler:
   and linear-cube pruning, arithmetic constraint propagation, cube-cap-bound
   multi-premise or purely boolean obligations, the D093/D095 deferrals, and
   the existing proof-lite/language/ABI/CI deferred items.
+
+## D097 — Recursive C-ABI nested list ownership transfer — 2026-12-26 — accepted, measured
+
+- **Motivation:** D036 and D095 mapped only `List[Int]`, `List[Bool]`, and
+  `List[Str]`. Foreign code commonly passes row-major data such as
+  `List[List[Int]]` or grouped text such as `List[List[Str]]`, and rejecting
+  every nested list forced ad hoc flattening at the bridge. The C ABI can
+  carry arbitrary nesting of the already-defined list layout without new
+  runtime symbols or a second ABI mechanism because every nested level has
+  the same `%T.CList { ptr, i64 }` shape.
+- **Surface and type validation:** `is_c_abi_type` becomes recursive:
+  `Int`, `Bool`, and `Str` are supported, and `Ty::List(inner)` is supported
+  exactly when `is_c_abi_type(inner)`. `extern "C"` and `export "C"`
+  parameters/returns therefore accept any finite nesting such as
+  `List[List[Int]]`, `List[List[Str]]`, and `List[List[List[Bool]]]`.
+  Struct/enum/`Option`/`Result` elements (for example `List[Box]` at any
+  depth) remain `E0009`; the four `E0009` help strings now read
+  ``supported C ABI types are `Int`, `Bool`, `Str`, and nested `List[T]` of
+  them``. The native Rust ABI predicate is unchanged and still rejects all
+  list types, `ref`/`mut ref` parameters stay rejected, and no new runtime
+  symbols are added.
+- **Representation and ownership:** an outer `%T.CList { ptr, i64 }` has
+  `%T.CList` elements when the inner type is a list, `%T.CStr { ptr, i64 }`
+  elements for `List[Str]`, and `i64`/one-byte `_Bool` elements for scalar
+  lists (unchanged). Ownership transfers recursively: on every list level the
+  element array and (for `Str` leaves) every string buffer belong to the
+  callee after the call. snake->Rust arguments move the local; every owned
+  leaf buffer is transferred, non-owned `Str` elements (literals and borrowed
+  `Str` parameters) are cloned with `snake_str_clone`, each converted
+  `%T.CList` array is allocated with `snake_alloc`, and each replaced
+  internal element array is freed. Rust->snake returns and export-parameter
+  wrappers move each incoming `%T.CList` into internal lists before freeing
+  the incoming outer C element array; incoming CStr buffers become owning
+  snake strings. Hosts must release every returned nested array and string
+  buffer with `snake_free` (`snake_free(null)` is a no-op, and zero-size
+  allocations go through `snake_alloc` so the leak counter balances).
+  Conversion loops use SSA `phi` indices and never allocate stack per call.
+  The same wrappers apply to freestanding wasm32 C exports (flattened
+  `(ptr, len)` parameters, 16-byte sret returns, 16-byte stride for nested
+  `%T.CList` and `%T.CStr` elements).
+- **Type-name fix:** `llvm_ty_name` now strips a single list/option/result
+  key prefix with `strip_prefix` instead of trimming repeated prefixes, so
+  nested internal types are distinct (`%T.L_L_Int`, `%T.L_L_Str`) rather than
+  colliding as `%T.L_Int`; this fixes an LLVM type-redefinition error for
+  nested list locals and snapshots. No other lowering/type behavior changes.
+- **Implementation:** `crates/compiler/src/resolve.rs` makes `is_c_abi_type`
+  recursive, updates the `E0009` help text, and updates/extends resolver
+  tests (rejection fixtures now use `List[Box]`); `crates/compiler/src/
+  llvm_ir.rs` generalizes `emit_cabi_list_from_snake` and
+  `emit_snake_list_from_cabi` to recurse on the element type and fixes
+  `llvm_ty_name` prefix stripping. No HIR/MIR/interpreter/proof changes;
+  extern calls remain outside the interpreter and proof-lite fragment.
+- **Tests (measured 2026-12-26):** resolver unit tests
+  `resolves_c_abi_nested_lists` (positive nested signatures, native Rust ABI
+  rejection, struct-element rejection) and updated `resolves_c_abi_*` tests;
+  `tests/ui/extern_types` and `export_types` use `List[Box]` and carry the
+  new help text; `tests/interop/input.snake` + `examples/rust_bridge/src/
+  lib.rs` cover nested `Int` sum/roundtrip and nested `Str` join/wrap with
+  empty lists and leak-checked frees (all bridge ABI structs derive
+  `Clone, Copy`); `tests/rust_to_snake/{a.snake,b.snake,host.rs,expected.ll}`
+  cover nested echo/make/length/join/empty-list exports and host-owned nested
+  allocation/free with `snake_runtime_finish`; `tests/wasm/{library.snake,
+  host.mjs,expected.ll,expected.stdout}` cover nested wasm32 sum/make/str-make
+  /str-join with 17 exports and regenerated snapshots. Full gate
+  `./scripts/ci.sh clang-19` and `cargo fmt --all -- --check` pass (host
+  `clang-19` 19.1.7: 77 compiler unit tests, 97 UI cases, 20 run cases, 35
+  oracle cases, 19 trace cases, 94 prove cases, plus all CLI/interop/wasm
+  suites); Clang 20/23 container legs were not re-measured for this slice
+  (last measured after D068).
+- **Deferred:** struct/enum/`Option`/`Result` and reference C-ABI mappings,
+  callbacks/threads, fallible error conventions, owned `Str` returns and all
+  list types on the native Rust ABI, and the existing ABI/CI/WASM deferrals.

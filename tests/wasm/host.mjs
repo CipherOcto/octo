@@ -117,6 +117,80 @@ function freeStrList(list) {
   e.snake_free(list.ptr);
 }
 
+function allocNestedInts(rows) {
+  const ptr = e.snake_alloc(BigInt(rows.length * 16));
+  rows.forEach((row, index) => {
+    const inner = allocInts(row);
+    const view = new DataView(e.memory.buffer);
+    view.setInt32(ptr + index * 16, inner.ptr, true);
+    view.setBigInt64(ptr + index * 16 + 8, BigInt(inner.len), true);
+  });
+  return { ptr, len: rows.length };
+}
+
+function readNestedInts(out) {
+  const list = readCList(out);
+  const rows = [];
+  for (let index = 0; index < list.len; index += 1) {
+    const view = new DataView(e.memory.buffer);
+    const ptr = view.getInt32(list.ptr + index * 16, true);
+    const len = Number(view.getBigInt64(list.ptr + index * 16 + 8, true));
+    const values = [];
+    for (let item = 0; item < len; item += 1) {
+      values.push(view.getBigInt64(ptr + item * 8, true));
+    }
+    rows.push({ ptr, len, values });
+  }
+  return { ...list, rows };
+}
+
+function freeNestedInts(list) {
+  for (const row of list.rows) {
+    e.snake_free(row.ptr);
+  }
+  e.snake_free(list.ptr);
+}
+
+function allocNestedStrs(rows) {
+  const ptr = e.snake_alloc(BigInt(rows.length * 16));
+  rows.forEach((row, index) => {
+    const inner = allocStrList(row);
+    const view = new DataView(e.memory.buffer);
+    view.setInt32(ptr + index * 16, inner.ptr, true);
+    view.setBigInt64(ptr + index * 16 + 8, BigInt(inner.len), true);
+  });
+  return { ptr, len: rows.length };
+}
+
+function readNestedStrs(out) {
+  const list = readCList(out);
+  const rows = [];
+  for (let index = 0; index < list.len; index += 1) {
+    const view = new DataView(e.memory.buffer);
+    const ptr = view.getInt32(list.ptr + index * 16, true);
+    const len = Number(view.getBigInt64(list.ptr + index * 16 + 8, true));
+    const entries = [];
+    for (let item = 0; item < len; item += 1) {
+      const entryPtr = view.getInt32(ptr + item * 16, true);
+      const entryLen = Number(view.getBigInt64(ptr + item * 16 + 8, true));
+      const text = decoder.decode(new Uint8Array(e.memory.buffer, entryPtr, entryLen));
+      entries.push({ ptr: entryPtr, len: entryLen, text });
+    }
+    rows.push({ ptr, len, entries });
+  }
+  return { ...list, rows };
+}
+
+function freeNestedStrs(list) {
+  for (const row of list.rows) {
+    for (const entry of row.entries) {
+      e.snake_free(entry.ptr);
+    }
+    e.snake_free(row.ptr);
+  }
+  e.snake_free(list.ptr);
+}
+
 console.log(`wasm_add=${e.wasm_add(20n, 22n)}`);
 console.log(`wasm_flag=${e.wasm_flag(1)}${e.wasm_flag(0)}`);
 
@@ -242,6 +316,57 @@ console.log(`wasm_make_strs=${made.entries.map((entry) => entry.text).join(",")}
 freeStrList(made);
 e.snake_free(makeOut);
 e.snake_free(makeInput.ptr);
+
+const nestedInput = allocNestedInts([[1, 2], [], [3, 4, 5]]);
+const nestedSum = e.wasm_nested_sum(nestedInput.ptr, BigInt(nestedInput.len));
+check(nestedSum === 15n, `nested sum ${nestedSum}`);
+console.log(`wasm_nested_sum=${nestedSum}`);
+
+const emptyNested = allocNestedInts([]);
+const emptySum = e.wasm_nested_sum(emptyNested.ptr, BigInt(emptyNested.len));
+check(emptySum === 0n, `empty nested sum ${emptySum}`);
+console.log(`wasm_nested_sum_empty=${emptySum}`);
+
+const nestedMakeOut = e.snake_alloc(16n);
+e.wasm_nested_make(nestedMakeOut);
+const nestedMade = readNestedInts(nestedMakeOut);
+check(
+  nestedMade.rows.length === 2 &&
+    nestedMade.rows[0].values.join(",") === "1,2" &&
+    nestedMade.rows[1].values.join(",") === "3,4",
+  `nested make ${nestedMade.rows.map((row) => row.values)}`,
+);
+console.log(
+  `wasm_nested_make=${nestedMade.rows.map((row) => row.values.join(",")).join(";")}`,
+);
+freeNestedInts(nestedMade);
+e.snake_free(nestedMakeOut);
+
+const nestedStrOut = e.snake_alloc(16n);
+e.wasm_nested_str_make(nestedStrOut);
+const nestedStrs = readNestedStrs(nestedStrOut);
+check(
+  nestedStrs.rows.length === 2 &&
+    nestedStrs.rows[0].entries.map((entry) => entry.text).join(",") === "a,b" &&
+    nestedStrs.rows[1].entries.map((entry) => entry.text).join(",") === "c",
+  `nested str make ${nestedStrs.rows.map((row) => row.entries.map((entry) => entry.text))}`,
+);
+console.log(
+  `wasm_nested_str_make=${nestedStrs.rows
+    .map((row) => row.entries.map((entry) => entry.text).join(","))
+    .join(";")}`,
+);
+freeNestedStrs(nestedStrs);
+e.snake_free(nestedStrOut);
+
+const nestedJoinOut = e.snake_alloc(16n);
+const nestedJoinInput = allocNestedStrs([["x", "y"], ["z"]]);
+e.wasm_nested_str_join(nestedJoinOut, nestedJoinInput.ptr, BigInt(nestedJoinInput.len));
+const nestedJoined = readCStr(nestedJoinOut);
+check(nestedJoined.text === "xyz", `nested str join ${nestedJoined.text}`);
+console.log(`wasm_nested_str_join=${nestedJoined.text}`);
+e.snake_free(nestedJoined.ptr);
+e.snake_free(nestedJoinOut);
 
 e.snake_runtime_finish();
 console.log("wasm_finish=ok");

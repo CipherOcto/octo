@@ -10,6 +10,10 @@ extern "C":
     def rs_invert_all(flags: List[Bool]) -> List[Bool]
     def rs_str_join(xs: List[Str]) -> Str
     def rs_str_reverse(xs: List[Str]) -> List[Str]
+    def rs_nested_sum(xs: List[List[Int]]) -> Int
+    def rs_nested_double(xs: List[List[Int]]) -> List[List[Int]]
+    def rs_nested_str_join(xs: List[List[Str]]) -> Str
+    def rs_nested_str_wrap(xs: List[List[Str]]) -> List[List[Str]]
 
 def main():
     n = rs_add(20, 22)
@@ -44,3 +48,9 @@ def main():
         print(reversed_words[i].clone())
     print(rs_str_join(rs_str_reverse(["a", "b"])))
     print(len(rs_str_reverse([])))
+    print(rs_nested_sum([[1, 2], [3, 4, 5]]))
+    print(rs_nested_sum([]))
+    print(rs_nested_sum(rs_nested_double([[1, 2], [3]])))
+    print(rs_nested_str_join([["a", "b"], ["c"]]))
+    print(rs_nested_str_join([]))
+    print(rs_nested_str_join(rs_nested_str_wrap([["x", "y"], ["z"]])))

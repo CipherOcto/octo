@@ -131,7 +131,8 @@ non-negative length axioms in M3.39/D067, and tagged universal length
 non-negativity in M3.40/D068, and proof-lite nested struct-element fields in
 M3.41/D069, and proof-lite field-list elements in M3.42/D070, and the proof-lite field-path encoding fix in M3.43/D071, and proof-lite depth-2 nested-list elements in M3.44/D072, and proof-lite nested-list depth paths in M3.45/D073, and the front-end no-panic corpus test in M3.46/D074, and proof-lite unified mixed struct/list path symbols in M3.47/D075, and proof-lite constant-index bounds assumptions in M3.48/D076, and proof-lite constant-divisor `/`/`%` modeling in M3.49/D077, and proof-lite integer inequality tightening in M3.50/D078, and reverse binary operator fallback for compound assignment on built-in local targets in M3.51/D079, and proof-lite string content origins for unknown-content equality in M3.52/D080, and proof-lite flattened string concatenation origins in M3.53/D081, and proof-lite length-aware unknown-content string equality in M3.54/D082, deterministic symmetric opaque string predicates in M3.55/D083, short-circuit reverse boolean operator calls in M3.56/D084, proof-lite literal-content conflict axioms for string origins in M3.57/D085, and proof-lite string-origin equality congruence/transitivity in M3.58/D086, short-circuit reverse boolean calls with ref-Bool operands in M3.59/D087, proof-lite literal prefix/suffix string-origin cancellation in M3.60/D088, proof-lite exact empty-string equality by length in M3.61/D089, and proof-lite non-literal origin-piece cancellation in M3.62/D090, and proof-lite empty-string equality after origin cancellation in M3.63/D091, and proof-lite concatenation congruence and targeted concat transitivity in M3.64/D092, and proof-lite transitivity through tracked concatenation origins in M3.65/D093, proof-lite boolean unit propagation before DNF in M3.66/D094, C-ABI
 `List[Str]` ownership transfer in M3.67/D095, and proof-lite DNF
-linear-feasibility pruning in M3.68/D096; closures
+linear-feasibility pruning in M3.68/D096, and recursive C-ABI nested list
+ownership transfer in M3.69/D097; closures
 remain deferred), as do user generics.
 
 ## M3 — Contracts and proof-lite (complete, 2026-12-24)
@@ -294,8 +295,8 @@ existing `List` ownership and the runtime `snake_alloc`/`snake_free` pair.
   `rust_to_snake`, 3 wasm, etc.); `cargo fmt --all -- --check` is clean.
 - Deferred: `List[Str]`/nested lists, struct/enum/`Option`/`Result` mapping,
   references and callbacks/threads. (`List[Str]` was later added in
-  M3.67/D095; nested lists, aggregates, references, and callbacks remain
-  deferred.)
+  M3.67/D095 and recursive nested lists in M3.69/D097; aggregates, references,
+  and callbacks remain deferred.)
 
 ## M3.9 — Struct methods (D037) — complete
 
@@ -1596,6 +1597,33 @@ unrelated clauses past the cube cap.
   DPLL-style branching/learning, arithmetic constraint propagation,
   cube-cap-bound purely boolean or other multi-premise obligations, and the
   existing proof-lite/language/ABI/CI deferred items.
+
+## M3.69 — Recursive C-ABI nested list ownership transfer (D097) — complete
+
+Goal: let the stable C ABI carry arbitrary nesting of the existing list
+layout while keeping ownership transfer and the single-backend boundary.
+
+- `is_c_abi_type` is recursive over `List[T]` for `Int`/`Bool`/`Str` and
+  nested lists; outer `%T.CList` holds `%T.CList` elements for nested lists
+  and `%T.CStr` elements for string lists, with recursive conversion and
+  ownership transfer of every level's array and string buffers in both
+  directions (non-owned snake strings cloned via `snake_str_clone`, replaced
+  arrays freed; hosts free every nested array/buffer with `snake_free`).
+  Conversion loops use SSA `phi` indices; nested internal type names are
+  unique (`%T.L_L_Int` etc.). Other element types, references, and all
+  native Rust ABI lists remain `E0009`. The same wrappers apply to wasm32 C
+  exports.
+- Exit (measured 2026-12-26): resolver unit tests including
+  `resolves_c_abi_nested_lists`; updated `extern_types`/`export_types` (now
+  `List[Box]`); snake->Rust and Rust->snake nested `Int`/`Str` roundtrip,
+  make, join, empty-list, and leak-checked coverage; wasm32 nested coverage
+  (17 exports) with regenerated snapshots; host `clang-19`: 77 compiler unit
+  tests, 97 UI cases, 20 run cases, 35 oracle cases, 19 trace cases, 94 prove
+  cases, plus all CLI suites.
+- Canonical details/tests: `docs/decisions.md` D097. Deferred: struct/enum/
+  `Option`/`Result` and reference ABI mappings, callbacks/threads, fallible
+  error conventions, owned `Str` returns and all lists on the native Rust
+  ABI, and the existing ABI/CI/WASM deferrals.
 
 ## M4 — Packaging and polish
 

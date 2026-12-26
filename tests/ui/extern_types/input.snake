@@ -1,7 +1,10 @@
+struct Box:
+    v: Int
+
 extern "C":
     def bad_ref(x: ref Int) -> Int
-    def bad_param(xs: List[List[Int]]) -> Int
-    def bad_return() -> List[List[Int]]
+    def bad_param(xs: List[Box]) -> Int
+    def bad_return() -> List[Box]
 
 def main():
     print(0)

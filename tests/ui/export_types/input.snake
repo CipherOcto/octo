@@ -1,2 +1,5 @@
-export "C" def bad(x: ref Int, xs: List[List[Int]]) -> List[List[Int]]:
+struct Box:
+    v: Int
+
+export "C" def bad(x: ref Int, xs: List[Box]) -> List[Box]:
     return xs

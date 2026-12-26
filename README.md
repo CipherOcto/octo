@@ -37,7 +37,8 @@ cache for `build`/`run` and a measured performance baseline (D030; see
 `--strip-checks <proved|all>` switch (D032), a minimal `snake.toml` package
 manifest (`name`/`entry`, D033), a canonical formatter (`snake fmt`, D034),
 the Clang/LLVM CI matrix (`scripts/ci.sh`, `.github/workflows/ci.yml`, D035),
-C-ABI list transfers (`List[Int]`/`List[Bool]` D036, `List[Str]` D095), struct
+C-ABI list transfers (`List[Int]`/`List[Bool]` D036, `List[Str]` D095, nested
+lists D097), struct
 methods (`def Type.method(self: ...)`, D037), field/list-element place
 assignment (`p.x = v`, `xs[i] = v`, `self.x = v`, D038), compound
 assignment (`+=`, `-=`, `*=`, `/=`, `%=`, D039), enum methods (D040),
@@ -83,14 +84,16 @@ proof-lite exact empty-string equality by length (D089), proof-lite
 non-literal origin-piece cancellation (D090), proof-lite empty-string
 equality after origin cancellation (D091), proof-lite concatenation
 congruence and targeted concat transitivity (D092), proof-lite
-transitivity through tracked concatenation origins (D093), and proof-lite
-boolean unit propagation before DNF (D094).
+transitivity through tracked concatenation origins (D093), proof-lite
+boolean unit propagation before DNF (D094), C-ABI `List[Str]` ownership
+transfer (D095), proof-lite DNF linear-feasibility pruning (D096), and
+recursive C-ABI nested list ownership transfer (D097).
 M4 packaging and polish is complete; deferred work is
 tracked in
 [docs/plan.md](docs/plan.md) and [docs/handover.md](docs/handover.md).
 
-Measured on the current host (2026-12-25): `cargo test --workspace` passes
-(75 compiler unit tests, 5 `interop.rs` tests, 2 `rust_to_snake.rs` tests, 3
+Measured on the current host (2026-12-26): `cargo test --workspace` passes
+(77 compiler unit tests, 5 `interop.rs` tests, 2 `rust_to_snake.rs` tests, 3
 `rust_native.rs` tests, 3 `wasm.rs` tests, 5 CLI `cache.rs` tests, 6 CLI
 `strip.rs` tests, 5 CLI `manifest.rs` tests, 7 CLI `fmt.rs` tests, 7 CLI
 `m0.rs` integration tests, 1 oracle suite test over 35 cases, 1 trace suite
@@ -210,12 +213,14 @@ export; `build`/`run` accept repeatable
 `--link <library>` entries. The narrow C ABI bridge supports `Int`, `Bool`,
 `Str` (borrowed parameters and caller-owned returns), `List[Int]`/`List[Bool]`
 (ownership-transferring `{ptr, len}` buffers in both directions, freed with
-`snake_free`; `Int` elements are `i64`, `Bool` elements one byte `0`/`1`), and
+`snake_free`; `Int` elements are `i64`, `Bool` elements one byte `0`/`1`),
 `List[Str]` (D095: `{ptr, len}` of `{ptr, len}` string elements where both
 the element array and each string buffer transfer ownership and are freed with
-`snake_free`). Nested lists, aggregates, references, and callbacks stay out of
-the bridge; the native Rust ABI still supports only `Int`, `Bool`, and borrowed
-`Str` parameters with `Int`/`Bool` returns. For snake -> Rust,
+`snake_free`), and recursively nested lists of those types (D097: each nested
+`%T.CList` element owns its array and element ownership transfers at every
+level). Other aggregates, references, and callbacks stay out of the bridge;
+the native Rust ABI still supports only `Int`, `Bool`, and borrowed `Str`
+parameters with `Int`/`Bool` returns. For snake -> Rust,
 normal Rust crates are wrapped as `cdylib` libraries with `extern "C"` exports
 and `Str` returns are allocated with `snake_alloc` (linked executables export
 only the snake runtime C ABI to shared libraries, not snake internals); for Rust -> snake,
@@ -314,7 +319,7 @@ snake prelude. Full decisions are in
    post-M4 directions.
 3. [docs/design.md](docs/design.md) — language, pipeline, toolchain, and
    deliberate non-goals.
-4. [docs/decisions.md](docs/decisions.md) — decision audit trail (D001–D096).
+4. [docs/decisions.md](docs/decisions.md) — decision audit trail (D001–D097).
 5. [docs/plan.md](docs/plan.md) — milestones with exit criteria.
 6. [docs/research-notes.md](docs/research-notes.md) — what was learned from the
    Blood, Rattle, Ahsare, and Rust sibling exploration that shaped the design.

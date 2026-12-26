@@ -14,6 +14,14 @@ pub struct SnakeBoolList { pub ptr: *mut u8, pub len: i64 }
 #[derive(Clone, Copy)]
 pub struct SnakeStrList { pub ptr: *mut SnakeStr, pub len: i64 }
 
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct SnakeIntListList { pub ptr: *mut SnakeIntList, pub len: i64 }
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct SnakeStrListList { pub ptr: *mut SnakeStrList, pub len: i64 }
+
 unsafe extern "C" {
     fn lib_a_add(x: i64) -> i64;
     fn lib_a_greet(name: SnakeStr) -> SnakeStr;
@@ -30,6 +38,11 @@ unsafe extern "C" {
     fn lib_a_str_pair(a: SnakeStr, b: SnakeStr) -> SnakeStrList;
     fn lib_a_empty_strs() -> SnakeStrList;
     fn lib_b_swap_strs(xs: SnakeStrList) -> SnakeStrList;
+    fn lib_a_nested_echo(xs: SnakeIntListList) -> SnakeIntListList;
+    fn lib_a_nested_make() -> SnakeIntListList;
+    fn lib_a_nested_str_make() -> SnakeStrListList;
+    fn lib_a_nested_str_join(xs: SnakeStrListList) -> SnakeStr;
+    fn lib_b_nested_len(xs: SnakeIntListList) -> i64;
     fn snake_alloc(size: i64) -> *mut u8;
     fn snake_free(ptr: *mut u8);
     fn snake_runtime_finish();
@@ -114,6 +127,48 @@ fn take_strs(list: SnakeStrList) -> Vec<String> {
     values
 }
 
+fn alloc_nested_ints(rows: &[&[i64]]) -> SnakeIntListList {
+    let ptr = unsafe { snake_alloc((rows.len() * std::mem::size_of::<SnakeIntList>()) as i64) }
+        as *mut SnakeIntList;
+    for (index, row) in rows.iter().enumerate() {
+        unsafe { std::ptr::write(ptr.add(index), alloc_ints(row)) };
+    }
+    SnakeIntListList { ptr, len: rows.len() as i64 }
+}
+
+fn take_nested_ints(list: SnakeIntListList) -> Vec<Vec<i64>> {
+    let mut values = Vec::new();
+    if list.len > 0 {
+        let elements = unsafe { std::slice::from_raw_parts(list.ptr, list.len as usize) };
+        for &element in elements {
+            values.push(take_ints(element));
+        }
+    }
+    unsafe { snake_free(list.ptr as *mut u8) };
+    values
+}
+
+fn alloc_nested_strs(rows: &[&[&str]]) -> SnakeStrListList {
+    let ptr = unsafe { snake_alloc((rows.len() * std::mem::size_of::<SnakeStrList>()) as i64) }
+        as *mut SnakeStrList;
+    for (index, row) in rows.iter().enumerate() {
+        unsafe { std::ptr::write(ptr.add(index), alloc_strs(row)) };
+    }
+    SnakeStrListList { ptr, len: rows.len() as i64 }
+}
+
+fn take_nested_strs(list: SnakeStrListList) -> Vec<Vec<String>> {
+    let mut values = Vec::new();
+    if list.len > 0 {
+        let elements = unsafe { std::slice::from_raw_parts(list.ptr, list.len as usize) };
+        for &element in elements {
+            values.push(take_strs(element));
+        }
+    }
+    unsafe { snake_free(list.ptr as *mut u8) };
+    values
+}
+
 fn main() {
     assert_eq!(unsafe { lib_a_add(5) }, 16);
     assert_eq!(unsafe { lib_b_double(5) }, 110);
@@ -152,6 +207,31 @@ fn main() {
     assert_eq!(
         take_strs(unsafe { lib_b_swap_strs(alloc_strs(&["one", "two"])) }),
         vec!["two".to_string(), "one".to_string()]
+    );
+    assert_eq!(
+        take_nested_ints(unsafe { lib_a_nested_echo(alloc_nested_ints(&[&[1, 2], &[], &[3]])) }),
+        vec![vec![1, 2], vec![], vec![3]]
+    );
+    assert_eq!(
+        take_nested_ints(unsafe { lib_a_nested_make() }),
+        vec![vec![1, 2], vec![3]]
+    );
+    assert_eq!(unsafe { lib_b_nested_len(alloc_nested_ints(&[&[1], &[2, 3]])) }, 2);
+    assert_eq!(unsafe { lib_b_nested_len(alloc_nested_ints(&[])) }, 0);
+    assert_eq!(
+        take_nested_strs(unsafe { lib_a_nested_str_make() }),
+        vec![
+            vec!["a".to_string(), "b".to_string()],
+            vec!["c".to_string()]
+        ]
+    );
+    assert_eq!(
+        take_owned(unsafe { lib_a_nested_str_join(alloc_nested_strs(&[&["x", ""], &["y"]])) }),
+        "xy"
+    );
+    assert_eq!(
+        take_owned(unsafe { lib_a_nested_str_join(alloc_nested_strs(&[])) }),
+        ""
     );
     unsafe { snake_runtime_finish() };
     println!("rust-to-snake-ok");

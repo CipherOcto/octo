@@ -265,6 +265,26 @@ Python compatibility and multiple execution backends early.
   stdout (`snake_print*` traps). WASI, standalone wasm exe, host imports, and
   optimization tuning remain deferred.
 
+## Meta-programming design surveys (for later review)
+
+Inputs collected from other agents asked how to design a language with
+meta-programming and token cost in mind. These are comparative research
+inputs, not decisions; evaluate them against D106 (generics future goal,
+language-level meta-programming non-goal until a recorded decision) before
+selecting any mechanism.
+
+1. **Claude artifact (first input, pending review):**
+   `https://claude.ai/artifact/AuyGFf5W4aFznZHchiu7a6#8afd12d5-4386`
+   - Retrieval attempted 2026-12-26: direct HTTP fetch returned only the
+     artifact shell; the frame API and the in-app browser were stopped by a
+     Cloudflare challenge (HTTP 403 / “Just a moment...”), and the user Chrome
+     extension was not installed. Content has not been read; do not
+     summarize or rely on it until the text/export is available.
+   - Review when accessible: compare its proposals for meta-programming
+     surface, compile-time evaluation/macros/reflection, token/context cost,
+     implementation and debugging cost, and fit with Snake's single pipeline
+     and D106 guardrails.
+
 ## Synthesis that produced this design
 
 - Start with one front end, one typed IR, one native LLVM backend, and one HIR

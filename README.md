@@ -88,7 +88,8 @@ transitivity through tracked concatenation origins (D093), proof-lite
 boolean unit propagation before DNF (D094), C-ABI `List[Str]` ownership
 transfer (D095), proof-lite DNF linear-feasibility pruning (D096), and
 recursive C-ABI nested list ownership transfer (D097), and proof-lite
-string-origin boundary conflicts (D098).
+string-origin boundary conflicts (D098), and proof-lite bounded DPLL fallback
+on the cube cap (D099).
 M4 packaging and polish is complete; deferred work is
 tracked in
 [docs/plan.md](docs/plan.md) and [docs/handover.md](docs/handover.md).
@@ -98,7 +99,7 @@ Measured on the current host (2026-12-26): `cargo test --workspace` passes
 `rust_native.rs` tests, 3 `wasm.rs` tests, 5 CLI `cache.rs` tests, 6 CLI
 `strip.rs` tests, 5 CLI `manifest.rs` tests, 7 CLI `fmt.rs` tests, 7 CLI
 `m0.rs` integration tests, 1 oracle suite test over 35 cases, 1 trace suite
-test over 19 cases, 1 prove suite test over 94 cases, 5 test-runner tests over 2
+test over 19 cases, 1 prove suite test over 96 cases, 5 test-runner tests over 2
 golden cases plus `--list`/`-k`/no-match/usage coverage); `cargo fmt --all --
 --check` is clean. Fixtures: 97 UI cases, 20
 run cases, native snake->Rust interop goldens (including the two-bridge
@@ -320,7 +321,7 @@ snake prelude. Full decisions are in
    post-M4 directions.
 3. [docs/design.md](docs/design.md) — language, pipeline, toolchain, and
    deliberate non-goals.
-4. [docs/decisions.md](docs/decisions.md) — decision audit trail (D001–D098).
+4. [docs/decisions.md](docs/decisions.md) — decision audit trail (D001–D099).
 5. [docs/plan.md](docs/plan.md) — milestones with exit criteria.
 6. [docs/research-notes.md](docs/research-notes.md) — what was learned from the
    Blood, Rattle, Ahsare, and Rust sibling exploration that shaped the design.

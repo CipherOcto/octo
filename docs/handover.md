@@ -59,7 +59,7 @@ cancellation (D091), M3.64 proof-lite concatenation congruence and
 targeted concat transitivity (D092), M3.65 proof-lite transitivity
 through tracked concatenation origins (D093), M3.66 proof-lite boolean unit
 propagation before DNF (D094), M3.67 C-ABI `List[Str]` ownership transfer
-(D095), and M3.68 proof-lite DNF linear-feasibility pruning (D096), and M3.69 recursive C-ABI nested list ownership transfer (D097), and M3.70 proof-lite string-origin boundary conflicts (D098).**
+(D095), and M3.68 proof-lite DNF linear-feasibility pruning (D096), and M3.69 recursive C-ABI nested list ownership transfer (D097), and M3.70 proof-lite string-origin boundary conflicts (D098), and M3.71 proof-lite bounded DPLL fallback on the cube cap (D099).**
 The Clang 20/23 Debian container legs were re-measured green after D068 with
 the same full workspace suite (`./scripts/ci.sh clang-20` and
 `./scripts/ci.sh clang-23`); see `docs/ci-matrix.md`.
@@ -83,7 +83,7 @@ host-compatible runtime archive, and native Rust ABI interop through
 from the same textual IR (`--library --target wasm32-unknown-unknown`). It
 compiles natively via textual LLVM IR and also runs on a MIR trace/oracle
 interpreter. See `docs/decisions.md` for the decision audit trail
-(D001–D098).
+(D001–D099).
 
 ## Where we left off
 
@@ -1128,6 +1128,17 @@ typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
   failed; fixture stderr stays empty). Canonical details/tests:
   `docs/decisions.md` D098.
 
+### Proof-lite bounded DPLL fallback slice (D099)
+
+- `sat_bf` uses a bounded deterministic DPLL-style search
+  (`DPLL_DEPTH_LIMIT = 16`, `DPLL_NODE_LIMIT = 256`): each node propagates
+  boolean units and tries DNF; when DNF exceeds `CUBE_CAP`, it branches on the
+  smallest Boolean variable, returning `Sat` if any branch is `Sat`, `Unsat`
+  only if both branches are `Unsat`, and `Unknown` on depth/node exhaustion.
+  This decides a nine-variable tautology conjunction as `failed`; a
+  25-variable variant stays `unknown` at the limit; all prior verdicts are
+  unchanged. Canonical details/tests: `docs/decisions.md` D099.
+
 ### M3 additions
 
 - **Front end** (`diag.rs`, `lexer.rs`, `ast.rs`, `parser.rs`):
@@ -1241,7 +1252,7 @@ rustc --edition=2024 examples/rust_host.rs \
 /tmp/snake_example/host    # prints "rust host: ok"
 ```
 
-Measured (2026-12-26, current D098 suite): `cargo test --workspace` passes 77
+Measured (2026-12-26, current D099 suite): `cargo test --workspace` passes 77
 compiler unit tests, 5 `interop.rs` tests, 2 `rust_to_snake.rs` tests, 3
 `rust_native.rs` tests, 3 `wasm.rs` tests, 5 `cache.rs` tests, 6 `strip.rs`
 tests, 5 `manifest.rs` tests, 7 `fmt.rs` tests, 7 CLI `m0.rs` tests, 1 oracle
@@ -1266,9 +1277,9 @@ assertions); recorded timings (2026-12-25, debug binary, 9 samples on
 `examples/fib.snake`): check ~0.99 ms median, emit-ir ~1.06 ms, cold
 build/run ~81/83 ms, warm build/run ~18 ms (see `docs/benchmarks.md`). No
 performance budgets are enforced. The Clang/LLVM matrix measured green on
-host `clang-19` 19.1.7 (current D098 suite) and in a Debian bookworm
+host `clang-19` 19.1.7 (current D099 suite) and in a Debian bookworm
 container with `clang-20` 20.1.8 and `clang-23` 23.1.9 (container legs last
-re-measured after D068; host only since D069–D098 — see `docs/ci-matrix.md`);
+re-measured after D068; host only since D069–D099 — see `docs/ci-matrix.md`);
 `.github/workflows/ci.yml` was linted with `actionlint 1.7.7`
 and has not run on a hosted GitHub remote (none configured) — see
 `docs/ci-matrix.md`.
@@ -1627,8 +1638,8 @@ evaluation (D059), proof-lite string lengths/concatenation (D060),
 proof-lite parameter-list element reads (D061), proof-lite string literal
 contents/equality (D062), proof-lite parameter-list element writes (D063),
 proof-lite enum-like parameter-list elements (D064), proof-lite struct
-parameter-list elements (D065), and proof-lite solver/pruning and string-origin slices through
-D098, and recursive C-ABI nested lists (D097). Re-run
+parameter-list elements (D065), and proof-lite solver/pruning, string-origin, and boolean-search slices through
+D099, and recursive C-ABI nested lists (D097). Re-run
 `./scripts/ci.sh` after changes;
 keep module object caching
 deferred until real module boundaries exist. The freestanding wasm32 exporter
@@ -1638,7 +1649,7 @@ reporting intact. Rust interop is at M3.5–M3.8 (D016–D028, D036, D095, D097)
 silently widen its ABI or automate Cargo without a new recorded decision and
 tests. The native Rust ABI stays pinned to the measured rustc profile until a
 new decision says otherwise. Pick the next slice from the deferred list
-below, record a new decision (D099+) with tests, and update
+below, record a new decision (D100+) with tests, and update
 design/plan/handover in the same change.
 
 ## Deferred items
@@ -1653,10 +1664,10 @@ design/plan/handover in the same change.
   equality/discriminant inspection, symbolic-index places, unknown-content
   string equality between distinct or literal-mixed contents beyond
   length/origin/pair/conflict/congruence/cancellation/empty-literal reasoning
-  (D080/D081/D082/D083/D085/D086/D088/D089/D090/D091/D092/D093/D094/D095/D096/D098), `/`/`%`
+  (D080/D081/D082/D083/D085/D086/D088/D089/D090/D091/D092/D093/D094/D095/D096/D098/D099), `/`/`%`
   with variable/zero divisors or non-linear arithmetic, and user-call effects
   (including `ShortCircuitReverseCall`) as out of fragment
-  (D048/D049/D051/D052/D054/D055/D056/D057/D058/D059/D060/D061/D062/D063/D064/D065/D066/D067/D068/D069/D070/D071/D072/D073/D074/D075/D077/D080/D081/D082/D083/D084/D085/D086/D087/D088/D089/D090/D091/D092/D093/D094/D095/D096/D098).
+  (D048/D049/D051/D052/D054/D055/D056/D057/D058/D059/D060/D061/D062/D063/D064/D065/D066/D067/D068/D069/D070/D071/D072/D073/D074/D075/D077/D080/D081/D082/D083/D084/D085/D086/D087/D088/D089/D090/D091/D092/D093/D094/D095/D096/D098/D099).
 - User-defined generics and monomorphization.
 - Separate CFG MIR (deferred past M3; structured MIR + `Check` suffices).
 - Module object cache (needs module boundaries). Native executable
@@ -1707,7 +1718,9 @@ design/plan/handover in the same change.
   transitivity through tracked concatenation origins (D093), and proof-lite
   boolean unit propagation before DNF (D094), C-ABI `List[Str]` ownership
   transfer (D095), proof-lite DNF linear-feasibility pruning (D096), and
-  recursive C-ABI nested list ownership transfer (D097) are done.
+  recursive C-ABI nested list ownership transfer (D097), proof-lite
+  string-origin boundary conflicts (D098), and proof-lite bounded DPLL fallback
+  on the cube cap (D099) are done.
 - CI follow-ups: Windows/macOS runners, sanitizers, coverage, Cargo/apt
   caching, aarch64, and running the workflow on a hosted remote (no remote
   exists here).

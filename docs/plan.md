@@ -133,7 +133,8 @@ M3.41/D069, and proof-lite field-list elements in M3.42/D070, and the proof-lite
 `List[Str]` ownership transfer in M3.67/D095, and proof-lite DNF
 linear-feasibility pruning in M3.68/D096, and recursive C-ABI nested list
 ownership transfer in M3.69/D097, and proof-lite string-origin boundary conflict
-contradictions in M3.70/D098; closures
+contradictions in M3.70/D098, and proof-lite bounded DPLL fallback on the cube
+cap in M3.71/D099; closures
 remain deferred), as do user generics.
 
 ## M3 — Contracts and proof-lite (complete, 2026-12-24)
@@ -1647,6 +1648,28 @@ content predicates hide the contradiction.
   boundary splitting beyond cancellation, full string word equations beyond
   the current origin/cancellation/conflict fragment, and the existing
   proof-lite/language/ABI/CI deferred items.
+
+## M3.71 — Proof-lite bounded DPLL fallback on the cube cap (D099) — complete
+
+Goal: decide Boolean/linear counterexample formulas that exceed the DNF cube
+cap without changing soundness or existing verdicts.
+
+- `sat_bf` runs a deterministic bounded search (`DPLL_DEPTH_LIMIT = 16`,
+  `DPLL_NODE_LIMIT = 256`): per node propagate boolean units and try
+  NNF/DNF with `CUBE_CAP`; if expansion still exceeds the cap, branch on the
+  smallest Boolean variable and recompute both assignments (`Sat` if any
+  branch is `Sat`, `Unsat` only if both are `Unsat`, otherwise `Unknown`).
+- Exit (measured 2026-12-26): new `boolean_cube_cap_failed` fixture decides a
+  nine-variable tautology conjunction as `failed`; new
+  `boolean_dpll_limit_unknown` (25 variables) stays `unknown` at the depth
+  limit; all 94 prior prove fixtures unchanged (84 proved/12 unknown/11 failed
+  in `str_eq_*`); host `clang-19`: 77 compiler unit tests, 97 UI cases, 20
+  run cases, 35 oracle cases, 19 trace cases, 96 prove cases, plus all CLI
+  suites.
+- Canonical details/tests: `docs/decisions.md` D099. Deferred: CDCL/learning,
+  non-chronological backtracking, budget tuning, general string word
+  equations, variable/zero or non-linear arithmetic, and the existing
+  proof-lite/language/ABI/CI deferrals.
 
 ## M4 — Packaging and polish
 

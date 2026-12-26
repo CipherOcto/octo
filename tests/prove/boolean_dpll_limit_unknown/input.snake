@@ -1,0 +1,6 @@
+def big_limit(v0: Bool, v1: Bool, v2: Bool, v3: Bool, v4: Bool, v5: Bool, v6: Bool, v7: Bool, v8: Bool, v9: Bool, v10: Bool, v11: Bool, v12: Bool, v13: Bool, v14: Bool, v15: Bool, v16: Bool, v17: Bool, v18: Bool, v19: Bool, v20: Bool, v21: Bool, v22: Bool, v23: Bool, v24: Bool) -> Bool:
+    ensures result == False
+    return (v0 or not v0) and (v1 or not v1) and (v2 or not v2) and (v3 or not v3) and (v4 or not v4) and (v5 or not v5) and (v6 or not v6) and (v7 or not v7) and (v8 or not v8) and (v9 or not v9) and (v10 or not v10) and (v11 or not v11) and (v12 or not v12) and (v13 or not v13) and (v14 or not v14) and (v15 or not v15) and (v16 or not v16) and (v17 or not v17) and (v18 or not v18) and (v19 or not v19) and (v20 or not v20) and (v21 or not v21) and (v22 or not v22) and (v23 or not v23) and (v24 or not v24)
+
+def main():
+    print(big_limit(True, True, True, True, True, True, True, True, True, True, True, True, True, True, True, True, True, True, True, True, True, True, True, True, True))

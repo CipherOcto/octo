@@ -1,0 +1,2 @@
+big: ensures `result == false`: failed
+summary: 0 proved, 1 failed, 0 unknown

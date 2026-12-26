@@ -113,8 +113,11 @@
 //!   linear constraints and literals before disjunctions, and partial cubes
 //!   whose accumulated linear constraints are infeasible are pruned before
 //!   boolean expansion multiplies; `Unknown` feasibility is retained
-//!   conservatively (D096). Solver limits turn into `unknown` rather than an
-//!   unsound answer.
+//!   conservatively (D096). When DNF expansion exceeds the cube cap, a
+//!   bounded deterministic DPLL-style fallback branches on Boolean variables
+//!   and recomputes DNF per branch, returning `Sat`/`Unsat` only when the
+//!   explored assignments decide it and `Unknown` at its depth/node limits
+//!   (D099). Solver limits turn into `unknown` rather than an unsound answer.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
@@ -3223,14 +3226,25 @@ fn propagate_boolean_units(bf: &BF) -> Option<BF> {
     }
 }
 
-fn sat_bf(bf: &BF) -> SatResult {
-    let Some(bf) = propagate_boolean_units(bf) else {
-        return SatResult::Unsat;
-    };
-    let nnf = to_nnf(&bf, false);
-    let Some(cubes) = dnf(&nnf, CUBE_CAP) else {
-        return SatResult::Unknown;
-    };
+const DPLL_DEPTH_LIMIT: u32 = 16;
+const DPLL_NODE_LIMIT: u32 = 256;
+
+fn collect_bool_vars(bf: &BF, vars: &mut BTreeSet<LinVar>) {
+    match bf {
+        BF::Const(_) | BF::Le(_) => {}
+        BF::Var(id) => {
+            vars.insert(*id);
+        }
+        BF::And(values) | BF::Or(values) => {
+            for value in values {
+                collect_bool_vars(value, vars);
+            }
+        }
+        BF::Not(inner) => collect_bool_vars(inner, vars),
+    }
+}
+
+fn sat_cubes(cubes: Vec<Cube>) -> SatResult {
     let mut any_unknown = false;
     for cube in cubes {
         let constraints = linear_constraints(&cube);
@@ -3246,6 +3260,46 @@ fn sat_bf(bf: &BF) -> SatResult {
     } else {
         SatResult::Unsat
     }
+}
+
+/// Decide satisfiability with DNF cubes per branch; when DNF exceeds the cube
+/// cap, branch deterministically on the smallest Boolean variable and retry
+/// under each assignment (D099). Both branches must be `Unsat` to report
+/// `Unsat`; any `Sat` branch decides `Sat`; unresolved branches keep `Unknown`.
+fn sat_bf_limited(bf: &BF, depth: u32, nodes: &mut u32) -> SatResult {
+    *nodes += 1;
+    if depth > DPLL_DEPTH_LIMIT || *nodes > DPLL_NODE_LIMIT {
+        return SatResult::Unknown;
+    }
+    let Some(bf) = propagate_boolean_units(bf) else {
+        return SatResult::Unsat;
+    };
+    let nnf = to_nnf(&bf, false);
+    if let Some(cubes) = dnf(&nnf, CUBE_CAP) {
+        return sat_cubes(cubes);
+    }
+    let mut vars = BTreeSet::new();
+    collect_bool_vars(&bf, &mut vars);
+    let Some(&var) = vars.iter().next() else {
+        return SatResult::Unknown;
+    };
+    let when_true = bf_and(vec![bf.clone(), BF::Var(var)]);
+    let first = sat_bf_limited(&when_true, depth + 1, nodes);
+    if first == SatResult::Sat {
+        return SatResult::Sat;
+    }
+    let when_false = bf_and(vec![bf, BF::Not(Box::new(BF::Var(var)))]);
+    let second = sat_bf_limited(&when_false, depth + 1, nodes);
+    match (first, second) {
+        (SatResult::Sat, _) | (_, SatResult::Sat) => SatResult::Sat,
+        (SatResult::Unsat, SatResult::Unsat) => SatResult::Unsat,
+        _ => SatResult::Unknown,
+    }
+}
+
+fn sat_bf(bf: &BF) -> SatResult {
+    let mut nodes = 0u32;
+    sat_bf_limited(bf, 0, &mut nodes)
 }
 
 const INT64_MIN_I128: i128 = i64::MIN as i128;

@@ -1,0 +1,6 @@
+def big(a: Bool, b: Bool, c: Bool, d: Bool, e: Bool, f: Bool, g: Bool, h: Bool, i: Bool) -> Bool:
+    ensures result == False
+    return (a or not a) and (b or not b) and (c or not c) and (d or not d) and (e or not e) and (f or not f) and (g or not g) and (h or not h) and (i or not i)
+
+def main():
+    print(big(True, True, True, True, True, True, True, True, True))

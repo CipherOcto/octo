@@ -3839,3 +3839,47 @@ Solution implemented in the driver/compiler:
   full DPLL-style boolean search, struct/enum/`Option`/`Result` C-ABI
   mappings, owned `Str` returns on the native Rust ABI, and the existing
   language/ABI/CI/WASM deferrals.
+
+## D099 — Proof-lite bounded DPLL fallback on the cube cap — 2026-12-26 — accepted, measured
+
+- **Motivation:** D094/D096 simplified boolean counterexample formulas and
+  pruned infeasible linear cubes before DNF expansion, but formulas whose DNF
+  still exceeds `CUBE_CAP = 256` returned `unknown` even when simple
+  Boolean branching would decide them. For example a conjunction of nine
+  tautology clauses `(a or not a) and ... and (i or not i)` has a concrete
+  `failed` counterexample (`ensures result == False` on a function returning
+  that conjunction) but expands to 512 cubes.
+- **Semantics and soundness:** `sat_bf` now calls `sat_bf_limited` with a
+  deterministic budget (`DPLL_DEPTH_LIMIT = 16`, `DPLL_NODE_LIMIT = 256`).
+  Each node propagates top-level boolean units, tries NNF/DNF with
+  `CUBE_CAP`, and solves the resulting cubes with the unchanged integer
+  feasibility path. If DNF exceeds the cap, the solver picks the smallest
+  Boolean variable id occurring in the formula, attempts `formula AND var`,
+  and then `formula AND NOT var`; any `Sat` branch decides `Sat`, both
+  `Unsat` decides `Unsat`, and any unresolved branch keeps `Unknown`.
+  Branching on a Boolean variable partitions the formula's models exactly, so
+  `Sat`/`Unsat` results are sound; depth/node exhaustion returns `Unknown`,
+  never an unsound verdict. Opaque predicates stay in the formula and the
+  existing `bf_has_opaque` downgrade in `check_valid` is unchanged.
+- **Precision changes:** the nine-variable tautology fixture moves from
+  `unknown` to `failed`; the existing 94 prove fixtures are unchanged.
+  A 25-variable variant stays `unknown` because branching exhausts the depth
+  limit before DNF fits `CUBE_CAP`, demonstrating conservative budgeting.
+- **Implementation:** `crates/compiler/src/prove.rs` adds
+  `collect_bool_vars`, `sat_cubes`, and `sat_bf_limited`, and routes `sat_bf`
+  through the bounded search; module docs updated. No front-end/HIR/MIR/
+  interpreter/LLVM/CLI changes.
+- **Tests (measured 2026-12-26):** two new prove fixtures
+  `tests/prove/boolean_cube_cap_failed` (exit 1, `failed`) and
+  `tests/prove/boolean_dpll_limit_unknown` (exit 0, `unknown`) with empty
+  stderr; `str_eq_proved` stays 84 proved, `str_eq_unknown` 12 unknown,
+  `str_eq_failed` 11 failed. Full gate `./scripts/ci.sh clang-19` and
+  `cargo fmt --all -- --check` pass (host `clang-19` 19.1.7: 77 compiler unit
+  tests, 97 UI cases, 20 run cases, 35 oracle cases, 19 trace cases, 96 prove
+  cases, plus all CLI suites); Clang 20/23 container legs were last
+  re-measured after D068.
+- **Deferred:** conflict-driven clause learning, non-chronological
+  backtracking, higher budget tuning, general string word equations,
+  variable/zero or non-linear arithmetic, struct/enum/`Option`/`Result`
+  C-ABI mappings, owned `Str` returns on the native Rust ABI, and the
+  existing language/ABI/CI/WASM deferrals.

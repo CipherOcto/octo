@@ -420,7 +420,11 @@ def main():
   so impossible concatenation equalities make the path unsatisfiable (D098);
   missing origins/out-of-fragment comparisons stay out
   of fragment
-  (D062/D080/D081/D082/D083/D085/D086/D088/D089/D090/D091/D092/D093/D094/D098). Loops
+  (D062/D080/D081/D082/D083/D085/D086/D088/D089/D090/D091/D092/D093/D094/D098);
+  when DNF expansion exceeds the cube cap, a bounded deterministic DPLL-style
+  fallback branches on the smallest Boolean variable and recomputes DNF per
+  branch, reporting `Sat`/`Unsat` only when the explored assignments decide
+  the formula and `Unknown` at its depth/node limits (D099). Loops
   without invariants, calls, non-linear multiplication, variable or zero
   `/`/`%` divisors (D066/D077), unknown-content string equality beyond
   D082/D086/D088/D089/D090/D091/D092/D093/D094
@@ -1208,6 +1212,14 @@ Resolved during the post-M4 proof-lite string-conflict slice (rationale in
   impossible concatenation equalities contradictory so the enclosing path is
   unsatisfiable; non-conflicting fixed boundaries and unknown-content
   boundaries keep the existing opaque-predicate behavior (D098).
+
+Resolved during the post-M4 proof-lite boolean-search slice (rationale in
+`docs/decisions.md`):
+
+- Counterexample satisfiability falls back to bounded deterministic DPLL
+  branching on the smallest Boolean variable when DNF expansion exceeds
+  `CUBE_CAP`, returning `Sat`/`Unsat` only from fully explored assignments
+  and `Unknown` at depth/node limits (D099).
 
 Resolved during the post-M4 reverse-boolean slice (rationale in
 `docs/decisions.md`):

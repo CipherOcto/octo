@@ -279,8 +279,18 @@ pub extern "C" fn snake_str_eq(
 /// Function-pointer type of a `parallel_map` worker: snake `(Int) -> Int`.
 type ParallelWorker = unsafe extern "C" fn(i64) -> i64;
 
+/// Function-pointer type of a context `parallel_map` worker (D121):
+/// snake `(Int, Int) -> Int`.
+type ParallelWorkerCtx = unsafe extern "C" fn(i64, i64) -> i64;
+
+enum ParallelWorkerKind {
+    Plain(ParallelWorker),
+    WithContext(ParallelWorkerCtx),
+}
+
 struct ParallelMapContext {
-    worker: ParallelWorker,
+    worker: ParallelWorkerKind,
+    context: i64,
     count: usize,
     out: *mut i64,
     next: AtomicUsize,
@@ -293,7 +303,12 @@ unsafe extern "C" fn parallel_map_thread(arg: *mut c_void) -> *mut c_void {
         if index >= context.count {
             break;
         }
-        let value = unsafe { (context.worker)(index as i64) };
+        let value = match &context.worker {
+            ParallelWorkerKind::Plain(worker) => unsafe { (worker)(index as i64) },
+            ParallelWorkerKind::WithContext(worker) => unsafe {
+                (worker)(index as i64, context.context)
+            },
+        };
         unsafe {
             context.out.add(index).write(value);
         }
@@ -301,12 +316,12 @@ unsafe extern "C" fn parallel_map_thread(arg: *mut c_void) -> *mut c_void {
     ptr::null_mut()
 }
 
-/// Native `parallel_map` runtime helper (D115): allocate the result buffer
-/// (owned by the caller's `List[Int]`), run the worker for each index on at
-/// most `min(count, 8)` pthreads, and return the buffer after all joins.
-/// Each worker writes a disjoint slot, so result order is deterministic.
-#[unsafe(no_mangle)]
-pub extern "C" fn snake_parallel_map(worker: Option<ParallelWorker>, count: i64) -> *mut u8 {
+/// Shared native `parallel_map` implementation (D115/D121): allocate the
+/// result buffer (owned by the caller's `List[Int]`), run the worker for each
+/// index on at most `min(count, 8)` pthreads, and return the buffer after all
+/// joins. Each worker writes a disjoint slot, so result order is
+/// deterministic.
+fn run_parallel_map(worker: Option<ParallelWorkerKind>, count: i64, context: i64) -> *mut u8 {
     if count < 0 || count > i64::MAX / 8 {
         abort_static(b"snake runtime: parallel_map count out of range");
     }
@@ -321,8 +336,9 @@ pub extern "C" fn snake_parallel_map(worker: Option<ParallelWorker>, count: i64)
     let workers = core::cmp::min(count_usize, 8);
     #[cfg(unix)]
     {
-        let context = ParallelMapContext {
+        let map_context = ParallelMapContext {
             worker,
+            context,
             count: count_usize,
             out,
             next: AtomicUsize::new(0),
@@ -334,7 +350,7 @@ pub extern "C" fn snake_parallel_map(worker: Option<ParallelWorker>, count: i64)
                     slot,
                     ptr::null(),
                     parallel_map_thread,
-                    &context as *const ParallelMapContext as *mut c_void,
+                    &map_context as *const ParallelMapContext as *mut c_void,
                 )
             };
             if rc != 0 {
@@ -351,16 +367,34 @@ pub extern "C" fn snake_parallel_map(worker: Option<ParallelWorker>, count: i64)
     #[cfg(not(unix))]
     {
         // Non-unix hosts fall back to the same deterministic index loop.
-        let context = ParallelMapContext {
+        let map_context = ParallelMapContext {
             worker,
+            context,
             count: count_usize,
             out,
             next: AtomicUsize::new(0),
         };
-        let _ =
-            unsafe { parallel_map_thread(&context as *const ParallelMapContext as *mut c_void) };
+        let _ = unsafe {
+            parallel_map_thread(&map_context as *const ParallelMapContext as *mut c_void)
+        };
     }
     out as *mut u8
+}
+
+/// Native `parallel_map` runtime helper (D115).
+#[unsafe(no_mangle)]
+pub extern "C" fn snake_parallel_map(worker: Option<ParallelWorker>, count: i64) -> *mut u8 {
+    run_parallel_map(worker.map(ParallelWorkerKind::Plain), count, 0)
+}
+
+/// Native context `parallel_map` runtime helper (D121).
+#[unsafe(no_mangle)]
+pub extern "C" fn snake_parallel_map_ctx(
+    worker: Option<ParallelWorkerCtx>,
+    count: i64,
+    context: i64,
+) -> *mut u8 {
+    run_parallel_map(worker.map(ParallelWorkerKind::WithContext), count, context)
 }
 
 /// Called by the `@main` wrapper after the user's main body returns normally.

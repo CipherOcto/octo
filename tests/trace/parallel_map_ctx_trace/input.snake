@@ -1,0 +1,11 @@
+def scale(i: Int, factor: Int) -> Int:
+    return i * factor
+
+def mark(tag: Str, value: Int) -> Int:
+    print(tag)
+    return value
+
+def main():
+    xs: List[Int] = parallel_map(scale, 2, mark("ctx", 10))
+    for x in xs:
+        print(x)

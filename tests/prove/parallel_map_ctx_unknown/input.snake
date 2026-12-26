@@ -1,0 +1,10 @@
+def scale(i: Int, factor: Int) -> Int:
+    return i * factor
+
+def sum(n: Int, factor: Int) -> Int:
+    ensures result >= 0
+    xs: List[Int] = parallel_map(scale, n, factor)
+    return len(xs)
+
+def main():
+    print(sum(3, 2))

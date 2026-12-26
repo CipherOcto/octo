@@ -1,0 +1,16 @@
+def scale(i: Int, factor: Int) -> Int:
+    return i * factor + factor
+
+def mark(tag: Str, value: Int) -> Int:
+    print(tag)
+    return value
+
+def main():
+    xs: List[Int] = parallel_map(scale, mark("count", 3), mark("ctx", 4))
+    total = 0
+    for x in xs:
+        total += x
+    print(total)
+    print(len(xs))
+    empty: List[Int] = parallel_map(scale, 0, 99)
+    print(len(empty))

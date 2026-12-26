@@ -1,9 +1,15 @@
 error[E0004]: `parallel_map` count must be Int, found `Bool`
-  --> tests/ui/parallel_map_bad_count/input.snake:5:39
+  --> tests/ui/parallel_map_bad_count/input.snake:8:39
   help: pass a non-negative count expression
-error[E0004]: `parallel_map` expects 2 arguments, found 1
-  --> tests/ui/parallel_map_bad_count/input.snake:6:20
-  help: write `parallel_map(worker, count)` with a top-level `def worker(i: Int) -> Int:`
-error[E0004]: `parallel_map` expects 2 arguments, found 3
-  --> tests/ui/parallel_map_bad_count/input.snake:7:20
-  help: write `parallel_map(worker, count)` with a top-level `def worker(i: Int) -> Int:`
+error[E0004]: `parallel_map` expects 2 or 3 arguments, found 1
+  --> tests/ui/parallel_map_bad_count/input.snake:9:20
+  help: write `parallel_map(worker, count)` or `parallel_map(worker, count, context)` with a top-level worker function
+error[E0004]: `parallel_map` worker `work` must have signature `(Int, Int) -> Int`
+  --> tests/ui/parallel_map_bad_count/input.snake:10:33
+  help: define `def work(i: Int, context: Int) -> Int:` with two value parameters
+error[E0004]: `parallel_map` context must be Int, found `Bool`
+  --> tests/ui/parallel_map_bad_count/input.snake:11:46
+  help: pass an Int context value
+error[E0004]: `parallel_map` expects 2 or 3 arguments, found 4
+  --> tests/ui/parallel_map_bad_count/input.snake:12:20
+  help: write `parallel_map(worker, count)` or `parallel_map(worker, count, context)` with a top-level worker function

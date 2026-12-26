@@ -1,8 +1,13 @@
 def work(i: Int) -> Int:
     return i
 
+def ctx_work(i: Int, factor: Int) -> Int:
+    return i * factor
+
 def main():
     a: List[Int] = parallel_map(work, True)
     b: List[Int] = parallel_map(work)
     c: List[Int] = parallel_map(work, 1, 2)
+    d: List[Int] = parallel_map(ctx_work, 1, True)
+    e: List[Int] = parallel_map(ctx_work, 1, 2, 3)
     return

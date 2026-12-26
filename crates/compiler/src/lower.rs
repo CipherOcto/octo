@@ -555,12 +555,17 @@ impl<'a> Lowerer<'a> {
             Callee::ParallelMap(worker) => {
                 let lowered = self.lower_expr(&args[0], out);
                 let count = self.as_operand(lowered);
+                let context = args.get(1).map(|arg| {
+                    let lowered = self.lower_expr(arg, out);
+                    self.as_operand(lowered)
+                });
                 let temp = self.scoped_temp(expr.ty.clone(), expr.span);
                 out.push(Stmt::Assign {
                     local: temp,
                     value: RValue::ParallelMap {
                         worker: *worker,
                         count,
+                        context,
                         span: expr.span,
                     },
                 });

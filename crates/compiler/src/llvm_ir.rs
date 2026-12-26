@@ -122,6 +122,7 @@ fn emit_mode(program: &mir::Program, mode: Mode, target: Target, scope: Option<&
         vector_ovf_intrinsics: Vec::new(),
         vector_print_used: false,
         parallel_map_used: false,
+        parallel_map_ctx_used: false,
         loops: std::cell::RefCell::new(Vec::new()),
     };
     for function in &program.functions {
@@ -289,6 +290,17 @@ fn emit_mode(program: &mir::Program, mode: Mode, target: Target, scope: Option<&
             "@snake_parallel_map",
             RetType::plain(Type::Ptr),
             vec![Param::unnamed(Type::Ptr), Param::unnamed(Type::I64)],
+        ));
+    }
+    if target == Target::Native && codegen.parallel_map_ctx_used {
+        module.runtime_declarations.push(ir::Declaration::new(
+            "@snake_parallel_map_ctx",
+            RetType::plain(Type::Ptr),
+            vec![
+                Param::unnamed(Type::Ptr),
+                Param::unnamed(Type::I64),
+                Param::unnamed(Type::I64),
+            ],
         ));
     }
     for (intrinsic, lanes) in &codegen.vector_ovf_intrinsics {
@@ -1585,6 +1597,9 @@ struct Codegen<'a> {
     /// True when this module uses the native `@snake_parallel_map` helper
     /// (D115); its declaration is emitted only when used.
     parallel_map_used: bool,
+    /// True when this module uses the native `@snake_parallel_map_ctx` helper
+    /// (D121); its declaration is emitted only when used.
+    parallel_map_ctx_used: bool,
     loops: std::cell::RefCell<Vec<LoopTargets>>,
 }
 
@@ -5675,8 +5690,9 @@ impl Codegen<'_> {
             RValue::ParallelMap {
                 worker,
                 count,
+                context,
                 span,
-            } => Some(self.emit_parallel_map(*worker, count, *span, function)),
+            } => Some(self.emit_parallel_map(*worker, count, context.as_ref(), *span, function)),
             RValue::ListLit { elem_ty, elems } => {
                 Some(self.emit_list_lit(elem_ty, elems, function))
             }
@@ -6107,12 +6123,18 @@ impl Codegen<'_> {
         &mut self,
         worker: hir::FunctionId,
         count: &Operand,
+        context: Option<&Operand>,
         span: Span,
         function: &mir::Function,
     ) -> Val {
         let count_val = self.emit_operand(count, function);
+        let context_val = context.map(|context| self.emit_operand(context, function));
         self.emit_parallel_count_check(&count_val.value, span);
-        self.parallel_map_used = true;
+        if context_val.is_some() {
+            self.parallel_map_ctx_used = true;
+        } else {
+            self.parallel_map_used = true;
+        }
         let worker_symbol = format!("@{}", self.program.functions[worker as usize].symbol);
         let list_ty = Ty::List(Box::new(Ty::Int));
         let list_ll = llvm_ty(&list_ty);
@@ -6167,11 +6189,18 @@ impl Codegen<'_> {
             ));
             self.begin_block(&body_label);
             let worker_value = self.new_temp();
+            let mut worker_args = vec![ir::CallArg::new(Type::I64, Value::from(current.clone()))];
+            if let Some(context_val) = &context_val {
+                worker_args.push(ir::CallArg::new(
+                    Type::I64,
+                    Value::from(context_val.value.clone()),
+                ));
+            }
             self.ins(Instruction::call(
                 Some(worker_value.clone()),
                 RetType::plain(Type::I64),
                 Value::global(worker_symbol.clone()),
-                vec![ir::CallArg::new(Type::I64, Value::from(current.clone()))],
+                worker_args,
             ));
             let elem_ptr = self.new_temp();
             self.ins(Instruction::gep(
@@ -6200,6 +6229,19 @@ impl Codegen<'_> {
             ));
             self.ins(Instruction::br(cond_label.clone()));
             self.begin_block(&done_label);
+            base
+        } else if let Some(context_val) = &context_val {
+            let base = self.new_temp();
+            self.ins(Instruction::call(
+                Some(base.clone()),
+                RetType::plain(Type::Ptr),
+                Value::global("@snake_parallel_map_ctx"),
+                vec![
+                    ir::CallArg::new(Type::Ptr, Value::global(worker_symbol)),
+                    ir::CallArg::new(Type::I64, Value::from(count_val.value.clone())),
+                    ir::CallArg::new(Type::I64, Value::from(context_val.value.clone())),
+                ],
+            ));
             base
         } else {
             let base = self.new_temp();

@@ -1,0 +1,6 @@
+def scale(i: Int, factor: Int) -> Int:
+    return i * factor
+
+def main():
+    xs: List[Int] = parallel_map(scale, 4, 10)
+    print(len(xs))

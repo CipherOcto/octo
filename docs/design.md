@@ -283,14 +283,19 @@ def main():
   `parallel_map(worker, count) -> List[Int]`, where `parallel_map` is a
   reserved top-level name and the first argument must be an unqualified
   visible top-level non-generic function with signature `(Int) -> Int`,
-  written as `parallel_map(worker, count)`. The `Int` count is evaluated once;
-  `result[i] = worker(i)` for `0 <= i < count` in index order. `count` must be
-  in `0..=i64::MAX/8` or both native and interpreter trap with
-  `ParallelCount` (`parallel_map count out of range`) at the call span; a
-  worker trap aborts the process with the normal source-located message.
-  Workers receive only the `Int` index and return one `Int` stored in a
-  disjoint result slot: there is no shared mutable snake state, no captures,
-  no `ref`/`mut ref` parameters, and no non-`Int` result transfer. Native
+  written as `parallel_map(worker, count)`. D121 adds
+  `parallel_map(worker, count, context)`, requiring a `(Int, Int) -> Int`
+  worker that receives `(index, context)` with an immutable `Int` context
+  passed by value to every invocation. For the context form `count` and
+  `context` are evaluated once, left-to-right, before the range check. The
+  `Int` count is evaluated once; `result[i] = worker(i[, context])` for
+  `0 <= i < count` in index order. `count` must be in `0..=i64::MAX/8` or both
+  native and interpreter trap with `ParallelCount` (`parallel_map count out of
+  range`) at the call span; a worker trap aborts the process with the normal
+  source-located message. Workers receive only the `Int` index (and optional
+  context) and return one `Int` stored in a disjoint result slot: there is no
+  shared mutable snake state, no captures, no `ref`/`mut ref` parameters, and
+  no non-`Int` result transfer. Native
   execution may run workers concurrently on at most `min(count, 8)` pthreads;
   the interpreter executes them sequentially in ascending index order, and
   freestanding wasm32 executes the same sequential loop in generated IR (no
@@ -311,8 +316,9 @@ def main():
   (`Vector[T, N]`, D114) are `Copy`. `Str` and `List[T]` are always
   affine. A `struct` copies iff all fields copy; `enum`, `Option[T]`, and
   `Result[T, E]` copy iff all variant payload fields copy.
-- `parallel_map` is the only concurrent execution construct (D115): worker
-  functions take an `Int` index and return an `Int` into a disjoint list slot,
+- `parallel_map` is the only concurrent execution construct (D115/D121):
+  worker functions take an `Int` index (plus an optional immutable `Int`
+  context value) and return an `Int` into a disjoint list slot,
   with no captured/shared mutable snake values; runtime allocation tracking
   and output/abort writes are synchronized so worker allocations, drops, and
   print lines are safe across threads. Language-level atomics, shared mutable
@@ -970,13 +976,14 @@ source(s) + imports/prelude
   `trunc` are small model extensions), uses checked
   `@llvm.{sadd,ssub,smul}.with.overflow` intrinsics declared only when a
   module uses them, and leaves all pre-D114 default IR snapshots unchanged.
-- Structured parallelism (D115): native LLVM lowers `parallel_map` to a
+- Structured parallelism (D115/D121): native LLVM lowers `parallel_map` to a
   range-checked `@snake_parallel_map(ptr @<worker_symbol>, i64 count) -> ptr`
-  call and builds the result `%T.L_Int { ptr, i64 }`; the declaration appears
-  only in modules that use it, preserving earlier default IR snapshots. The
-  wasm32 backend emits the same range check plus allocation and a sequential
-  loop calling the worker symbol directly (no function-pointer/runtime path,
-  no new wasm imports). The runtime helper in `runtime_core.rs` uses libc
+  call (or `@snake_parallel_map_ctx(ptr, i64 count, i64 context) -> ptr` for
+  the D121 context form) and builds the result `%T.L_Int { ptr, i64 }`; each
+  declaration appears only in modules that use it, preserving earlier default
+  IR snapshots. The wasm32 backend emits the same range check plus allocation
+  and a sequential loop calling the worker symbol directly with one or two
+  `i64` arguments (no function-pointer/runtime path, no new wasm imports). The runtime helper in `runtime_core.rs` uses libc
   `pthread_create`/`pthread_join`, an atomic index counter, bounded workers,
   an output spinlock, and `AcqRel`/`Acquire` allocation-counter ordering;
   native executable links add `-lpthread` after the runtime archive and
@@ -1009,9 +1016,9 @@ source(s) + imports/prelude
   - `snake_alloc`/`snake_free` for string and list buffers with atomic
     live-allocation counting, leak detection in `snake_runtime_finish`, and
     double-free/negative size guards;
-  - `snake_parallel_map` for native `parallel_map` (D115): bounded pthread
-    workers fill disjoint result slots, joined before returning the owning
-    buffer; wasm32 does not use this helper;
+  - `snake_parallel_map`/`snake_parallel_map_ctx` for native `parallel_map`
+    (D115/D121): bounded pthread workers fill disjoint result slots, joined
+    before returning the owning buffer; wasm32 does not use these helpers;
   - one shared `snake_*` implementation (`runtime_core.rs`) compiled as the
     full runtime (`lib.rs`, with panic handler and `rust_eh_personality` shim)
     for snake executables/cdylibs and as the host-compatible object (`host.rs`,
@@ -1143,7 +1150,8 @@ path in trap strings) and snapshotted exactly.
   runtime output/allocation, D116/D117 add vector lane indexing and lane
   assignment places, D118 adds vector length and min/max reductions, D119 adds
   synchronized vector printing, D120 adds lane-wise vector min/max and
-  `reverse()` swizzles, and later execution-parallelism extensions and
+  `reverse()` swizzles, D121 adds an immutable context argument to
+  `parallel_map` workers, and later execution-parallelism extensions and
   GPU/Burn-style tracks require their own decisions. WASI,
   standalone
   wasm executables/`@main`/stdout, host
@@ -1547,8 +1555,10 @@ Resolved as post-M4 direction (rationale in `docs/decisions.md`):
   structured `parallel_map(worker, count)` over top-level `(Int) -> Int`
   workers with no shared mutable state, native pthread workers, sequential
   deterministic interpreter/wasm execution, and synchronized runtime
-  printing/allocation; wider execution parallelism and GPU/Burn-style tracks
-  remain gated by later decisions.
+  printing/allocation; D121 adds the optional immutable `Int` context form
+  `parallel_map(worker, count, context)` over `(Int, Int) -> Int` workers;
+  wider execution parallelism and GPU/Burn-style tracks remain gated by later
+  decisions.
 - D113 implements the first D107 meta level: pure top-level `const`
   declarations over scalar `Int`/`Bool`/`Str` values (resolver-time checked
   evaluation, direct-import `pub` visibility, literal inlining into HIR),
@@ -1574,7 +1584,7 @@ Still open for later milestones:
 - Higher staged meta-programming levels (D107; level 1 pure compile-time
   constants is implemented in D113; reflection/derive, quote/splice, and
   syntax blocks need new decisions and measurement evidence).
-- Remaining acceleration stages (D112/D114/D115/D116/D117/D118/D119/D120): wider execution
+- Remaining acceleration stages (D112/D114/D115/D116/D117/D118/D119/D120/D121): wider execution
   parallelism (shared-memory/atomics/synchronization surface, spawn/join or
   task handles, channels/cancellation, wasm threads), GPU/Burn-style
   acceleration, vector floats/tensors/ABI mappings, and any automatic

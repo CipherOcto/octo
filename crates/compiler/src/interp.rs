@@ -1198,9 +1198,14 @@ impl<'a> Interpreter<'a> {
             RValue::ParallelMap {
                 worker,
                 count,
+                context,
                 span,
             } => {
                 let count_value = self.eval_operand(count, env)?;
+                let context_value = match context {
+                    Some(context) => Some(self.eval_operand(context, env)?),
+                    None => None,
+                };
                 let Value::Int(count) = count_value else {
                     return Err(Trap::new(TrapKind::ParallelCount, *span));
                 };
@@ -1209,11 +1214,11 @@ impl<'a> Interpreter<'a> {
                 }
                 let mut items = Vec::with_capacity(count as usize);
                 for index in 0..count {
-                    let value = self.call_function(
-                        *worker,
-                        vec![RuntimeArg::Value(Value::Int(index))],
-                        depth + 1,
-                    )?;
+                    let mut args = vec![RuntimeArg::Value(Value::Int(index))];
+                    if let Some(context_value) = &context_value {
+                        args.push(RuntimeArg::Value(context_value.clone()));
+                    }
+                    let value = self.call_function(*worker, args, depth + 1)?;
                     let Value::Int(value) = value else {
                         return Ok(Value::None);
                     };

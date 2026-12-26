@@ -1,0 +1,14 @@
+call main() | locals: (none)
+  call mark("ctx", 10) | locals: tag="ctx", value=10
+  print "ctx"
+  return 10 | locals: value=10
+  call scale(0, 10) | locals: i=0, factor=10
+  return 0 | locals: i=0, factor=10
+  call scale(1, 10) | locals: i=1, factor=10
+  return 10 | locals: i=1, factor=10
+assign xs = [0, 10] | locals: xs=[0, 10]
+assign x = 0 | locals: xs=[0, 10], x=0
+print 0
+assign x = 10 | locals: xs=[0, 10], x=10
+print 10
+return | locals: x=10

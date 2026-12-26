@@ -357,7 +357,9 @@ with a bracket-span bounds trap); D117 makes `v[i]` an assignment place
 read-modify-write lowering. D118 adds vector length (`len(v)`/`v.len()`) and
 integer reductions `reduce_min`/`reduce_max`. D119 adds synchronized vector
 printing (`print(v)` in `[lane, ...]` form). D120 adds lane-wise vector
-`min`/`max` and the `reverse()` lane-order swizzle.
+`min`/`max` and the `reverse()` lane-order swizzle. D121 adds an optional
+immutable `Int` context argument to `parallel_map(worker, count, context)`
+with `(Int, Int) -> Int` workers.
 D115 adds the structured `parallel_map(worker, count) -> List[Int]` builtin:
 workers are top-level `(Int) -> Int` functions with no shared mutable state,
 results are ordered by index, native execution uses bounded pthread workers
@@ -372,7 +374,7 @@ the loop sequentially. Full decisions are in
    post-M4 directions.
 3. [docs/design.md](docs/design.md) — language, pipeline, toolchain, and
    deliberate non-goals.
-4. [docs/decisions.md](docs/decisions.md) — decision audit trail (D001–D120).
+4. [docs/decisions.md](docs/decisions.md) — decision audit trail (D001–D121).
 5. [docs/plan.md](docs/plan.md) — milestones with exit criteria.
 6. [docs/research-notes.md](docs/research-notes.md) — what was learned from the
    Blood, Rattle, Ahsare, and Rust sibling exploration that shaped the design.

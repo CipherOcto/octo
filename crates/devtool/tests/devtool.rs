@@ -64,12 +64,12 @@ fn counts_prints_derived_facts() {
     assert!(output.stderr.is_empty());
     let stdout = String::from_utf8_lossy(&output.stdout);
     for line in [
-        "compiler unit tests: 115",
-        "UI cases: 141",
-        "run cases: 41",
-        "oracle cases: 54",
-        "trace cases: 27",
-        "prove cases: 103",
+        "compiler unit tests: 116",
+        "UI cases: 142",
+        "run cases: 42",
+        "oracle cases: 55",
+        "trace cases: 28",
+        "prove cases: 104",
         "wasm C exports: 32",
     ] {
         assert!(

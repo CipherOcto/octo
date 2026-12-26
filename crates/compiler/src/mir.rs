@@ -200,6 +200,7 @@ pub enum RValue {
     ParallelMap {
         worker: FunctionId,
         count: Operand,
+        context: Option<Operand>,
         span: Span,
     },
     ListLit {

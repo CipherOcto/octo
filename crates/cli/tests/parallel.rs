@@ -99,6 +99,55 @@ fn native_parallel_map_orders_results_and_serializes_prints() {
 }
 
 #[test]
+fn native_parallel_map_context_orders_results_and_serializes_prints() {
+    let dir = TempDir::new("native-ctx");
+    let source = dir.path().join("parallel_ctx.snake");
+    fs::write(
+        &source,
+        "def scale(i: Int, factor: Int) -> Int:\n    print(i)\n    return i * factor\n\ndef main():\n    xs: List[Int] = parallel_map(scale, 16, 3)\n    total = 0\n    for x in xs:\n        total += x\n    print(total)\n",
+    )
+    .expect("write parallel context program");
+    let cache = dir.path().join("cache");
+    for args in [vec!["run"], vec!["run", "--opt", "2", "--cpu", "x86-64-v3"]] {
+        let output = snake()
+            .env("SNAKE_CACHE_DIR", &cache)
+            .arg(&args[0])
+            .arg(&source)
+            .args(&args[1..])
+            .output()
+            .expect("snake run starts");
+        assert!(
+            output.status.success(),
+            "parallel context run {args:?} failed:\n{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(
+            output.stderr.is_empty(),
+            "parallel context run {args:?} wrote stderr:\n{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let lines: Vec<&str> = stdout.lines().collect();
+        assert_eq!(
+            lines.len(),
+            17,
+            "expected 16 worker lines + total:\n{stdout}"
+        );
+        assert_eq!(lines[16], "360", "final total mismatch:\n{stdout}");
+        let mut printed: Vec<i64> = lines[..16]
+            .iter()
+            .map(|line| line.parse().expect("worker line is an integer"))
+            .collect();
+        printed.sort_unstable();
+        assert_eq!(
+            printed,
+            (0..16).collect::<Vec<i64>>(),
+            "worker lines must each be intact:\n{stdout}"
+        );
+    }
+}
+
+#[test]
 fn wasm_parallel_map_runs_sequentially_in_node() {
     let node = Command::new("node").arg("--version").output();
     if !matches!(node, Ok(output) if output.status.success()) {
@@ -109,13 +158,13 @@ fn wasm_parallel_map_runs_sequentially_in_node() {
     let source = dir.path().join("parallel_lib.snake");
     fs::write(
         &source,
-        "def bump(i: Int) -> Int:\n    return i + 1\n\nexport \"C\" def sum_bump(n: Int) -> Int:\n    xs: List[Int] = parallel_map(bump, n)\n    total = 0\n    for x in xs:\n        total += x\n    return total\n",
+        "def bump(i: Int) -> Int:\n    return i + 1\n\ndef scale(i: Int, factor: Int) -> Int:\n    return i + factor\n\nexport \"C\" def sum_bump(n: Int) -> Int:\n    xs: List[Int] = parallel_map(bump, n)\n    total = 0\n    for x in xs:\n        total += x\n    return total\n\nexport \"C\" def sum_scaled(n: Int, factor: Int) -> Int:\n    xs: List[Int] = parallel_map(scale, n, factor)\n    total = 0\n    for x in xs:\n        total += x\n    return total\n",
     )
     .expect("write wasm parallel library");
     let host = dir.path().join("host.mjs");
     fs::write(
         &host,
-        "import fs from \"node:fs\";\nconst mod = new WebAssembly.Module(fs.readFileSync(process.argv[2]));\nconst imports = WebAssembly.Module.imports(mod);\nconst inst = new WebAssembly.Instance(mod, {});\nconsole.log(`imports=${imports.length}`);\nconsole.log(`sum=${Number(inst.exports.sum_bump(5n))}`);\n",
+        "import fs from \"node:fs\";\nconst mod = new WebAssembly.Module(fs.readFileSync(process.argv[2]));\nconst imports = WebAssembly.Module.imports(mod);\nconst inst = new WebAssembly.Instance(mod, {});\nconsole.log(`imports=${imports.length}`);\nconsole.log(`sum=${Number(inst.exports.sum_bump(5n))}`);\nconsole.log(`sum_ctx=${Number(inst.exports.sum_scaled(4n, 10n))}`);\n",
     )
     .expect("write node host script");
     for (label, extra) in [
@@ -148,7 +197,7 @@ fn wasm_parallel_map_runs_sequentially_in_node() {
         );
         assert_eq!(
             String::from_utf8_lossy(&run.stdout),
-            "imports=0\nsum=15\n",
+            "imports=0\nsum=15\nsum_ctx=46\n",
             "wasm parallel output mismatch for {label}"
         );
         assert!(

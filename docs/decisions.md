@@ -5310,3 +5310,59 @@ Solution implemented in the driver/compiler:
   pre-D120 default IR snapshots remain byte-identical; `ir_vector_min_max_reverse`
   pins the vector `icmp`/`select` and extract/insert sequences, and
   native/interpreter parity is covered by `vector_min_max_reverse_run`.
+
+## D121 — Context argument for `parallel_map` workers — 2026-12-26 — accepted
+
+- **Motivation and surface:** let structured data-parallel workers receive a
+  per-call immutable `Int` context without introducing shared mutable state,
+  captures, closures, handles, or channels. The existing two-argument form
+  `parallel_map(worker, count)` stays unchanged and requires a top-level
+  non-generic snake function with signature `(Int) -> Int`. A new three-argument
+  form `parallel_map(worker, count, context)` requires a top-level
+  non-generic snake function with signature `(Int, Int) -> Int`: the first
+  parameter receives the index, the second receives the context value, and
+  the result remains `List[Int]`. Count and context are `Int` expressions;
+  evaluation is left-to-right (count then context) before the existing
+  non-negative count-range trap. Context is passed by value to every worker
+  invocation; workers still cannot capture locals or mutate shared state, and
+  no scheduling/output-order guarantee is added beyond D115.
+- **Lowering and runtime reuse:** HIR keeps `Callee::ParallelMap(worker)` with
+  one argument for the two-argument form and two arguments (`count`,
+  `context`) for the context form; MIR `RValue::ParallelMap` gains
+  `context: Option<Operand>`. The interpreter evaluates both operands in order
+  and calls the worker with `[index]` or `[index, context]` sequentially. LLVM
+  evaluates both operands and emits the same sequential wasm32 loop (calling
+  the worker with one or two `i64` arguments) or native runtime helper call;
+  the context form calls a new hidden `@snake_parallel_map_ctx(ptr, i64, i64)`
+  runtime helper (declared only when used) that shares the D115 allocation,
+  count-range, bounded-pthread, and deterministic-slot logic through one
+  internal runtime context with a plain/context worker variant. The helper
+  stays outside the ten-symbol dynamic export list; no CLI, ABI, or wasm export
+  surface changes. Existing pre-D121 IR snapshots remain byte-identical.
+- **Diagnostics/limits:** arity errors report `expects 2 or 3 arguments` with
+  a hint showing both forms; the worker signature message depends on the call
+  form (`(Int) -> Int` or `(Int, Int) -> Int`), context type mismatches are
+  `E0004` (`parallel_map` context must be Int), and generic/local/extern/main
+  workers remain rejected. Proof-lite still reports `unknown` for
+  `parallel_map` expressions.
+- **Non-goals / deferred:** no multiple contexts, non-Int contexts, closures/
+  captures, shared mutable state/atomics, handles/channels/cancellation, wasm
+  threads, worker print ordering, or automatic parallelization.
+- **Tests:** resolver unit test covers a valid context worker and rejects
+  wrong worker arity per form, by-reference context parameter, non-Int
+  context, and bad call arity. UI fixtures cover an exact
+  `ir_parallel_map_ctx` IR snapshot and updated `parallel_map_bad_count`
+  diagnostics. Run/oracle fixtures cover context results and left-to-right
+  count/context evaluation order; trace and prove fixtures cover interpreter
+  parity and `unknown` proof reporting; `parallel.rs` covers native optimized
+  and wasm32 sequential context execution.
+- **Verification (measured 2026-12-26):** `cargo test --workspace` and
+  `./scripts/ci.sh clang-19 clang-20 clang-23` pass with `matrix: ok` and 116
+  compiler unit tests, 142 UI cases, 42 run cases, 55 oracle cases, 28 trace
+  cases, 104 prove cases, 32 wasm C exports, and all CLI/interop/wasm/devtool
+  suites; `snake-dev audit`, `counts --check`, `refresh --check`,
+  `cargo fmt --all -- --check`, and `git diff --check` are clean. Existing
+  pre-D121 default IR snapshots (including `ir_parallel_map`) remain
+  byte-identical; `ir_parallel_map_ctx` pins the conditional
+  `@snake_parallel_map_ctx` declaration and call, and native/interpreter parity
+  is covered by `parallel_map_ctx_run`.

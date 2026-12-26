@@ -5609,7 +5609,7 @@ impl<'a> FnCtx<'a> {
                 });
             }
             "parallel_map" => {
-                if call.args.len() != 2 {
+                if call.args.len() != 2 && call.args.len() != 3 {
                     // The first argument is a worker name, not an expression;
                     // do not resolve arguments as expressions on arity errors.
                     self.diags.push(
@@ -5617,17 +5617,23 @@ impl<'a> FnCtx<'a> {
                             Code::Type,
                             call.callee_span,
                             format!(
-                                "`parallel_map` expects 2 arguments, found {}",
+                                "`parallel_map` expects 2 or 3 arguments, found {}",
                                 call.args.len()
                             ),
                         )
                         .with_hint(
-                            "write `parallel_map(worker, count)` with a top-level `def worker(i: Int) -> Int:`",
+                            "write `parallel_map(worker, count)` or `parallel_map(worker, count, context)` with a top-level worker function",
                         ),
                     );
                     return None;
                 }
+                let context_form = call.args.len() == 3;
                 let count = self.resolve_expr(&call.args[1], Some(&Ty::Int));
+                let context = if context_form {
+                    Some(self.resolve_expr(&call.args[2], Some(&Ty::Int)))
+                } else {
+                    None
+                };
                 let worker_ast = &call.args[0];
                 let worker = match worker_ast {
                     Expr::Ident(name, span) => {
@@ -5671,43 +5677,62 @@ impl<'a> FnCtx<'a> {
                                             "`parallel_map` worker `{name}` must not be generic"
                                         ),
                                     )
-                                    .with_hint(
-                                        "define a concrete `def worker(i: Int) -> Int:` function",
-                                    ),
-                                );
-                                None
-                            } else if sig.params.len() != 1
-                                || sig.params[0].mode != ParamMode::Value
-                                || sig.params[0].ty != Ty::Int
-                                || sig.ret_ty != Ty::Int
-                            {
-                                self.diags.push(
-                                    Diagnostic::new(
-                                        Code::Type,
-                                        *span,
-                                        format!(
-                                            "`parallel_map` worker `{name}` must have signature `(Int) -> Int`"
-                                        ),
-                                    )
-                                    .with_hint(format!(
-                                        "define `def {name}(i: Int) -> Int:` with one value parameter"
-                                    )),
-                                );
-                                None
-                            } else if sig.name == "main" {
-                                self.diags.push(
-                                    Diagnostic::new(
-                                        Code::Type,
-                                        *span,
-                                        "`parallel_map` worker must not be `main`",
-                                    )
-                                    .with_hint(
-                                        "define a separate top-level `def worker(i: Int) -> Int:` function",
-                                    ),
+                                    .with_hint(if context_form {
+                                        "define a concrete `def worker(i: Int, context: Int) -> Int:` function"
+                                    } else {
+                                        "define a concrete `def worker(i: Int) -> Int:` function"
+                                    }),
                                 );
                                 None
                             } else {
-                                Some(id)
+                                let expected_params = if context_form { 2 } else { 1 };
+                                let params_ok = sig.params.len() == expected_params
+                                    && sig.params.iter().all(|param| {
+                                        param.mode == ParamMode::Value && param.ty == Ty::Int
+                                    })
+                                    && sig.ret_ty == Ty::Int;
+                                if !params_ok {
+                                    let (signature, hint) = if context_form {
+                                        (
+                                            "(Int, Int) -> Int",
+                                            format!(
+                                                "define `def {name}(i: Int, context: Int) -> Int:` with two value parameters"
+                                            ),
+                                        )
+                                    } else {
+                                        (
+                                            "(Int) -> Int",
+                                            format!(
+                                                "define `def {name}(i: Int) -> Int:` with one value parameter"
+                                            ),
+                                        )
+                                    };
+                                    self.diags.push(
+                                        Diagnostic::new(
+                                            Code::Type,
+                                            *span,
+                                            format!(
+                                                "`parallel_map` worker `{name}` must have signature `{signature}`"
+                                            ),
+                                        )
+                                        .with_hint(hint),
+                                    );
+                                    None
+                                } else if sig.name == "main" {
+                                    self.diags.push(
+                                        Diagnostic::new(
+                                            Code::Type,
+                                            *span,
+                                            "`parallel_map` worker must not be `main`",
+                                        )
+                                        .with_hint(
+                                            "define a separate top-level `def worker(i: Int) -> Int:` function",
+                                        ),
+                                    );
+                                    None
+                                } else {
+                                    Some(id)
+                                }
                             }
                         } else {
                             self.diags.push(
@@ -5716,9 +5741,15 @@ impl<'a> FnCtx<'a> {
                                     *span,
                                     format!("unknown worker function `{name}`"),
                                 )
-                                .with_hint(format!(
-                                    "define `def {name}(i: Int) -> Int:` or check the spelling"
-                                )),
+                                .with_hint(if context_form {
+                                    format!(
+                                        "define `def {name}(i: Int, context: Int) -> Int:` or check the spelling"
+                                    )
+                                } else {
+                                    format!(
+                                        "define `def {name}(i: Int) -> Int:` or check the spelling"
+                                    )
+                                }),
                             );
                             None
                         }
@@ -5730,9 +5761,11 @@ impl<'a> FnCtx<'a> {
                                 other.span(),
                                 "`parallel_map` first argument must be a top-level function name",
                             )
-                            .with_hint(
-                                "write `parallel_map(worker, count)` where `worker` names `def worker(i: Int) -> Int:`",
-                            ),
+                            .with_hint(if context_form {
+                                "write `parallel_map(worker, count, context)` where `worker` names `def worker(i: Int, context: Int) -> Int:`"
+                            } else {
+                                "write `parallel_map(worker, count)` where `worker` names `def worker(i: Int) -> Int:`"
+                            }),
                         );
                         None
                     }
@@ -5743,6 +5776,7 @@ impl<'a> FnCtx<'a> {
                 let Some(count) = count else {
                     return None;
                 };
+                let mut failed = false;
                 if count.ty != Ty::Int {
                     self.diags.push(
                         Diagnostic::new(
@@ -5755,12 +5789,43 @@ impl<'a> FnCtx<'a> {
                         )
                         .with_hint("pass a non-negative count expression"),
                     );
+                    failed = true;
+                }
+                let context = match context {
+                    None => None,
+                    Some(Some(context)) => {
+                        if context.ty != Ty::Int {
+                            self.diags.push(
+                                Diagnostic::new(
+                                    Code::Type,
+                                    context.span,
+                                    format!(
+                                        "`parallel_map` context must be Int, found `{}`",
+                                        context.ty.display()
+                                    ),
+                                )
+                                .with_hint("pass an Int context value"),
+                            );
+                            failed = true;
+                        }
+                        Some(context)
+                    }
+                    Some(None) => {
+                        failed = true;
+                        None
+                    }
+                };
+                if failed {
                     return None;
+                }
+                let mut args = vec![count];
+                if let Some(context) = context {
+                    args.push(context);
                 }
                 return Some(hir::Expr {
                     kind: hir::ExprKind::Call {
                         callee: Callee::ParallelMap(worker),
-                        args: vec![count],
+                        args,
                     },
                     ty: Ty::List(Box::new(Ty::Int)),
                     span: call.span,
@@ -7460,7 +7525,7 @@ mod tests {
             (
                 "def work(i: Int) -> Int:\n    return i\ndef main():\n    xs: List[Int] = parallel_map(work)\n",
                 Code::Type,
-                "expects 2 arguments, found 1",
+                "expects 2 or 3 arguments, found 1",
             ),
         ];
         for (source, code, message) in cases {
@@ -7482,6 +7547,83 @@ mod tests {
                 .any(|diag| diag.code == Code::Name && diag.message.contains("reserved")),
             "reserved parallel_map not diagnosed: {diags:?}"
         );
+    }
+
+    #[test]
+    fn resolves_parallel_map_context_and_rejects_invalid_workers() {
+        let hir = resolve_str(
+            "def scale(i: Int, factor: Int) -> Int:\n    return i * factor\n\ndef main():\n    xs: List[Int] = parallel_map(scale, 3, 10)\n    print(len(xs))\n",
+        )
+        .unwrap();
+        let scale = hir
+            .functions
+            .iter()
+            .position(|function| function.name == "scale")
+            .expect("worker function");
+        let main = hir
+            .functions
+            .iter()
+            .find(|function| function.name == "main")
+            .expect("main function");
+        let mut found = false;
+        for stmt in &main.body {
+            if let hir::Stmt::Block { body, .. } = stmt {
+                for inner in body {
+                    if let hir::Stmt::Assign { expr, .. } = inner
+                        && let hir::ExprKind::Call { callee, args } = &expr.kind
+                    {
+                        assert_eq!(*callee, Callee::ParallelMap(scale as FunctionId));
+                        assert_eq!(args.len(), 2);
+                        assert_eq!(args[0].ty, Ty::Int);
+                        assert_eq!(args[1].ty, Ty::Int);
+                        found = true;
+                    }
+                }
+            }
+        }
+        assert!(found, "parallel_map context call missing from main");
+
+        let cases: [(&str, Code, &str); 6] = [
+            (
+                "def one(i: Int) -> Int:\n    return i\ndef main():\n    xs: List[Int] = parallel_map(one, 2, 3)\n",
+                Code::Type,
+                "must have signature `(Int, Int) -> Int`",
+            ),
+            (
+                "def two(i: Int, factor: Int) -> Int:\n    return i * factor\ndef main():\n    xs: List[Int] = parallel_map(two, 2)\n",
+                Code::Type,
+                "must have signature `(Int) -> Int`",
+            ),
+            (
+                "def bad(i: Int, factor: ref Int) -> Int:\n    return i\ndef main():\n    n = 2\n    xs: List[Int] = parallel_map(bad, 1, n)\n",
+                Code::Type,
+                "must have signature `(Int, Int) -> Int`",
+            ),
+            (
+                "def two(i: Int, factor: Int) -> Int:\n    return i * factor\ndef main():\n    xs: List[Int] = parallel_map(two, 1, True)\n",
+                Code::Type,
+                "context must be Int, found `Bool`",
+            ),
+            (
+                "def two(i: Int, factor: Int) -> Int:\n    return i * factor\ndef main():\n    xs: List[Int] = parallel_map(two)\n",
+                Code::Type,
+                "expects 2 or 3 arguments, found 1",
+            ),
+            (
+                "def two(i: Int, factor: Int) -> Int:\n    return i * factor\ndef main():\n    xs: List[Int] = parallel_map(two, 1, 2, 3)\n",
+                Code::Type,
+                "expects 2 or 3 arguments, found 4",
+            ),
+        ];
+        for (source, code, message) in cases {
+            let diags = resolve_str(source).unwrap_err();
+            assert!(
+                diags
+                    .iter()
+                    .any(|diag| diag.code == code && diag.message.contains(message)),
+                "missing {code:?} containing `{message}` in {diags:?}"
+            );
+        }
     }
 
     #[test]

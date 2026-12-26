@@ -13,7 +13,7 @@ snake-dev — repository development helpers for snake
 Usage:
   snake-dev refresh [--check]     Regenerate UI/LLVM snapshots (check only with --check)
   snake-dev counts [--check|--write]  Print derived counts; verify or rewrite the marked block in docs/handover.md
-  snake-dev audit                 Check decision references, diagnostic codes, fixture layout, and counts
+  snake-dev audit                 Check decision references, canonical document roles, diagnostic codes, fixture layout, and counts
   snake-dev outline <file>        Print a deterministic source outline (declarations and signatures)
   snake-dev -h, --help            Show this help
 

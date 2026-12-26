@@ -1,5 +1,7 @@
 # Agent instructions
 
+> **Canonical role:** repository rules, canonical-document contract, and invariant summaries.
+
 Read in this order before changing anything:
 
 1. `docs/handover.md`
@@ -10,6 +12,28 @@ Read in this order before changing anything:
 `docs/design.md` is the current design authority. If code and docs disagree,
 fix the docs in the same change or raise the conflict explicitly; do not
 silently drift.
+
+## Canonical document roles
+
+Each canonical document carries the matching `> **Canonical role:** ...`
+banner, and `snake-dev audit` enforces these roles (D124). Keep each fact in
+its canonical home and link or summarize elsewhere; do not bypass the gate by
+adding archive/status chains or duplicate measured totals.
+
+| Document | Canonical role |
+| --- | --- |
+| `README.md` | Overview, quick start, and repository map; no decision changelog or measured totals. |
+| `docs/handover.md` | Current state, generated counts block, pitfalls, immediate next slice, and host environment; no milestone archive, roadmap duplication, or repeated totals. |
+| `docs/design.md` | Current language semantics, ABI, pipeline, and non-goals; no implementation-status history or measured totals. |
+| `docs/plan.md` | Milestone history, exit criteria, and forward roadmap; no per-decision rationale, test inventories, or measured totals. |
+| `docs/decisions.md` | Decision rationale and decision history; the only home for per-decision details and historical verification. |
+| `docs/ci-matrix.md` | Clang/LLVM gate command, supported environments, and current measured matrix; no per-slice diary or repeated totals. |
+| `docs/benchmarks.md` | Measured development-loop timings only; no counts, decisions, or roadmap. |
+
+`snake-dev audit` rejects missing/wrong role banners, missing README document
+links, archived handover headings/subsections, design/plan status-history
+markers, `After DNNN` matrix diary entries, and duplicated suite-total labels
+outside the handover counts block.
 
 ## Repository rules
 
@@ -348,7 +372,8 @@ silently drift.
   `<!-- snake-dev counts begin -->` and `<!-- snake-dev counts end -->` in
   `docs/handover.md` fresh; `audit` checks decision headings/unique contiguous
   ids/references, `D001–DNNN` and `current DNNN suite` markers, diagnostic
-  codes, fixture layout, snapshot presence, and counts. Regenerate snapshots
+  codes, fixture layout, snapshot presence, counts freshness, and the
+  canonical document roles/duplication guard (D124). Regenerate snapshots
   with `snake-dev refresh` and the counts block with `snake-dev counts
   --write`; `snake-dev audit` must pass. Decision file order is not enforced
   because backfilled decisions (D051/D052 after D053) may be out of order.

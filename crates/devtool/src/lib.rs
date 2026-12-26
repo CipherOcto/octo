@@ -19,6 +19,53 @@ pub const COUNTS_BEGIN: &str = "<!-- snake-dev counts begin -->";
 /// Marker that closes the generated counts block in `docs/handover.md`.
 pub const COUNTS_END: &str = "<!-- snake-dev counts end -->";
 
+/// Canonical document roles and their required exact banner lines (D124).
+pub const CANONICAL_DOC_ROLES: &[(&str, &str)] = &[
+    (
+        "AGENTS.md",
+        "> **Canonical role:** repository rules, canonical-document contract, and invariant summaries.",
+    ),
+    (
+        "README.md",
+        "> **Canonical role:** overview, quick start, and repository map (no decision changelog or measured totals).",
+    ),
+    (
+        "docs/handover.md",
+        "> **Canonical role:** current state, derived counts, pitfalls, immediate next slice, and host environment (no milestone archive or roadmap duplication).",
+    ),
+    (
+        "docs/design.md",
+        "> **Canonical role:** current language semantics, ABI, pipeline, and non-goals (no implementation-status history or measured totals).",
+    ),
+    (
+        "docs/plan.md",
+        "> **Canonical role:** milestone history, exit criteria, and forward roadmap (no per-decision rationale, test inventories, or measured totals).",
+    ),
+    (
+        "docs/decisions.md",
+        "> **Canonical role:** decision rationale and decision history (the only home for per-decision details and historical verification).",
+    ),
+    (
+        "docs/ci-matrix.md",
+        "> **Canonical role:** Clang/LLVM gate command, supported environments, and current measured matrix (no per-slice diary or duplicated suite totals).",
+    ),
+    (
+        "docs/benchmarks.md",
+        "> **Canonical role:** measured development-loop timings only (no counts, decisions, or roadmap).",
+    ),
+];
+
+/// Suite-total labels that belong only in the generated handover counts block.
+const SUITE_TOTAL_LABELS: &[&str] = &[
+    "compiler unit tests",
+    "UI cases",
+    "run cases",
+    "oracle cases",
+    "trace cases",
+    "prove cases",
+    "wasm C exports",
+];
+
 /// The repository root, found by walking up from the current directory.
 pub fn find_root() -> Result<PathBuf, String> {
     let mut dir = std::env::current_dir().map_err(|e| format!("cannot read current dir: {e}"))?;
@@ -698,6 +745,240 @@ fn scan_d_files(
     }
 }
 
+fn check_role_banner(file: &str, text: &str, banner: &str, findings: &mut Vec<String>) {
+    if !text.lines().any(|line| line.trim() == banner) {
+        findings.push(format!("{file} is missing its canonical role banner"));
+    }
+}
+
+fn check_no_suite_totals(file: &str, text: &str, findings: &mut Vec<String>) {
+    for label in SUITE_TOTAL_LABELS {
+        if text.contains(label) {
+            findings.push(format!(
+                "{file} duplicates measured totals (`{label}`); keep them in the generated `docs/handover.md` counts block"
+            ));
+        }
+    }
+}
+
+fn counts_block_removed(text: &str) -> String {
+    match (text.find(COUNTS_BEGIN), text.find(COUNTS_END)) {
+        (Some(begin), Some(end)) if end > begin => {
+            let after_end = end + COUNTS_END.len();
+            format!("{}{}", &text[..begin], &text[after_end..])
+        }
+        _ => text.to_string(),
+    }
+}
+
+fn has_line_prefix(text: &str, prefix: &str) -> bool {
+    text.lines().any(|line| line.starts_with(prefix))
+}
+
+fn check_required_text(file: &str, text: &str, required: &[&str], findings: &mut Vec<String>) {
+    for item in required {
+        if !text.contains(item) {
+            findings.push(format!("{file} is missing required role content `{item}`"));
+        }
+    }
+}
+
+fn check_forbidden_text(file: &str, text: &str, forbidden: &[&str], findings: &mut Vec<String>) {
+    for item in forbidden {
+        if text.contains(item) {
+            findings.push(format!(
+                "{file} contains forbidden duplicate/history marker `{item}`"
+            ));
+        }
+    }
+}
+
+fn check_forbidden_line_prefix(
+    file: &str,
+    text: &str,
+    prefixes: &[&str],
+    findings: &mut Vec<String>,
+) {
+    for prefix in prefixes {
+        if has_line_prefix(text, prefix) {
+            findings.push(format!(
+                "{file} contains forbidden archived/history heading or line `{prefix}`"
+            ));
+        }
+    }
+}
+
+fn check_doc_role_text(file: &str, text: &str, findings: &mut Vec<String>) {
+    if !matches!(file, "docs/decisions.md" | "AGENTS.md") {
+        if text.to_ascii_lowercase().contains("re-measured") {
+            findings.push(format!(
+                "{file} contains residual re-measurement diary wording"
+            ));
+        }
+        let bytes = text.as_bytes();
+        let mut i = 0;
+        while i + 8 <= bytes.len() {
+            let matches = bytes[i].eq_ignore_ascii_case(&b'a')
+                && bytes[i + 1].eq_ignore_ascii_case(&b'f')
+                && bytes[i + 2].eq_ignore_ascii_case(&b't')
+                && bytes[i + 3].eq_ignore_ascii_case(&b'e')
+                && bytes[i + 4].eq_ignore_ascii_case(&b'r')
+                && bytes[i + 5] == b' '
+                && bytes[i + 6].eq_ignore_ascii_case(&b'd')
+                && bytes[i + 7].is_ascii_digit();
+            if matches {
+                let end = (i + 11).min(bytes.len());
+                findings.push(format!(
+                    "{file} contains per-slice diary reference `{}`",
+                    String::from_utf8_lossy(&bytes[i..end])
+                ));
+                break;
+            }
+            i += 1;
+        }
+    }
+    match file {
+        "README.md" => {
+            check_required_text(
+                file,
+                text,
+                &[
+                    "AGENTS.md",
+                    "docs/handover.md",
+                    "docs/design.md",
+                    "docs/plan.md",
+                    "docs/decisions.md",
+                    "docs/ci-matrix.md",
+                    "docs/benchmarks.md",
+                ],
+                findings,
+            );
+            if has_line_prefix(text, "## Status") {
+                findings
+                    .push("README.md must not carry a `## Status` decision changelog".to_string());
+            }
+            check_no_suite_totals(file, text, findings);
+        }
+        "docs/handover.md" => {
+            check_required_text(
+                file,
+                text,
+                &[
+                    "## Current state",
+                    "## Derived counts",
+                    "## Pitfalls and notes to carry forward",
+                    "## Immediate next slice",
+                    "## Host and environment",
+                    "current D",
+                    COUNTS_BEGIN,
+                    COUNTS_END,
+                ],
+                findings,
+            );
+            check_forbidden_line_prefix(
+                file,
+                text,
+                &[
+                    "## Where we left off",
+                    "## Deferred items",
+                    "## Next task",
+                    "## Verification (",
+                ],
+                findings,
+            );
+            if has_line_prefix(text, "### ") {
+                findings.push(
+                    "docs/handover.md must not contain archived slice subsections (`### ...`)"
+                        .to_string(),
+                );
+            }
+            let outside_counts = counts_block_removed(text);
+            check_no_suite_totals(file, &outside_counts, findings);
+        }
+        "docs/design.md" => {
+            check_forbidden_text(
+                file,
+                text,
+                &[
+                    "Resolved during",
+                    "Resolved as post-M4",
+                    "Still open for later milestones",
+                    "Status (D",
+                ],
+                findings,
+            );
+            check_no_suite_totals(file, text, findings);
+        }
+        "docs/plan.md" => {
+            check_forbidden_text(
+                file,
+                text,
+                &[
+                    "Status (D",
+                    "Canonical details/tests:",
+                    "Exit (measured",
+                    "Measured 2026-",
+                ],
+                findings,
+            );
+            check_no_suite_totals(file, text, findings);
+        }
+        "docs/ci-matrix.md" => {
+            check_required_text(
+                file,
+                text,
+                &[
+                    "## Gate command",
+                    "## Measured matrix",
+                    "./scripts/ci.sh",
+                    "clang-19",
+                    "clang-20",
+                    "clang-23",
+                    "1.96.0",
+                    "Node 22",
+                    ".github/workflows/ci.yml",
+                ],
+                findings,
+            );
+            check_no_suite_totals(file, text, findings);
+        }
+        "docs/benchmarks.md" => {
+            check_required_text(file, text, &["## Reproduce"], findings);
+            check_no_suite_totals(file, text, findings);
+        }
+        "AGENTS.md" => {
+            check_required_text(
+                file,
+                text,
+                &[
+                    "## Canonical document roles",
+                    "README.md",
+                    "docs/handover.md",
+                    "docs/design.md",
+                    "docs/plan.md",
+                    "docs/decisions.md",
+                    "docs/ci-matrix.md",
+                    "docs/benchmarks.md",
+                ],
+                findings,
+            );
+        }
+        "docs/decisions.md" => {}
+        _ => {}
+    }
+}
+
+fn audit_doc_roles(root: &Path, findings: &mut Vec<String>) {
+    for (file, banner) in CANONICAL_DOC_ROLES {
+        let Ok(text) = fs::read_to_string(root.join(file)) else {
+            findings.push(format!("missing documentation file `{file}`"));
+            continue;
+        };
+        check_role_banner(file, &text, banner, findings);
+        check_doc_role_text(file, &text, findings);
+    }
+}
+
 fn defined_error_codes(root: &Path) -> Result<BTreeSet<String>, String> {
     let path = root.join("crates/compiler/src/diag.rs");
     let text = fs::read_to_string(&path)
@@ -819,6 +1100,7 @@ pub fn audit(root: &Path) -> Vec<String> {
         }
         Err(error) => findings.push(error),
     }
+    audit_doc_roles(root, &mut findings);
     audit_fixtures(root, &mut findings);
     if let Err(error) = check_counts(root) {
         findings.push(error);
@@ -857,6 +1139,130 @@ mod tests {
         assert!(err.contains(COUNTS_BEGIN));
         let err = replace_counts_block(COUNTS_BEGIN, "block").unwrap_err();
         assert!(err.contains(COUNTS_END));
+    }
+
+    #[test]
+    fn role_banner_must_match_exactly() {
+        let mut findings = Vec::new();
+        check_role_banner(
+            "README.md",
+            "# snake\n",
+            CANONICAL_DOC_ROLES[1].1,
+            &mut findings,
+        );
+        assert_eq!(findings.len(), 1);
+        assert!(findings[0].contains("canonical role banner"));
+        findings.clear();
+        let text = format!("# snake\n\n{}\n", CANONICAL_DOC_ROLES[1].1);
+        check_role_banner("README.md", &text, CANONICAL_DOC_ROLES[1].1, &mut findings);
+        assert!(findings.is_empty());
+    }
+
+    #[test]
+    fn doc_role_gate_flags_duplicated_history_and_missing_content() {
+        let mut findings = Vec::new();
+        check_doc_role_text(
+            "README.md",
+            "## Status\nAfter D123\nre-measured on the host after D123\n119 compiler unit tests\n",
+            &mut findings,
+        );
+        assert!(
+            findings
+                .iter()
+                .any(|f| f.contains("missing required role content"))
+        );
+        assert!(findings.iter().any(|f| f.contains("`## Status`")));
+        assert!(findings.iter().any(|f| f.contains("per-slice diary")));
+        assert!(
+            findings
+                .iter()
+                .any(|f| f.contains("residual re-measurement"))
+        );
+        assert!(
+            findings
+                .iter()
+                .any(|f| f.contains("duplicates measured totals"))
+        );
+
+        let mut findings = Vec::new();
+        check_doc_role_text(
+            "docs/handover.md",
+            "### Rust interop slice (D016–D020)\n## Deferred items\n## Verification (measured)\n",
+            &mut findings,
+        );
+        assert!(
+            findings
+                .iter()
+                .any(|f| f.contains("missing required role content"))
+        );
+        assert!(
+            findings
+                .iter()
+                .any(|f| f.contains("archived slice subsections"))
+        );
+        assert!(
+            findings
+                .iter()
+                .any(|f| f.contains("archived/history heading"))
+        );
+
+        let mut findings = Vec::new();
+        let with_block = format!(
+            "## Derived counts\n{COUNTS_BEGIN}\n| compiler unit tests | 119 |\n{COUNTS_END}\ncurrent D124 suite\n"
+        );
+        check_doc_role_text("docs/handover.md", &with_block, &mut findings);
+        assert!(
+            !findings
+                .iter()
+                .any(|f| f.contains("duplicates measured totals")),
+            "{findings:?}"
+        );
+
+        let mut findings = Vec::new();
+        check_doc_role_text(
+            "docs/design.md",
+            "Resolved during M0 (D001).\nStatus (D108): implemented.\n",
+            &mut findings,
+        );
+        assert!(findings.iter().any(|f| f.contains("Resolved during")));
+        assert!(findings.iter().any(|f| f.contains("Status (D")));
+
+        let mut findings = Vec::new();
+        check_doc_role_text(
+            "docs/plan.md",
+            "Status (D108): done\nCanonical details/tests: D105\nMeasured 2026-12-25: 1 UI cases\n",
+            &mut findings,
+        );
+        assert!(findings.iter().any(|f| f.contains("Status (D")));
+        assert!(
+            findings
+                .iter()
+                .any(|f| f.contains("Canonical details/tests:"))
+        );
+        assert!(findings.iter().any(|f| f.contains("Measured 2026-")));
+        assert!(
+            findings
+                .iter()
+                .any(|f| f.contains("duplicates measured totals"))
+        );
+
+        let mut findings = Vec::new();
+        check_doc_role_text(
+            "docs/ci-matrix.md",
+            "## Gate command\nAfter D123\n119 compiler unit tests\n",
+            &mut findings,
+        );
+        assert!(
+            findings
+                .iter()
+                .any(|f| f.contains("missing required role content"))
+        );
+        assert!(findings.iter().any(|f| f.contains("per-slice diary")));
+        assert!(
+            findings
+                .iter()
+                .any(|f| f.contains("duplicates measured totals"))
+        );
     }
 
     #[test]

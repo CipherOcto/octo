@@ -1,5 +1,7 @@
 # Decision log
 
+> **Canonical role:** decision rationale and decision history (the only home for per-decision details and historical verification).
+
 Audit trail for open decisions settled during implementation. Decisions here
 are normative alongside `docs/design.md`; if code and a decision disagree, fix
 the code or record a superseding entry.
@@ -5497,3 +5499,76 @@ Solution implemented in the driver/compiler:
   `ir_generic_type_args` pins the monomorphized explicit-call and method/
   associated symbols, and native/interpreter parity across a two-module
   program is covered by `generic_type_args_run`.
+
+## D124 — Permanent canonical document roles and `snake-dev audit` gate — 2026-12-26 — accepted
+
+- **Motivation:** document roles were recorded only as prose in `AGENTS.md`,
+  while `README.md`, `docs/handover.md`, `docs/plan.md`, `docs/design.md`, and
+  `docs/ci-matrix.md` accumulated per-decision status chains, archived slice
+  summaries, and repeated measured totals. That duplication made every slice
+  update the same facts in several places and let the canonical-home rule be
+  bypassed. The role contract must be explicit in every document and enforced
+  by repository automation, not by convention alone.
+- **Canonical role contract:** each canonical document carries an exact
+  `> **Canonical role:** ...` banner naming its single purpose, and
+  `AGENTS.md` contains the matching `## Canonical document roles` table.
+  - `README.md`: overview, quick start, and repository map; no decision
+    changelog or measured suite totals.
+  - `docs/handover.md`: current state, the generated counts block, pitfalls,
+    immediate next slice, and host environment; no archived slice headings,
+    roadmap/deferred-list duplication, or repeated suite totals.
+  - `docs/design.md`: current language semantics, ABI, pipeline, and
+    non-goals; no implementation-status history or measured totals.
+  - `docs/plan.md`: milestone history, exit criteria, and forward roadmap; no
+    per-decision rationale, test inventories, or measured totals.
+  - `docs/decisions.md`: decision rationale and decision history (the only
+    home for per-decision details and historical verification).
+  - `docs/ci-matrix.md`: Clang/LLVM gate command, supported environments, and
+    the current measured matrix; no per-slice diary or repeated suite totals.
+  - `docs/benchmarks.md`: measured development-loop timings only.
+- **Automated gate:** `snake-dev audit` requires every role banner, requires
+  the README links to all canonical documents (plus `AGENTS.md`), and checks
+  each non-decision document for the forbidden duplication markers that
+  violate its role:
+  - README: no `## Status` changelog heading and no suite-total labels.
+  - Handover: no archived `## Where we left off` / `## Deferred items` /
+    `## Next task...` / dated `## Verification (...)` sections, no `###`
+    subsections, a `current DNNN suite` marker, counts markers, and no suite
+    totals outside the generated counts block.
+  - Design: no `Resolved during` / `Resolved as post-M4` / `Status (D...`
+    implementation-history chains and no suite totals.
+  - Plan: no `Status (D...`, `Canonical details/tests:`, `Exit (measured`,
+    `Measured 2026-...`, or suite-total labels.
+  - CI matrix: must retain `## Gate command`, `## Measured matrix`,
+    `./scripts/ci.sh`, the `clang-19`/`clang-20`/`clang-23` legs, Rust
+    `1.96.0`, Node 22, and `.github/workflows/ci.yml`; no `After DNNN` diary
+    entries or suite-total labels.
+  - All non-decision role documents reject `re-measured after D...` residual
+    history wording.
+  - Existing decision-ID/range/`current DNNN suite`, diagnostic-code, fixture,
+    snapshot, and counts-freshness audits remain in force; adding D124 updates
+    the latest-ID markers to `D001–D124` / `current D124 suite`.
+- **Cleanup:** remove the archived slice narrative from `handover.md` while
+  retaining the measured current-state summary, counts block, all unique
+  pitfalls, and host environment; compress `plan.md` post-M3 slice sections
+  into a milestone-history table with decisions and exit outcomes while
+  retaining M0–M3 summaries and the forward roadmap; replace `design.md` §9
+  implementation-status/open-question duplicate lists with a short pointer to
+  plan/decisions; reduce `README.md` to overview/quick start/document map and
+  repository layout; reduce `ci-matrix.md` to gate/CI environment/current
+  measured table; preserve `decisions.md` and `benchmarks.md` content.
+- **Tests:** `snake-dev` unit tests cover the role-banner and forbidden-marker
+  checker (missing banner, bad README links, archived handover headings, plan
+  diary/status markers, CI-matrix diary/totals) and the integration suite
+  keeps `snake-dev audit` and `counts --check` clean on the real tree.
+- **Non-goals:** no new public `snake` CLI flags, no third-party workspace
+  dependencies, no automatic rewriting of document prose beyond the existing
+  counts-block writer, and no enforcement of prose length beyond the explicit
+  role markers and forbidden-duplication patterns. Historical rationale in
+  `docs/decisions.md` is not rewritten.
+- **Verification (measured 2026-12-26):** `cargo test --workspace`,
+  `snake-dev audit`, `counts --check`, `refresh --check`,
+  `cargo fmt --all -- --check`, `git diff --check`, and the full
+  `./scripts/ci.sh clang-19 clang-20 clang-23` matrix pass after cleanup; the
+  counts remain 119 compiler unit tests, 145 UI cases, 44 run cases, 57 oracle
+  cases, 30 trace cases, 106 prove cases, and 32 wasm C exports.

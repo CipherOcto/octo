@@ -1,5 +1,7 @@
 # Performance baseline
 
+> **Canonical role:** measured development-loop timings only (no counts, decisions, or roadmap).
+
 Recorded wall-clock measurements for the development loop. These are
 observations on one host, not budgets or guarantees; no test asserts timings.
 Re-run the command below and replace/append the table when the pipeline

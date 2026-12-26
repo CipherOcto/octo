@@ -64,11 +64,11 @@ fn counts_prints_derived_facts() {
     assert!(output.stderr.is_empty());
     let stdout = String::from_utf8_lossy(&output.stdout);
     for line in [
-        "compiler unit tests: 119",
-        "UI cases: 145",
-        "run cases: 44",
-        "oracle cases: 57",
-        "trace cases: 30",
+        "compiler unit tests: 122",
+        "UI cases: 149",
+        "run cases: 45",
+        "oracle cases: 58",
+        "trace cases: 31",
         "prove cases: 106",
         "wasm C exports: 32",
     ] {
@@ -106,6 +106,32 @@ constants:
   const FLAG: Bool = NEG < 0 or False
   const LABEL: Str = \"hi\"
 functions:
+  def main()
+";
+    assert_eq!(String::from_utf8_lossy(&output.stdout), expected);
+
+    let output = dev()
+        .args(["outline", "tests/ui/ir_generic_adts/input.snake"])
+        .output()
+        .expect("outline starts");
+    assert_success_no_stderr(&output, "outline");
+    let expected = "\
+file: tests/ui/ir_generic_adts/input.snake
+module: <implicit>
+structs:
+  struct Box[T]:
+    value: T
+  struct Pair[A, B]:
+    first: A
+    second: B
+enums:
+  enum Maybe[T]:
+    Some(T)
+    Empty
+functions:
+  def Box.get[T](self: ref Box[T]) -> T
+  def make_pair[T](x: T, y: T) -> Pair[T, T]
+  def keep[T](m: Maybe[T], fallback: T) -> T
   def main()
 ";
     assert_eq!(String::from_utf8_lossy(&output.stdout), expected);

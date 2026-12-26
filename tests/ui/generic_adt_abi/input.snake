@@ -1,0 +1,11 @@
+struct Box[T]:
+    value: T
+
+extern "C":
+    def ext(b: Box[Int]) -> Int
+
+export "C" def exp(b: Box[Int]) -> Box[Int]:
+    return b
+
+def main():
+    print(0)

@@ -19,8 +19,9 @@ arguments, pure compile-time constants and prelude-as-source, the typed
 textual LLVM IR substrate with target/optimization profiles, fixed-width SIMD
 vectors with indexing/lane places/length/reductions/printing/min-max/reverse,
 structured `parallel_map` with optional context, the permanent canonical
-document-role contract and audit gate (D124), and the research-backed
-forward-engineering design document and role extension (D125).
+document-role contract and audit gate (D124), the research-backed
+forward-engineering design document and role extension (D125), and generic
+user structs/enums with concrete monomorphized instances (D126).
 
 The canonical pipeline is:
 
@@ -34,7 +35,7 @@ source(s) + imports/prelude (+ extern "C" declarations / export "C" defs)
 typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
 ```
 
-Measured on the current host (2026-12-26, current D125 suite):
+Measured on the current host (2026-12-26, current D126 suite):
 `cargo test --workspace` passes, `cargo fmt --all -- --check` is clean,
 `snake-dev audit`, `counts --check`, and `refresh --check` are clean, and the
 Clang matrix is green on Clang 19.1.7, 20.1.8, and 23.1.9 (see
@@ -54,11 +55,11 @@ the block by hand. `snake-dev audit` fails when it is stale.
 <!-- snake-dev counts begin -->
 | fact | count |
 |---|---|
-| compiler unit tests | 119 |
-| UI cases | 145 |
-| run cases | 44 |
-| oracle cases | 57 |
-| trace cases | 30 |
+| compiler unit tests | 122 |
+| UI cases | 149 |
+| run cases | 45 |
+| oracle cases | 58 |
+| trace cases | 31 |
 | prove cases | 106 |
 | wasm C exports | 32 |
 <!-- snake-dev counts end -->
@@ -410,6 +411,22 @@ are recorded in `docs/benchmarks.md`; matrix details are in
   research/staging for gated epics; it authorizes no syntax or implementation
   and must not accumulate status history, milestone archives, or measured
   totals. Each slice still records its own decision before implementation.
+- **Generic data-type pitfalls (D126):** user `struct Name[T]`/`enum
+  Name[T]` declarations are resolver-stage templates using
+  `Ty::Generic`/`Ty::Param`; monomorphization rewrites them into concrete
+  synthetic nominal types named `Name$<canonical mangles>` (for example
+  `Box$I`, `Maybe$S`, `Pair$I$B`), which appear in `%T.S_Box$I`/trace output
+  and are internal names, not source syntax. Keep `mono.rs::unify_instantiated`
+  aware of this synthetic-type map when unifying template signatures against
+  already-instantiated call arguments; downstream stages must never see
+  `Ty::Generic`/`Ty::Param`. Methods/associated functions on generic owners
+  unify the receiver pattern (`ref Box[T]` with `Box[Int]`), constructor/
+  variant inference uses explicit, field/variant, or expected types, and
+  direct recursive generic value cycles are rejected while `List[...]`
+  indirection is allowed. Generic operator methods, traits/bounds, generic
+  exports/`main`, externs, and ABI signatures stay rejected (`E0009` for ABI
+  payloads, existing generic-export diagnostics); do not widen the C/native/
+  wasm classifier for concrete generic instances without an ABI decision.
 - **Measured vs target:** counts above are measured; timing results are
   measured in `docs/benchmarks.md` (no timing budgets are asserted), and
   matrix results are measured in `docs/ci-matrix.md`. Do not state unmeasured
@@ -417,14 +434,15 @@ are recorded in `docs/benchmarks.md`; matrix details are in
 
 ## Immediate next slice
 
-No implementation slice is active beyond D125 (the forward-engineering design
-document is design-only and authorizes no feature). Choose the next slice from
-the forward roadmap in `docs/plan.md`, using the researched staging and
-acceptance criteria in `docs/forward-design.md` as design input, record a new
-decision (D126+) covering syntax/semantics, tests, and measurements before
-implementation, then update the affected canonical documents and run the full
-gate. Keep deferred lists and per-decision rationale in `docs/plan.md` and
-`docs/decisions.md`; do not expand this handover into a milestone archive.
+D126 is the latest recorded slice; no further implementation slice is active.
+Choose the next slice from the forward roadmap in `docs/plan.md`, using the
+researched staging and acceptance criteria in `docs/forward-design.md` as
+design input (for example the remaining generic slice S2 work such as generic
+operator methods, or another gated epic), record a new decision (D127+)
+covering syntax/semantics, tests, and measurements before implementation, then
+update the affected canonical documents and run the full gate. Keep deferred
+lists and per-decision rationale in `docs/plan.md` and `docs/decisions.md`;
+do not expand this handover into a milestone archive.
 
 ## Host and environment
 

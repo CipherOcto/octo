@@ -5633,3 +5633,95 @@ Solution implemented in the driver/compiler:
   `git diff --check`, `snake-dev audit`, `counts --check`, `refresh --check`,
   `cargo test --workspace`, and `./scripts/ci.sh clang-19 clang-20 clang-23`
   pass after the change; derived counts and IR snapshots are unchanged.
+
+## D126 — Generic user structs and enums with concrete monomorphization — 2026-12-26 — accepted
+
+- **Motivation and slice scope:** D125 staged generic user data types as the
+  first slice (S1) of the generic epic, while D111/D122/D123 had only generic
+  functions, generic members on concrete user types, and explicit call-site
+  type arguments; `struct Box[T]`/`enum Maybe[T]` were still rejected by the
+  old `generic_user_type_args` fixture. D126 implements user-declared generic
+  structs/enums with concrete monomorphization before any downstream stage,
+  plus methods/associated functions on generic owners through the existing
+  method-level generic mechanism (the partial S2 dependency needed to make
+  generic data types usable). Non-goals: traits/bounds, generic operator
+  methods (`op_*`/`op_r*`/`op_i*` with method type parameters remain
+  rejected), generic exports/`main`/externs/ABI signatures, const generics,
+  higher-kinded/associated types, specialization, type-erased/universal
+  representations, and any template representation in borrow/MIR/LLVM/
+  interpreter/proof-lite.
+- **Syntax and static semantics:** `struct Name[T, ...]:` and
+  `enum Name[T, ...]:` accept ordered type parameters validated against
+  duplicates and built-in/user type names (`E0003`), sharing
+  `validate_type_params` with generic functions. User type annotations
+  `Name[Type, ...]` require the declared arity; missing or excess arguments
+  are `E0004` with `write Name[...]`/`pass every type argument` hints.
+  Constructors (`Name[Int](args)` / `Name(args)`) and variants
+  (`Enum.Variant[Type](args)` / unit `Enum.Variant[Type]()`) infer omitted
+  type arguments from explicit type arguments, from expected annotation/
+  return/argument types (`x: Maybe[Int] = Maybe.Empty`), and from field/
+  variant argument unification; uninferable struct/variant type parameters
+  are `E0003`, and variant-field conflicts are `E0004`. Field access, variant
+  patterns, match exhaustiveness, `.clone()`, and operator dispatch use the
+  substituted types; `TypeDefs::is_copy`/`variants` substitute templates,
+  so copy/move/drop and equality/operator behavior follow concrete
+  instantiations. Methods/associated functions on generic owners reuse
+  D122/D123 receiver/generic inference (`def Box.get[T](self: ref Box[T]) ->
+  T`), with receiver mismatch diagnostics retaining `Box[...]` spelling.
+- **Representation and monomorphization:** resolver-stage HIR adds
+  `Ty::Generic(String, Vec<Ty>)` alongside `Ty::Param` and records
+  `type_params` on `StructDef`/`EnumDef`; `substitute`, `contains_param`,
+  `display`, and `mangle_key` handle both templates. `crates/compiler/src/
+  mono.rs` now also instantiates concrete synthetic nominal types named
+  `Name$<canonical mangle args joined by $>` (for example `Box$I`, `Maybe$S`,
+  `Pair$I$B`, `Box$S6_Box$I`) keyed by `(is_struct, name, args)`,
+  deduplicated in deterministic discovery order, collision-checked, and
+  budgeted by the existing 256-instance limit (combined function/type
+  instances) and depth-16 function limit. A direct recursive generic value
+  cycle is rejected as `recursive type ... has infinite size` while
+  `List[...]` indirection remains allowed. Monomorphization rewrites all
+  concrete declaration/function/local/expression types, `StructLit`/
+  `EnumLit` names, and call type arguments, and reuses existing function
+  instance names/symbols (`Box.get[Int]`, `snake_fn_Box.get__I`). Generated
+  IR therefore contains ordinary concrete structs/enums such as
+  `%T.S_Box$I`/`%T.E_Maybe$S`; downstream stages are unchanged and never see
+  `Ty::Param`/`Ty::Generic` (LLVM type helpers keep unreachable guards).
+  `unify_instantiated` maps synthetic concrete names back to template
+  applications during function-call rewriting so already-translated
+  arguments unify with template signatures.
+- **ABI, modules, interpreter, proof-lite:** concrete monomorphized instances
+  pass the existing ABI classifier, so unsupported generic payloads at C/
+  native/wasm boundaries reject with `E0009` rather than widening, and generic
+  exports/externs remain rejected by existing checks. Generic user types in
+  `pub` declarations are included in `exposed_private_type` recursion
+  (`E0003` when exposing a private generic type). The trace interpreter,
+  proof-lite, and codegen see concrete types; trace displays the synthetic
+  concrete names for generic instances.
+- **Diagnostics and tests:** `E0003` covers duplicate/conflicting/uninferable
+  type parameters (including generic structs and enum variants) and private
+  generic type exposure; `E0004` covers type arity, variant field mismatch,
+  method argument/receiver mismatch, and generic operator-method rejection;
+  `E0009` covers unsupported generic ABI parameters/returns. Added parser unit
+  test `parses_generic_struct_and_enum_declarations`; resolver unit tests
+  `monomorphizes_generic_structs_and_enums` and
+  `diagnoses_invalid_generic_structs_and_enums`; UI diagnostics
+  `generic_adts_bad`, `generic_adt_abi`, `generic_module_visibility`, and
+  updated `generic_user_type_args` (non-generic type arguments now hint
+  `remove the [...]`); exact IR snapshot `ir_generic_adts`; native run
+  `generic_adts`; two-module native/interpreter differential oracle
+  `generic_adts_run`; trace fixture `generic_adts`; and `snake-dev outline`
+  renders generic struct/enum type parameters (integration test updated).
+  Existing pre-D126 IR snapshots remain unchanged; derived counts update to
+  122 compiler unit tests, 149 UI cases, 45 run cases, 58 oracle cases, 31
+  trace cases, 106 prove cases, and 32 wasm C exports.
+- **Canonical docs:** `docs/design.md` §3.2/pipeline/non-goals and §9 record
+  current generic ADT semantics and remaining deferred surface;
+  `docs/forward-design.md` updates its current-state line only;
+  `docs/plan.md` adds the D126 milestone row and roadmap notes;
+  `docs/handover.md` updates current state, counts, pitfalls, next-slice
+  wording, and latest-suite marker; `AGENTS.md` and `README.md` update their
+  generic rules/overview and decision range.
+- **Verification (measured 2026-12-26):** `cargo fmt --all -- --check`,
+  `git diff --check`, `snake-dev audit`, `snake-dev counts --check`,
+  `snake-dev refresh --check`, `cargo test --workspace`, and
+  `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).

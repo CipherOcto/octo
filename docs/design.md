@@ -224,9 +224,32 @@ def main():
   declaration order (no partial/mixed lists), resolves in the current type
   scope including enclosing type parameters, and is carried on HIR calls so
   monomorphization instantiates calls whose type parameter is otherwise
-  uninferable. Generic structs/enums, generic operator methods, traits/bounds,
-  and generic exports remain deferred; current status and forward-engineering
-  guardrails are recorded in D106, and the post-M4 order is in D107.
+  uninferable.
+- User-defined generic data types (D126): `struct Name[T, ...]` and
+  `enum Name[T, ...]` declare ordered type parameters validated against
+  duplicates, built-ins, and user type names. Type annotations use
+  `Name[Type, ...]` with the declared arity; constructors and variants may
+  supply explicit type arguments (`Name[Int](args)`, `Variant[Type](args)`,
+  `UnitVariant[Type]()`), infer them by unifying field/variant arguments, or
+  infer them from an expected annotation/return/argument type (including
+  `x: Maybe[Int] = Maybe.Empty`). Field access, variant patterns, match
+  exhaustiveness, methods, associated functions, `.clone()`, and operator
+  dispatch use the substituted concrete types; methods on generic owners keep
+  the existing method-level generic inference and receiver unification.
+  Resolver-stage `Ty::Generic`/`Ty::Param` templates are monomorphized into
+  concrete synthetic nominal types (`Name$<canonical mangles>`) and the
+  existing generic function/method instances before borrow checking, lowering,
+  MIR, proof-lite, the interpreter, or LLVM; downstream stages never see a
+  generic type form. Instances use the existing depth 16 and 256-instance
+  budgets (shared with type instances), deterministic discovery order, and
+  symbol collision checks; concrete user structs/enums keep the ordinary ABI
+  classifier, so unsupported generic payloads at C/Rust/wasm boundaries still
+  reject with `E0009` rather than widening. Direct recursive generic value
+  cycles are rejected as infinite-size types while `List[...]` indirection is
+  allowed. Generic operator methods, traits/bounds, generic exports/`main`/
+  externs, and generic ABI signatures remain deferred; current status and
+  forward-engineering guardrails are recorded in D106/D107/D126, and the
+  post-M4 order is in D107.
 - Fixed-width SIMD vectors (D114): `Vector[T, N]` with element type `Int` or
   `Bool` and literal lane count `1 <= N <= 16` (invalid element types/lane
   counts are `E0004`). Vectors are `Copy` inline values, usable in locals,
@@ -800,7 +823,7 @@ source(s) + imports/prelude
   → lexer (INDENT/DEDENT, reject mixed tabs/spaces, source-tagged spans)
   → AST (per-file modules + direct import edges, D109)
   → name resolution + type checking (per-module visible scopes, contracts, invariants, tests, asserts)
-  → monomorphization of generic functions and members (D111/D122/D123)
+  → monomorphization of generic functions, members, and struct/enum instances (D111/D122/D123/D126)
   → typed HIR (concrete)
   → ownership/borrow checking
   → owner lowering (moves, temporaries, explicit drops, runtime Check stmts)
@@ -1140,7 +1163,8 @@ path in trap strings) and snapshotted exactly.
   higher language-level meta-programming (macros, `comptime` beyond pure
   constants, reflection, derives, syntax extensions) is a gated future
   direction with no syntax/evaluator until a new decision (D107);
-  user-defined generics are an unscheduled future goal (D106), closures, traits,
+  generic operator methods, traits/bounds, generic ABI/export signatures, and
+  generic tuples, pattern/const generics remain deferred (D106, D126); closures,
   overloadable built-in types, reverse in-place or reverse unary operator
   methods, field/list-element targets for overloaded compound operators,
   tuple/pattern destructuring, and custom indexing. Language-level floats,
@@ -1175,7 +1199,7 @@ path in trap strings) and snapshotted exactly.
 
 This document specifies current semantics, ABI, pipeline, and non-goals only.
 Features not specified here have no authorized semantics: open directions
-(user-defined generic structs/enums and traits, higher meta-programming levels,
+(traits/bounds and remaining generic-operator/ABI extensions, higher meta-programming levels,
 wider execution parallelism and GPU tracks, further module/object separation,
 and other deferred items) have research-backed staging and acceptance
 criteria in [docs/forward-design.md](forward-design.md) and a forward roadmap

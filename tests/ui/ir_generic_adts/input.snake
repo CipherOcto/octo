@@ -1,0 +1,43 @@
+struct Box[T]:
+    value: T
+
+struct Pair[A, B]:
+    first: A
+    second: B
+
+enum Maybe[T]:
+    Some(T)
+    Empty
+
+def Box.get[T](self: ref Box[T]) -> T:
+    return self.value.clone()
+
+def make_pair[T](x: T, y: T) -> Pair[T, T]:
+    return Pair(x, y)
+
+def keep[T](m: Maybe[T], fallback: T) -> T:
+    match m:
+        case Maybe.Some(v):
+            return v
+        case Maybe.Empty:
+            return fallback
+
+def main():
+    b = Box(41)
+    print(b.get())
+    p: Pair[Int, Bool] = Pair(1, True)
+    print(p.first)
+    print(p.second)
+    m: Maybe[Int] = Maybe.Some(7)
+    print(keep(m, 0))
+    e: Maybe[Int] = Maybe.Empty[Int]()
+    print(keep(e, 3))
+    sm: Maybe[Str] = Maybe.Some("x" + "")
+    print(keep(sm, "fallback" + ""))
+    s = Box("hi" + "")
+    print(s.get())
+    print(s.get())
+    n = Box(Box(9))
+    print(n.value.value)
+    pair = make_pair(2, 5)
+    print(pair.first + pair.second)

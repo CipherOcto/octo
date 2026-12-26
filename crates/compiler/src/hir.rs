@@ -103,6 +103,9 @@ pub struct Clause {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct StructDef {
     pub name: String,
+    /// Ordered generic type parameter names (D126); non-empty only on
+    /// resolver-stage templates before monomorphization.
+    pub type_params: Vec<String>,
     pub fields: Vec<FieldDef>,
 }
 
@@ -116,6 +119,9 @@ pub struct FieldDef {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct EnumDef {
     pub name: String,
+    /// Ordered generic type parameter names (D126); non-empty only on
+    /// resolver-stage templates before monomorphization.
+    pub type_params: Vec<String>,
     pub variants: Vec<VariantDef>,
 }
 
@@ -172,6 +178,37 @@ impl<'a> TypeDefs<'a> {
                         .all(|v| v.fields.iter().all(|t| self.is_copy(t)))
                 })
                 .unwrap_or(false),
+            Ty::Generic(name, args) => {
+                if let Some(def) = self.struct_def(name)
+                    && def.type_params.len() == args.len()
+                {
+                    let subst: HashMap<String, Ty> = def
+                        .type_params
+                        .iter()
+                        .cloned()
+                        .zip(args.iter().cloned())
+                        .collect();
+                    return def
+                        .fields
+                        .iter()
+                        .all(|f| self.is_copy(&f.ty.substitute(&subst)));
+                }
+                if let Some(def) = self.enum_def(name)
+                    && def.type_params.len() == args.len()
+                {
+                    let subst: HashMap<String, Ty> = def
+                        .type_params
+                        .iter()
+                        .cloned()
+                        .zip(args.iter().cloned())
+                        .collect();
+                    return def
+                        .variants
+                        .iter()
+                        .all(|v| v.fields.iter().all(|t| self.is_copy(&t.substitute(&subst))));
+                }
+                false
+            }
         }
     }
 
@@ -191,6 +228,28 @@ impl<'a> TypeDefs<'a> {
                     .iter()
                     .map(|v| (v.name.clone(), v.fields.clone()))
                     .collect()
+            }),
+            Ty::Generic(name, args) => self.enum_def(name).and_then(|def| {
+                if def.type_params.len() != args.len() {
+                    return None;
+                }
+                let subst: HashMap<String, Ty> = def
+                    .type_params
+                    .iter()
+                    .cloned()
+                    .zip(args.iter().cloned())
+                    .collect();
+                Some(
+                    def.variants
+                        .iter()
+                        .map(|v| {
+                            (
+                                v.name.clone(),
+                                v.fields.iter().map(|ty| ty.substitute(&subst)).collect(),
+                            )
+                        })
+                        .collect(),
+                )
             }),
             _ => None,
         }
@@ -266,6 +325,10 @@ pub enum Ty {
     Vector(Box<Ty>, u32),
     Struct(String),
     Enum(String),
+    /// A user generic type application (`Box[Int]`, D126), valid only in
+    /// resolver-stage templates and concrete HIR before monomorphization;
+    /// monomorphization replaces it with a concrete `Struct`/`Enum` instance.
+    Generic(String, Vec<Ty>),
     /// Generic type parameter placeholder, valid only in resolver-stage
     /// function templates before monomorphization (D111).
     Param(String),
@@ -278,6 +341,7 @@ impl Ty {
             Ty::Param(_) => true,
             Ty::List(inner) | Ty::Option(inner) | Ty::Vector(inner, _) => inner.contains_param(),
             Ty::Result(ok, err) => ok.contains_param() || err.contains_param(),
+            Ty::Generic(_, args) => args.iter().any(Ty::contains_param),
             Ty::Int | Ty::Bool | Ty::Str | Ty::None | Ty::Struct(_) | Ty::Enum(_) => false,
         }
     }
@@ -293,6 +357,10 @@ impl Ty {
                 Box::new(err.substitute(subst)),
             ),
             Ty::Vector(inner, lanes) => Ty::Vector(Box::new(inner.substitute(subst)), *lanes),
+            Ty::Generic(name, args) => Ty::Generic(
+                name.clone(),
+                args.iter().map(|arg| arg.substitute(subst)).collect(),
+            ),
             Ty::Int | Ty::Bool | Ty::Str | Ty::None | Ty::Struct(_) | Ty::Enum(_) => self.clone(),
         }
     }
@@ -314,6 +382,15 @@ impl Ty {
             Ty::Vector(inner, lanes) => format!("V{}_{}", lanes, inner.mangle_key()),
             Ty::Struct(name) => format!("S{}_{name}", name.len()),
             Ty::Enum(name) => format!("E{}_{name}", name.len()),
+            Ty::Generic(name, args) => format!(
+                "G{}_{}${}",
+                name.len(),
+                name,
+                args.iter()
+                    .map(Ty::mangle_key)
+                    .collect::<Vec<_>>()
+                    .join("$")
+            ),
             Ty::Param(name) => format!("P{}_{name}", name.len()),
         }
     }
@@ -328,6 +405,11 @@ impl Ty {
             Ty::Option(inner) => format!("Option[{}]", inner.display()),
             Ty::Result(ok, err) => format!("Result[{}, {}]", ok.display(), err.display()),
             Ty::Vector(inner, lanes) => format!("Vector[{}, {}]", inner.display(), lanes),
+            Ty::Generic(name, args) => format!(
+                "{}[{}]",
+                name,
+                args.iter().map(Ty::display).collect::<Vec<_>>().join(", ")
+            ),
             Ty::Struct(name) | Ty::Enum(name) | Ty::Param(name) => name.clone(),
         }
     }

@@ -1,0 +1,26 @@
+struct Box[T]:
+    value: T
+
+enum Maybe[T]:
+    Some(T)
+    Empty
+
+def Box.get[T](self: ref Box[T]) -> T:
+    return self.value.clone()
+
+def maybe_or[T](self: ref Maybe[T], fallback: T) -> T:
+    match self.clone():
+        case Maybe.Some(v):
+            return v
+        case Maybe.Empty:
+            return fallback
+
+def main():
+    b = Box(4)
+    print(b.get())
+    s = Box("hi" + "")
+    print(s.get())
+    m = Maybe.Some(5)
+    print(maybe_or(m, 0))
+    e: Maybe[Int] = Maybe.Empty
+    print(maybe_or(e, 7))

@@ -282,7 +282,8 @@ impl<'a> Parser<'a> {
         let span = self.bump().span; // `struct`
         let (name, name_span) = self
             .expect_ident("struct name")
-            .map_err(|d| d.with_hint("write `struct Name:`"))?;
+            .map_err(|d| d.with_hint("write `struct Name:` or `struct Name[T]:`"))?;
+        let type_params = self.parse_type_params()?;
         self.expect_kind(TokenKind::Colon, "`:` after struct name")?;
         self.expect_kind(TokenKind::Newline, "newline after `:`")
             .map_err(|d| d.with_hint("put fields on indented lines below"))?;
@@ -328,6 +329,7 @@ impl<'a> Parser<'a> {
             name,
             name_span,
             visible: false,
+            type_params,
             fields,
             span,
         })
@@ -337,7 +339,8 @@ impl<'a> Parser<'a> {
         let span = self.bump().span; // `enum`
         let (name, name_span) = self
             .expect_ident("enum name")
-            .map_err(|d| d.with_hint("write `enum Name:`"))?;
+            .map_err(|d| d.with_hint("write `enum Name:` or `enum Name[T]:`"))?;
+        let type_params = self.parse_type_params()?;
         self.expect_kind(TokenKind::Colon, "`:` after enum name")?;
         self.expect_kind(TokenKind::Newline, "newline after `:`")
             .map_err(|d| d.with_hint("put variants on indented lines below"))?;
@@ -400,6 +403,7 @@ impl<'a> Parser<'a> {
             name,
             name_span,
             visible: false,
+            type_params,
             variants,
             span,
         })
@@ -487,7 +491,7 @@ impl<'a> Parser<'a> {
                 open,
                 "type parameter list requires at least one parameter",
             )
-            .with_hint("write `def name[T](...)`"));
+            .with_hint("write type parameters as `[T]` or `[T, U]`"));
         }
         loop {
             let (name, span) = self
@@ -1696,9 +1700,33 @@ mod tests {
         let err = parse_str("def empty[]() -> Int:\n    return 0\n").unwrap_err();
         assert_eq!(err.code, Code::Syntax);
         assert!(err.message.contains("type parameter list requires"));
+    }
 
-        let err = parse_str("struct Box[T]:\n    v: Int\n\ndef main():\n    return\n").unwrap_err();
+    #[test]
+    fn parses_generic_struct_and_enum_declarations() {
+        let program = parse_str(
+            "struct Box[T]:\n    v: T\n\nstruct Pair[A, B]:\n    first: A\n    second: B\n\nenum Maybe[T]:\n    Some(T)\n    None\n\ndef main():\n    return\n",
+        )
+        .unwrap();
+        assert_eq!(program.structs.len(), 2);
+        assert_eq!(program.structs[0].type_params.len(), 1);
+        assert_eq!(program.structs[0].type_params[0].name, "T");
+        let pair: Vec<&str> = program.structs[1]
+            .type_params
+            .iter()
+            .map(|tp| tp.name.as_str())
+            .collect();
+        assert_eq!(pair, vec!["A", "B"]);
+        assert_eq!(program.enums.len(), 1);
+        assert_eq!(program.enums[0].type_params.len(), 1);
+        assert_eq!(program.enums[0].type_params[0].name, "T");
+
+        let err = parse_str("struct Box[]:\n    v: Int\n").unwrap_err();
         assert_eq!(err.code, Code::Syntax);
+        assert!(err.message.contains("type parameter list requires"));
+        let err = parse_str("enum Maybe[]:\n    None\n").unwrap_err();
+        assert_eq!(err.code, Code::Syntax);
+        assert!(err.message.contains("type parameter list requires"));
     }
 
     #[test]

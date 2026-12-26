@@ -151,9 +151,10 @@ future direct reuse requires a license check first.
 
 Current state: built-in `List[T]`, `Option[T]`, `Result[T, E]`, `Vector[T, N]`;
 top-level generic functions (D111), generic instance/associated functions
-(D122), explicit call-site type arguments (D123). User structs/enums are
-non-generic; generic operator methods, traits/bounds, generic exports/main,
-and generic ABI signatures are rejected or absent.
+(D122), explicit call-site type arguments (D123), and user-declared generic
+structs/enums with methods/associated functions on generic owners (D126).
+Generic operator methods, traits/bounds, generic exports/main, and generic ABI
+signatures are rejected or absent.
 
 ### Goals
 

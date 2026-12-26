@@ -89,6 +89,8 @@ pub struct StructDecl {
     pub name_span: Span,
     /// Declared with `pub` (visible to importing modules, D109).
     pub visible: bool,
+    /// Optional generic type parameter list (`struct Name[T]:`, D126).
+    pub type_params: Vec<TypeParam>,
     pub fields: Vec<FieldDecl>,
     pub span: Span,
 }
@@ -106,6 +108,8 @@ pub struct EnumDecl {
     pub name_span: Span,
     /// Declared with `pub` (visible to importing modules, D109).
     pub visible: bool,
+    /// Optional generic type parameter list (`enum Name[T]:`, D126).
+    pub type_params: Vec<TypeParam>,
     pub variants: Vec<VariantDecl>,
     pub span: Span,
 }

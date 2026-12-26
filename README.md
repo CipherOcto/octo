@@ -41,8 +41,9 @@ The prototype covers the M0–M4 language and toolchain slices:
   baseline, filtered/listed tests, explicit `--strip-checks`, minimal
   `snake.toml`, canonical `snake fmt`, the Clang/LLVM matrix, `snake-dev`
   repository tooling, named modules with separate compilation for
-  multi-module native executables, generic functions/methods with
-  monomorphization and explicit call-site type arguments, pure compile-time
+  multi-module native executables, generic functions/methods and user
+  generic structs/enums with monomorphization and explicit call-site type
+  arguments, pure compile-time
   `const` declarations, typed textual LLVM IR primitives with opt-in
   `--opt`/`--cpu` profiles, fixed-width SIMD vectors, and structured
   `parallel_map`.
@@ -162,7 +163,7 @@ measurements are in [docs/handover.md](docs/handover.md),
 3. [docs/design.md](docs/design.md) — language, pipeline, ABI, toolchain, and
    deliberate non-goals.
 4. [docs/decisions.md](docs/decisions.md) — decision rationale and audit trail
-   (D001–D125).
+   (D001–D126).
 5. [docs/plan.md](docs/plan.md) — milestone history, exit criteria, and
    forward roadmap.
 6. [docs/forward-design.md](docs/forward-design.md) — research-backed
@@ -200,7 +201,7 @@ measurements are in [docs/handover.md](docs/handover.md),
   `rust_native.rs`, `wasm.rs`, `oracle.rs`, `trace.rs`, `prove.rs`,
   `runner.rs`). `src/manifest.rs` is the dependency-free `snake.toml` parser.
 - `crates/devtool` — std-only `snake-dev` repository tool (`refresh`,
-  `counts`, `audit`, `outline`; D105/D113/D124/D125).
+  `counts`, `audit`, `outline`; D105/D113/D124/D125/D126).
 - `examples/` — hello/fib, C-ABI interop bridges and hosts, native Rust ABI
   bridges/generated crates/hosts, and freestanding wasm library hosts.
 - `tests/` — `ui/`, `run/`, `oracle/`, `trace/`, `prove/`, `test/`,

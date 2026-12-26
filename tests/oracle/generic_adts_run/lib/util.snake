@@ -1,0 +1,32 @@
+module util
+import prelude
+
+pub struct Box[T]:
+    value: T
+
+pub struct Pair[A, B]:
+    first: A
+    second: B
+
+pub enum Maybe[T]:
+    Some(T)
+    Empty
+
+pub def Box.get[T](self: ref Box[T]) -> T:
+    return self.value.clone()
+
+pub def Box.set[T](self: mut ref Box[T], value: T):
+    self.value = value
+
+pub def flip[A, B](p: Pair[A, B]) -> Pair[B, A]:
+    return Pair(p.second, p.first.clone())
+
+pub def maybe_or[T](self: ref Maybe[T], fallback: T) -> T:
+    match self.clone():
+        case Maybe.Some(v):
+            return v
+        case Maybe.Empty:
+            return fallback
+
+pub def empty_maybe[T]() -> Maybe[T]:
+    return Maybe.Empty

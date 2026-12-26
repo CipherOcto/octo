@@ -1,3 +1,3 @@
 error[E0004]: type `Box` does not take type arguments
   --> tests/ui/generic_user_type_args/input.snake:4:13
-  help: generic structs and enums are not supported yet
+  help: remove the `[...]`

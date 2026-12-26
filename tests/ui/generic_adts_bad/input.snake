@@ -1,0 +1,37 @@
+struct Box[T]:
+    value: T
+
+struct Pair[A, B]:
+    first: A
+    second: B
+
+struct Tag[T]:
+    value: Int
+
+enum Maybe[T]:
+    Some(T)
+    Empty
+
+struct Node[T]:
+    next: Node[T]
+
+struct Dup[T, T]:
+    value: T
+
+struct Clash[Int]:
+    value: Int
+
+def Box.pick[T](self: ref Box[T], other: T) -> T:
+    return other
+
+def main():
+    a: Box = Box(1)
+    b: Box[Int, Bool] = Box(1)
+    c = Pair(1)
+    d = Tag(1)
+    e = Maybe.Empty
+    f: Maybe[Int] = Maybe.Some(True)
+    g = Box(1)
+    print(g.pick(True))
+    print(g.pick[Bool](True))
+    return

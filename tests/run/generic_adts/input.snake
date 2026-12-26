@@ -1,0 +1,66 @@
+struct Box[T]:
+    value: T
+
+struct Pair[A, B]:
+    first: A
+    second: B
+
+enum Maybe[T]:
+    Some(T)
+    Empty
+
+def Box.make[T](x: T) -> Box[T]:
+    return Box(x)
+
+def Box.get[T](self: ref Box[T]) -> T:
+    return self.value.clone()
+
+def Box.replace[T](self: mut ref Box[T], x: T):
+    self.value = x
+
+def none[T]() -> Maybe[T]:
+    return Maybe.Empty
+
+def maybe_or[T](self: ref Maybe[T], fallback: T) -> T:
+    match self.clone():
+        case Maybe.Some(v):
+            return v
+        case Maybe.Empty:
+            return fallback
+
+def swap_pair[A, B](p: Pair[A, B]) -> Pair[B, A]:
+    return Pair(p.second, p.first)
+
+def main():
+    b = Box.make(4)
+    print(b.get())
+    b.replace(8)
+    print(b.get())
+    s = Box.make("hi" + "")
+    print(s.get())
+    print(s.get())
+    s.replace("bye" + "")
+    print(s.get())
+    p = Pair(1, True)
+    print(p.first)
+    print(p.second)
+    q = swap_pair(p)
+    print(q.first)
+    print(q.second)
+    m = Maybe.Some(5)
+    print(maybe_or(m, 0))
+    n: Maybe[Str] = none()
+    print(maybe_or(n, "fallback" + ""))
+    n2: Maybe[Str] = Maybe.Some("x" + "")
+    print(maybe_or(n2, "fallback" + ""))
+    empty: Maybe[Int] = Maybe.Empty[Int]()
+    print(maybe_or(empty, 3))
+    nested: Box[Box[Int]] = Box(Box(9))
+    print(nested.value.value)
+    words = Box(Pair("a" + "", 2))
+    word_pair = words.get()
+    print(word_pair.first)
+    print(word_pair.second)
+    if True:
+        scoped = Box("gone" + "")
+        print(scoped.get())

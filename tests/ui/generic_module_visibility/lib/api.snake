@@ -1,0 +1,8 @@
+pub struct Box[T]:
+    value: T
+
+struct Hidden[T]:
+    value: T
+
+pub def reveal(b: Box[Hidden[Int]]) -> Int:
+    return b.value.value

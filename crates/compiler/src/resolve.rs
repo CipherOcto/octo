@@ -160,6 +160,50 @@ fn insert_imported_name(
     visible_names[module_idx].insert(name.to_string(), kind);
 }
 
+fn validate_type_params(
+    type_params: &[ast::TypeParam],
+    reserved: &HashSet<&str>,
+    type_info: &HashMap<String, TypeInfo>,
+    diags: &mut Vec<Diagnostic>,
+) -> bool {
+    let mut seen = HashSet::new();
+    let mut ok = true;
+    for tp in type_params {
+        if !seen.insert(tp.name.clone()) {
+            diags.push(
+                Diagnostic::new(
+                    Code::Name,
+                    tp.span,
+                    format!("duplicate type parameter `{}`", tp.name),
+                )
+                .with_hint("type parameter names must be unique within a declaration"),
+            );
+            ok = false;
+        } else if reserved.contains(tp.name.as_str()) || type_info.contains_key(&tp.name) {
+            diags.push(
+                Diagnostic::new(
+                    Code::Name,
+                    tp.span,
+                    format!(
+                        "type parameter `{}` conflicts with a built-in or user type name",
+                        tp.name
+                    ),
+                )
+                .with_hint("rename the type parameter"),
+            );
+            ok = false;
+        }
+    }
+    ok
+}
+
+fn receiver_matches_owner(ty: &Ty, owner: &str) -> bool {
+    match ty {
+        Ty::Struct(name) | Ty::Enum(name) | Ty::Generic(name, _) => name == owner,
+        _ => false,
+    }
+}
+
 fn exposed_private_type(ty: &Ty, type_info: &HashMap<String, TypeInfo>) -> Option<String> {
     match ty {
         Ty::Struct(name) | Ty::Enum(name) => type_info
@@ -172,6 +216,14 @@ fn exposed_private_type(ty: &Ty, type_info: &HashMap<String, TypeInfo>) -> Optio
         Ty::Result(ok, err) => {
             exposed_private_type(ok, type_info).or_else(|| exposed_private_type(err, type_info))
         }
+        Ty::Generic(name, args) => type_info
+            .get(name)
+            .filter(|info| !info.public)
+            .map(|_| name.clone())
+            .or_else(|| {
+                args.iter()
+                    .find_map(|arg| exposed_private_type(arg, type_info))
+            }),
         Ty::Int | Ty::Bool | Ty::Str | Ty::None | Ty::Param(_) => None,
     }
 }
@@ -851,6 +903,15 @@ pub fn resolve_modules(
         }
         accepted_consts[index] = accepted;
     }
+    let type_arities: HashMap<String, usize> = accepted_structs
+        .iter()
+        .map(|(decl, _)| (decl.name.clone(), decl.type_params.len()))
+        .chain(
+            accepted_enums
+                .iter()
+                .map(|(decl, _)| (decl.name.clone(), decl.type_params.len())),
+        )
+        .collect();
     let enum_variant_names: HashMap<String, HashSet<String>> = accepted_enums
         .iter()
         .map(|(decl, _)| {
@@ -866,32 +927,8 @@ pub fn resolve_modules(
     let mut method_names: HashSet<(String, String)> = HashSet::new();
     for (index, &(function, module_idx)) in all_functions.iter().enumerate() {
         if !function.type_params.is_empty() {
-            let mut seen_type_params = HashSet::new();
-            for tp in &function.type_params {
-                if !seen_type_params.insert(tp.name.clone()) {
-                    diags.push(
-                        Diagnostic::new(
-                            Code::Name,
-                            tp.span,
-                            format!("duplicate type parameter `{}`", tp.name),
-                        )
-                        .with_hint("type parameter names must be unique within a declaration"),
-                    );
-                    accepted_functions[index] = false;
-                } else if reserved.contains(tp.name.as_str()) || type_info.contains_key(&tp.name) {
-                    diags.push(
-                        Diagnostic::new(
-                            Code::Name,
-                            tp.span,
-                            format!(
-                                "type parameter `{}` conflicts with a built-in or user type name",
-                                tp.name
-                            ),
-                        )
-                        .with_hint("rename the type parameter"),
-                    );
-                    accepted_functions[index] = false;
-                }
+            if !validate_type_params(&function.type_params, &reserved, &type_info, &mut diags) {
+                accepted_functions[index] = false;
             }
             if let Some(owner) = &function.method_of {
                 let member = function
@@ -1388,6 +1425,14 @@ pub fn resolve_modules(
         })
         .collect();
 
+    // Validate generic type parameters on struct/enum declarations (D126).
+    for &(decl, _) in &accepted_structs {
+        validate_type_params(&decl.type_params, &reserved, &type_info, &mut diags);
+    }
+    for &(decl, _) in &accepted_enums {
+        validate_type_params(&decl.type_params, &reserved, &type_info, &mut diags);
+    }
+
     // Resolve struct and enum definitions using the declaring module's
     // visible types; public types may not expose private user types.
     let empty_type_params: HashMap<String, Ty> = HashMap::new();
@@ -1396,6 +1441,11 @@ pub fn resolve_modules(
     for &(decl, module_idx) in &accepted_structs {
         struct_spans.insert(decl.name.clone(), decl.name_span);
         let scope = &scopes[module_idx];
+        let decl_type_params: HashMap<String, Ty> = decl
+            .type_params
+            .iter()
+            .map(|tp| (tp.name.clone(), Ty::Param(tp.name.clone())))
+            .collect();
         let mut fields = Vec::new();
         let mut seen_fields = HashSet::new();
         for field in &decl.fields {
@@ -1414,7 +1464,8 @@ pub fn resolve_modules(
                 false,
                 &scope.struct_names,
                 &scope.enum_names,
-                &empty_type_params,
+                &type_arities,
+                &decl_type_params,
                 &mut diags,
             );
             if ty == Ty::None {
@@ -1451,6 +1502,7 @@ pub fn resolve_modules(
         }
         structs.push(hir::StructDef {
             name: decl.name.clone(),
+            type_params: decl.type_params.iter().map(|tp| tp.name.clone()).collect(),
             fields,
         });
     }
@@ -1460,6 +1512,11 @@ pub fn resolve_modules(
     for &(decl, module_idx) in &accepted_enums {
         enum_spans.insert(decl.name.clone(), decl.name_span);
         let scope = &scopes[module_idx];
+        let decl_type_params: HashMap<String, Ty> = decl
+            .type_params
+            .iter()
+            .map(|tp| (tp.name.clone(), Ty::Param(tp.name.clone())))
+            .collect();
         let mut variants = Vec::new();
         let mut seen_variants = HashSet::new();
         for variant in &decl.variants {
@@ -1480,7 +1537,8 @@ pub fn resolve_modules(
                     false,
                     &scope.struct_names,
                     &scope.enum_names,
-                    &empty_type_params,
+                    &type_arities,
+                    &decl_type_params,
                     &mut diags,
                 );
                 if ty == Ty::None {
@@ -1519,6 +1577,7 @@ pub fn resolve_modules(
         }
         enums.push(hir::EnumDef {
             name: decl.name.clone(),
+            type_params: decl.type_params.iter().map(|tp| tp.name.clone()).collect(),
             variants,
         });
     }
@@ -1547,6 +1606,7 @@ pub fn resolve_modules(
                 false,
                 &scope.struct_names,
                 &scope.enum_names,
+                &type_arities,
                 &type_params_map,
                 &mut diags,
             ),
@@ -1600,6 +1660,7 @@ pub fn resolve_modules(
                 &param.ty,
                 &scope.struct_names,
                 &scope.enum_names,
+                &type_arities,
                 &type_params_map,
                 &mut diags,
             );
@@ -1672,7 +1733,7 @@ pub fn resolve_modules(
                 && first.name == "self"
             {
                 has_self_first = true;
-                if first.ty != Ty::Struct(owner.clone()) && first.ty != Ty::Enum(owner.clone()) {
+                if !receiver_matches_owner(&first.ty, owner) {
                     diags.push(
                         Diagnostic::new(
                             Code::Type,
@@ -1783,6 +1844,7 @@ pub fn resolve_modules(
                 false,
                 &scope.struct_names,
                 &scope.enum_names,
+                &type_arities,
                 &empty_type_params,
                 &mut diags,
             ),
@@ -1831,6 +1893,7 @@ pub fn resolve_modules(
                 &param.ty,
                 &scope.struct_names,
                 &scope.enum_names,
+                &type_arities,
                 &empty_type_params,
                 &mut diags,
             );
@@ -2019,6 +2082,7 @@ pub fn resolve_modules(
             defs,
             struct_names: &scope.struct_names,
             enum_names: &scope.enum_names,
+            type_arities: &type_arities,
             constants: &resolved_constants[module_idx],
             type_params: type_params_map,
             in_ensures: false,
@@ -2199,6 +2263,7 @@ pub fn resolve_modules(
             defs,
             struct_names: &entry_scope.struct_names,
             enum_names: &entry_scope.enum_names,
+            type_arities: &type_arities,
             constants: &resolved_constants[entry_module],
             type_params: HashMap::new(),
             in_ensures: false,
@@ -2315,6 +2380,7 @@ struct FnCtx<'a> {
     defs: TypeDefs<'a>,
     struct_names: &'a HashSet<String>,
     enum_names: &'a HashSet<String>,
+    type_arities: &'a HashMap<String, usize>,
     constants: &'a HashMap<String, hir::ConstValue>,
     type_params: HashMap<String, Ty>,
     in_ensures: bool,
@@ -2428,6 +2494,7 @@ impl<'a> FnCtx<'a> {
                         false,
                         self.struct_names,
                         self.enum_names,
+                        self.type_arities,
                         &self.type_params,
                         self.diags,
                     );
@@ -3444,6 +3511,9 @@ impl<'a> FnCtx<'a> {
                     Ty::Enum(enum_name) if qualifier == enum_name => {
                         variant_index = variants.iter().position(|(name, _)| *name == pattern.name);
                     }
+                    Ty::Generic(enum_name, _) if qualifier == enum_name => {
+                        variant_index = variants.iter().position(|(name, _)| *name == pattern.name);
+                    }
                     _ => {
                         self.diags.push(
                             Diagnostic::new(
@@ -3465,7 +3535,7 @@ impl<'a> FnCtx<'a> {
                     Ty::Option(_) | Ty::Result(_, _) => {
                         variant_index = variants.iter().position(|(name, _)| *name == pattern.name);
                     }
-                    Ty::Enum(enum_name) => {
+                    Ty::Enum(enum_name) | Ty::Generic(enum_name, _) => {
                         self.diags.push(
                             Diagnostic::new(
                                 Code::Type,
@@ -3584,7 +3654,7 @@ impl<'a> FnCtx<'a> {
             .find(|(index, _)| !covered[*index])
         {
             let pattern = match &scrutinee.ty {
-                Ty::Enum(name) => format!("{name}.{}", missing.0),
+                Ty::Enum(name) | Ty::Generic(name, _) => format!("{name}.{}", missing.0),
                 _ => missing.0.clone(),
             };
             self.diags.push(
@@ -3958,7 +4028,7 @@ impl<'a> FnCtx<'a> {
                 field,
                 field_span,
                 span,
-            } => self.resolve_field(base, field, *field_span, *span),
+            } => self.resolve_field(base, field, *field_span, *span, expected),
             Expr::Index { base, index, span } => {
                 let base_hir = self.resolve_expr(base, None)?;
                 if let Ty::Vector(elem, _) = base_hir.ty.clone() {
@@ -4124,6 +4194,7 @@ impl<'a> FnCtx<'a> {
         field: &str,
         field_span: Span,
         span: Span,
+        expected: Option<&Ty>,
     ) -> Option<hir::Expr> {
         // Unit enum variant construction: `Enum.Variant`.
         if let Expr::Ident(name, _) = base
@@ -4150,15 +4221,15 @@ impl<'a> FnCtx<'a> {
                     // Still resolve synthetic arguments? Return None.
                     return None;
                 }
-                return Some(hir::Expr {
-                    kind: hir::ExprKind::EnumLit {
-                        ty: Ty::Enum(name.clone()),
-                        variant: index as u32,
-                        fields: Vec::new(),
-                    },
-                    ty: Ty::Enum(name.clone()),
+                return self.resolve_enum_variant(
+                    name,
+                    index,
+                    &[],
+                    &[],
+                    field_span,
                     span,
-                });
+                    expected,
+                );
             }
             self.diags.push(
                 Diagnostic::new(
@@ -4182,21 +4253,27 @@ impl<'a> FnCtx<'a> {
             return None;
         }
         let base_hir = self.resolve_expr(base, None)?;
-        let Ty::Struct(struct_name) = &base_hir.ty else {
-            self.diags.push(
-                Diagnostic::new(
-                    Code::Type,
-                    field_span,
-                    format!(
-                        "cannot access field `{field}` on type `{}`",
-                        base_hir.ty.display()
-                    ),
-                )
-                .with_hint("field access works on struct values"),
-            );
-            return None;
+        let (struct_name, field_args) = match &base_hir.ty {
+            Ty::Struct(name) => (name.clone(), Vec::new()),
+            Ty::Generic(name, args) if self.struct_names.contains(name) => {
+                (name.clone(), args.clone())
+            }
+            _ => {
+                self.diags.push(
+                    Diagnostic::new(
+                        Code::Type,
+                        field_span,
+                        format!(
+                            "cannot access field `{field}` on type `{}`",
+                            base_hir.ty.display()
+                        ),
+                    )
+                    .with_hint("field access works on struct values"),
+                );
+                return None;
+            }
         };
-        let Some(def) = self.defs.struct_def(struct_name) else {
+        let Some(def) = self.defs.struct_def(&struct_name) else {
             return None;
         };
         let Some(index) = def.fields.iter().position(|f| f.name == field) else {
@@ -4210,7 +4287,13 @@ impl<'a> FnCtx<'a> {
             );
             return None;
         };
-        let field_ty = def.fields[index].ty.clone();
+        let ast_subst: HashMap<String, Ty> = def
+            .type_params
+            .iter()
+            .cloned()
+            .zip(field_args.iter().cloned())
+            .collect();
+        let field_ty = def.fields[index].ty.substitute(&ast_subst);
         Some(hir::Expr {
             kind: hir::ExprKind::Field {
                 base: Box::new(base_hir),
@@ -4311,6 +4394,333 @@ impl<'a> FnCtx<'a> {
         }
     }
 
+    fn nominal_pattern(name: &str, type_params: &[String]) -> Ty {
+        Ty::Generic(
+            name.to_string(),
+            type_params
+                .iter()
+                .map(|param| Ty::Param(param.clone()))
+                .collect(),
+        )
+    }
+
+    fn finish_type_param_inference(
+        &mut self,
+        type_params: &[String],
+        subst: &HashMap<String, Ty>,
+        span: Span,
+        type_name: &str,
+        callee: &str,
+        kind: &str,
+    ) -> Option<Ty> {
+        for type_param in type_params {
+            if !subst.contains_key(type_param) {
+                self.diags.push(
+                    Diagnostic::new(
+                        Code::Name,
+                        span,
+                        format!(
+                            "cannot infer type parameter `{type_param}` for generic {kind} `{callee}`"
+                        ),
+                    )
+                    .with_hint(if kind == "variant" {
+                        format!(
+                            "annotate the value as `{type_name}[...]` or pass explicit `{callee}[...](...)` type arguments"
+                        )
+                    } else {
+                        format!(
+                            "annotate the value with `{callee}[...]`, pass an argument whose type determines `{type_param}`, or use explicit `[...]` type arguments"
+                        )
+                    }),
+                );
+                return None;
+            }
+        }
+        let args: Vec<Ty> = type_params.iter().map(|p| subst[p].clone()).collect();
+        Some(Ty::Generic(type_name.to_string(), args))
+    }
+
+    fn resolve_enum_variant(
+        &mut self,
+        name: &str,
+        index: usize,
+        type_args: &[TypeAnn],
+        args: &[Expr],
+        type_arg_span: Span,
+        span: Span,
+        expected: Option<&Ty>,
+    ) -> Option<hir::Expr> {
+        let def = self.defs.enum_def(name)?.clone();
+        let variant = def.variants.get(index)?.clone();
+        if def.type_params.is_empty() {
+            if !type_args.is_empty() {
+                self.reject_type_args(
+                    type_args,
+                    &format!("variant `{name}.{}`", variant.name),
+                    type_arg_span,
+                );
+                return None;
+            }
+            if variant.fields.len() != args.len() {
+                self.diags.push(
+                    Diagnostic::new(
+                        Code::Type,
+                        type_arg_span,
+                        format!(
+                            "variant `{name}.{}` expects {} arguments, found {}",
+                            variant.name,
+                            variant.fields.len(),
+                            args.len()
+                        ),
+                    )
+                    .with_hint("pass one argument per variant field"),
+                );
+                return None;
+            }
+            let mut fields = Vec::new();
+            for (arg, expected_ty) in args.iter().zip(&variant.fields) {
+                let expr = self.resolve_expr(arg, Some(expected_ty))?;
+                if expr.ty != *expected_ty {
+                    self.diags.push(
+                        Diagnostic::new(
+                            Code::Type,
+                            expr.span,
+                            format!(
+                                "variant field has type `{}`, expected `{}`",
+                                expr.ty.display(),
+                                expected_ty.display()
+                            ),
+                        )
+                        .with_hint("no implicit conversions"),
+                    );
+                    return None;
+                }
+                fields.push(expr);
+            }
+            let ty = Ty::Enum(name.to_string());
+            return Some(hir::Expr {
+                kind: hir::ExprKind::EnumLit {
+                    ty: ty.clone(),
+                    variant: index as u32,
+                    fields,
+                },
+                ty,
+                span,
+            });
+        }
+        let mut subst = if !type_args.is_empty() {
+            self.resolve_explicit_type_args(
+                type_args,
+                &def.type_params,
+                &format!("{name}.{}", variant.name),
+                "variant",
+                type_arg_span,
+            )?
+        } else {
+            let mut subst = HashMap::new();
+            if let Some(expected) = expected {
+                let pattern = Self::nominal_pattern(name, &def.type_params);
+                let mut trial = subst.clone();
+                if unify_pattern(&pattern, expected, &mut trial).is_ok() {
+                    subst = trial;
+                }
+            }
+            subst
+        };
+        if variant.fields.len() != args.len() {
+            self.diags.push(
+                Diagnostic::new(
+                    Code::Type,
+                    type_arg_span,
+                    format!(
+                        "variant `{name}.{}` expects {} arguments, found {}",
+                        variant.name,
+                        variant.fields.len(),
+                        args.len()
+                    ),
+                )
+                .with_hint("pass one argument per variant field"),
+            );
+            return None;
+        }
+        let mut fields = Vec::new();
+        for (arg, field_ty) in args.iter().zip(&variant.fields) {
+            let partial = field_ty.substitute(&subst);
+            let arg_expected = if partial.contains_param() {
+                None
+            } else {
+                Some(&partial)
+            };
+            let expr = self.resolve_expr(arg, arg_expected)?;
+            let mut trial = subst.clone();
+            if unify_pattern(field_ty, &expr.ty, &mut trial).is_err() {
+                let expected_ty = field_ty.substitute(&subst);
+                self.diags.push(
+                    Diagnostic::new(
+                        Code::Type,
+                        expr.span,
+                        format!(
+                            "variant field has type `{}`, expected `{}`",
+                            expr.ty.display(),
+                            expected_ty.display()
+                        ),
+                    )
+                    .with_hint("no implicit conversions"),
+                );
+                return None;
+            }
+            subst = trial;
+            fields.push(expr);
+        }
+        let callee = format!("{name}.{}", variant.name);
+        let ty = self.finish_type_param_inference(
+            &def.type_params,
+            &subst,
+            type_arg_span,
+            name,
+            &callee,
+            "variant",
+        )?;
+        for (expr, field_ty) in fields.iter().zip(&variant.fields) {
+            let expected_ty = field_ty.substitute(&subst);
+            if expr.ty != expected_ty {
+                self.diags.push(
+                    Diagnostic::new(
+                        Code::Type,
+                        expr.span,
+                        format!(
+                            "variant field has type `{}`, expected `{}`",
+                            expr.ty.display(),
+                            expected_ty.display()
+                        ),
+                    )
+                    .with_hint("no implicit conversions"),
+                );
+                return None;
+            }
+        }
+        Some(hir::Expr {
+            kind: hir::ExprKind::EnumLit {
+                ty: ty.clone(),
+                variant: index as u32,
+                fields,
+            },
+            ty,
+            span,
+        })
+    }
+
+    fn resolve_struct_variant(
+        &mut self,
+        name: &str,
+        def: &hir::StructDef,
+        call: &ast::Call,
+        expected: Option<&Ty>,
+    ) -> Option<hir::Expr> {
+        if def.fields.len() != call.args.len() {
+            for arg in &call.args {
+                let _ = self.resolve_expr(arg, None);
+            }
+            self.diags.push(
+                Diagnostic::new(
+                    Code::Type,
+                    call.callee_span,
+                    format!(
+                        "struct `{name}` expects {} arguments, found {}",
+                        def.fields.len(),
+                        call.args.len()
+                    ),
+                )
+                .with_hint("pass one argument per field in declaration order"),
+            );
+            return None;
+        }
+        let mut subst = if !call.type_args.is_empty() {
+            self.resolve_explicit_type_args(
+                &call.type_args,
+                &def.type_params,
+                name,
+                "struct",
+                call.callee_span,
+            )?
+        } else {
+            let mut subst = HashMap::new();
+            if let Some(expected) = expected {
+                let pattern = Self::nominal_pattern(name, &def.type_params);
+                let mut trial = subst.clone();
+                if unify_pattern(&pattern, expected, &mut trial).is_ok() {
+                    subst = trial;
+                }
+            }
+            subst
+        };
+        let mut fields = Vec::new();
+        for (arg, field) in call.args.iter().zip(&def.fields) {
+            let partial = field.ty.substitute(&subst);
+            let arg_expected = if partial.contains_param() {
+                None
+            } else {
+                Some(&partial)
+            };
+            let expr = self.resolve_expr(arg, arg_expected)?;
+            let mut trial = subst.clone();
+            if unify_pattern(&field.ty, &expr.ty, &mut trial).is_err() {
+                let expected_ty = field.ty.substitute(&subst);
+                self.diags.push(
+                    Diagnostic::new(
+                        Code::Type,
+                        expr.span,
+                        format!(
+                            "field `{}` of `{name}` expects `{}`, found `{}`",
+                            field.name,
+                            expected_ty.display(),
+                            expr.ty.display()
+                        ),
+                    )
+                    .with_hint("no implicit conversions"),
+                );
+                return None;
+            }
+            subst = trial;
+            fields.push(expr);
+        }
+        let ty = self.finish_type_param_inference(
+            &def.type_params,
+            &subst,
+            call.callee_span,
+            name,
+            name,
+            "struct",
+        )?;
+        for (expr, field) in fields.iter().zip(&def.fields) {
+            let expected_ty = field.ty.substitute(&subst);
+            if expr.ty != expected_ty {
+                self.diags.push(
+                    Diagnostic::new(
+                        Code::Type,
+                        expr.span,
+                        format!(
+                            "field `{}` of `{name}` expects `{}`, found `{}`",
+                            field.name,
+                            expected_ty.display(),
+                            expr.ty.display()
+                        ),
+                    )
+                    .with_hint("no implicit conversions"),
+                );
+                return None;
+            }
+        }
+        Some(hir::Expr {
+            kind: hir::ExprKind::StructLit {
+                struct_name: name.to_string(),
+                fields,
+            },
+            ty,
+            span: call.span,
+        })
+    }
+
     fn resolve_associated_call(
         &mut self,
         owner: &str,
@@ -4384,14 +4794,11 @@ impl<'a> FnCtx<'a> {
         }
         let ret_ty =
             self.finish_generic_call(sig, &subst, span, &sig.name, "associated function")?;
-        let explicit = if type_args.is_empty() {
-            Vec::new()
-        } else {
-            sig.type_params
-                .iter()
-                .map(|param| subst[param].clone())
-                .collect()
-        };
+        let explicit: Vec<Ty> = sig
+            .type_params
+            .iter()
+            .map(|param| subst[param].clone())
+            .collect();
         Some(hir::Expr {
             kind: hir::ExprKind::Call {
                 callee: Callee::Function(id),
@@ -5330,64 +5737,15 @@ impl<'a> FnCtx<'a> {
                 );
                 return None;
             };
-            let variant = &def.variants[index];
-            if !type_args.is_empty() {
-                self.reject_type_args(
-                    type_args,
-                    &format!("variant `{name}.{method}`"),
-                    method_span,
-                );
-                return None;
-            }
-            if variant.fields.len() != args.len() {
-                self.diags.push(
-                    Diagnostic::new(
-                        Code::Type,
-                        method_span,
-                        format!(
-                            "variant `{name}.{method}` expects {} arguments, found {}",
-                            variant.fields.len(),
-                            args.len()
-                        ),
-                    )
-                    .with_hint("pass one argument per variant field"),
-                );
-                return None;
-            }
-            let mut fields = Vec::new();
-            let mut ok = true;
-            for (arg, expected_ty) in args.iter().zip(&variant.fields) {
-                let expr = self.resolve_expr(arg, Some(expected_ty))?;
-                if expr.ty != *expected_ty {
-                    self.diags.push(
-                        Diagnostic::new(
-                            Code::Type,
-                            expr.span,
-                            format!(
-                                "variant field has type `{}`, expected `{}`",
-                                expr.ty.display(),
-                                expected_ty.display()
-                            ),
-                        )
-                        .with_hint("no implicit conversions"),
-                    );
-                    ok = false;
-                    break;
-                }
-                fields.push(expr);
-            }
-            if !ok {
-                return None;
-            }
-            return Some(hir::Expr {
-                kind: hir::ExprKind::EnumLit {
-                    ty: Ty::Enum(name.clone()),
-                    variant: index as u32,
-                    fields,
-                },
-                ty: Ty::Enum(name.clone()),
+            return self.resolve_enum_variant(
+                name,
+                index,
+                type_args,
+                args,
+                method_span,
                 span,
-            });
+                expected,
+            );
         }
 
         if let Expr::Ident(name, _) = receiver
@@ -5554,6 +5912,14 @@ impl<'a> FnCtx<'a> {
         let (owner, owner_kind) = match &receiver_hir.ty {
             Ty::Struct(name) => (name.clone(), "struct"),
             Ty::Enum(name) => (name.clone(), "enum"),
+            Ty::Generic(name, _) => (
+                name.clone(),
+                if self.struct_names.contains(name) {
+                    "struct"
+                } else {
+                    "enum"
+                },
+            ),
             other => {
                 self.diags.push(
                     Diagnostic::new(
@@ -5607,30 +5973,30 @@ impl<'a> FnCtx<'a> {
             return None;
         }
         let receiver_param = &sig.params[0];
-        let receiver_arg = if receiver_param.mode == ParamMode::Value {
-            if receiver_hir.ty != receiver_param.ty {
-                self.diags.push(
-                    Diagnostic::new(
-                        Code::Type,
-                        receiver_hir.span,
-                        format!(
-                            "receiver of method `{}` must be `{}`, found `{}`",
-                            sig.name,
-                            receiver_param.ty.display(),
-                            receiver_hir.ty.display()
-                        ),
-                    )
-                    .with_hint("no implicit conversions"),
-                );
-                return None;
-            }
-            receiver_hir
-        } else {
-            self.resolve_direct_arg(receiver, receiver_param, &sig.name)?
-        };
-        let mut all_args = Vec::with_capacity(args.len() + 1);
-        all_args.push(receiver_arg);
         if sig.type_params.is_empty() {
+            let receiver_arg = if receiver_param.mode == ParamMode::Value {
+                if receiver_hir.ty != receiver_param.ty {
+                    self.diags.push(
+                        Diagnostic::new(
+                            Code::Type,
+                            receiver_hir.span,
+                            format!(
+                                "receiver of method `{}` must be `{}`, found `{}`",
+                                sig.name,
+                                receiver_param.ty.display(),
+                                receiver_hir.ty.display()
+                            ),
+                        )
+                        .with_hint("no implicit conversions"),
+                    );
+                    return None;
+                }
+                receiver_hir
+            } else {
+                self.resolve_direct_arg(receiver, receiver_param, &sig.name)?
+            };
+            let mut all_args = Vec::with_capacity(args.len() + 1);
+            all_args.push(receiver_arg);
             for (arg_ast, param) in args.iter().zip(&sig.params[1..]) {
                 all_args.push(self.resolve_direct_arg(arg_ast, param, &sig.name)?);
             }
@@ -5649,18 +6015,64 @@ impl<'a> FnCtx<'a> {
         } else {
             self.resolve_explicit_type_args(type_args, &sig.type_params, &sig.name, "method", span)?
         };
+        let mut trial = subst.clone();
+        if unify_pattern(&receiver_param.ty, &receiver_hir.ty, &mut trial).is_err() {
+            let expected_ty = receiver_param.ty.substitute(&subst);
+            self.diags.push(
+                Diagnostic::new(
+                    Code::Type,
+                    receiver_hir.span,
+                    format!(
+                        "receiver of method `{}` must be `{}`, found `{}`",
+                        sig.name,
+                        expected_ty.display(),
+                        receiver_hir.ty.display()
+                    ),
+                )
+                .with_hint("no implicit conversions"),
+            );
+            return None;
+        }
+        subst = trial;
+        let receiver_ty = receiver_param.ty.substitute(&subst);
+        let receiver_arg = if receiver_param.mode == ParamMode::Value {
+            if receiver_hir.ty != receiver_ty {
+                self.diags.push(
+                    Diagnostic::new(
+                        Code::Type,
+                        receiver_hir.span,
+                        format!(
+                            "receiver of method `{}` must be `{}`, found `{}`",
+                            sig.name,
+                            receiver_ty.display(),
+                            receiver_hir.ty.display()
+                        ),
+                    )
+                    .with_hint("no implicit conversions"),
+                );
+                return None;
+            }
+            receiver_hir
+        } else {
+            let substituted = ParamSig {
+                name: receiver_param.name.clone(),
+                ty: receiver_ty,
+                mode: receiver_param.mode,
+                span: receiver_param.span,
+            };
+            self.resolve_direct_arg(receiver, &substituted, &sig.name)?
+        };
+        let mut all_args = Vec::with_capacity(args.len() + 1);
+        all_args.push(receiver_arg);
         for (arg_ast, param) in args.iter().zip(&sig.params[1..]) {
             all_args.push(self.resolve_generic_arg(arg_ast, param, &mut subst, &sig.name)?);
         }
         let ret_ty = self.finish_generic_call(&sig, &subst, span, &sig.name, "method")?;
-        let explicit = if type_args.is_empty() {
-            Vec::new()
-        } else {
-            sig.type_params
-                .iter()
-                .map(|param| subst[param].clone())
-                .collect()
-        };
+        let explicit: Vec<Ty> = sig
+            .type_params
+            .iter()
+            .map(|param| subst[param].clone())
+            .collect();
         Some(hir::Expr {
             kind: hir::ExprKind::Call {
                 callee: Callee::Function(id),
@@ -5678,7 +6090,7 @@ impl<'a> FnCtx<'a> {
                 .by_name
                 .get(&call.callee)
                 .is_some_and(|id| !self.sigs[*id as usize].type_params.is_empty());
-            if !generic_callee {
+            if !generic_callee && !self.struct_names.contains(&call.callee) {
                 let known = self.by_name.contains_key(&call.callee)
                     || self.extern_by_name.contains_key(&call.callee)
                     || self.struct_names.contains(&call.callee)
@@ -6137,6 +6549,18 @@ impl<'a> FnCtx<'a> {
                 let Some(def) = self.defs.struct_def(name) else {
                     return None;
                 };
+                let def = def.clone();
+                if !def.type_params.is_empty() {
+                    return self.resolve_struct_variant(name, &def, call, expected);
+                }
+                if !call.type_args.is_empty() {
+                    self.reject_type_args(
+                        &call.type_args,
+                        &format!("struct `{name}`"),
+                        call.callee_span,
+                    );
+                    return None;
+                }
                 if def.fields.len() != call.args.len() {
                     for arg in &call.args {
                         let _ = self.resolve_expr(arg, None);
@@ -6357,6 +6781,7 @@ impl<'a> FnCtx<'a> {
                 false,
                 self.struct_names,
                 self.enum_names,
+                self.type_arities,
                 &self.type_params,
                 self.diags,
             );
@@ -6560,14 +6985,11 @@ impl<'a> FnCtx<'a> {
         }
         let ret_ty =
             self.finish_generic_call(&sig, &subst, call.callee_span, &call.callee, "function")?;
-        let explicit = if call.type_args.is_empty() {
-            Vec::new()
-        } else {
-            sig.type_params
-                .iter()
-                .map(|param| subst[param].clone())
-                .collect()
-        };
+        let explicit: Vec<Ty> = sig
+            .type_params
+            .iter()
+            .map(|param| subst[param].clone())
+            .collect();
         Some(hir::Expr {
             kind: hir::ExprKind::Call {
                 callee: Callee::Function(id),
@@ -6758,6 +7180,7 @@ fn resolve_param_type(
     ann: &TypeAnn,
     struct_names: &HashSet<String>,
     enum_names: &HashSet<String>,
+    type_arities: &HashMap<String, usize>,
     type_params: &HashMap<String, Ty>,
     diags: &mut Vec<Diagnostic>,
 ) -> (Ty, ParamMode) {
@@ -6772,7 +7195,15 @@ fn resolve_param_type(
                 .with_hint("use a single `ref T` or `mut ref T` parameter"),
             );
         }
-        let ty = resolve_type_ann(inner, false, struct_names, enum_names, type_params, diags);
+        let ty = resolve_type_ann(
+            inner,
+            false,
+            struct_names,
+            enum_names,
+            type_arities,
+            type_params,
+            diags,
+        );
         let mode = if *mutable {
             ParamMode::MutRef
         } else {
@@ -6781,7 +7212,15 @@ fn resolve_param_type(
         (ty, mode)
     } else {
         (
-            resolve_type_ann(ann, false, struct_names, enum_names, type_params, diags),
+            resolve_type_ann(
+                ann,
+                false,
+                struct_names,
+                enum_names,
+                type_arities,
+                type_params,
+                diags,
+            ),
             ParamMode::Value,
         )
     }
@@ -6792,6 +7231,7 @@ fn resolve_type_ann(
     allow_ref: bool,
     struct_names: &HashSet<String>,
     enum_names: &HashSet<String>,
+    type_arities: &HashMap<String, usize>,
     type_params: &HashMap<String, Ty>,
     diags: &mut Vec<Diagnostic>,
 ) -> Ty {
@@ -6853,8 +7293,31 @@ fn resolve_type_ann(
                 Ty::Int
             }
             other if type_params.contains_key(other) => type_params[other].clone(),
-            other if struct_names.contains(other) => Ty::Struct(other.to_string()),
-            other if enum_names.contains(other) => Ty::Enum(other.to_string()),
+            other if struct_names.contains(other) || enum_names.contains(other) => {
+                let arity = type_arities.get(other).copied().unwrap_or(0);
+                if arity > 0 {
+                    let noun = if arity == 1 {
+                        "type argument"
+                    } else {
+                        "type arguments"
+                    };
+                    diags.push(
+                        Diagnostic::new(
+                            Code::Type,
+                            ann.span,
+                            format!("type `{other}` expects {arity} {noun}"),
+                        )
+                        .with_hint(format!("write `{other}[...]`")),
+                    );
+                }
+                if arity > 0 {
+                    Ty::Generic(other.to_string(), vec![Ty::Int; arity])
+                } else if struct_names.contains(other) {
+                    Ty::Struct(other.to_string())
+                } else {
+                    Ty::Enum(other.to_string())
+                }
+            }
             other => {
                 diags.push(
                     Diagnostic::new(
@@ -6872,7 +7335,15 @@ fn resolve_type_ann(
         TypeAnnKind::Generic { name, args } => {
             let mut resolved = Vec::new();
             for arg in args {
-                let ty = resolve_type_ann(arg, false, struct_names, enum_names, type_params, diags);
+                let ty = resolve_type_ann(
+                    arg,
+                    false,
+                    struct_names,
+                    enum_names,
+                    type_arities,
+                    type_params,
+                    diags,
+                );
                 if ty == Ty::None {
                     diags.push(
                         Diagnostic::new(
@@ -6954,32 +7425,67 @@ fn resolve_type_ann(
                     type_params[other].clone()
                 }
                 other if struct_names.contains(other) || enum_names.contains(other) => {
-                    diags.push(
-                        Diagnostic::new(
-                            Code::Type,
-                            ann.span,
-                            format!("type `{other}` does not take type arguments"),
-                        )
-                        .with_hint("generic structs and enums are not supported yet"),
-                    );
-                    if struct_names.contains(other) {
+                    let arity = type_arities.get(other).copied().unwrap_or(0);
+                    let is_struct = struct_names.contains(other);
+                    let fallback = if is_struct {
                         Ty::Struct(other.to_string())
                     } else {
                         Ty::Enum(other.to_string())
+                    };
+                    let generic_fallback = Ty::Generic(other.to_string(), vec![Ty::Int; arity]);
+                    if arity == 0 {
+                        diags.push(
+                            Diagnostic::new(
+                                Code::Type,
+                                ann.span,
+                                format!("type `{other}` does not take type arguments"),
+                            )
+                            .with_hint("remove the `[...]`"),
+                        );
+                        fallback
+                    } else if resolved.len() != arity {
+                        let noun = if arity == 1 {
+                            "type argument"
+                        } else {
+                            "type arguments"
+                        };
+                        diags.push(
+                            Diagnostic::new(
+                                Code::Type,
+                                ann.span,
+                                format!(
+                                    "type `{other}` expects {arity} {noun}, found {}",
+                                    args.len()
+                                ),
+                            )
+                            .with_hint(format!("pass every type argument for `{other}`")),
+                        );
+                        generic_fallback
+                    } else {
+                        Ty::Generic(other.to_string(), resolved)
                     }
                 }
                 other => {
                     diags.push(
                         Diagnostic::new(Code::Type, ann.span, format!("unknown type `{other}`"))
-                            .with_hint("expected `List[T]`, `Option[T]`, or `Result[T, E]`"),
+                            .with_hint(
+                                "expected `Int`, `Bool`, `Str`, `None`, `List[T]`, `Option[T]`, `Result[T, E]`, a struct, or an enum",
+                            ),
                     );
                     Ty::Int
                 }
             }
         }
         TypeAnnKind::Vector { elem, lanes } => {
-            let elem_ty =
-                resolve_type_ann(elem, false, struct_names, enum_names, type_params, diags);
+            let elem_ty = resolve_type_ann(
+                elem,
+                false,
+                struct_names,
+                enum_names,
+                type_arities,
+                type_params,
+                diags,
+            );
             let valid_elem = matches!(elem_ty, Ty::Int | Ty::Bool);
             if !valid_elem {
                 diags.push(
@@ -7011,8 +7517,15 @@ fn resolve_type_ann(
         }
         TypeAnnKind::Ref { mutable, inner } => {
             if allow_ref {
-                let inner_ty =
-                    resolve_type_ann(inner, false, struct_names, enum_names, type_params, diags);
+                let inner_ty = resolve_type_ann(
+                    inner,
+                    false,
+                    struct_names,
+                    enum_names,
+                    type_arities,
+                    type_params,
+                    diags,
+                );
                 return inner_ty;
             }
             diags.push(
@@ -7026,7 +7539,15 @@ fn resolve_type_ann(
                 )
                 .with_hint("references cannot be stored, returned, or used in fields/elements"),
             );
-            resolve_type_ann(inner, false, struct_names, enum_names, type_params, diags)
+            resolve_type_ann(
+                inner,
+                false,
+                struct_names,
+                enum_names,
+                type_arities,
+                type_params,
+                diags,
+            )
         }
     }
 }
@@ -7038,22 +7559,36 @@ fn check_type_cycles(
     enum_spans: &HashMap<String, Span>,
     diags: &mut Vec<Diagnostic>,
 ) {
+    #[allow(clippy::too_many_arguments)]
     fn visit_ty(
         ty: &Ty,
-        state: &mut HashMap<String, u8>,
+        subst: &HashMap<String, Ty>,
+        stack: &mut Vec<String>,
+        done: &mut HashSet<String>,
         reported: &mut HashSet<String>,
+        root: &str,
         structs: &[hir::StructDef],
         enums: &[hir::EnumDef],
         struct_spans: &HashMap<String, Span>,
         enum_spans: &HashMap<String, Span>,
         diags: &mut Vec<Diagnostic>,
     ) {
+        let ty = ty.substitute(subst);
         match ty {
-            Ty::List(_) | Ty::Vector(_, _) => {}
+            Ty::Int
+            | Ty::Bool
+            | Ty::Str
+            | Ty::None
+            | Ty::Param(_)
+            | Ty::Vector(_, _)
+            | Ty::List(_) => {}
             Ty::Option(inner) => visit_ty(
-                inner,
-                state,
+                &inner,
+                &HashMap::new(),
+                stack,
+                done,
                 reported,
+                root,
                 structs,
                 enums,
                 struct_spans,
@@ -7062,9 +7597,12 @@ fn check_type_cycles(
             ),
             Ty::Result(ok, err) => {
                 visit_ty(
-                    ok,
-                    state,
+                    &ok,
+                    &HashMap::new(),
+                    stack,
+                    done,
                     reported,
+                    root,
                     structs,
                     enums,
                     struct_spans,
@@ -7072,9 +7610,12 @@ fn check_type_cycles(
                     diags,
                 );
                 visit_ty(
-                    err,
-                    state,
+                    &err,
+                    &HashMap::new(),
+                    stack,
+                    done,
                     reported,
+                    root,
                     structs,
                     enums,
                     struct_spans,
@@ -7082,93 +7623,130 @@ fn check_type_cycles(
                     diags,
                 );
             }
-            Ty::Struct(name) => {
-                visit_named(
-                    name,
-                    true,
-                    state,
-                    reported,
-                    structs,
-                    enums,
-                    struct_spans,
-                    enum_spans,
-                    diags,
-                );
-            }
-            Ty::Enum(name) => {
-                visit_named(
-                    name,
-                    false,
-                    state,
-                    reported,
-                    structs,
-                    enums,
-                    struct_spans,
-                    enum_spans,
-                    diags,
-                );
-            }
-            Ty::Int | Ty::Bool | Ty::Str | Ty::None | Ty::Param(_) => {}
+            Ty::Struct(name) => visit_named(
+                &name,
+                &[],
+                stack,
+                done,
+                reported,
+                root,
+                structs,
+                enums,
+                struct_spans,
+                enum_spans,
+                diags,
+            ),
+            Ty::Enum(name) => visit_named(
+                &name,
+                &[],
+                stack,
+                done,
+                reported,
+                root,
+                structs,
+                enums,
+                struct_spans,
+                enum_spans,
+                diags,
+            ),
+            Ty::Generic(name, args) => visit_named(
+                &name,
+                &args,
+                stack,
+                done,
+                reported,
+                root,
+                structs,
+                enums,
+                struct_spans,
+                enum_spans,
+                diags,
+            ),
         }
     }
 
     #[allow(clippy::too_many_arguments)]
     fn visit_named(
         name: &str,
-        is_struct: bool,
-        state: &mut HashMap<String, u8>,
+        args: &[Ty],
+        stack: &mut Vec<String>,
+        done: &mut HashSet<String>,
         reported: &mut HashSet<String>,
+        root: &str,
         structs: &[hir::StructDef],
         enums: &[hir::EnumDef],
         struct_spans: &HashMap<String, Span>,
         enum_spans: &HashMap<String, Span>,
         diags: &mut Vec<Diagnostic>,
     ) {
-        match state.get(name).copied().unwrap_or(0) {
-            2 => return,
-            1 => {
-                if reported.insert(name.to_string()) {
-                    let span = struct_spans
-                        .get(name)
-                        .or_else(|| enum_spans.get(name))
-                        .copied()
-                        .unwrap_or(Span::new(1, 1));
-                    diags.push(
-                        Diagnostic::new(
-                            Code::Type,
-                            span,
-                            format!("recursive type `{name}` has infinite size"),
-                        )
-                        .with_hint(format!("break the cycle with `List[{name}]` (heap-backed)")),
-                    );
-                }
-                return;
+        let key = if args.is_empty() {
+            match structs.iter().find(|s| s.name == name) {
+                Some(_) => Ty::Struct(name.to_string()).mangle_key(),
+                None => Ty::Enum(name.to_string()).mangle_key(),
             }
-            _ => {}
+        } else {
+            Ty::Generic(name.to_string(), args.to_vec()).mangle_key()
+        };
+        if done.contains(&key) {
+            return;
         }
-        state.insert(name.to_string(), 1);
-        if is_struct {
-            if let Some(def) = structs.iter().find(|s| s.name == name) {
-                for field in &def.fields {
-                    visit_ty(
-                        &field.ty,
-                        state,
-                        reported,
-                        structs,
-                        enums,
-                        struct_spans,
-                        enum_spans,
-                        diags,
-                    );
-                }
+        if stack.contains(&key) {
+            if reported.insert(root.to_string()) {
+                let span = struct_spans
+                    .get(root)
+                    .or_else(|| enum_spans.get(root))
+                    .copied()
+                    .unwrap_or(Span::new(1, 1));
+                diags.push(
+                    Diagnostic::new(
+                        Code::Type,
+                        span,
+                        format!("recursive type `{root}` has infinite size"),
+                    )
+                    .with_hint(format!("break the cycle with `List[{root}]` (heap-backed)")),
+                );
+            }
+            return;
+        }
+        stack.push(key.clone());
+        if let Some(def) = structs.iter().find(|s| s.name == name) {
+            let def_subst: HashMap<String, Ty> = def
+                .type_params
+                .iter()
+                .cloned()
+                .zip(args.iter().cloned())
+                .collect();
+            for field in &def.fields {
+                visit_ty(
+                    &field.ty,
+                    &def_subst,
+                    stack,
+                    done,
+                    reported,
+                    root,
+                    structs,
+                    enums,
+                    struct_spans,
+                    enum_spans,
+                    diags,
+                );
             }
         } else if let Some(def) = enums.iter().find(|e| e.name == name) {
+            let def_subst: HashMap<String, Ty> = def
+                .type_params
+                .iter()
+                .cloned()
+                .zip(args.iter().cloned())
+                .collect();
             for variant in &def.variants {
                 for field in &variant.fields {
                     visit_ty(
                         field,
-                        state,
+                        &def_subst,
+                        stack,
+                        done,
                         reported,
+                        root,
                         structs,
                         enums,
                         struct_spans,
@@ -7178,17 +7756,32 @@ fn check_type_cycles(
                 }
             }
         }
-        state.insert(name.to_string(), 2);
+        stack.pop();
+        done.insert(key);
     }
 
-    let mut state = HashMap::new();
+    let mut done = HashSet::new();
     let mut reported = HashSet::new();
     for def in structs {
-        visit_named(
-            &def.name,
-            true,
-            &mut state,
+        let root_ty = if def.type_params.is_empty() {
+            Ty::Struct(def.name.clone())
+        } else {
+            Ty::Generic(
+                def.name.clone(),
+                def.type_params
+                    .iter()
+                    .map(|name| Ty::Param(name.clone()))
+                    .collect(),
+            )
+        };
+        let mut stack = Vec::new();
+        visit_ty(
+            &root_ty,
+            &HashMap::new(),
+            &mut stack,
+            &mut done,
             &mut reported,
+            &def.name,
             structs,
             enums,
             struct_spans,
@@ -7197,11 +7790,25 @@ fn check_type_cycles(
         );
     }
     for def in enums {
-        visit_named(
-            &def.name,
-            false,
-            &mut state,
+        let root_ty = if def.type_params.is_empty() {
+            Ty::Enum(def.name.clone())
+        } else {
+            Ty::Generic(
+                def.name.clone(),
+                def.type_params
+                    .iter()
+                    .map(|name| Ty::Param(name.clone()))
+                    .collect(),
+            )
+        };
+        let mut stack = Vec::new();
+        visit_ty(
+            &root_ty,
+            &HashMap::new(),
+            &mut stack,
+            &mut done,
             &mut reported,
+            &def.name,
             structs,
             enums,
             struct_spans,
@@ -7213,7 +7820,7 @@ fn check_type_cycles(
 
 fn user_owner(ty: &Ty) -> Option<String> {
     match ty {
-        Ty::Struct(name) | Ty::Enum(name) => Some(name.clone()),
+        Ty::Struct(name) | Ty::Enum(name) | Ty::Generic(name, _) => Some(name.clone()),
         _ => None,
     }
 }
@@ -10169,5 +10776,125 @@ mod tests {
             hir.functions[0].locals[0].kind,
             LocalKind::ParamRef { mutable: true }
         );
+    }
+
+    #[test]
+    fn monomorphizes_generic_structs_and_enums() {
+        let hir = resolve_str(
+            "struct Box[T]:\n    value: T\n\nstruct Pair[A, B]:\n    first: A\n    second: B\n\nenum Maybe[T]:\n    Some(T)\n    Empty\n\ndef Box.get[T](self: ref Box[T]) -> T:\n    return self.value.clone()\n\ndef make_pair[T](x: T, y: T) -> Pair[T, T]:\n    return Pair(x, y)\n\ndef maybe_or[T](self: ref Maybe[T], fallback: T) -> T:\n    match self.clone():\n        case Maybe.Some(v):\n            return v\n        case Maybe.Empty:\n            return fallback\n\ndef main():\n    b = Box(4)\n    print(b.get())\n    s = Box(\"x\" + \"\")\n    print(s.get())\n    p: Pair[Int, Bool] = Pair(1, True)\n    print(p.first)\n    q = make_pair(2, 3)\n    print(q.second)\n    m: Maybe[Int] = Maybe.Some(5)\n    print(maybe_or(m, 0))\n    e: Maybe[Int] = Maybe.Empty[Int]()\n    print(maybe_or(e, 1))\n    sm: Maybe[Str] = Maybe.Empty\n    print(maybe_or(sm, \"f\" + \"\"))\n",
+        )
+        .unwrap();
+        assert!(hir.functions.iter().all(|f| f.type_params.is_empty()));
+        assert!(hir.structs.iter().all(|s| s.type_params.is_empty()));
+        assert!(hir.enums.iter().all(|e| e.type_params.is_empty()));
+        let struct_names: Vec<&str> = hir.structs.iter().map(|s| s.name.as_str()).collect();
+        assert!(struct_names.contains(&"Box$I"));
+        assert!(struct_names.contains(&"Box$S"));
+        assert!(struct_names.contains(&"Pair$I$B"));
+        assert!(struct_names.contains(&"Pair$I$I"));
+        let enum_names: Vec<&str> = hir.enums.iter().map(|e| e.name.as_str()).collect();
+        assert!(enum_names.contains(&"Maybe$I"));
+        assert!(enum_names.contains(&"Maybe$S"));
+        let box_i = hir.structs.iter().find(|s| s.name == "Box$I").unwrap();
+        assert_eq!(box_i.fields[0].ty, Ty::Int);
+        let pair = hir.structs.iter().find(|s| s.name == "Pair$I$B").unwrap();
+        assert_eq!(pair.fields[0].ty, Ty::Int);
+        assert_eq!(pair.fields[1].ty, Ty::Bool);
+        let maybe_s = hir.enums.iter().find(|e| e.name == "Maybe$S").unwrap();
+        assert_eq!(maybe_s.variants[0].fields, vec![Ty::Str]);
+        let functions: Vec<(&str, &str)> = hir
+            .functions
+            .iter()
+            .map(|f| (f.name.as_str(), f.symbol.as_str()))
+            .collect();
+        for expected in [
+            "Box.get[Int]",
+            "Box.get[Str]",
+            "make_pair[Int]",
+            "maybe_or[Int]",
+            "maybe_or[Str]",
+        ] {
+            assert!(
+                functions.iter().any(|(name, _)| *name == expected),
+                "missing `{expected}` in {functions:?}"
+            );
+        }
+        for expected in [
+            "snake_fn_Box.get__I",
+            "snake_fn_Box.get__S",
+            "snake_fn_make_pair__I",
+            "snake_fn_maybe_or__I",
+            "snake_fn_maybe_or__S",
+        ] {
+            assert!(
+                functions.iter().any(|(_, symbol)| *symbol == expected),
+                "missing `{expected}` in {functions:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn diagnoses_invalid_generic_structs_and_enums() {
+        let cases: [(&str, Code, &str); 10] = [
+            (
+                "struct Box[T]:\n    value: T\n\ndef main():\n    a: Box = Box(1)\n",
+                Code::Type,
+                "type `Box` expects 1 type argument",
+            ),
+            (
+                "struct Box[T]:\n    value: T\n\ndef main():\n    a: Box[Int, Bool] = Box(1)\n",
+                Code::Type,
+                "type `Box` expects 1 type argument, found 2",
+            ),
+            (
+                "struct Node[T]:\n    next: Node[T]\n\ndef main():\n    return\n",
+                Code::Type,
+                "recursive type `Node` has infinite size",
+            ),
+            (
+                "struct Dup[T, T]:\n    value: T\n\ndef main():\n    return\n",
+                Code::Name,
+                "duplicate type parameter `T`",
+            ),
+            (
+                "struct Clash[Int]:\n    value: Int\n\ndef main():\n    return\n",
+                Code::Name,
+                "type parameter `Int` conflicts with a built-in or user type name",
+            ),
+            (
+                "struct Tag[T]:\n    value: Int\n\ndef main():\n    x = Tag(1)\n",
+                Code::Name,
+                "cannot infer type parameter `T` for generic struct `Tag`",
+            ),
+            (
+                "enum Maybe[T]:\n    Some(T)\n    Empty\n\ndef main():\n    x = Maybe.Empty\n",
+                Code::Name,
+                "cannot infer type parameter `T` for generic variant `Maybe.Empty`",
+            ),
+            (
+                "enum Maybe[T]:\n    Some(T)\n    Empty\n\ndef main():\n    x: Maybe[Int] = Maybe.Some(True)\n",
+                Code::Type,
+                "variant field has type `Bool`, expected `Int`",
+            ),
+            (
+                "struct Box[T]:\n    value: T\n\ndef Box.pick[T](self: ref Box[T], other: T) -> T:\n    return other\n\ndef main():\n    b = Box(1)\n    print(b.pick[Bool](True))\n",
+                Code::Type,
+                "receiver of method `Box.pick` must be `Box[Bool]`, found `Box[Int]`",
+            ),
+            (
+                "struct Box[T]:\n    value: T\n\ndef Box.op_add[T](self: ref Box[T], other: ref Box[T]) -> Box[T]:\n    return Box(self.value + other.value)\n\ndef main():\n    return\n",
+                Code::Name,
+                "generic operator method `Box.op_add` is not supported yet",
+            ),
+        ];
+        for (source, code, message) in cases {
+            let diags = resolve_str(source).unwrap_err();
+            assert!(
+                diags
+                    .iter()
+                    .any(|diag| diag.code == code && diag.message.contains(message)),
+                "missing {code:?} containing `{message}` in {diags:?}"
+            );
+        }
     }
 }

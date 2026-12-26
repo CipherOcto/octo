@@ -446,6 +446,14 @@ fn outline_expr_prec(expr: &Expr, min_prec: u8) -> String {
     }
 }
 
+fn outline_type_params(params: &[ast::TypeParam]) -> String {
+    if params.is_empty() {
+        return String::new();
+    }
+    let names: Vec<&str> = params.iter().map(|param| param.name.as_str()).collect();
+    format!("[{}]", names.join(", "))
+}
+
 fn render_outline(target: &str, program: &ast::Program) -> String {
     let mut out = String::new();
     out.push_str(&format!("file: {target}\n"));
@@ -482,7 +490,11 @@ fn render_outline(target: &str, program: &ast::Program) -> String {
         out.push_str("structs:\n");
         for decl in &program.structs {
             let visibility = if decl.visible { "pub " } else { "" };
-            out.push_str(&format!("  {visibility}struct {}:\n", decl.name));
+            out.push_str(&format!(
+                "  {visibility}struct {}{}:\n",
+                decl.name,
+                outline_type_params(&decl.type_params)
+            ));
             for field in &decl.fields {
                 out.push_str(&format!(
                     "    {}: {}\n",
@@ -496,7 +508,11 @@ fn render_outline(target: &str, program: &ast::Program) -> String {
         out.push_str("enums:\n");
         for decl in &program.enums {
             let visibility = if decl.visible { "pub " } else { "" };
-            out.push_str(&format!("  {visibility}enum {}:\n", decl.name));
+            out.push_str(&format!(
+                "  {visibility}enum {}{}:\n",
+                decl.name,
+                outline_type_params(&decl.type_params)
+            ));
             for variant in &decl.variants {
                 if variant.fields.is_empty() {
                     out.push_str(&format!("    {}\n", variant.name));
@@ -519,14 +535,7 @@ fn render_outline(target: &str, program: &ast::Program) -> String {
             }
             line.push_str("def ");
             line.push_str(&function.name);
-            if !function.type_params.is_empty() {
-                let names: Vec<&str> = function
-                    .type_params
-                    .iter()
-                    .map(|tp| tp.name.as_str())
-                    .collect();
-                line.push_str(&format!("[{}]", names.join(", ")));
-            }
+            line.push_str(&outline_type_params(&function.type_params));
             let params: Vec<String> = function
                 .params
                 .iter()

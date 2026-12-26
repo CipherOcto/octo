@@ -110,7 +110,7 @@ aborts on live allocations at normal `main` exit. Exit criteria are covered by
 `tests/ui/ownership_move_field`, `tests/ui/match_non_exhaustive`,
 `tests/oracle/m2_data`, `tests/oracle/m2_drops`, and
 `tests/oracle/m2_bounds`; heap cases exit 0 under the runtime leak counter.
-Struct methods and closures were deferred beyond M2; the later struct/enum method, associated-function, language/operator, proof-lite, Rust-interop, ABI, and acceleration slices are summarized in the milestone history below. Closures and wider user generics remain deferred.
+Struct methods and closures were deferred beyond M2; the later struct/enum method, associated-function, language/operator, proof-lite, Rust-interop, ABI, and acceleration slices are summarized in the milestone history below. Closures, traits, generic operator methods, and generic ABI signatures remain deferred.
 
 ## M3 — Contracts and proof-lite (complete, 2026-12-24)
 
@@ -229,8 +229,9 @@ here.
 | Post-M4 | Generic members and explicit call-site type arguments | D122, D123 |
 | Post-M4 | Permanent canonical document roles and audit gate | D124 |
 | Post-M4 | Research-backed forward-engineering design document and role | D125 |
+| Post-M4 | Generic user structs/enums and concrete monomorphization | D126 |
 
-## Future goals — direction and roadmap (D106–D125)
+## Future goals — direction and roadmap (D106–D126)
 
 Current state and D106 guardrails are recorded in `docs/decisions.md` D106;
 the post-M4 direction review is D107; external surveys and LLVM backend
@@ -285,18 +286,19 @@ semantics, tests, and measurements.
      deferred.
 3. **User-defined generics and monomorphization (D106; first slice
    implemented in D111; generic methods/associated functions in D122;
-   explicit call-site type arguments in D123).**
+   explicit call-site type arguments in D123; generic user structs/enums in
+   D126).**
    - Use the stable declaration/module identities and typed IR builder from
      steps 1–2 so monomorphization naming, cache keys, and cross-module
      linkage are not ad hoc.
    - Keep the D106 requirement list below; start with a decision and
      stage-appropriate tests before implementation.
-   - Implemented in D111/D122/D123: top-level generic functions, generic
-     instance methods/associated functions on concrete structs/enums, and
-     explicit call-site type arguments, all monomorphized into concrete HIR
-     with stable instance symbols and depth/instance budgets. Generic
-     structs/enums, generic operator methods, and traits/bounds remain
-     deferred.
+   - Implemented in D111/D122/D123/D126: top-level generic functions,
+     generic instance methods/associated functions, explicit call-site type
+     arguments, and user-declared generic structs/enums with concrete
+     monomorphized instances and stable symbols/depth/instance budgets.
+     Generic operator methods, traits/bounds, and generic exports/ABI
+     signatures remain deferred.
 4. **Gated staged meta-programming (D107; Level 1 implemented in D113).**
    - Level 1 (implemented in D113): top-level pure compile-time constants
      (`const NAME: Type = expr`, scalar `Int`/`Bool`/`Str`, checked
@@ -394,8 +396,11 @@ Before implementation, record a new decision covering:
 First slice (D111) implements only top-level generic functions and
 monomorphization, with concrete HIR for all downstream stages; D122 adds
 generic instance methods and associated functions on concrete structs/enums;
-D123 adds explicit call-site type arguments. The remaining items above stay
-open for later decisions.
+D123 adds explicit call-site type arguments; D126 adds user-declared generic
+structs/enums with concrete monomorphization, constructor/variant inference,
+and methods/associated functions on generic owners. Generic operator methods,
+traits/bounds, and generic ABI/export signatures stay open for later
+decisions.
 
 ### Language-level meta-programming (D107 direction; Level 1 D113)
 

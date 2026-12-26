@@ -1,0 +1,19 @@
+call main() | locals: (none)
+assign b = Box$I(4) | locals: b=Box$I(4)
+  call Box.get[Int](Box$I(4)) | locals: self=Box$I(4)
+  return 4 | locals: self=Box$I(4)
+print 4
+assign s = Box$S("hi") | locals: b=Box$I(4), s=Box$S("hi")
+  call Box.get[Str](Box$S("hi")) | locals: self=Box$S("hi")
+  return "hi" | locals: self=Box$S("hi")
+print "hi"
+assign m = Maybe$I.Some(5) | locals: b=Box$I(4), s=Box$S("hi"), m=Maybe$I.Some(5)
+  call maybe_or[Int](Maybe$I.Some(5), 0) | locals: self=Maybe$I.Some(5), fallback=0
+  assign v = 5 | locals: self=Maybe$I.Some(5), fallback=0, v=5
+  return 5 | locals: self=Maybe$I.Some(5), fallback=0, v=5
+print 5
+assign e = Maybe$I.Empty | locals: b=Box$I(4), s=Box$S("hi"), m=Maybe$I.Some(5), e=Maybe$I.Empty
+  call maybe_or[Int](Maybe$I.Empty, 7) | locals: self=Maybe$I.Empty, fallback=7
+  return 7 | locals: self=Maybe$I.Empty, fallback=7
+print 7
+return | locals: b=Box$I(4), m=Maybe$I.Some(5), e=Maybe$I.Empty

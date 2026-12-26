@@ -97,3 +97,29 @@ Observations:
   this slice deliberately leaves the single-module IR/cache path unchanged.
 - No performance budget is enforced; multi-module object reuse is verified by
   the invocation-count assertions in `modules.rs`, not by a timing budget.
+
+## 2026-12-26 — acceleration substrate: target/optimization profiles (D112)
+
+Host: same Ubuntu 20.04.6 x86-64 host (kernel 5.15, i9-9900K, Rust 1.96.0
+debug build, clang-19 19.1.7), 9 samples, fresh cache directory, fixture
+`examples/fib.snake`; `cargo test -p snake-cli --test baseline -- --ignored
+--nocapture`. Default `--opt 0`/`--cpu generic` flags are unchanged by D112,
+so this table is the post-D112 development-loop reference.
+
+| case | min (ms) | median (ms) | mean (ms) |
+| --- | ---: | ---: | ---: |
+| check | 1.05 | 1.09 | 1.10 |
+| emit-ir | 1.24 | 1.26 | 1.28 |
+| build-cold (`SNAKE_CACHE=0`) | 78.50 | 80.63 | 81.51 |
+| build-warm | 17.00 | 17.26 | 17.27 |
+| run-cold (`SNAKE_CACHE=0`) | 80.36 | 82.22 | 82.75 |
+| run-warm | 17.12 | 17.44 | 17.49 |
+
+Observations:
+
+- Default dev-loop timings stay within run-to-run noise of the D110 table;
+  selecting `--opt`/`--cpu` is opt-in and does not change the default command
+  line or IR text.
+- Cache isolation between profiles is verified behaviorally by
+  `crates/cli/tests/accel.rs` (`--opt 0` and `--opt 2` produce two `exe-`
+  entries); optimized runtime speed is not claimed or budgeted here.

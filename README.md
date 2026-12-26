@@ -340,7 +340,13 @@ per code-bearing module (D110). Top-level generic functions
 (`def f[T](...)`) infer type arguments from values/references and expected
 results and are monomorphized into concrete functions with stable
 `<template_symbol>__<mangle>` symbols (D111); generic structs/enums/methods
-and traits remain deferred. Full decisions are in
+and traits remain deferred. D112 adds an acceleration substrate: `build`/`run`
+accept opt-in `--opt <0|1|2|3|s|z>` and `--cpu <generic|native|x86-64-v2|v3|v4|wasm-simd128>`
+profiles (defaults stay `-O0 -g` native and `-O0` wasm, with profile flags
+isolated in cache keys), and the typed textual LLVM IR model gains vector
+types and lane instructions as the SIMD foundation; language SIMD, execution
+parallelism, and GPU/Burn-style features remain staged behind later decisions.
+Full decisions are in
 [docs/decisions.md](docs/decisions.md).
 
 ## Start here
@@ -350,7 +356,7 @@ and traits remain deferred. Full decisions are in
    post-M4 directions.
 3. [docs/design.md](docs/design.md) — language, pipeline, toolchain, and
    deliberate non-goals.
-4. [docs/decisions.md](docs/decisions.md) — decision audit trail (D001–D111).
+4. [docs/decisions.md](docs/decisions.md) — decision audit trail (D001–D112).
 5. [docs/plan.md](docs/plan.md) — milestones with exit criteria.
 6. [docs/research-notes.md](docs/research-notes.md) — what was learned from the
    Blood, Rattle, Ahsare, and Rust sibling exploration that shaped the design.

@@ -4678,3 +4678,93 @@ Solution implemented in the driver/compiler:
   the Ubuntu 20.04 host with 96 compiler unit tests, 116 UI cases, 23 run
   cases, oracle 36, trace 20, prove 97, and all CLI/interop/wasm/devtool
   suites (`docs/ci-matrix.md`).
+
+## D112 — Acceleration substrate: target/optimization profiles and typed SIMD IR primitives — 2026-12-26 — accepted
+
+- **Motivation and forward-engineering direction:** keep the canonical
+  `tokens → AST → resolve/types → typed HIR → borrow → owner lowering → MIR →
+  LLVM IR text → clang` pipeline unchanged while laying the substrate for
+  vectorization/SIMD, execution parallelism, and later GPU/Burn-style
+  acceleration. The track is staged and each later slice needs its own
+  decision:
+  1. **D112 (this slice):** central target/CPU/optimization profile, opt-in
+     driver flags with cache isolation, typed textual LLVM vector/lane
+     primitives, and measured dev-loop timings. No language syntax changes.
+  2. **Next (SIMD surface):** first-class fixed-width integer vectors with
+     Blood-inspired lane operations/intrinsics, resolver/HIR/MIR/interpreter
+     parity, proof-lite behavior, IR snapshot coverage, and opt-in target
+     feature gating; built on `Type::Vector`/lane instructions rather than a
+     second lowering path. C/native/rust ABI mappings stay rejected until
+     explicitly decided.
+  3. **Next (execution parallelism):** an explicit shared-memory/ownership
+     model, thread/synchronization surface, deterministic trace/interpreter
+     behavior, and allocator/printing synchronization in the runtime. The
+     default program stays single-threaded; atomics already used by runtime
+     allocation counters are not a public threading contract.
+  4. **Later (GPU/Burn-style):** tensor/float/shape/device typing and an
+     external runtime/FFI or explicit backend decision. No float/tensor
+     syntax, GPU LLVM target wiring, or third-party acceleration dependency is
+     introduced by D112.
+- **Target/optimization profile (new):** `crates/compiler/src/target.rs`
+  centralizes target kind (`native`, `wasm32-unknown-unknown`), optimization
+  level (`0`, `1`, `2`, `3`, `s`, `z`), and CPU profile (`generic`, `native`,
+  `x86-64-v2`, `x86-64-v3`, `x86-64-v4`, `wasm-simd128`). `TargetProfile`
+  validates CPU/target compatibility and renders the ordered Clang flags:
+  - native default remains exactly `-O0 -g`; other native levels pass
+    `-O<level>` without `-g`; CPU choices add `-march=native` or
+    `-march=x86-64-v{2,3,4}`;
+  - wasm default remains exactly `-O0` (driver adds `-nostdlib`); CPU choice
+    `wasm-simd128` adds `-msimd128`.
+  All driver compile paths (single-module executables, module objects,
+  multi-module links, libraries, wasm, generated Rust crates) take the
+  profile; existing public wrappers keep the default native/wasm profile and
+  new `_with_profile` functions accept an explicit one. Compile flags are
+  already hashed into executable/module object cache keys, so profiles never
+  share cache entries and the default cache format/keys are unchanged.
+- **CLI surface:** `build` and `run` accept `--opt <level>` and
+  `--cpu <profile>` (documented in `--help`, repeat/parse errors exit 2,
+  target/CPU mismatches exit 2). `emit`, `check`, `trace`, `test`, `prove`,
+  and `fmt` do not accept them. No `SNAKE_OPT`/`SNAKE_CPU` environment
+  variables, LTO/PGO, `-C target-cpu` attribute emission in textual IR, or
+  new public subcommand is added.
+- **Optimized wasm driver detail:** for optimized wasm builds (`--opt` other
+  than `0`), the driver compiles the IR to an object with the selected
+  profile and links it at `-O0`. On this host the Clang wasm link driver at
+  `-O2`/`-O3` invokes an external `wasm-opt` (Binaryen 91) that rejects
+  LLVM-emitted `v128.const`; compiling with LLVM's own `-O2`/`-O3` and linking
+  at `-O0` avoids that host-tool bug while preserving the requested LLVM
+  optimization. The default `-O0` wasm path remains the original single
+  invocation.
+- **Typed LLVM IR SIMD foundation:** `crates/compiler/src/llvm_ir/ir.rs`
+  gains `Type::Vector(lanes, element)` printed as `<N x T>`, additional
+  integer/vector `BinaryOp`s (`sub`, `mul`, `or`, `shl`, `lshr`, `ashr`), and
+  `ExtractElement`/`InsertElement` lane instructions with constructors and
+  printing. The new model surface is currently covered by unit tests and
+  marked `#[allow(dead_code)]` where the default pipeline does not yet emit
+  it; default textual IR snapshots are unchanged. It is the single typed
+  destination for the next SIMD lowering slice, not a second backend.
+- **Tests (measured 2026-12-26):** `target.rs` unit tests cover default
+  native/wasm flags, opt/CPU flag rendering, and validation; the IR printer
+  test covers vector types, vector arithmetic/comparison, and lane
+  extract/insert (99 compiler unit tests total). New
+  `crates/cli/tests/accel.rs` (5 tests) covers help advertising, `--opt`
+  levels plus `--cpu native` execution, native `--opt 3 --cpu x86-64-v3`
+  build, optimized wasm + `wasm-simd128` build and Node host ABI execution,
+  usage errors (missing/unknown/duplicate profiles and target/CPU mismatch),
+  and distinct cache entries for `--opt 0` vs `--opt 2`. The `m0.rs` help
+  assertion includes the new flags.
+- **Benchmarks:** a dated 2026-12-26 baseline table for the default dev loop
+  is appended to `docs/benchmarks.md`; no timing budget is enforced.
+- **Not changed / deferred:** language-level SIMD types/lane syntax/intrinsics
+  or auto-vectorization guarantees, language floats/tensors, threads/parallel
+  runtime APIs, GPU/Burn integration, LTO/PGO, `--opt`/`--cpu` on commands
+  other than `build`/`run`, environment-variable profile overrides, and
+  target-attribute text in default IR snapshots. `docs/design.md` non-goals
+  and `docs/plan.md` now record the staged acceleration direction.
+- **Verification (measured after implementation):** `cargo test -p
+  snake-compiler` passes 99 unit tests; `snake-dev audit`, `counts --check`,
+  and `refresh --check` are clean; `./scripts/ci.sh clang-19` and
+  `./scripts/ci.sh clang-20 clang-23` pass all three full workspace legs on
+  the Ubuntu 20.04 host (99 compiler unit tests, 116 UI cases, 23 run cases,
+  oracle 36, trace 20, prove 97, and all CLI/interop/wasm/devtool suites
+  including the new `accel.rs` tests).

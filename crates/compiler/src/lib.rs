@@ -29,6 +29,7 @@ pub mod parser;
 pub mod prove;
 pub mod resolve;
 pub mod rust_crate;
+pub mod target;
 pub mod trap;
 
 use std::collections::HashMap;

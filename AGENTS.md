@@ -194,6 +194,17 @@ silently drift.
   structs/enums remain rejected. Do not add explicit call-site type arguments,
   traits/bounds, generic structs/enums/methods, or generic ABI signatures
   without a new recorded decision and tests.
+- **Acceleration substrate (D112):** target/CPU/optimization selection lives
+  in `crates/compiler/src/target.rs` (`TargetProfile`); defaults remain native
+  `-O0 -g` and wasm `-O0` (+ `-nostdlib`), and opt-in `--opt
+  <0|1|2|3|s|z>` / `--cpu <generic|native|x86-64-v2|v3|v4|wasm-simd128>` on
+  `build`/`run` are validated per target and hashed into cache keys. The typed
+  textual IR model includes vector types (`<N x T>`), extra binary ops, and
+  lane extract/insert instructions as the SIMD foundation with no language
+  surface yet. Do not add language-level SIMD/float/tensor types or intrinsics,
+  threads/parallel runtime APIs, GPU/Burn integration, LTO/PGO, or
+  profile-override environment variables without a new recorded decision and
+  tests; keep the default dev profile fast and default IR snapshots unchanged.
 - **One interpreter, no second semantics.** The trace interpreter consumes the
   same typed HIR and enforces the same overflow, bounds, and contract checks.
   Native execution is the source of truth; the interpreter exists for
@@ -220,14 +231,17 @@ silently drift.
   no Bazel. Runtime is a `#![no_std]` Rust staticlib with `panic = "abort"` and
   a C ABI (`extern "C"`), linked by Clang. Port the runtime to the new language
   only after the language stabilizes.
-- **Generics and meta-programming status (D106, D107, D108, D109, D110, D111):** built-in
+- **Generics, meta-programming, and acceleration status (D106, D107, D108,
+  D109, D110, D111, D112):** built-in
   `List[T]`/`Option[T]`/`Result[T, E]` generics and top-level generic
   functions with monomorphization (D111) exist; generic structs/enums/methods,
   explicit call-site type arguments, and traits/bounds remain future work
   ordered after named modules/separate compilation (D107; named
   module/visibility/stable symbols are implemented in D109, and separate
   compilation/module object caching for multi-module native executables in
-  D110, generic functions in D111), and language-level meta-programming
+  D110, generic functions in D111), the acceleration substrate (target/CPU/opt
+  profiles plus typed SIMD IR primitives) is implemented in D112 with language
+  SIMD/parallelism/GPU tracks gated behind later decisions, and language-level meta-programming
   (macros/`comptime`/reflection/derives/syntax extensions) is a gated future
   direction with no syntax/evaluator until a new decision (D107: typed
   staged evaluator, hygiene/provenance, budgets/capabilities, inspectable

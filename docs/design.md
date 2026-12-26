@@ -222,6 +222,10 @@ def main():
   functions, explicit call-site type arguments, traits/bounds, and generic
   exports remain deferred; current status and forward-engineering guardrails
   are recorded in D106, and the post-M4 order is in D107.
+- D112 adds no language-level float, SIMD vector, tensor, or device types.
+  Acceleration currently consists of opt-in target/CPU/optimization profiles
+  plus typed LLVM vector/lane primitives; language SIMD, execution
+  parallelism, and GPU/Burn-style features are staged behind later decisions.
 - `print` is a builtin intrinsic, resolved by the checker and lowered to
   runtime calls. It takes exactly one `Int`, `Bool`, or `Str` argument and
   appends a trailing newline; `Bool` prints as `true`/`false` (D002, D009).
@@ -777,8 +781,19 @@ source(s) + imports/prelude
 - Driver resolution order: `SNAKE_CLANG`, then `clang-19`, then a clear
   error. A future LLVM version is selected through the same variable and must
   pass the IR test suite.
-- Default compile modes: development uses `-O0 -g`; release uses `-O2` (or
-  `-O3` once measured). Linking flags are hidden behind the driver.
+- Target/optimization profiles (D112): `crates/compiler/src/target.rs`
+  centralizes target kind, optimization level, and CPU profile. Defaults are
+  unchanged: native `build`/`run` uses `-O0 -g`, freestanding wasm uses `-O0`
+  plus `-nostdlib`, and no CPU-specific flags are passed. `build`/`run` accept
+  opt-in `--opt <0|1|2|3|s|z>` (non-default levels use `-O<n>` without `-g`)
+  and `--cpu <generic|native|x86-64-v2|x86-64-v3|x86-64-v4|wasm-simd128>`;
+  CPU choices are validated per target and render `-march=...` on native or
+  `-msimd128` on wasm. Compile flags are part of every native executable and
+  module object cache key, so profiles are cache-isolated. Optimized wasm
+  builds compile IR to an object with the selected flags and link at `-O0` to
+  avoid the host Clang driver's external old `wasm-opt` post-link step; the
+  default `-O0` wasm path is a single invocation. No LTO/PGO or
+  environment-variable profile overrides are implemented.
 - Warm native executable cache (D030): native `build`/`run` without `--link`
   look up a content-addressed executable keyed by a 128-bit local digest over
   the cache format version, emitted textual IR, resolved Clang path and
@@ -817,9 +832,11 @@ source(s) + imports/prelude
 - Freestanding WASM target (D029): `build --library --target
   wasm32-unknown-unknown` (alias `wasm32`) emits the same textual IR with
   `target triple = "wasm32-unknown-unknown"` (no hardcoded datalayout; Clang
-  supplies its pinned target layout) and compiles it through `clang-19
-  --target=wasm32-unknown-unknown -O0 -nostdlib`, which drives `wasm-ld`
-  (`-Wl,--no-entry -Wl,--export-memory` plus explicit runtime exports). The
+  supplies its pinned target layout) and, by default, compiles it through
+  `clang-19 --target=wasm32-unknown-unknown -O0 -nostdlib`, which drives
+  `wasm-ld` (`-Wl,--no-entry -Wl,--export-memory` plus explicit runtime
+  exports). D112 opt-in `--opt`/`--cpu wasm-simd128` profiles are documented
+  in §5. The
   module is zero-import: `export "C"` wrappers carry
   `"wasm-export-name"="<name>"` and are anchored in `@llvm.used`; runtime
   exports are `snake_alloc`, `snake_free`, and `snake_runtime_finish`. Extern
@@ -865,6 +882,10 @@ source(s) + imports/prelude
   C/Rust ABI classification path shared with the resolver; `llvm_version.rs`
   gates Clang/LLVM versions `[19.0.0, 24.0.0)` and required textual features
   in the driver. No LLVM C API binding, JIT, or second backend is added.
+  D112 extends the typed IR model with vector types (`<N x T>`), additional
+  integer/vector binary ops, and `extractelement`/`insertelement` lane
+  instructions as the SIMD foundation; default IR text is unchanged until a
+  language SIMD slice uses them.
 - Module symbol identity (D109): modules are separate scopes for `pub`
   top-level names, while user type names remain program-global. HIR/MIR
   `Function` carries `module` and `symbol`; entry-module functions keep
@@ -1005,18 +1026,24 @@ path in trap strings) and snapshotted exactly.
 - Self-hosting the compiler or runtime early.
 - Async, traits/macros, rich stdlib, package registry, formatter reflow/config
   polish, general C FFI beyond the narrow Rust/C-ABI and pinned native Rust ABI bridge
-  in §3.5, GPU/AI features; language-level meta-programming (macros,
+  in §3.5; language-level meta-programming (macros,
   `comptime`/const evaluation, reflection, derives, syntax extensions) is a
   gated future direction with no syntax/evaluator until a new decision (D107);
   user-defined generics are an unscheduled future goal (D106), closures, traits,
   overloadable built-in types, reverse in-place or reverse unary operator
   methods, field/list-element targets for overloaded compound operators,
-  tuple/pattern destructuring, and custom indexing. WASI,
+  tuple/pattern destructuring, and custom indexing. Language-level floats,
+  SIMD vectors, tensors, threads/parallel runtime APIs, and GPU/AI features
+  remain out of scope for the prototype; D112 establishes a staged
+  acceleration direction with opt-in target/optimization profiles and typed
+  SIMD IR primitives, while later SIMD surface, execution-parallelism, and
+  GPU/Burn-style tracks require their own decisions. WASI,
   standalone
   wasm executables/`@main`/stdout, host
-  imports or wasm-bindgen-style JS glue, multi-value/SIMD/LTO wasm tuning,
-  and the native Rust ABI on wasm are deferred beyond the freestanding wasm32
-  library slice (D029). Manifest-driven Cargo automation, a first-party ABI
+  imports or wasm-bindgen-style JS glue, multi-value/LTO/size tuning, language
+  SIMD, and the native Rust ABI on wasm are deferred beyond the freestanding
+  wasm32 library slice (D029); the compile-time `--cpu wasm-simd128` profile
+  flag is available from D112. Manifest-driven Cargo automation, a first-party ABI
   crate, callbacks/threads, fallible error conventions, and richer ABI types
   (beyond C-ABI lists of `Int`/`Bool`/`Str`, recursively nested lists, scalar
   `Option[Int]`/`Option[Bool]`, affine `Option[Str]`, affine
@@ -1398,6 +1425,11 @@ Resolved as post-M4 direction (rationale in `docs/decisions.md`):
   generic functions with resolver-time monomorphization are implemented in
   D111 (concrete HIR feeds borrowing, drops, MIR, interpreter, proof-lite,
   and LLVM unchanged; template contract spans/text are preserved).
+- D112 records the staged acceleration direction and implements its first
+  slice: central target/CPU/optimization profiles (`--opt`/`--cpu` on
+  `build`/`run`, cache-isolated flags, unchanged default dev/wasm flags) and
+  typed textual IR vector/lane primitives; language SIMD, execution
+  parallelism, and GPU/Burn-style tracks remain gated by later decisions.
 - Order module boundaries before user generics; track staged
   meta-programming as a gated future direction with typed/hygienic/budgeted
   evaluation and measurable token/task gates; reject LLVM C API bindings,

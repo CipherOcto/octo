@@ -26,8 +26,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-/// Compile flags used in M0 development builds (see docs/design.md §5).
-const CLANG_COMPILE_FLAGS: [&str; 2] = ["-O0", "-g"];
+use crate::target::{OptLevel, TargetKind, TargetProfile};
 
 /// Runtime symbols exported to Rust shared libraries linked into a snake
 /// executable. Kept in sync with `runtime_core.rs` and the IR declarations in
@@ -211,54 +210,80 @@ fn cache_digest(parts: &[&[u8]]) -> String {
     )
 }
 
-fn module_object_cache_key(ir: &str, clang: &str, clang_version: &str) -> String {
-    let mut parts: Vec<&[u8]> = vec![
-        MODULE_OBJ_CACHE_FORMAT.as_bytes(),
-        ir.as_bytes(),
-        clang.as_bytes(),
-        clang_version.as_bytes(),
+fn module_object_cache_key(
+    ir: &str,
+    clang: &str,
+    clang_version: &str,
+    profile: TargetProfile,
+) -> String {
+    let mut parts: Vec<Vec<u8>> = vec![
+        MODULE_OBJ_CACHE_FORMAT.as_bytes().to_vec(),
+        ir.as_bytes().to_vec(),
+        clang.as_bytes().to_vec(),
+        clang_version.as_bytes().to_vec(),
     ];
-    for flag in CLANG_COMPILE_FLAGS {
-        parts.push(flag.as_bytes());
+    for flag in profile.clang_flags() {
+        parts.push(flag.into_bytes());
     }
-    cache_digest(&parts)
+    let refs: Vec<&[u8]> = parts.iter().map(Vec::as_slice).collect();
+    cache_digest(&refs)
 }
 
 fn module_exe_cache_key(
     modules: &[(String, String)],
     clang: &str,
     clang_version: &str,
+    profile: TargetProfile,
 ) -> Result<String, String> {
     let runtime = runtime_cache_identity()?;
-    let mut parts: Vec<&[u8]> = vec![
-        MODULE_EXE_CACHE_FORMAT.as_bytes(),
-        clang.as_bytes(),
-        clang_version.as_bytes(),
-        runtime.as_slice(),
+    let mut parts: Vec<Vec<u8>> = vec![
+        MODULE_EXE_CACHE_FORMAT.as_bytes().to_vec(),
+        clang.as_bytes().to_vec(),
+        clang_version.as_bytes().to_vec(),
+        runtime,
     ];
-    for flag in CLANG_COMPILE_FLAGS {
-        parts.push(flag.as_bytes());
+    for flag in profile.clang_flags() {
+        parts.push(flag.into_bytes());
     }
     for (name, ir) in modules {
-        parts.push(name.as_bytes());
-        parts.push(ir.as_bytes());
+        parts.push(name.as_bytes().to_vec());
+        parts.push(ir.as_bytes().to_vec());
     }
-    Ok(cache_digest(&parts))
+    let refs: Vec<&[u8]> = parts.iter().map(Vec::as_slice).collect();
+    Ok(cache_digest(&refs))
 }
 
-fn exe_cache_key(ir: &str, clang: &str, clang_version: &str) -> Result<String, String> {
+fn exe_cache_key(
+    ir: &str,
+    clang: &str,
+    clang_version: &str,
+    profile: TargetProfile,
+) -> Result<String, String> {
     let runtime = runtime_cache_identity()?;
-    let mut parts: Vec<&[u8]> = vec![
-        EXE_CACHE_FORMAT.as_bytes(),
-        ir.as_bytes(),
-        clang.as_bytes(),
-        clang_version.as_bytes(),
-        runtime.as_slice(),
+    let mut parts: Vec<Vec<u8>> = vec![
+        EXE_CACHE_FORMAT.as_bytes().to_vec(),
+        ir.as_bytes().to_vec(),
+        clang.as_bytes().to_vec(),
+        clang_version.as_bytes().to_vec(),
+        runtime,
     ];
-    for flag in CLANG_COMPILE_FLAGS {
-        parts.push(flag.as_bytes());
+    for flag in profile.clang_flags() {
+        parts.push(flag.into_bytes());
     }
-    Ok(cache_digest(&parts))
+    let refs: Vec<&[u8]> = parts.iter().map(Vec::as_slice).collect();
+    Ok(cache_digest(&refs))
+}
+
+fn require_target(profile: TargetProfile, expected: TargetKind, what: &str) -> Result<(), String> {
+    if profile.target == expected {
+        Ok(())
+    } else {
+        Err(format!(
+            "internal error: {what} requires a {} target profile, found {}",
+            expected.as_str(),
+            profile.target.as_str()
+        ))
+    }
 }
 
 /// Return a cached native executable for `ir`, compiling it on a cache miss.
@@ -271,11 +296,22 @@ fn exe_cache_key(ir: &str, clang: &str, clang_version: &str) -> Result<String, S
 /// `SNAKE_RUNTIME` archive), Clang path/version, and compile flags, and are
 /// stored atomically under the cache root (D030).
 pub fn cached_exe(ir: &str) -> Result<Option<PathBuf>, String> {
+    cached_exe_with_profile(ir, TargetProfile::native())
+}
+
+/// Like [`cached_exe`] with an explicit D112 target/optimization profile.
+/// Compile flags participate in the cache key, so profiles are isolated.
+pub fn cached_exe_with_profile(
+    ir: &str,
+    profile: TargetProfile,
+) -> Result<Option<PathBuf>, String> {
+    require_target(profile, TargetKind::Native, "native executable cache")?;
+    profile.validate()?;
     let Some(root) = exe_cache_root()? else {
         return Ok(None);
     };
     let (clang, clang_version) = resolve_clang_info()?;
-    let key = exe_cache_key(ir, &clang, &clang_version)?;
+    let key = exe_cache_key(ir, &clang, &clang_version, profile)?;
     std::fs::create_dir_all(&root).map_err(|error| {
         format!(
             "cannot create executable cache directory `{}`: {error}",
@@ -288,7 +324,7 @@ pub fn cached_exe(ir: &str) -> Result<Option<PathBuf>, String> {
     }
     let counter = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
     let temporary = root.join(format!(".tmp-{}-{key}-{counter}", std::process::id()));
-    if let Err(error) = compile_ll_to_exe_with_links_uncached(ir, &temporary, &[]) {
+    if let Err(error) = compile_ll_to_exe_with_links_uncached(ir, &temporary, &[], profile) {
         let _ = std::fs::remove_file(&temporary);
         return Err(error);
     }
@@ -335,12 +371,24 @@ pub fn compile_ll_to_exe_with_links(
     output: &Path,
     links: &[PathBuf],
 ) -> Result<(), String> {
+    compile_ll_to_exe_with_links_profile(ir, output, links, TargetProfile::native())
+}
+
+/// Like [`compile_ll_to_exe_with_links`] with an explicit D112 profile.
+pub fn compile_ll_to_exe_with_links_profile(
+    ir: &str,
+    output: &Path,
+    links: &[PathBuf],
+    profile: TargetProfile,
+) -> Result<(), String> {
+    require_target(profile, TargetKind::Native, "native executable")?;
+    profile.validate()?;
     if links.is_empty()
-        && let Some(cached) = cached_exe(ir)?
+        && let Some(cached) = cached_exe_with_profile(ir, profile)?
     {
         return install_cached_exe(&cached, output);
     }
-    compile_ll_to_exe_with_links_uncached(ir, output, links)
+    compile_ll_to_exe_with_links_uncached(ir, output, links, profile)
 }
 
 fn install_cached_exe(cached: &Path, output: &Path) -> Result<(), String> {
@@ -369,11 +417,21 @@ fn install_cached_exe(cached: &Path, output: &Path) -> Result<(), String> {
 /// changed entry module reuses unchanged imported-module objects. Returns
 /// `Ok(None)` when caching is disabled.
 pub fn cached_module_exe(modules: &[(String, String)]) -> Result<Option<PathBuf>, String> {
+    cached_module_exe_with_profile(modules, TargetProfile::native())
+}
+
+/// Like [`cached_module_exe`] with an explicit D112 profile.
+pub fn cached_module_exe_with_profile(
+    modules: &[(String, String)],
+    profile: TargetProfile,
+) -> Result<Option<PathBuf>, String> {
+    require_target(profile, TargetKind::Native, "module executable cache")?;
+    profile.validate()?;
     let Some(root) = exe_cache_root()? else {
         return Ok(None);
     };
     let (clang, clang_version) = resolve_clang_info()?;
-    let key = module_exe_cache_key(modules, &clang, &clang_version)?;
+    let key = module_exe_cache_key(modules, &clang, &clang_version, profile)?;
     std::fs::create_dir_all(&root).map_err(|error| {
         format!(
             "cannot create executable cache directory `{}`: {error}",
@@ -393,6 +451,7 @@ pub fn cached_module_exe(modules: &[(String, String)]) -> Result<Option<PathBuf>
         Some(&root),
         &clang,
         &clang_version,
+        profile,
     ) {
         let _ = std::fs::remove_file(&temporary);
         return Err(error);
@@ -421,16 +480,40 @@ pub fn compile_modules_to_exe_with_links(
     output: &Path,
     links: &[PathBuf],
 ) -> Result<(), String> {
+    compile_modules_to_exe_with_links_profile(modules, output, links, TargetProfile::native())
+}
+
+/// Like [`compile_modules_to_exe_with_links`] with an explicit D112 profile.
+pub fn compile_modules_to_exe_with_links_profile(
+    modules: &[(String, String)],
+    output: &Path,
+    links: &[PathBuf],
+    profile: TargetProfile,
+) -> Result<(), String> {
+    require_target(
+        profile,
+        TargetKind::Native,
+        "native multi-module executable",
+    )?;
+    profile.validate()?;
     if modules.is_empty() {
         return Err("internal error: no modules to compile".to_string());
     }
     if links.is_empty()
-        && let Some(cached) = cached_module_exe(modules)?
+        && let Some(cached) = cached_module_exe_with_profile(modules, profile)?
     {
         return install_cached_exe(&cached, output);
     }
     let (clang, clang_version) = resolve_clang_info()?;
-    compile_modules_to_exe_at(modules, output, links, None, &clang, &clang_version)
+    compile_modules_to_exe_at(
+        modules,
+        output,
+        links,
+        None,
+        &clang,
+        &clang_version,
+        profile,
+    )
 }
 
 struct ModuleObjects {
@@ -453,8 +536,9 @@ fn compile_modules_to_exe_at(
     cache_root: Option<&Path>,
     clang: &str,
     clang_version: &str,
+    profile: TargetProfile,
 ) -> Result<(), String> {
-    let objects = build_module_objects(modules, cache_root, clang, clang_version)?;
+    let objects = build_module_objects(modules, cache_root, clang, clang_version, profile)?;
     let result = link_objects(&objects.paths, output, links, clang);
     objects.cleanup();
     result
@@ -465,6 +549,7 @@ fn build_module_objects(
     cache_root: Option<&Path>,
     clang: &str,
     clang_version: &str,
+    profile: TargetProfile,
 ) -> Result<ModuleObjects, String> {
     let mut objects = ModuleObjects {
         paths: Vec::with_capacity(modules.len()),
@@ -472,7 +557,7 @@ fn build_module_objects(
     };
     for (name, ir) in modules {
         if let Some(root) = cache_root {
-            let key = module_object_cache_key(ir, clang, clang_version);
+            let key = module_object_cache_key(ir, clang, clang_version, profile);
             let target = root.join(format!("obj-{key}"));
             if target.is_file() {
                 objects.paths.push(target);
@@ -480,7 +565,7 @@ fn build_module_objects(
             }
             let counter = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
             let temporary = root.join(format!(".tmp-obj-{}-{key}-{counter}", std::process::id()));
-            if let Err(error) = compile_ll_to_object(ir, clang, &temporary) {
+            if let Err(error) = compile_ll_to_object(ir, clang, &temporary, profile) {
                 let _ = std::fs::remove_file(&temporary);
                 objects.cleanup();
                 return Err(format!("module `{name}`: {error}"));
@@ -502,7 +587,7 @@ fn build_module_objects(
             }
         } else {
             let temporary = temp_path("o");
-            if let Err(error) = compile_ll_to_object(ir, clang, &temporary) {
+            if let Err(error) = compile_ll_to_object(ir, clang, &temporary, profile) {
                 let _ = std::fs::remove_file(&temporary);
                 objects.cleanup();
                 return Err(format!("module `{name}`: {error}"));
@@ -514,7 +599,12 @@ fn build_module_objects(
     Ok(objects)
 }
 
-fn compile_ll_to_object(ir: &str, clang: &str, object: &Path) -> Result<(), String> {
+fn compile_ll_to_object(
+    ir: &str,
+    clang: &str,
+    object: &Path,
+    profile: TargetProfile,
+) -> Result<(), String> {
     let ll_path = temp_path("ll");
     let result = (|| -> Result<(), String> {
         std::fs::write(&ll_path, ir).map_err(|error| {
@@ -522,7 +612,7 @@ fn compile_ll_to_object(ir: &str, clang: &str, object: &Path) -> Result<(), Stri
         })?;
         let mut command = Command::new(clang);
         command
-            .args(CLANG_COMPILE_FLAGS)
+            .args(profile.clang_flags())
             .arg("-c")
             .arg(&ll_path)
             .arg("-o")
@@ -629,6 +719,7 @@ fn compile_ll_to_exe_with_links_uncached(
     ir: &str,
     output: &Path,
     links: &[PathBuf],
+    profile: TargetProfile,
 ) -> Result<(), String> {
     let mut resolved_links = Vec::with_capacity(links.len());
     for link in links {
@@ -655,7 +746,7 @@ fn compile_ll_to_exe_with_links_uncached(
         })?;
 
         let mut command = Command::new(&clang);
-        command.args(CLANG_COMPILE_FLAGS).arg(&ll_path);
+        command.args(profile.clang_flags()).arg(&ll_path);
         if let Some(exports_path) = &exports_path {
             std::fs::write(exports_path, runtime_export_script()).map_err(|error| {
                 format!(
@@ -728,6 +819,17 @@ pub fn write_host_runtime(output: &Path) -> Result<(), String> {
 /// only the snake object; the Rust host links the host-compatible runtime
 /// archive once via [`write_host_runtime`] (D022).
 pub fn compile_ll_to_library(ir: &str, output: &Path) -> Result<(), String> {
+    compile_ll_to_library_with_profile(ir, output, TargetProfile::native())
+}
+
+/// Like [`compile_ll_to_library`] with an explicit D112 profile.
+pub fn compile_ll_to_library_with_profile(
+    ir: &str,
+    output: &Path,
+    profile: TargetProfile,
+) -> Result<(), String> {
+    require_target(profile, TargetKind::Native, "native library")?;
+    profile.validate()?;
     if let Some(parent) = output.parent()
         && !parent.as_os_str().is_empty()
         && !parent.is_dir()
@@ -759,7 +861,7 @@ pub fn compile_ll_to_library(ir: &str, output: &Path) -> Result<(), String> {
 
         let mut command = Command::new(&clang);
         command
-            .args(CLANG_COMPILE_FLAGS)
+            .args(profile.clang_flags())
             .args(["-fPIC", "-c"])
             .arg(&ll_path)
             .arg("-o")
@@ -813,6 +915,17 @@ pub fn compile_ll_to_library(ir: &str, output: &Path) -> Result<(), String> {
 /// `-nostdlib` keeps libc out. Undefined symbols are errors, so a missing
 /// runtime symbol or an unsupported extern fails at link time.
 pub fn compile_ll_to_wasm_library(ir: &str, output: &Path) -> Result<(), String> {
+    compile_ll_to_wasm_library_with_profile(ir, output, TargetProfile::wasm())
+}
+
+/// Like [`compile_ll_to_wasm_library`] with an explicit D112 profile.
+pub fn compile_ll_to_wasm_library_with_profile(
+    ir: &str,
+    output: &Path,
+    profile: TargetProfile,
+) -> Result<(), String> {
+    require_target(profile, TargetKind::Wasm32, "wasm library")?;
+    profile.validate()?;
     if let Some(parent) = output.parent()
         && !parent.as_os_str().is_empty()
         && !parent.is_dir()
@@ -824,8 +937,23 @@ pub fn compile_ll_to_wasm_library(ir: &str, output: &Path) -> Result<(), String>
     }
     let clang = resolve_clang()?;
     let ll_path = temp_path("ll");
+    let object_path = temp_path("o");
     let runtime_path = temp_path("o");
 
+    let run_clang = |command: &mut Command| -> Result<(), String> {
+        let process = command
+            .output()
+            .map_err(|error| format!("failed to run clang (`{clang}`): {error}"))?;
+        if process.status.success() {
+            Ok(())
+        } else {
+            Err(format!(
+                "clang (`{clang}`) failed with status {}:\n{}",
+                process.status,
+                String::from_utf8_lossy(&process.stderr).trim_end()
+            ))
+        }
+    };
     let result = (|| -> Result<(), String> {
         std::fs::write(&ll_path, ir).map_err(|error| {
             format!("cannot write temporary IR `{}`: {error}", ll_path.display())
@@ -837,33 +965,53 @@ pub fn compile_ll_to_wasm_library(ir: &str, output: &Path) -> Result<(), String>
             )
         })?;
 
-        let mut command = Command::new(&clang);
-        command
+        if profile.opt == OptLevel::O0 {
+            let mut command = Command::new(&clang);
+            command
+                .arg(format!("--target={WASM_TARGET_TRIPLE}"))
+                .args(profile.clang_flags())
+                .arg("-nostdlib")
+                .arg(&ll_path)
+                .arg(&runtime_path)
+                .args(["-Wl,--no-entry", "-Wl,--export-memory"]);
+            for symbol in WASM_RUNTIME_EXPORT_SYMBOLS {
+                command.arg(format!("-Wl,--export={symbol}"));
+            }
+            command.arg("-o").arg(output);
+            return run_clang(&mut command);
+        }
+
+        // For optimized wasm builds, compile the IR to an object with the
+        // selected profile and link it with `-O0`. Passing `-O2`/`-O3` to the
+        // Clang link driver makes it invoke an external `wasm-opt` when one is
+        // present on PATH (host quirk: an old Binaryen rejects `v128.const`),
+        // while LLVM already performed the requested optimization above.
+        let mut compile = Command::new(&clang);
+        compile
             .arg(format!("--target={WASM_TARGET_TRIPLE}"))
-            .args(["-O0", "-nostdlib"])
+            .args(profile.clang_flags())
+            .arg("-c")
             .arg(&ll_path)
+            .arg("-o")
+            .arg(&object_path);
+        run_clang(&mut compile)?;
+
+        let mut link = Command::new(&clang);
+        link.arg(format!("--target={WASM_TARGET_TRIPLE}"))
+            .arg("-O0")
+            .arg("-nostdlib")
+            .arg(&object_path)
             .arg(&runtime_path)
             .args(["-Wl,--no-entry", "-Wl,--export-memory"]);
         for symbol in WASM_RUNTIME_EXPORT_SYMBOLS {
-            command.arg(format!("-Wl,--export={symbol}"));
+            link.arg(format!("-Wl,--export={symbol}"));
         }
-        command.arg("-o").arg(output);
-        let process = command
-            .output()
-            .map_err(|error| format!("failed to run clang (`{clang}`): {error}"))?;
-
-        if process.status.success() {
-            Ok(())
-        } else {
-            Err(format!(
-                "clang (`{clang}`) failed with status {}:\n{}",
-                process.status,
-                String::from_utf8_lossy(&process.stderr).trim_end()
-            ))
-        }
+        link.arg("-o").arg(output);
+        run_clang(&mut link)
     })();
 
     let _ = std::fs::remove_file(&ll_path);
+    let _ = std::fs::remove_file(&object_path);
     let _ = std::fs::remove_file(&runtime_path);
     result
 }

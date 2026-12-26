@@ -1987,7 +1987,7 @@ elements or the native Rust ABI.
   order, public-CLI documentation checks, decisions.md error-code allowlist,
   and cross-checking test names/behaviors beyond snapshot refresh.
 
-## Future goals — direction and roadmap (D106, D107, D108, D109, D110, D111)
+## Future goals — direction and roadmap (D106, D107, D108, D109, D110, D111, D112)
 
 Current state and D106 guardrails are recorded in `docs/decisions.md` D106;
 the post-M4 direction review is D107; external surveys and LLVM backend
@@ -2084,6 +2084,32 @@ measurements.
      repair cost on a documented corpus; record results in
      `docs/benchmarks.md` or a dated research note. No placeholders in
      `--help`.
+6. **Acceleration track: vectorization/SIMD, execution parallelism, and GPU/Burn-style (D112 first slice).**
+   - Keep the canonical pipeline and textual LLVM backend; acceleration is
+     opt-in and never slows the default development loop (`-O0 -g` native,
+     `-O0` wasm) or requires third-party workspace dependencies without a new
+     decision.
+   - **Stage 1 (implemented in D112):** central target/CPU/optimization
+     profile (`crates/compiler/src/target.rs`), `--opt`/`--cpu` on
+     `build`/`run` with per-target validation and cache-isolated flags, typed
+     textual IR vector/lane primitives (`<N x T>`, lane ops, extract/insert),
+     and measured dev-loop timings in `docs/benchmarks.md`.
+   - **Stage 2 (gated future decision):** first-class fixed-width vector
+     types/lane operations inspired by Blood's `simd<T, N>` notes, with
+     ownership/copy/drop rules, interpreter/oracle parity, proof-lite
+     behavior, IR snapshot coverage, and opt-in target feature gating; reuse
+     the D112 typed IR primitives instead of adding a second lowering path.
+     ABI mappings remain rejected until explicitly decided.
+   - **Stage 3 (gated future decision):** explicit shared-memory/ownership
+     and synchronization model for execution parallelism, deterministic
+     traces/interpreter behavior, and synchronized runtime printing/allocation;
+     default programs stay single-threaded.
+   - **Stage 4 (later gated track):** GPU/Burn-style acceleration through a
+     recorded external runtime/FFI or explicit backend decision; no float/
+     tensor/device syntax or third-party GPU dependency is implied by D112.
+   - Measure before setting budgets or claiming speedups; preserve exact
+     default IR snapshots, ownership rules, and honest proof/interpreter
+     reporting at every stage.
 
 ### User-defined generics and monomorphization (D106)
 
@@ -2144,6 +2170,10 @@ are added to normal language features. Repository automation stays in
 - **Measure before surface changes.** Do not adopt token compression,
   delta-editing, rewrite rules, or new public context interfaces from the
   surveys without measured task/token evidence and a recorded decision.
+- **Keep acceleration policy centralized.** Target/CPU/optimization flags
+  belong in `target.rs`/the driver, not scattered in CLI or lowering code; new
+  SIMD/lowering work must extend the typed IR model and preserve default
+  snapshots and cache-key isolation.
 
 ## Cross-cutting testing rules
 

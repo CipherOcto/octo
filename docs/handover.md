@@ -68,10 +68,12 @@ current-state and forward-engineering record (D106), the post-M4
 direction review (D107), the typed textual LLVM IR substrate plus
 Clang/LLVM version/feature gate (D108), and named modules with explicit
 `pub` visibility and stable symbol mangling (D109), separate compilation
-with module object caching for multi-module native executables (D110), and
-generic functions with monomorphization (D111).**
+with module object caching for multi-module native executables (D110),
+generic functions with monomorphization (D111), and the acceleration
+substrate of target/optimization profiles plus typed SIMD IR primitives
+(D112).**
 The Clang 20/23 legs were last re-measured green on the Ubuntu 20.04 host
-after D111 with `clang-20` 20.1.8 / `clang-23` 23.1.9 from apt.llvm.org focal
+after D112 with `clang-20` 20.1.8 / `clang-23` 23.1.9 from apt.llvm.org focal
 and the same full workspace suite (`./scripts/ci.sh clang-20 clang-23`); see
 `docs/ci-matrix.md`.
 The compiler handles the core typed
@@ -94,12 +96,15 @@ host-compatible runtime archive, and native Rust ABI interop through
 from the same textual IR (`--library --target wasm32-unknown-unknown`). It
 compiles natively via textual LLVM IR and also runs on a MIR trace/oracle
 interpreter. See `docs/decisions.md` for the decision audit trail
-(D001–D111). Repository invariants are checked by the std-only `snake-dev`
+(D001–D112). Repository invariants are checked by the std-only `snake-dev`
 workspace tool (`refresh`, `counts`, `audit`; D105). Top-level generic
 functions with monomorphization are implemented in D111; generic
 structs/enums/methods and traits remain future work (D106/D107).
 Language-level meta-programming is a gated future direction with no
-syntax/evaluator until a new decision (D107).
+syntax/evaluator until a new decision (D107). D112 adds opt-in
+`--opt`/`--cpu` build profiles and typed LLVM vector/lane IR primitives;
+language SIMD, execution parallelism, and GPU/Burn-style acceleration remain
+staged behind later decisions (D112).
 
 ## Where we left off
 
@@ -1437,6 +1442,36 @@ typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
   call-site type arguments, traits/bounds, generic operators on substituted
   types, and generic C/native ABI signatures.
 
+### Acceleration substrate (D112)
+
+- **Direction:** staged acceleration without a pipeline rewrite: D112 provides
+  the centralized target/CPU/opt profile and typed textual IR vector/lane
+  primitives; next gated slices are language SIMD (Blood-inspired fixed-width
+  lane surface with interpreter/oracle parity), execution parallelism with an
+  explicit shared-memory/ownership model, and later GPU/Burn-style
+  integration through a recorded external-runtime/FFI or backend decision.
+- **Target profiles:** `crates/compiler/src/target.rs` defines `TargetKind`,
+  `OptLevel` (`0`, `1`, `2`, `3`, `s`, `z`), `CpuProfile` (`generic`,
+  `native`, `x86-64-v2`, `x86-64-v3`, `x86-64-v4`, `wasm-simd128`), and
+  validated `TargetProfile::clang_flags()`. Defaults are unchanged (`-O0 -g`
+  native; `-O0` wasm plus driver `-nostdlib`).
+- **CLI/driver/cache:** `build`/`run` accept `--opt` and `--cpu`; invalid,
+  duplicate, or target-mismatched values exit 2. Every driver compile path
+  uses the profile flags and native cache keys already hash those flags, so
+  profiles are isolated. Optimized wasm builds compile IR to an object with
+  the selected profile and link at `-O0`, avoiding the host Clang driver's
+  external old `wasm-opt` post-link step (Binaryen 91 rejects `v128.const`);
+  default `-O0` wasm remains single-invocation. `emit` and other commands do
+  not accept the flags; no env overrides/LTO/PGO.
+- **Typed IR foundation:** `Type::Vector(lanes, elem)` (`<N x T>`), `BinaryOp`
+  `sub`/`mul`/`or`/`shl`/`lshr`/`ashr`, and `ExtractElement`/`InsertElement`
+  lane instructions with display tests; unused by default lowering (marked
+  `#[allow(dead_code)]`) and default IR snapshots are unchanged.
+- **Tests:** `target.rs` unit tests plus IR printer test (99 compiler unit
+  tests); `crates/cli/tests/accel.rs` covers help, opt levels, native CPU
+  execution/build, optimized wasm + `wasm-simd128` build and Node host
+  execution, usage errors, and cache-key isolation.
+
 ### M3 additions
 
 - **Front end** (`diag.rs`, `lexer.rs`, `ast.rs`, `parser.rs`):
@@ -1558,7 +1593,7 @@ the block by hand. `snake-dev audit` fails when it is stale.
 <!-- snake-dev counts begin -->
 | fact | count |
 |---|---|
-| compiler unit tests | 96 |
+| compiler unit tests | 99 |
 | UI cases | 116 |
 | run cases | 23 |
 | oracle cases | 36 |
@@ -1567,9 +1602,9 @@ the block by hand. `snake-dev audit` fails when it is stale.
 | wasm C exports | 32 |
 <!-- snake-dev counts end -->
 
-Measured (2026-12-26, current D111 suite): `cargo test --workspace` passes 96
+Measured (2026-12-26, current D112 suite): `cargo test --workspace` passes 99
 compiler unit tests, 2 `snake-dev` unit tests, 4 `snake-dev` integration
-tests, 5 `interop.rs` tests, 2 `rust_to_snake.rs` tests, 3
+tests, 5 `accel.rs` tests, 5 `interop.rs` tests, 2 `rust_to_snake.rs` tests, 3
 `rust_native.rs` tests, 3 `wasm.rs` tests, 5 `cache.rs` tests, 2 `modules.rs`
 tests, 6 `strip.rs` tests, 5 `manifest.rs` tests, 7 `fmt.rs` tests, 7 CLI
 `m0.rs` tests, 1 oracle suite test (36 cases), 1 trace suite test (20 cases),
@@ -1975,16 +2010,19 @@ meta-programming status record (D106), the post-M4 direction review
 (D107), the typed textual LLVM IR substrate and Clang gate (D108),
 named modules/visibility/stable symbols (D109), separate
 compilation/module object caching for multi-module native executables (D110),
-and generic functions with monomorphization (D111).
+generic functions with monomorphization (D111), and the acceleration substrate
+of target/optimization profiles plus typed SIMD IR primitives (D112).
 D107 sets the order; its first slice, the typed textual LLVM IR substrate
 (separate lowering/printer, centralized C/Rust ABI classification, and
 Clang/LLVM version/feature gate), is implemented in D108; its second slice
 (named modules/visibility/stable symbols) in D109 and its module object
 cache/separate-compilation completion in D110; generic functions and
-monomorphization are implemented in D111. Next are wider generics
-(generic structs/enums/methods, traits) and staged meta-programming as
-gated future directions behind their own decisions and measurement gate.
-Re-run `./scripts/ci.sh` after changes;
+monomorphization are implemented in D111, and the D112 acceleration substrate
+adds opt-in `--opt`/`--cpu` profiles and typed IR vector/lane primitives.
+Next are wider generics (generic structs/enums/methods, traits), staged
+meta-programming, and the gated SIMD-surface/execution-parallelism/GPU tracks
+behind their own decisions and measurement gate. Re-run `./scripts/ci.sh`
+after changes;
 keep separate compilation/object caching for libraries,
 wasm32, generated crates, and `emit` deferred until its own decision. The freestanding wasm32 exporter
 is done (D029): keep it library mode/zero-import unless a new decision extends
@@ -2027,6 +2065,11 @@ design/plan/handover in the same change.
   syntax extensions) is a gated future direction (D107: typed staged
   evaluator, hygiene/provenance, budgets/capabilities, expansion inspection,
   caching and a measurement gate); no syntax/evaluator until a new decision.
+- Acceleration follow-ups (D112): language-level SIMD types/lane syntax/
+  intrinsics with ownership/interpreter/proof-lite/ABI decisions, execution
+  parallelism and its shared-memory/ownership/runtime synchronization model,
+  GPU/Burn-style tensor/float/device typing and integration,
+  LTO/PGO/environment profile overrides, and ABI mappings for vector types.
 - Separate CFG MIR (deferred past M3; structured MIR + `Check` suffices).
 - Native executable
   caching/baseline (D030), filtered/listed tests (D031), explicit check

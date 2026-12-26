@@ -12,6 +12,7 @@ use snake_compiler::formatter;
 use snake_compiler::interp;
 use snake_compiler::mir::Program;
 use snake_compiler::prove;
+use snake_compiler::target::{CpuProfile, OptLevel, TargetKind, TargetProfile};
 use snake_compiler::{
     StripChecksMode, code_module_names, compile_to_hir, compile_to_mir, compile_to_mir_stripping,
     emit_library_ll, emit_ll, emit_modules_ll, emit_wasm_library_ll, generate_rust_crate,
@@ -25,8 +26,8 @@ Usage:
 
 Commands:
   check <file>              Parse and type-check a .snake file
-  build <file> [-o <path>] [--strip-checks <mode>]  Compile a native executable (default output: a.out)
-  run <file> [--strip-checks <mode>]  Compile and run a native executable
+  build <file> [-o <path>] [--strip-checks <mode>] [--opt <level>] [--cpu <profile>]  Compile a native executable (default output: a.out)
+  run <file> [--strip-checks <mode>] [--opt <level>] [--cpu <profile>]  Compile and run a native executable
   trace <file>              Run the MIR interpreter; trace events go to stderr
   test <file> [-k <text>] [--list]  Run declared `test` blocks deterministically
   prove <file>              Report proof-lite verdicts for contracts
@@ -44,6 +45,11 @@ Options:
   --target <target>  With `build`/`emit`: `wasm32-unknown-unknown` selects a
                   freestanding wasm32 library module (requires `--library`;
                   default output `<stem>.wasm`)
+  --opt <level>   With `build`/`run`: LLVM optimization level `0`-`3`, `s`, or
+                  `z` (default: `0`, which keeps `-g` for the fast dev loop)
+  --cpu <profile> With `build`/`run`: target CPU profile `generic` (default),
+                  `native`, `x86-64-v2`, `x86-64-v3`, `x86-64-v4` (native), or
+                  `wasm-simd128` (`--target wasm32-unknown-unknown`)
   --emit=ll       Stage to emit for `emit` (only `ll` is supported)
   --strip-checks <mode>  With `build`/`run`/`emit`: explicitly remove runtime
                   contract/assert checks; `proved` strips only proof-lite-proved
@@ -522,6 +528,8 @@ fn cmd_build(args: &[String]) -> ExitCode {
     let mut rust_crate: Option<PathBuf> = None;
     let mut target: Option<BuildTarget> = None;
     let mut strip_checks: Option<StripChecksMode> = None;
+    let mut opt: Option<OptLevel> = None;
+    let mut cpu: Option<CpuProfile> = None;
     let mut index = 0;
     while index < args.len() {
         let arg = args[index].as_str();
@@ -539,6 +547,40 @@ fn cmd_build(args: &[String]) -> ExitCode {
             }
             match parse_strip_checks_mode(value) {
                 Ok(mode) => strip_checks = Some(mode),
+                Err(message) => {
+                    eprintln!("error: {message}");
+                    return ExitCode::from(2);
+                }
+            }
+        } else if arg == "--opt" {
+            index += 1;
+            let Some(value) = args.get(index) else {
+                eprintln!("error: `--opt` requires a level (`0`-`3`, `s`, or `z`)");
+                return ExitCode::from(2);
+            };
+            if opt.is_some() {
+                eprintln!("error: `--opt` specified more than once");
+                return ExitCode::from(2);
+            }
+            match OptLevel::parse(value) {
+                Ok(level) => opt = Some(level),
+                Err(message) => {
+                    eprintln!("error: {message}");
+                    return ExitCode::from(2);
+                }
+            }
+        } else if arg == "--cpu" {
+            index += 1;
+            let Some(value) = args.get(index) else {
+                eprintln!("error: `--cpu` requires a profile");
+                return ExitCode::from(2);
+            };
+            if cpu.is_some() {
+                eprintln!("error: `--cpu` specified more than once");
+                return ExitCode::from(2);
+            }
+            match CpuProfile::parse(value) {
+                Ok(profile) => cpu = Some(profile),
                 Err(message) => {
                     eprintln!("error: {message}");
                     return ExitCode::from(2);
@@ -602,6 +644,18 @@ fn cmd_build(args: &[String]) -> ExitCode {
         index += 1;
     }
 
+    let target_kind = if target == Some(BuildTarget::Wasm32) {
+        TargetKind::Wasm32
+    } else {
+        TargetKind::Native
+    };
+    let profile = match resolve_profile(target_kind, opt, cpu) {
+        Ok(profile) => profile,
+        Err(message) => {
+            eprintln!("error: {message}");
+            return ExitCode::from(2);
+        }
+    };
     let (path, manifest) = match resolve_source_file("build", file) {
         Ok(resolved) => resolved,
         Err(code) => return code,
@@ -663,7 +717,7 @@ fn cmd_build(args: &[String]) -> ExitCode {
                 .map(|stem| stem.to_string_lossy().into_owned())
                 .unwrap_or_else(|| "library".to_string()),
         };
-        return build_rust_crate(&program, &crate_stem, &crate_dir);
+        return build_rust_crate(&program, &crate_stem, &crate_dir, profile);
     }
     if target == Some(BuildTarget::Wasm32) {
         if let Err(message) = validate_wasm_program(&program) {
@@ -671,7 +725,7 @@ fn cmd_build(args: &[String]) -> ExitCode {
             return ExitCode::from(1);
         }
         let ir = emit_wasm_library_ll(&program);
-        return match driver::compile_ll_to_wasm_library(&ir, &output) {
+        return match driver::compile_ll_to_wasm_library_with_profile(&ir, &output, profile) {
             Ok(()) => ExitCode::SUCCESS,
             Err(message) => {
                 eprintln!("error: {message}");
@@ -681,13 +735,13 @@ fn cmd_build(args: &[String]) -> ExitCode {
     }
     let result = if library {
         let ir = emit_library_ll(&program);
-        driver::compile_ll_to_library(&ir, &output)
+        driver::compile_ll_to_library_with_profile(&ir, &output, profile)
     } else if code_module_names(&program).len() > 1 {
         let modules = emit_modules_ll(&program);
-        driver::compile_modules_to_exe_with_links(&modules, &output, &links)
+        driver::compile_modules_to_exe_with_links_profile(&modules, &output, &links, profile)
     } else {
         let ir = emit_ll(&program);
-        driver::compile_ll_to_exe_with_links(&ir, &output, &links)
+        driver::compile_ll_to_exe_with_links_profile(&ir, &output, &links, profile)
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,
@@ -698,7 +752,12 @@ fn cmd_build(args: &[String]) -> ExitCode {
     }
 }
 
-fn build_rust_crate(program: &Program, stem: &str, crate_dir: &std::path::Path) -> ExitCode {
+fn build_rust_crate(
+    program: &Program,
+    stem: &str,
+    crate_dir: &std::path::Path,
+    profile: TargetProfile,
+) -> ExitCode {
     let generated = match generate_rust_crate(program, stem) {
         Ok(generated) => generated,
         Err(message) => {
@@ -719,7 +778,7 @@ fn build_rust_crate(program: &Program, stem: &str, crate_dir: &std::path::Path) 
     }
     let ir = emit_library_ll(program);
     let archive = lib_dir.join(generated.archive_file_name());
-    if let Err(message) = driver::compile_ll_to_library(&ir, &archive) {
+    if let Err(message) = driver::compile_ll_to_library_with_profile(&ir, &archive, profile) {
         eprintln!("error: {message}");
         return ExitCode::from(1);
     }
@@ -743,7 +802,7 @@ fn build_rust_crate(program: &Program, stem: &str, crate_dir: &std::path::Path) 
 }
 
 fn cmd_run(args: &[String]) -> ExitCode {
-    let (file, links, strip_checks) = match parse_run_args(args) {
+    let (file, links, strip_checks, profile) = match parse_run_args(args) {
         Ok(parsed) => parsed,
         Err(code) => return code,
     };
@@ -771,8 +830,8 @@ fn cmd_run(args: &[String]) -> ExitCode {
     // a cache hit (D030/D110); linked builds keep the temporary-file path.
     let cached = if links.is_empty() {
         let result = match &ir {
-            Some(ir) => driver::cached_exe(ir),
-            None => driver::cached_module_exe(&modules),
+            Some(ir) => driver::cached_exe_with_profile(ir, profile),
+            None => driver::cached_module_exe_with_profile(&modules, profile),
         };
         match result {
             Ok(cached) => cached,
@@ -790,8 +849,10 @@ fn cmd_run(args: &[String]) -> ExitCode {
     };
     if temporary {
         let result = match &ir {
-            Some(ir) => driver::compile_ll_to_exe_with_links(ir, &exe, &links),
-            None => driver::compile_modules_to_exe_with_links(&modules, &exe, &links),
+            Some(ir) => driver::compile_ll_to_exe_with_links_profile(ir, &exe, &links, profile),
+            None => {
+                driver::compile_modules_to_exe_with_links_profile(&modules, &exe, &links, profile)
+            }
         };
         if let Err(message) = result {
             eprintln!("error: {message}");
@@ -812,13 +873,23 @@ fn cmd_run(args: &[String]) -> ExitCode {
     }
 }
 
-/// Parse `run <file> [--link <archive>]... [--strip-checks <mode>]`.
+/// Parse `run <file> [--link <archive>]... [--strip-checks <mode>] [--opt <level>] [--cpu <profile>]`.
 fn parse_run_args(
     args: &[String],
-) -> Result<(Option<&str>, Vec<PathBuf>, Option<StripChecksMode>), ExitCode> {
+) -> Result<
+    (
+        Option<&str>,
+        Vec<PathBuf>,
+        Option<StripChecksMode>,
+        TargetProfile,
+    ),
+    ExitCode,
+> {
     let mut file: Option<&str> = None;
     let mut links = Vec::new();
     let mut strip_checks: Option<StripChecksMode> = None;
+    let mut opt: Option<OptLevel> = None;
+    let mut cpu: Option<CpuProfile> = None;
     let mut index = 0;
     while index < args.len() {
         let arg = args[index].as_str();
@@ -846,6 +917,40 @@ fn parse_run_args(
                     return Err(ExitCode::from(2));
                 }
             }
+        } else if arg == "--opt" {
+            index += 1;
+            let Some(value) = args.get(index) else {
+                eprintln!("error: `--opt` requires a level (`0`-`3`, `s`, or `z`)");
+                return Err(ExitCode::from(2));
+            };
+            if opt.is_some() {
+                eprintln!("error: `--opt` specified more than once");
+                return Err(ExitCode::from(2));
+            }
+            match OptLevel::parse(value) {
+                Ok(level) => opt = Some(level),
+                Err(message) => {
+                    eprintln!("error: {message}");
+                    return Err(ExitCode::from(2));
+                }
+            }
+        } else if arg == "--cpu" {
+            index += 1;
+            let Some(value) = args.get(index) else {
+                eprintln!("error: `--cpu` requires a profile");
+                return Err(ExitCode::from(2));
+            };
+            if cpu.is_some() {
+                eprintln!("error: `--cpu` specified more than once");
+                return Err(ExitCode::from(2));
+            }
+            match CpuProfile::parse(value) {
+                Ok(profile) => cpu = Some(profile),
+                Err(message) => {
+                    eprintln!("error: {message}");
+                    return Err(ExitCode::from(2));
+                }
+            }
         } else if arg.starts_with('-') {
             eprintln!("error: unknown option `{arg}`");
             return Err(ExitCode::from(2));
@@ -857,7 +962,30 @@ fn parse_run_args(
         }
         index += 1;
     }
-    Ok((file, links, strip_checks))
+    let profile = match resolve_profile(TargetKind::Native, opt, cpu) {
+        Ok(profile) => profile,
+        Err(message) => {
+            eprintln!("error: {message}");
+            return Err(ExitCode::from(2));
+        }
+    };
+    Ok((file, links, strip_checks, profile))
+}
+
+fn resolve_profile(
+    target: TargetKind,
+    opt: Option<OptLevel>,
+    cpu: Option<CpuProfile>,
+) -> Result<TargetProfile, String> {
+    let mut profile = TargetProfile::default_for(target);
+    if let Some(opt) = opt {
+        profile.opt = opt;
+    }
+    if let Some(cpu) = cpu {
+        profile.cpu = cpu;
+    }
+    profile.validate()?;
+    Ok(profile)
 }
 
 fn parse_strip_checks_mode(value: &str) -> Result<StripChecksMode, String> {

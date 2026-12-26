@@ -231,6 +231,8 @@ fn help_lists_only_implemented_options() {
         "--library",
         "--rust-crate <dir>",
         "--target <target>",
+        "--opt <level>",
+        "--cpu <profile>",
         "wasm32-unknown-unknown",
         "SNAKE_CACHE",
         "SNAKE_CACHE_DIR",

@@ -21,6 +21,11 @@ pub enum Type {
     Struct(Vec<Type>),
     /// A literal array type such as `[5 x i8]`.
     Array(usize, Box<Type>),
+    /// A fixed-width LLVM vector type such as `<4 x i64>` (D112 SIMD
+    /// foundation). Vectors are value types; lane comparison uses `Icmp`
+    /// and lane access uses `ExtractElement`/`InsertElement`.
+    #[allow(dead_code)]
+    Vector(u32, Box<Type>),
 }
 
 impl Type {
@@ -30,6 +35,11 @@ impl Type {
 
     pub fn array(len: usize, elem: Type) -> Self {
         Type::Array(len, Box::new(elem))
+    }
+
+    #[allow(dead_code)]
+    pub fn vector(lanes: u32, elem: Type) -> Self {
+        Type::Vector(lanes, Box::new(elem))
     }
 }
 
@@ -55,6 +65,7 @@ impl fmt::Display for Type {
                 f.write_str(" }")
             }
             Type::Array(len, elem) => write!(f, "[{len} x {elem}]"),
+            Type::Vector(lanes, elem) => write!(f, "<{lanes} x {elem}>"),
         }
     }
 }
@@ -607,22 +618,35 @@ impl fmt::Display for Declaration {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[allow(dead_code)]
 pub enum BinaryOp {
     Add,
+    Sub,
+    Mul,
     SDiv,
     SRem,
     And,
+    Or,
     Xor,
+    Shl,
+    LShr,
+    AShr,
 }
 
 impl fmt::Display for BinaryOp {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
             BinaryOp::Add => "add",
+            BinaryOp::Sub => "sub",
+            BinaryOp::Mul => "mul",
             BinaryOp::SDiv => "sdiv",
             BinaryOp::SRem => "srem",
             BinaryOp::And => "and",
+            BinaryOp::Or => "or",
             BinaryOp::Xor => "xor",
+            BinaryOp::Shl => "shl",
+            BinaryOp::LShr => "lshr",
+            BinaryOp::AShr => "ashr",
         })
     }
 }
@@ -745,6 +769,24 @@ pub enum Instruction {
         result: String,
         ptr: Value,
         to: Type,
+    },
+    /// `extractelement <N x T> %vec, i32 <index>` (D112 SIMD foundation).
+    #[allow(dead_code)]
+    ExtractElement {
+        result: String,
+        vector_ty: Type,
+        vector: Value,
+        index: u32,
+    },
+    /// `insertelement <N x T> %vec, T %value, i32 <index>` (D112).
+    #[allow(dead_code)]
+    InsertElement {
+        result: String,
+        vector_ty: Type,
+        vector: Value,
+        element_ty: Type,
+        element: Value,
+        index: u32,
     },
     Unreachable,
 }
@@ -935,6 +977,40 @@ impl Instruction {
         }
     }
 
+    #[allow(dead_code)]
+    pub fn extract_element(
+        result: impl Into<String>,
+        vector_ty: impl Into<Type>,
+        vector: impl Into<Value>,
+        index: u32,
+    ) -> Self {
+        Instruction::ExtractElement {
+            result: result.into(),
+            vector_ty: vector_ty.into(),
+            vector: vector.into(),
+            index,
+        }
+    }
+
+    #[allow(dead_code)]
+    pub fn insert_element(
+        result: impl Into<String>,
+        vector_ty: impl Into<Type>,
+        vector: impl Into<Value>,
+        element_ty: impl Into<Type>,
+        element: impl Into<Value>,
+        index: u32,
+    ) -> Self {
+        Instruction::InsertElement {
+            result: result.into(),
+            vector_ty: vector_ty.into(),
+            vector: vector.into(),
+            element_ty: element_ty.into(),
+            element: element.into(),
+            index,
+        }
+    }
+
     pub fn select(
         result: impl Into<String>,
         cond: impl Into<Value>,
@@ -1090,6 +1166,26 @@ impl fmt::Display for Instruction {
             Instruction::PtrToInt { result, ptr, to } => {
                 write!(f, "{result} = ptrtoint ptr {ptr} to {to}")?
             }
+            Instruction::ExtractElement {
+                result,
+                vector_ty,
+                vector,
+                index,
+            } => write!(
+                f,
+                "{result} = extractelement {vector_ty} {vector}, i32 {index}"
+            )?,
+            Instruction::InsertElement {
+                result,
+                vector_ty,
+                vector,
+                element_ty,
+                element,
+                index,
+            } => write!(
+                f,
+                "{result} = insertelement {vector_ty} {vector}, {element_ty} {element}, i32 {index}"
+            )?,
             Instruction::Unreachable => f.write_str("unreachable")?,
         }
         Ok(())
@@ -1318,6 +1414,51 @@ mod tests {
             byval.to_string(),
             "declare void @take(ptr sret(%T.COptionStr) align 8, ptr byval(%T.COptionStr) align 8)\n"
         );
+    }
+
+    #[test]
+    fn prints_vector_types_and_lane_instructions() {
+        let ty = Type::vector(4, Type::I64);
+        assert_eq!(ty.to_string(), "<4 x i64>");
+        let mut function = Function::new("@vec", RetType::plain(ty.clone()));
+        let mut entry = Block::new("entry");
+        entry.instructions.push(Instruction::binary(
+            "%sum",
+            BinaryOp::Add,
+            ty.clone(),
+            "%a",
+            "%b",
+        ));
+        entry.instructions.push(Instruction::icmp(
+            "%mask",
+            CmpPred::Sgt,
+            ty.clone(),
+            "%sum",
+            "%limit",
+        ));
+        entry
+            .instructions
+            .push(Instruction::extract_element("%lane", ty.clone(), "%sum", 0));
+        entry.instructions.push(Instruction::insert_element(
+            "%upd",
+            ty.clone(),
+            "%sum",
+            Type::I64,
+            "%lane",
+            1,
+        ));
+        entry
+            .instructions
+            .push(Instruction::ret(ty.clone(), Some(Value::local("%upd"))));
+        function.blocks.push(entry);
+        let expected = "define <4 x i64> @vec() {\nentry:\n  %sum = add <4 x i64> %a, %b\n  %mask = icmp sgt <4 x i64> %sum, %limit\n  %lane = extractelement <4 x i64> %sum, i32 0\n  %upd = insertelement <4 x i64> %sum, i64 %lane, i32 1\n  ret <4 x i64> %upd\n}\n";
+        assert_eq!(function.to_string(), expected);
+        assert_eq!(BinaryOp::Sub.to_string(), "sub");
+        assert_eq!(BinaryOp::Mul.to_string(), "mul");
+        assert_eq!(BinaryOp::Or.to_string(), "or");
+        assert_eq!(BinaryOp::Shl.to_string(), "shl");
+        assert_eq!(BinaryOp::LShr.to_string(), "lshr");
+        assert_eq!(BinaryOp::AShr.to_string(), "ashr");
     }
 
     #[test]

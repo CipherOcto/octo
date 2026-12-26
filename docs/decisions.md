@@ -3876,8 +3876,8 @@ Solution implemented in the driver/compiler:
   `str_eq_failed` 11 failed. Full gate `./scripts/ci.sh clang-19` and
   `cargo fmt --all -- --check` pass (host `clang-19` 19.1.7: 77 compiler unit
   tests, 97 UI cases, 20 run cases, 35 oracle cases, 19 trace cases, 96 prove
-  cases, plus all CLI suites); Clang 20/23 container legs were last
-  re-measured after D068.
+  cases, plus all CLI suites); the Clang 20/23 container legs were
+  re-measured green for this state (see `docs/ci-matrix.md`).
 - **Deferred:** conflict-driven clause learning, non-chronological
   backtracking, higher budget tuning, general string word equations,
   variable/zero or non-linear arithmetic, struct/enum/`Option`/`Result`

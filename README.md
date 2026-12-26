@@ -109,7 +109,8 @@ timings are recorded in [docs/benchmarks.md](docs/benchmarks.md); warm
 `build`/`run` on `examples/fib.snake` measured ~18 ms vs ~81 ms cold (9
 samples, debug binary). The Clang/LLVM matrix (`./scripts/ci.sh <clang>...`)
 was measured green with Clang 19.1.7 on the host and Clang 20.1.8 / 23.1.9 in
-a Debian bookworm container (see [docs/ci-matrix.md](docs/ci-matrix.md)).
+a Debian bookworm container, re-measured after D099 (see
+[docs/ci-matrix.md](docs/ci-matrix.md)).
 
 ## Quick start
 

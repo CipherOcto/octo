@@ -60,9 +60,9 @@ targeted concat transitivity (D092), M3.65 proof-lite transitivity
 through tracked concatenation origins (D093), M3.66 proof-lite boolean unit
 propagation before DNF (D094), M3.67 C-ABI `List[Str]` ownership transfer
 (D095), and M3.68 proof-lite DNF linear-feasibility pruning (D096), and M3.69 recursive C-ABI nested list ownership transfer (D097), and M3.70 proof-lite string-origin boundary conflicts (D098), and M3.71 proof-lite bounded DPLL fallback on the cube cap (D099).**
-The Clang 20/23 Debian container legs were re-measured green after D068 with
-the same full workspace suite (`./scripts/ci.sh clang-20` and
-`./scripts/ci.sh clang-23`); see `docs/ci-matrix.md`.
+The Clang 20/23 Debian container legs were re-measured green after D099 with
+the same full workspace suite (`./scripts/ci.sh clang-20 clang-23`); see
+`docs/ci-matrix.md`.
 The compiler handles the core typed
 language, structs, enums, `match`, prelude `Option`/`Result`, `List[T]`, owned
 `Str`, moves/`.clone()`, `ref`/`mut ref` parameter borrowing, struct and enum
@@ -1112,7 +1112,7 @@ typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
 - **Tests (measured 2026-12-26):** host `clang-19` 19.1.7: 77 compiler unit
   tests, 97 UI cases, 20 run cases, 35 oracle cases, 19 trace cases, 94 prove
   cases, plus all CLI/interop/wasm suites; `cargo fmt --all -- --check` clean.
-  Clang 20/23 container legs last re-measured after D068.
+  Clang 20/23 container legs were re-measured after D099 — see `docs/ci-matrix.md`.
 
 ### Proof-lite string-origin boundary-conflict slice (D098)
 
@@ -1279,7 +1279,7 @@ build/run ~81/83 ms, warm build/run ~18 ms (see `docs/benchmarks.md`). No
 performance budgets are enforced. The Clang/LLVM matrix measured green on
 host `clang-19` 19.1.7 (current D099 suite) and in a Debian bookworm
 container with `clang-20` 20.1.8 and `clang-23` 23.1.9 (container legs last
-re-measured after D068; host only since D069–D099 — see `docs/ci-matrix.md`);
+re-measured after D068 and again after D099 — see `docs/ci-matrix.md`);
 `.github/workflows/ci.yml` was linted with `actionlint 1.7.7`
 and has not run on a hosted GitHub remote (none configured) — see
 `docs/ci-matrix.md`.

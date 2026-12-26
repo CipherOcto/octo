@@ -95,6 +95,8 @@ fn lower_function(function: &hir::Function, program: &hir::Program) -> mir::Func
     }
     mir::Function {
         name: function.name.clone(),
+        module: function.module.clone(),
+        symbol: function.symbol.clone(),
         export_abi: function.export_abi.clone(),
         params: function.params.clone(),
         ret_ty: function.ret_ty.clone(),

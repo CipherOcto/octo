@@ -1,0 +1,6 @@
+pub struct Point:
+    x: Int
+    y: Int
+
+def Point.sum(self: ref Point) -> Int:
+    return self.x + self.y

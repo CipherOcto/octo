@@ -1,0 +1,3 @@
+error[E0003]: public function `reveal` exposes private type `Hidden`
+  --> tests/ui/module_public_exposes_private/lib/api.snake:4:19
+  help: mark `Hidden` with `pub` or keep the function private

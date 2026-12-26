@@ -28,8 +28,8 @@ Host/container details: workspace at this commit; Rust 1.96.0 for every leg
 | Clang | Environment | Result |
 | --- | --- | --- |
 | 19.1.7 (`clang-19`) | Ubuntu 20.04 host, apt.llvm.org focal | full workspace suite green |
-| 20.1.8 (`clang-20`) | Ubuntu 20.04 host, apt.llvm.org focal, Rust 1.96.0, Node 22.22.3 | full workspace suite green via `./scripts/ci.sh clang-20`, re-measured on the host after D108 (earlier container legs through D099) |
-| 23.1.9 (`clang-23`) | Ubuntu 20.04 host, apt.llvm.org focal, Rust 1.96.0, Node 22.22.3 | full workspace suite green via `./scripts/ci.sh clang-23`, re-measured on the host after D108 (earlier container legs through D099) |
+| 20.1.8 (`clang-20`) | Ubuntu 20.04 host, apt.llvm.org focal, Rust 1.96.0, Node 22.22.3 | full workspace suite green via `./scripts/ci.sh clang-20`, re-measured on the host after D109 (earlier container legs through D099) |
+| 23.1.9 (`clang-23`) | Ubuntu 20.04 host, apt.llvm.org focal, Rust 1.96.0, Node 22.22.3 | full workspace suite green via `./scripts/ci.sh clang-23`, re-measured on the host after D109 (earlier container legs through D099) |
 
 After D108 (typed textual LLVM IR substrate and Clang/LLVM version gate), the
 full matrix was re-measured on the Ubuntu 20.04 host after installing
@@ -38,6 +38,13 @@ full matrix was re-measured on the Ubuntu 20.04 host after installing
 `matrix: ok` for both legs with 90 compiler unit tests, 97 UI cases, 20 run
 cases, oracle 35 cases, trace 19 cases, prove 96 cases, and all CLI/interop/
 wasm/devtool suites.
+
+After D109 (named modules, explicit `pub` visibility, and stable symbol
+mangling), the full matrix was re-measured on the Ubuntu 20.04 host:
+`./scripts/ci.sh clang-19` and `./scripts/ci.sh clang-20 clang-23` reported
+`matrix: ok` for all three legs with 92 compiler unit tests, 106 UI cases, 21
+run cases, oracle 35 cases, trace 19 cases, prove 96 cases, and all
+CLI/interop/wasm/devtool suites.
 
 The Clang 20/23 container legs were re-measured after D068 (proof-lite tagged
 length variables): `./scripts/ci.sh clang-20` and `./scripts/ci.sh clang-23`

@@ -1,3 +1,3 @@
-def positive(x: Int) -> Int:
+pub def positive(x: Int) -> Int:
     requires x > 0
     return x

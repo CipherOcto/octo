@@ -14,6 +14,8 @@ use crate::diag::{Code, Diagnostic, Span};
 pub enum TokenKind {
     // Keywords
     Def,
+    Module,
+    Pub,
     Struct,
     Enum,
     Return,
@@ -83,6 +85,8 @@ impl TokenKind {
     pub fn describe(&self) -> String {
         match self {
             TokenKind::Def => "`def`".to_string(),
+            TokenKind::Module => "`module`".to_string(),
+            TokenKind::Pub => "`pub`".to_string(),
             TokenKind::Struct => "`struct`".to_string(),
             TokenKind::Enum => "`enum`".to_string(),
             TokenKind::Return => "`return`".to_string(),
@@ -601,6 +605,8 @@ fn lex_content(
                 }
                 let kind = match text.as_str() {
                     "def" => TokenKind::Def,
+                    "module" => TokenKind::Module,
+                    "pub" => TokenKind::Pub,
                     "struct" => TokenKind::Struct,
                     "enum" => TokenKind::Enum,
                     "return" => TokenKind::Return,

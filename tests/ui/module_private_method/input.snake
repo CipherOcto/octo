@@ -1,0 +1,5 @@
+import "lib/point.snake"
+
+def main():
+    p = Point(1, 2)
+    print(p.sum())

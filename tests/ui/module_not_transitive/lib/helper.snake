@@ -1,0 +1,4 @@
+import prelude
+
+pub def clamp(x: Int) -> Int:
+    return max(x, 0)

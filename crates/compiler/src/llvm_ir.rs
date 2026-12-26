@@ -1717,7 +1717,7 @@ impl Codegen<'_> {
         self.begin_block(&done_label);
     }
     fn emit_function(&mut self, function: &mir::Function) {
-        let llvm_name = format!("@snake_fn_{}", function.name);
+        let llvm_name = format!("@{}", function.symbol);
         let default_ret = if function.ret_ty == Ty::None {
             RetType::plain(Type::Void)
         } else {
@@ -3744,7 +3744,7 @@ impl Codegen<'_> {
                 self.ins(Instruction::call(
                     None,
                     RetType::plain(Type::Void),
-                    Value::global(format!("@snake_fn_{}", function.name)),
+                    Value::global(format!("@{}", function.symbol)),
                     call_args,
                 ));
                 self.ins(Instruction::ret(Type::Void, None));
@@ -3754,7 +3754,7 @@ impl Codegen<'_> {
                 self.ins(Instruction::call(
                     Some(result.clone()),
                     RetType::plain(Type::I64),
-                    Value::global(format!("@snake_fn_{}", function.name)),
+                    Value::global(format!("@{}", function.symbol)),
                     call_args,
                 ));
                 self.ins(Instruction::ret(
@@ -3767,7 +3767,7 @@ impl Codegen<'_> {
                 self.ins(Instruction::call(
                     Some(result.clone()),
                     RetType::zeroext_i1(),
-                    Value::global(format!("@snake_fn_{}", function.name)),
+                    Value::global(format!("@{}", function.symbol)),
                     call_args,
                 ));
                 self.ins(Instruction::ret(
@@ -3783,7 +3783,7 @@ impl Codegen<'_> {
                 self.ins(Instruction::call(
                     Some(result.clone()),
                     RetType::plain(Type::named("%T.Str")),
-                    Value::global(format!("@snake_fn_{}", function.name)),
+                    Value::global(format!("@{}", function.symbol)),
                     call_args,
                 ));
                 let ptr = self.new_temp();
@@ -3872,7 +3872,7 @@ impl Codegen<'_> {
                 self.ins(Instruction::call(
                     Some(result.clone()),
                     RetType::plain(Type::from(list_ll)),
-                    Value::global(format!("@snake_fn_{}", function.name)),
+                    Value::global(format!("@{}", function.symbol)),
                     call_args,
                 ));
                 let converted = self.emit_cabi_list_from_snake(&function.ret_ty, &result);
@@ -3887,7 +3887,7 @@ impl Codegen<'_> {
                 self.ins(Instruction::call(
                     Some(result.clone()),
                     RetType::plain(Type::from(option_ll)),
-                    Value::global(format!("@snake_fn_{}", function.name)),
+                    Value::global(format!("@{}", function.symbol)),
                     call_args,
                 ));
                 let converted = self.emit_cabi_option_from_snake(&function.ret_ty, &result);
@@ -3913,7 +3913,7 @@ impl Codegen<'_> {
                 self.ins(Instruction::call(
                     Some(result.clone()),
                     RetType::plain(Type::from(result_ll)),
-                    Value::global(format!("@snake_fn_{}", function.name)),
+                    Value::global(format!("@{}", function.symbol)),
                     call_args,
                 ));
                 let converted = self.emit_cabi_result_from_snake(&function.ret_ty, &result);
@@ -4005,7 +4005,7 @@ impl Codegen<'_> {
                 self.ins(Instruction::call(
                     None,
                     RetType::plain(Type::Void),
-                    Value::global(format!("@snake_fn_{}", function.name)),
+                    Value::global(format!("@{}", function.symbol)),
                     call_args,
                 ));
                 self.ins(Instruction::ret(Type::Void, None));
@@ -4015,7 +4015,7 @@ impl Codegen<'_> {
                 self.ins(Instruction::call(
                     Some(result.clone()),
                     RetType::plain(Type::I64),
-                    Value::global(format!("@snake_fn_{}", function.name)),
+                    Value::global(format!("@{}", function.symbol)),
                     call_args,
                 ));
                 self.ins(Instruction::ret(
@@ -4028,7 +4028,7 @@ impl Codegen<'_> {
                 self.ins(Instruction::call(
                     Some(result.clone()),
                     RetType::zeroext_i1(),
-                    Value::global(format!("@snake_fn_{}", function.name)),
+                    Value::global(format!("@{}", function.symbol)),
                     call_args,
                 ));
                 self.ins(Instruction::ret(
@@ -5445,7 +5445,6 @@ impl Codegen<'_> {
             }
             Callee::Function(function_id) => {
                 let callee_fn = &self.program.functions[*function_id as usize];
-                let callee_name = callee_fn.name.clone();
                 let params: Vec<(Ty, LocalKind)> = callee_fn
                     .params
                     .iter()
@@ -5483,7 +5482,7 @@ impl Codegen<'_> {
                             .push(ir::CallArg::new(Type::from(llvm_ty(param_ty)), value.value));
                     }
                 }
-                let callee_value = Value::global(format!("@snake_fn_{callee_name}"));
+                let callee_value = Value::global(format!("@{}", callee_fn.symbol));
                 if *ret_ty == Ty::None {
                     self.ins(Instruction::call(
                         None,

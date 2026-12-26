@@ -1,2 +1,2 @@
-def triple(x: Int) -> Int:
+pub def triple(x: Int) -> Int:
     return x * 3

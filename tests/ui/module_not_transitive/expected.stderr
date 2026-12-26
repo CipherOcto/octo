@@ -1,0 +1,3 @@
+error[E0003]: unknown function `max`
+  --> tests/ui/module_not_transitive/input.snake:4:11
+  help: define `def max():` or check the spelling

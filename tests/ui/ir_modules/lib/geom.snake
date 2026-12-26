@@ -1,0 +1,14 @@
+module geom
+
+pub struct Point:
+    x: Int
+    y: Int
+
+def helper(x: Int) -> Int:
+    return x * 2
+
+pub def Point.sum(self: ref Point) -> Int:
+    return helper(self.x) + self.y
+
+pub def scaled(x: Int) -> Int:
+    return x * 3

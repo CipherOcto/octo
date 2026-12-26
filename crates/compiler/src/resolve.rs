@@ -99,10 +99,145 @@ fn is_rust_keyword(name: &str) -> bool {
     )
 }
 
-/// Resolve names and check types, returning a typed HIR program or every
-/// diagnostic found, sorted by source location.
+/// One direct import edge from a module to another loaded module (D109).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ModuleImport {
+    pub module: String,
+    pub span: Span,
+}
+
+/// One loaded source module handed to [`resolve_modules`] (D109).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ModuleInput {
+    pub name: String,
+    pub source: u32,
+    pub is_entry: bool,
+    pub program: Program,
+    pub imports: Vec<ModuleImport>,
+}
+
+/// Resolve a single-module program (used by compiler unit tests and the
+/// interpreter's direct AST pipeline).
 pub fn resolve(program: &Program, sources: &[String]) -> Result<hir::Program, Vec<Diagnostic>> {
+    let modules = vec![ModuleInput {
+        name: "main".to_string(),
+        source: 0,
+        is_entry: true,
+        program: program.clone(),
+        imports: Vec::new(),
+    }];
+    resolve_modules(&modules, sources)
+}
+
+fn insert_imported_name(
+    visible_names: &mut [HashMap<String, VisKind>],
+    module_idx: usize,
+    name: &str,
+    kind: VisKind,
+    imported_module: &str,
+    import_span: Span,
+    diags: &mut Vec<Diagnostic>,
+) {
+    if visible_names[module_idx].contains_key(name) {
+        diags.push(
+            Diagnostic::new(
+                Code::Import,
+                import_span,
+                format!(
+                    "imported name `{name}` from module `{imported_module}` conflicts with another declaration"
+                ),
+            )
+            .with_hint("rename the declaration or avoid importing both names"),
+        );
+        return;
+    }
+    visible_names[module_idx].insert(name.to_string(), kind);
+}
+
+fn exposed_private_type(ty: &Ty, type_info: &HashMap<String, TypeInfo>) -> Option<String> {
+    match ty {
+        Ty::Struct(name) | Ty::Enum(name) => type_info
+            .get(name)
+            .filter(|info| !info.public)
+            .map(|_| name.clone()),
+        Ty::List(inner) | Ty::Option(inner) => exposed_private_type(inner, type_info),
+        Ty::Result(ok, err) => {
+            exposed_private_type(ok, type_info).or_else(|| exposed_private_type(err, type_info))
+        }
+        Ty::Int | Ty::Bool | Ty::Str | Ty::None => None,
+    }
+}
+
+fn check_symbol_collision(
+    seen: &mut HashMap<String, Span>,
+    symbol: &str,
+    span: Span,
+    diags: &mut Vec<Diagnostic>,
+) {
+    if let Some(previous) = seen.get(symbol) {
+        diags.push(
+            Diagnostic::new(
+                Code::Name,
+                span,
+                format!("generated symbol `{symbol}` collides with another function"),
+            )
+            .with_hint(format!(
+                "rename one of the functions so emitted LLVM symbols are unique (already used at line {})",
+                previous.line
+            )),
+        );
+    } else {
+        seen.insert(symbol.to_string(), span);
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum TypeKind {
+    Struct,
+    Enum,
+}
+
+struct TypeInfo {
+    #[allow(dead_code)]
+    kind: TypeKind,
+    module: usize,
+    public: bool,
+}
+
+#[derive(Clone, Copy)]
+enum VisKind {
+    Struct,
+    Enum,
+    Function(FunctionId),
+    Extern,
+}
+
+/// Resolve names and check types across one or more modules, returning a
+/// typed HIR program or every diagnostic found, sorted by source location.
+pub fn resolve_modules(
+    modules: &[ModuleInput],
+    sources: &[String],
+) -> Result<hir::Program, Vec<Diagnostic>> {
     let mut diags: Vec<Diagnostic> = Vec::new();
+    let module_count = modules.len();
+    let entry_module = modules
+        .iter()
+        .position(|module| module.is_entry)
+        .unwrap_or(0);
+    let module_names: Vec<&str> = modules.iter().map(|module| module.name.as_str()).collect();
+    let module_index_by_name: HashMap<&str, usize> = module_names
+        .iter()
+        .enumerate()
+        .map(|(index, name)| (*name, index))
+        .collect();
+    if module_count == 0 {
+        diags.push(Diagnostic::new(
+            Code::Import,
+            Span::new(1, 1),
+            "program has no modules",
+        ));
+        return Err(diags);
+    }
 
     let reserved: HashSet<&str> = [
         "print", "len", "Some", "None", "Ok", "Err", "Int", "Bool", "Str", "List", "Option",
@@ -111,26 +246,41 @@ pub fn resolve(program: &Program, sources: &[String]) -> Result<hir::Program, Ve
     .into_iter()
     .collect();
 
-    // One namespace for top-level declarations.
-    let mut seen_top: HashMap<String, ()> = HashMap::new();
-    let mut struct_names: HashSet<String> = HashSet::new();
-    let mut enum_names: HashSet<String> = HashSet::new();
-    let mut accepted_structs: Vec<&ast::StructDecl> = Vec::new();
-    let mut accepted_enums: Vec<&ast::EnumDecl> = Vec::new();
-    let mut accepted_functions: Vec<bool> = vec![true; program.functions.len()];
-    let extern_decls: Vec<(&ast::ExternBlock, &ast::ExternFunction)> = program
-        .externs
-        .iter()
-        .flat_map(|block| {
-            block
+    let mut all_structs: Vec<(&ast::StructDecl, usize)> = Vec::new();
+    let mut all_enums: Vec<(&ast::EnumDecl, usize)> = Vec::new();
+    let mut all_functions: Vec<(&ast::Function, usize)> = Vec::new();
+    let mut extern_decls: Vec<(&ast::ExternBlock, &ast::ExternFunction, usize)> = Vec::new();
+    for (module_idx, module) in modules.iter().enumerate() {
+        all_structs.extend(module.program.structs.iter().map(|decl| (decl, module_idx)));
+        all_enums.extend(module.program.enums.iter().map(|decl| (decl, module_idx)));
+        all_functions.extend(
+            module
+                .program
                 .functions
                 .iter()
-                .map(move |function| (block, function))
-        })
-        .collect();
+                .map(|function| (function, module_idx)),
+        );
+        for block in &module.program.externs {
+            extern_decls.extend(
+                block
+                    .functions
+                    .iter()
+                    .map(|function| (block, function, module_idx)),
+            );
+        }
+    }
+
+    // Type names are program-global (D109), while function names occupy the
+    // per-module top-level namespace together with local type and extern names.
+    let mut module_seen: Vec<HashMap<String, ()>> = vec![HashMap::new(); module_count];
+    let mut type_info: HashMap<String, TypeInfo> = HashMap::new();
+    let mut export_symbols: HashMap<String, Span> = HashMap::new();
+    let mut accepted_structs: Vec<(&ast::StructDecl, usize)> = Vec::new();
+    let mut accepted_enums: Vec<(&ast::EnumDecl, usize)> = Vec::new();
+    let mut accepted_functions: Vec<bool> = vec![true; all_functions.len()];
     let mut accepted_externs: Vec<bool> = vec![true; extern_decls.len()];
 
-    let mut accept = |name: &str, span: Span, diags: &mut Vec<Diagnostic>| -> bool {
+    let check_reserved = |name: &str, span: Span, diags: &mut Vec<Diagnostic>| -> bool {
         if reserved.contains(name) {
             diags.push(
                 Diagnostic::new(
@@ -142,36 +292,90 @@ pub fn resolve(program: &Program, sources: &[String]) -> Result<hir::Program, Ve
             );
             return false;
         }
-        if seen_top.contains_key(name) {
-            diags.push(
-                Diagnostic::new(
-                    Code::Name,
-                    span,
-                    format!("duplicate top-level name `{name}`"),
-                )
-                .with_hint("function, struct, and enum names must be unique"),
-            );
-            return false;
-        }
-        seen_top.insert(name.to_string(), ());
         true
     };
 
-    for decl in &program.structs {
-        if accept(&decl.name, decl.name_span, &mut diags) {
-            struct_names.insert(decl.name.clone());
-            accepted_structs.push(decl);
+    for &(decl, module_idx) in &all_structs {
+        if !check_reserved(&decl.name, decl.name_span, &mut diags) {
+            continue;
         }
+        if let Some(existing) = type_info.get(&decl.name) {
+            if existing.module == module_idx {
+                diags.push(
+                    Diagnostic::new(
+                        Code::Name,
+                        decl.name_span,
+                        format!("duplicate top-level name `{}`", decl.name),
+                    )
+                    .with_hint("function, struct, and enum names must be unique"),
+                );
+            } else {
+                diags.push(
+                    Diagnostic::new(
+                        Code::Name,
+                        decl.name_span,
+                        format!("duplicate type name `{}` across modules", decl.name),
+                    )
+                    .with_hint(
+                        "user type names are program-global in this prototype; rename one of the types",
+                    ),
+                );
+            }
+            continue;
+        }
+        module_seen[module_idx].insert(decl.name.clone(), ());
+        type_info.insert(
+            decl.name.clone(),
+            TypeInfo {
+                kind: TypeKind::Struct,
+                module: module_idx,
+                public: decl.visible,
+            },
+        );
+        accepted_structs.push((decl, module_idx));
     }
-    for decl in &program.enums {
-        if accept(&decl.name, decl.name_span, &mut diags) {
-            enum_names.insert(decl.name.clone());
-            accepted_enums.push(decl);
+    for &(decl, module_idx) in &all_enums {
+        if !check_reserved(&decl.name, decl.name_span, &mut diags) {
+            continue;
         }
+        if let Some(existing) = type_info.get(&decl.name) {
+            if existing.module == module_idx {
+                diags.push(
+                    Diagnostic::new(
+                        Code::Name,
+                        decl.name_span,
+                        format!("duplicate top-level name `{}`", decl.name),
+                    )
+                    .with_hint("function, struct, and enum names must be unique"),
+                );
+            } else {
+                diags.push(
+                    Diagnostic::new(
+                        Code::Name,
+                        decl.name_span,
+                        format!("duplicate type name `{}` across modules", decl.name),
+                    )
+                    .with_hint(
+                        "user type names are program-global in this prototype; rename one of the types",
+                    ),
+                );
+            }
+            continue;
+        }
+        module_seen[module_idx].insert(decl.name.clone(), ());
+        type_info.insert(
+            decl.name.clone(),
+            TypeInfo {
+                kind: TypeKind::Enum,
+                module: module_idx,
+                public: decl.visible,
+            },
+        );
+        accepted_enums.push((decl, module_idx));
     }
     let enum_variant_names: HashMap<String, HashSet<String>> = accepted_enums
         .iter()
-        .map(|decl| {
+        .map(|(decl, _)| {
             (
                 decl.name.clone(),
                 decl.variants
@@ -182,21 +386,57 @@ pub fn resolve(program: &Program, sources: &[String]) -> Result<hir::Program, Ve
         })
         .collect();
     let mut method_names: HashSet<(String, String)> = HashSet::new();
-    for (index, function) in program.functions.iter().enumerate() {
+    for (index, &(function, module_idx)) in all_functions.iter().enumerate() {
         if let Some(owner) = &function.method_of {
             let mut accepted = true;
-            if !struct_names.contains(owner) && !enum_names.contains(owner) {
-                diags.push(
-                    Diagnostic::new(
-                        Code::Name,
-                        function.name_span,
-                        format!("unknown type `{owner}` for method `{}`", function.name),
-                    )
-                    .with_hint(
-                        "methods are declared on structs or enums with `def Type.name(self: ...):`",
-                    ),
-                );
-                accepted = false;
+            match type_info.get(owner) {
+                None => {
+                    diags.push(
+                        Diagnostic::new(
+                            Code::Name,
+                            function.name_span,
+                            format!("unknown type `{owner}` for method `{}`", function.name),
+                        )
+                        .with_hint(
+                            "methods are declared on structs or enums with `def Type.name(self: ...):`",
+                        ),
+                    );
+                    accepted = false;
+                }
+                Some(info) if info.module != module_idx => {
+                    diags.push(
+                        Diagnostic::new(
+                            Code::Name,
+                            function.name_span,
+                            format!(
+                                "method `{}` must be declared in the module that defines `{owner}`",
+                                function.name
+                            ),
+                        )
+                        .with_hint(format!(
+                            "move `{}` next to the definition of `{owner}`",
+                            function.name
+                        )),
+                    );
+                    accepted = false;
+                }
+                Some(info) if function.visible && !info.public => {
+                    diags.push(
+                        Diagnostic::new(
+                            Code::Name,
+                            function.name_span,
+                            format!(
+                                "public method `{}` requires public type `{owner}`",
+                                function.name
+                            ),
+                        )
+                        .with_hint(format!(
+                            "mark `{owner}` with `pub` or keep the method private"
+                        )),
+                    );
+                    accepted = false;
+                }
+                Some(_) => {}
             }
             if let Some(export) = &function.export {
                 diags.push(
@@ -206,7 +446,7 @@ pub fn resolve(program: &Program, sources: &[String]) -> Result<hir::Program, Ve
                         format!("`{}` cannot be exported", function.name),
                     )
                     .with_hint(
-                        "define a top-level `export \"C\" def`/`export \"Rust\" def` wrapper that calls it",
+                        r#"define a top-level `export "C" def`/`export "Rust" def` wrapper that calls it"#,
                     ),
                 );
                 accepted = false;
@@ -267,7 +507,37 @@ pub fn resolve(program: &Program, sources: &[String]) -> Result<hir::Program, Ve
             continue;
         }
 
-        let mut accepted = accept(&function.name, function.name_span, &mut diags);
+        let mut accepted = true;
+        if !check_reserved(&function.name, function.name_span, &mut diags) {
+            accepted = false;
+        }
+        if accepted && module_seen[module_idx].contains_key(&function.name) {
+            diags.push(
+                Diagnostic::new(
+                    Code::Name,
+                    function.name_span,
+                    format!("duplicate top-level name `{}`", function.name),
+                )
+                .with_hint(
+                    "function, struct, enum, and extern names must be unique within a module",
+                ),
+            );
+            accepted = false;
+        }
+        if accepted && module_idx != entry_module && function.name == "main" {
+            diags.push(
+                Diagnostic::new(
+                    Code::Name,
+                    function.name_span,
+                    "`main` is only allowed in the entry module",
+                )
+                .with_hint("move `def main():` to the entry file or rename the function"),
+            );
+            accepted = false;
+        }
+        if accepted {
+            module_seen[module_idx].insert(function.name.clone(), ());
+        }
         if let Some(export) = &function.export {
             if export.abi != "C" && export.abi != "Rust" {
                 diags.push(
@@ -324,10 +594,47 @@ pub fn resolve(program: &Program, sources: &[String]) -> Result<hir::Program, Ve
                 accepted = false;
             }
         }
+        if accepted && function.export.is_some() {
+            if let Some(previous) = export_symbols.get(&function.name) {
+                diags.push(
+                    Diagnostic::new(
+                        Code::Name,
+                        function.name_span,
+                        format!("duplicate export symbol `{}`", function.name),
+                    )
+                    .with_hint(format!(
+                        "export names must be unique across the program (already exported at line {})",
+                        previous.line
+                    )),
+                );
+                accepted = false;
+            } else {
+                export_symbols.insert(function.name.clone(), function.name_span);
+            }
+        }
         accepted_functions[index] = accepted;
     }
-    for (index, (_, function)) in extern_decls.iter().enumerate() {
-        let mut accepted = accept(&function.name, function.name_span, &mut diags);
+    let mut extern_name_spans: HashMap<String, Span> = HashMap::new();
+    for (index, &(_, function, _module_idx)) in extern_decls.iter().enumerate() {
+        let mut accepted = check_reserved(&function.name, function.name_span, &mut diags);
+        if accepted
+            && (module_seen
+                .iter()
+                .any(|seen| seen.contains_key(&function.name))
+                || extern_name_spans.contains_key(&function.name))
+        {
+            diags.push(
+                Diagnostic::new(
+                    Code::Name,
+                    function.name_span,
+                    format!("duplicate top-level name `{}`", function.name),
+                )
+                .with_hint(
+                    "function, struct, enum, and extern names must be unique (extern declarations are program-global)",
+                ),
+            );
+            accepted = false;
+        }
         if function.name == "main" {
             diags.push(
                 Diagnostic::new(
@@ -352,28 +659,150 @@ pub fn resolve(program: &Program, sources: &[String]) -> Result<hir::Program, Ve
             );
             accepted = false;
         }
+        if accepted {
+            extern_name_spans.insert(function.name.clone(), function.name_span);
+        }
         accepted_externs[index] = accepted;
     }
-    for block in &program.externs {
-        if block.abi != "C" && block.abi != "Rust" {
-            diags.push(
-                Diagnostic::new(
-                    Code::Extern,
-                    block.abi_span,
-                    format!("unsupported extern ABI `{}`", block.abi),
-                )
-                .with_hint(
-                    "only `extern \"C\":` and `extern \"Rust\":` are supported; wrap other ABIs in a C-ABI helper",
-                ),
-            );
+    for module in modules {
+        for block in &module.program.externs {
+            if block.abi != "C" && block.abi != "Rust" {
+                diags.push(
+                    Diagnostic::new(
+                        Code::Extern,
+                        block.abi_span,
+                        format!("unsupported extern ABI `{}`", block.abi),
+                    )
+                    .with_hint(
+                        "only `extern \"C\":` and `extern \"Rust\":` are supported; wrap other ABIs in a C-ABI helper",
+                    ),
+                );
+            }
         }
     }
 
-    // Resolve struct and enum definitions.
+    // Build each module's visible top-level namespace: local declarations,
+    // program-global externs, and `pub` declarations from direct imports.
+    let mut visible_names: Vec<HashMap<String, VisKind>> = vec![HashMap::new(); module_count];
+    for &(decl, module_idx) in &accepted_structs {
+        visible_names[module_idx].insert(decl.name.clone(), VisKind::Struct);
+    }
+    for &(decl, module_idx) in &accepted_enums {
+        visible_names[module_idx].insert(decl.name.clone(), VisKind::Enum);
+    }
+    for (index, &(function, module_idx)) in all_functions.iter().enumerate() {
+        if accepted_functions[index] && function.method_of.is_none() {
+            visible_names[module_idx].insert(
+                function.name.clone(),
+                VisKind::Function(index as FunctionId),
+            );
+        }
+    }
+    for (index, &(_, function, _)) in extern_decls.iter().enumerate() {
+        if accepted_externs[index] {
+            for names in &mut visible_names {
+                names.insert(function.name.clone(), VisKind::Extern);
+            }
+        }
+    }
+    for module_idx in 0..module_count {
+        let mut imported_modules: HashSet<usize> = HashSet::new();
+        for edge in &modules[module_idx].imports {
+            let Some(&target_idx) = module_index_by_name.get(edge.module.as_str()) else {
+                diags.push(
+                    Diagnostic::new(
+                        Code::Import,
+                        edge.span,
+                        format!("unknown imported module `{}`", edge.module),
+                    )
+                    .with_hint("check the import path and module declarations"),
+                );
+                continue;
+            };
+            if !imported_modules.insert(target_idx) {
+                continue;
+            }
+            for &(decl, decl_module) in &accepted_structs {
+                if decl_module == target_idx && decl.visible {
+                    insert_imported_name(
+                        &mut visible_names,
+                        module_idx,
+                        &decl.name,
+                        VisKind::Struct,
+                        &edge.module,
+                        edge.span,
+                        &mut diags,
+                    );
+                }
+            }
+            for &(decl, decl_module) in &accepted_enums {
+                if decl_module == target_idx && decl.visible {
+                    insert_imported_name(
+                        &mut visible_names,
+                        module_idx,
+                        &decl.name,
+                        VisKind::Enum,
+                        &edge.module,
+                        edge.span,
+                        &mut diags,
+                    );
+                }
+            }
+            for (index, &(function, decl_module)) in all_functions.iter().enumerate() {
+                if decl_module == target_idx
+                    && accepted_functions[index]
+                    && function.method_of.is_none()
+                    && function.visible
+                {
+                    insert_imported_name(
+                        &mut visible_names,
+                        module_idx,
+                        &function.name,
+                        VisKind::Function(index as FunctionId),
+                        &edge.module,
+                        edge.span,
+                        &mut diags,
+                    );
+                }
+            }
+        }
+    }
+    struct ModuleScopes {
+        struct_names: HashSet<String>,
+        enum_names: HashSet<String>,
+        by_name: HashMap<String, FunctionId>,
+    }
+    let mut scopes: Vec<ModuleScopes> = Vec::with_capacity(module_count);
+    for names in &visible_names {
+        let mut scope = ModuleScopes {
+            struct_names: HashSet::new(),
+            enum_names: HashSet::new(),
+            by_name: HashMap::new(),
+        };
+        for (name, kind) in names {
+            match kind {
+                VisKind::Struct => {
+                    scope.struct_names.insert(name.clone());
+                }
+                VisKind::Enum => {
+                    scope.enum_names.insert(name.clone());
+                }
+                VisKind::Function(id) => {
+                    scope.by_name.insert(name.clone(), *id);
+                }
+                VisKind::Extern => {}
+            }
+        }
+        scopes.push(scope);
+    }
+
+    // Resolve struct and enum definitions using the declaring module's
+    // visible types; public types may not expose private user types.
     let mut structs: Vec<hir::StructDef> = Vec::new();
     let mut struct_spans: HashMap<String, Span> = HashMap::new();
-    for decl in &accepted_structs {
+    for &(decl, module_idx) in &accepted_structs {
         struct_spans.insert(decl.name.clone(), decl.name_span);
+        let scope = &scopes[module_idx];
         let mut fields = Vec::new();
         let mut seen_fields = HashSet::new();
         for field in &decl.fields {
@@ -387,7 +816,13 @@ pub fn resolve(program: &Program, sources: &[String]) -> Result<hir::Program, Ve
                     .with_hint("field names must be unique within a struct"),
                 );
             }
-            let ty = resolve_type_ann(&field.ty, false, &struct_names, &enum_names, &mut diags);
+            let ty = resolve_type_ann(
+                &field.ty,
+                false,
+                &scope.struct_names,
+                &scope.enum_names,
+                &mut diags,
+            );
             if ty == Ty::None {
                 diags.push(
                     Diagnostic::new(
@@ -396,6 +831,22 @@ pub fn resolve(program: &Program, sources: &[String]) -> Result<hir::Program, Ve
                         format!("field `{}` cannot have type None", field.name),
                     )
                     .with_hint("use `Int`, `Bool`, `Str`, a struct, an enum, or `List[T]`"),
+                );
+            } else if decl.visible
+                && let Some(leaked) = exposed_private_type(&ty, &type_info)
+            {
+                diags.push(
+                    Diagnostic::new(
+                        Code::Name,
+                        field.ty.span,
+                        format!(
+                            "public struct `{}` exposes private type `{leaked}`",
+                            decl.name
+                        ),
+                    )
+                    .with_hint(format!(
+                        "mark `{leaked}` with `pub` or keep the struct private"
+                    )),
                 );
             }
             fields.push(hir::FieldDef {
@@ -412,8 +863,9 @@ pub fn resolve(program: &Program, sources: &[String]) -> Result<hir::Program, Ve
 
     let mut enums: Vec<hir::EnumDef> = Vec::new();
     let mut enum_spans: HashMap<String, Span> = HashMap::new();
-    for decl in &accepted_enums {
+    for &(decl, module_idx) in &accepted_enums {
         enum_spans.insert(decl.name.clone(), decl.name_span);
+        let scope = &scopes[module_idx];
         let mut variants = Vec::new();
         let mut seen_variants = HashSet::new();
         for variant in &decl.variants {
@@ -429,7 +881,13 @@ pub fn resolve(program: &Program, sources: &[String]) -> Result<hir::Program, Ve
             }
             let mut field_tys = Vec::new();
             for field_ann in &variant.fields {
-                let ty = resolve_type_ann(field_ann, false, &struct_names, &enum_names, &mut diags);
+                let ty = resolve_type_ann(
+                    field_ann,
+                    false,
+                    &scope.struct_names,
+                    &scope.enum_names,
+                    &mut diags,
+                );
                 if ty == Ty::None {
                     diags.push(
                         Diagnostic::new(
@@ -438,6 +896,22 @@ pub fn resolve(program: &Program, sources: &[String]) -> Result<hir::Program, Ve
                             format!("variant field cannot have type None"),
                         )
                         .with_hint("use `Int`, `Bool`, `Str`, a struct, an enum, or `List[T]`"),
+                    );
+                } else if decl.visible
+                    && let Some(leaked) = exposed_private_type(&ty, &type_info)
+                {
+                    diags.push(
+                        Diagnostic::new(
+                            Code::Name,
+                            field_ann.span,
+                            format!(
+                                "public enum `{}` exposes private type `{leaked}`",
+                                decl.name
+                            ),
+                        )
+                        .with_hint(format!(
+                            "mark `{leaked}` with `pub` or keep the enum private"
+                        )),
                     );
                 }
                 field_tys.push(ty);
@@ -462,13 +936,19 @@ pub fn resolve(program: &Program, sources: &[String]) -> Result<hir::Program, Ve
     };
 
     // Function signatures.
-    let mut sigs: Vec<FuncSig> = Vec::with_capacity(program.functions.len());
-    let mut by_name: HashMap<String, FunctionId> = HashMap::new();
+    let mut sigs: Vec<FuncSig> = Vec::with_capacity(all_functions.len());
     let mut methods_by_key: HashMap<(String, String), FunctionId> = HashMap::new();
     let mut associated_by_key: HashMap<(String, String), FunctionId> = HashMap::new();
-    for (index, function) in program.functions.iter().enumerate() {
+    for (index, &(function, module_idx)) in all_functions.iter().enumerate() {
+        let scope = &scopes[module_idx];
         let ret_ty = match &function.ret {
-            Some(ann) => resolve_type_ann(ann, false, &struct_names, &enum_names, &mut diags),
+            Some(ann) => resolve_type_ann(
+                ann,
+                false,
+                &scope.struct_names,
+                &scope.enum_names,
+                &mut diags,
+            ),
             None => Ty::None,
         };
         let exported = function.export.is_some();
@@ -514,7 +994,12 @@ pub fn resolve(program: &Program, sources: &[String]) -> Result<hir::Program, Ve
         }
         let mut params = Vec::new();
         for param in &function.params {
-            let (ty, mode) = resolve_param_type(&param.ty, &struct_names, &enum_names, &mut diags);
+            let (ty, mode) = resolve_param_type(
+                &param.ty,
+                &scope.struct_names,
+                &scope.enum_names,
+                &mut diags,
+            );
             if exported {
                 if mode != ParamMode::Value {
                     let hint = if rust_export {
@@ -616,20 +1101,57 @@ pub fn resolve(program: &Program, sources: &[String]) -> Result<hir::Program, Ve
                 accepted_functions[index] = false;
             }
         }
-        if accepted_functions[index] {
-            if let Some(owner) = &function.method_of {
-                let member_name = function
-                    .name
-                    .strip_prefix(&format!("{owner}."))
-                    .unwrap_or(&function.name)
-                    .to_string();
-                if has_self_first {
-                    methods_by_key.insert((owner.clone(), member_name), index as FunctionId);
-                } else {
-                    associated_by_key.insert((owner.clone(), member_name), index as FunctionId);
-                }
+        if function.visible && accepted_functions[index] {
+            let decl_kind = if function.method_of.is_some() {
+                "method"
             } else {
-                by_name.insert(function.name.clone(), index as FunctionId);
+                "function"
+            };
+            for (param_ast, param_sig) in function.params.iter().zip(params.iter()) {
+                if let Some(leaked) = exposed_private_type(&param_sig.ty, &type_info) {
+                    diags.push(
+                        Diagnostic::new(
+                            Code::Name,
+                            param_ast.ty.span,
+                            format!(
+                                "public {decl_kind} `{}` exposes private type `{leaked}`",
+                                function.name
+                            ),
+                        )
+                        .with_hint(format!(
+                            "mark `{leaked}` with `pub` or keep the {decl_kind} private"
+                        )),
+                    );
+                }
+            }
+            if let Some(leaked) = exposed_private_type(&ret_ty, &type_info) {
+                diags.push(
+                    Diagnostic::new(
+                        Code::Name,
+                        ret_span,
+                        format!(
+                            "public {decl_kind} `{}` exposes private type `{leaked}`",
+                            function.name
+                        ),
+                    )
+                    .with_hint(format!(
+                        "mark `{leaked}` with `pub` or keep the {decl_kind} private"
+                    )),
+                );
+            }
+        }
+        if accepted_functions[index]
+            && let Some(owner) = &function.method_of
+        {
+            let member_name = function
+                .name
+                .strip_prefix(&format!("{owner}."))
+                .unwrap_or(&function.name)
+                .to_string();
+            if has_self_first {
+                methods_by_key.insert((owner.clone(), member_name), index as FunctionId);
+            } else {
+                associated_by_key.insert((owner.clone(), member_name), index as FunctionId);
             }
         }
         sigs.push(FuncSig {
@@ -645,9 +1167,16 @@ pub fn resolve(program: &Program, sources: &[String]) -> Result<hir::Program, Ve
     // types are accepted. The C ABI symbol name is the snake declaration name.
     let mut extern_sigs: Vec<ExternSig> = Vec::with_capacity(extern_decls.len());
     let mut extern_by_name: HashMap<String, ExternId> = HashMap::new();
-    for (index, (block, function)) in extern_decls.iter().enumerate() {
+    for (index, &(block, function, module_idx)) in extern_decls.iter().enumerate() {
+        let scope = &scopes[module_idx];
         let ret_ty = match &function.ret {
-            Some(ann) => resolve_type_ann(ann, false, &struct_names, &enum_names, &mut diags),
+            Some(ann) => resolve_type_ann(
+                ann,
+                false,
+                &scope.struct_names,
+                &scope.enum_names,
+                &mut diags,
+            ),
             None => Ty::None,
         };
         let rust_extern = block.abi == "Rust";
@@ -689,7 +1218,12 @@ pub fn resolve(program: &Program, sources: &[String]) -> Result<hir::Program, Ve
         }
         let mut params = Vec::new();
         for param in &function.params {
-            let (ty, mode) = resolve_param_type(&param.ty, &struct_names, &enum_names, &mut diags);
+            let (ty, mode) = resolve_param_type(
+                &param.ty,
+                &scope.struct_names,
+                &scope.enum_names,
+                &mut diags,
+            );
             if mode != ParamMode::Value {
                 let hint = if rust_extern {
                     "native Rust ABI passes values by value; copy or pass an owned aggregate"
@@ -743,13 +1277,61 @@ pub fn resolve(program: &Program, sources: &[String]) -> Result<hir::Program, Ve
         extern_sigs.push(ExternSig { params, ret_ty });
     }
 
-    let has_exports = program
-        .functions
+    let function_modules: Vec<usize> = all_functions.iter().map(|(_, module)| *module).collect();
+    let function_public: Vec<bool> = all_functions
         .iter()
-        .any(|function| function.export.is_some());
+        .map(|(function, _)| function.visible)
+        .collect();
+    let mut module_methods: Vec<HashMap<(String, String), FunctionId>> =
+        vec![HashMap::new(); module_count];
+    let mut module_associated: Vec<HashMap<(String, String), FunctionId>> =
+        vec![HashMap::new(); module_count];
+    for module_idx in 0..module_count {
+        let scope = &scopes[module_idx];
+        for ((owner, member), &id) in &methods_by_key {
+            let fid = id as usize;
+            if (function_modules[fid] == module_idx || function_public[fid])
+                && (scope.struct_names.contains(owner) || scope.enum_names.contains(owner))
+            {
+                module_methods[module_idx].insert((owner.clone(), member.clone()), id);
+            }
+        }
+        for ((owner, member), &id) in &associated_by_key {
+            let fid = id as usize;
+            if (function_modules[fid] == module_idx || function_public[fid])
+                && (scope.struct_names.contains(owner) || scope.enum_names.contains(owner))
+            {
+                module_associated[module_idx].insert((owner.clone(), member.clone()), id);
+            }
+        }
+    }
+
+    for (module_idx, module) in modules.iter().enumerate() {
+        if module_idx == entry_module {
+            continue;
+        }
+        for test in &module.program.tests {
+            diags.push(
+                Diagnostic::new(
+                    Code::Import,
+                    test.name_span,
+                    "tests are only allowed in the entry module",
+                )
+                .with_hint("move `test` declarations to the entry file"),
+            );
+        }
+    }
+
+    let entry_module_name = modules[entry_module].name.clone();
+    let entry_source = modules[entry_module].source;
+    let entry_tests = &modules[entry_module].program.tests;
+    let entry_by_name = &scopes[entry_module].by_name;
+    let has_exports = all_functions
+        .iter()
+        .any(|(function, _)| function.export.is_some());
     let synthetic_main =
-        !by_name.contains_key("main") && (!program.tests.is_empty() || has_exports);
-    let main_id = match by_name.get("main") {
+        !entry_by_name.contains_key("main") && (!entry_tests.is_empty() || has_exports);
+    let main_id = match entry_by_name.get("main") {
         Some(&id) => {
             let main_sig = &sigs[id as usize];
             if !main_sig.params.is_empty() {
@@ -784,9 +1366,27 @@ pub fn resolve(program: &Program, sources: &[String]) -> Result<hir::Program, Ve
         }
     };
 
+    let function_symbols: Vec<String> = all_functions
+        .iter()
+        .map(|(function, module_idx)| {
+            if *module_idx == entry_module {
+                format!("snake_fn_{}", function.name)
+            } else {
+                let module_name = module_names[*module_idx];
+                format!(
+                    "snake_fn_m{}_{}_{}",
+                    module_name.len(),
+                    module_name,
+                    function.name
+                )
+            }
+        })
+        .collect();
+    let mut seen_symbols: HashMap<String, Span> = HashMap::new();
     let mut hir_functions = Vec::new();
-    for (index, function) in program.functions.iter().enumerate() {
+    for (index, &(function, module_idx)) in all_functions.iter().enumerate() {
         let sig = &sigs[index];
+        let scope = &scopes[module_idx];
         let diagnostics_before = diags.len();
         let mut ctx = FnCtx {
             ret_ty: sig.ret_ty.clone(),
@@ -795,15 +1395,15 @@ pub fn resolve(program: &Program, sources: &[String]) -> Result<hir::Program, Ve
             loop_depth: 0,
             loop_counter: 0,
             diags: &mut diags,
-            by_name: &by_name,
-            methods: &methods_by_key,
-            associated: &associated_by_key,
+            by_name: &scope.by_name,
+            methods: &module_methods[module_idx],
+            associated: &module_associated[module_idx],
             sigs: &sigs,
             extern_by_name: &extern_by_name,
             extern_sigs: &extern_sigs,
             defs,
-            struct_names: &struct_names,
-            enum_names: &enum_names,
+            struct_names: &scope.struct_names,
+            enum_names: &scope.enum_names,
             in_ensures: false,
             has_result: false,
         };
@@ -896,8 +1496,18 @@ pub fn resolve(program: &Program, sources: &[String]) -> Result<hir::Program, Ve
             );
         }
 
+        if accepted_functions[index] {
+            check_symbol_collision(
+                &mut seen_symbols,
+                &function_symbols[index],
+                function.name_span,
+                &mut diags,
+            );
+        }
         hir_functions.push(hir::Function {
             name: function.name.clone(),
+            module: module_names[module_idx].to_string(),
+            symbol: function_symbols[index].clone(),
             export_abi: function.export.as_ref().map(|spec| spec.abi.clone()),
             params: param_ids,
             ret_ty: sig.ret_ty.clone(),
@@ -911,8 +1521,17 @@ pub fn resolve(program: &Program, sources: &[String]) -> Result<hir::Program, Ve
 
     let main_id = if synthetic_main {
         let id = hir_functions.len() as FunctionId;
+        let symbol = "snake_fn_main".to_string();
+        check_symbol_collision(
+            &mut seen_symbols,
+            &symbol,
+            Span::with_source(entry_source, 1, 1),
+            &mut diags,
+        );
         hir_functions.push(hir::Function {
             name: "main".to_string(),
+            module: entry_module_name.clone(),
+            symbol,
             export_abi: None,
             params: Vec::new(),
             ret_ty: Ty::None,
@@ -927,9 +1546,10 @@ pub fn resolve(program: &Program, sources: &[String]) -> Result<hir::Program, Ve
         main_id
     };
 
+    let entry_scope = &scopes[entry_module];
     let mut hir_tests = Vec::new();
     let mut seen_tests = HashSet::new();
-    for (index, test) in program.tests.iter().enumerate() {
+    for (index, test) in entry_tests.iter().enumerate() {
         if !seen_tests.insert(test.name.clone()) {
             diags.push(
                 Diagnostic::new(
@@ -947,15 +1567,15 @@ pub fn resolve(program: &Program, sources: &[String]) -> Result<hir::Program, Ve
             loop_depth: 0,
             loop_counter: 0,
             diags: &mut diags,
-            by_name: &by_name,
-            methods: &methods_by_key,
-            associated: &associated_by_key,
+            by_name: &entry_scope.by_name,
+            methods: &module_methods[entry_module],
+            associated: &module_associated[entry_module],
             sigs: &sigs,
             extern_by_name: &extern_by_name,
             extern_sigs: &extern_sigs,
             defs,
-            struct_names: &struct_names,
-            enum_names: &enum_names,
+            struct_names: &entry_scope.struct_names,
+            enum_names: &entry_scope.enum_names,
             in_ensures: false,
             has_result: false,
         };
@@ -967,8 +1587,12 @@ pub fn resolve(program: &Program, sources: &[String]) -> Result<hir::Program, Ve
             .unwrap_or_default();
         let locals = ctx.locals;
         let function_id = hir_functions.len() as FunctionId;
+        let symbol = format!("snake_fn___snake_test_{index}");
+        check_symbol_collision(&mut seen_symbols, &symbol, test.name_span, &mut diags);
         hir_functions.push(hir::Function {
             name: format!("__snake_test_{index}"),
+            module: entry_module_name.clone(),
+            symbol,
             export_abi: None,
             params: Vec::new(),
             ret_ty: Ty::None,
@@ -991,7 +1615,7 @@ pub fn resolve(program: &Program, sources: &[String]) -> Result<hir::Program, Ve
     let hir_externs = extern_decls
         .iter()
         .enumerate()
-        .map(|(index, (block, function))| hir::ExternFunction {
+        .map(|(index, &(block, function, _))| hir::ExternFunction {
             name: function.name.clone(),
             abi: block.abi.clone(),
             params: extern_sigs[index]

@@ -5,8 +5,9 @@ Rust ABI, including a generated native Rust crate), freestanding wasm32,
 M4 packaging/polish, struct and enum methods, associated functions, place
 assignment, compound assignment, swap statements, multi-target parallel
 assignment, operator overloading, reverse operator dispatch, automatic `!=`,
-in-place compound-assignment operator methods, and compound-assignment binary
-fallback implemented (2026-12-25). This
+in-place compound-assignment operator methods, compound-assignment binary
+fallback, and named modules with explicit `pub` visibility and stable symbol
+mangling implemented (2026-12-26). This
 document is normative for the prototype; decisions that settle open questions
 are recorded in `docs/decisions.md` and summarized in `docs/handover.md`.
 
@@ -107,11 +108,18 @@ def main():
   return types (D014). Loops may begin with `invariant` clauses before their
   body statements. `assert expr` is a statement. Top-level `test "name":`
   blocks declare tests (D014).
-- `import "relative/path.snake"` loads another file relative to the importing
-  file; `import prelude` loads the compiler-embedded prelude written in snake
-  (`min`, `max`, `abs`). Imports merge declarations into one flat namespace
-  before resolution; missing files, cycles, empty/absolute paths, and other
-  import errors are `E0008` (D014).
+- A file may start with `module <name>` (`E0001` if late); otherwise its
+  module name is the file stem. `import "relative/path.snake"` loads another
+  file relative to the importing file; `import prelude` loads the
+  compiler-embedded module `prelude` (`pub def min`, `max`, `abs`).
+  `pub` marks top-level `def`/`struct`/`enum` declarations (including methods)
+  as visible to direct importers; imports are not transitive, imported names
+  colliding with local/extern/imported names are `E0008`, and private names
+  are absent (`E0003`). User type names stay program-global, methods must be
+  declared in their owner type's module, public declarations cannot expose
+  private user types, and `main`/tests are entry-module-only (D109). Missing
+  files, cycles, empty/absolute paths, duplicate/reserved module names, and
+  other import errors are `E0008` (D014, D109).
 - No exceptions. `return`, `break`, and `continue` are the only non-local
   control flow in the first slice; `break`/`continue` outside a loop is
   diagnosed (`E0005`).
@@ -692,8 +700,8 @@ def main():
 ```text
 source(s) + imports/prelude
   → lexer (INDENT/DEDENT, reject mixed tabs/spaces, source-tagged spans)
-  → AST (merged, one flat namespace)
-  → name resolution + type checking (contracts, invariants, tests, asserts)
+  → AST (per-file modules + direct import edges, D109)
+  → name resolution + type checking (per-module visible scopes, contracts, invariants, tests, asserts)
   → typed HIR
   → ownership/borrow checking
   → owner lowering (moves, temporaries, explicit drops, runtime Check stmts)
@@ -835,6 +843,13 @@ source(s) + imports/prelude
   C/Rust ABI classification path shared with the resolver; `llvm_version.rs`
   gates Clang/LLVM versions `[19.0.0, 24.0.0)` and required textual features
   in the driver. No LLVM C API binding, JIT, or second backend is added.
+- Module symbol identity (D109): modules are separate scopes for `pub`
+  top-level names, while user type names remain program-global. HIR/MIR
+  `Function` carries `module` and `symbol`; entry-module functions keep
+  `snake_fn_<name>` and non-entry functions use the stable length-prefixed
+  `snake_fn_m<len>_<module>_<name>` form, with program-wide collision checks.
+  `export` wrappers keep unmangled external names and call the internal
+  symbol. No separate compilation/module object cache yet (D110+).
 
 ## 6. Bootstrap and runtime
 
@@ -1018,8 +1033,9 @@ Resolved during M2 (rationale in `docs/decisions.md`):
 Resolved during M3 (rationale in `docs/decisions.md`):
 
 - Source-aware spans, contract/invariant/assert/test/import syntax, `result`
-  visibility, flat-namespace import loading, embedded snake prelude, and
-  synthetic test functions (D014).
+  visibility, embedded snake prelude, and synthetic test functions (D014);
+  import loading was later made module-scoped with explicit `pub` visibility
+  and stable symbol mangling (D109).
 - Contract/invariant/assert lowering to MIR `Check` statements and failure
   messages, in-tree deterministic proof-lite fragment/solver/verdict rules,
   `snake prove`/`snake test` CLI, deferred CFG MIR, and M3 fixtures (D015).
@@ -1347,7 +1363,9 @@ Resolved as post-M4 direction (rationale in `docs/decisions.md`):
 
 - The typed textual LLVM IR model/printer, centralized ABI classification,
   and Clang version/feature gate are implemented (D108) under the D107
-  direction.
+  direction; named modules, explicit `pub` visibility, and stable symbol
+  mangling are implemented in D109, with separate compilation/module object
+  caching still pending.
 - Order module boundaries before user generics; track staged
   meta-programming as a gated future direction with typed/hygienic/budgeted
   evaluation and measurable token/task gates; reject LLVM C API bindings,
@@ -1357,8 +1375,9 @@ Resolved as post-M4 direction (rationale in `docs/decisions.md`):
 Still open for later milestones:
 
 - Closures.
-- Named modules/separate compilation and module object caching (D107 priority
-  after the typed IR substrate; needs its own decision).
+- Separate compilation/module object caching on top of D109 modules (D107
+  priority after the typed IR substrate; needs its own decision), plus
+  qualified module paths, re-exports, and field visibility.
 - User-defined generics and monomorphization (unscheduled future goal;
   status and forward-engineering guardrails in D106; priority after modules
   per D107).

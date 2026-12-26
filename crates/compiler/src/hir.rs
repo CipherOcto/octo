@@ -162,6 +162,11 @@ impl<'a> TypeDefs<'a> {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Function {
     pub name: String,
+    /// Source module name that declared this function (D109).
+    pub module: String,
+    /// Stable LLVM function symbol: entry-module functions keep
+    /// `snake_fn_<name>`; other modules use a length-prefixed module name.
+    pub symbol: String,
     /// `Some("C")` when declared `export "C" def ...`.
     pub export_abi: Option<String>,
     /// Local IDs of parameters, in declaration order.

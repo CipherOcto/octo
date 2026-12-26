@@ -4,12 +4,22 @@ use crate::diag::Span;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Program {
+    /// Optional `module <name>` header; must be the first top-level item.
+    pub module: Option<ModuleDecl>,
     pub imports: Vec<ImportDecl>,
     pub externs: Vec<ExternBlock>,
     pub structs: Vec<StructDecl>,
     pub enums: Vec<EnumDecl>,
     pub functions: Vec<Function>,
     pub tests: Vec<TestDecl>,
+}
+
+/// An optional `module <name>` header at the top of a file (D109).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ModuleDecl {
+    pub name: String,
+    pub name_span: Span,
+    pub span: Span,
 }
 
 /// A top-level `extern "C":` block of bodyless function declarations.
@@ -64,6 +74,8 @@ pub struct TestDecl {
 pub struct StructDecl {
     pub name: String,
     pub name_span: Span,
+    /// Declared with `pub` (visible to importing modules, D109).
+    pub visible: bool,
     pub fields: Vec<FieldDecl>,
     pub span: Span,
 }
@@ -79,6 +91,8 @@ pub struct FieldDecl {
 pub struct EnumDecl {
     pub name: String,
     pub name_span: Span,
+    /// Declared with `pub` (visible to importing modules, D109).
+    pub visible: bool,
     pub variants: Vec<VariantDecl>,
     pub span: Span,
 }
@@ -96,6 +110,9 @@ pub struct Function {
     /// Bare name for functions; `Type.method` for struct methods.
     pub name: String,
     pub name_span: Span,
+    /// Declared with `pub` (visible to importing modules, D109). `export` is
+    /// independent host-ABI visibility and does not make a snake name public.
+    pub visible: bool,
     /// `Some("Type")` for `def Type.method(...)` declarations (D037).
     pub method_of: Option<String>,
     pub params: Vec<Param>,

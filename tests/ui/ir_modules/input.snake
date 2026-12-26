@@ -1,0 +1,10 @@
+module app
+import "lib/geom.snake"
+
+def helper(x: Int) -> Int:
+    return x + 10
+
+def main():
+    p = Point(2, 3)
+    print(helper(p.sum()))
+    print(scaled(4))

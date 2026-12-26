@@ -41,8 +41,8 @@
 
 use crate::ast::{
     BinOp, Binding, Call, Clause, EnumDecl, ExportSpec, Expr, ExternBlock, ExternFunction,
-    FieldDecl, Function, ImportDecl, ImportTarget, MatchArm, Param, Pattern, Program, Stmt,
-    StructDecl, TestDecl, TypeAnn, TypeAnnKind, UnaryOp, VariantDecl,
+    FieldDecl, Function, ImportDecl, ImportTarget, MatchArm, ModuleDecl, Param, Pattern, Program,
+    Stmt, StructDecl, TestDecl, TypeAnn, TypeAnnKind, UnaryOp, VariantDecl,
 };
 use crate::diag::{Code, Diagnostic, Span};
 use crate::lexer::{Token, TokenKind};
@@ -114,6 +114,7 @@ impl<'a> Parser<'a> {
 
     fn parse_program(&mut self) -> Result<Program, Diagnostic> {
         let mut program = Program {
+            module: None,
             imports: Vec::new(),
             externs: Vec::new(),
             structs: Vec::new(),
@@ -122,8 +123,47 @@ impl<'a> Parser<'a> {
             tests: Vec::new(),
         };
         self.skip_newlines();
+        let mut seen_item = false;
         while !self.at(&TokenKind::Eof) {
             match &self.peek().kind {
+                TokenKind::Module if !seen_item => {
+                    program.module = Some(self.parse_module()?);
+                }
+                TokenKind::Module => {
+                    return Err(Diagnostic::new(
+                        Code::Syntax,
+                        self.peek().span,
+                        "`module` must be the first top-level item",
+                    )
+                    .with_hint("move `module <name>` to the top of the file"));
+                }
+                TokenKind::Pub => {
+                    self.bump(); // `pub`
+                    match &self.peek().kind {
+                        TokenKind::Def => {
+                            let mut function = self.parse_function()?;
+                            function.visible = true;
+                            program.functions.push(function);
+                        }
+                        TokenKind::Struct => {
+                            let mut decl = self.parse_struct()?;
+                            decl.visible = true;
+                            program.structs.push(decl);
+                        }
+                        TokenKind::Enum => {
+                            let mut decl = self.parse_enum()?;
+                            decl.visible = true;
+                            program.enums.push(decl);
+                        }
+                        _ => {
+                            return Err(self
+                                .unexpected("`def`, `struct`, or `enum` after `pub`")
+                                .with_hint(
+                                    "`pub` marks a top-level function, struct, or enum as visible to importing modules",
+                                ));
+                        }
+                    }
+                }
                 TokenKind::Import => program.imports.push(self.parse_import()?),
                 TokenKind::Extern => program.externs.push(self.parse_extern()?),
                 TokenKind::Export => program.functions.push(self.parse_export_function()?),
@@ -134,16 +174,31 @@ impl<'a> Parser<'a> {
                 _ => {
                     return Err(self
                         .unexpected(
-                            "`import`, `extern`, `export`, `def`, `struct`, `enum`, or `test`",
+                            "`module`, `import`, `extern`, `export`, `pub`, `def`, `struct`, `enum`, or `test`",
                         )
                         .with_hint(
-                            "top-level items are imports, extern blocks, exported functions, functions, structs, enums, or tests",
+                            "top-level items are an optional module header, imports, extern blocks, exported or public functions, functions, structs, enums, or tests",
                         ));
                 }
             }
+            seen_item = true;
             self.skip_newlines();
         }
         Ok(program)
+    }
+
+    fn parse_module(&mut self) -> Result<ModuleDecl, Diagnostic> {
+        let span = self.bump().span; // `module`
+        let (name, name_span) = self
+            .expect_ident("module name")
+            .map_err(|d| d.with_hint("write `module name` as the first line of the file"))?;
+        self.expect_kind(TokenKind::Newline, "newline after module name")
+            .map_err(|d| d.with_hint("module names are a single identifier"))?;
+        Ok(ModuleDecl {
+            name,
+            name_span,
+            span,
+        })
     }
 
     fn parse_import(&mut self) -> Result<ImportDecl, Diagnostic> {
@@ -240,6 +295,7 @@ impl<'a> Parser<'a> {
         Ok(StructDecl {
             name,
             name_span,
+            visible: false,
             fields,
             span,
         })
@@ -311,6 +367,7 @@ impl<'a> Parser<'a> {
         Ok(EnumDecl {
             name,
             name_span,
+            visible: false,
             variants,
             span,
         })
@@ -477,6 +534,7 @@ impl<'a> Parser<'a> {
         Ok(Function {
             name,
             name_span,
+            visible: false,
             method_of,
             params,
             ret,
@@ -1451,6 +1509,34 @@ mod tests {
         let export = program.functions[0].export.as_ref().unwrap();
         assert_eq!(export.abi, "Rust");
         assert_eq!(program.functions[0].name, "native_not");
+    }
+
+    #[test]
+    fn parses_module_header_and_public_declarations() {
+        let program = parse_str(
+            "module app\n\npub struct P:\n    x: Int\n\npub enum E:\n    A\n\npub def f() -> Int:\n    return 1\n\ndef g():\n    return\n",
+        )
+        .unwrap();
+        assert_eq!(program.module.as_ref().unwrap().name, "app");
+        assert!(program.structs[0].visible);
+        assert!(program.enums[0].visible);
+        assert!(program.functions[0].visible);
+        assert!(!program.functions[1].visible);
+
+        let err = parse_str("def main():\n    return\n\nmodule app\n").unwrap_err();
+        assert_eq!(err.code, Code::Syntax);
+        assert!(
+            err.message
+                .contains("`module` must be the first top-level item")
+        );
+        let err = parse_str("pub import \"a.snake\"\n").unwrap_err();
+        assert_eq!(err.code, Code::Syntax);
+        assert!(
+            err.message
+                .contains("expected `def`, `struct`, or `enum` after `pub`")
+        );
+        let err = parse_str("pub export \"C\" def f():\n    return\n").unwrap_err();
+        assert_eq!(err.code, Code::Syntax);
     }
 
     #[test]

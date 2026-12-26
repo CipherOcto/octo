@@ -1,0 +1,15 @@
+module util
+import prelude
+
+pub struct Pair:
+    a: Int
+    b: Int
+
+def helper(x: Int) -> Int:
+    return x * 2
+
+pub def Pair.total(self: ref Pair) -> Int:
+    return helper(self.a) + self.b
+
+pub def triple(x: Int) -> Int:
+    return max(x, 0) * 3

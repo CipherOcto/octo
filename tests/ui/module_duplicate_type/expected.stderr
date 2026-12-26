@@ -1,0 +1,3 @@
+error[E0003]: duplicate type name `Shared` across modules
+  --> tests/ui/module_duplicate_type/lib/b.snake:1:12
+  help: user type names are program-global in this prototype; rename one of the types

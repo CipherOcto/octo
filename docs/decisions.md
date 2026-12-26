@@ -4435,3 +4435,75 @@ Solution implemented in the driver/compiler:
   meta-programming still require their own decisions (D109+). No LLVM C API
   bindings, JIT, Cranelift, C99 backend, WASI, or new public CLI flag was
   added.
+
+## D109 — Named modules, explicit `pub` visibility, and stable symbol mangling — 2026-12-26 — accepted
+
+- **Motivation:** implement the first named-module slice from D107 without
+  adding separate compilation/module object caching yet: give each file a
+  module identity, make cross-module visibility explicit, and stabilize
+  internal LLVM symbol names so later separate compilation can key on them.
+- **Module identity (new):**
+  - A file may begin with `module <name>` as its first top-level item;
+    otherwise the module name is the file stem. Names are ASCII identifiers,
+    must be unique across the loaded program, and `prelude` is reserved for
+    the embedded prelude (`E0008` for duplicate/reserved/invalid stem names).
+  - The entry file is loaded first and is the entry module; imported files are
+    loaded once by normalized relative path in depth-first import order (cycle,
+    missing-file, absolute/empty-path diagnostics stay `E0008`).
+  - The embedded prelude is the module `prelude` and declares `pub def min`,
+    `max`, and `abs`.
+- **Visibility and imports (new):**
+  - `pub` is accepted before top-level `def`, `struct`, and `enum` (including
+    `pub def Type.method` / associated declarations). `export` is independent
+    host-ABI visibility and does not make a snake name importable. `pub` is
+    rejected on other top-level forms (`E0001`).
+  - `import "path.snake"` / `import prelude` brings only the `pub` top-level
+    functions, structs, and enums of the directly imported module into the
+    importing module's scope; imports are not transitive. Private declarations
+    are simply absent (existing unknown function/type/method `E0003`
+    diagnostics). Imported names that collide with a local, extern, or another
+    imported name are `E0008` at the conflicting import.
+  - User type names remain program-global (a documented prototype limitation
+    of `Ty::Struct(String)`/`Ty::Enum(String)`): duplicate user type names
+    across modules are `E0003`. Within a module, top-level function, struct,
+    enum, and extern names are unique. Methods/associated functions must be
+    declared in the module that defines the owner type, and a public method
+    requires a public owner type (`E0003`).
+  - Public functions/methods, public struct fields, and public enum payloads
+    may not expose a private user type (`E0003`). Non-user built-in types and
+    imported public types are unrestricted.
+  - `main` and `test "name":` blocks are allowed only in the entry module
+    (`main` `E0003`; imported tests `E0008`). `extern` declarations remain
+    program-global, unique across the program, and callable from every module.
+    `export` symbol names must be unique program-wide (`E0003`).
+- **Stable symbols (new):**
+  - Entry-module functions keep the historical `snake_fn_<name>` symbol
+    (including synthetic `main` and test functions). Non-entry module
+    functions mangle to `snake_fn_m<len>_<module>_<name>` (method names keep
+    their `Type.method` dot), and any program-wide symbol collision is `E0003`.
+  - HIR/MIR `Function` carries `module` and `symbol`; the LLVM emitter defines
+    and calls internal functions through `symbol`. `export` wrappers keep the
+    unmangled external symbol (`@name`) and call the internal `symbol`.
+    Interpreter trace, proof-lite reports, and check/contract text keep the
+    source function name.
+- **Compatibility / snapshots:** single-file programs (with or without a
+  module header) keep historical entry-module symbols and existing IR
+  snapshots byte-identical. Imported fixtures now mark imported helpers `pub`;
+  new tests cover module headers, visibility, conflicts, non-transitive
+  imports, private methods/types, duplicate module/type names, foreign method
+  declarations, stable mangling in an exact IR snapshot, and native execution
+  across modules with same-named private helpers; parser and formatter tests
+  cover `module` and `pub`.
+- **Verification (measured after implementation):** `cargo test -p
+  snake-compiler` passes 92 unit tests; `snake-dev audit`, `counts --check`,
+  and `refresh --check` are clean; `./scripts/ci.sh clang-19` and
+  `./scripts/ci.sh clang-20 clang-23` pass all three full workspace legs on
+  the Ubuntu 20.04 host with 92 compiler unit tests, 106 UI cases, 21 run
+  cases, oracle 35, trace 19, prove 96, and all CLI/interop/wasm/devtool
+  suites (`docs/ci-matrix.md`).
+- **Not changed / deferred:** no separate compilation, per-module object cache,
+  qualified `module.name` call syntax, re-exports/globs/aliases, field-level
+  visibility, or relaxed program-global type names. Separate compilation and
+  module object caching require a later decision (D110+). Separate backends,
+  LLVM C API bindings, JIT, generics, and meta-programming remain out of
+  scope.

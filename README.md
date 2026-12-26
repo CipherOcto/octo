@@ -332,9 +332,10 @@ and treats field/list targets and out-of-fragment values as `unknown`
 `mut ref`) through HIR `ShortCircuitReverseCall` (D053, D084, D087); forward
 overloaded `and`/`or` remain
 eager ordinary calls (D050), and built-in Bool rules stay short-circuiting.
-Imports are relative
-paths merged into one flat namespace; `import prelude` loads the embedded
-snake prelude. Full decisions are in
+Files are modules (`module <name>` or the file stem), and relative imports
+bring only direct `pub` declarations (non-transitively, with stable mangled
+symbols for non-entry modules); `import prelude` loads the embedded snake
+prelude module. Full decisions are in
 [docs/decisions.md](docs/decisions.md).
 
 ## Start here
@@ -344,7 +345,7 @@ snake prelude. Full decisions are in
    post-M4 directions.
 3. [docs/design.md](docs/design.md) — language, pipeline, toolchain, and
    deliberate non-goals.
-4. [docs/decisions.md](docs/decisions.md) — decision audit trail (D001–D108).
+4. [docs/decisions.md](docs/decisions.md) — decision audit trail (D001–D109).
 5. [docs/plan.md](docs/plan.md) — milestones with exit criteria.
 6. [docs/research-notes.md](docs/research-notes.md) — what was learned from the
    Blood, Rattle, Ahsare, and Rust sibling exploration that shaped the design.

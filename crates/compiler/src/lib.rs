@@ -33,24 +33,26 @@ pub mod trap;
 use std::collections::HashMap;
 use std::path::{Component, Path, PathBuf};
 
-use diag::{Code, Diagnostic};
+use diag::{Code, Diagnostic, Span};
 
 /// Compiler-embedded minimal prelude, written in snake and loaded by
 /// `import prelude`.
 pub const PRELUDE_SOURCE: &str = "\
-def min(a: Int, b: Int) -> Int:
+module prelude
+
+pub def min(a: Int, b: Int) -> Int:
     if a < b:
         return a
     else:
         return b
 
-def max(a: Int, b: Int) -> Int:
+pub def max(a: Int, b: Int) -> Int:
     if a > b:
         return a
     else:
         return b
 
-def abs(x: Int) -> Int:
+pub def abs(x: Int) -> Int:
     if x < 0:
         return -x
     else:
@@ -81,8 +83,8 @@ impl CompileError {
 /// typed HIR. `source_name` is used in runtime trap messages (normally the CLI
 /// path) and as the base for resolving relative imports.
 pub fn compile_to_hir(source: &str, source_name: &str) -> Result<hir::Program, CompileError> {
-    let (ast, sources) = load_ast(source, source_name)?;
-    resolve::resolve(&ast, &sources).map_err(|diagnostics| CompileError {
+    let (modules, sources) = load_ast(source, source_name)?;
+    resolve::resolve_modules(&modules, &sources).map_err(|diagnostics| CompileError {
         sources,
         diagnostics,
     })
@@ -227,82 +229,163 @@ fn lex_parse(source: &str, source_id: u32) -> Result<ast::Program, Diagnostic> {
     parser::parse(&tokens)
 }
 
-fn load_ast(source: &str, source_name: &str) -> Result<(ast::Program, Vec<String>), CompileError> {
+fn load_ast(
+    source: &str,
+    source_name: &str,
+) -> Result<(Vec<resolve::ModuleInput>, Vec<String>), CompileError> {
     let mut loader = Loader {
         sources: vec![source_name.to_string()],
-        combined: ast::Program {
-            imports: Vec::new(),
-            externs: Vec::new(),
-            structs: Vec::new(),
-            enums: Vec::new(),
-            functions: Vec::new(),
-            tests: Vec::new(),
-        },
-        active: vec![normalize_path(Path::new(source_name))],
-        loaded: HashMap::new(),
-        prelude_loaded: false,
+        modules: Vec::new(),
+        active: Vec::new(),
+        loaded_paths: HashMap::new(),
+        module_names: HashMap::new(),
+        prelude_index: None,
     };
-
     let root = lex_parse(source, 0).map_err(|diagnostic| CompileError {
         sources: loader.sources.clone(),
         diagnostics: vec![diagnostic],
     })?;
-    loader
-        .extend_ast(&root)
-        .and_then(|()| loader.process_imports(&root.imports, 0))
-        .map_err(|diagnostics| CompileError {
-            sources: loader.sources.clone(),
-            diagnostics,
-        })?;
-    loader
-        .loaded
-        .insert(normalize_path(Path::new(source_name)), ());
+    let root_key = normalize_path(Path::new(source_name));
+    loader.active.push(root_key.clone());
+    let result = loader.load_root(root, root_key);
     loader.active.pop();
-    Ok((loader.combined, loader.sources))
+    result.map_err(|diagnostics| CompileError {
+        sources: loader.sources.clone(),
+        diagnostics,
+    })?;
+    let modules = loader
+        .modules
+        .into_iter()
+        .map(|module| resolve::ModuleInput {
+            name: module.name,
+            source: module.source,
+            is_entry: module.is_entry,
+            program: module.ast,
+            imports: module.imports,
+        })
+        .collect();
+    Ok((modules, loader.sources))
+}
+
+struct LoadedModule {
+    name: String,
+    source: u32,
+    is_entry: bool,
+    ast: ast::Program,
+    imports: Vec<resolve::ModuleImport>,
 }
 
 struct Loader {
     sources: Vec<String>,
-    combined: ast::Program,
+    modules: Vec<LoadedModule>,
     active: Vec<PathBuf>,
-    loaded: HashMap<PathBuf, ()>,
-    prelude_loaded: bool,
+    loaded_paths: HashMap<PathBuf, usize>,
+    module_names: HashMap<String, usize>,
+    prelude_index: Option<usize>,
 }
 
 impl Loader {
-    fn extend_ast(&mut self, program: &ast::Program) -> Result<(), Vec<Diagnostic>> {
-        self.combined
-            .externs
-            .extend(program.externs.iter().cloned());
-        self.combined
-            .structs
-            .extend(program.structs.iter().cloned());
-        self.combined.enums.extend(program.enums.iter().cloned());
-        self.combined
-            .functions
-            .extend(program.functions.iter().cloned());
-        self.combined.tests.extend(program.tests.iter().cloned());
-        Ok(())
+    fn load_root(&mut self, ast: ast::Program, path_key: PathBuf) -> Result<(), Vec<Diagnostic>> {
+        let index = self.register_module(ast, 0, true, Some(path_key), None)?;
+        self.process_imports(index)
     }
 
-    fn process_imports(
+    fn register_module(
         &mut self,
-        imports: &[ast::ImportDecl],
-        importer_source: u32,
-    ) -> Result<(), Vec<Diagnostic>> {
+        ast: ast::Program,
+        source: u32,
+        is_entry: bool,
+        path_key: Option<PathBuf>,
+        explicit_name: Option<&str>,
+    ) -> Result<usize, Vec<Diagnostic>> {
+        let (name, name_span) = if let Some(name) = explicit_name {
+            (name.to_string(), Span::with_source(source, 1, 1))
+        } else if let Some(module) = &ast.module {
+            (module.name.clone(), module.name_span)
+        } else {
+            let source_path = self
+                .sources
+                .get(source as usize)
+                .cloned()
+                .unwrap_or_default();
+            let stem = Path::new(&source_path)
+                .file_stem()
+                .and_then(|stem| stem.to_str())
+                .unwrap_or("");
+            if !is_module_identifier(stem) {
+                return Err(vec![
+                    Diagnostic::new(
+                        Code::Import,
+                        Span::with_source(source, 1, 1),
+                        format!(
+                            "module name `{stem}` derived from file `{source_path}` is not a valid identifier"
+                        ),
+                    )
+                    .with_hint("add `module <name>` as the first line of the file"),
+                ]);
+            }
+            (stem.to_string(), Span::with_source(source, 1, 1))
+        };
+        if explicit_name != Some("prelude") && name == "prelude" {
+            return Err(vec![
+                Diagnostic::new(
+                    Code::Import,
+                    name_span,
+                    "module name `prelude` is reserved for the embedded prelude",
+                )
+                .with_hint("rename the module"),
+            ]);
+        }
+        if let Some(&existing) = self.module_names.get(&name) {
+            let other_source = self
+                .sources
+                .get(self.modules[existing].source as usize)
+                .cloned()
+                .unwrap_or_else(|| "<unknown>".to_string());
+            return Err(vec![
+                Diagnostic::new(
+                    Code::Import,
+                    name_span,
+                    format!("duplicate module name `{name}`"),
+                )
+                .with_hint(format!(
+                    "module names must be unique across the program; `{name}` is already used by `{other_source}`"
+                )),
+            ]);
+        }
+        let index = self.modules.len();
+        self.modules.push(LoadedModule {
+            name: name.clone(),
+            source,
+            is_entry,
+            ast,
+            imports: Vec::new(),
+        });
+        self.module_names.insert(name, index);
+        if let Some(key) = path_key {
+            self.loaded_paths.insert(key, index);
+        }
+        Ok(index)
+    }
+
+    fn process_imports(&mut self, module_index: usize) -> Result<(), Vec<Diagnostic>> {
+        let imports = self.modules[module_index].ast.imports.clone();
         for import in imports {
-            match &import.target {
+            let target_index = match &import.target {
                 ast::ImportTarget::Prelude => {
-                    if self.prelude_loaded {
-                        continue;
+                    if let Some(index) = self.prelude_index {
+                        index
+                    } else {
+                        let source_id = self.sources.len() as u32;
+                        self.sources.push(PRELUDE_NAME.to_string());
+                        let program = lex_parse(PRELUDE_SOURCE, source_id)
+                            .map_err(|diagnostic| Vec::from([diagnostic]))?;
+                        let index =
+                            self.register_module(program, source_id, false, None, Some("prelude"))?;
+                        self.prelude_index = Some(index);
+                        self.process_imports(index)?;
+                        index
                     }
-                    self.prelude_loaded = true;
-                    let source_id = self.sources.len() as u32;
-                    self.sources.push(PRELUDE_NAME.to_string());
-                    let program = lex_parse(PRELUDE_SOURCE, source_id)
-                        .map_err(|diagnostic| Vec::from([diagnostic]))?;
-                    self.extend_ast(&program)?;
-                    self.process_imports(&program.imports, source_id)?;
                 }
                 ast::ImportTarget::File(target) => {
                     if target.trim().is_empty() {
@@ -312,7 +395,7 @@ impl Loader {
                                 import.span,
                                 "import path cannot be empty",
                             )
-                            .with_hint("write `import \"relative/path.snake\"`"),
+                            .with_hint(r#"write `import "relative/path.snake"`"#),
                         ]);
                     }
                     let target_path = Path::new(target);
@@ -328,7 +411,7 @@ impl Loader {
                     }
                     let importer_path = self
                         .sources
-                        .get(importer_source as usize)
+                        .get(self.modules[module_index].source as usize)
                         .cloned()
                         .unwrap_or_default();
                     let base = Path::new(&importer_path)
@@ -346,42 +429,71 @@ impl Loader {
                             .with_hint("remove the cyclic import"),
                         ]);
                     }
-                    if self.loaded.contains_key(&normalized) {
-                        continue;
+                    if let Some(&index) = self.loaded_paths.get(&normalized) {
+                        index
+                    } else {
+                        let display = normalized.to_string_lossy().into_owned();
+                        let imported_source = match std::fs::read_to_string(&normalized) {
+                            Ok(text) => text,
+                            Err(error) => {
+                                let reason = if error.kind() == std::io::ErrorKind::NotFound {
+                                    "file not found".to_string()
+                                } else {
+                                    "cannot read file".to_string()
+                                };
+                                return Err(vec![
+                                    Diagnostic::new(
+                                        Code::Import,
+                                        import.span,
+                                        format!("cannot import `{target}`: {reason}"),
+                                    )
+                                    .with_hint(format!("looked for `{display}`")),
+                                ]);
+                            }
+                        };
+                        let source_id = self.sources.len() as u32;
+                        self.sources.push(display);
+                        self.active.push(normalized.clone());
+                        let program = lex_parse(&imported_source, source_id)
+                            .map_err(|diagnostic| Vec::from([diagnostic]))?;
+                        let index = self.register_module(
+                            program,
+                            source_id,
+                            false,
+                            Some(normalized.clone()),
+                            None,
+                        )?;
+                        self.process_imports(index)?;
+                        self.active.pop();
+                        index
                     }
-                    let display = normalized.to_string_lossy().into_owned();
-                    let imported_source = match std::fs::read_to_string(&normalized) {
-                        Ok(text) => text,
-                        Err(error) => {
-                            let reason = if error.kind() == std::io::ErrorKind::NotFound {
-                                "file not found".to_string()
-                            } else {
-                                "cannot read file".to_string()
-                            };
-                            return Err(vec![
-                                Diagnostic::new(
-                                    Code::Import,
-                                    import.span,
-                                    format!("cannot import `{target}`: {reason}"),
-                                )
-                                .with_hint(format!("looked for `{display}`")),
-                            ]);
-                        }
-                    };
-                    let source_id = self.sources.len() as u32;
-                    self.sources.push(display);
-                    self.active.push(normalized.clone());
-                    let program = lex_parse(&imported_source, source_id)
-                        .map_err(|diagnostic| Vec::from([diagnostic]))?;
-                    self.extend_ast(&program)?;
-                    self.process_imports(&program.imports, source_id)?;
-                    self.active.pop();
-                    self.loaded.insert(normalized, ());
                 }
+            };
+            let target_name = self.modules[target_index].name.clone();
+            if !self.modules[module_index]
+                .imports
+                .iter()
+                .any(|edge| edge.module == target_name)
+            {
+                self.modules[module_index]
+                    .imports
+                    .push(resolve::ModuleImport {
+                        module: target_name,
+                        span: import.span,
+                    });
             }
         }
         Ok(())
     }
+}
+
+fn is_module_identifier(name: &str) -> bool {
+    let mut chars = name.chars();
+    match chars.next() {
+        Some(ch) if ch.is_ascii_alphabetic() || ch == '_' => {}
+        _ => return false,
+    }
+    chars.all(|ch| ch.is_ascii_alphanumeric() || ch == '_')
 }
 
 /// Lexically normalize a relative path: drop `.` components and collapse

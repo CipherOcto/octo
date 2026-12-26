@@ -1,0 +1,5 @@
+pub struct Thing:
+    x: Int
+
+pub def a() -> Int:
+    return 1

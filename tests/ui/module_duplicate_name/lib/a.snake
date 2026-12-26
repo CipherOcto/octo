@@ -1,0 +1,4 @@
+module shared
+
+pub def a() -> Int:
+    return 1

@@ -1987,7 +1987,7 @@ elements or the native Rust ABI.
   order, public-CLI documentation checks, decisions.md error-code allowlist,
   and cross-checking test names/behaviors beyond snapshot refresh.
 
-## Future goals — direction and roadmap (D106, D107, D108)
+## Future goals — direction and roadmap (D106, D107, D108, D109)
 
 Current state and D106 guardrails are recorded in `docs/decisions.md` D106;
 the post-M4 direction review is D107; external surveys and LLVM backend
@@ -2022,8 +2022,9 @@ measurements.
      refreshed only for canonical empty-struct `{}` spelling; clang-19 local
      gate green and timings appended to `docs/benchmarks.md`; Clang 20/23
      legs still require the container matrix run.
-2. **Named modules and separate compilation (next language-scale milestone;
-   new decision required).**
+2. **Named modules and separate compilation (in progress: D109 implements
+   named modules/visibility/stable symbols; separate compilation + object
+   caching needs a new decision).**
    - Replace the one-translation-unit/flat-namespace import model with named
      modules/files, explicit visibility/import rules, stable symbol identity
      and mangling, and per-module linking/library behavior.
@@ -2034,6 +2035,13 @@ measurements.
      ABI, symbol collisions, diagnostics, and compatibility with embedded
      prelude/imports. Do not start implementation without a recorded
      decision covering these and stage tests.
+   - Status (D109): `module <name>` / file-stem module identity, `pub`
+     visibility with non-transitive imports, per-module name/method scopes,
+     program-global user type names, entry-module `main`/tests, program-global
+     externs, stable `snake_fn_*`/length-prefixed mangled symbols in HIR/MIR/
+     LLVM, UI diagnostics/IR snapshot, run fixture, and parser/formatter tests
+     are implemented. Separate compilation and module object caching remain
+     deferred (D110+).
 3. **User-defined generics and monomorphization (D106; new decision
    required).**
    - Use the stable declaration/module identities and typed IR builder from

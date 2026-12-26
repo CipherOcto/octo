@@ -85,6 +85,10 @@ pub struct Check {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Function {
     pub name: String,
+    /// Source module name that declared this function (D109).
+    pub module: String,
+    /// Stable LLVM function symbol (D109).
+    pub symbol: String,
     /// `Some("C")` when this function has a C-ABI export wrapper.
     pub export_abi: Option<String>,
     pub params: Vec<LocalId>,

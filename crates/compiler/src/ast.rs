@@ -10,8 +10,21 @@ pub struct Program {
     pub externs: Vec<ExternBlock>,
     pub structs: Vec<StructDecl>,
     pub enums: Vec<EnumDecl>,
+    pub constants: Vec<ConstDecl>,
     pub functions: Vec<Function>,
     pub tests: Vec<TestDecl>,
+}
+
+/// A top-level pure compile-time constant (D113).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ConstDecl {
+    pub name: String,
+    pub name_span: Span,
+    /// Declared with `pub` (visible to importing modules, D109/D113).
+    pub visible: bool,
+    pub ty: TypeAnn,
+    pub value: Expr,
+    pub span: Span,
 }
 
 /// An optional `module <name>` header at the top of a file (D109).

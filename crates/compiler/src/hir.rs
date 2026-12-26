@@ -20,6 +20,10 @@ pub struct Program {
     pub sources: Vec<String>,
     pub structs: Vec<StructDef>,
     pub enums: Vec<EnumDef>,
+    /// Resolved pure compile-time constants in deterministic declaration order
+    /// (D113). Expressions referencing a constant are substituted with its
+    /// literal value during resolution.
+    pub constants: Vec<ConstDef>,
     pub functions: Vec<Function>,
     /// Bodyless C-ABI declarations from `extern "C":` blocks.
     pub externs: Vec<ExternFunction>,
@@ -37,6 +41,35 @@ impl Program {
             .or_else(|| self.sources.first().map(String::as_str))
             .unwrap_or("<unknown>")
     }
+}
+
+/// A resolved compile-time constant value (D113). Constants are restricted to
+/// scalar `Int`, `Bool`, and `Str` values and are inlined at use sites.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ConstValue {
+    Int(i64),
+    Bool(bool),
+    Str(String),
+}
+
+impl ConstValue {
+    pub fn ty(&self) -> Ty {
+        match self {
+            ConstValue::Int(_) => Ty::Int,
+            ConstValue::Bool(_) => Ty::Bool,
+            ConstValue::Str(_) => Ty::Str,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ConstDef {
+    pub name: String,
+    pub module: String,
+    pub visible: bool,
+    pub ty: Ty,
+    pub value: ConstValue,
+    pub span: Span,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

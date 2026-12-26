@@ -1987,7 +1987,7 @@ elements or the native Rust ABI.
   order, public-CLI documentation checks, decisions.md error-code allowlist,
   and cross-checking test names/behaviors beyond snapshot refresh.
 
-## Future goals — direction and roadmap (D106, D107, D108, D109, D110, D111, D112)
+## Future goals — direction and roadmap (D106, D107, D108, D109, D110, D111, D112, D113)
 
 Current state and D106 guardrails are recorded in `docs/decisions.md` D106;
 the post-M4 direction review is D107; external surveys and LLVM backend
@@ -2061,20 +2061,23 @@ measurements.
      16-depth/256-instance budgets, and no `Ty::Param` downstream are
      implemented. Generic structs/enums/methods/associated functions, explicit
      call-site type arguments, and traits/bounds remain deferred.
-4. **Gated staged meta-programming (future direction; new decision and
-   measurement gate required).**
-   - No meta syntax/evaluator is committed yet. Prerequisites: module/stable
-     declaration identities, typed AST/HIR with provenance, a deterministic
-     budgeted/capability-limited compile-time evaluator over a restricted
-     typed subset, typed syntax values with hygiene, expansion inspection,
-     and content-addressed caching.
-   - Explore in levels: pure compile-time values/types, then reflection/
-     derive over declarations, then typed quote/splice generating
-     declarations, then delimited syntax blocks (last deferred). No textual
-     macro substitution, Rust proc-macro second dialect, or hidden codegen
-     hook.
-   - Keep `snake-dev` (D105) as repository automation; language-level meta
-     features require a new explicit decision.
+4. **Gated staged meta-programming (D107; Level 1 implemented in D113).**
+   - Level 1 (implemented in D113): top-level pure compile-time constants
+     (`const NAME: Type = expr`, scalar `Int`/`Bool`/`Str`, checked
+     resolver-time evaluation, literal inlining into concrete HIR,
+     `pub`/import visibility, cycle/overflow diagnostics `E0010`, HIR
+     `ConstDef` metadata), plus prelude-as-source (`prelude.snake` via
+     `include_str!`) and the repository-only `snake-dev outline <file>`
+     command. No public `snake` CLI flag or macro rewriting was added.
+   - Levels 2–4 (reflection/derive over declarations, typed quote/splice
+     generating declarations, delimited syntax blocks) remain gated behind
+     new decisions with a deterministic budgeted/capability-limited
+     evaluator, typed syntax values with hygiene/provenance, inspectable
+     expansions, content-addressed caching, and a measurement gate. No
+     textual macro substitution, Rust proc-macro second dialect, or hidden
+     codegen hook.
+   - Keep `snake-dev` (D105) as repository automation; higher language-level
+     meta features require a new explicit decision.
 5. **Agent-facing context interface (deferred, measured).**
    - Outline/expansion inspection, machine-readable diagnostics, and
      context/delta interfaces from the surveys are candidates only after
@@ -2139,14 +2142,18 @@ First slice (D111) implements only top-level generic functions and
 monomorphization, with concrete HIR for all downstream stages; the remaining
 items above stay open for later decisions.
 
-### Language-level meta-programming (gated future direction, D107)
+### Language-level meta-programming (D107 direction; Level 1 D113)
 
-Tracked as a gated future direction, not a permanent blanket non-goal and
-not an implemented feature: macros, `comptime`/const evaluation, reflection,
-derives, and syntax extensions still require a new explicit decision. The
-D107 level order and evaluator/hygiene/budget/capability/expansion-inspection
-prerequisites apply. No hidden source rewriting or macro-like codegen hooks
-are added to normal language features. Repository automation stays in
+Level 1 pure compile-time constants are implemented in D113 (`const`/`pub
+const` over scalar `Int`/`Bool`/`Str`, pure checked expressions with
+constant references, resolver-time literal inlining, and `E0010`); the
+prelude is now a source file embedded with `include_str!`, and `snake-dev
+outline <file>` provides repository-side source outlines. Higher levels
+(typed reflection/derive, quote/splice expansion, and delimited syntax
+blocks) remain gated future work requiring a new explicit decision and the
+D107 evaluator/hygiene/budget/capability/expansion-inspection/measurement
+prerequisites. No hidden source rewriting or macro-like codegen hooks are
+added to normal language features. Repository automation stays in
 `snake-dev` (D105).
 
 ### Forward-engineering guardrails while doing current work (D106, D107)

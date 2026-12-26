@@ -4,10 +4,11 @@
 //!
 //! ```text
 //! program    := NEWLINE* item*
-//! item       := struct | enum | function
+//! item       := struct | enum | const | function
 //! struct     := "struct" IDENT ":" NEWLINE INDENT (IDENT ":" type NEWLINE)+ DEDENT
 //! enum       := "enum" IDENT ":" NEWLINE INDENT variant+ DEDENT
 //! variant    := IDENT ("(" (type ("," type)*)? ")")? NEWLINE
+//! const      := ("pub"?) "const" IDENT ":" type "=" expr NEWLINE
 //! function   := "def" (IDENT ".")? IDENT "(" params? ")" ("->" type)? ":" block
 //! type       := "ref" type | "mut" "ref" type | IDENT ("[" type ("," type)* "]")?
 //! statement  := IDENT ":" type "=" expr NEWLINE
@@ -40,9 +41,10 @@
 //! The parser stops at the first syntax error (`E0001`).
 
 use crate::ast::{
-    BinOp, Binding, Call, Clause, EnumDecl, ExportSpec, Expr, ExternBlock, ExternFunction,
-    FieldDecl, Function, ImportDecl, ImportTarget, MatchArm, ModuleDecl, Param, Pattern, Program,
-    Stmt, StructDecl, TestDecl, TypeAnn, TypeAnnKind, TypeParam, UnaryOp, VariantDecl,
+    BinOp, Binding, Call, Clause, ConstDecl, EnumDecl, ExportSpec, Expr, ExternBlock,
+    ExternFunction, FieldDecl, Function, ImportDecl, ImportTarget, MatchArm, ModuleDecl, Param,
+    Pattern, Program, Stmt, StructDecl, TestDecl, TypeAnn, TypeAnnKind, TypeParam, UnaryOp,
+    VariantDecl,
 };
 use crate::diag::{Code, Diagnostic, Span};
 use crate::lexer::{Token, TokenKind};
@@ -119,6 +121,7 @@ impl<'a> Parser<'a> {
             externs: Vec::new(),
             structs: Vec::new(),
             enums: Vec::new(),
+            constants: Vec::new(),
             functions: Vec::new(),
             tests: Vec::new(),
         };
@@ -155,11 +158,16 @@ impl<'a> Parser<'a> {
                             decl.visible = true;
                             program.enums.push(decl);
                         }
+                        TokenKind::Const => {
+                            let mut decl = self.parse_const()?;
+                            decl.visible = true;
+                            program.constants.push(decl);
+                        }
                         _ => {
                             return Err(self
-                                .unexpected("`def`, `struct`, or `enum` after `pub`")
+                                .unexpected("`def`, `struct`, `enum`, or `const` after `pub`")
                                 .with_hint(
-                                    "`pub` marks a top-level function, struct, or enum as visible to importing modules",
+                                    "`pub` marks a top-level function, struct, enum, or constant as visible to importing modules",
                                 ));
                         }
                     }
@@ -170,14 +178,15 @@ impl<'a> Parser<'a> {
                 TokenKind::Def => program.functions.push(self.parse_function()?),
                 TokenKind::Struct => program.structs.push(self.parse_struct()?),
                 TokenKind::Enum => program.enums.push(self.parse_enum()?),
+                TokenKind::Const => program.constants.push(self.parse_const()?),
                 TokenKind::Test => program.tests.push(self.parse_test()?),
                 _ => {
                     return Err(self
                         .unexpected(
-                            "`module`, `import`, `extern`, `export`, `pub`, `def`, `struct`, `enum`, or `test`",
+                            "`module`, `import`, `extern`, `export`, `pub`, `def`, `struct`, `enum`, `const`, or `test`",
                         )
                         .with_hint(
-                            "top-level items are an optional module header, imports, extern blocks, exported or public functions, functions, structs, enums, or tests",
+                            "top-level items are an optional module header, imports, extern blocks, exported or public functions, functions, structs, enums, constants, or tests",
                         ));
                 }
             }
@@ -221,6 +230,29 @@ impl<'a> Parser<'a> {
         };
         self.expect_kind(TokenKind::Newline, "newline after import")?;
         Ok(ImportDecl { target, span })
+    }
+
+    fn parse_const(&mut self) -> Result<ConstDecl, Diagnostic> {
+        let span = self.bump().span; // `const`
+        let (name, name_span) = self
+            .expect_ident("constant name")
+            .map_err(|d| d.with_hint("constants are written `const NAME: Type = expr`"))?;
+        self.expect_kind(TokenKind::Colon, "`:` after constant name")
+            .map_err(|d| d.with_hint("write `const NAME: Type = expr`"))?;
+        let ty = self.parse_type()?;
+        self.expect_kind(TokenKind::Assign, "`=` after constant type")
+            .map_err(|d| d.with_hint("write `const NAME: Type = expr`"))?;
+        let value = self.parse_expr()?;
+        self.expect_kind(TokenKind::Newline, "newline after constant value")
+            .map_err(|d| d.with_hint("put each constant on its own line"))?;
+        Ok(ConstDecl {
+            name,
+            name_span,
+            visible: false,
+            ty,
+            value,
+            span,
+        })
     }
 
     fn parse_test(&mut self) -> Result<TestDecl, Diagnostic> {
@@ -1588,7 +1620,7 @@ mod tests {
         assert_eq!(err.code, Code::Syntax);
         assert!(
             err.message
-                .contains("expected `def`, `struct`, or `enum` after `pub`")
+                .contains("expected `def`, `struct`, `enum`, or `const` after `pub`")
         );
         let err = parse_str("pub export \"C\" def f():\n    return\n").unwrap_err();
         assert_eq!(err.code, Code::Syntax);
@@ -1789,6 +1821,33 @@ mod tests {
             err.message
                 .contains("contract clauses must appear before statements")
         );
+    }
+
+    #[test]
+    fn parses_const_declarations() {
+        let program = parse_str(
+            "const A: Int = 1 + 2\npub const NAME: Str = \"snake\"\n\ndef main():\n    return\n",
+        )
+        .unwrap();
+        assert_eq!(program.constants.len(), 2);
+        assert_eq!(program.constants[0].name, "A");
+        assert!(!program.constants[0].visible);
+        assert_eq!(program.constants[1].name, "NAME");
+        assert!(program.constants[1].visible);
+        assert!(matches!(program.constants[0].value, Expr::Binary { .. }));
+        assert!(matches!(
+            program.constants[1].ty.kind,
+            TypeAnnKind::Name(ref name) if name == "Str"
+        ));
+    }
+
+    #[test]
+    fn rejects_malformed_const_declaration() {
+        let err = parse_str("const A = 1\ndef main():\n    return\n").unwrap_err();
+        assert_eq!(err.code, Code::Syntax);
+        assert!(err.message.contains("expected `:` after constant name"));
+        let err = parse_str("pub const\ndef main():\n    return\n").unwrap_err();
+        assert_eq!(err.code, Code::Syntax);
     }
 
     #[test]

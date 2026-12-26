@@ -9,7 +9,10 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use snake_compiler::{compile_to_mir, emit_library_ll, emit_ll, emit_wasm_library_ll};
+use snake_compiler::ast::{self, BinOp, Expr, TypeAnn, TypeAnnKind, UnaryOp};
+use snake_compiler::{
+    compile_to_mir, emit_library_ll, emit_ll, emit_wasm_library_ll, lexer, parser,
+};
 
 /// Marker that opens the generated counts block in `docs/handover.md`.
 pub const COUNTS_BEGIN: &str = "<!-- snake-dev counts begin -->";
@@ -225,6 +228,258 @@ fn wasm_c_exports(root: &Path) -> Result<usize, String> {
         .lines()
         .filter(|line| line.trim_start().starts_with("export \"C\" def "))
         .count())
+}
+
+/// Render a deterministic source outline for `target` (D113). Relative paths
+/// resolve against the repository root; imports are not followed.
+pub fn outline_file(root: &Path, target: &str) -> Result<String, String> {
+    let candidate = Path::new(target);
+    let path = if candidate.is_absolute() {
+        candidate.to_path_buf()
+    } else {
+        root.join(candidate)
+    };
+    let source = fs::read_to_string(&path).map_err(|e| format!("cannot read `{target}`: {e}"))?;
+    let tokens = lexer::lex(&source).map_err(|diagnostic| diagnostic.render(target))?;
+    let program = parser::parse(&tokens).map_err(|diagnostic| diagnostic.render(target))?;
+    Ok(render_outline(target, &program))
+}
+
+fn quote_outline_string(value: &str) -> String {
+    let mut out = String::from("\"");
+    for ch in value.chars() {
+        match ch {
+            '\\' => out.push_str("\\\\"),
+            '"' => out.push_str("\\\""),
+            '\n' => out.push_str("\\n"),
+            '\t' => out.push_str("\\t"),
+            '\r' => out.push_str("\\r"),
+            '\0' => out.push_str("\\0"),
+            other => out.push(other),
+        }
+    }
+    out.push('"');
+    out
+}
+
+fn outline_type(ty: &TypeAnn) -> String {
+    match &ty.kind {
+        TypeAnnKind::Name(name) => name.clone(),
+        TypeAnnKind::Generic { name, args } => {
+            let args: Vec<String> = args.iter().map(outline_type).collect();
+            format!("{name}[{}]", args.join(", "))
+        }
+        TypeAnnKind::Ref { mutable, inner } => {
+            if *mutable {
+                format!("mut ref {}", outline_type(inner))
+            } else {
+                format!("ref {}", outline_type(inner))
+            }
+        }
+    }
+}
+
+fn binop_precedence(op: BinOp) -> u8 {
+    match op {
+        BinOp::Or => 1,
+        BinOp::And => 2,
+        BinOp::Eq | BinOp::Ne | BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => 3,
+        BinOp::Add | BinOp::Sub => 4,
+        BinOp::Mul | BinOp::Div | BinOp::Mod => 5,
+    }
+}
+
+fn binop_symbol(op: BinOp) -> &'static str {
+    match op {
+        BinOp::Add => "+",
+        BinOp::Sub => "-",
+        BinOp::Mul => "*",
+        BinOp::Div => "/",
+        BinOp::Mod => "%",
+        BinOp::Eq => "==",
+        BinOp::Ne => "!=",
+        BinOp::Lt => "<",
+        BinOp::Le => "<=",
+        BinOp::Gt => ">",
+        BinOp::Ge => ">=",
+        BinOp::And => "and",
+        BinOp::Or => "or",
+    }
+}
+
+fn outline_expr_prec(expr: &Expr, min_prec: u8) -> String {
+    match expr {
+        Expr::Int(value, _) => value.to_string(),
+        Expr::Bool(value, _) => {
+            if *value {
+                "True".to_string()
+            } else {
+                "False".to_string()
+            }
+        }
+        Expr::Str(value, _) => quote_outline_string(value),
+        Expr::Ident(name, _) => name.clone(),
+        Expr::Unary { op, expr, .. } => match op {
+            UnaryOp::Neg => format!("-{}", outline_expr_prec(expr, 6)),
+            UnaryOp::Not => format!("not {}", outline_expr_prec(expr, 3)),
+        },
+        Expr::Binary { op, lhs, rhs, .. } => {
+            let prec = binop_precedence(*op);
+            let text = format!(
+                "{} {} {}",
+                outline_expr_prec(lhs, prec),
+                binop_symbol(*op),
+                outline_expr_prec(rhs, prec + 1)
+            );
+            if prec < min_prec {
+                format!("({text})")
+            } else {
+                text
+            }
+        }
+        Expr::Call(call) => {
+            let args: Vec<String> = call
+                .args
+                .iter()
+                .map(|arg| outline_expr_prec(arg, 0))
+                .collect();
+            format!("{}({})", call.callee, args.join(", "))
+        }
+        Expr::MethodCall {
+            receiver,
+            method,
+            args,
+            ..
+        } => {
+            let args: Vec<String> = args.iter().map(|arg| outline_expr_prec(arg, 0)).collect();
+            format!(
+                "{}.{}({})",
+                outline_expr_prec(receiver, 6),
+                method,
+                args.join(", ")
+            )
+        }
+        Expr::Field { base, field, .. } => {
+            format!("{}.{}", outline_expr_prec(base, 6), field)
+        }
+        Expr::Index { base, index, .. } => {
+            format!(
+                "{}[{}]",
+                outline_expr_prec(base, 6),
+                outline_expr_prec(index, 0)
+            )
+        }
+        Expr::ListLit { items, .. } => {
+            let items: Vec<String> = items
+                .iter()
+                .map(|item| outline_expr_prec(item, 0))
+                .collect();
+            format!("[{}]", items.join(", "))
+        }
+    }
+}
+
+fn render_outline(target: &str, program: &ast::Program) -> String {
+    let mut out = String::new();
+    out.push_str(&format!("file: {target}\n"));
+    let module = program
+        .module
+        .as_ref()
+        .map(|decl| decl.name.as_str())
+        .unwrap_or("<implicit>");
+    out.push_str(&format!("module: {module}\n"));
+    if !program.imports.is_empty() {
+        out.push_str("imports:\n");
+        for import in &program.imports {
+            match &import.target {
+                ast::ImportTarget::Prelude => out.push_str("  prelude\n"),
+                ast::ImportTarget::File(path) => {
+                    out.push_str(&format!("  {}\n", quote_outline_string(path)));
+                }
+            }
+        }
+    }
+    if !program.constants.is_empty() {
+        out.push_str("constants:\n");
+        for constant in &program.constants {
+            let visibility = if constant.visible { "pub " } else { "" };
+            out.push_str(&format!(
+                "  {visibility}const {}: {} = {}\n",
+                constant.name,
+                outline_type(&constant.ty),
+                outline_expr_prec(&constant.value, 0)
+            ));
+        }
+    }
+    if !program.structs.is_empty() {
+        out.push_str("structs:\n");
+        for decl in &program.structs {
+            let visibility = if decl.visible { "pub " } else { "" };
+            out.push_str(&format!("  {visibility}struct {}:\n", decl.name));
+            for field in &decl.fields {
+                out.push_str(&format!(
+                    "    {}: {}\n",
+                    field.name,
+                    outline_type(&field.ty)
+                ));
+            }
+        }
+    }
+    if !program.enums.is_empty() {
+        out.push_str("enums:\n");
+        for decl in &program.enums {
+            let visibility = if decl.visible { "pub " } else { "" };
+            out.push_str(&format!("  {visibility}enum {}:\n", decl.name));
+            for variant in &decl.variants {
+                if variant.fields.is_empty() {
+                    out.push_str(&format!("    {}\n", variant.name));
+                } else {
+                    let fields: Vec<String> = variant.fields.iter().map(outline_type).collect();
+                    out.push_str(&format!("    {}({})\n", variant.name, fields.join(", ")));
+                }
+            }
+        }
+    }
+    if !program.functions.is_empty() {
+        out.push_str("functions:\n");
+        for function in &program.functions {
+            let mut line = String::from("  ");
+            if function.visible {
+                line.push_str("pub ");
+            }
+            if let Some(export) = &function.export {
+                line.push_str(&format!("export \"{}\" ", export.abi));
+            }
+            line.push_str("def ");
+            line.push_str(&function.name);
+            if !function.type_params.is_empty() {
+                let names: Vec<&str> = function
+                    .type_params
+                    .iter()
+                    .map(|tp| tp.name.as_str())
+                    .collect();
+                line.push_str(&format!("[{}]", names.join(", ")));
+            }
+            let params: Vec<String> = function
+                .params
+                .iter()
+                .map(|param| format!("{}: {}", param.name, outline_type(&param.ty)))
+                .collect();
+            line.push_str(&format!("({})", params.join(", ")));
+            if let Some(ret) = &function.ret {
+                line.push_str(&format!(" -> {}", outline_type(ret)));
+            }
+            out.push_str(&line);
+            out.push('\n');
+        }
+    }
+    if !program.tests.is_empty() {
+        out.push_str("tests:\n");
+        for test in &program.tests {
+            out.push_str(&format!("  {}\n", quote_outline_string(&test.name)));
+        }
+    }
+    out
 }
 
 /// Render the generated counts block (without a trailing newline).

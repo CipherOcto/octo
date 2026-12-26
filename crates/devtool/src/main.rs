@@ -3,7 +3,9 @@
 
 use std::process::ExitCode;
 
-use snake_dev::{audit, check_counts, derive_facts, find_root, refresh, write_counts};
+use snake_dev::{
+    audit, check_counts, derive_facts, find_root, outline_file, refresh, write_counts,
+};
 
 const HELP: &str = "\
 snake-dev — repository development helpers for snake
@@ -12,6 +14,7 @@ Usage:
   snake-dev refresh [--check]     Regenerate UI/LLVM snapshots (check only with --check)
   snake-dev counts [--check|--write]  Print derived counts; verify or rewrite the marked block in docs/handover.md
   snake-dev audit                 Check decision references, diagnostic codes, fixture layout, and counts
+  snake-dev outline <file>        Print a deterministic source outline (declarations and signatures)
   snake-dev -h, --help            Show this help
 
 Commands read the compiler library directly and write only inside this repository.
@@ -30,6 +33,7 @@ fn main() -> ExitCode {
         }
         "refresh" => cmd_refresh(&args[1..]),
         "counts" => cmd_counts(&args[1..]),
+        "outline" => cmd_outline(&args[1..]),
         "audit" => {
             if args.len() > 1 {
                 eprintln!("error: `audit` takes no arguments");
@@ -57,6 +61,30 @@ fn main() -> ExitCode {
             eprintln!();
             eprint!("{HELP}");
             ExitCode::from(2)
+        }
+    }
+}
+
+fn cmd_outline(args: &[String]) -> ExitCode {
+    if args.len() != 1 || args[0].starts_with('-') {
+        eprintln!("error: `outline` expects exactly one source file");
+        return ExitCode::from(2);
+    }
+    let root = match find_root() {
+        Ok(root) => root,
+        Err(error) => {
+            eprintln!("error: {error}");
+            return ExitCode::from(1);
+        }
+    };
+    match outline_file(&root, &args[0]) {
+        Ok(outline) => {
+            print!("{outline}");
+            ExitCode::SUCCESS
+        }
+        Err(error) => {
+            eprintln!("error: {error}");
+            ExitCode::from(1)
         }
     }
 }

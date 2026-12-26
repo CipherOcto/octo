@@ -1,0 +1,5 @@
+module app
+import "lib.snake"
+
+def main():
+    print(PUBLIC + SECRET)

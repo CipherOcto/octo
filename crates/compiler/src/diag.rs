@@ -35,6 +35,8 @@ impl Span {
 /// - `E0007`: match pattern error (duplicate or non-exhaustive arms)
 /// - `E0008`: import error (missing file, cycle, or unsupported import)
 /// - `E0009`: extern/FFI declaration error (unsupported ABI or ABI type)
+/// - `E0010`: compile-time constant error (invalid type/expression, cycle,
+///   overflow, or division/modulo by zero)
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Code {
     Syntax,
@@ -46,6 +48,7 @@ pub enum Code {
     Match,
     Import,
     Extern,
+    Const,
 }
 
 impl Code {
@@ -60,6 +63,7 @@ impl Code {
             Code::Match => "E0007",
             Code::Import => "E0008",
             Code::Extern => "E0009",
+            Code::Const => "E0010",
         }
     }
 }

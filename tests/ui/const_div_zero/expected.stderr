@@ -1,0 +1,3 @@
+error[E0010]: division by zero in constant expression
+  --> tests/ui/const_div_zero/input.snake:1:18
+  help: constant division requires a non-zero divisor

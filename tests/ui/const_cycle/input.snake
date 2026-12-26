@@ -1,0 +1,5 @@
+const A: Int = B + 1
+const B: Int = A + 1
+
+def main():
+    print(0)

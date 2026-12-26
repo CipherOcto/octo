@@ -1,0 +1,4 @@
+const X: Int = len("a")
+
+def main():
+    print(0)

@@ -1,0 +1,3 @@
+error[E0004]: constant `X` has type `Bool`, but its value has type `Int`
+  --> tests/ui/const_type_mismatch/input.snake:1:17
+  help: annotate the constant with the expression's type or change the expression

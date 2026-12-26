@@ -69,11 +69,12 @@ direction review (D107), the typed textual LLVM IR substrate plus
 Clang/LLVM version/feature gate (D108), and named modules with explicit
 `pub` visibility and stable symbol mangling (D109), separate compilation
 with module object caching for multi-module native executables (D110),
-generic functions with monomorphization (D111), and the acceleration
+generic functions with monomorphization (D111), the acceleration
 substrate of target/optimization profiles plus typed SIMD IR primitives
-(D112).**
+(D112), and Meta Level 1 pure compile-time constants plus prelude-as-source
+and `snake-dev outline` (D113).**
 The Clang 20/23 legs were last re-measured green on the Ubuntu 20.04 host
-after D112 with `clang-20` 20.1.8 / `clang-23` 23.1.9 from apt.llvm.org focal
+after D113 with `clang-20` 20.1.8 / `clang-23` 23.1.9 from apt.llvm.org focal
 and the same full workspace suite (`./scripts/ci.sh clang-20 clang-23`); see
 `docs/ci-matrix.md`.
 The compiler handles the core typed
@@ -96,15 +97,20 @@ host-compatible runtime archive, and native Rust ABI interop through
 from the same textual IR (`--library --target wasm32-unknown-unknown`). It
 compiles natively via textual LLVM IR and also runs on a MIR trace/oracle
 interpreter. See `docs/decisions.md` for the decision audit trail
-(D001–D112). Repository invariants are checked by the std-only `snake-dev`
-workspace tool (`refresh`, `counts`, `audit`; D105). Top-level generic
+(D001–D113). Repository invariants are checked by the std-only `snake-dev`
+workspace tool (`refresh`, `counts`, `audit`, `outline`; D105/D113). Top-level generic
 functions with monomorphization are implemented in D111; generic
 structs/enums/methods and traits remain future work (D106/D107).
-Language-level meta-programming is a gated future direction with no
-syntax/evaluator until a new decision (D107). D112 adds opt-in
-`--opt`/`--cpu` build profiles and typed LLVM vector/lane IR primitives;
-language SIMD, execution parallelism, and GPU/Burn-style acceleration remain
-staged behind later decisions (D112).
+D113 implements D107 Meta Level 1: pure top-level `const`/`pub const`
+declarations over scalar `Int`/`Bool`/`Str` values with checked resolver-time
+evaluation and literal inlining, prelude-as-source
+(`crates/compiler/src/prelude.snake` via `include_str!`), and the
+repository-only `snake-dev outline <file>` helper. Higher language-level
+meta-programming (reflection/derive, quote/splice, syntax blocks) remains a
+gated future direction with no syntax/evaluator until a new decision (D107).
+D112 adds opt-in `--opt`/`--cpu` build profiles and typed LLVM vector/lane
+IR primitives; language SIMD, execution parallelism, and GPU/Burn-style
+acceleration remain staged behind later decisions (D112).
 
 ## Where we left off
 
@@ -1472,6 +1478,44 @@ typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
   execution/build, optimized wasm + `wasm-simd128` build and Node host
   execution, usage errors, and cache-key isolation.
 
+### Pure compile-time constants, prelude-as-source, and outline tooling (D113)
+
+- **Surface/evaluation:** top-level `const NAME: Type = expr` and
+  `pub const ...` with scalar `Int`/`Bool`/`Str` annotations. Expressions are
+  pure and acyclic: literals, unary `-`/`not`, binary arithmetic/comparison/
+  equality/boolean/string concatenation with ordinary type rules,
+  parentheses, and references to visible constants (own module plus direct
+  `pub const` imports). Checked 64-bit arithmetic and div/mod-by-zero are
+  diagnosed; `and`/`or` short-circuit. Invalid annotation types,
+  non-constant expressions, unknown constants, cycles, overflow, and
+  div/mod-by-zero are `E0010`; annotation/value mismatches are `E0004`;
+  duplicate/reserved names are `E0003`; import collisions are `E0008`.
+  Constants share the per-module top-level namespace and `pub` visibility.
+- **Resolution/inlining:** constants are evaluated before function bodies;
+  valid values are retained as `hir::ConstDef` metadata (`name`, `module`,
+  `visible`, `ty`, `value`, `span`) and every use site is substituted with a
+  literal HIR expression at that site. Borrow checking, drops, MIR,
+  interpreter, proof-lite, LLVM, and ABI stages are unchanged and emit no
+  runtime constant symbols.
+- **Prelude-as-source:** `crates/compiler/src/prelude.snake` is embedded with
+  `include_str!("prelude.snake")`; `PRELUDE_SOURCE`, `PRELUDE_NAME`,
+  `import prelude`, and the formatter prelude sweep are unchanged.
+- **Repository tooling:** `snake-dev outline <file>` prints a deterministic
+  single-file AST outline (module, imports, constants, structs/enums,
+  function/method signatures, tests) without following imports; usage errors
+  exit 2 and read/parse errors exit 1. It adds no public `snake` flag.
+- **Tests:** new lexer/parser/formatter/resolver units cover syntax/eval/
+  visibility/cycles/overflow/type errors (106 compiler unit tests total);
+  UI fixtures `ir_const` (exact IR, inlined literals) and `const_bad_type`,
+  `const_bad_expr`, `const_type_mismatch`, `const_cycle`, `const_overflow`,
+  `const_div_zero`, `const_private`; run and oracle fixtures `const_values`
+  (cross-module constants, native/interpreter parity); `snake-dev` outline
+  integration tests.
+- **Deferred:** higher meta levels (reflection/derive, quote/splice, syntax
+  blocks), const generics/type parameters, collection/user-type/float
+  constants, calls/control flow in constants, and runtime constant globals
+  or ABI mappings remain gated behind later decisions.
+
 ### M3 additions
 
 - **Front end** (`diag.rs`, `lexer.rs`, `ast.rs`, `parser.rs`):
@@ -1487,8 +1531,9 @@ typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
     `import prelude`.
 - **Import loader** (`lib.rs`):
   - `PRELUDE_SOURCE` embedded snake prelude (`min`, `max`, `abs`, source name
-    `<prelude>`); flat-namespace merge in deterministic order (root then
-    depth-first imports), dedup by normalized path, cycle detection.
+    `<prelude>`; source file `crates/compiler/src/prelude.snake` since D113);
+    flat-namespace merge in deterministic order (root then depth-first
+    imports), dedup by normalized path, cycle detection.
   - `CompileError { sources, diagnostics }` + `CompileError::render()`;
     `compile_to_hir`/`compile_to_mir` now return `CompileError` on failure.
   - Relative imports resolve against the importing file's path, so the CLI
@@ -1593,28 +1638,29 @@ the block by hand. `snake-dev audit` fails when it is stale.
 <!-- snake-dev counts begin -->
 | fact | count |
 |---|---|
-| compiler unit tests | 99 |
-| UI cases | 116 |
-| run cases | 23 |
-| oracle cases | 36 |
+| compiler unit tests | 106 |
+| UI cases | 124 |
+| run cases | 24 |
+| oracle cases | 37 |
 | trace cases | 20 |
 | prove cases | 97 |
 | wasm C exports | 32 |
 <!-- snake-dev counts end -->
 
-Measured (2026-12-26, current D112 suite): `cargo test --workspace` passes 99
-compiler unit tests, 2 `snake-dev` unit tests, 4 `snake-dev` integration
+Measured (2026-12-26, current D113 suite): `cargo test --workspace` passes 106
+compiler unit tests, 2 `snake-dev` unit tests, 6 `snake-dev` integration
 tests, 5 `accel.rs` tests, 5 `interop.rs` tests, 2 `rust_to_snake.rs` tests, 3
 `rust_native.rs` tests, 3 `wasm.rs` tests, 5 `cache.rs` tests, 2 `modules.rs`
 tests, 6 `strip.rs` tests, 5 `manifest.rs` tests, 7 `fmt.rs` tests, 7 CLI
-`m0.rs` tests, 1 oracle suite test (36 cases), 1 trace suite test (20 cases),
+`m0.rs` tests, 1 oracle suite test (37 cases), 1 trace suite test (20 cases),
 1 prove suite test (97 cases; `str_eq_proved` 85 proved, `str_eq_unknown` 12
 unknown, `str_eq_failed` 11 failed), and 5 test-runner tests (2 golden cases
 plus `--list`/`-k`/no-match/usage coverage); `cargo fmt --all -- --check` is
-clean. Fixtures: 116 UI cases (including D109 module visibility diagnostics,
-D111 generic diagnostics, and the `ir_modules`/`ir_generics` exact IR
-snapshots), 23 run cases (including `modules_public` and D111
-`generic_functions`/`generic_modules`),
+clean. Fixtures: 124 UI cases (including D109 module visibility diagnostics,
+D111 generic diagnostics, D113 const diagnostics/`ir_const`, and the
+`ir_modules`/`ir_generics` exact IR snapshots), 24 run cases (including
+`modules_public`, D111 `generic_functions`/`generic_modules`, and D113
+`const_values`),
 native snake->Rust interop goldens
 (including the two-bridge fixture and D036/D095/D097 list transfers), Rust->snake
 host/IR fixtures under `tests/rust_to_snake/` (including
@@ -1636,7 +1682,7 @@ assertions); recorded timings (2026-12-25, debug binary, 9 samples on
 build/run ~81/83 ms, warm build/run ~18 ms (see `docs/benchmarks.md`). No
 performance budgets are enforced. The Clang/LLVM matrix measured green on the
 Ubuntu 20.04 host with `clang-19` 19.1.7, `clang-20` 20.1.8, and `clang-23`
-23.1.9 (current D111 suite; earlier container legs through D099 — see
+23.1.9 (current D113 suite; earlier container legs through D099 — see
 `docs/ci-matrix.md`);
 `.github/workflows/ci.yml` was linted with `actionlint 1.7.7`
 and has not run on a hosted GitHub remote (none configured) — see
@@ -2011,7 +2057,9 @@ meta-programming status record (D106), the post-M4 direction review
 named modules/visibility/stable symbols (D109), separate
 compilation/module object caching for multi-module native executables (D110),
 generic functions with monomorphization (D111), and the acceleration substrate
-of target/optimization profiles plus typed SIMD IR primitives (D112).
+of target/optimization profiles plus typed SIMD IR primitives (D112), and
+Meta Level 1 pure compile-time constants with prelude-as-source and
+`snake-dev outline` (D113).
 D107 sets the order; its first slice, the typed textual LLVM IR substrate
 (separate lowering/printer, centralized C/Rust ABI classification, and
 Clang/LLVM version/feature gate), is implemented in D108; its second slice
@@ -2019,9 +2067,10 @@ Clang/LLVM version/feature gate), is implemented in D108; its second slice
 cache/separate-compilation completion in D110; generic functions and
 monomorphization are implemented in D111, and the D112 acceleration substrate
 adds opt-in `--opt`/`--cpu` profiles and typed IR vector/lane primitives.
-Next are wider generics (generic structs/enums/methods, traits), staged
-meta-programming, and the gated SIMD-surface/execution-parallelism/GPU tracks
-behind their own decisions and measurement gate. Re-run `./scripts/ci.sh`
+Next are wider generics (generic structs/enums/methods, traits), higher
+staged meta-programming levels, and the gated SIMD-surface/
+execution-parallelism/GPU tracks behind their own decisions and measurement
+gate. Re-run `./scripts/ci.sh`
 after changes;
 keep separate compilation/object caching for libraries,
 wasm32, generated crates, and `emit` deferred until its own decision. The freestanding wasm32 exporter
@@ -2031,7 +2080,7 @@ reporting intact. Rust interop is at M3.5–M3.8 (D016–D028, D036, D095, D097,
 silently widen its ABI or automate Cargo without a new recorded decision and
 tests. The native Rust ABI stays pinned to the measured rustc profile until a
 new decision says otherwise. Pick the next slice from the deferred list
-below, record a new decision (D112+) with tests, and update
+below, record a new decision (D114+) with tests, and update
 design/plan/handover in the same change.
 
 ## Deferred items
@@ -2061,10 +2110,14 @@ design/plan/handover in the same change.
   generic functions; generic structs/enums/methods/associated functions,
   explicit call-site type arguments, and traits/bounds remain future work with
   D106 guardrails).
-- Language-level meta-programming (macros/`comptime`/reflection/derives/
-  syntax extensions) is a gated future direction (D107: typed staged
-  evaluator, hygiene/provenance, budgets/capabilities, expansion inspection,
-  caching and a measurement gate); no syntax/evaluator until a new decision.
+- Higher language-level meta-programming (macros/`comptime` beyond pure
+  constants/reflection/derives/syntax extensions) is a gated future direction
+  (D107: typed staged evaluator, hygiene/provenance, budgets/capabilities,
+  expansion inspection, caching and a measurement gate); Level 1 pure
+  compile-time constants are implemented in D113, and no higher-level
+  syntax/evaluator exists until a new decision. Const generics, collection/
+  user-type/float constants, and runtime constant globals/ABI mappings remain
+  deferred.
 - Acceleration follow-ups (D112): language-level SIMD types/lane syntax/
   intrinsics with ownership/interpreter/proof-lite/ABI decisions, execution
   parallelism and its shared-memory/ownership/runtime synchronization model,

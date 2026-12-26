@@ -1,0 +1,10 @@
+const BASE: Int = 6
+const NEG: Int = -BASE + 8
+const FLAG: Bool = NEG < 0 or False
+const LABEL: Str = "hi"
+
+def main():
+    print(BASE * 2)
+    print(NEG)
+    print(FLAG)
+    print(LABEL + "!")

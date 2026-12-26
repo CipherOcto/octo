@@ -1,0 +1,3 @@
+error[E0003]: unknown variable `SECRET`
+  --> tests/ui/const_private/input.snake:5:20
+  help: assign to it before use

@@ -176,6 +176,7 @@ fn token_text(kind: &TokenKind) -> String {
         TokenKind::Pub => "pub".to_string(),
         TokenKind::Struct => "struct".to_string(),
         TokenKind::Enum => "enum".to_string(),
+        TokenKind::Const => "const".to_string(),
         TokenKind::Return => "return".to_string(),
         TokenKind::If => "if".to_string(),
         TokenKind::Elif => "elif".to_string(),
@@ -243,6 +244,7 @@ fn is_word_like(kind: &TokenKind) -> bool {
             | TokenKind::Pub
             | TokenKind::Struct
             | TokenKind::Enum
+            | TokenKind::Const
             | TokenKind::Return
             | TokenKind::If
             | TokenKind::Elif
@@ -417,6 +419,16 @@ mod tests {
     fn formats_module_and_pub_declarations() {
         let input = "module   app\n\npub  struct P :\n  x:Int\n\npub enum E:\n  A\n\npub  def f(x:Int)->Int:\n  return x\n";
         let expected = "module app\n\npub struct P:\n    x: Int\n\npub enum E:\n    A\n\npub def f(x: Int) -> Int:\n    return x\n";
+        let formatted = format_source(input).expect("valid source formats");
+        assert_eq!(formatted, expected);
+        assert_eq!(format_source(&formatted).unwrap(), formatted);
+        assert_eq!(kinds(input), kinds(&formatted));
+    }
+
+    #[test]
+    fn formats_const_declarations() {
+        let input = "pub  const  MAX:Int=2*3+1\nconst FLAG:Bool=MAX>0 and not False\ndef main():\n  print(MAX)\n";
+        let expected = "pub const MAX: Int = 2 * 3 + 1\nconst FLAG: Bool = MAX > 0 and not False\ndef main():\n    print(MAX)\n";
         let formatted = format_source(input).expect("valid source formats");
         assert_eq!(formatted, expected);
         assert_eq!(format_source(&formatted).unwrap(), formatted);

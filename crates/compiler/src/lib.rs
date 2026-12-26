@@ -38,28 +38,9 @@ use std::path::{Component, Path, PathBuf};
 use diag::{Code, Diagnostic, Span};
 
 /// Compiler-embedded minimal prelude, written in snake and loaded by
-/// `import prelude`.
-pub const PRELUDE_SOURCE: &str = "\
-module prelude
-
-pub def min(a: Int, b: Int) -> Int:
-    if a < b:
-        return a
-    else:
-        return b
-
-pub def max(a: Int, b: Int) -> Int:
-    if a > b:
-        return a
-    else:
-        return b
-
-pub def abs(x: Int) -> Int:
-    if x < 0:
-        return -x
-    else:
-        return x
-";
+/// `import prelude`. The source lives in `prelude.snake` and is embedded at
+/// build time (D113).
+pub const PRELUDE_SOURCE: &str = include_str!("prelude.snake");
 
 /// Name shown in diagnostics and runtime messages for the embedded prelude.
 pub const PRELUDE_NAME: &str = "<prelude>";

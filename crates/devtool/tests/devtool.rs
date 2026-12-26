@@ -16,6 +16,20 @@ fn dev() -> Command {
     command
 }
 
+fn assert_success_no_stderr(output: &Output, what: &str) {
+    assert!(
+        output.status.success(),
+        "{what} failed:\nstdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(
+        output.stderr.is_empty(),
+        "{what} wrote stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
 fn assert_silent_success(output: &Output, what: &str) {
     assert!(
         output.status.success(),
@@ -50,10 +64,10 @@ fn counts_prints_derived_facts() {
     assert!(output.stderr.is_empty());
     let stdout = String::from_utf8_lossy(&output.stdout);
     for line in [
-        "compiler unit tests: 99",
-        "UI cases: 116",
-        "run cases: 23",
-        "oracle cases: 36",
+        "compiler unit tests: 106",
+        "UI cases: 124",
+        "run cases: 24",
+        "oracle cases: 37",
         "trace cases: 20",
         "prove cases: 97",
         "wasm C exports: 32",
@@ -77,6 +91,41 @@ fn snapshots_are_fresh() {
 }
 
 #[test]
+fn outline_prints_declarations_and_signatures() {
+    let output = dev()
+        .args(["outline", "tests/ui/ir_const/input.snake"])
+        .output()
+        .expect("outline starts");
+    assert_success_no_stderr(&output, "outline");
+    let expected = "\
+file: tests/ui/ir_const/input.snake
+module: <implicit>
+constants:
+  const BASE: Int = 6
+  const NEG: Int = -BASE + 8
+  const FLAG: Bool = NEG < 0 or False
+  const LABEL: Str = \"hi\"
+functions:
+  def main()
+";
+    assert_eq!(String::from_utf8_lossy(&output.stdout), expected);
+}
+
+#[test]
+fn outline_usage_and_errors() {
+    let output = dev().arg("outline").output().expect("outline starts");
+    assert_eq!(output.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("exactly one source file"));
+
+    let output = dev()
+        .args(["outline", "tests/ui/does_not_exist/input.snake"])
+        .output()
+        .expect("outline starts");
+    assert_eq!(output.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("cannot read"));
+}
+
+#[test]
 fn usage_errors_exit_two() {
     let output = dev()
         .args(["counts", "--check", "--write"])
@@ -95,4 +144,5 @@ fn usage_errors_exit_two() {
     assert!(stdout.contains("snake-dev refresh"));
     assert!(stdout.contains("snake-dev counts"));
     assert!(stdout.contains("snake-dev audit"));
+    assert!(stdout.contains("snake-dev outline"));
 }

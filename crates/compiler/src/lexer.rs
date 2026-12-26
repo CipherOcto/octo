@@ -18,6 +18,7 @@ pub enum TokenKind {
     Pub,
     Struct,
     Enum,
+    Const,
     Return,
     If,
     Elif,
@@ -89,6 +90,7 @@ impl TokenKind {
             TokenKind::Pub => "`pub`".to_string(),
             TokenKind::Struct => "`struct`".to_string(),
             TokenKind::Enum => "`enum`".to_string(),
+            TokenKind::Const => "`const`".to_string(),
             TokenKind::Return => "`return`".to_string(),
             TokenKind::If => "`if`".to_string(),
             TokenKind::Elif => "`elif`".to_string(),
@@ -609,6 +611,7 @@ fn lex_content(
                     "pub" => TokenKind::Pub,
                     "struct" => TokenKind::Struct,
                     "enum" => TokenKind::Enum,
+                    "const" => TokenKind::Const,
                     "return" => TokenKind::Return,
                     "if" => TokenKind::If,
                     "elif" => TokenKind::Elif,
@@ -800,6 +803,12 @@ mod tests {
             );
         }
         assert!(tokens.iter().all(|token| token.span.source == 7));
+    }
+
+    #[test]
+    fn lexes_const_keyword() {
+        let tokens = lex("pub const MAX: Int = 1\n").unwrap();
+        assert!(tokens.iter().any(|token| token.kind == TokenKind::Const));
     }
 
     #[test]

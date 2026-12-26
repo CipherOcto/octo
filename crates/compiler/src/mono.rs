@@ -172,6 +172,7 @@ impl Mono {
             sources: program.sources.clone(),
             structs: program.structs.clone(),
             enums: program.enums.clone(),
+            constants: program.constants.clone(),
             functions,
             externs: program.externs.clone(),
             main,

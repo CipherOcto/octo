@@ -84,7 +84,7 @@ def main():
   annotation is optional and defaults to `None`. `main` takes no parameters and
   returns `None`; calling `main` from a program is rejected (D007).
 - Top-level declarations (`def`, `export "C" def`, `extern "C":`,
-  `struct`, `enum`) may appear in any order. `export "C" def name(...):`
+  `struct`, `enum`, `const`) may appear in any order. `export "C" def name(...):`
   defines a normal function plus a C-ABI export wrapper for Rust callers
   (D021). `struct Name:` has indented `field: Type` lines; `enum Name:` has indented
   variants `Name` or `Name(Type, ...)`. Structs are constructed positionally;
@@ -112,9 +112,11 @@ def main():
 - A file may start with `module <name>` (`E0001` if late); otherwise its
   module name is the file stem. `import "relative/path.snake"` loads another
   file relative to the importing file; `import prelude` loads the
-  compiler-embedded module `prelude` (`pub def min`, `max`, `abs`).
-  `pub` marks top-level `def`/`struct`/`enum` declarations (including methods)
-  as visible to direct importers; imports are not transitive, imported names
+  compiler-embedded module `prelude` (`pub def min`, `max`, `abs`), whose
+  source is `crates/compiler/src/prelude.snake` embedded with `include_str!`
+  (D113).
+  `pub` marks top-level `def`/`struct`/`enum`/`const` declarations (including
+  methods) as visible to direct importers; imports are not transitive, imported names
   colliding with local/extern/imported names are `E0008`, and private names
   are absent (`E0003`). User type names stay program-global, methods must be
   declared in their owner type's module, public declarations cannot expose
@@ -226,6 +228,23 @@ def main():
   Acceleration currently consists of opt-in target/CPU/optimization profiles
   plus typed LLVM vector/lane primitives; language SIMD, execution
   parallelism, and GPU/Burn-style features are staged behind later decisions.
+- Pure compile-time constants (D113): `const NAME: Type = expr` and
+  `pub const NAME: Type = expr` are top-level declarations with scalar
+  `Int`, `Bool`, or `Str` annotations. Their pure expressions support
+  literals, unary `-`/`not`, binary arithmetic/comparison/equality/boolean/
+  string-concatenation operators with ordinary typing rules, parentheses,
+  and references to visible constants (own-module constants plus directly
+  imported `pub const`). Evaluation is acyclic and checked at compile time
+  (64-bit signed overflow and division/modulo by zero are `E0010`; `and`/`or`
+  short-circuit). Valid constants appear as `hir::ConstDef` metadata and are
+  substituted as literals at each use site before borrow checking, so no
+  runtime constant symbols exist and downstream stages keep their semantics.
+  Constants share the per-module top-level namespace (`E0003` duplicates,
+  `E0008` import conflicts); invalid annotation types, non-constant
+  expressions, unknown constants, cycles, and checked arithmetic failures
+  are `E0010`, while annotation/value mismatches are `E0004`. Generic consts,
+  collection/user-type constants, calls/control flow, and all higher
+  meta-programming levels remain deferred.
 - `print` is a builtin intrinsic, resolved by the checker and lowered to
   runtime calls. It takes exactly one `Int`, `Bool`, or `Str` argument and
   appends a trailing newline; `Bool` prints as `true`/`false` (D002, D009).
@@ -1026,9 +1045,10 @@ path in trap strings) and snapshotted exactly.
 - Self-hosting the compiler or runtime early.
 - Async, traits/macros, rich stdlib, package registry, formatter reflow/config
   polish, general C FFI beyond the narrow Rust/C-ABI and pinned native Rust ABI bridge
-  in §3.5; language-level meta-programming (macros,
-  `comptime`/const evaluation, reflection, derives, syntax extensions) is a
-  gated future direction with no syntax/evaluator until a new decision (D107);
+  in §3.5; pure compile-time constants are implemented in D113, while
+  higher language-level meta-programming (macros, `comptime` beyond pure
+  constants, reflection, derives, syntax extensions) is a gated future
+  direction with no syntax/evaluator until a new decision (D107);
   user-defined generics are an unscheduled future goal (D106), closures, traits,
   overloadable built-in types, reverse in-place or reverse unary operator
   methods, field/list-element targets for overloaded compound operators,
@@ -1430,6 +1450,13 @@ Resolved as post-M4 direction (rationale in `docs/decisions.md`):
   `build`/`run`, cache-isolated flags, unchanged default dev/wasm flags) and
   typed textual IR vector/lane primitives; language SIMD, execution
   parallelism, and GPU/Burn-style tracks remain gated by later decisions.
+- D113 implements the first D107 meta level: pure top-level `const`
+  declarations over scalar `Int`/`Bool`/`Str` values (resolver-time checked
+  evaluation, direct-import `pub` visibility, literal inlining into HIR),
+  moves the prelude to `crates/compiler/src/prelude.snake` via
+  `include_str!`, and adds the repository-only `snake-dev outline <file>`
+  helper. Reflection/derive, quote/splice, syntax blocks, and other meta
+  features remain gated behind later decisions.
 - Order module boundaries before user generics; track staged
   meta-programming as a gated future direction with typed/hygienic/budgeted
   evaluation and measurable token/task gates; reject LLVM C API bindings,
@@ -1445,8 +1472,9 @@ Still open for later milestones:
 - Generic structs/enums/methods/associated functions, explicit call-site type
   arguments, trait bounds, and generic exports/native ABI signatures
   (generic functions are implemented in D111; D106 guardrails still apply).
-- Gated staged meta-programming levels (D107; needs new decision and
-  measurement evidence).
+- Higher staged meta-programming levels (D107; level 1 pure compile-time
+  constants is implemented in D113; reflection/derive, quote/splice, and
+  syntax blocks need new decisions and measurement evidence).
 - Traits, dynamic dispatch, overloading built-in types, reverse in-place or
   reverse unary operator methods, field/list-element targets for overloaded
   compound operators, tuple/pattern destructuring, and custom indexing.

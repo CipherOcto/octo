@@ -163,8 +163,8 @@ silently drift.
   path before modules/generics; do not add LLVM C API bindings.
 - **Modules, visibility, and symbols (D109, D110):** a file may start with
   `module <name>` (else file stem); module names are unique ASCII identifiers
-  and `prelude` is reserved. `pub` before top-level `def`/`struct`/`enum`
-  (including methods) exposes names to direct importers; imports are
+  and `prelude` is reserved. `pub` before top-level `def`/`struct`/`enum`/
+  `const` (including methods) exposes names to direct importers; imports are
   non-transitive, and private/import collisions are diagnosed (`E0003`/
   `E0008`). User type names remain program-global; methods live in their
   owner type's module; public declarations cannot expose private user types;
@@ -183,6 +183,25 @@ silently drift.
   separate compilation for those targets, qualified `module.name` syntax,
   re-exports/globs/aliases, or field-level visibility without a new recorded
   decision and tests.
+- **Pure compile-time constants (D113):** top-level `const NAME: Type = expr`
+  and `pub const ...` support scalar `Int`/`Bool`/`Str` annotations only.
+  Expressions are pure and acyclic: literals, unary `-`/`not`, binary
+  arithmetic/comparison/equality/boolean/string-concatenation with ordinary
+  typing rules, parentheses, and references to visible constants
+  (own-module plus direct `pub const` imports); `and`/`or` short-circuit.
+  Evaluation happens in the resolver with checked 64-bit arithmetic and
+  div/mod-by-zero checks, then references are replaced by literal HIR
+  expressions at use sites (no runtime constant symbols, no new downstream
+  path); valid constants also remain as `hir::ConstDef` metadata. Constant
+  names share the per-module top-level namespace (`E0003` duplicates/
+  reserved, `E0008` import collisions). `E0010` covers invalid constant
+  annotation types, non-constant expressions, unknown/non-visible constant
+  references, cycles, checked overflow, and division/modulo by zero; type
+  mismatches remain `E0004`. Do not add const generics/type parameters,
+  collection/user-type/float constants, calls/control flow in constant
+  expressions, runtime constant globals/ABI mappings, `comptime`/macro/
+  reflection/derive/quote/splice syntax, or hidden source rewriting without
+  a new recorded decision and tests.
 - **Generic functions (D111):** top-level `def f[T](...)` supports generic
   functions only, with type parameters validated against duplicates/built-ins/
   user types; inference comes from value/ref arguments and expected result
@@ -232,7 +251,7 @@ silently drift.
   a C ABI (`extern "C"`), linked by Clang. Port the runtime to the new language
   only after the language stabilizes.
 - **Generics, meta-programming, and acceleration status (D106, D107, D108,
-  D109, D110, D111, D112):** built-in
+  D109, D110, D111, D112, D113):** built-in
   `List[T]`/`Option[T]`/`Result[T, E]` generics and top-level generic
   functions with monomorphization (D111) exist; generic structs/enums/methods,
   explicit call-site type arguments, and traits/bounds remain future work
@@ -241,11 +260,13 @@ silently drift.
   compilation/module object caching for multi-module native executables in
   D110, generic functions in D111), the acceleration substrate (target/CPU/opt
   profiles plus typed SIMD IR primitives) is implemented in D112 with language
-  SIMD/parallelism/GPU tracks gated behind later decisions, and language-level meta-programming
-  (macros/`comptime`/reflection/derives/syntax extensions) is a gated future
-  direction with no syntax/evaluator until a new decision (D107: typed
-  staged evaluator, hygiene/provenance, budgets/capabilities, inspectable
-  expansions, caching, measurement gate). While doing current slices,
+  SIMD/parallelism/GPU tracks gated behind later decisions, pure compile-time
+  constants (D107 Level 1) are implemented in D113, and higher language-level
+  meta-programming (macros/`comptime` beyond pure constants/reflection/
+  derives/syntax extensions) is a gated future direction with no
+  syntax/evaluator until a new decision (D107: typed staged evaluator,
+  hygiene/provenance, budgets/capabilities, inspectable expansions, caching,
+  measurement gate). While doing current slices,
   centralize type/ABI classification and generic recursion helpers rather
   than scattering new `List`/`Option`/`Result` matches, keep parser/resolver/
   backend stage boundaries, and do not add ad-hoc macro-like source rewriting
@@ -319,7 +340,9 @@ silently drift.
 - **Repository development tool (`snake-dev`, D105):** std-only workspace
   member `crates/devtool` built from `std` + `snake-compiler`; no third-party
   dependencies and no public `snake` CLI flags. `refresh [--check]` regenerates
-  the exact UI/LLVM snapshots from the compiler library; `counts
+  the exact UI/LLVM snapshots from the compiler library; `outline <file>`
+  prints a deterministic single-file source outline without following imports
+  (D113; usage errors exit 2, file/parse errors exit 1); `counts
   [--check|--write]` derives compiler unit tests, UI/run/oracle/trace/prove
   case counts, and wasm C exports, and keeps the block between
   `<!-- snake-dev counts begin -->` and `<!-- snake-dev counts end -->` in

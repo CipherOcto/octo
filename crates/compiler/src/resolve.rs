@@ -1,8 +1,11 @@
 //! M2 name resolution, type checking, and lowering from AST to typed HIR.
 //!
 //! Scoping rules:
-//! - Top-level functions, structs, enums, and prelude type/constructor names
-//!   share one namespace and must be unique.
+//! - Top-level functions, structs, enums, constants, and prelude
+//!   type/constructor names share one namespace and must be unique per module;
+//!   user type names stay program-global.
+//! - Pure compile-time constants (D113) are evaluated and type-checked before
+//!   function bodies; references to them are substituted with literal values.
 //! - Functions are resolved in two passes so calls may precede definitions
 //!   and recursion works.
 //! - Parameters require type annotations; an omitted return annotation means
@@ -195,6 +198,434 @@ fn check_symbol_collision(
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ConstState {
+    Unvisited,
+    Visiting,
+    Done,
+    Failed,
+}
+
+struct ConstEval<'a, 'd> {
+    all_consts: &'a [(&'d ast::ConstDecl, usize)],
+    accepted: &'a [bool],
+    module_const_names: &'a [HashMap<String, usize>],
+    states: Vec<ConstState>,
+    values: Vec<Option<hir::ConstValue>>,
+    diags: &'a mut Vec<Diagnostic>,
+}
+
+fn evaluate_constants(
+    all_consts: &[(&ast::ConstDecl, usize)],
+    accepted: &[bool],
+    module_const_names: &[HashMap<String, usize>],
+    diags: &mut Vec<Diagnostic>,
+) -> Vec<Option<hir::ConstValue>> {
+    let mut eval = ConstEval {
+        all_consts,
+        accepted,
+        module_const_names,
+        states: vec![ConstState::Unvisited; all_consts.len()],
+        values: vec![None; all_consts.len()],
+        diags,
+    };
+    for index in 0..all_consts.len() {
+        if accepted[index] {
+            eval.eval_const(index);
+        }
+    }
+    eval.values
+}
+
+fn const_annotation_type(ann: &TypeAnn, name: &str, diags: &mut Vec<Diagnostic>) -> Option<Ty> {
+    if let TypeAnnKind::Name(type_name) = &ann.kind {
+        match type_name.as_str() {
+            "Int" => return Some(Ty::Int),
+            "Bool" => return Some(Ty::Bool),
+            "Str" => return Some(Ty::Str),
+            _ => {}
+        }
+    }
+    diags.push(
+        Diagnostic::new(
+            Code::Const,
+            ann.span,
+            format!("constant `{name}` must have type Int, Bool, or Str"),
+        )
+        .with_hint("constant annotations are restricted to scalar Int, Bool, and Str types"),
+    );
+    None
+}
+
+impl<'a, 'd> ConstEval<'a, 'd> {
+    fn eval_const(&mut self, index: usize) -> Option<hir::ConstValue> {
+        match self.states[index] {
+            ConstState::Done => return self.values[index].clone(),
+            ConstState::Failed | ConstState::Visiting => return None,
+            ConstState::Unvisited => {}
+        }
+        self.states[index] = ConstState::Visiting;
+        let (decl, module_idx) = self.all_consts[index];
+        let Some(expected) = const_annotation_type(&decl.ty, &decl.name, self.diags) else {
+            self.states[index] = ConstState::Failed;
+            return None;
+        };
+        let Some(value) = self.eval_expr(&decl.value, module_idx) else {
+            self.states[index] = ConstState::Failed;
+            return None;
+        };
+        if value.ty() != expected {
+            self.diags.push(
+                Diagnostic::new(
+                    Code::Type,
+                    decl.value.span(),
+                    format!(
+                        "constant `{}` has type `{}`, but its value has type `{}`",
+                        decl.name,
+                        expected.display(),
+                        value.ty().display()
+                    ),
+                )
+                .with_hint(
+                    "annotate the constant with the expression's type or change the expression",
+                ),
+            );
+            self.states[index] = ConstState::Failed;
+            return None;
+        }
+        self.states[index] = ConstState::Done;
+        self.values[index] = Some(value.clone());
+        Some(value)
+    }
+
+    fn eval_expr(&mut self, expr: &Expr, module_idx: usize) -> Option<hir::ConstValue> {
+        match expr {
+            Expr::Int(value, _) => Some(hir::ConstValue::Int(*value)),
+            Expr::Bool(value, _) => Some(hir::ConstValue::Bool(*value)),
+            Expr::Str(value, _) => Some(hir::ConstValue::Str(value.clone())),
+            Expr::Ident(name, span) => {
+                let Some(&index) = self.module_const_names[module_idx].get(name) else {
+                    self.diags.push(
+                        Diagnostic::new(
+                            Code::Const,
+                            *span,
+                            format!("`{name}` is not a visible constant"),
+                        )
+                        .with_hint(
+                            "constant expressions may use only literals, operators, and visible constants",
+                        ),
+                    );
+                    return None;
+                };
+                if !self.accepted[index] {
+                    return None;
+                }
+                if self.states[index] == ConstState::Visiting {
+                    let decl = self.all_consts[index].0;
+                    self.diags.push(
+                        Diagnostic::new(
+                            Code::Const,
+                            *span,
+                            format!("constant `{}` has a cyclic definition", decl.name),
+                        )
+                        .with_hint(
+                            "constants must form an acyclic graph; remove the recursive reference",
+                        ),
+                    );
+                    return None;
+                }
+                self.eval_const(index)
+            }
+            Expr::Unary { op, op_span, expr } => {
+                let (symbol, expected) = match op {
+                    AstUnaryOp::Neg => ("-", Ty::Int),
+                    AstUnaryOp::Not => ("not", Ty::Bool),
+                };
+                let value = self.eval_expr(expr, module_idx)?;
+                if value.ty() != expected {
+                    self.diags.push(
+                        Diagnostic::new(
+                            Code::Type,
+                            *op_span,
+                            format!(
+                                "unary `{symbol}` expects {}, found `{}`",
+                                expected.display(),
+                                value.ty().display()
+                            ),
+                        )
+                        .with_hint("no implicit conversions"),
+                    );
+                    return None;
+                }
+                match (op, value) {
+                    (AstUnaryOp::Neg, hir::ConstValue::Int(value)) => match value.checked_neg() {
+                        Some(result) => Some(hir::ConstValue::Int(result)),
+                        None => {
+                            self.diags.push(
+                                Diagnostic::new(
+                                    Code::Const,
+                                    *op_span,
+                                    "constant expression overflows Int in unary `-`",
+                                )
+                                .with_hint("the negated value does not fit in 64-bit signed Int"),
+                            );
+                            None
+                        }
+                    },
+                    (AstUnaryOp::Not, hir::ConstValue::Bool(value)) => {
+                        Some(hir::ConstValue::Bool(!value))
+                    }
+                    _ => None,
+                }
+            }
+            Expr::Binary {
+                op,
+                op_span,
+                lhs,
+                rhs,
+            } => {
+                if matches!(op, AstBinOp::And | AstBinOp::Or) {
+                    let lhs_value = self.eval_expr(lhs, module_idx)?;
+                    let lhs_bool = match lhs_value {
+                        hir::ConstValue::Bool(value) => value,
+                        other => {
+                            self.diags.push(
+                                Diagnostic::new(
+                                    Code::Type,
+                                    *op_span,
+                                    format!(
+                                        "operator `{}` requires Bool operands, found `{}` and `Bool`",
+                                        ast_binop_symbol(*op),
+                                        other.ty().display()
+                                    ),
+                                )
+                                .with_hint("`and`/`or` require Bool operands"),
+                            );
+                            return None;
+                        }
+                    };
+                    if (*op == AstBinOp::And && !lhs_bool) || (*op == AstBinOp::Or && lhs_bool) {
+                        return Some(hir::ConstValue::Bool(lhs_bool));
+                    }
+                    let rhs_value = self.eval_expr(rhs, module_idx)?;
+                    let rhs_bool = match rhs_value {
+                        hir::ConstValue::Bool(value) => value,
+                        other => {
+                            self.diags.push(
+                                Diagnostic::new(
+                                    Code::Type,
+                                    *op_span,
+                                    format!(
+                                        "operator `{}` requires Bool operands, found `Bool` and `{}`",
+                                        ast_binop_symbol(*op),
+                                        other.ty().display()
+                                    ),
+                                )
+                                .with_hint("`and`/`or` require Bool operands"),
+                            );
+                            return None;
+                        }
+                    };
+                    return Some(hir::ConstValue::Bool(rhs_bool));
+                }
+                let lhs_value = self.eval_expr(lhs, module_idx)?;
+                let rhs_value = self.eval_expr(rhs, module_idx)?;
+                let (lhs_ty, rhs_ty) = (lhs_value.ty(), rhs_value.ty());
+                let symbol = ast_binop_symbol(*op);
+                match op {
+                    AstBinOp::Add => match (lhs_value, rhs_value) {
+                        (hir::ConstValue::Int(a), hir::ConstValue::Int(b)) => {
+                            const_checked_int(*op, a, b, *op_span, self.diags)
+                                .map(hir::ConstValue::Int)
+                        }
+                        (hir::ConstValue::Str(a), hir::ConstValue::Str(b)) => {
+                            Some(hir::ConstValue::Str(format!("{a}{b}")))
+                        }
+                        _ => {
+                            self.diags.push(
+                                Diagnostic::new(
+                                    Code::Type,
+                                    *op_span,
+                                    format!(
+                                        "operator `{symbol}` cannot be applied to `{}` and `{}`",
+                                        lhs_ty.display(),
+                                        rhs_ty.display()
+                                    ),
+                                )
+                                .with_hint("`+` adds Ints or concatenates two Str values"),
+                            );
+                            None
+                        }
+                    },
+                    AstBinOp::Sub | AstBinOp::Mul | AstBinOp::Div | AstBinOp::Mod => {
+                        match (lhs_value, rhs_value) {
+                            (hir::ConstValue::Int(a), hir::ConstValue::Int(b)) => {
+                                const_checked_int(*op, a, b, *op_span, self.diags)
+                                    .map(hir::ConstValue::Int)
+                            }
+                            _ => {
+                                self.diags.push(
+                                    Diagnostic::new(
+                                        Code::Type,
+                                        *op_span,
+                                        format!(
+                                            "operator `{symbol}` requires Int operands, found `{}` and `{}`",
+                                            lhs_ty.display(),
+                                            rhs_ty.display()
+                                        ),
+                                    )
+                                    .with_hint("no implicit conversions"),
+                                );
+                                None
+                            }
+                        }
+                    }
+                    AstBinOp::Eq | AstBinOp::Ne => {
+                        if lhs_ty != rhs_ty {
+                            self.diags.push(
+                                Diagnostic::new(
+                                    Code::Type,
+                                    *op_span,
+                                    format!(
+                                        "operator `{symbol}` requires operands of the same type, found `{}` and `{}`",
+                                        lhs_ty.display(),
+                                        rhs_ty.display()
+                                    ),
+                                )
+                                .with_hint("no implicit conversions"),
+                            );
+                            None
+                        } else {
+                            let equal = lhs_value == rhs_value;
+                            Some(hir::ConstValue::Bool(if *op == AstBinOp::Eq {
+                                equal
+                            } else {
+                                !equal
+                            }))
+                        }
+                    }
+                    AstBinOp::Lt | AstBinOp::Le | AstBinOp::Gt | AstBinOp::Ge => {
+                        match (lhs_value, rhs_value) {
+                            (hir::ConstValue::Int(a), hir::ConstValue::Int(b)) => {
+                                let result = match op {
+                                    AstBinOp::Lt => a < b,
+                                    AstBinOp::Le => a <= b,
+                                    AstBinOp::Gt => a > b,
+                                    AstBinOp::Ge => a >= b,
+                                    _ => unreachable!(),
+                                };
+                                Some(hir::ConstValue::Bool(result))
+                            }
+                            _ => {
+                                self.diags.push(
+                                    Diagnostic::new(
+                                        Code::Type,
+                                        *op_span,
+                                        format!(
+                                            "operator `{symbol}` requires Int operands, found `{}` and `{}`",
+                                            lhs_ty.display(),
+                                            rhs_ty.display()
+                                        ),
+                                    )
+                                    .with_hint("no implicit conversions"),
+                                );
+                                None
+                            }
+                        }
+                    }
+                    AstBinOp::And | AstBinOp::Or => unreachable!("handled above"),
+                }
+            }
+            _ => {
+                self.diags.push(
+                    Diagnostic::new(
+                        Code::Const,
+                        expr.span(),
+                        "expression is not allowed in a compile-time constant",
+                    )
+                    .with_hint(
+                        "constants support only literals, unary/binary operators, and references to visible constants",
+                    ),
+                );
+                None
+            }
+        }
+    }
+}
+
+fn ast_binop_symbol(op: AstBinOp) -> &'static str {
+    match op {
+        AstBinOp::Add => "+",
+        AstBinOp::Sub => "-",
+        AstBinOp::Mul => "*",
+        AstBinOp::Div => "/",
+        AstBinOp::Mod => "%",
+        AstBinOp::Eq => "==",
+        AstBinOp::Ne => "!=",
+        AstBinOp::Lt => "<",
+        AstBinOp::Le => "<=",
+        AstBinOp::Gt => ">",
+        AstBinOp::Ge => ">=",
+        AstBinOp::And => "and",
+        AstBinOp::Or => "or",
+    }
+}
+
+fn const_checked_int(
+    op: AstBinOp,
+    lhs: i64,
+    rhs: i64,
+    span: Span,
+    diags: &mut Vec<Diagnostic>,
+) -> Option<i64> {
+    let (result, overflow_message) = match op {
+        AstBinOp::Add => (
+            lhs.checked_add(rhs),
+            "constant expression overflows Int in `+`",
+        ),
+        AstBinOp::Sub => (
+            lhs.checked_sub(rhs),
+            "constant expression overflows Int in `-`",
+        ),
+        AstBinOp::Mul => (
+            lhs.checked_mul(rhs),
+            "constant expression overflows Int in `*`",
+        ),
+        AstBinOp::Div => {
+            if rhs == 0 {
+                diags.push(
+                    Diagnostic::new(Code::Const, span, "division by zero in constant expression")
+                        .with_hint("constant division requires a non-zero divisor"),
+                );
+                return None;
+            }
+            (lhs.checked_div(rhs), "constant division overflows Int")
+        }
+        AstBinOp::Mod => {
+            if rhs == 0 {
+                diags.push(
+                    Diagnostic::new(Code::Const, span, "modulo by zero in constant expression")
+                        .with_hint("constant modulo requires a non-zero divisor"),
+                );
+                return None;
+            }
+            (lhs.checked_rem(rhs), "constant modulo overflows Int")
+        }
+        _ => unreachable!("non-integer constant operator"),
+    };
+    match result {
+        Some(value) => Some(value),
+        None => {
+            diags.push(
+                Diagnostic::new(Code::Const, span, overflow_message).with_hint(
+                    "constant arithmetic is checked at compile time and uses 64-bit signed Int",
+                ),
+            );
+            None
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum TypeKind {
     Struct,
     Enum,
@@ -212,6 +643,7 @@ enum VisKind {
     Struct,
     Enum,
     Function(FunctionId),
+    Const(usize),
     Extern,
 }
 
@@ -251,11 +683,19 @@ pub fn resolve_modules(
 
     let mut all_structs: Vec<(&ast::StructDecl, usize)> = Vec::new();
     let mut all_enums: Vec<(&ast::EnumDecl, usize)> = Vec::new();
+    let mut all_consts: Vec<(&ast::ConstDecl, usize)> = Vec::new();
     let mut all_functions: Vec<(&ast::Function, usize)> = Vec::new();
     let mut extern_decls: Vec<(&ast::ExternBlock, &ast::ExternFunction, usize)> = Vec::new();
     for (module_idx, module) in modules.iter().enumerate() {
         all_structs.extend(module.program.structs.iter().map(|decl| (decl, module_idx)));
         all_enums.extend(module.program.enums.iter().map(|decl| (decl, module_idx)));
+        all_consts.extend(
+            module
+                .program
+                .constants
+                .iter()
+                .map(|decl| (decl, module_idx)),
+        );
         all_functions.extend(
             module
                 .program
@@ -280,6 +720,7 @@ pub fn resolve_modules(
     let mut export_symbols: HashMap<String, Span> = HashMap::new();
     let mut accepted_structs: Vec<(&ast::StructDecl, usize)> = Vec::new();
     let mut accepted_enums: Vec<(&ast::EnumDecl, usize)> = Vec::new();
+    let mut accepted_consts: Vec<bool> = vec![true; all_consts.len()];
     let mut accepted_functions: Vec<bool> = vec![true; all_functions.len()];
     let mut accepted_externs: Vec<bool> = vec![true; extern_decls.len()];
 
@@ -375,6 +816,26 @@ pub fn resolve_modules(
             },
         );
         accepted_enums.push((decl, module_idx));
+    }
+    for (index, &(decl, module_idx)) in all_consts.iter().enumerate() {
+        let mut accepted = check_reserved(&decl.name, decl.name_span, &mut diags);
+        if accepted && module_seen[module_idx].contains_key(&decl.name) {
+            diags.push(
+                Diagnostic::new(
+                    Code::Name,
+                    decl.name_span,
+                    format!("duplicate top-level name `{}`", decl.name),
+                )
+                .with_hint(
+                    "function, struct, enum, constant, and extern names must be unique within a module",
+                ),
+            );
+            accepted = false;
+        }
+        if accepted {
+            module_seen[module_idx].insert(decl.name.clone(), ());
+        }
+        accepted_consts[index] = accepted;
     }
     let enum_variant_names: HashMap<String, HashSet<String>> = accepted_enums
         .iter()
@@ -580,7 +1041,7 @@ pub fn resolve_modules(
                     format!("duplicate top-level name `{}`", function.name),
                 )
                 .with_hint(
-                    "function, struct, enum, and extern names must be unique within a module",
+                    "function, struct, enum, constant, and extern names must be unique within a module",
                 ),
             );
             accepted = false;
@@ -751,6 +1212,11 @@ pub fn resolve_modules(
     for &(decl, module_idx) in &accepted_enums {
         visible_names[module_idx].insert(decl.name.clone(), VisKind::Enum);
     }
+    for (index, &(decl, module_idx)) in all_consts.iter().enumerate() {
+        if accepted_consts[index] {
+            visible_names[module_idx].insert(decl.name.clone(), VisKind::Const(index));
+        }
+    }
     for (index, &(function, module_idx)) in all_functions.iter().enumerate() {
         if accepted_functions[index] && function.method_of.is_none() {
             visible_names[module_idx].insert(
@@ -826,12 +1292,26 @@ pub fn resolve_modules(
                     );
                 }
             }
+            for (index, &(decl, decl_module)) in all_consts.iter().enumerate() {
+                if decl_module == target_idx && accepted_consts[index] && decl.visible {
+                    insert_imported_name(
+                        &mut visible_names,
+                        module_idx,
+                        &decl.name,
+                        VisKind::Const(index),
+                        &edge.module,
+                        edge.span,
+                        &mut diags,
+                    );
+                }
+            }
         }
     }
     struct ModuleScopes {
         struct_names: HashSet<String>,
         enum_names: HashSet<String>,
         by_name: HashMap<String, FunctionId>,
+        constants: HashMap<String, usize>,
     }
     let mut scopes: Vec<ModuleScopes> = Vec::with_capacity(module_count);
     for names in &visible_names {
@@ -839,6 +1319,7 @@ pub fn resolve_modules(
             struct_names: HashSet::new(),
             enum_names: HashSet::new(),
             by_name: HashMap::new(),
+            constants: HashMap::new(),
         };
         for (name, kind) in names {
             match kind {
@@ -851,11 +1332,36 @@ pub fn resolve_modules(
                 VisKind::Function(id) => {
                     scope.by_name.insert(name.clone(), *id);
                 }
+                VisKind::Const(index) => {
+                    scope.constants.insert(name.clone(), *index);
+                }
                 VisKind::Extern => {}
             }
         }
         scopes.push(scope);
     }
+
+    // Evaluate pure compile-time constants after namespaces/scopes are built
+    // and before any function body can reference them (D113).
+    let module_const_names: Vec<HashMap<String, usize>> =
+        scopes.iter().map(|scope| scope.constants.clone()).collect();
+    let evaluated_consts = evaluate_constants(
+        &all_consts,
+        &accepted_consts,
+        &module_const_names,
+        &mut diags,
+    );
+    let resolved_constants: Vec<HashMap<String, hir::ConstValue>> = (0..module_count)
+        .map(|module_idx| {
+            let mut map = HashMap::new();
+            for (name, &index) in &module_const_names[module_idx] {
+                if let Some(value) = &evaluated_consts[index] {
+                    map.insert(name.clone(), value.clone());
+                }
+            }
+            map
+        })
+        .collect();
 
     // Resolve struct and enum definitions using the declaring module's
     // visible types; public types may not expose private user types.
@@ -1488,6 +1994,7 @@ pub fn resolve_modules(
             defs,
             struct_names: &scope.struct_names,
             enum_names: &scope.enum_names,
+            constants: &resolved_constants[module_idx],
             type_params: type_params_map,
             in_ensures: false,
             has_result: false,
@@ -1667,6 +2174,7 @@ pub fn resolve_modules(
             defs,
             struct_names: &entry_scope.struct_names,
             enum_names: &entry_scope.enum_names,
+            constants: &resolved_constants[entry_module],
             type_params: HashMap::new(),
             in_ensures: false,
             has_result: false,
@@ -1720,12 +2228,31 @@ pub fn resolve_modules(
             span: function.name_span,
         })
         .collect();
+    let hir_constants: Vec<hir::ConstDef> = all_consts
+        .iter()
+        .enumerate()
+        .filter_map(|(index, &(decl, module_idx))| {
+            if !accepted_consts[index] {
+                return None;
+            }
+            let value = evaluated_consts[index].clone()?;
+            Some(hir::ConstDef {
+                name: decl.name.clone(),
+                module: module_names[module_idx].to_string(),
+                visible: decl.visible,
+                ty: value.ty(),
+                value,
+                span: decl.name_span,
+            })
+        })
+        .collect();
 
     if diags.is_empty() {
         let program = hir::Program {
             sources: sources.to_vec(),
             structs,
             enums,
+            constants: hir_constants,
             functions: hir_functions,
             externs: hir_externs,
             main: main_id,
@@ -1763,6 +2290,7 @@ struct FnCtx<'a> {
     defs: TypeDefs<'a>,
     struct_names: &'a HashSet<String>,
     enum_names: &'a HashSet<String>,
+    constants: &'a HashMap<String, hir::ConstValue>,
     type_params: HashMap<String, Ty>,
     in_ensures: bool,
     has_result: bool,
@@ -3071,6 +3599,17 @@ impl<'a> FnCtx<'a> {
                     let ty = self.locals[id as usize].ty.clone();
                     Some(hir::Expr {
                         kind: hir::ExprKind::Local(id),
+                        ty,
+                        span: *span,
+                    })
+                } else if let Some(value) = self.constants.get(name) {
+                    let (kind, ty) = match value {
+                        hir::ConstValue::Int(value) => (hir::ExprKind::Int(*value), Ty::Int),
+                        hir::ConstValue::Bool(value) => (hir::ExprKind::Bool(*value), Ty::Bool),
+                        hir::ConstValue::Str(value) => (hir::ExprKind::Str(value.clone()), Ty::Str),
+                    };
+                    Some(hir::Expr {
+                        kind,
                         ty,
                         span: *span,
                     })
@@ -7464,6 +8003,133 @@ mod tests {
                 && d.message
                     .contains("generic instantiation depth limit (16) exceeded for `grow`")
         }));
+    }
+
+    #[test]
+    fn resolves_compile_time_constants_and_inlines_literals() {
+        let hir = resolve_str(
+            "pub const BASE: Int = 2\nconst TOTAL: Int = BASE * 3 + 1\nconst FLAG: Bool = TOTAL == 7 and not False\nconst LABEL: Str = \"sn\" + \"ake\"\nconst SAFE: Bool = False and (1 / 0 == 0)\nconst GUARD: Bool = True or (1 / 0 == 0)\ndef main():\n    print(TOTAL)\n    print(FLAG)\n    print(LABEL)\n    print(SAFE)\n    print(GUARD)\n",
+        )
+        .unwrap();
+        let values: Vec<&hir::ConstValue> = hir.constants.iter().map(|c| &c.value).collect();
+        assert_eq!(
+            values,
+            vec![
+                &hir::ConstValue::Int(2),
+                &hir::ConstValue::Int(7),
+                &hir::ConstValue::Bool(true),
+                &hir::ConstValue::Str("snake".to_string()),
+                &hir::ConstValue::Bool(false),
+                &hir::ConstValue::Bool(true),
+            ]
+        );
+        assert!(hir.constants[0].visible);
+        assert_eq!(hir.constants[0].ty, Ty::Int);
+        let main = hir.functions.iter().find(|f| f.name == "main").unwrap();
+        let mut args = Vec::new();
+        for stmt in &main.body {
+            if let hir::Stmt::Block { body, .. } = stmt {
+                for inner in body {
+                    if let hir::Stmt::Expr(expr) = inner
+                        && let hir::ExprKind::Call {
+                            args: call_args, ..
+                        } = &expr.kind
+                    {
+                        args.push(call_args[0].kind.clone());
+                    }
+                }
+            }
+        }
+        assert_eq!(
+            args,
+            vec![
+                hir::ExprKind::Int(7),
+                hir::ExprKind::Bool(true),
+                hir::ExprKind::Str("snake".to_string()),
+                hir::ExprKind::Bool(false),
+                hir::ExprKind::Bool(true),
+            ]
+        );
+    }
+
+    #[test]
+    fn diagnoses_invalid_constants() {
+        let cases: [(&str, Code, &str); 9] = [
+            (
+                "const X: List[Int] = []\ndef main():\n    print(0)\n",
+                Code::Const,
+                "constant `X` must have type Int, Bool, or Str",
+            ),
+            (
+                "const X: Int = len(\"a\")\ndef main():\n    print(0)\n",
+                Code::Const,
+                "expression is not allowed in a compile-time constant",
+            ),
+            (
+                "const X: Bool = 1\ndef main():\n    print(0)\n",
+                Code::Type,
+                "constant `X` has type `Bool`, but its value has type `Int`",
+            ),
+            (
+                "const A: Int = B\nconst B: Int = A\ndef main():\n    print(0)\n",
+                Code::Const,
+                "constant `A` has a cyclic definition",
+            ),
+            (
+                "const X: Int = 9223372036854775807 + 1\ndef main():\n    print(0)\n",
+                Code::Const,
+                "constant expression overflows Int in `+`",
+            ),
+            (
+                "const X: Int = 1 / 0\ndef main():\n    print(0)\n",
+                Code::Const,
+                "division by zero in constant expression",
+            ),
+            (
+                "const X: Int = MISSING\ndef main():\n    print(0)\n",
+                Code::Const,
+                "`MISSING` is not a visible constant",
+            ),
+            (
+                "const X: Int = 1\ndef X():\n    return\ndef main():\n    print(0)\n",
+                Code::Name,
+                "duplicate top-level name `X`",
+            ),
+            (
+                "const Int: Int = 1\ndef main():\n    print(0)\n",
+                Code::Name,
+                "`Int` is reserved",
+            ),
+        ];
+        for (source, code, message) in cases {
+            let diags = resolve_str(source).unwrap_err();
+            assert!(
+                diags
+                    .iter()
+                    .any(|diag| diag.code == code && diag.message.contains(message)),
+                "missing {code:?} containing `{message}` in {diags:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn rejects_bad_constant_operands() {
+        let cases = [
+            "const X: Int = not 1\ndef main():\n    print(0)\n",
+            "const X: Int = \"a\" - \"b\"\ndef main():\n    print(0)\n",
+            "const X: Bool = 1 < \"a\"\ndef main():\n    print(0)\n",
+            "const X: Bool = 1 and True\ndef main():\n    print(0)\n",
+            "const X: Int = -9223372036854775807 - 1\nconst Y: Int = -X - 1\ndef main():\n    print(0)\n",
+        ];
+        for source in cases {
+            let diags = resolve_str(source).unwrap_err();
+            assert!(
+                diags
+                    .iter()
+                    .all(|diag| matches!(diag.code, Code::Type | Code::Const)),
+                "unexpected diagnostics for `{source}`: {diags:?}"
+            );
+        }
     }
 
     #[test]

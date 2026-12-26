@@ -4768,3 +4768,88 @@ Solution implemented in the driver/compiler:
   the Ubuntu 20.04 host (99 compiler unit tests, 116 UI cases, 23 run cases,
   oracle 36, trace 20, prove 97, and all CLI/interop/wasm/devtool suites
   including the new `accel.rs` tests).
+
+## D113 — Meta Level 1 pure compile-time constants, prelude-as-source, and `snake-dev outline` — 2026-12-26 — accepted
+
+- **Motivation:** start the D107 staged meta-programming order with its
+  smallest deterministic slice (pure compile-time values), remove the
+  embedded prelude string as a second source form, and add a repository
+  outline helper for agent/developer context without adding public `snake`
+  CLI flags or macro-like rewrites.
+- **Language surface:** a top-level `const NAME: Type = expr` declaration
+  (optional leading `pub`) may appear anywhere among top-level items and one
+  per line. `const` becomes a lexer/parser keyword; `pub const` uses the
+  existing direct-import visibility rules (visible to direct importers only,
+  non-transitive). Constant names share the per-module top-level namespace
+  with functions, structs, enums, and externs; duplicates/reserved names are
+  `E0003`, import collisions are `E0008`, and user type names remain
+  program-global. The annotation must be exactly `Int`, `Bool`, or `Str`.
+- **Pure evaluation:** the resolver evaluates constants before function
+  bodies over a restricted pure subset: `Int`/`Bool`/`Str` literals, unary
+  `-`/`not`, binary `+ - * / % == != < <= > >=` and `and`/`or` with the same
+  typing/result rules as ordinary expressions (`Str + Str` concatenates,
+  equality for `Int`/`Bool`/`Str`, ordering for `Int`), parentheses, and
+  references to constants visible from the declaring module (own-module
+  constants including private ones, plus `pub const` from direct imports).
+  Arithmetic uses checked 64-bit signed semantics; compile-time overflow and
+  division/modulo by zero are diagnostics. `and`/`or` short-circuit, so a
+  decisive left operand avoids evaluating a failing right operand. Constant
+  dependency cycles are rejected. Functions calls, method calls, lists,
+  fields, indexing, and any collection/user type are not allowed in constant
+  expressions.
+- **Resolution/inlining:** each valid constant resolves to a typed
+  `hir::ConstValue` (`Int`, `Bool`, `Str`); readable `hir::ConstDef` metadata
+  (`name`, `module`, `visible`, `ty`, `value`, `span`) is retained in
+  deterministic declaration order for tooling/future stages. Every
+  expression reference to a constant is substituted with the corresponding
+  literal HIR expression at its use-site span before borrow checking, so
+  ownership, drops, MIR, interpreter, proof-lite, LLVM, and ABI stages need
+  no new constant path; no runtime constant symbols are emitted and
+  interpreter/native behavior stays identical. Local names still shadow
+  constants only where normal scoping permits, and failed constants are not
+  exposed to later stages.
+- **Diagnostics:** new stable code `E0010` (`Code::Const`) covers invalid
+  constant annotation types, non-constant expressions, unknown/non-visible
+  constant references, cycles, checked integer overflow, and division or
+  modulo by zero. Annotation/value type mismatches remain `E0004`; duplicate
+  or reserved constant names remain `E0003`; private constants used from
+  another module fail as an unknown variable (`E0003`) in function bodies or
+  as "not a visible constant" (`E0010`) in constant expressions.
+- **Prelude as source:** the embedded prelude source moves to
+  `crates/compiler/src/prelude.snake` and `PRELUDE_SOURCE` becomes
+  `include_str!("prelude.snake")`; `PRELUDE_NAME`, `import prelude`, and the
+  formatted prelude sweep behavior are unchanged. The prelude remains a
+  normal snake module embedded at compiler build time.
+- **Repository tooling (`snake-dev outline <file>`):** a new D105 command
+  parses one source file with the compiler's public lexer/parser and prints a
+  deterministic outline (file label, explicit/implicit module name, imports,
+  constants with source expressions, structs/fields, enums/variants,
+  function/method signatures including visibility/export/generics/params/
+  return type, and test names). Relative paths resolve from the repository
+  root, imports are not followed, parse diagnostics render normally, usage
+  errors exit 2, and file/parse errors exit 1. It is repository tooling only:
+  no public `snake` command or flag is added.
+- **Non-goals / deferred:** no `comptime`/macro/quote/splice/reflection/
+  derive/syntax-expansion surface (D107 levels 2–4 remain gated behind a new
+  decision and measurement gate), no const type parameters/generics, no
+  float/List/struct/enum/`Option`/`Result` constants, no constant control
+  flow/calls/blocks, no runtime constant globals or ABI mapping, no hidden
+  source rewriting, and no new public CLI flag.
+- **Tests:** lexer/parser/formatter/resolver unit tests cover `const`
+  syntax, visibility/formatting, inlining, short-circuiting, cycles,
+  checked overflow/div-zero, type errors, reserved/duplicate names, and
+  non-constant expressions (106 compiler unit tests). New UI fixtures cover
+  `ir_const` exact IR snapshots (constants inlined, no constant symbols) and
+  `const_bad_type`, `const_bad_expr`, `const_type_mismatch`, `const_cycle`,
+  `const_overflow`, `const_div_zero`, and `const_private` diagnostics; new
+  run/oracle fixtures `const_values` exercise cross-module public/private
+  constants and arithmetic/string/boolean evaluation in native and
+  interpreter runs. `snake-dev` tests cover outline output and usage/error
+  paths; `tests/fmt.rs` continues to cover all fixtures and the prelude.
+- **Verification (measured after implementation):** `cargo test -p
+  snake-compiler` passes 106 unit tests; `snake-dev audit`, `counts --check`,
+  and `refresh --check` are clean; `./scripts/ci.sh clang-19 clang-20
+  clang-23` passes all three full workspace legs on the Ubuntu 20.04 host
+  (106 compiler unit tests, 124 UI cases, 24 run cases, 37 oracle cases, 20
+  trace cases, 97 prove cases, 32 wasm C exports, and all CLI/interop/wasm/
+  devtool suites).

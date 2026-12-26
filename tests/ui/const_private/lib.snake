@@ -1,0 +1,5 @@
+module hidden
+
+const SECRET: Int = 1
+
+pub const PUBLIC: Int = 2

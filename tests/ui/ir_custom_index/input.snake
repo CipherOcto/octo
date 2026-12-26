@@ -1,0 +1,54 @@
+struct Bag:
+    items: List[Int]
+
+def Bag.op_index_get(self: ref Bag, index: Int) -> Int:
+    return self.items[index]
+
+def Bag.op_index_set(self: mut ref Bag, index: Int, value: Int):
+    self.items[index] = value
+
+struct Box[T]:
+    value: T
+
+def Box.op_index_get[T](self: ref Box[T], index: Int) -> T:
+    return self.value.clone()
+
+def Box.op_index_set[T](self: mut ref Box[T], index: Int, value: T):
+    self.value = value
+
+def first[T](x: ref Box[T]) -> T:
+    return x[0]
+
+struct Echo:
+    n: Int
+
+def Echo.op_index_get[K](self: ref Echo, key: K) -> Int:
+    return self.n
+
+def Echo.op_index_set[K](self: mut ref Echo, key: K, value: Int):
+    self.n = value
+
+enum Store:
+    One(Int)
+    Two
+
+def Store.op_index_get(self: ref Store, index: Int) -> Int:
+    return 1
+
+def main():
+    b = Bag([3, 4])
+    print(b[1])
+    b[0] = 9
+    print(b[0])
+    x = Box(5)
+    print(x[0])
+    x[1] = 7
+    print(first(x))
+    s = Box("hi" + "")
+    print(first(s))
+    e = Echo(8)
+    print(e[True])
+    print(e["k" + ""])
+    e[False] = 3
+    st = Store.One(1)
+    print(st[0])

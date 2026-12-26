@@ -231,8 +231,9 @@ here.
 | Post-M4 | Research-backed forward-engineering design document and role | D125 |
 | Post-M4 | Generic user structs/enums and concrete monomorphization | D126 |
 | Post-M4 | Generic operator methods | D127 |
+| Post-M4 | Custom indexing methods | D128 |
 
-## Future goals — direction and roadmap (D106–D127)
+## Future goals — direction and roadmap (D106–D128)
 
 Current state and D106 guardrails are recorded in `docs/decisions.md` D106;
 the post-M4 direction review is D107; external surveys and LLVM backend

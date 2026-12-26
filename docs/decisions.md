@@ -5820,3 +5820,83 @@ Solution implemented in the driver/compiler:
   `git diff --check`, `snake-dev audit`, `snake-dev counts --check`,
   `snake-dev refresh --check`, `cargo test --workspace`, and
   `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).
+
+## D128 — Custom indexing methods — 2026-12-26 — accepted
+
+- **Motivation and slice scope:** D125 staged custom indexing as S4 of the
+  closures/patterns/custom-indexing epic, and D127 completed generic operator
+  methods. D128 implements the first custom indexing slice: explicit
+  `op_index_get`/`op_index_set` instance methods on user structs/enums opt
+  into existing `value[index]` read and `value[index] = new` assignment
+  syntax, desugared in the resolver to ordinary method calls with no new HIR
+  node, MIR opcode, runtime helper, or parser syntax. Non-goals: custom
+  indexing place chains (`value[i].field = v`, `value[i][j] = v`, setter
+  through field/list-element receivers), compound/swap/parallel targets,
+  projections or `.clone()` through custom index results, custom indexing on
+  built-in types, indexing call results/temporaries, value-returning setters,
+  new CLI/AST/formatter surface, and any downstream representation changes.
+- **Syntax, protocol, and evaluation:** reads `value[index]` desugar to
+  `value.op_index_get(index)`; the method must declare exactly 2 parameters
+  (receiver plus one index) and a non-`None` return, with any ordinary
+  receiver mode (`value`/`ref`/`mut ref`, subject to existing variable
+  requirements for reference receivers) and any parameter type (including
+  `Str` keys and generic parameters). Writes `value[index] = new` desugar to
+  `value.op_index_set(index, new)`; the target receiver must be a variable
+  (`Expr::Ident`), the method must declare exactly 3 parameters with
+  `self: mut ref Owner`, and it must return `None`. Protocol arity/receiver/
+  return rules are checked on the declared template at use sites (`E0004`)
+  before argument resolution; key/value type mismatches and generic
+  inference reuse ordinary method diagnostics (`E0003`/`E0004`), and
+  immutable-reference/borrow/move errors reuse `E0006`/ownership rules.
+  Built-in `List[T]`/`Vector[T, N]` indexing keeps precedence; custom
+  dispatch applies only to user struct/enum types after those rules and
+  requires a place base for reads (rejecting call results/temporaries and
+  custom-index results). Writes evaluate receiver, then index, then value
+  left-to-right as an ordinary method call; the setter body performs storage
+  through normal place assignment, so normal drop/move semantics apply.
+  Methods may be generic on generic owners (for example
+  `def Box.op_index_get[T](self: ref Box[T], index: Int) -> T`) and infer
+  type arguments from receiver/index/expected-result types like other calls
+  (D122/D123/D127), including inside generic functions.
+- **Resolution and stage effects:** `resolve_method_call` factors its
+  already-resolved-receiver dispatch into `resolve_method_call_with_receiver`
+  so `Expr::Index` reads and `AssignPlace` writes call the same method
+  resolution path (argument/arity checks, generic substitution/
+  monomorphization type arguments, receiver modes). Assignment interception
+  reuses the resolved base/index HIR and extracts
+  `finish_assign_place_target` to preserve existing place-assignment
+  validation; built-in vector/list target behavior remains unchanged.
+  `op_index_get`/`op_index_set` calls are ordinary HIR `Call` nodes, so
+  borrow checking, owner lowering, proof-lite, interpreter, LLVM, and ABI
+  paths are unchanged and no templates leak. Custom index results are HIR
+  calls, not places: field access, nested indexing, `.clone()`, and
+  compound/swap/parallel targets are rejected (existing place diagnostics
+  or `custom indexing on T does not produce a place`); setter protocol
+  checks use the index span. Pre-D128 IR snapshots remain byte-identical.
+- **Diagnostics and tests:** new `E0004` diagnostics cover missing
+  `op_index_get`/assignment method, wrong read/write arity, `None` getter
+  return, non-`mut ref`/non-`None` setter, setter field/list-element
+  receiver, non-place custom index results, and generic/argument mismatches;
+  read misses explain `def Owner.op_index_get` and setter misses explain
+  `def Owner.op_index_set`. Added resolver unit test
+  `resolves_custom_indexing_methods_and_reports_diagnostics`; UI diagnostics
+  `custom_index_bad`; exact IR snapshot `ir_custom_index`; native run
+  `custom_index` covering reads/writes, generic owners/functions, `Str`
+  keys, generic-key methods, enum receivers, value receivers, and affine
+  `Str` moves/drops; two-module native/interpreter oracle
+  `custom_index_run`; trace `custom_index`; and proof-lite
+  `custom_index_unknown` confirming calls stay `unknown`. Derived counts are
+  124 compiler unit tests, 154 UI cases, 47 run cases, 60 oracle cases, 33
+  trace cases, 108 prove cases, and 32 wasm C exports.
+- **Canonical docs:** `docs/design.md` records custom indexing semantics in
+  §3.1 and removes it from non-goals except rejected projections/targets;
+  `docs/forward-design.md` updates only its current-state line;
+  `docs/plan.md` adds the D128 milestone row and range; `docs/handover.md`
+  updates current state, counts block, pitfalls, and next-slice wording;
+  `AGENTS.md` and `README.md` add the custom-index rules/overview and update
+  the decision range; `crates/devtool` count expectations follow derived
+  counts.
+- **Verification (measured 2026-12-26):** `cargo fmt --all -- --check`,
+  `git diff --check`, `snake-dev audit`, `snake-dev counts --check`,
+  `snake-dev refresh --check`, `cargo test --workspace`, and
+  `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).

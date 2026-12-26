@@ -1,0 +1,16 @@
+module app
+import "lib/util.snake"
+
+def main():
+    b = make_bag([3, 4, 5])
+    print(b[1])
+    b[2] = 9
+    print(b[2])
+    x = make_box("hi" + "")
+    print(x[0])
+    x[0] = "bye" + ""
+    print(x[0])
+    n = make_box(6)
+    print(n[0])
+    n[0] = 8
+    print(n[0])

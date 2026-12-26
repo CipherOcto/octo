@@ -1,0 +1,13 @@
+struct Bag:
+    items: List[Int]
+
+def Bag.op_index_get(self: ref Bag, index: Int) -> Int:
+    return self.items[index]
+
+def read_unknown(b: ref Bag, i: Int) -> Int:
+    ensures result == 0
+    return b[i]
+
+def main():
+    b = Bag([1, 2])
+    print(b[0])

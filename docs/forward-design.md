@@ -706,9 +706,12 @@ the concrete linkage choice must be validated for native and wasm toolchains.
 
 Current state: no closures, tuples, or general destructuring; patterns are
 match/let forms for existing types (enum matching rules in D037/D109);
-custom indexing is rejected; no overloaded compound targets for field/list
-elements; forward user `and`/`or` do not short-circuit; reverse in-place/unary
-operators are absent; MIR is structured, with no separate CFG form.
+custom indexing read and simple variable-target assignment methods
+(`op_index_get`/`op_index_set`) exist (D128), while custom-index projections,
+`.clone()`, and compound/swap/parallel targets remain rejected; no overloaded
+compound targets for field/list elements; forward user `and`/`or` do not
+short-circuit; reverse in-place/unary operators are absent; MIR is structured,
+with no separate CFG form.
 
 ### Goals
 

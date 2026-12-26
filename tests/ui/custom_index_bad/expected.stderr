@@ -1,0 +1,39 @@
+error[E0004]: cannot index value of type `NoGet`; type `NoGet` has no `op_index_get` method
+  --> tests/ui/custom_index_bad/input.snake:6:12
+  help: define `def NoGet.op_index_get(self: ..., index: ...):` or index a `List[T]`/`Vector[T, N]` value
+error[E0004]: indexing method `ArityGet.op_index_get` must take 2 parameters (self and one index), found 1
+  --> tests/ui/custom_index_bad/input.snake:16:12
+  help: define `def ArityGet.op_index_get(self: ..., index: ...):`
+error[E0004]: indexing method `NoneGet.op_index_get` must return a value
+  --> tests/ui/custom_index_bad/input.snake:26:12
+  help: return the indexed element from `op_index_get`
+error[E0004]: custom indexing on `NoSet` cannot be assigned; type `NoSet` has no `op_index_set` method
+  --> tests/ui/custom_index_bad/input.snake:36:6
+  help: define `def NoSet.op_index_set(self: mut ref NoSet, index: ..., value: ...):`
+error[E0004]: indexing method `BadSetMode.op_index_set` must take `self` as `mut ref BadSetMode`
+  --> tests/ui/custom_index_bad/input.snake:46:6
+  help: indexing assignment mutates the receiver in place
+error[E0004]: indexing method `BadSetRet.op_index_set` must return `None`, found `Int`
+  --> tests/ui/custom_index_bad/input.snake:56:6
+  help: indexing assignment returns no value
+error[E0004]: indexing method `BadSetArity.op_index_set` must take 3 parameters (self, index, and value), found 2
+  --> tests/ui/custom_index_bad/input.snake:66:6
+  help: define `def BadSetArity.op_index_set(self: mut ref BadSetArity, index: ..., value: ...):`
+error[E0004]: custom indexing on `Bag` does not produce a place
+  --> tests/ui/custom_index_bad/input.snake:79:5
+  help: custom indexing supports reads and simple variable `x[i] = value` assignment; compound/swap/parallel targets, `.clone()`, and projections are not supported
+error[E0004]: custom indexing assignment target must be a variable
+  --> tests/ui/custom_index_bad/input.snake:86:7
+  help: assign through a variable of type `Bag`; field and list-element receivers are not supported
+error[E0004]: indexing requires a list variable, field, or list element
+  --> tests/ui/custom_index_bad/input.snake:96:12
+  help: bind the value to a variable first
+error[E0004]: argument of `Bag.op_index_get` must be `Int`, found `Bool`
+  --> tests/ui/custom_index_bad/input.snake:100:13
+  help: no implicit conversions
+error[E0004]: argument of `Bag.op_index_set` must be `Int`, found `Bool`
+  --> tests/ui/custom_index_bad/input.snake:104:12
+  help: no implicit conversions
+error[E0006]: cannot pass `a` as `mut ref`: it is an immutable reference
+  --> tests/ui/custom_index_bad/input.snake:113:5
+  help: declare the parameter as `mut ref`

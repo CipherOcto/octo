@@ -1,0 +1,30 @@
+struct Bag:
+    items: List[Int]
+
+def Bag.op_index_get(self: ref Bag, index: Int) -> Int:
+    return self.items[index]
+
+def Bag.op_index_set(self: mut ref Bag, index: Int, value: Int):
+    self.items[index] = value
+
+struct Box[T]:
+    value: T
+
+def Box.op_index_get[T](self: ref Box[T], index: Int) -> T:
+    return self.value.clone()
+
+def Box.op_index_set[T](self: mut ref Box[T], index: Int, value: T):
+    self.value = value
+
+def first[T](x: ref Box[T]) -> T:
+    return x[0]
+
+def main():
+    b = Bag([1, 2])
+    print(b[0])
+    b[1] = 5
+    print(b[1])
+    x = Box("hi" + "")
+    print(x[0])
+    x[0] = "bye" + ""
+    print(first(x))

@@ -159,9 +159,23 @@ the handover counts block.
   environment and stores left-to-right, while place-chain targets and
   out-of-fragment values report `unknown` and havoc all target roots (D049).
   Do not add tuple/pattern
-  destructuring, swap expressions, annotation on place targets, custom
-  indexing, or assignment through temporaries/call results without a new
+  destructuring, swap expressions, annotation on place targets, custom-index
+  place chains, or assignment through temporaries/call results without a new
   recorded decision and tests.
+- **Custom indexing (D128):** for user struct/enum values with no built-in
+  List/Vector rule, resolver desugars `value[index]` to an ordinary instance
+  method call `value.op_index_get(index)` (2 parameters, non-`None` return,
+  receiver mode as declared) and `value[index] = new` for a variable receiver
+  to `value.op_index_set(index, new)` (3 parameters, `self: mut ref Owner`,
+  `None` return), evaluating receiver then index then value. Generic methods/
+  owners infer and monomorphize like other calls; key/value types are the
+  method parameter types. Built-in list/vector indexing keeps precedence;
+  reads require a place base, protocol arity/receiver/return templates are
+  checked at use sites, and custom index results are values, not places:
+  projections (`v[i].field`, `v[i][j]`, `.clone()`), compound assignment
+  targets, and swap/parallel targets are rejected. Keep protocol diagnostics
+  and tests in sync; do not add custom-index place chains or value-returning
+  setters without a new recorded decision and tests.
 - **Compound assignment (D039):** `target op= value` supports `+=`, `-=`,
   `*=`, `/=`, `%=` on locals and D038 place chains (`Int` all five, `Str`
   `+=` only). RHS is evaluated before target index expressions, target
@@ -177,9 +191,9 @@ the handover counts block.
   compound assignment, while D048 models built-in whole-local `+=`/`-=`/`*=`
   in the linear fragment. User struct/enum targets use D046 in-place
   `op_i*` methods or D047 binary-method fallback plus local assignment
-  (variable targets only). Do not add tuple/pattern destructuring, custom
-  indexing, or compound assignment through temporaries/call results without a
-  new recorded decision and tests.
+  (variable targets only). Do not add tuple/pattern destructuring,
+  custom-index compound targets, or compound assignment through temporaries/
+  call results without a new recorded decision and tests.
 - **One LLVM backend.** LLVM IR is emitted as text and compiled by
   `clang-19` (or `SNAKE_CLANG`). Do not add inkwell/llvm-sys, Cranelift, a JIT,
   or a C99 backend. The freestanding wasm32 library target is part of the

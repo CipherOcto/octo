@@ -1,0 +1,116 @@
+struct NoGet:
+    x: Int
+
+def case_no_get():
+    n = NoGet(1)
+    print(n[0])
+
+struct ArityGet:
+    x: Int
+
+def ArityGet.op_index_get(self: ref ArityGet) -> Int:
+    return self.x
+
+def case_arity_get():
+    a = ArityGet(1)
+    print(a[0])
+
+struct NoneGet:
+    x: Int
+
+def NoneGet.op_index_get(self: ref NoneGet, index: Int):
+    return
+
+def case_none_get():
+    a = NoneGet(1)
+    print(a[0])
+
+struct NoSet:
+    x: Int
+
+def NoSet.op_index_get(self: ref NoSet, index: Int) -> Int:
+    return self.x
+
+def case_no_set():
+    a = NoSet(1)
+    a[0] = 2
+
+struct BadSetMode:
+    x: Int
+
+def BadSetMode.op_index_set(self: ref BadSetMode, index: Int, value: Int):
+    return
+
+def case_bad_set_mode():
+    a = BadSetMode(1)
+    a[0] = 2
+
+struct BadSetRet:
+    x: Int
+
+def BadSetRet.op_index_set(self: mut ref BadSetRet, index: Int, value: Int) -> Int:
+    return 0
+
+def case_bad_set_ret():
+    a = BadSetRet(1)
+    a[0] = 2
+
+struct BadSetArity:
+    x: Int
+
+def BadSetArity.op_index_set(self: mut ref BadSetArity, value: Int):
+    return
+
+def case_bad_set_arity():
+    a = BadSetArity(1)
+    a[0] = 2
+
+struct Bag:
+    x: Int
+
+def Bag.op_index_get(self: ref Bag, index: Int) -> Int:
+    return self.x
+
+def Bag.op_index_set(self: mut ref Bag, index: Int, value: Int):
+    self.x = value
+
+def case_compound():
+    b = Bag(1)
+    b[0] += 1
+
+struct Holder:
+    bag: Bag
+
+def case_field_receiver():
+    h = Holder(Bag(1))
+    h.bag[0] = 2
+
+struct Wrap:
+    x: Int
+
+def Wrap.op_index_get(self: ref Wrap, index: Int) -> Wrap:
+    return Wrap(self.x)
+
+def case_nested_projection():
+    w = Wrap(1)
+    print(w[0][0])
+
+def case_index_type():
+    b = Bag(1)
+    print(b[True])
+
+def case_value_type():
+    b = Bag(1)
+    b[0] = True
+
+struct RefSet:
+    x: Int
+
+def RefSet.op_index_set(self: mut ref RefSet, index: Int, value: Int):
+    self.x = value
+
+def case_immutable_receiver(a: ref RefSet):
+    a[0] = 2
+
+def main():
+    return

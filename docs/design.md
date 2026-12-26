@@ -200,6 +200,19 @@ def main():
   left-to-right with ordinary drop/move semantics. Tuple/pattern
   destructuring, closures, traits, and dynamic dispatch are deferred beyond
   M3.
+- Custom indexing (D128): for user struct/enum values with no built-in
+  List/Vector rule, `value[index]` desugars to the ordinary instance method
+  call `value.op_index_get(index)` (2 parameters, non-`None` return, receiver
+  mode as declared) and `value[index] = new` for a variable receiver desugars
+  to `value.op_index_set(index, new)` (3 parameters, `self: mut ref Owner`,
+  `None` return), evaluating receiver then index then value through normal
+  method-call semantics and generic inference/monomorphization. Key and value
+  types are the method parameter types (including generic/`Str` keys), and
+  built-in list/vector indexing keeps precedence. Custom index reads require
+  a place base; protocol arity/receiver/return rules are checked on the
+  declared template at use sites (`E0004`); custom index results are values,
+  not places, so projections (`value[i].field`, `value[i][j]`, `.clone()`),
+  compound assignment targets, and swap/parallel targets are rejected.
 
 ### 3.2 Types and values
 
@@ -1181,7 +1194,8 @@ path in trap strings) and snapshotted exactly.
   remain deferred (D106, D126, D127); closures,
   overloadable built-in types, reverse in-place or reverse unary operator
   methods, field/list-element targets for overloaded compound operators,
-  tuple/pattern destructuring, and custom indexing. Language-level floats,
+  tuple/pattern destructuring, and custom-index projections or
+  compound/swap/parallel targets. Language-level floats,
   tensors, threads/parallel runtime APIs beyond D115's structured
   `parallel_map`, shared mutable state/atomics, and GPU/AI features remain out
   of scope for the prototype; D112 establishes a staged acceleration direction

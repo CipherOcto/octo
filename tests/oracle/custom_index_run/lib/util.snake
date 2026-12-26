@@ -1,0 +1,26 @@
+module util
+import prelude
+
+pub struct Bag:
+    items: List[Int]
+
+pub def make_bag(items: List[Int]) -> Bag:
+    return Bag(items)
+
+pub def Bag.op_index_get(self: ref Bag, index: Int) -> Int:
+    return self.items[index]
+
+pub def Bag.op_index_set(self: mut ref Bag, index: Int, value: Int):
+    self.items[index] = value
+
+pub struct Box[T]:
+    value: T
+
+pub def make_box[T](x: T) -> Box[T]:
+    return Box(x)
+
+pub def Box.op_index_get[T](self: ref Box[T], index: Int) -> T:
+    return self.value.clone()
+
+pub def Box.op_index_set[T](self: mut ref Box[T], index: Int, value: T):
+    self.value = value

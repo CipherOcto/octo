@@ -22,7 +22,8 @@ structured `parallel_map` with optional context, the permanent canonical
 document-role contract and audit gate (D124), the research-backed
 forward-engineering design document and role extension (D125), generic
 user structs/enums with concrete monomorphized instances (D126), and generic
-operator methods over the forward/reverse/unary/in-place families (D127).
+operator methods over the forward/reverse/unary/in-place families (D127),
+and custom indexing read/simple-assignment methods (D128).
 
 The canonical pipeline is:
 
@@ -36,7 +37,7 @@ source(s) + imports/prelude (+ extern "C" declarations / export "C" defs)
 typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
 ```
 
-Measured on the current host (2026-12-26, current D127 suite):
+Measured on the current host (2026-12-26, current D128 suite):
 `cargo test --workspace` passes, `cargo fmt --all -- --check` is clean,
 `snake-dev audit`, `counts --check`, and `refresh --check` are clean, and the
 Clang matrix is green on Clang 19.1.7, 20.1.8, and 23.1.9 (see
@@ -56,12 +57,12 @@ the block by hand. `snake-dev audit` fails when it is stale.
 <!-- snake-dev counts begin -->
 | fact | count |
 |---|---|
-| compiler unit tests | 123 |
-| UI cases | 152 |
-| run cases | 46 |
-| oracle cases | 59 |
-| trace cases | 32 |
-| prove cases | 107 |
+| compiler unit tests | 124 |
+| UI cases | 154 |
+| run cases | 47 |
+| oracle cases | 60 |
+| trace cases | 33 |
+| prove cases | 108 |
 | wasm C exports | 32 |
 <!-- snake-dev counts end -->
 
@@ -121,8 +122,8 @@ are recorded in `docs/benchmarks.md`; matrix details are in
   lowers to one MIR `Stmt::AssignPlace { place, ty, value }`; keep LLVM place
   pointers (`GEP` + bounds check) and the interpreter's shared-slot mutation
   in sync. Proof-lite treats place assignment as out of fragment (`unknown`).
-  Do not add tuple/pattern destructuring, custom indexing, or mutation
-  through temporaries without a new decision/tests.
+  Do not add tuple/pattern destructuring, custom-index place chains, or
+  mutation through temporaries without a new decision/tests.
 - **Compound assignment (D039):** `x op= v` and `place op= v` for `+=`, `-=`,
   `*=`, `/=`, `%=` (`Int` all five, `Str +=` only). Lowering emits one MIR
   `Stmt::CompoundAssign { place, ty, op, value, span }` after evaluating the
@@ -139,8 +140,21 @@ are recorded in `docs/benchmarks.md`; matrix details are in
   calls, and D047 falls back to binary `op_*`/`op_r*` dispatch plus local
   assignment when the in-place method is absent (target variable only,
   mismatched result type `E0004`). Do not add tuple/pattern destructuring,
-  custom indexing, or compound assignment through temporaries without a new
-  decision/tests.
+  custom-index compound targets, or compound assignment through temporaries
+  without a new decision/tests.
+- **Custom indexing (D128):** user structs/enums opt into existing `value[i]`
+  reads and variable-only `value[i] = v` writes through ordinary instance
+  methods `op_index_get` (2 params, non-`None` return) and `op_index_set`
+  (3 params, `self: mut ref Owner`, `None` return); the resolver desugars
+  them to normal `Callee::Function` calls with generic inference/
+  monomorphization and receiver/index/value left-to-right evaluation, so
+  borrow, MIR, interpreter, proof-lite, and LLVM stay unchanged. Built-in
+  List/Vector indexing keeps precedence, reads require a place base, and
+  custom index results are values rather than places: projections, `.clone()`,
+  compound/swap/parallel targets, and field/list-element assignment receivers
+  are rejected. Keep protocol diagnostics (`E0004`) and the resolver tests/
+  fixtures in sync; do not add custom-index place chains or custom indexing on
+  built-in types without a new decision/tests.
 - **Swap statements (D042):** `place1, place2 = place2, place1` parses to
   `Stmt::Swap` only in the exact reversed two-place form; other multi-target
   forms parse to D043 `ParallelAssign`. Both places are evaluated once (left
@@ -448,11 +462,11 @@ are recorded in `docs/benchmarks.md`; matrix details are in
 
 ## Immediate next slice
 
-D127 is the latest recorded slice; no further implementation slice is active.
+D128 is the latest recorded slice; no further implementation slice is active.
 Choose the next slice from the forward roadmap in `docs/plan.md`, using the
 researched staging and acceptance criteria in `docs/forward-design.md` as
 design input (for example the remaining generic traits/bounds slice or
-another gated epic), record a new decision (D128+) covering
+another gated epic), record a new decision (D129+) covering
 syntax/semantics, tests, and measurements before implementation, then update
 the affected canonical documents and run the full gate. Keep deferred lists
 and per-decision rationale in `docs/plan.md` and `docs/decisions.md`; do not

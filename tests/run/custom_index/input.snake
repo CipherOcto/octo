@@ -1,0 +1,87 @@
+struct Bag:
+    items: List[Int]
+
+def Bag.op_index_get(self: ref Bag, index: Int) -> Int:
+    return self.items[index]
+
+def Bag.op_index_set(self: mut ref Bag, index: Int, value: Int):
+    self.items[index] = value
+
+struct Box[T]:
+    value: T
+    count: Int
+
+def Box.op_index_get[T](self: ref Box[T], index: Int) -> T:
+    return self.value.clone()
+
+def Box.op_index_set[T](self: mut ref Box[T], index: Int, value: T):
+    self.value = value
+
+def first[T](x: ref Box[T]) -> T:
+    return x[0]
+
+struct Dict:
+    keys: List[Str]
+    vals: List[Int]
+
+def Dict.op_index_get(self: ref Dict, key: Str) -> Int:
+    return self.vals[0]
+
+def Dict.op_index_set(self: mut ref Dict, key: Str, value: Int):
+    self.vals[0] = value
+
+struct Echo:
+    n: Int
+
+def Echo.op_index_get[K](self: ref Echo, key: K) -> Int:
+    return self.n
+
+def Echo.op_index_set[K](self: mut ref Echo, key: K, value: Int):
+    self.n = value
+
+struct CopyRead:
+    x: Int
+
+def CopyRead.op_index_get(self: CopyRead, index: Int) -> Int:
+    return self.x
+
+enum Store:
+    One(Int)
+    Two
+
+def Store.op_index_get(self: ref Store, index: Int) -> Int:
+    match self.clone():
+        case Store.One(v):
+            return v
+        case Store.Two:
+            return 0
+
+def main():
+    b = Bag([3, 4])
+    print(b[1])
+    b[0] = 9
+    print(b[0])
+    x = Box(5, 1)
+    print(first(x))
+    x[1] = 7
+    print(first(x))
+    s = Box("hi" + "", 1)
+    print(first(s))
+    s[0] = "bye" + ""
+    print(first(s))
+    t = Box("moved" + "", 1)
+    s[0] = t[0]
+    print(first(s))
+    d = Dict(["a" + "", "b" + ""], [11, 22])
+    print(d["a" + ""])
+    d["b" + ""] = 33
+    print(d["b" + ""])
+    e = Echo(8)
+    print(e[True])
+    print(e["k" + ""])
+    e[False] = 3
+    print(e[True])
+    c = CopyRead(12)
+    print(c[0])
+    st = Store.One(5)
+    print(st[0])

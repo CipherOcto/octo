@@ -2573,82 +2573,42 @@ impl<'a> FnCtx<'a> {
                 value,
                 span,
             } => {
+                if let Expr::Index {
+                    base,
+                    index,
+                    span: idx_span,
+                } = target
+                {
+                    let base_hir = self.resolve_expr(base, None)?;
+                    if let Some(owner) = user_owner(&base_hir.ty) {
+                        if let Some(&id) = self
+                            .methods
+                            .get(&(owner.clone(), "op_index_set".to_string()))
+                        {
+                            return self.resolve_custom_index_set(
+                                base, base_hir, index, value, *idx_span, &owner, id,
+                            );
+                        }
+                        self.diags.push(
+                            Diagnostic::new(
+                                Code::Type,
+                                *idx_span,
+                                format!(
+                                    "custom indexing on `{owner}` cannot be assigned; type `{owner}` has no `op_index_set` method"
+                                ),
+                            )
+                            .with_hint(format!(
+                                "define `def {owner}.op_index_set(self: mut ref {owner}, index: ..., value: ...):`"
+                            )),
+                        );
+                        return None;
+                    }
+                    let target_hir =
+                        self.resolve_index_place_target(base, base_hir, index, *idx_span)?;
+                    return self.finish_assign_place_target(target, target_hir, value, *span);
+                }
                 let target_hir = self.resolve_place_target(target)?;
-                let Some(root_id) = target_hir.place_root_local() else {
-                    self.diags.push(
-                        Diagnostic::new(
-                            Code::Type,
-                            target.span(),
-                            "assignment target must be a variable, field, or list element",
-                        )
-                        .with_hint("place assignment cannot target call results or literals"),
-                    );
-                    return None;
-                };
-                if matches!(
-                    target_hir.kind,
-                    hir::ExprKind::Local(_) | hir::ExprKind::EnumLit { .. }
-                ) {
-                    self.diags.push(
-                        Diagnostic::new(
-                            Code::Type,
-                            target.span(),
-                            "assignment target must be a variable, field, or list element",
-                        )
-                        .with_hint("place assignment cannot target call results or literals"),
-                    );
-                    return None;
-                }
-                let root = target_hir.place_root().expect("place root checked above");
-                let root_span = root.span;
-                let root_local = self.locals[root_id as usize].clone();
-                if matches!(root_local.kind, LocalKind::ParamRef { mutable: false }) {
-                    self.diags.push(
-                        Diagnostic::new(
-                            Code::Ownership,
-                            root_span,
-                            format!(
-                                "cannot assign to `{}`: it is an immutable reference",
-                                root_local.name
-                            ),
-                        )
-                        .with_hint("declare the parameter as `mut ref T`"),
-                    );
-                    return None;
-                }
-                let target_ty = target_hir.ty.clone();
-                let value_hir = self.resolve_expr(value, Some(&target_ty))?;
-                if value_hir.ty == Ty::None {
-                    self.diags.push(
-                        Diagnostic::new(
-                            Code::Type,
-                            value_hir.span,
-                            "cannot assign a value of type None",
-                        )
-                        .with_hint("call statements returning None cannot be used as values"),
-                    );
-                    return None;
-                }
-                if value_hir.ty != target_ty {
-                    self.diags.push(
-                        Diagnostic::new(
-                            Code::Type,
-                            value_hir.span,
-                            format!(
-                                "cannot assign `{}` to target of type `{}`",
-                                value_hir.ty.display(),
-                                target_ty.display()
-                            ),
-                        )
-                        .with_hint("variables have a fixed type once declared"),
-                    );
-                    return None;
-                }
-                Some(hir::Stmt::AssignPlace {
-                    target: target_hir,
-                    value: value_hir,
-                    span: *span,
-                })
+                self.finish_assign_place_target(target, target_hir, value, *span)
             }
             Stmt::CompoundAssign {
                 target,
@@ -3955,6 +3915,31 @@ impl<'a> FnCtx<'a> {
                         ty: *elem,
                         span: *span,
                     });
+                }
+                if let Some(owner) = user_owner(&base_hir.ty) {
+                    if let Some(&id) = self
+                        .methods
+                        .get(&(owner.clone(), "op_index_get".to_string()))
+                    {
+                        return self.resolve_custom_index_get(
+                            base, base_hir, index, *span, expected, &owner, id,
+                        );
+                    }
+                    self.reject_non_place_hir_index(base, &base_hir)?;
+                    self.diags.push(
+                        Diagnostic::new(
+                            Code::Type,
+                            *span,
+                            format!(
+                                "cannot index value of type `{}`; type `{owner}` has no `op_index_get` method",
+                                base_hir.ty.display()
+                            ),
+                        )
+                        .with_hint(format!(
+                            "define `def {owner}.op_index_get(self: ..., index: ...):` or index a `List[T]`/`Vector[T, N]` value"
+                        )),
+                    );
+                    return None;
                 }
                 self.resolve_list_index(base, base_hir, index, *span)
             }
@@ -5479,25 +5464,309 @@ impl<'a> FnCtx<'a> {
         }
     }
 
+    fn finish_assign_place_target(
+        &mut self,
+        target: &Expr,
+        target_hir: hir::Expr,
+        value: &Expr,
+        span: Span,
+    ) -> Option<hir::Stmt> {
+        let Some(root_id) = target_hir.place_root_local() else {
+            self.diags.push(
+                Diagnostic::new(
+                    Code::Type,
+                    target.span(),
+                    "assignment target must be a variable, field, or list element",
+                )
+                .with_hint("place assignment cannot target call results or literals"),
+            );
+            return None;
+        };
+        if matches!(
+            target_hir.kind,
+            hir::ExprKind::Local(_) | hir::ExprKind::EnumLit { .. }
+        ) {
+            self.diags.push(
+                Diagnostic::new(
+                    Code::Type,
+                    target.span(),
+                    "assignment target must be a variable, field, or list element",
+                )
+                .with_hint("place assignment cannot target call results or literals"),
+            );
+            return None;
+        }
+        let root = target_hir.place_root().expect("place root checked above");
+        let root_span = root.span;
+        let root_local = self.locals[root_id as usize].clone();
+        if matches!(root_local.kind, LocalKind::ParamRef { mutable: false }) {
+            self.diags.push(
+                Diagnostic::new(
+                    Code::Ownership,
+                    root_span,
+                    format!(
+                        "cannot assign to `{}`: it is an immutable reference",
+                        root_local.name
+                    ),
+                )
+                .with_hint("declare the parameter as `mut ref T`"),
+            );
+            return None;
+        }
+        let target_ty = target_hir.ty.clone();
+        let value_hir = self.resolve_expr(value, Some(&target_ty))?;
+        if value_hir.ty == Ty::None {
+            self.diags.push(
+                Diagnostic::new(
+                    Code::Type,
+                    value_hir.span,
+                    "cannot assign a value of type None",
+                )
+                .with_hint("call statements returning None cannot be used as values"),
+            );
+            return None;
+        }
+        if value_hir.ty != target_ty {
+            self.diags.push(
+                Diagnostic::new(
+                    Code::Type,
+                    value_hir.span,
+                    format!(
+                        "cannot assign `{}` to target of type `{}`",
+                        value_hir.ty.display(),
+                        target_ty.display()
+                    ),
+                )
+                .with_hint("variables have a fixed type once declared"),
+            );
+            return None;
+        }
+        Some(hir::Stmt::AssignPlace {
+            target: target_hir,
+            value: value_hir,
+            span,
+        })
+    }
+
     /// Resolve an assignment/swap/parallel target. Vector lane targets use
     /// the place `ExprKind::Index` shape (D117) while reads stay `VectorLane`.
     fn resolve_place_target(&mut self, target: &Expr) -> Option<hir::Expr> {
         if let Expr::Index { base, index, span } = target {
             let base_hir = self.resolve_expr(base, None)?;
-            if let Ty::Vector(elem, _) = base_hir.ty.clone() {
-                let index_hir = self.resolve_lane_index(index)?;
-                return Some(hir::Expr {
-                    kind: hir::ExprKind::Index {
-                        base: Box::new(base_hir),
-                        index: Box::new(index_hir),
-                    },
-                    ty: *elem,
-                    span: *span,
-                });
-            }
-            return self.resolve_list_index(base, base_hir, index, *span);
+            return self.resolve_index_place_target(base, base_hir, index, *span);
         }
         self.resolve_expr(target, None)
+    }
+
+    fn resolve_index_place_target(
+        &mut self,
+        base: &Expr,
+        base_hir: hir::Expr,
+        index: &Expr,
+        span: Span,
+    ) -> Option<hir::Expr> {
+        self.reject_non_place_hir_index(base, &base_hir)?;
+        if let Ty::Vector(elem, _) = base_hir.ty.clone() {
+            let index_hir = self.resolve_lane_index(index)?;
+            return Some(hir::Expr {
+                kind: hir::ExprKind::Index {
+                    base: Box::new(base_hir),
+                    index: Box::new(index_hir),
+                },
+                ty: *elem,
+                span,
+            });
+        }
+        self.resolve_list_index(base, base_hir, index, span)
+    }
+
+    fn reject_non_place_index(&mut self, base: &Expr) -> Option<()> {
+        if base.is_place() {
+            return Some(());
+        }
+        self.emit_non_place_index(base);
+        None
+    }
+
+    fn reject_non_place_hir_index(&mut self, base: &Expr, base_hir: &hir::Expr) -> Option<()> {
+        if base.is_place() && base_hir.place_root().is_some() {
+            return Some(());
+        }
+        self.emit_non_place_index(base);
+        None
+    }
+
+    fn emit_non_place_index(&mut self, base: &Expr) {
+        self.diags.push(
+            Diagnostic::new(
+                Code::Type,
+                base.span(),
+                "indexing requires a list variable, field, or list element",
+            )
+            .with_hint("bind the value to a variable first"),
+        );
+    }
+
+    fn validate_custom_index_get_protocol(
+        &mut self,
+        owner: &str,
+        id: FunctionId,
+        span: Span,
+    ) -> Option<()> {
+        let (sig_name, params_len, ret_none) = {
+            let sig = &self.sigs[id as usize];
+            (sig.name.clone(), sig.params.len(), sig.ret_ty == Ty::None)
+        };
+        if params_len != 2 {
+            self.diags.push(
+                Diagnostic::new(
+                    Code::Type,
+                    span,
+                    format!(
+                        "indexing method `{sig_name}` must take 2 parameters (self and one index), found {params_len}"
+                    ),
+                )
+                .with_hint(format!(
+                    "define `def {owner}.op_index_get(self: ..., index: ...):`"
+                )),
+            );
+            return None;
+        }
+        if ret_none {
+            self.diags.push(
+                Diagnostic::new(
+                    Code::Type,
+                    span,
+                    format!("indexing method `{sig_name}` must return a value"),
+                )
+                .with_hint("return the indexed element from `op_index_get`"),
+            );
+            return None;
+        }
+        Some(())
+    }
+
+    fn validate_custom_index_set_protocol(
+        &mut self,
+        owner: &str,
+        id: FunctionId,
+        span: Span,
+    ) -> Option<()> {
+        let (sig_name, params_len, receiver_mode, ret_ty) = {
+            let sig = &self.sigs[id as usize];
+            (
+                sig.name.clone(),
+                sig.params.len(),
+                sig.params.first().map(|param| param.mode),
+                sig.ret_ty.clone(),
+            )
+        };
+        if params_len != 3 {
+            self.diags.push(
+                Diagnostic::new(
+                    Code::Type,
+                    span,
+                    format!(
+                        "indexing method `{sig_name}` must take 3 parameters (self, index, and value), found {params_len}"
+                    ),
+                )
+                .with_hint(format!(
+                    "define `def {owner}.op_index_set(self: mut ref {owner}, index: ..., value: ...):`"
+                )),
+            );
+            return None;
+        }
+        if receiver_mode != Some(ParamMode::MutRef) {
+            self.diags.push(
+                Diagnostic::new(
+                    Code::Type,
+                    span,
+                    format!("indexing method `{sig_name}` must take `self` as `mut ref {owner}`"),
+                )
+                .with_hint("indexing assignment mutates the receiver in place"),
+            );
+            return None;
+        }
+        if ret_ty != Ty::None {
+            self.diags.push(
+                Diagnostic::new(
+                    Code::Type,
+                    span,
+                    format!(
+                        "indexing method `{sig_name}` must return `None`, found `{}`",
+                        ret_ty.display()
+                    ),
+                )
+                .with_hint("indexing assignment returns no value"),
+            );
+            return None;
+        }
+        Some(())
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn resolve_custom_index_get(
+        &mut self,
+        base_ast: &Expr,
+        base_hir: hir::Expr,
+        index_ast: &Expr,
+        span: Span,
+        expected: Option<&Ty>,
+        owner: &str,
+        id: FunctionId,
+    ) -> Option<hir::Expr> {
+        self.reject_non_place_hir_index(base_ast, &base_hir)?;
+        self.validate_custom_index_get_protocol(owner, id, span)?;
+        let args = [index_ast];
+        self.resolve_method_call_with_receiver(
+            base_ast,
+            base_hir,
+            "op_index_get",
+            span,
+            &[],
+            &args,
+            span,
+            expected,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn resolve_custom_index_set(
+        &mut self,
+        base_ast: &Expr,
+        base_hir: hir::Expr,
+        index_ast: &Expr,
+        value_ast: &Expr,
+        span: Span,
+        owner: &str,
+        id: FunctionId,
+    ) -> Option<hir::Stmt> {
+        if !matches!(base_ast, Expr::Ident(..)) {
+            self.diags.push(
+                Diagnostic::new(
+                    Code::Type,
+                    base_ast.span(),
+                    "custom indexing assignment target must be a variable",
+                )
+                .with_hint(format!(
+                    "assign through a variable of type `{owner}`; field and list-element receivers are not supported"
+                )),
+            );
+            return None;
+        }
+        self.validate_custom_index_set_protocol(owner, id, span)?;
+        let args = [index_ast, value_ast];
+        let call = self.resolve_method_call_with_receiver(
+            base_ast,
+            base_hir,
+            "op_index_set",
+            span,
+            &[],
+            &args,
+            span,
+            None,
+        )?;
+        Some(hir::Stmt::Expr(call))
     }
 
     fn resolve_list_index(
@@ -5507,20 +5776,26 @@ impl<'a> FnCtx<'a> {
         index: &Expr,
         span: Span,
     ) -> Option<hir::Expr> {
-        if !base.is_place() {
-            self.diags.push(
-                Diagnostic::new(
-                    Code::Type,
-                    base.span(),
-                    "indexing requires a list variable, field, or list element",
-                )
-                .with_hint("bind the value to a variable first"),
-            );
-            return None;
-        }
+        self.reject_non_place_index(base)?;
         let elem_ty = match &base_hir.ty {
-            Ty::List(inner) => (**inner).clone(),
+            Ty::List(inner) => {
+                self.reject_non_place_hir_index(base, &base_hir)?;
+                (**inner).clone()
+            }
             other => {
+                if let Some(owner) = user_owner(other) {
+                    self.diags.push(
+                        Diagnostic::new(
+                            Code::Type,
+                            base_hir.span,
+                            format!("custom indexing on `{owner}` does not produce a place"),
+                        )
+                        .with_hint(
+                            "custom indexing supports reads and simple variable `x[i] = value` assignment; compound/swap/parallel targets, `.clone()`, and projections are not supported",
+                        ),
+                    );
+                    return None;
+                }
                 self.diags.push(
                     Diagnostic::new(
                         Code::Type,
@@ -5579,7 +5854,7 @@ impl<'a> FnCtx<'a> {
         method: &str,
         method_span: Span,
         type_args: &[TypeAnn],
-        args: &[Expr],
+        args: &[&Expr],
         span: Span,
     ) -> Option<hir::Expr> {
         if !type_args.is_empty() {
@@ -6145,6 +6420,31 @@ impl<'a> FnCtx<'a> {
         }
 
         let receiver_hir = self.resolve_expr(receiver, None)?;
+        let arg_refs: Vec<&Expr> = args.iter().collect();
+        self.resolve_method_call_with_receiver(
+            receiver,
+            receiver_hir,
+            method,
+            method_span,
+            type_args,
+            &arg_refs,
+            span,
+            expected,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn resolve_method_call_with_receiver(
+        &mut self,
+        receiver: &Expr,
+        receiver_hir: hir::Expr,
+        method: &str,
+        method_span: Span,
+        type_args: &[TypeAnn],
+        args: &[&Expr],
+        span: Span,
+        expected: Option<&Ty>,
+    ) -> Option<hir::Expr> {
         if matches!(receiver_hir.ty, Ty::Vector(_, _)) {
             return self.resolve_vector_method(
                 receiver_hir,
@@ -6244,7 +6544,7 @@ impl<'a> FnCtx<'a> {
             let mut all_args = Vec::with_capacity(args.len() + 1);
             all_args.push(receiver_arg);
             for (arg_ast, param) in args.iter().zip(&sig.params[1..]) {
-                all_args.push(self.resolve_direct_arg(arg_ast, param, &sig.name)?);
+                all_args.push(self.resolve_direct_arg(*arg_ast, param, &sig.name)?);
             }
             return Some(hir::Expr {
                 kind: hir::ExprKind::Call {
@@ -6311,7 +6611,7 @@ impl<'a> FnCtx<'a> {
         let mut all_args = Vec::with_capacity(args.len() + 1);
         all_args.push(receiver_arg);
         for (arg_ast, param) in args.iter().zip(&sig.params[1..]) {
-            all_args.push(self.resolve_generic_arg(arg_ast, param, &mut subst, &sig.name)?);
+            all_args.push(self.resolve_generic_arg(*arg_ast, param, &mut subst, &sig.name)?);
         }
         let ret_ty = self.finish_generic_call(&sig, &subst, span, &sig.name, "method")?;
         let explicit: Vec<Ty> = sig
@@ -10768,6 +11068,137 @@ mod tests {
                 "struct Box[T]:\n    value: T\n\ndef Box.op_add[T](self: ref Box[T], other: ref Box[T]) -> Box[T]:\n    return Box(self.value + other.value)\n\ndef main():\n    return\n",
                 Code::Type,
                 "operator `+` cannot be applied to `T` and `T`",
+            ),
+        ];
+        for (source, code, message) in cases {
+            let diags = resolve_str(source).unwrap_err();
+            assert!(
+                diags
+                    .iter()
+                    .any(|diag| diag.code == code && diag.message.contains(message)),
+                "missing {code:?} containing `{message}` in {diags:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn resolves_custom_indexing_methods_and_reports_diagnostics() {
+        let hir = resolve_str(
+            "struct Bag:\n    items: List[Int]\n\ndef Bag.op_index_get(self: ref Bag, index: Int) -> Int:\n    return self.items[index]\n\ndef Bag.op_index_set(self: mut ref Bag, index: Int, value: Int):\n    self.items[index] = value\n\nstruct Box[T]:\n    value: T\n    tag: Int\n\ndef Box.op_index_get[T](self: ref Box[T], index: Int) -> T:\n    return self.value.clone()\n\ndef Box.op_index_set[T](self: mut ref Box[T], index: Int, value: T):\n    self.value = value\n\ndef first[T](x: ref Box[T]) -> T:\n    return x[0]\n\nstruct Dict:\n    keys: List[Str]\n    vals: List[Int]\n\ndef Dict.op_index_get(self: ref Dict, key: Str) -> Int:\n    return self.vals[0]\n\ndef Dict.op_index_set(self: mut ref Dict, key: Str, value: Int):\n    self.vals[0] = value\n\nstruct Echo:\n    n: Int\n\ndef Echo.op_index_get[K](self: ref Echo, key: K) -> Int:\n    return self.n\n\ndef Echo.op_index_set[K](self: mut ref Echo, key: K, value: Int):\n    self.n = value\n\nenum Store:\n    One(Int)\n    Two\n\ndef Store.op_index_get(self: ref Store, index: Int) -> Int:\n    return 1\n\ndef main():\n    b = Bag([3, 4])\n    print(b[1])\n    b[0] = 9\n    x = Box(5, 1)\n    print(x[0])\n    x[1] = 7\n    print(first(x))\n    s = Box(\"hi\" + \"\", 1)\n    print(first(s))\n    d = Dict([\"a\" + \"\"], [11])\n    print(d[\"a\" + \"\"])\n    d[\"a\" + \"\"] = 12\n    e = Echo(8)\n    print(e[True])\n    print(e[\"k\" + \"\"])\n    e[False] = 3\n    st = Store.One(1)\n    print(st[0])\n",
+        )
+        .unwrap();
+        assert!(hir.functions.iter().all(|f| f.type_params.is_empty()));
+        let names: (Vec<&str>, Vec<&str>) = hir
+            .functions
+            .iter()
+            .map(|f| (f.name.as_str(), f.symbol.as_str()))
+            .unzip();
+        for expected in [
+            "Bag.op_index_get",
+            "Bag.op_index_set",
+            "Box.op_index_get[Int]",
+            "Box.op_index_get[Str]",
+            "Box.op_index_set[Int]",
+            "first[Int]",
+            "first[Str]",
+            "Dict.op_index_get",
+            "Dict.op_index_set",
+            "Echo.op_index_get[Bool]",
+            "Echo.op_index_get[Str]",
+            "Echo.op_index_set[Bool]",
+            "Store.op_index_get",
+        ] {
+            assert!(
+                names.0.contains(&expected),
+                "missing `{expected}` in {names:?}"
+            );
+        }
+        for expected in [
+            "snake_fn_Bag.op_index_get",
+            "snake_fn_Bag.op_index_set",
+            "snake_fn_Box.op_index_get__I",
+            "snake_fn_Box.op_index_get__S",
+            "snake_fn_Box.op_index_set__I",
+            "snake_fn_first__I",
+            "snake_fn_first__S",
+            "snake_fn_Dict.op_index_get",
+            "snake_fn_Dict.op_index_set",
+            "snake_fn_Echo.op_index_get__B",
+            "snake_fn_Echo.op_index_get__S",
+            "snake_fn_Echo.op_index_set__B",
+            "snake_fn_Store.op_index_get",
+        ] {
+            assert!(
+                names.1.contains(&expected),
+                "missing `{expected}` in {names:?}"
+            );
+        }
+
+        let cases: [(&str, Code, &str); 13] = [
+            (
+                "struct NoGet:\n    x: Int\n\ndef main():\n    n = NoGet(1)\n    print(n[0])\n",
+                Code::Type,
+                "cannot index value of type `NoGet`; type `NoGet` has no `op_index_get` method",
+            ),
+            (
+                "struct ArityGet:\n    x: Int\n\ndef ArityGet.op_index_get(self: ref ArityGet) -> Int:\n    return self.x\n\ndef main():\n    a = ArityGet(1)\n    print(a[0])\n",
+                Code::Type,
+                "indexing method `ArityGet.op_index_get` must take 2 parameters (self and one index), found 1",
+            ),
+            (
+                "struct NoneGet:\n    x: Int\n\ndef NoneGet.op_index_get(self: ref NoneGet, index: Int):\n    return\n\ndef main():\n    a = NoneGet(1)\n    print(a[0])\n",
+                Code::Type,
+                "indexing method `NoneGet.op_index_get` must return a value",
+            ),
+            (
+                "struct NoSet:\n    x: Int\n\ndef NoSet.op_index_get(self: ref NoSet, index: Int) -> Int:\n    return self.x\n\ndef main():\n    a = NoSet(1)\n    a[0] = 2\n",
+                Code::Type,
+                "custom indexing on `NoSet` cannot be assigned; type `NoSet` has no `op_index_set` method",
+            ),
+            (
+                "struct BadSetMode:\n    x: Int\n\ndef BadSetMode.op_index_set(self: ref BadSetMode, index: Int, value: Int):\n    return\n\ndef main():\n    a = BadSetMode(1)\n    a[0] = 2\n",
+                Code::Type,
+                "indexing method `BadSetMode.op_index_set` must take `self` as `mut ref BadSetMode`",
+            ),
+            (
+                "struct BadSetRet:\n    x: Int\n\ndef BadSetRet.op_index_set(self: mut ref BadSetRet, index: Int, value: Int) -> Int:\n    return 0\n\ndef main():\n    a = BadSetRet(1)\n    a[0] = 2\n",
+                Code::Type,
+                "indexing method `BadSetRet.op_index_set` must return `None`, found `Int`",
+            ),
+            (
+                "struct BadSetArity:\n    x: Int\n\ndef BadSetArity.op_index_set(self: mut ref BadSetArity, value: Int):\n    return\n\ndef main():\n    a = BadSetArity(1)\n    a[0] = 2\n",
+                Code::Type,
+                "indexing method `BadSetArity.op_index_set` must take 3 parameters (self, index, and value), found 2",
+            ),
+            (
+                "struct Bag:\n    x: Int\n\ndef Bag.op_index_get(self: ref Bag, index: Int) -> Int:\n    return self.x\n\ndef Bag.op_index_set(self: mut ref Bag, index: Int, value: Int):\n    self.x = value\n\ndef main():\n    b = Bag(1)\n    b[0] += 1\n",
+                Code::Type,
+                "custom indexing on `Bag` does not produce a place",
+            ),
+            (
+                "struct Bag:\n    x: Int\n\ndef Bag.op_index_get(self: ref Bag, index: Int) -> Int:\n    return self.x\n\ndef Bag.op_index_set(self: mut ref Bag, index: Int, value: Int):\n    self.x = value\n\nstruct Holder:\n    bag: Bag\n\ndef main():\n    h = Holder(Bag(1))\n    h.bag[0] = 2\n",
+                Code::Type,
+                "custom indexing assignment target must be a variable",
+            ),
+            (
+                "struct Wrap:\n    x: Int\n\ndef Wrap.op_index_get(self: ref Wrap, index: Int) -> Wrap:\n    return Wrap(self.x)\n\ndef main():\n    w = Wrap(1)\n    print(w[0][0])\n",
+                Code::Type,
+                "indexing requires a list variable, field, or list element",
+            ),
+            (
+                "struct Bag:\n    x: Int\n\ndef Bag.op_index_get(self: ref Bag, index: Int) -> Int:\n    return self.x\n\ndef main():\n    b = Bag(1)\n    print(b[True])\n",
+                Code::Type,
+                "argument of `Bag.op_index_get` must be `Int`, found `Bool`",
+            ),
+            (
+                "struct Bag:\n    x: Int\n\ndef Bag.op_index_set(self: mut ref Bag, index: Int, value: Int):\n    self.x = value\n\ndef main():\n    b = Bag(1)\n    b[0] = True\n",
+                Code::Type,
+                "argument of `Bag.op_index_set` must be `Int`, found `Bool`",
+            ),
+            (
+                "struct RefSet:\n    x: Int\n\ndef RefSet.op_index_set(self: mut ref RefSet, index: Int, value: Int):\n    self.x = value\n\ndef write(a: ref RefSet):\n    a[0] = 2\n\ndef main():\n    return\n",
+                Code::Ownership,
+                "cannot pass `a` as `mut ref`: it is an immutable reference",
             ),
         ];
         for (source, code, message) in cases {

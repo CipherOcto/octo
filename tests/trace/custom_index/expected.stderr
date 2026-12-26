@@ -1,0 +1,24 @@
+call main() | locals: (none)
+assign b = Bag([1, 2]) | locals: b=Bag([1, 2])
+  call Bag.op_index_get(Bag([1, 2]), 0) | locals: self=Bag([1, 2]), index=0
+  return 1 | locals: self=Bag([1, 2]), index=0
+print 1
+  call Bag.op_index_set(Bag([1, 2]), 1, 5) | locals: self=Bag([1, 2]), index=1, value=5
+  assign self.items[1] = 5 | locals: self=Bag([1, 5]), index=1, value=5
+  return | locals: self=Bag([1, 5]), index=1, value=5
+  call Bag.op_index_get(Bag([1, 5]), 1) | locals: self=Bag([1, 5]), index=1
+  return 5 | locals: self=Bag([1, 5]), index=1
+print 5
+assign x = Box$S("hi") | locals: b=Bag([1, 5]), x=Box$S("hi")
+  call Box.op_index_get[Str](Box$S("hi"), 0) | locals: self=Box$S("hi"), index=0
+  return "hi" | locals: self=Box$S("hi"), index=0
+print "hi"
+  call Box.op_index_set[Str](Box$S("hi"), 0, "bye") | locals: self=Box$S("hi"), index=0, value="bye"
+  assign self.value = "bye" | locals: self=Box$S("bye"), index=0
+  return | locals: self=Box$S("bye"), index=0
+  call first[Str](Box$S("bye")) | locals: x=Box$S("bye")
+    call Box.op_index_get[Str](Box$S("bye"), 0) | locals: self=Box$S("bye"), index=0
+    return "bye" | locals: self=Box$S("bye"), index=0
+  return "bye" | locals: x=Box$S("bye")
+print "bye"
+return | locals: (none)

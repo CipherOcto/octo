@@ -115,7 +115,14 @@ def main():
   colliding with local/extern/imported names are `E0008`, and private names
   are absent (`E0003`). User type names stay program-global, methods must be
   declared in their owner type's module, public declarations cannot expose
-  private user types, and `main`/tests are entry-module-only (D109). Missing
+  private user types, and `main`/tests are entry-module-only (D109). Resolution
+  also derives a canonical in-memory module interface per source module before
+  monomorphization (public structs/enums/fields/variants, public functions/
+  methods/associated functions, public constants, exported ABI functions, and
+  extern declarations, plus sorted direct imports) with a versioned
+  deterministic fingerprint; interfaces exclude private declarations, tests,
+  and synthetic monomorphized items and are not yet consumed by linking or
+  caches (D129). Missing
   files, cycles, empty/absolute paths, duplicate/reserved module names, and
   other import errors are `E0008` (D014, D109).
 - No exceptions. `return`, `break`, and `continue` are the only non-local
@@ -849,6 +856,7 @@ source(s) + imports/prelude
   → lexer (INDENT/DEDENT, reject mixed tabs/spaces, source-tagged spans)
   → AST (per-file modules + direct import edges, D109)
   → name resolution + type checking (per-module visible scopes, contracts, invariants, tests, asserts)
+  → canonical per-module source interfaces + fingerprints (D129, validation only)
   → monomorphization of generic functions, members, and struct/enum instances (D111/D122/D123/D126)
   → typed HIR (concrete)
   → ownership/borrow checking

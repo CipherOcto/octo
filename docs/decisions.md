@@ -5900,3 +5900,68 @@ Solution implemented in the driver/compiler:
   `git diff --check`, `snake-dev audit`, `snake-dev counts --check`,
   `snake-dev refresh --check`, `cargo test --workspace`, and
   `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).
+
+
+## D129 — Canonical module interface and fingerprint foundation — 2026-12-26 — accepted
+
+- **Slice scope:** add a canonical, deterministic in-memory module interface
+  artifact and fingerprint for every source module, captured from
+  pre-monomorphization HIR without changing language syntax, CLI behavior,
+  linking, or cache policy. This is Epic 7 S1 in `docs/forward-design.md`: it
+  creates the semantic-interface boundary that later separate-compilation and
+  cross-module work can adopt, but nothing consumes the artifact for linking
+  or invalidation yet.
+- **Representation and stage effects:** new
+  `crates/compiler/src/interface.rs` defines `ModuleInterface` (`module`,
+  sorted unique `imports`, canonically sorted `items`, and a deterministic
+  `fingerprint`) and typed items for public structs/enums (fields, variants,
+  and type parameters), public top-level functions, methods, associated
+  functions, public scalar constants, exported ABI functions (included even
+  when snake-private, marked with their `export "C"`/`"Rust"` ABI), and
+  extern declarations. Private declarations, tests, and synthetic or
+  monomorphized declarations are absent. HIR carries declaring module and
+  `pub` visibility on structs/enums, `visible` on functions, module names on
+  externs, and `Program::interfaces`; resolution builds and validates the
+  interfaces after HIR construction and before monomorphization, and
+  monomorphization preserves them untouched. No AST, parser, borrow, MIR,
+  LLVM, interpreter, proof-lite, formatter, CLI, or driver path changes.
+- **Canonicalization and fingerprints:** item order is the canonical
+  `kind:name` sort key; imports are sorted/deduplicated; fields, variants,
+  type parameters, and parameters retain declared order; type spellings use
+  the canonical `Ty::display` form; string constants use deterministic escaped
+  literals. The fingerprint is versioned
+  (`snake-module-interface-v1` payload plus `snake-iface-v1:` 128-bit FNV-1a
+  hex prefix) and covers module name, imports, and all rendered items. Public
+  signature/order-insensitive edits produce identical interfaces; function
+  bodies, comments, `.snake` source paths, and private declarations do not
+  affect the fingerprint. It remains local cache-key material, not a security
+  boundary, with no new dependency.
+- **Validation:** `ModuleInterface::validate` rejects empty modules/imports,
+  unsorted or duplicate imports/items, and fingerprint mismatches. Before
+  returning interfaces, the builder cross-checks the pre-monomorphization HIR
+  so every public/exported function/member, public struct/enum/constant, and
+  extern appears exactly once with matching module, signature, visibility,
+  export ABI, and unique symbol, and no private declaration leaks in.
+- **Tests (measured 2026-12-26):** new compiler unit tests in
+  `interface::tests`: `builds_canonical_public_interface_with_fingerprint`
+  (canonical render, generic struct/enum/method/associated signatures, export/
+  extern inclusion, private exclusion), `fingerprints_are_deterministic_and_
+  body_comment_and_order_insensitive` (body/comment/declaration-order equality
+  and public-change sensitivity),
+  `tracks_module_imports_and_public_visibility` (multi-module imports,
+  cross-module public symbol rendering, private exclusion), and
+  `validation_rejects_tampered_or_unsorted_interfaces` (fingerprint, import,
+  item, duplicate, and empty-module rejection). No UI/run/oracle/trace/prove
+  fixtures or IR snapshots change. Derived counts are 128 compiler unit tests,
+  154 UI cases, 47 run cases, 60 oracle cases, 33 trace cases, 108 prove cases,
+  and 32 wasm C exports.
+- **Canonical docs:** `docs/design.md` records the interface foundation under
+  module semantics and pipeline notes; `docs/forward-design.md` updates only
+  the Epic 7 current-state line; `docs/plan.md` adds the D129 milestone row
+  and range; `docs/handover.md` updates current state, counts block, pitfalls,
+  and next-slice wording; `AGENTS.md` records the interface invariant;
+  `README.md` mentions the foundation and decision range.
+- **Verification (measured 2026-12-26):** `cargo fmt --all -- --check`,
+  `git diff --check`, `snake-dev audit`, `snake-dev counts --check`,
+  `snake-dev refresh --check`, `cargo test --workspace`, and
+  `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).

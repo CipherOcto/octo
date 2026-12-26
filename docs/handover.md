@@ -23,7 +23,8 @@ document-role contract and audit gate (D124), the research-backed
 forward-engineering design document and role extension (D125), generic
 user structs/enums with concrete monomorphized instances (D126), and generic
 operator methods over the forward/reverse/unary/in-place families (D127),
-and custom indexing read/simple-assignment methods (D128).
+and custom indexing read/simple-assignment methods (D128), and the canonical
+in-memory module interface/fingerprint foundation (D129).
 
 The canonical pipeline is:
 
@@ -37,7 +38,7 @@ source(s) + imports/prelude (+ extern "C" declarations / export "C" defs)
 typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
 ```
 
-Measured on the current host (2026-12-26, current D128 suite):
+Measured on the current host (2026-12-26, current D129 suite):
 `cargo test --workspace` passes, `cargo fmt --all -- --check` is clean,
 `snake-dev audit`, `counts --check`, and `refresh --check` are clean, and the
 Clang matrix is green on Clang 19.1.7, 20.1.8, and 23.1.9 (see
@@ -57,7 +58,7 @@ the block by hand. `snake-dev audit` fails when it is stale.
 <!-- snake-dev counts begin -->
 | fact | count |
 |---|---|
-| compiler unit tests | 124 |
+| compiler unit tests | 128 |
 | UI cases | 154 |
 | run cases | 47 |
 | oracle cases | 60 |
@@ -155,6 +156,17 @@ are recorded in `docs/benchmarks.md`; matrix details are in
   are rejected. Keep protocol diagnostics (`E0004`) and the resolver tests/
   fixtures in sync; do not add custom-index place chains or custom indexing on
   built-in types without a new decision/tests.
+- **Module interfaces (D129):** resolution builds a canonical `ModuleInterface`
+  per source module before monomorphization and attaches them to
+  `Program::interfaces`; `crates/compiler/src/interface.rs` owns item ordering
+  (`kind:name`), sorted unique imports, canonical render, and the versioned
+  128-bit FNV-1a fingerprint. Only public declarations, exported ABI functions
+  (even if private), and externs are included; private declarations, tests,
+  and synthetic monomorphized items are excluded. Bodies/comments/source paths
+  do not affect fingerprints, while public signatures/fields/constants/imports
+  do. HIR carries declaring module/visibility metadata for this grouping.
+  Nothing consumes interfaces for linking/caching yet; keep validation and
+  tests in sync and add interface-driven behavior only with a new decision/tests.
 - **Swap statements (D042):** `place1, place2 = place2, place1` parses to
   `Stmt::Swap` only in the exact reversed two-place form; other multi-target
   forms parse to D043 `ParallelAssign`. Both places are evaluated once (left
@@ -462,11 +474,11 @@ are recorded in `docs/benchmarks.md`; matrix details are in
 
 ## Immediate next slice
 
-D128 is the latest recorded slice; no further implementation slice is active.
+D129 is the latest recorded slice; no further implementation slice is active.
 Choose the next slice from the forward roadmap in `docs/plan.md`, using the
 researched staging and acceptance criteria in `docs/forward-design.md` as
 design input (for example the remaining generic traits/bounds slice or
-another gated epic), record a new decision (D129+) covering
+another gated epic), record a new decision (D130+) covering
 syntax/semantics, tests, and measurements before implementation, then update
 the affected canonical documents and run the full gate. Keep deferred lists
 and per-decision rationale in `docs/plan.md` and `docs/decisions.md`; do not

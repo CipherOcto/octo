@@ -226,6 +226,17 @@ the handover counts block.
   separate compilation for those targets, qualified `module.name` syntax,
   re-exports/globs/aliases, or field-level visibility without a new recorded
   decision and tests.
+- **Module interfaces (D129):** resolution derives a canonical
+  `ModuleInterface` per source module before monomorphization and stores them
+  in `Program::interfaces`; `crates/compiler/src/interface.rs` owns canonical
+  ordering, renders, and versioned 128-bit FNV-1a fingerprints. Interfaces
+  contain public declarations, exported ABI functions even when snake-private,
+  extern declarations, and sorted direct imports; they exclude private
+  declarations, tests, and synthetic monomorphized items, and are independent
+  of bodies/comments/source paths. HIR carries declaring module/visibility
+  metadata for grouping. This is a validation foundation only: do not consume
+  interfaces for linking, cache keys, or separate compilation without a new
+  recorded decision and tests.
 - **Pure compile-time constants (D113):** top-level `const NAME: Type = expr`
   and `pub const ...` support scalar `Int`/`Bool`/`Str` annotations only.
   Expressions are pure and acyclic: literals, unary `-`/`not`, binary
@@ -313,7 +324,7 @@ the handover counts block.
   a C ABI (`extern "C"`), linked by Clang. Port the runtime to the new language
   only after the language stabilizes.
 - **Generics, meta-programming, and acceleration status (D106, D107, D108,
-  D109, D110, D111, D112, D113, D122, D123, D126, D127):** built-in
+  D109, D110, D111, D112, D113, D122, D123, D126, D127, D128, D129):** built-in
   `List[T]`/`Option[T]`/`Result[T, E]` generics, top-level generic functions
   and methods with monomorphization (D111/D122), explicit call-site type
   arguments (D123), user-declared generic structs/enums with concrete

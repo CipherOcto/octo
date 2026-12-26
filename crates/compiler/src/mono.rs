@@ -317,6 +317,7 @@ impl Mono {
         }
         Ok(hir::Program {
             sources: program.sources.clone(),
+            interfaces: program.interfaces.clone(),
             structs,
             enums,
             constants: program.constants.clone(),
@@ -857,6 +858,8 @@ impl Mono {
                     return self.instantiate_named_type(
                         true,
                         name,
+                        &def.module,
+                        def.visible,
                         &def.type_params,
                         &def.fields,
                         &[],
@@ -869,6 +872,8 @@ impl Mono {
                     return self.instantiate_named_type(
                         false,
                         name,
+                        &def.module,
+                        def.visible,
                         &def.type_params,
                         &[],
                         &def.variants,
@@ -907,6 +912,8 @@ impl Mono {
         &mut self,
         is_struct: bool,
         name: &str,
+        module: &str,
+        visible: bool,
         type_params: &[String],
         struct_fields: &[hir::FieldDef],
         enum_variants: &[hir::VariantDef],
@@ -971,6 +978,8 @@ impl Mono {
             let index = self.extra_structs.len();
             self.extra_structs.push(hir::StructDef {
                 name: concrete_name.clone(),
+                module: module.to_string(),
+                visible,
                 type_params: Vec::new(),
                 fields: Vec::new(),
             });
@@ -985,6 +994,8 @@ impl Mono {
             }
             self.extra_structs[index] = hir::StructDef {
                 name: concrete_name,
+                module: module.to_string(),
+                visible,
                 type_params: Vec::new(),
                 fields,
             };
@@ -993,6 +1004,8 @@ impl Mono {
             let index = self.extra_enums.len();
             self.extra_enums.push(hir::EnumDef {
                 name: concrete_name.clone(),
+                module: module.to_string(),
+                visible,
                 type_params: Vec::new(),
                 variants: Vec::new(),
             });
@@ -1010,6 +1023,8 @@ impl Mono {
             }
             self.extra_enums[index] = hir::EnumDef {
                 name: concrete_name,
+                module: module.to_string(),
+                visible,
                 type_params: Vec::new(),
                 variants,
             };

@@ -579,9 +579,11 @@ semantics are stable.
 
 Current state: named modules, non-transitive `pub` imports, stable symbols,
 per-module object emission and caching for multi-module native executables
-(D109/D110). Single-module programs, libraries, wasm32, generated Rust crates,
-and `emit` use the whole-program path. Qualified module syntax, re-exports/
-globs/aliases, and field-level visibility remain deferred.
+(D109/D110), and canonical in-memory per-module interfaces with deterministic
+fingerprints captured before monomorphization (D129, validation only). Single-
+module programs, libraries, wasm32, generated Rust crates, and `emit` use the
+whole-program path. Interface-driven caching/linking, qualified module syntax,
+re-exports/globs/aliases, and field-level visibility remain deferred.
 
 ### Goals
 

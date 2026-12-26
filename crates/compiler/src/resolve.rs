@@ -1480,6 +1480,8 @@ pub fn resolve_modules(
         }
         structs.push(hir::StructDef {
             name: decl.name.clone(),
+            module: module_names[module_idx].to_string(),
+            visible: decl.visible,
             type_params: decl.type_params.iter().map(|tp| tp.name.clone()).collect(),
             fields,
         });
@@ -1555,6 +1557,8 @@ pub fn resolve_modules(
         }
         enums.push(hir::EnumDef {
             name: decl.name.clone(),
+            module: module_names[module_idx].to_string(),
+            visible: decl.visible,
             type_params: decl.type_params.iter().map(|tp| tp.name.clone()).collect(),
             variants,
         });
@@ -2166,6 +2170,7 @@ pub fn resolve_modules(
         hir_functions.push(hir::Function {
             name: function.name.clone(),
             module: module_names[module_idx].to_string(),
+            visible: function.visible,
             symbol: function_symbols[index].clone(),
             type_params: function
                 .type_params
@@ -2195,6 +2200,7 @@ pub fn resolve_modules(
         hir_functions.push(hir::Function {
             name: "main".to_string(),
             module: entry_module_name.clone(),
+            visible: false,
             symbol,
             type_params: Vec::new(),
             export_abi: None,
@@ -2260,6 +2266,7 @@ pub fn resolve_modules(
         hir_functions.push(hir::Function {
             name: format!("__snake_test_{index}"),
             module: entry_module_name.clone(),
+            visible: false,
             symbol,
             type_params: Vec::new(),
             export_abi: None,
@@ -2284,17 +2291,20 @@ pub fn resolve_modules(
     let hir_externs = extern_decls
         .iter()
         .enumerate()
-        .map(|(index, &(block, function, _))| hir::ExternFunction {
-            name: function.name.clone(),
-            abi: block.abi.clone(),
-            params: extern_sigs[index]
-                .params
-                .iter()
-                .map(|param| param.ty.clone())
-                .collect(),
-            ret_ty: extern_sigs[index].ret_ty.clone(),
-            span: function.name_span,
-        })
+        .map(
+            |(index, &(block, function, module_idx))| hir::ExternFunction {
+                name: function.name.clone(),
+                abi: block.abi.clone(),
+                module: module_names[module_idx].to_string(),
+                params: extern_sigs[index]
+                    .params
+                    .iter()
+                    .map(|param| param.ty.clone())
+                    .collect(),
+                ret_ty: extern_sigs[index].ret_ty.clone(),
+                span: function.name_span,
+            },
+        )
         .collect();
     let hir_constants: Vec<hir::ConstDef> = all_consts
         .iter()
@@ -2316,8 +2326,23 @@ pub fn resolve_modules(
         .collect();
 
     if diags.is_empty() {
-        let program = hir::Program {
+        let module_names_owned: Vec<String> = module_names
+            .iter()
+            .map(|name| (*name).to_string())
+            .collect();
+        let module_imports: Vec<Vec<String>> = modules
+            .iter()
+            .map(|module| {
+                module
+                    .imports
+                    .iter()
+                    .map(|edge| edge.module.clone())
+                    .collect()
+            })
+            .collect();
+        let mut program = hir::Program {
             sources: sources.to_vec(),
+            interfaces: Vec::new(),
             structs,
             enums,
             constants: hir_constants,
@@ -2326,6 +2351,16 @@ pub fn resolve_modules(
             main: main_id,
             tests: hir_tests,
         };
+        program.interfaces =
+            crate::interface::build(&program, &module_names_owned, &module_imports).map_err(
+                |message| {
+                    vec![Diagnostic::new(
+                        Code::Name,
+                        Span::new(1, 1),
+                        format!("internal error: {message}"),
+                    )]
+                },
+            )?;
         monomorphize(program).map_err(|mut errors| {
             errors.sort_by_key(|d| (d.span, d.code.as_str()));
             errors

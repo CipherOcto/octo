@@ -18,6 +18,10 @@ pub type ExternId = u32;
 pub struct Program {
     /// Source paths indexed by [`Span::source`]; entry 0 is the root file.
     pub sources: Vec<String>,
+    /// Canonical source-module interfaces and fingerprints captured before
+    /// monomorphization (D129). Synthetic monomorphized declarations are not
+    /// part of these source interfaces.
+    pub interfaces: Vec<crate::interface::ModuleInterface>,
     pub structs: Vec<StructDef>,
     pub enums: Vec<EnumDef>,
     /// Resolved pure compile-time constants in deterministic declaration order
@@ -84,6 +88,7 @@ pub struct ExternFunction {
     pub name: String,
     /// ABI name from the block (`C` is the only supported value).
     pub abi: String,
+    pub module: String,
     pub params: Vec<Ty>,
     pub ret_ty: Ty,
     /// Declaration name span, used for interpreter diagnostics.
@@ -103,6 +108,10 @@ pub struct Clause {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct StructDef {
     pub name: String,
+    /// Declaring module (D129 interface grouping).
+    pub module: String,
+    /// Declared with `pub` (D129 interface visibility).
+    pub visible: bool,
     /// Ordered generic type parameter names (D126); non-empty only on
     /// resolver-stage templates before monomorphization.
     pub type_params: Vec<String>,
@@ -119,6 +128,10 @@ pub struct FieldDef {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct EnumDef {
     pub name: String,
+    /// Declaring module (D129 interface grouping).
+    pub module: String,
+    /// Declared with `pub` (D129 interface visibility).
+    pub visible: bool,
     /// Ordered generic type parameter names (D126); non-empty only on
     /// resolver-stage templates before monomorphization.
     pub type_params: Vec<String>,
@@ -261,6 +274,8 @@ pub struct Function {
     pub name: String,
     /// Source module name that declared this function (D109).
     pub module: String,
+    /// Declared with `pub` (D129 interface visibility).
+    pub visible: bool,
     /// Stable LLVM function symbol: entry-module functions keep
     /// `snake_fn_<name>`; other modules use a length-prefixed module name.
     pub symbol: String,

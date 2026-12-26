@@ -43,8 +43,9 @@ The prototype covers the M0–M4 language and toolchain slices:
   `snake.toml`, canonical `snake fmt`, the Clang/LLVM matrix, `snake-dev`
   repository tooling, named modules with separate compilation for
   multi-module native executables, generic functions/methods, user generic
-  structs/enums, and generic operator methods with monomorphization and
-  explicit call-site type arguments, pure compile-time
+  structs/enums, generic operator methods with monomorphization and
+  explicit call-site type arguments, canonical in-memory module interfaces
+  and fingerprints, pure compile-time
   `const` declarations, typed textual LLVM IR primitives with opt-in
   `--opt`/`--cpu` profiles, fixed-width SIMD vectors, and structured
   `parallel_map`.
@@ -164,7 +165,7 @@ measurements are in [docs/handover.md](docs/handover.md),
 3. [docs/design.md](docs/design.md) — language, pipeline, ABI, toolchain, and
    deliberate non-goals.
 4. [docs/decisions.md](docs/decisions.md) — decision rationale and audit trail
-   (D001–D128).
+   (D001–D129).
 5. [docs/plan.md](docs/plan.md) — milestone history, exit criteria, and
    forward roadmap.
 6. [docs/forward-design.md](docs/forward-design.md) — research-backed

@@ -18,6 +18,7 @@ pub mod diag;
 pub mod driver;
 pub mod formatter;
 pub mod hir;
+pub mod interface;
 pub mod interp;
 pub mod lexer;
 pub mod llvm_ir;

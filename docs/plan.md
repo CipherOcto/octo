@@ -232,8 +232,9 @@ here.
 | Post-M4 | Generic user structs/enums and concrete monomorphization | D126 |
 | Post-M4 | Generic operator methods | D127 |
 | Post-M4 | Custom indexing methods | D128 |
+| Post-M4 | Canonical module interface and fingerprint foundation | D129 |
 
-## Future goals — direction and roadmap (D106–D128)
+## Future goals — direction and roadmap (D106–D129)
 
 Current state and D106 guardrails are recorded in `docs/decisions.md` D106;
 the post-M4 direction review is D107; external surveys and LLVM backend
@@ -284,8 +285,10 @@ semantics, tests, and measurements.
      symbols, per-module object emission for multi-module native executables,
      and `obj-<digest>`/`exe-<digest>` caching; single-module `emit`,
      libraries, wasm32, and generated crates keep the whole-program path.
-     Qualified module syntax, re-exports, and field visibility remain
-     deferred.
+     D129 adds canonical in-memory module interfaces and deterministic
+     fingerprints captured before monomorphization as the semantic interface
+     foundation; interface-driven caching/linking and qualified module syntax,
+     re-exports, and field visibility remain deferred.
 3. **User-defined generics and monomorphization (D106; first slice
    implemented in D111; generic methods/associated functions in D122;
    explicit call-site type arguments in D123; generic user structs/enums in

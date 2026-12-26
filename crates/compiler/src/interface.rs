@@ -1,0 +1,1127 @@
+//! Canonical module interface artifacts and deterministic fingerprints (D129).
+//!
+//! The interface is a target-independent summary of a source module's public
+//! declarations (plus exported ABI entry points and extern declarations),
+//! captured before monomorphization. It is a foundation only in this slice:
+//! the CLI, separate compilation, and caches keep their existing behavior.
+//! Canonical ordering and explicit version prefixes keep fingerprints stable
+//! across filesystem/load order, comments, and private body edits.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use crate::hir::{self, LocalKind};
+
+/// Canonical interface format version (D129). Part of every fingerprint.
+pub const INTERFACE_FORMAT: &str = "snake-module-interface-v1";
+
+/// Prefix used for deterministic 128-bit interface fingerprints.
+pub const FINGERPRINT_PREFIX: &str = "snake-iface-v1:";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum InterfaceParamMode {
+    Value,
+    Ref,
+    MutRef,
+}
+
+impl InterfaceParamMode {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            InterfaceParamMode::Value => "value",
+            InterfaceParamMode::Ref => "ref",
+            InterfaceParamMode::MutRef => "mut ref",
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct InterfaceParam {
+    pub name: String,
+    pub mode: InterfaceParamMode,
+    pub ty: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct InterfaceField {
+    pub name: String,
+    pub ty: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct InterfaceVariant {
+    pub name: String,
+    pub fields: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum InterfaceItem {
+    Struct {
+        name: String,
+        type_params: Vec<String>,
+        fields: Vec<InterfaceField>,
+    },
+    Enum {
+        name: String,
+        type_params: Vec<String>,
+        variants: Vec<InterfaceVariant>,
+    },
+    Function {
+        name: String,
+        visible: bool,
+        symbol: String,
+        export_abi: Option<String>,
+        type_params: Vec<String>,
+        params: Vec<InterfaceParam>,
+        ret_ty: String,
+    },
+    Method {
+        owner: String,
+        name: String,
+        symbol: String,
+        export_abi: Option<String>,
+        type_params: Vec<String>,
+        params: Vec<InterfaceParam>,
+        ret_ty: String,
+    },
+    AssociatedFunction {
+        owner: String,
+        name: String,
+        symbol: String,
+        export_abi: Option<String>,
+        type_params: Vec<String>,
+        params: Vec<InterfaceParam>,
+        ret_ty: String,
+    },
+    Constant {
+        name: String,
+        ty: String,
+        value: String,
+    },
+    Extern {
+        name: String,
+        abi: String,
+        params: Vec<String>,
+        ret_ty: String,
+    },
+}
+
+impl InterfaceItem {
+    /// Stable canonical ordering key. Each kind/name pair is unique within an
+    /// interface and validated before a fingerprint is emitted.
+    pub fn sort_key(&self) -> String {
+        match self {
+            InterfaceItem::Struct { name, .. } => format!("1struct:{name}"),
+            InterfaceItem::Enum { name, .. } => format!("2enum:{name}"),
+            InterfaceItem::Function { name, .. } => format!("3function:{name}"),
+            InterfaceItem::AssociatedFunction { owner, name, .. } => {
+                format!("4associated:{owner}.{name}")
+            }
+            InterfaceItem::Method { owner, name, .. } => format!("5method:{owner}.{name}"),
+            InterfaceItem::Constant { name, .. } => format!("6const:{name}"),
+            InterfaceItem::Extern { name, .. } => format!("7extern:{name}"),
+        }
+    }
+
+    pub fn render(&self) -> String {
+        match self {
+            InterfaceItem::Struct {
+                name,
+                type_params,
+                fields,
+            } => {
+                let fields = fields
+                    .iter()
+                    .map(|field| format!("{}: {}", field.name, field.ty))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                format!(
+                    "pub struct {name}{} fields({fields})",
+                    render_type_params(type_params)
+                )
+            }
+            InterfaceItem::Enum {
+                name,
+                type_params,
+                variants,
+            } => {
+                let variants = variants
+                    .iter()
+                    .map(|variant| {
+                        if variant.fields.is_empty() {
+                            variant.name.clone()
+                        } else {
+                            format!("{}({})", variant.name, variant.fields.join(", "))
+                        }
+                    })
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                format!(
+                    "pub enum {name}{} variants({variants})",
+                    render_type_params(type_params)
+                )
+            }
+            InterfaceItem::Function {
+                name,
+                visible,
+                symbol,
+                export_abi,
+                type_params,
+                params,
+                ret_ty,
+            } => {
+                let visibility = if *visible { "pub " } else { "" };
+                format!(
+                    "{visibility}def {name}{}({}) -> {ret_ty} symbol {symbol}{}",
+                    render_type_params(type_params),
+                    render_params(params),
+                    render_export(export_abi)
+                )
+            }
+            InterfaceItem::Method {
+                owner,
+                name,
+                symbol,
+                export_abi,
+                type_params,
+                params,
+                ret_ty,
+            } => format!(
+                "pub def {owner}.{name}{}({}) -> {ret_ty} symbol {symbol}{}",
+                render_type_params(type_params),
+                render_params(params),
+                render_export(export_abi)
+            ),
+            InterfaceItem::AssociatedFunction {
+                owner,
+                name,
+                symbol,
+                export_abi,
+                type_params,
+                params,
+                ret_ty,
+            } => format!(
+                "pub def {owner}.{name}{}({}) -> {ret_ty} symbol {symbol}{}",
+                render_type_params(type_params),
+                render_params(params),
+                render_export(export_abi)
+            ),
+            InterfaceItem::Constant { name, ty, value } => {
+                format!("pub const {name}: {ty} = {value}")
+            }
+            InterfaceItem::Extern {
+                name,
+                abi,
+                params,
+                ret_ty,
+            } => format!("extern \"{abi}\" {name}({}) -> {ret_ty}", params.join(", ")),
+        }
+    }
+}
+
+fn render_type_params(type_params: &[String]) -> String {
+    if type_params.is_empty() {
+        String::new()
+    } else {
+        format!("[{}]", type_params.join(", "))
+    }
+}
+
+fn render_params(params: &[InterfaceParam]) -> String {
+    params
+        .iter()
+        .map(|param| format!("{}: {} {}", param.name, param.mode.as_str(), param.ty))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+fn render_export(export_abi: &Option<String>) -> String {
+    match export_abi {
+        Some(abi) => format!(" export \"{abi}\""),
+        None => String::new(),
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ModuleInterface {
+    pub module: String,
+    pub imports: Vec<String>,
+    pub items: Vec<InterfaceItem>,
+    pub fingerprint: String,
+}
+
+impl ModuleInterface {
+    fn canonical_payload(&self) -> String {
+        let mut out = String::new();
+        out.push_str(INTERFACE_FORMAT);
+        out.push('\n');
+        out.push_str(&format!("module {}\n", self.module));
+        for import in &self.imports {
+            out.push_str(&format!("import {import}\n"));
+        }
+        for item in &self.items {
+            out.push_str(&item.render());
+            out.push('\n');
+        }
+        out
+    }
+
+    fn computed_fingerprint(&self) -> String {
+        format!(
+            "{FINGERPRINT_PREFIX}{:032x}",
+            fnv1a_128(self.canonical_payload().as_bytes())
+        )
+    }
+
+    /// Full canonical text including the fingerprint line. The payload before
+    /// the fingerprint line is what the fingerprint authenticates.
+    pub fn render(&self) -> String {
+        let mut out = self.canonical_payload();
+        out.push_str(&format!("fingerprint {}\n", self.fingerprint));
+        out
+    }
+
+    /// Check canonical ordering, uniqueness, and fingerprint consistency.
+    pub fn validate(&self) -> Result<(), String> {
+        if self.module.is_empty() {
+            return Err("module interface has an empty module name".to_string());
+        }
+        let mut previous_import: Option<&str> = None;
+        for import in &self.imports {
+            if import.is_empty() {
+                return Err(format!("module `{}` has an empty import", self.module));
+            }
+            if let Some(previous) = previous_import
+                && previous >= import.as_str()
+            {
+                return Err(format!(
+                    "module `{}` imports are not sorted/unique",
+                    self.module
+                ));
+            }
+            previous_import = Some(import.as_str());
+        }
+        let mut previous_key: Option<String> = None;
+        for item in &self.items {
+            let key = item.sort_key();
+            if let Some(previous) = &previous_key
+                && previous >= &key
+            {
+                return Err(format!(
+                    "module `{}` interface items are not sorted/unique",
+                    self.module
+                ));
+            }
+            previous_key = Some(key);
+        }
+        let expected = self.computed_fingerprint();
+        if self.fingerprint != expected {
+            return Err(format!(
+                "module `{}` interface fingerprint mismatch",
+                self.module
+            ));
+        }
+        Ok(())
+    }
+}
+
+/// Deterministic 128-bit FNV-1a digest for interface fingerprints (cache key
+/// material only, not a security boundary; no third-party dependencies).
+fn fnv1a_128(bytes: &[u8]) -> u128 {
+    let mut hash: u128 = 0x6c62272e07bb014262b821756295c58d;
+    for &byte in bytes {
+        hash ^= byte as u128;
+        hash = hash.wrapping_mul(0x0000000001000000000000000000013b);
+    }
+    hash
+}
+
+/// Build canonical interfaces for all modules in pre-monomorphization HIR and
+/// validate that they exactly match public/exported source declarations.
+pub(crate) fn build(
+    program: &hir::Program,
+    module_names: &[String],
+    module_imports: &[Vec<String>],
+) -> Result<Vec<ModuleInterface>, String> {
+    if module_names.len() != module_imports.len() {
+        return Err("module metadata length mismatch".to_string());
+    }
+    let mut known_modules: BTreeSet<&str> = BTreeSet::new();
+    for name in module_names {
+        if name.is_empty() {
+            return Err("module interface has an empty module name".to_string());
+        }
+        if !known_modules.insert(name.as_str()) {
+            return Err(format!("duplicate module name `{name}` in interface build"));
+        }
+    }
+    let mut module_data: BTreeMap<String, (Vec<String>, Vec<InterfaceItem>)> = BTreeMap::new();
+    for (name, imports) in module_names.iter().zip(module_imports.iter()) {
+        let mut sorted_imports = BTreeSet::new();
+        for import in imports {
+            if !known_modules.contains(import.as_str()) {
+                return Err(format!(
+                    "module `{name}` imports unknown module `{import}` in interface build"
+                ));
+            }
+            sorted_imports.insert(import.clone());
+        }
+        module_data.insert(
+            name.clone(),
+            (sorted_imports.into_iter().collect(), Vec::new()),
+        );
+    }
+
+    let module_for = |name: &str| -> Result<String, String> {
+        if known_modules.contains(name) {
+            Ok(name.to_string())
+        } else {
+            Err(format!(
+                "declaration references unknown module `{name}` in interface build"
+            ))
+        }
+    };
+
+    for def in &program.structs {
+        if !def.visible {
+            continue;
+        }
+        let module = module_for(&def.module)?;
+        let item = InterfaceItem::Struct {
+            name: def.name.clone(),
+            type_params: def.type_params.clone(),
+            fields: def
+                .fields
+                .iter()
+                .map(|field| InterfaceField {
+                    name: field.name.clone(),
+                    ty: field.ty.display(),
+                })
+                .collect(),
+        };
+        module_data
+            .get_mut(&module)
+            .ok_or_else(|| format!("missing interface data for module `{module}`"))?
+            .1
+            .push(item);
+    }
+    for def in &program.enums {
+        if !def.visible {
+            continue;
+        }
+        let module = module_for(&def.module)?;
+        let item = InterfaceItem::Enum {
+            name: def.name.clone(),
+            type_params: def.type_params.clone(),
+            variants: def
+                .variants
+                .iter()
+                .map(|variant| InterfaceVariant {
+                    name: variant.name.clone(),
+                    fields: variant.fields.iter().map(hir::Ty::display).collect(),
+                })
+                .collect(),
+        };
+        module_data
+            .get_mut(&module)
+            .ok_or_else(|| format!("missing interface data for module `{module}`"))?
+            .1
+            .push(item);
+    }
+    for function in &program.functions {
+        if !function.visible && function.export_abi.is_none() {
+            continue;
+        }
+        let module = module_for(&function.module)?;
+        let item = function_item(function)?;
+        module_data
+            .get_mut(&module)
+            .ok_or_else(|| format!("missing interface data for module `{module}`"))?
+            .1
+            .push(item);
+    }
+    for constant in &program.constants {
+        if !constant.visible {
+            continue;
+        }
+        let module = module_for(&constant.module)?;
+        let item = InterfaceItem::Constant {
+            name: constant.name.clone(),
+            ty: constant.ty.display(),
+            value: render_const_value(&constant.value),
+        };
+        module_data
+            .get_mut(&module)
+            .ok_or_else(|| format!("missing interface data for module `{module}`"))?
+            .1
+            .push(item);
+    }
+    for external in &program.externs {
+        let module = module_for(&external.module)?;
+        let item = InterfaceItem::Extern {
+            name: external.name.clone(),
+            abi: external.abi.clone(),
+            params: external.params.iter().map(hir::Ty::display).collect(),
+            ret_ty: external.ret_ty.display(),
+        };
+        module_data
+            .get_mut(&module)
+            .ok_or_else(|| format!("missing interface data for module `{module}`"))?
+            .1
+            .push(item);
+    }
+
+    let mut interfaces = Vec::with_capacity(module_data.len());
+    for (module, (imports, mut items)) in module_data {
+        items.sort_by_key(InterfaceItem::sort_key);
+        for pair in items.windows(2) {
+            if pair[0].sort_key() == pair[1].sort_key() {
+                return Err(format!(
+                    "duplicate interface item `{}` in module `{module}`",
+                    pair[0].sort_key()
+                ));
+            }
+        }
+        let mut interface = ModuleInterface {
+            module,
+            imports,
+            items,
+            fingerprint: String::new(),
+        };
+        interface.fingerprint = interface.computed_fingerprint();
+        interface.validate()?;
+        interfaces.push(interface);
+    }
+    validate_against_program(program, &interfaces)?;
+    Ok(interfaces)
+}
+
+fn render_const_value(value: &hir::ConstValue) -> String {
+    match value {
+        hir::ConstValue::Int(value) => value.to_string(),
+        hir::ConstValue::Bool(value) => value.to_string(),
+        hir::ConstValue::Str(value) => format!("{value:?}"),
+    }
+}
+
+fn function_params(function: &hir::Function) -> Result<Vec<InterfaceParam>, String> {
+    let mut params = Vec::with_capacity(function.params.len());
+    for &id in &function.params {
+        let local = function
+            .locals
+            .get(id as usize)
+            .ok_or_else(|| format!("function `{}` has invalid parameter local", function.name))?;
+        let mode = match local.kind {
+            LocalKind::ParamValue => InterfaceParamMode::Value,
+            LocalKind::ParamRef { mutable: false } => InterfaceParamMode::Ref,
+            LocalKind::ParamRef { mutable: true } => InterfaceParamMode::MutRef,
+            LocalKind::Local => {
+                return Err(format!(
+                    "function `{}` parameter is not a parameter local",
+                    function.name
+                ));
+            }
+        };
+        params.push(InterfaceParam {
+            name: local.name.clone(),
+            mode,
+            ty: local.ty.display(),
+        });
+    }
+    Ok(params)
+}
+
+fn is_method_receiver(function: &hir::Function) -> bool {
+    function
+        .params
+        .first()
+        .and_then(|id| function.locals.get(*id as usize))
+        .is_some_and(|local| local.name == "self")
+}
+
+fn function_item(function: &hir::Function) -> Result<InterfaceItem, String> {
+    let params = function_params(function)?;
+    let ret_ty = function.ret_ty.display();
+    let type_params = function.type_params.clone();
+    if let Some((owner, name)) = function.name.split_once('.') {
+        if is_method_receiver(function) {
+            Ok(InterfaceItem::Method {
+                owner: owner.to_string(),
+                name: name.to_string(),
+                symbol: function.symbol.clone(),
+                export_abi: function.export_abi.clone(),
+                type_params,
+                params,
+                ret_ty,
+            })
+        } else {
+            Ok(InterfaceItem::AssociatedFunction {
+                owner: owner.to_string(),
+                name: name.to_string(),
+                symbol: function.symbol.clone(),
+                export_abi: function.export_abi.clone(),
+                type_params,
+                params,
+                ret_ty,
+            })
+        }
+    } else {
+        Ok(InterfaceItem::Function {
+            name: function.name.clone(),
+            visible: function.visible,
+            symbol: function.symbol.clone(),
+            export_abi: function.export_abi.clone(),
+            type_params,
+            params,
+            ret_ty,
+        })
+    }
+}
+
+fn full_member_name(function: &hir::Function) -> (&str, String) {
+    match function.name.split_once('.') {
+        Some((owner, _)) => (owner, function.name.clone()),
+        None => ("", function.name.clone()),
+    }
+}
+
+fn item_full_name(item: &InterfaceItem) -> Option<(&str, String)> {
+    match item {
+        InterfaceItem::Function { name, .. } => Some(("", name.clone())),
+        InterfaceItem::Method { owner, name, .. }
+        | InterfaceItem::AssociatedFunction { owner, name, .. } => {
+            Some((owner.as_str(), format!("{owner}.{name}")))
+        }
+        _ => None,
+    }
+}
+
+fn validate_against_program(
+    program: &hir::Program,
+    interfaces: &[ModuleInterface],
+) -> Result<(), String> {
+    let mut by_module: BTreeMap<&str, &ModuleInterface> = BTreeMap::new();
+    for interface in interfaces {
+        if by_module
+            .insert(interface.module.as_str(), interface)
+            .is_some()
+        {
+            return Err(format!(
+                "duplicate interface for module `{}`",
+                interface.module
+            ));
+        }
+    }
+    if by_module.len() != interfaces.len() {
+        return Err("module interfaces are not unique/sorted".to_string());
+    }
+    let mut symbols: BTreeMap<&str, &str> = BTreeMap::new();
+    let mut interface_functions: BTreeMap<(String, String), &InterfaceItem> = BTreeMap::new();
+    let mut interface_structs: BTreeMap<String, &InterfaceItem> = BTreeMap::new();
+    let mut interface_enums: BTreeMap<String, &InterfaceItem> = BTreeMap::new();
+    let mut interface_constants: BTreeMap<String, &InterfaceItem> = BTreeMap::new();
+    let mut interface_externs: BTreeMap<(String, String), &InterfaceItem> = BTreeMap::new();
+    for interface in interfaces {
+        for item in &interface.items {
+            match item {
+                InterfaceItem::Struct { name, .. } => {
+                    if interface_structs.insert(name.clone(), item).is_some() {
+                        return Err(format!("duplicate struct interface `{name}`"));
+                    }
+                }
+                InterfaceItem::Enum { name, .. } => {
+                    if interface_enums.insert(name.clone(), item).is_some() {
+                        return Err(format!("duplicate enum interface `{name}`"));
+                    }
+                }
+                InterfaceItem::Function { name, symbol, .. } => {
+                    if symbols
+                        .insert(symbol.as_str(), interface.module.as_str())
+                        .is_some()
+                    {
+                        return Err(format!("duplicate function symbol `{symbol}`"));
+                    }
+                    if interface_functions
+                        .insert((interface.module.clone(), name.clone()), item)
+                        .is_some()
+                    {
+                        return Err(format!(
+                            "duplicate function interface `{name}` in module `{}`",
+                            interface.module
+                        ));
+                    }
+                }
+                InterfaceItem::Method { owner, symbol, .. }
+                | InterfaceItem::AssociatedFunction { owner, symbol, .. } => {
+                    if symbols
+                        .insert(symbol.as_str(), interface.module.as_str())
+                        .is_some()
+                    {
+                        return Err(format!("duplicate function symbol `{symbol}`"));
+                    }
+                    let (_, full) = item_full_name(item).expect("function item");
+                    if interface_functions
+                        .insert((interface.module.clone(), full), item)
+                        .is_some()
+                    {
+                        return Err(format!(
+                            "duplicate member interface `{owner}` in module `{}`",
+                            interface.module
+                        ));
+                    }
+                }
+                InterfaceItem::Constant { name, .. } => {
+                    if interface_constants
+                        .insert(format!("{}:{name}", interface.module), item)
+                        .is_some()
+                    {
+                        return Err(format!("duplicate constant interface `{name}`"));
+                    }
+                }
+                InterfaceItem::Extern { name, .. } => {
+                    if interface_externs
+                        .insert((interface.module.clone(), name.clone()), item)
+                        .is_some()
+                    {
+                        return Err(format!("duplicate extern interface `{name}`"));
+                    }
+                }
+            }
+        }
+    }
+
+    // Function/member signatures, symbols, visibility, and module grouping.
+    for function in &program.functions {
+        let included = function.visible || function.export_abi.is_some();
+        let (owner, full_name) = full_member_name(function);
+        let key = (function.module.clone(), full_name.clone());
+        match (included, interface_functions.get(&key)) {
+            (true, Some(item)) => {
+                let expected = function_item(function)?;
+                if *item != &expected {
+                    return Err(format!(
+                        "interface mismatch for function `{}` in module `{}`",
+                        function.name, function.module
+                    ));
+                }
+                let symbol = match item {
+                    InterfaceItem::Function { symbol, .. }
+                    | InterfaceItem::Method { symbol, .. }
+                    | InterfaceItem::AssociatedFunction { symbol, .. } => symbol,
+                    _ => unreachable!("function item"),
+                };
+                if symbol != &function.symbol {
+                    return Err(format!(
+                        "interface symbol mismatch for function `{}`",
+                        function.name
+                    ));
+                }
+                if !owner.is_empty() {
+                    let _ = owner;
+                }
+            }
+            (true, None) => {
+                return Err(format!(
+                    "missing interface function `{}` in module `{}`",
+                    function.name, function.module
+                ));
+            }
+            (false, Some(_)) => {
+                return Err(format!(
+                    "private function `{}` leaked into module `{}` interface",
+                    function.name, function.module
+                ));
+            }
+            (false, None) => {}
+        }
+    }
+    for ((module, full_name), item) in &interface_functions {
+        let found = program.functions.iter().any(|function| {
+            &function.module == module
+                && &function.name == full_name
+                && (function.visible || function.export_abi.is_some())
+                && match (item, function.name.split_once('.')) {
+                    (
+                        InterfaceItem::Method { .. } | InterfaceItem::AssociatedFunction { .. },
+                        Some(_),
+                    ) => true,
+                    (InterfaceItem::Function { .. }, None) => true,
+                    _ => false,
+                }
+        });
+        if !found {
+            return Err(format!(
+                "interface function `{full_name}` in module `{module}` has no source declaration"
+            ));
+        }
+    }
+
+    for def in &program.structs {
+        let expected = if def.visible {
+            Some(build_struct_item(def))
+        } else {
+            None
+        };
+        match (expected, interface_structs.get(&def.name)) {
+            (Some(expected), Some(item)) if **item == expected => {}
+            (Some(_), _) => {
+                return Err(format!(
+                    "struct `{}` interface missing or mismatched in module `{}`",
+                    def.name, def.module
+                ));
+            }
+            (None, Some(_)) => {
+                return Err(format!(
+                    "private struct `{}` leaked into module `{}` interface",
+                    def.name, def.module
+                ));
+            }
+            (None, None) => {}
+        }
+    }
+    for def in &program.enums {
+        let expected = if def.visible {
+            Some(build_enum_item(def))
+        } else {
+            None
+        };
+        match (expected, interface_enums.get(&def.name)) {
+            (Some(expected), Some(item)) if **item == expected => {}
+            (Some(_), _) => {
+                return Err(format!(
+                    "enum `{}` interface missing or mismatched in module `{}`",
+                    def.name, def.module
+                ));
+            }
+            (None, Some(_)) => {
+                return Err(format!(
+                    "private enum `{}` leaked into module `{}` interface",
+                    def.name, def.module
+                ));
+            }
+            (None, None) => {}
+        }
+    }
+
+    for constant in &program.constants {
+        let key = format!("{}:{}", constant.module, constant.name);
+        let expected = if constant.visible {
+            Some(InterfaceItem::Constant {
+                name: constant.name.clone(),
+                ty: constant.ty.display(),
+                value: render_const_value(&constant.value),
+            })
+        } else {
+            None
+        };
+        match (expected, interface_constants.get(&key)) {
+            (Some(expected), Some(item)) if **item == expected => {}
+            (Some(_), _) => {
+                return Err(format!(
+                    "constant `{}` interface missing or mismatched in module `{}`",
+                    constant.name, constant.module
+                ));
+            }
+            (None, Some(_)) => {
+                return Err(format!(
+                    "private constant `{}` leaked into module `{}` interface",
+                    constant.name, constant.module
+                ));
+            }
+            (None, None) => {}
+        }
+    }
+
+    for external in &program.externs {
+        let key = (external.module.clone(), external.name.clone());
+        let expected = InterfaceItem::Extern {
+            name: external.name.clone(),
+            abi: external.abi.clone(),
+            params: external.params.iter().map(hir::Ty::display).collect(),
+            ret_ty: external.ret_ty.display(),
+        };
+        match interface_externs.get(&key) {
+            Some(item) if **item == expected => {}
+            _ => {
+                return Err(format!(
+                    "extern `{}` interface missing or mismatched in module `{}`",
+                    external.name, external.module
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+fn build_struct_item(def: &hir::StructDef) -> InterfaceItem {
+    InterfaceItem::Struct {
+        name: def.name.clone(),
+        type_params: def.type_params.clone(),
+        fields: def
+            .fields
+            .iter()
+            .map(|field| InterfaceField {
+                name: field.name.clone(),
+                ty: field.ty.display(),
+            })
+            .collect(),
+    }
+}
+
+fn build_enum_item(def: &hir::EnumDef) -> InterfaceItem {
+    InterfaceItem::Enum {
+        name: def.name.clone(),
+        type_params: def.type_params.clone(),
+        variants: def
+            .variants
+            .iter()
+            .map(|variant| InterfaceVariant {
+                name: variant.name.clone(),
+                fields: variant.fields.iter().map(hir::Ty::display).collect(),
+            })
+            .collect(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::parser;
+    use crate::resolve::{self, ModuleImport, ModuleInput};
+
+    fn interfaces_for(source: &str) -> Vec<ModuleInterface> {
+        crate::compile_to_hir(source, "<interface-test>")
+            .expect("source compiles")
+            .interfaces
+    }
+
+    fn module_input(
+        name: &str,
+        source_text: &str,
+        source_id: u32,
+        is_entry: bool,
+        imports: &[&str],
+    ) -> ModuleInput {
+        let tokens = crate::lexer::lex_with_source(source_text, source_id).expect("lex");
+        let program = parser::parse(&tokens).expect("parse");
+        ModuleInput {
+            name: name.to_string(),
+            source: source_id,
+            is_entry,
+            program,
+            imports: imports
+                .iter()
+                .map(|module| ModuleImport {
+                    module: (*module).to_string(),
+                    span: crate::diag::Span::with_source(source_id, 1, 1),
+                })
+                .collect(),
+        }
+    }
+
+    fn sample_source() -> &'static str {
+        r#"module app
+pub const LIMIT: Int = 10
+pub const GREETING: Str = "hi\n"
+pub struct Box[T]:
+    value: T
+pub enum Maybe[T]:
+    Some(T)
+    None
+struct Secret:
+    n: Int
+def hidden(x: Int) -> Int:
+    return x + 1
+extern "C":
+    def puts(s: Str) -> Int
+export "C" def c_entry(x: Int) -> Int:
+    return x
+pub def Box.get[T](self: ref Box[T], fallback: T) -> T:
+    return fallback
+pub def Box.make[T](x: T) -> Box[T]:
+    return Box[T](x)
+def main():
+    print(1)
+"#
+    }
+
+    #[test]
+    fn builds_canonical_public_interface_with_fingerprint() {
+        let interfaces = interfaces_for(sample_source());
+        assert_eq!(interfaces.len(), 1);
+        let interface = &interfaces[0];
+        assert_eq!(interface.module, "app");
+        assert!(interface.imports.is_empty());
+        interface.validate().expect("canonical interface validates");
+        assert!(interface.fingerprint.starts_with(FINGERPRINT_PREFIX));
+        assert_eq!(interface.fingerprint.len(), FINGERPRINT_PREFIX.len() + 32);
+        let rendered = interface.render();
+        assert!(rendered.starts_with(INTERFACE_FORMAT));
+        assert!(rendered.contains("module app\n"));
+        assert!(rendered.contains("pub const GREETING: Str = \"hi\\n\"\n"));
+        assert!(rendered.contains("pub const LIMIT: Int = 10\n"));
+        assert!(rendered.contains("pub struct Box[T] fields(value: T)\n"));
+        assert!(rendered.contains("pub enum Maybe[T] variants(Some(T), None)\n"));
+        assert!(rendered.contains(
+            "pub def Box.get[T](self: ref Box[T], fallback: value T) -> T symbol snake_fn_Box.get\n"
+        ));
+        assert!(
+            rendered
+                .contains("pub def Box.make[T](x: value T) -> Box[T] symbol snake_fn_Box.make\n")
+        );
+        assert!(
+            rendered.contains(
+                "def c_entry(x: value Int) -> Int symbol snake_fn_c_entry export \"C\"\n"
+            )
+        );
+        assert!(rendered.contains("extern \"C\" puts(Str) -> Int\n"));
+        assert!(!rendered.contains("Secret"));
+        assert!(!rendered.contains("hidden"));
+        assert!(!rendered.contains("def main"));
+    }
+
+    #[test]
+    fn fingerprints_are_deterministic_and_body_comment_and_order_insensitive() {
+        let base = interfaces_for(sample_source());
+        let baseline = &base[0];
+
+        let changed_body = r#"module app
+pub const LIMIT: Int = 10
+pub const GREETING: Str = "hi\n"
+pub struct Box[T]:
+    value: T
+pub enum Maybe[T]:
+    Some(T)
+    None
+struct Secret:
+    n: Int
+def hidden(x: Int) -> Int:
+    return x + 999
+extern "C":
+    def puts(s: Str) -> Int
+export "C" def c_entry(x: Int) -> Int:
+    return x * 2
+pub def Box.get[T](self: ref Box[T], fallback: T) -> T:
+    return fallback
+pub def Box.make[T](x: T) -> Box[T]:
+    return Box[T](x)
+# comment in a private body
+def main():
+    print(2)
+"#;
+        assert_eq!(interfaces_for(changed_body), base);
+
+        let reordered = r#"module app
+pub const GREETING: Str = "hi\n"
+pub const LIMIT: Int = 10
+pub enum Maybe[T]:
+    Some(T)
+    None
+pub struct Box[T]:
+    value: T
+struct Secret:
+    n: Int
+extern "C":
+    def puts(s: Str) -> Int
+export "C" def c_entry(x: Int) -> Int:
+    return x
+def hidden(x: Int) -> Int:
+    return x + 1
+def main():
+    print(1)
+pub def Box.make[T](x: T) -> Box[T]:
+    return Box[T](x)
+pub def Box.get[T](self: ref Box[T], fallback: T) -> T:
+    return fallback
+"#;
+        assert_eq!(interfaces_for(reordered), base);
+
+        let changed_public =
+            sample_source().replace("pub const LIMIT: Int = 10", "pub const LIMIT: Int = 11");
+        let changed = interfaces_for(&changed_public);
+        assert_ne!(changed[0].fingerprint, baseline.fingerprint);
+        assert_ne!(changed[0].render(), baseline.render());
+        changed[0].validate().expect("changed interface validates");
+    }
+
+    #[test]
+    fn tracks_module_imports_and_public_visibility() {
+        let lib = r#"module lib
+pub struct Bag:
+    n: Int
+pub def make(n: Int) -> Bag:
+    return Bag(n)
+struct Secret:
+    x: Int
+def hidden() -> Int:
+    return 1
+"#;
+        let app = r#"module app
+def main():
+    b = make(1)
+    print(b.n)
+"#;
+        let modules = vec![
+            module_input("app", app, 0, true, &["lib"]),
+            module_input("lib", lib, 1, false, &[]),
+        ];
+        let sources = vec!["app.snake".to_string(), "lib.snake".to_string()];
+        let program = resolve::resolve_modules(&modules, &sources).expect("modules compile");
+        let interfaces = &program.interfaces;
+        assert_eq!(
+            interfaces
+                .iter()
+                .map(|i| i.module.as_str())
+                .collect::<Vec<_>>(),
+            vec!["app", "lib"]
+        );
+        let app_interface = interfaces.iter().find(|i| i.module == "app").unwrap();
+        let lib_interface = interfaces.iter().find(|i| i.module == "lib").unwrap();
+        assert_eq!(app_interface.imports, vec!["lib".to_string()]);
+        assert!(app_interface.items.is_empty());
+        assert!(lib_interface.imports.is_empty());
+        let lib_render = lib_interface.render();
+        assert!(lib_render.contains("pub struct Bag fields(n: Int)\n"));
+        assert!(
+            lib_render.contains("pub def make(n: value Int) -> Bag symbol snake_fn_m3_lib_make\n")
+        );
+        assert!(!lib_render.contains("Secret"));
+        assert!(!lib_render.contains("hidden"));
+    }
+
+    #[test]
+    fn validation_rejects_tampered_or_unsorted_interfaces() {
+        let interfaces = interfaces_for(sample_source());
+        let original = interfaces[0].clone();
+        original.validate().expect("original validates");
+
+        let mut bad_fingerprint = original.clone();
+        bad_fingerprint.fingerprint = format!("{FINGERPRINT_PREFIX}{:032x}", 0u128);
+        assert!(bad_fingerprint.validate().is_err());
+
+        let mut unsorted_imports = original.clone();
+        unsorted_imports.imports = vec!["z".to_string(), "a".to_string()];
+        unsorted_imports.fingerprint = unsorted_imports.computed_fingerprint();
+        assert!(unsorted_imports.validate().is_err());
+
+        let mut duplicate_imports = original.clone();
+        duplicate_imports.imports = vec!["a".to_string(), "a".to_string()];
+        duplicate_imports.fingerprint = duplicate_imports.computed_fingerprint();
+        assert!(duplicate_imports.validate().is_err());
+
+        let mut unsorted_items = original.clone();
+        unsorted_items.items.reverse();
+        unsorted_items.fingerprint = unsorted_items.computed_fingerprint();
+        assert!(unsorted_items.validate().is_err());
+
+        let mut duplicate_items = original.clone();
+        duplicate_items.items.push(original.items[0].clone());
+        duplicate_items.items.sort_by_key(InterfaceItem::sort_key);
+        duplicate_items.fingerprint = duplicate_items.computed_fingerprint();
+        assert!(duplicate_items.validate().is_err());
+
+        let mut empty_module = original.clone();
+        empty_module.module.clear();
+        empty_module.fingerprint = empty_module.computed_fingerprint();
+        assert!(empty_module.validate().is_err());
+    }
+}

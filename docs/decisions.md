@@ -4425,10 +4425,11 @@ Solution implemented in the driver/compiler:
   layout; version parser/gate unit tests cover supported/unsupported and
   malformed versions; ABI unit tests cover accepted and rejected C/Rust ABI
   shapes. `snake-dev audit`, `counts --check`, `refresh --check`, and
-  `./scripts/ci.sh clang-19` pass on the host. Clang 20/23 host executables
-  are not installed here; those legs require the existing container/matrix
-  run, and the gate encodes the same supported range. Compile-loop timing
-  is appended to `docs/benchmarks.md` (no budget enforced).
+  `./scripts/ci.sh clang-19` pass on the host. After installing `clang-20`
+  20.1.8 and `clang-23` 23.1.9 plus `lld-20`/`lld-23` from `apt.llvm.org/focal`
+  on the host, `./scripts/ci.sh clang-20 clang-23` also passed both full
+  workspace legs (measured after D108). Compile-loop timing is appended to
+  `docs/benchmarks.md` (no budget enforced).
 - **Not changed / deferred:** named modules/separate compilation and module
   object cache, user-defined generics/monomorphization, and gated staged
   meta-programming still require their own decisions (D109+). No LLVM C API

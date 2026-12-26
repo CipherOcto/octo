@@ -67,8 +67,9 @@ development tooling `snake-dev` (D105), and the generics/meta-programming
 current-state and forward-engineering record (D106), the post-M4
 direction review (D107), and the typed textual LLVM IR substrate plus
 Clang/LLVM version/feature gate (D108).**
-The Clang 20/23 Debian container legs were last re-measured green after D099
-with the same full workspace suite (`./scripts/ci.sh clang-20 clang-23`); see
+The Clang 20/23 legs were last re-measured green on the Ubuntu 20.04 host
+after D108 with `clang-20` 20.1.8 / `clang-23` 23.1.9 from apt.llvm.org focal
+and the same full workspace suite (`./scripts/ci.sh clang-20 clang-23`); see
 `docs/ci-matrix.md`.
 The compiler handles the core typed
 language, structs, enums, `match`, prelude `Option`/`Result`, `List[T]`, owned
@@ -1310,10 +1311,12 @@ typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
   New unit tests cover the IR model/printer, version parser/feature gate,
   and ABI classification.
 - **Verification:** `snake-dev audit`, `counts --check`, `refresh --check`,
-  `git diff --check`, and `./scripts/ci.sh clang-19` are green on the host;
-  Clang 20/23 executables are not installed here, so those legs still need
-  the container/workflow matrix run (the gate covers the same 19/20/23
-  range). Timings are appended to `docs/benchmarks.md` (no budget).
+  `git diff --check`, and `./scripts/ci.sh clang-19` are green on the host.
+  `clang-20` 20.1.8 and `clang-23` 23.1.9 (with `lld-20`/`lld-23`) were
+  installed from `apt.llvm.org/focal`, and `./scripts/ci.sh clang-20 clang-23`
+  then passed both full workspace legs on the host (measured after D108; see
+  `docs/ci-matrix.md`). Timings are appended to `docs/benchmarks.md` (no
+  budget).
 - **Frontier ordering:** next is named modules/separate compilation and
   module object caching (new decision required), then user generics
   monomorphization (D106), then gated staged meta-programming (D107).
@@ -1476,10 +1479,10 @@ directly with `rustc`. `crates/cli/tests/baseline.rs` is `#[ignore]`d (no
 assertions); recorded timings (2026-12-25, debug binary, 9 samples on
 `examples/fib.snake`): check ~0.99 ms median, emit-ir ~1.06 ms, cold
 build/run ~81/83 ms, warm build/run ~18 ms (see `docs/benchmarks.md`). No
-performance budgets are enforced. The Clang/LLVM matrix measured green on
-host `clang-19` 19.1.7 (current D108 suite) and in a Debian bookworm
-container with `clang-20` 20.1.8 and `clang-23` 23.1.9 (container legs last
-re-measured after D068 and again after D099 — see `docs/ci-matrix.md`);
+performance budgets are enforced. The Clang/LLVM matrix measured green on the
+Ubuntu 20.04 host with `clang-19` 19.1.7, `clang-20` 20.1.8, and `clang-23`
+23.1.9 (current D108 suite; earlier container legs through D099 — see
+`docs/ci-matrix.md`);
 `.github/workflows/ci.yml` was linted with `actionlint 1.7.7`
 and has not run on a hosted GitHub remote (none configured) — see
 `docs/ci-matrix.md`.
@@ -1803,8 +1806,8 @@ and has not run on a hosted GitHub remote (none configured) — see
   logging wrapper and dummy shared library must be built by the selected
   Clang (`underlying_clang()` reads `SNAKE_CLANG`, else `clang-19`).
   `SNAKE_RUNTIME` stays removed so the embedded runtime is deterministic.
-  Measured green legs: host `clang-19` 19.1.7 and Debian bookworm container
-  `clang-20` 20.1.8 / `clang-23` 23.1.9 (`docs/ci-matrix.md`). The workflow
+  Measured green legs: host `clang-19` 19.1.7, `clang-20` 20.1.8, and
+  `clang-23` 23.1.9 from apt.llvm.org focal (`docs/ci-matrix.md`). The workflow
   was validated with `actionlint 1.7.7` but has not run on GitHub (no
   remote); do not claim hosted-CI results.
 - **Measured vs target:** counts above are measured; timing results are

@@ -1,0 +1,18 @@
+struct Node[T]:
+    next: Node[List[T]]
+
+enum Tree[T]:
+    Leaf
+    Branch(Tree[List[T]])
+
+struct A[T]:
+    b: B[List[T]]
+
+struct B[U]:
+    a: A[U]
+
+struct Good[T]:
+    next: List[Good[T]]
+
+def main():
+    return

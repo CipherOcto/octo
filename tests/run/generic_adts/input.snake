@@ -9,6 +9,10 @@ enum Maybe[T]:
     Some(T)
     Empty
 
+struct Holder:
+    boxed: Box[Int]
+    items: List[Box[Int]]
+
 def Box.make[T](x: T) -> Box[T]:
     return Box(x)
 
@@ -64,3 +68,8 @@ def main():
     if True:
         scoped = Box("gone" + "")
         print(scoped.get())
+    boxes: List[Box[Int]] = [Box(1), Box(2)]
+    holder = Holder(Box(3), boxes)
+    print(holder.boxed.value)
+    first = holder.items[0]
+    print(first.value)

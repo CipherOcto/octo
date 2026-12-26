@@ -828,6 +828,16 @@ impl Mono {
                 span,
                 format!("internal error: unsubstituted type parameter `{name}`"),
             )),
+            Ty::List(inner) => Ok(Ty::List(Box::new(self.translate_ty(inner, span)?))),
+            Ty::Option(inner) => Ok(Ty::Option(Box::new(self.translate_ty(inner, span)?))),
+            Ty::Result(ok, err) => Ok(Ty::Result(
+                Box::new(self.translate_ty(ok, span)?),
+                Box::new(self.translate_ty(err, span)?),
+            )),
+            Ty::Vector(inner, lanes) => Ok(Ty::Vector(
+                Box::new(self.translate_ty(inner, span)?),
+                *lanes,
+            )),
             other => Ok(other.clone()),
         }
     }

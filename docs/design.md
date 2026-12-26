@@ -244,9 +244,11 @@ def main():
   budgets (shared with type instances), deterministic discovery order, and
   symbol collision checks; concrete user structs/enums keep the ordinary ABI
   classifier, so unsupported generic payloads at C/Rust/wasm boundaries still
-  reject with `E0009` rather than widening. Direct recursive generic value
-  cycles are rejected as infinite-size types while `List[...]` indirection is
-  allowed. Generic operator methods, traits/bounds, generic exports/`main`/
+  reject with `E0009` rather than widening. Direct or type-argument-
+  transforming recursive generic value cycles (for example `Node[T]`
+  containing `Node[List[T]]`) are rejected as infinite-size types while
+  `List[...]` indirection is allowed. Generic operator methods, traits/bounds,
+  generic exports/`main`/
   externs, and generic ABI signatures remain deferred; current status and
   forward-engineering guardrails are recorded in D106/D107/D126, and the
   post-M4 order is in D107.

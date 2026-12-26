@@ -56,7 +56,7 @@ the block by hand. `snake-dev audit` fails when it is stale.
 | fact | count |
 |---|---|
 | compiler unit tests | 122 |
-| UI cases | 149 |
+| UI cases | 150 |
 | run cases | 45 |
 | oracle cases | 58 |
 | trace cases | 31 |
@@ -422,9 +422,14 @@ are recorded in `docs/benchmarks.md`; matrix details are in
   `Ty::Generic`/`Ty::Param`. Methods/associated functions on generic owners
   unify the receiver pattern (`ref Box[T]` with `Box[Int]`), constructor/
   variant inference uses explicit, field/variant, or expected types, and
-  direct recursive generic value cycles are rejected while `List[...]`
-  indirection is allowed. Generic operator methods, traits/bounds, generic
-  exports/`main`, externs, and ABI signatures stay rejected (`E0009` for ABI
+  recursive generic value cycles are rejected even when type arguments
+  transform (`Node[T]` containing `Node[List[T]]`), while `List[...]`
+  indirection is allowed. The cycle checker tracks nominal owner names on its
+  active stack, and `mono.rs::translate_ty` recurses through `List`/`Option`/
+  `Result`/`Vector` so nested generic applications inside containers
+  instantiate instead of leaking templates. Generic operator methods,
+  traits/bounds, generic exports/`main`, externs, and ABI signatures stay
+  rejected (`E0009` for ABI
   payloads, existing generic-export diagnostics); do not widen the C/native/
   wasm classifier for concrete generic instances without an ABI decision.
 - **Measured vs target:** counts above are measured; timing results are

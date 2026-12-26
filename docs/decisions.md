@@ -5674,14 +5674,20 @@ Solution implemented in the driver/compiler:
   `display`, and `mangle_key` handle both templates. `crates/compiler/src/
   mono.rs` now also instantiates concrete synthetic nominal types named
   `Name$<canonical mangle args joined by $>` (for example `Box$I`, `Maybe$S`,
-  `Pair$I$B`, `Box$S6_Box$I`) keyed by `(is_struct, name, args)`,
+  `Pair$I$B`, `Box$S5_Box$I`) keyed by `(is_struct, name, args)`,
   deduplicated in deterministic discovery order, collision-checked, and
   budgeted by the existing 256-instance limit (combined function/type
-  instances) and depth-16 function limit. A direct recursive generic value
-  cycle is rejected as `recursive type ... has infinite size` while
-  `List[...]` indirection remains allowed. Monomorphization rewrites all
-  concrete declaration/function/local/expression types, `StructLit`/
-  `EnumLit` names, and call type arguments, and reuses existing function
+  instances) and depth-16 function limit. Cycle analysis tracks nominal owner
+  names on the active traversal stack, so direct recursive value cycles and
+  type-argument-transforming cycles (`Node[T]` containing
+  `Node[List[T]]`, `Tree[T]` containing `Tree[List[T]]`, or mutual
+  `A[T]`/`B[U]` cycles) are rejected as `recursive type ... has infinite
+  size` while `List[...]` indirection remains allowed
+  (`struct Good[T]: next: List[Good[T]]`). Monomorphization rewrites all
+  concrete declaration/function/local/expression types (recursing through
+  `List`, `Option`, `Result`, and `Vector` so nested generic applications
+  instantiate instead of leaking templates), `StructLit`/`EnumLit` names, and
+  call type arguments, and reuses existing function
   instance names/symbols (`Box.get[Int]`, `snake_fn_Box.get__I`). Generated
   IR therefore contains ordinary concrete structs/enums such as
   `%T.S_Box$I`/`%T.E_Maybe$S`; downstream stages are unchanged and never see
@@ -5698,22 +5704,24 @@ Solution implemented in the driver/compiler:
   proof-lite, and codegen see concrete types; trace displays the synthetic
   concrete names for generic instances.
 - **Diagnostics and tests:** `E0003` covers duplicate/conflicting/uninferable
-  type parameters (including generic structs and enum variants) and private
-  generic type exposure; `E0004` covers type arity, variant field mismatch,
-  method argument/receiver mismatch, and generic operator-method rejection;
-  `E0009` covers unsupported generic ABI parameters/returns. Added parser unit
-  test `parses_generic_struct_and_enum_declarations`; resolver unit tests
-  `monomorphizes_generic_structs_and_enums` and
+  type parameters (including generic structs and enum variants), private
+  generic type exposure, and generic operator-method rejection; `E0004`
+  covers type arity, variant field mismatch, and method argument/receiver
+  mismatch; `E0009` covers unsupported generic ABI parameters/returns. Added
+  parser unit test `parses_generic_struct_and_enum_declarations`; resolver
+  unit tests `monomorphizes_generic_structs_and_enums` and
   `diagnoses_invalid_generic_structs_and_enums`; UI diagnostics
-  `generic_adts_bad`, `generic_adt_abi`, `generic_module_visibility`, and
-  updated `generic_user_type_args` (non-generic type arguments now hint
-  `remove the [...]`); exact IR snapshot `ir_generic_adts`; native run
-  `generic_adts`; two-module native/interpreter differential oracle
-  `generic_adts_run`; trace fixture `generic_adts`; and `snake-dev outline`
-  renders generic struct/enum type parameters (integration test updated).
-  Existing pre-D126 IR snapshots remain unchanged; derived counts update to
-  122 compiler unit tests, 149 UI cases, 45 run cases, 58 oracle cases, 31
-  trace cases, 106 prove cases, and 32 wasm C exports.
+  `generic_adts_bad`, `generic_adt_abi`, `generic_module_visibility`,
+  `generic_recursive_cycles`, and updated `generic_user_type_args`
+  (non-generic type arguments now hint `remove the [...]`); exact IR snapshot
+  `ir_generic_adts`; native run `generic_adts` (including nested generic
+  container `List[Box[Int]]` and field ownership); two-module
+  native/interpreter differential oracle `generic_adts_run`; trace fixture
+  `generic_adts`; and `snake-dev outline` renders generic struct/enum type
+  parameters (integration test updated). Existing pre-D126 IR snapshots
+  remain unchanged; derived counts update to 122 compiler unit tests, 150 UI
+  cases, 45 run cases, 58 oracle cases, 31 trace cases, 106 prove cases, and
+  32 wasm C exports.
 - **Canonical docs:** `docs/design.md` §3.2/pipeline/non-goals and §9 record
   current generic ADT semantics and remaining deferred surface;
   `docs/forward-design.md` updates its current-state line only;

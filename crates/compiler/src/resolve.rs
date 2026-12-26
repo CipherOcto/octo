@@ -7690,7 +7690,11 @@ fn check_type_cycles(
         if done.contains(&key) {
             return;
         }
-        if stack.contains(&key) {
+        // A by-value cycle is infinite regardless of how type arguments
+        // transform along the cycle (for example `Node[T]` containing
+        // `Node[List[T]]`), so track nominal owner names on the stack. The
+        // argument-qualified key still guards the completed-state cache.
+        if stack.iter().any(|entry| entry == name) {
             if reported.insert(root.to_string()) {
                 let span = struct_spans
                     .get(root)
@@ -7708,7 +7712,7 @@ fn check_type_cycles(
             }
             return;
         }
-        stack.push(key.clone());
+        stack.push(name.to_string());
         if let Some(def) = structs.iter().find(|s| s.name == name) {
             let def_subst: HashMap<String, Ty> = def
                 .type_params
@@ -10781,12 +10785,41 @@ mod tests {
     #[test]
     fn monomorphizes_generic_structs_and_enums() {
         let hir = resolve_str(
-            "struct Box[T]:\n    value: T\n\nstruct Pair[A, B]:\n    first: A\n    second: B\n\nenum Maybe[T]:\n    Some(T)\n    Empty\n\ndef Box.get[T](self: ref Box[T]) -> T:\n    return self.value.clone()\n\ndef make_pair[T](x: T, y: T) -> Pair[T, T]:\n    return Pair(x, y)\n\ndef maybe_or[T](self: ref Maybe[T], fallback: T) -> T:\n    match self.clone():\n        case Maybe.Some(v):\n            return v\n        case Maybe.Empty:\n            return fallback\n\ndef main():\n    b = Box(4)\n    print(b.get())\n    s = Box(\"x\" + \"\")\n    print(s.get())\n    p: Pair[Int, Bool] = Pair(1, True)\n    print(p.first)\n    q = make_pair(2, 3)\n    print(q.second)\n    m: Maybe[Int] = Maybe.Some(5)\n    print(maybe_or(m, 0))\n    e: Maybe[Int] = Maybe.Empty[Int]()\n    print(maybe_or(e, 1))\n    sm: Maybe[Str] = Maybe.Empty\n    print(maybe_or(sm, \"f\" + \"\"))\n",
+            "struct Holder:\n    boxed: Box[Int]\n    items: List[Box[Int]]\n\nstruct Box[T]:\n    value: T\n\nstruct Pair[A, B]:\n    first: A\n    second: B\n\nenum Maybe[T]:\n    Some(T)\n    Empty\n\ndef Box.get[T](self: ref Box[T]) -> T:\n    return self.value.clone()\n\ndef make_pair[T](x: T, y: T) -> Pair[T, T]:\n    return Pair(x, y)\n\ndef maybe_or[T](self: ref Maybe[T], fallback: T) -> T:\n    match self.clone():\n        case Maybe.Some(v):\n            return v\n        case Maybe.Empty:\n            return fallback\n\ndef main():\n    b = Box(4)\n    print(b.get())\n    s = Box(\"x\" + \"\")\n    print(s.get())\n    p: Pair[Int, Bool] = Pair(1, True)\n    print(p.first)\n    q = make_pair(2, 3)\n    print(q.second)\n    m: Maybe[Int] = Maybe.Some(5)\n    print(maybe_or(m, 0))\n    e: Maybe[Int] = Maybe.Empty[Int]()\n    print(maybe_or(e, 1))\n    sm: Maybe[Str] = Maybe.Empty\n    print(maybe_or(sm, \"f\" + \"\"))\n    boxes: List[Box[Int]] = [Box(1), Box(2)]\n    holder = Holder(Box(3), boxes)\n    print(holder.boxed.value)\n    first = holder.items[0]\n    print(first.value)\n",
         )
         .unwrap();
         assert!(hir.functions.iter().all(|f| f.type_params.is_empty()));
         assert!(hir.structs.iter().all(|s| s.type_params.is_empty()));
         assert!(hir.enums.iter().all(|e| e.type_params.is_empty()));
+        fn contains_template(ty: &Ty) -> bool {
+            match ty {
+                Ty::Param(_) | Ty::Generic(_, _) => true,
+                Ty::List(inner) | Ty::Option(inner) | Ty::Vector(inner, _) => {
+                    contains_template(inner)
+                }
+                Ty::Result(ok, err) => contains_template(ok) || contains_template(err),
+                Ty::Int | Ty::Bool | Ty::Str | Ty::None | Ty::Struct(_) | Ty::Enum(_) => false,
+            }
+        }
+        for def in &hir.structs {
+            assert!(def.fields.iter().all(|field| !contains_template(&field.ty)));
+        }
+        for def in &hir.enums {
+            assert!(
+                def.variants
+                    .iter()
+                    .all(|variant| variant.fields.iter().all(|ty| !contains_template(ty)))
+            );
+        }
+        for function in &hir.functions {
+            assert!(!contains_template(&function.ret_ty));
+            assert!(
+                function
+                    .locals
+                    .iter()
+                    .all(|local| !contains_template(&local.ty))
+            );
+        }
         let struct_names: Vec<&str> = hir.structs.iter().map(|s| s.name.as_str()).collect();
         assert!(struct_names.contains(&"Box$I"));
         assert!(struct_names.contains(&"Box$S"));
@@ -10835,7 +10868,7 @@ mod tests {
 
     #[test]
     fn diagnoses_invalid_generic_structs_and_enums() {
-        let cases: [(&str, Code, &str); 10] = [
+        let cases: [(&str, Code, &str); 13] = [
             (
                 "struct Box[T]:\n    value: T\n\ndef main():\n    a: Box = Box(1)\n",
                 Code::Type,
@@ -10885,6 +10918,21 @@ mod tests {
                 "struct Box[T]:\n    value: T\n\ndef Box.op_add[T](self: ref Box[T], other: ref Box[T]) -> Box[T]:\n    return Box(self.value + other.value)\n\ndef main():\n    return\n",
                 Code::Name,
                 "generic operator method `Box.op_add` is not supported yet",
+            ),
+            (
+                "struct Node[T]:\n    next: Node[List[T]]\n\ndef main():\n    return\n",
+                Code::Type,
+                "recursive type `Node` has infinite size",
+            ),
+            (
+                "enum Tree[T]:\n    Leaf\n    Branch(Tree[List[T]])\n\ndef main():\n    return\n",
+                Code::Type,
+                "recursive type `Tree` has infinite size",
+            ),
+            (
+                "struct A[T]:\n    b: B[List[T]]\n\nstruct B[U]:\n    a: A[U]\n\ndef main():\n    return\n",
+                Code::Type,
+                "recursive type `A` has infinite size",
             ),
         ];
         for (source, code, message) in cases {

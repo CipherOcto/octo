@@ -1,0 +1,13 @@
+def vec_min(a: Vector[Int, 4], b: Vector[Int, 4]) -> Int:
+    ensures result == 0
+    return a.min(b).reduce_max()
+
+def vec_rev(v: Vector[Int, 4]) -> Int:
+    ensures result == 0
+    return v.reverse().lane(0)
+
+def main():
+    a: Vector[Int, 4] = [7, -2, 5, 0]
+    b: Vector[Int, 4] = [3, 4, -6, 9]
+    print(vec_min(a, b))
+    print(vec_rev(a))

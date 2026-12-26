@@ -302,7 +302,7 @@ fn vector_program_runs_default_and_opt_in_profiles() {
     let wasm_src = dir.path().join("vector_lib.snake");
     fs::write(
         &wasm_src,
-        "export \"C\" def vector_sum() -> Int:\n    a: Vector[Int, 4] = [1, 2, 3, 4]\n    b: Vector[Int, 4] = Vector.splat(3)\n    m: Vector[Bool, 4] = a < b\n    a[0] = 10\n    a[1] += 4\n    m[1] = False\n    return m.select(a, b).reduce_add()\n",
+        "export \"C\" def vector_sum() -> Int:\n    a: Vector[Int, 4] = [1, 2, 3, 4]\n    b: Vector[Int, 4] = Vector.splat(3)\n    m: Vector[Bool, 4] = a < b\n    a[0] = 10\n    a[1] += 4\n    m[1] = False\n    lo: Vector[Int, 4] = a.min(b)\n    hi: Vector[Int, 4] = a.max(b)\n    flipped: Vector[Int, 4] = lo.reverse().max(hi.reverse())\n    return m.select(a, b).reduce_add() + flipped.reduce_min()\n",
     )
     .expect("write vector wasm library");
     for (label, extra) in [

@@ -280,6 +280,21 @@ pub enum RValue {
         vector: Operand,
         lanes: u32,
     },
+    VectorMin {
+        lhs: Operand,
+        rhs: Operand,
+        lanes: u32,
+    },
+    VectorMax {
+        lhs: Operand,
+        rhs: Operand,
+        lanes: u32,
+    },
+    VectorReverse {
+        vector: Operand,
+        elem_ty: Ty,
+        lanes: u32,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

@@ -1,0 +1,10 @@
+def pair(a: Vector[Int, 4], b: Vector[Int, 4]) -> Vector[Int, 4]:
+    print(a.min(b))
+    return a.max(b).reverse()
+
+def main():
+    a: Vector[Int, 4] = [7, -2, 5, 0]
+    b: Vector[Int, 4] = [3, 4, -6, 9]
+    print(pair(a, b))
+    m: Vector[Bool, 4] = a < b
+    print(m.reverse())

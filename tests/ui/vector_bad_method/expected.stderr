@@ -18,7 +18,7 @@ error[E0004]: `len` expects a List, Str, or Vector, found `Int`
   help: `len` supports `List[T]`, `Str`, and `Vector[T, N]`
 error[E0003]: type `Vector[Int, 4]` has no method `bogus`
   --> tests/ui/vector_bad_method/input.snake:10:13
-  help: vector methods are `lane`, `with_lane`, `select`, `any`, `all`, `reduce_add`, `reduce_min`, `reduce_max`, and `len`
+  help: vector methods are `lane`, `with_lane`, `select`, `any`, `all`, `reduce_add`, `reduce_min`, `reduce_max`, `min`, `max`, `reverse`, and `len`
 error[E0003]: type `Vector` has no associated function `nope`
   --> tests/ui/vector_bad_method/input.snake:11:18
   help: write `Vector.splat(x)` to build a vector from a scalar

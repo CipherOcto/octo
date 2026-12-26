@@ -422,6 +422,9 @@ impl Checker<'_> {
             | Callee::VectorReduceAdd
             | Callee::VectorReduceMin
             | Callee::VectorReduceMax
+            | Callee::VectorMin
+            | Callee::VectorMax
+            | Callee::VectorReverse
             | Callee::VectorLen => {
                 for arg in args {
                     self.check_expr(arg, state, false);

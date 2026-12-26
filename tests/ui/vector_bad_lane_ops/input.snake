@@ -1,0 +1,11 @@
+def main():
+    v: Vector[Int, 4] = [1, 2, 3, 4]
+    m: Vector[Bool, 4] = v < v
+    w: Vector[Int, 3] = [1, 2, 3]
+    print(m.min(m))
+    print(m.max(m))
+    print(v.min(m))
+    print(v.max(w))
+    print(v.min())
+    print(v.max(v, v))
+    print(v.reverse(1))

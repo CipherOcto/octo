@@ -5265,3 +5265,48 @@ Solution implemented in the driver/compiler:
   declaration, and native/interpreter parity is covered by
   `vector_print_run`. A freestanding wasm32 library using `print(v)` builds
   against the trapping runtime stub.
+
+## D120 — Vector lane-wise min/max and reverse swizzle (`min`, `max`, `reverse`) — 2026-12-26 — accepted
+
+- **Motivation and surface:** complete the fixed-width vector operation set with
+  lane-wise integer min/max and lane-order reversal. `a.min(b)` and `a.max(b)`
+  accept two identical `Vector[Int, N]` values and return the lane-wise minimum
+  or maximum `Vector[Int, N]`; comparisons are pure, so there are no overflow
+  traps. Bool receivers or arguments are rejected (`E0004`, use `and`/`or` for
+  Bool lane combining), as are wrong arity and mismatched element/lane types.
+  `v.reverse()` accepts any `Vector[T, N]` (`T` = `Int` or `Bool`), takes no
+  arguments, and returns the same type with lanes in reverse order. Receiver
+  and argument evaluate once, left-to-right; vectors remain `Copy`, with no
+  drops or borrow changes.
+- **Lowering and reuse:** resolver emits HIR `Callee::VectorMin`,
+  `VectorMax`, and `VectorReverse`; lowering produces MIR
+  `RValue::VectorMin`, `VectorMax`, and `VectorReverse`. LLVM implements
+  min/max with the existing typed vector `icmp` plus `select <N x i1>` on
+  `<N x i64>` values, and `reverse()` with static `extractelement` /
+  `insertelement` shuffles into `undef`, so no typed textual-IR instruction or
+  runtime helper is added. The interpreter performs the same lane-wise
+  comparisons and lane reversal. No CLI, target, ABI, or wasm surface changes;
+  default pre-D120 IR snapshots stay byte-identical and fixtures using the new
+  operations get exact snapshots.
+- **Proof-lite / ABI:** vector min/max and reverse expressions remain outside
+  the bounded linear-integer/boolean fragment and report `unknown`; vector
+  signatures are still rejected across the C/native Rust ABI (`E0009`).
+- **Non-goals / deferred:** no Bool min/max, saturating/clamp/abs operations,
+  arbitrary swizzle/permute syntax, vector slices, `select` changes, floats or
+  tensors, or automatic vectorization.
+- **Tests:** resolver unit test covers valid min/max/reverse and rejects Bool
+  min/max, bad arity, and mismatched argument types/lanes. UI fixtures cover an
+  exact `ir_vector_min_max_reverse` IR snapshot and `vector_bad_lane_ops`
+  diagnostics. Run/oracle fixtures cover lane-wise min/max, reverse for Int and
+  Bool vectors, and evaluation order; trace and prove fixtures cover
+  interpreter logging and `unknown` proof reporting. `accel.rs` exercises the
+  new operations in its wasm profile build.
+- **Verification (measured 2026-12-26):** `cargo test --workspace` and
+  `./scripts/ci.sh clang-19 clang-20 clang-23` pass with `matrix: ok` and 115
+  compiler unit tests, 141 UI cases, 41 run cases, 54 oracle cases, 27 trace
+  cases, 103 prove cases, 32 wasm C exports, and all CLI/interop/wasm/devtool
+  suites; `snake-dev audit`, `counts --check`, `refresh --check`,
+  `cargo fmt --all -- --check`, and `git diff --check` are clean. Existing
+  pre-D120 default IR snapshots remain byte-identical; `ir_vector_min_max_reverse`
+  pins the vector `icmp`/`select` and extract/insert sequences, and
+  native/interpreter parity is covered by `vector_min_max_reverse_run`.

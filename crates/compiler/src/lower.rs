@@ -699,6 +699,42 @@ impl<'a> Lowerer<'a> {
                 });
                 self.lowered_from_temp(temp, &expr.ty)
             }
+            Callee::VectorMin | Callee::VectorMax => {
+                let lhs_lowered = self.lower_expr(&args[0], out);
+                let lhs = self.as_operand(lhs_lowered);
+                let rhs_lowered = self.lower_expr(&args[1], out);
+                let rhs = self.as_operand(rhs_lowered);
+                let Ty::Vector(_, lanes) = expr.ty.clone() else {
+                    unreachable!("resolver types vector min/max")
+                };
+                let temp = self.scoped_temp(expr.ty.clone(), expr.span);
+                out.push(Stmt::Assign {
+                    local: temp,
+                    value: if matches!(callee, Callee::VectorMin) {
+                        RValue::VectorMin { lhs, rhs, lanes }
+                    } else {
+                        RValue::VectorMax { lhs, rhs, lanes }
+                    },
+                });
+                self.lowered_from_temp(temp, &expr.ty)
+            }
+            Callee::VectorReverse => {
+                let vector_lowered = self.lower_expr(&args[0], out);
+                let vector = self.as_operand(vector_lowered);
+                let Ty::Vector(elem_ty, lanes) = expr.ty.clone() else {
+                    unreachable!("resolver types vector reverse")
+                };
+                let temp = self.scoped_temp(expr.ty.clone(), expr.span);
+                out.push(Stmt::Assign {
+                    local: temp,
+                    value: RValue::VectorReverse {
+                        vector,
+                        elem_ty: (*elem_ty).clone(),
+                        lanes,
+                    },
+                });
+                self.lowered_from_temp(temp, &expr.ty)
+            }
             Callee::Extern(extern_id) => {
                 let extern_fn = &self.program.externs[*extern_id as usize];
                 let param_tys = extern_fn.params.clone();

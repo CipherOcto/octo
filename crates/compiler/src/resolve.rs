@@ -5037,6 +5037,89 @@ impl<'a> FnCtx<'a> {
                     span,
                 })
             }
+            "min" | "max" => {
+                if args.len() != 1 {
+                    for arg in args {
+                        let _ = self.resolve_expr(arg, None);
+                    }
+                    self.diags.push(
+                        Diagnostic::new(
+                            Code::Type,
+                            span,
+                            format!("method `{method}` expects 1 argument, found {}", args.len()),
+                        )
+                        .with_hint(format!("write `a.{method}(b)`")),
+                    );
+                    return None;
+                }
+                if *elem != Ty::Int {
+                    let _ = self.resolve_expr(&args[0], None);
+                    self.diags.push(
+                        Diagnostic::new(
+                            Code::Type,
+                            receiver_hir.span,
+                            format!(
+                                "method `{method}` requires `Vector[Int, N]`, found `{}`",
+                                vector_ty.display()
+                            ),
+                        )
+                        .with_hint("call `min`/`max` on Int vectors"),
+                    );
+                    return None;
+                }
+                let other = self.resolve_expr(&args[0], Some(&vector_ty))?;
+                if other.ty != vector_ty {
+                    self.diags.push(
+                        Diagnostic::new(
+                            Code::Type,
+                            other.span,
+                            format!(
+                                "`{method}` argument has type `{}`, expected `{}`",
+                                other.ty.display(),
+                                vector_ty.display()
+                            ),
+                        )
+                        .with_hint("both vectors must have the same type"),
+                    );
+                    return None;
+                }
+                Some(hir::Expr {
+                    kind: hir::ExprKind::Call {
+                        callee: if method == "min" {
+                            Callee::VectorMin
+                        } else {
+                            Callee::VectorMax
+                        },
+                        args: vec![receiver_hir, other],
+                    },
+                    ty: vector_ty,
+                    span,
+                })
+            }
+            "reverse" => {
+                if !args.is_empty() {
+                    for arg in args {
+                        let _ = self.resolve_expr(arg, None);
+                    }
+                    self.diags.push(
+                        Diagnostic::new(
+                            Code::Type,
+                            span,
+                            format!("method `reverse` takes no arguments, found {}", args.len()),
+                        )
+                        .with_hint("write `v.reverse()`"),
+                    );
+                    return None;
+                }
+                Some(hir::Expr {
+                    kind: hir::ExprKind::Call {
+                        callee: Callee::VectorReverse,
+                        args: vec![receiver_hir],
+                    },
+                    ty: vector_ty,
+                    span,
+                })
+            }
             "select" => {
                 if args.len() != 2 {
                     for arg in args {
@@ -5101,7 +5184,7 @@ impl<'a> FnCtx<'a> {
                         format!("type `{}` has no method `{method}`", vector_ty.display()),
                     )
                     .with_hint(
-                        "vector methods are `lane`, `with_lane`, `select`, `any`, `all`, `reduce_add`, `reduce_min`, `reduce_max`, and `len`",
+                        "vector methods are `lane`, `with_lane`, `select`, `any`, `all`, `reduce_add`, `reduce_min`, `reduce_max`, `min`, `max`, `reverse`, and `len`",
                     ),
                 );
                 None
@@ -7263,6 +7346,41 @@ mod tests {
             "method `reduce_max` takes no arguments, found 1",
             "method `len` takes no arguments, found 1",
             "`len` expects a List, Str, or Vector, found `Int`",
+        ] {
+            assert!(
+                diags
+                    .iter()
+                    .any(|diag| diag.code == Code::Type && diag.message.contains(expected)),
+                "missing `{expected}` in {diags:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn resolves_vector_min_max_and_reverse_and_rejects_invalid_uses() {
+        let hir = resolve_str(
+            "def blend(a: Vector[Int, 4], b: Vector[Int, 4], m: Vector[Bool, 4]) -> Int:\n    lo = a.min(b)\n    hi = a.max(b)\n    lo = lo.reverse()\n    hi = hi.reverse()\n    mr = m.reverse()\n    print(mr)\n    return lo.reduce_max() + hi.reduce_min()\n\ndef main():\n    a: Vector[Int, 4] = [1, 2, 3, 4]\n    b: Vector[Int, 4] = [4, 3, 2, 1]\n    m: Vector[Bool, 4] = a < b\n    print(blend(a, b, m))\n",
+        )
+        .unwrap();
+        let blend = hir
+            .functions
+            .iter()
+            .find(|function| function.name == "blend")
+            .expect("blend function");
+        assert_eq!(blend.ret_ty, Ty::Int);
+
+        let diags = resolve_str(
+            "def main():\n    v: Vector[Int, 4] = [1, 2, 3, 4]\n    m: Vector[Bool, 4] = v < v\n    w: Vector[Int, 3] = [1, 2, 3]\n    print(m.min(m))\n    print(m.max(m))\n    print(v.min(m))\n    print(v.max(w))\n    print(v.min())\n    print(v.max(v, v))\n    print(v.reverse(1))\n",
+        )
+        .unwrap_err();
+        for expected in [
+            "method `min` requires `Vector[Int, N]`",
+            "method `max` requires `Vector[Int, N]`",
+            "`min` argument has type `Vector[Bool, 4]`, expected `Vector[Int, 4]`",
+            "`max` argument has type `Vector[Int, 3]`, expected `Vector[Int, 4]`",
+            "method `min` expects 1 argument, found 0",
+            "method `max` expects 1 argument, found 2",
+            "method `reverse` takes no arguments, found 1",
         ] {
             assert!(
                 diags

@@ -1090,6 +1090,82 @@ impl<'a> Interpreter<'a> {
                     None => Ok(Value::None),
                 }
             }
+            RValue::VectorMin { lhs, rhs, lanes } => {
+                let lhs_value = self.eval_operand(lhs, env)?;
+                let rhs_value = self.eval_operand(rhs, env)?;
+                let (
+                    Value::Vector {
+                        values: lhs_lanes, ..
+                    },
+                    Value::Vector {
+                        values: rhs_lanes, ..
+                    },
+                ) = (lhs_value, rhs_value)
+                else {
+                    return Ok(Value::None);
+                };
+                if lhs_lanes.len() != *lanes as usize || rhs_lanes.len() != *lanes as usize {
+                    return Ok(Value::None);
+                }
+                let mut values = Vec::with_capacity(*lanes as usize);
+                for (a, b) in lhs_lanes.iter().zip(rhs_lanes.iter()) {
+                    let (Value::Int(a), Value::Int(b)) = (a, b) else {
+                        return Ok(Value::None);
+                    };
+                    values.push(Value::Int((*a).min(*b)));
+                }
+                Ok(Value::Vector {
+                    elem: Ty::Int,
+                    values,
+                })
+            }
+            RValue::VectorMax { lhs, rhs, lanes } => {
+                let lhs_value = self.eval_operand(lhs, env)?;
+                let rhs_value = self.eval_operand(rhs, env)?;
+                let (
+                    Value::Vector {
+                        values: lhs_lanes, ..
+                    },
+                    Value::Vector {
+                        values: rhs_lanes, ..
+                    },
+                ) = (lhs_value, rhs_value)
+                else {
+                    return Ok(Value::None);
+                };
+                if lhs_lanes.len() != *lanes as usize || rhs_lanes.len() != *lanes as usize {
+                    return Ok(Value::None);
+                }
+                let mut values = Vec::with_capacity(*lanes as usize);
+                for (a, b) in lhs_lanes.iter().zip(rhs_lanes.iter()) {
+                    let (Value::Int(a), Value::Int(b)) = (a, b) else {
+                        return Ok(Value::None);
+                    };
+                    values.push(Value::Int((*a).max(*b)));
+                }
+                Ok(Value::Vector {
+                    elem: Ty::Int,
+                    values,
+                })
+            }
+            RValue::VectorReverse {
+                vector,
+                elem_ty,
+                lanes,
+            } => {
+                let vector_value = self.eval_operand(vector, env)?;
+                let Value::Vector { mut values, .. } = vector_value else {
+                    return Ok(Value::None);
+                };
+                if values.len() != *lanes as usize {
+                    return Ok(Value::None);
+                }
+                values.reverse();
+                Ok(Value::Vector {
+                    elem: elem_ty.clone(),
+                    values,
+                })
+            }
             RValue::Call { callee, args, .. } => self.eval_call(callee, args, function, env, depth),
             RValue::Print { arg } => {
                 let value = self.eval_operand(arg, env)?;
@@ -1312,6 +1388,9 @@ impl<'a> Interpreter<'a> {
             | Callee::VectorReduceAdd
             | Callee::VectorReduceMin
             | Callee::VectorReduceMax
+            | Callee::VectorMin
+            | Callee::VectorMax
+            | Callee::VectorReverse
             | Callee::VectorLen => {
                 unreachable!("vector builtins lower to dedicated MIR rvalues")
             }

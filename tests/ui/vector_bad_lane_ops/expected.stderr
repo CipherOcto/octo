@@ -1,0 +1,21 @@
+error[E0004]: method `min` requires `Vector[Int, N]`, found `Vector[Bool, 4]`
+  --> tests/ui/vector_bad_lane_ops/input.snake:5:11
+  help: call `min`/`max` on Int vectors
+error[E0004]: method `max` requires `Vector[Int, N]`, found `Vector[Bool, 4]`
+  --> tests/ui/vector_bad_lane_ops/input.snake:6:11
+  help: call `min`/`max` on Int vectors
+error[E0004]: `min` argument has type `Vector[Bool, 4]`, expected `Vector[Int, 4]`
+  --> tests/ui/vector_bad_lane_ops/input.snake:7:17
+  help: both vectors must have the same type
+error[E0004]: `max` argument has type `Vector[Int, 3]`, expected `Vector[Int, 4]`
+  --> tests/ui/vector_bad_lane_ops/input.snake:8:17
+  help: both vectors must have the same type
+error[E0004]: method `min` expects 1 argument, found 0
+  --> tests/ui/vector_bad_lane_ops/input.snake:9:13
+  help: write `a.min(b)`
+error[E0004]: method `max` expects 1 argument, found 2
+  --> tests/ui/vector_bad_lane_ops/input.snake:10:13
+  help: write `a.max(b)`
+error[E0004]: method `reverse` takes no arguments, found 1
+  --> tests/ui/vector_bad_lane_ops/input.snake:11:13
+  help: write `v.reverse()`

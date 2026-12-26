@@ -5223,6 +5223,61 @@ impl Codegen<'_> {
         }
     }
 
+    fn emit_vector_min_max(&mut self, lhs: &str, rhs: &str, lanes: u32, want_min: bool) -> Val {
+        let vec_ty = Type::vector(lanes, Type::I64);
+        let mask_ty = Type::vector(lanes, Type::I1);
+        let mask = self.new_temp();
+        self.ins(Instruction::icmp(
+            mask.clone(),
+            if want_min { CmpPred::Slt } else { CmpPred::Sgt },
+            vec_ty.clone(),
+            Value::from(lhs.to_string()),
+            Value::from(rhs.to_string()),
+        ));
+        let result = self.new_temp();
+        self.ins(Instruction::select_typed(
+            result.clone(),
+            mask_ty,
+            Value::from(mask),
+            vec_ty,
+            Value::from(lhs.to_string()),
+            Value::from(rhs.to_string()),
+        ));
+        Val {
+            ty: Ty::Vector(Box::new(Ty::Int), lanes),
+            value: result,
+        }
+    }
+
+    fn emit_vector_reverse(&mut self, vector: &str, elem: &Ty, lanes: u32) -> Val {
+        let vec_ty = vector_ir_type(elem, lanes);
+        let elem_ty = vector_elem_ir_type(elem);
+        let mut current = Value::Undef;
+        for lane in 0..lanes {
+            let source = self.new_temp();
+            self.ins(Instruction::extract_element(
+                source.clone(),
+                vec_ty.clone(),
+                Value::from(vector.to_string()),
+                lanes - 1 - lane,
+            ));
+            let next = self.new_temp();
+            self.ins(Instruction::insert_element(
+                next.clone(),
+                vec_ty.clone(),
+                current,
+                elem_ty.clone(),
+                Value::from(source),
+                lane,
+            ));
+            current = Value::from(next);
+        }
+        Val {
+            ty: Ty::Vector(Box::new(elem.clone()), lanes),
+            value: current.to_string(),
+        }
+    }
+
     fn emit_print_vector(&mut self, value: &Val, elem: &Ty, lanes: u32) {
         let vec_ty = vector_ir_type(elem, lanes);
         let arr_ty = Type::array(lanes as usize, Type::I64);
@@ -5515,6 +5570,24 @@ impl Codegen<'_> {
             RValue::VectorReduceMax { vector, lanes } => {
                 let vector_val = self.emit_operand(vector, function);
                 Some(self.emit_vector_reduce_min_max(&vector_val.value, *lanes, false))
+            }
+            RValue::VectorMin { lhs, rhs, lanes } => {
+                let lhs_val = self.emit_operand(lhs, function);
+                let rhs_val = self.emit_operand(rhs, function);
+                Some(self.emit_vector_min_max(&lhs_val.value, &rhs_val.value, *lanes, true))
+            }
+            RValue::VectorMax { lhs, rhs, lanes } => {
+                let lhs_val = self.emit_operand(lhs, function);
+                let rhs_val = self.emit_operand(rhs, function);
+                Some(self.emit_vector_min_max(&lhs_val.value, &rhs_val.value, *lanes, false))
+            }
+            RValue::VectorReverse {
+                vector,
+                elem_ty,
+                lanes,
+            } => {
+                let vector_val = self.emit_operand(vector, function);
+                Some(self.emit_vector_reverse(&vector_val.value, elem_ty, *lanes))
             }
             RValue::Call {
                 callee,
@@ -6676,6 +6749,9 @@ impl Codegen<'_> {
             | Callee::VectorReduceAdd
             | Callee::VectorReduceMin
             | Callee::VectorReduceMax
+            | Callee::VectorMin
+            | Callee::VectorMax
+            | Callee::VectorReverse
             | Callee::VectorLen => {
                 unreachable!("vector builtins lower to dedicated MIR rvalues")
             }

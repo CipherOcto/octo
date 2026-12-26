@@ -1,0 +1,8 @@
+def main():
+    a: Vector[Int, 4] = [7, -2, 5, 0]
+    b: Vector[Int, 4] = [3, 4, -6, 9]
+    print(a.min(b))
+    print(a.max(b))
+    print(a.reverse())
+    m: Vector[Bool, 4] = a < b
+    print(m.reverse())

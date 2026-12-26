@@ -539,7 +539,7 @@ impl Checker<'_> {
                 self.check_expr(lhs, state, false);
                 self.check_expr(rhs, state, false);
             }
-            ExprKind::Call { callee, args } => {
+            ExprKind::Call { callee, args, .. } => {
                 self.check_call(callee, args, state);
             }
             ExprKind::ReverseCall {

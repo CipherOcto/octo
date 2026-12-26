@@ -317,7 +317,7 @@ impl<'a> Lowerer<'a> {
                 });
                 self.lowered_from_temp(temp, &ty)
             }
-            ExprKind::Call { callee, args } => self.lower_call(callee, args, expr, out),
+            ExprKind::Call { callee, args, .. } => self.lower_call(callee, args, expr, out),
             ExprKind::ReverseCall {
                 callee,
                 receiver,

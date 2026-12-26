@@ -222,10 +222,16 @@ def main():
   concrete functions (`name[Type, ...]`, symbols `<template_symbol>__<mangle>`)
   with depth/instance budgets. D122 adds generic instance methods and
   associated functions on concrete user structs/enums through the same
-  inference/monomorphization pipeline. Generic structs/enums, generic operator
-  methods, explicit call-site type arguments, traits/bounds, and generic
-  exports remain deferred; current status and forward-engineering guardrails
-  are recorded in D106, and the post-M4 order is in D107.
+  inference/monomorphization pipeline. D123 adds explicit call-site type
+  arguments in square brackets immediately before call parentheses
+  (`f[Int, Str](args)`, `value.method[Int](args)`,
+  `Type.name[Int](args)`): the list supplies every declared type parameter in
+  declaration order (no partial/mixed lists), resolves in the current type
+  scope including enclosing type parameters, and is carried on HIR calls so
+  monomorphization instantiates calls whose type parameter is otherwise
+  uninferable. Generic structs/enums, generic operator methods, traits/bounds,
+  and generic exports remain deferred; current status and forward-engineering
+  guardrails are recorded in D106, and the post-M4 order is in D107.
 - Fixed-width SIMD vectors (D114): `Vector[T, N]` with element type `Int` or
   `Bool` and literal lane count `1 <= N <= 16` (invalid element types/lane
   counts are `E0004`). Vectors are `Copy` inline values, usable in locals,
@@ -799,7 +805,7 @@ source(s) + imports/prelude
   → lexer (INDENT/DEDENT, reject mixed tabs/spaces, source-tagged spans)
   → AST (per-file modules + direct import edges, D109)
   → name resolution + type checking (per-module visible scopes, contracts, invariants, tests, asserts)
-  → monomorphization of generic functions and members (D111/D122)
+  → monomorphization of generic functions and members (D111/D122/D123)
   → typed HIR (concrete)
   → ownership/borrow checking
   → owner lowering (moves, temporaries, explicit drops, runtime Check stmts)
@@ -1540,10 +1546,10 @@ Resolved as post-M4 direction (rationale in `docs/decisions.md`):
   mangling are implemented in D109, separate compilation/module object
   caching for multi-module native executables is implemented in D110, and
   generic functions with resolver-time monomorphization are implemented in
-  D111 and generic instance methods/associated functions on concrete
-  structs/enums in D122 (concrete HIR feeds borrowing, drops, MIR,
-  interpreter, proof-lite, and LLVM unchanged; template contract spans/text
-  are preserved).
+  D111, generic instance methods/associated functions on concrete
+  structs/enums in D122, and explicit call-site type arguments in D123
+  (concrete HIR feeds borrowing, drops, MIR, interpreter, proof-lite, and LLVM
+  unchanged; template contract spans/text are preserved).
 - D112 records the staged acceleration direction and implements its first
   slice: central target/CPU/optimization profiles (`--opt`/`--cpu` on
   `build`/`run`, cache-isolated flags, unchanged default dev/wasm flags) and
@@ -1582,10 +1588,10 @@ Still open for later milestones:
 - Per-module object caching/separation beyond native executables (libraries,
   wasm32, generated crates, `emit`), plus qualified module paths, re-exports,
   and field visibility.
-- Generic structs/enums, generic operator methods, explicit call-site type
-  arguments, trait bounds, and generic exports/native ABI signatures
-  (generic functions are implemented in D111 and generic methods/associated
-  functions in D122; D106 guardrails still apply).
+- Generic structs/enums, generic operator methods, trait bounds, and generic
+  exports/native ABI signatures (generic functions are implemented in D111,
+  generic methods/associated functions in D122, and explicit call-site type
+  arguments in D123; D106 guardrails still apply).
 - Higher staged meta-programming levels (D107; level 1 pure compile-time
   constants is implemented in D113; reflection/derive, quote/splice, and
   syntax blocks need new decisions and measurement evidence).

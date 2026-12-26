@@ -1,0 +1,38 @@
+module app
+
+struct Box:
+    v: Int
+
+enum Crate:
+    Full
+
+def Box.get[T](self: ref Box, x: T) -> T:
+    return x
+
+def Box.pick(self: ref Box, x: Int) -> Int:
+    return x
+
+def Box.count() -> Int:
+    return 1
+
+def add(a: Int, b: Int) -> Int:
+    return a + b
+
+def id[T](x: T) -> T:
+    return x
+
+def main():
+    print(add[Int](1, 2))
+    print(id[Int, Bool](1))
+    print(id[None](1))
+    print(id[Missing](1))
+    print(id[Bool](1))
+    b = Box(1)
+    print(b.get[Int, Bool](1))
+    print(b.pick[Int](1))
+    print(Box.count[Int]())
+    print(Crate.Full[Int]())
+    v: Vector[Int, 4] = Vector.splat(0)
+    print(v.len[Int]())
+    print(Vector.splat[Int](1))
+    print(b.clone[Int]())

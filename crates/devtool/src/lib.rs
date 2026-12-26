@@ -346,15 +346,28 @@ fn outline_expr_prec(expr: &Expr, min_prec: u8) -> String {
                 .iter()
                 .map(|arg| outline_expr_prec(arg, 0))
                 .collect();
-            format!("{}({})", call.callee, args.join(", "))
+            let callee = if call.type_args.is_empty() {
+                call.callee.clone()
+            } else {
+                let type_args: Vec<String> = call.type_args.iter().map(outline_type).collect();
+                format!("{}[{}]", call.callee, type_args.join(", "))
+            };
+            format!("{callee}({})", args.join(", "))
         }
         Expr::MethodCall {
             receiver,
             method,
+            type_args,
             args,
             ..
         } => {
             let args: Vec<String> = args.iter().map(|arg| outline_expr_prec(arg, 0)).collect();
+            let method = if type_args.is_empty() {
+                method.clone()
+            } else {
+                let type_args: Vec<String> = type_args.iter().map(outline_type).collect();
+                format!("{method}[{}]", type_args.join(", "))
+            };
             format!(
                 "{}.{}({})",
                 outline_expr_prec(receiver, 6),
@@ -844,5 +857,21 @@ mod tests {
         assert!(err.contains(COUNTS_BEGIN));
         let err = replace_counts_block(COUNTS_BEGIN, "block").unwrap_err();
         assert!(err.contains(COUNTS_END));
+    }
+
+    #[test]
+    fn outline_expr_prints_explicit_call_type_arguments() {
+        let source = "def main():\n    f[Int](1)\n    value.method[List[Int]](2)\n";
+        let tokens = lexer::lex(source).expect("lexes");
+        let program = parser::parse(&tokens).expect("parses");
+        let body = &program.functions[0].body;
+        let ast::Stmt::Expr(first) = &body[0] else {
+            panic!("expected expression statement");
+        };
+        assert_eq!(outline_expr_prec(first, 0), "f[Int](1)");
+        let ast::Stmt::Expr(second) = &body[1] else {
+            panic!("expected expression statement");
+        };
+        assert_eq!(outline_expr_prec(second, 0), "value.method[List[Int]](2)");
     }
 }

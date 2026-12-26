@@ -1,0 +1,21 @@
+struct Box:
+    v: Int
+
+def Box.pick[T](self: ref Box, x: T, y: T) -> T:
+    requires True
+    ensures True
+    return x
+
+def Box.make[T](x: T) -> T:
+    ensures True
+    return x
+
+def tag[T]() -> Int:
+    ensures True
+    return 3
+
+def main():
+    b = Box(1)
+    print(b.pick[Int](1, 2))
+    print(Box.make[Str]("a" + ""))
+    print(tag[Int]())

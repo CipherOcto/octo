@@ -5424,3 +5424,76 @@ Solution implemented in the driver/compiler:
   pre-D122 default IR snapshots remain byte-identical; `ir_generic_methods`
   pins the monomorphized member symbols, and native/interpreter parity across
   a two-module program is covered by `generic_methods_run`.
+
+## D123 — Explicit call-site type arguments — 2026-12-26 — accepted
+
+- **Motivation and surface:** let generic callers choose type arguments
+  explicitly instead of relying only on argument/expected-result inference
+  (`D111`/`D122`). Explicit type arguments are written in square brackets
+  immediately before the call parentheses on the callee:
+  `f[Int, Str](args)` for top-level generic functions,
+  `value.method[Int](args)` for generic instance methods, and
+  `Type.name[Int](args)` for generic associated functions. The list supplies
+  every declared type parameter of that generic callee in declaration order;
+  partial lists and mixed explicit/inferred forms are not supported. Type
+  arguments are type annotations resolved in the current type scope
+  (including enclosing generic-function type parameters), must not be `None`
+  or references, and resolve concrete types through the normal type
+  annotation rules (`List[T]`, `Option[T]`, `Result[T, E]`, `Vector[T, N]`,
+  structs, enums, scalars). Inferred calls keep their existing syntax and
+  behavior.
+- **Parsing and ambiguity:** in expression positions, `Name[...](` after an
+  identifier is parsed as explicit call type arguments only when the
+  matching `]` is immediately followed by `(`; otherwise `xs[i]` remains
+  ordinary list/vector indexing. The same lookahead applies after
+  `.member` for method/associated calls. The AST `Call` and `MethodCall`
+  nodes carry the optional type-argument list; the canonical formatter keeps
+  the tokens unchanged, and the `snake-dev` outline expression printer keeps
+  the bracket list (covered by an `outline_expr_prec` unit test).
+- **Resolution and monomorphization:** explicit type arguments build the
+  substitution directly (after checking count/types), then the existing
+  `resolve_generic_arg` unifies each argument against the substituted
+  parameter type and `finish_generic_call` computes the result type; there is
+  no inference from the expected result when explicit arguments are given.
+  Resolver-time monomorphization reuses the D111 `(template, type args)`
+  instance cache, symbols, and depth/instance budgets; HIR `ExprKind::Call`
+  carries the explicit type list so an explicit call such as
+  `tag[Int]()` (where `T` appears in neither parameters nor result) still
+  instantiates deterministically. Monomorphization substitutes any enclosing
+  function type parameters in the explicit list before emitting the concrete
+  instance and leaves downstream stages unchanged.
+- **Diagnostics and limits:** wrong explicit type-argument count is `E0004`
+  (`generic function/method/associated function ... expects N type
+  arguments, found M`); explicit type arguments on a non-generic function,
+  method, associated function, struct/enum constructor, variant, extern,
+  builtin (`print`/`len`/`parallel_map`/`Some`/`Ok`/`Err`/`None`/`main`), or
+  vector method/`Vector.splat`/`.clone()` are `E0004` with a
+  remove-the-brackets hint; `None`/unknown type arguments are `E0004`;
+  explicit/inferred argument conflicts remain `E0004`. The uninferable
+  generic hint now mentions explicit type arguments as an option. Generic
+  structs/enums, generic operator methods, explicit type arguments on
+  `parallel_map` workers, and partial/mixed type-argument lists remain
+  rejected.
+- **Non-goals / deferred:** generic structs/enums (including generic
+  constructors and receiver types), generic operator methods, partial type
+  arguments, explicit type arguments on exports/externs/ABI signatures,
+  traits/bounds, defaults/wildcards, const generics, and higher staged
+  meta-programming.
+- **Tests:** resolver unit test covers explicit function/method/associated
+  calls, enclosing type-parameter passing, monomorphized explicit-only
+  instantiations, and rejection diagnostics; parser coverage covers the
+  bracket/call lookahead and index ambiguity. UI `ir_generic_type_args` is
+  an exact IR snapshot; `generic_type_args_bad` pins diagnostics. Run/oracle
+  fixtures cover explicit and inferred calls, trace and prove fixtures cover
+  interpreter parity and contract reporting, and formatter/devtool coverage
+  keeps tokens and outline output intact.
+- **Verification (measured 2026-12-26):** `cargo test --workspace` and
+  `./scripts/ci.sh clang-19 clang-20 clang-23` pass with `matrix: ok` and 119
+  compiler unit tests, 145 UI cases, 44 run cases, 57 oracle cases, 30 trace
+  cases, 106 prove cases, 32 wasm C exports, and all
+  CLI/interop/wasm/devtool suites; `snake-dev audit`, `counts --check`,
+  `refresh --check`, `cargo fmt --all -- --check`, and `git diff --check` are
+  clean. Existing pre-D123 default IR snapshots remain byte-identical;
+  `ir_generic_type_args` pins the monomorphized explicit-call and method/
+  associated symbols, and native/interpreter parity across a two-module
+  program is covered by `generic_type_args_run`.

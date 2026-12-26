@@ -1131,7 +1131,7 @@ fn eval_expr(
         ExprKind::Int(value) => Some(Sym::Int(Lin::constant(*value as i128))),
         ExprKind::Bool(value) => Some(Sym::Bool(BF::Const(*value))),
         ExprKind::Local(id) => env.get(&(*id as u32)).cloned(),
-        ExprKind::Call { callee, args } => {
+        ExprKind::Call { callee, args, .. } => {
             if matches!(callee, Callee::Len) && args.len() == 1 {
                 return match eval_expr(&args[0], env, bounds, fresh)? {
                     Sym::List(list) => Some(Sym::Int(list.len)),
@@ -2278,7 +2278,7 @@ impl<'a> ExecCtx<'a> {
             Stmt::Expr(expr) => {
                 let mut normal = Vec::new();
                 let harmless = match &expr.kind {
-                    ExprKind::Call { callee, args } => {
+                    ExprKind::Call { callee, args, .. } => {
                         matches!(callee, Callee::Print | Callee::Len)
                             && args.iter().all(expr_has_no_user_call)
                     }
@@ -2766,7 +2766,7 @@ fn expr_has_no_user_call(expr: &Expr) -> bool {
         ExprKind::Binary { lhs, rhs, .. } => {
             expr_has_no_user_call(lhs) && expr_has_no_user_call(rhs)
         }
-        ExprKind::Call { callee, args } => {
+        ExprKind::Call { callee, args, .. } => {
             matches!(callee, Callee::Print | Callee::Len) && args.iter().all(expr_has_no_user_call)
         }
         ExprKind::ReverseCall { .. } | ExprKind::ShortCircuitReverseCall { .. } => false,

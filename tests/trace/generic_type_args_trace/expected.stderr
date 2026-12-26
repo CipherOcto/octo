@@ -1,0 +1,19 @@
+call main() | locals: (none)
+  call tag[Int]() | locals: (none)
+  return 3 | locals: (none)
+print 3
+  call tag[Bool]() | locals: (none)
+  return 3 | locals: (none)
+print 3
+  call id[Int](4) | locals: x=4
+  return 4 | locals: x=4
+print 4
+assign b = Box(1) | locals: b=Box(1)
+  call Box.get[Str](Box(1), "k") | locals: self=Box(1), x="k"
+  return "k" | locals: self=Box(1)
+print "k"
+  call Box.only[Int]() | locals: (none)
+  return None | locals: (none)
+assign o = None | locals: b=Box(1), o=None
+print -1
+return | locals: b=Box(1), o=None

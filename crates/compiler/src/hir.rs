@@ -478,6 +478,9 @@ pub enum ExprKind {
     },
     Call {
         callee: Callee,
+        /// Explicit call-site type arguments in declaration order; empty for
+        /// inferred calls. Consumed by monomorphization, empty afterwards.
+        type_args: Vec<Ty>,
         args: Vec<Expr>,
     },
     /// Reverse operator call `lhs op rhs` desugared to

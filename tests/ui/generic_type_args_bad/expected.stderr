@@ -1,0 +1,36 @@
+error[E0004]: function `add` does not take type arguments
+  --> tests/ui/generic_type_args_bad/input.snake:25:11
+  help: remove the `[...]` type arguments
+error[E0004]: generic function `id` expects 1 type argument, found 2
+  --> tests/ui/generic_type_args_bad/input.snake:26:11
+  help: pass every type parameter in declaration order
+error[E0004]: None cannot be used as a type argument
+  --> tests/ui/generic_type_args_bad/input.snake:27:14
+  help: use a value type
+error[E0004]: unknown type `Missing`
+  --> tests/ui/generic_type_args_bad/input.snake:28:14
+  help: expected `Int`, `Bool`, `Str`, `None`, `List[T]`, `Option[T]`, `Result[T, E]`, a struct, or an enum
+error[E0004]: argument of `id` must be `Bool`, found `Int`
+  --> tests/ui/generic_type_args_bad/input.snake:29:20
+  help: no implicit conversions
+error[E0004]: generic method `Box.get` expects 1 type argument, found 2
+  --> tests/ui/generic_type_args_bad/input.snake:31:13
+  help: pass every type parameter in declaration order
+error[E0004]: method `Box.pick` does not take type arguments
+  --> tests/ui/generic_type_args_bad/input.snake:32:13
+  help: remove the `[...]` type arguments
+error[E0004]: associated function `Box.count` does not take type arguments
+  --> tests/ui/generic_type_args_bad/input.snake:33:15
+  help: remove the `[...]` type arguments
+error[E0004]: variant `Crate.Full` does not take type arguments
+  --> tests/ui/generic_type_args_bad/input.snake:34:17
+  help: remove the `[...]` type arguments
+error[E0004]: vector method `len` does not take type arguments
+  --> tests/ui/generic_type_args_bad/input.snake:36:13
+  help: remove the `[...]` type arguments
+error[E0004]: `Vector.splat` does not take type arguments
+  --> tests/ui/generic_type_args_bad/input.snake:37:18
+  help: remove the `[...]` type arguments
+error[E0004]: `.clone()` does not take type arguments
+  --> tests/ui/generic_type_args_bad/input.snake:38:13
+  help: remove the `[...]` type arguments

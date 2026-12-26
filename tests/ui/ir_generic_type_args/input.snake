@@ -1,0 +1,37 @@
+module app
+
+struct Box:
+    v: Int
+
+enum Crate:
+    Full
+
+def Box.get[T](self: ref Box, x: T) -> T:
+    return x
+
+def Box.only[T]() -> Option[T]:
+    return None
+
+def Crate.value[T](self: ref Crate, x: T) -> T:
+    return x
+
+def tag[T]() -> Int:
+    return 7
+
+def id[T](x: T) -> T:
+    return x
+
+def main():
+    print(tag[Int]())
+    print(tag[Bool]())
+    print(id[Int](4))
+    b = Box(1)
+    print(b.get[Bool](True))
+    o = Box.only[Int]()
+    match o:
+        case Some(v):
+            print(v)
+        case None:
+            print(-1)
+    c = Crate.Full()
+    print(c.value[Int](9))

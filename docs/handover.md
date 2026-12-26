@@ -81,9 +81,11 @@ reductions (`len(v)`, `v.len()`, `reduce_min`, `reduce_max`, D118),
 synchronized vector printing (`print(v)`, D119), lane-wise vector
 `min`/`max` plus `reverse()` swizzles (D120), and an optional immutable `Int`
 context argument for `parallel_map` workers (D121), and generic instance
-methods/associated functions on concrete structs/enums (D122).**
+methods/associated functions on concrete structs/enums (D122), and explicit
+call-site type arguments for generic functions/methods/associated functions
+(D123).**
 All three Clang legs were last re-measured green on the Ubuntu 20.04 host
-after D122 with `clang-19` 19.1.7, `clang-20` 20.1.8 / `clang-23` 23.1.9 from
+after D123 with `clang-19` 19.1.7, `clang-20` 20.1.8 / `clang-23` 23.1.9 from
 apt.llvm.org focal and the same full workspace suite
 (`./scripts/ci.sh clang-19 clang-20 clang-23`); see `docs/ci-matrix.md`.
 The compiler handles the core typed
@@ -106,11 +108,13 @@ host-compatible runtime archive, and native Rust ABI interop through
 from the same textual IR (`--library --target wasm32-unknown-unknown`). It
 compiles natively via textual LLVM IR and also runs on a MIR trace/oracle
 interpreter. See `docs/decisions.md` for the decision audit trail
-(D001–D122). Repository invariants are checked by the std-only `snake-dev`
+(D001–D123). Repository invariants are checked by the std-only `snake-dev`
 workspace tool (`refresh`, `counts`, `audit`, `outline`; D105/D113). Top-level generic
 functions with monomorphization are implemented in D111; generic instance
 methods and associated functions on concrete structs/enums are implemented in
-D122; generic structs/enums and traits remain future work (D106/D107).
+D122; explicit call-site type arguments (`f[Int](...)`, `x.m[Int](...)`,
+`Type.f[Int](...)`) are implemented in D123; generic structs/enums and traits
+remain future work (D106/D107).
 D113 implements D107 Meta Level 1: pure top-level `const`/`pub const`
 declarations over scalar `Int`/`Bool`/`Str` values with checked resolver-time
 evaluation and literal inlining, prelude-as-source
@@ -136,9 +140,10 @@ D119 adds synchronized vector printing (`print(v)`); D120 adds lane-wise
 vector `min`/`max` for Int vectors and the `reverse()` lane-order swizzle;
 D121 adds an optional immutable `Int` context argument to `parallel_map`
 workers; D122 adds generic instance methods and associated functions on
-concrete user structs/enums. Wider execution-parallelism and GPU/Burn-style
-acceleration remain staged behind later decisions
-(D112/D114/D115/D116/D117/D118/D119/D120/D121/D122).
+concrete user structs/enums; D123 adds explicit call-site type arguments for
+generic functions, methods, and associated functions. Wider
+execution-parallelism and GPU/Burn-style acceleration remain staged behind
+later decisions (D112/D114/D115/D116/D117/D118/D119/D120/D121/D122/D123).
 
 ## Where we left off
 
@@ -1279,24 +1284,28 @@ typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
   work end-to-end. Generic templates are checked with `Ty::Param`, then
   monomorphized at the end of resolution in `crates/compiler/src/mono.rs`
   into concrete HIR with reusable `name[Type, ...]` functions and
-  `<template_symbol>__<mangle>` symbols (depth 16 / 256 instances). Generic
-  structs/enums, generic operator methods, explicit call-site type arguments,
-  and trait bounds remain deferred; user struct/enum type arguments still
-  report “type `X` does not take type arguments” with the “generic structs and
-  enums are not supported yet” hint (`crates/compiler/src/resolve.rs`).
-  UI/resolver fixtures cover generic member/export/main/duplicate/conflict/
-  uninferable/depth/ABI rejection plus exact IR symbols.
+  `<template_symbol>__<mangle>` symbols (depth 16 / 256 instances). D123 adds
+  explicit call-site type arguments (`f[Int](...)`, `value.method[Int](...)`,
+  `Type.name[Int](...)`) that build the monomorphization substitution directly
+  and are carried on HIR calls through `mono.rs`. Generic structs/enums,
+  generic operator methods, and trait bounds remain deferred; user
+  struct/enum type arguments still report “type `X` does not take type
+  arguments” with the “generic structs and enums are not supported yet” hint
+  (`crates/compiler/src/resolve.rs`). UI/resolver fixtures cover generic
+  member/export/main/duplicate/conflict/uninferable/depth/ABI rejection plus
+  exact IR symbols and explicit type-argument diagnostics.
 - **Meta-programming today:** no language-level macros, `comptime`/const
   evaluation, reflection, derives, or syntax extensions; this remains a
   prototype non-goal. `snake-dev` (D105) is repository development tooling,
   not user meta-programming; `docs/research-notes.md` has no craftkit/meta
   section and D105 is the recorded survey outcome.
-- **Future goal:** generic structs/enums, generic operator methods, explicit
-  call-site type arguments, and traits/bounds (the first slice of top-level
-  generic functions and monomorphization is D111 and generic member methods/
-  associated functions are D122; later slices need their own decisions
-  covering inference/substitution, ownership/operator/method behavior,
-  interpreter/proof-lite behavior, ABI rules, and tests).
+- **Future goal:** generic structs/enums, generic operator methods, and
+  traits/bounds (the first slice of top-level generic functions and
+  monomorphization is D111, generic member methods/associated functions are
+  D122, and explicit call-site type arguments are D123; later slices need
+  their own decisions covering inference/substitution,
+  ownership/operator/method behavior, interpreter/proof-lite behavior, ABI
+  rules, and tests).
   Language-level meta-programming remains non-goal unless a new decision
   chooses a bounded mechanism; keep repository automation in `snake-dev`.
 - **Forward-engineering guardrails (avoid wasted effort):** centralize
@@ -1327,7 +1336,8 @@ typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
   symbol identity/mangling, visibility/imports, and module object caching
   (implemented in D109/D110); (2) user-defined generics and monomorphization
   under D106 (first slice implemented in D111; generic methods/associated
-  functions implemented in D122; generic structs/enums and traits remain).
+  functions implemented in D122; explicit call-site type arguments implemented
+  in D123; generic structs/enums and traits remain).
 - **Meta-programming:** tracked as a gated future direction, not an
   implemented feature. Prerequisites include module/stable declaration
   identities, a deterministic budgeted/capability-limited typed evaluator,
@@ -1341,9 +1351,10 @@ typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
 - **Next action:** the typed textual LLVM IR substrate was implemented in
   D108, named modules/visibility/stable symbols in D109, separate compilation
   with module object caching for multi-module native executables in D110,
-  generic functions with monomorphization in D111, and generic instance
-  methods/associated functions in D122 (see below). Remaining generics work
-  (generic structs/enums, traits) and staged
+  generic functions with monomorphization in D111, generic instance
+  methods/associated functions in D122, and explicit call-site type arguments
+  in D123 (see below). Remaining generics work (generic structs/enums, traits)
+  and staged
   meta-programming need their own recorded decisions and tests. Do not start
   them without those decisions.
 
@@ -1475,10 +1486,10 @@ typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
   `generic_depth_limit`, `generic_user_type_args`, exact IR snapshot
   `ir_generics`; run `generic_functions`/`generic_modules`, oracle
   `generic_functions`, trace `generic_functions`, prove `generic_contract`.
-- **Deferred:** generic structs/enums/methods/associated functions, explicit
-  call-site type arguments, traits/bounds, generic operators on substituted
-  types, and generic C/native ABI signatures. (D122 implements generic
-  instance methods and associated functions on concrete structs/enums.)
+- **Deferred:** generic structs/enums, traits/bounds, generic operators on
+  substituted types, and generic C/native ABI signatures. (D122 implements
+  generic instance methods and associated functions on concrete structs/enums;
+  D123 implements explicit call-site type arguments.)
 
 ### Generic instance methods and associated functions (D122)
 
@@ -1489,7 +1500,8 @@ typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
   nested built-ins, and `ref`/`mut ref` parameters. Generic operator methods
   are rejected (`E0003`). Inference comes from value/ref arguments and the
   expected result type; uninferable/conflicting calls report `E0003`/`E0004`;
-  generic members remain internal with no explicit call-site type arguments.
+  explicit call-site type arguments are added in D123, and generic members
+  remain internal.
 - **Pipeline:** D111's argument-inference logic is shared by generic
   function/method/associated calls (associated resolution now threads the
   expected type). Resolution still emits a template `Callee::Function(id)`
@@ -1506,9 +1518,44 @@ typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
   functions, ownership, `mut ref`, and Option returns; trace
   `generic_methods_trace` shows concrete instance names; prove
   `generic_method_contract` reports proved concrete instances.
-- **Deferred:** generic structs/enums, generic operator methods, explicit
-  call-site type arguments, traits/bounds, generic exports/ABI signatures,
-  and generic externs.
+- **Deferred:** generic structs/enums, generic operator methods, traits/
+  bounds, generic exports/ABI signatures, and generic externs (explicit
+  call-site type arguments are implemented in D123).
+
+### Explicit call-site type arguments (D123)
+
+- **Surface:** generic callees accept explicit type arguments immediately
+  before the call parentheses: `f[Int, Str](args)` for top-level functions,
+  `value.method[Int](args)` for instance methods, and
+  `Type.name[Int](args)` for associated functions. The list supplies every
+  declared type parameter in declaration order (partial/mixed lists are
+  rejected); type annotations resolve through normal rules in the current
+  type scope, including enclosing generic-function type parameters, and must
+  not be `None` or references. Lookahead treats `Name[...](` as call type
+  arguments only when the matching `]` is followed by `(`; otherwise
+  `xs[i]` remains indexing.
+- **Compiler:** resolver builds the substitution directly from explicit
+  arguments (argument unification and result substitution still use
+  `resolve_generic_arg`/`finish_generic_call`), and HIR `ExprKind::Call`
+  carries the explicit type list so `mono.rs` can instantiate calls such as
+  `tag[Int]()` whose type parameter appears in neither arguments nor result.
+  Monomorphization substitutes enclosing type parameters in explicit lists,
+  reuses the existing `(template, type_args)` cache/depth/instance budgets,
+  emits concrete instances, and clears the list on concrete HIR. No runtime,
+  ABI, CLI, or wasm changes; pre-D123 IR snapshots stay byte-identical.
+- **Diagnostics:** wrong explicit type-argument count, explicit arguments on
+  non-generic functions/methods/associated functions/constructors/variants/
+  externs/builtins/vector methods/`Vector.splat`/`.clone()`, `None`, unknown
+  types, and explicit/inferred conflicts are `E0004`; the uninferable hint
+  now mentions explicit type arguments. Tests: parser/resolver unit coverage
+  (`resolves_explicit_call_type_arguments_and_rejects_invalid_uses`,
+  `parses_explicit_call_type_arguments_and_indexing`), UI
+  `ir_generic_type_args` exact IR snapshot and `generic_type_args_bad`
+  diagnostics, two-module run/oracle `generic_type_args_run`, trace
+  `generic_type_args_trace`, and prove `generic_type_args_contract`.
+- **Deferred:** generic structs/enums, generic operator methods, partial or
+  mixed type arguments, explicit type arguments on exports/externs/ABI
+  signatures, traits/bounds, defaults/wildcards, and const generics.
 
 ### Acceleration substrate (D112)
 
@@ -1972,24 +2019,24 @@ the block by hand. `snake-dev audit` fails when it is stale.
 <!-- snake-dev counts begin -->
 | fact | count |
 |---|---|
-| compiler unit tests | 117 |
-| UI cases | 143 |
-| run cases | 43 |
-| oracle cases | 56 |
-| trace cases | 29 |
-| prove cases | 105 |
+| compiler unit tests | 119 |
+| UI cases | 145 |
+| run cases | 44 |
+| oracle cases | 57 |
+| trace cases | 30 |
+| prove cases | 106 |
 | wasm C exports | 32 |
 <!-- snake-dev counts end -->
 
-Measured (2026-12-26, current D122 suite): `cargo test --workspace` passes 117
-compiler unit tests, 2 `snake-dev` unit tests, 6 `snake-dev` integration
+Measured (2026-12-26, current D123 suite): `cargo test --workspace` passes 119
+compiler unit tests, 3 `snake-dev` unit tests, 6 `snake-dev` integration
 tests, 6 `accel.rs` tests, 5 `interop.rs` tests, 2 `rust_to_snake.rs` tests, 3
 `rust_native.rs` tests, 3 `wasm.rs` tests, 5 `cache.rs` tests, 2 `modules.rs`
 tests, 6 `strip.rs` tests, 5 `manifest.rs` tests, 7 `fmt.rs` tests, 7 CLI
-`m0.rs` tests, 3 `parallel.rs` tests, 1 oracle suite test (56 cases), 1 trace
-suite test (29 cases), 1 prove suite test (105 cases), and 5
+`m0.rs` tests, 3 `parallel.rs` tests, 1 oracle suite test (57 cases), 1 trace
+suite test (30 cases), 1 prove suite test (106 cases), and 5
 test-runner tests (2 golden cases plus `--list`/`-k`/no-match/usage coverage);
-`cargo fmt --all -- --check` is clean. Fixtures: 143 UI cases (including D109
+`cargo fmt --all -- --check` is clean. Fixtures: 145 UI cases (including D109
 module visibility diagnostics, D111 generic diagnostics, D113 const
 diagnostics/`ir_const`, D114 vector diagnostics/`ir_vector`, D115
 `parallel_map` diagnostics/`ir_parallel_map`, D116 vector-index
@@ -1998,18 +2045,20 @@ diagnostics/`ir_vector_lane_assign`, D118 `ir_vector_len_reduce` and updated
 vector-method diagnostics, D119 `ir_vector_print`, D120
 `ir_vector_min_max_reverse` plus `vector_bad_lane_ops`, D121
 `ir_parallel_map_ctx` plus updated `parallel_map_bad_count`, D122
-`ir_generic_methods` plus `generic_method_bad`, and the
-`ir_modules`/`ir_generics` exact IR snapshots), 43 run cases (including `modules_public`, D111
+`ir_generic_methods` plus `generic_method_bad`, D123 `ir_generic_type_args`
+plus `generic_type_args_bad`, and the
+`ir_modules`/`ir_generics` exact IR snapshots), 44 run cases (including `modules_public`, D111
 `generic_functions`/`generic_modules`, D113 `const_values`, D114 `vector_run`
 plus vector traps, D115 `parallel_map_run` plus parallel-map traps, D116
 `vector_index_run` plus its bounds trap, D117 `vector_lane_assign_run`
 plus its bounds trap, D118 `vector_len_reduce_run`, D119 `vector_print_run`,
-D120 `vector_min_max_reverse_run`, D121 `parallel_map_ctx_run`, and D122
-`generic_methods_run`), 56 oracle cases
+D120 `vector_min_max_reverse_run`, D121 `parallel_map_ctx_run`, D122
+`generic_methods_run`, and D123 `generic_type_args_run`), 57 oracle cases
 (including D114 vector parity/traps, D115 parallel-map parity/traps, D116
 vector-index parity/traps, D117 lane-assignment parity/traps, D118
 length/reduction parity, D119 print parity, D120 min/max/reverse parity,
-D121 context parallel-map parity, and D122 generic member parity), native
+D121 context parallel-map parity, D122 generic member parity, and D123
+explicit type-argument parity), native
 snake->Rust interop goldens
 (including the two-bridge fixture and D036/D095/D097 list transfers), Rust->snake
 host/IR fixtures under `tests/rust_to_snake/` (including
@@ -2031,7 +2080,7 @@ assertions); recorded timings (2026-12-25, debug binary, 9 samples on
 build/run ~81/83 ms, warm build/run ~18 ms (see `docs/benchmarks.md`). No
 performance budgets are enforced. The Clang/LLVM matrix measured green on the
 Ubuntu 20.04 host with `clang-19` 19.1.7, `clang-20` 20.1.8, and `clang-23`
-23.1.9 (current D122 suite; earlier container legs through D099 — see
+23.1.9 (current D123 suite; earlier container legs through D099 — see
 `docs/ci-matrix.md`);
 `.github/workflows/ci.yml` was linted with `actionlint 1.7.7`
 and has not run on a hosted GitHub remote (none configured) — see
@@ -2414,8 +2463,9 @@ Level 1 pure compile-time constants with prelude-as-source and
 read-only vector lane indexing `v[i]` (D116), vector lane assignment /
 lane place targets (D117), vector length/min/max reductions (D118), and
 synchronized vector printing (D119), lane-wise vector `min`/`max` plus `reverse()`
-swizzles (D120), the `parallel_map` context argument (D121), and generic
-methods/associated functions (D122).
+swizzles (D120), the `parallel_map` context argument (D121), generic
+methods/associated functions (D122), and explicit call-site type arguments
+(D123).
 D107 sets the order; its first slice, the typed textual LLVM IR substrate
 (separate lowering/printer, centralized C/Rust ABI classification, and
 Clang/LLVM version/feature gate), is implemented in D108; its second slice
@@ -2430,9 +2480,9 @@ D115 implements the first stage-3 execution-parallelism slice with
 lane assignment/compound/swap/parallel place targets via `Place::Lane`, and
 D118 adds vector length and Int min/max reductions, D119 adds synchronized
 vector printing, D120 adds lane-wise Int min/max and `reverse()` swizzles, and
-D121 adds a context argument to `parallel_map` workers, and D122 adds generic
-methods/associated functions. Next are wider
-generics (generic structs/enums, traits), higher staged
+D121 adds a context argument to `parallel_map` workers, D122 adds generic
+methods/associated functions, and D123 adds explicit call-site type arguments.
+Next are wider generics (generic structs/enums, traits), higher staged
 meta-programming levels, wider execution-parallelism surfaces (shared memory/
 atomics/handles/channels), and the gated GPU track behind their own decisions
 and measurement gate. Re-run `./scripts/ci.sh`
@@ -2445,7 +2495,7 @@ reporting intact. Rust interop is at M3.5–M3.8 (D016–D028, D036, D095, D097,
 silently widen its ABI or automate Cargo without a new recorded decision and
 tests. The native Rust ABI stays pinned to the measured rustc profile until a
 new decision says otherwise. Pick the next slice from the deferred list
-below, record a new decision (D122+) with tests, and update
+below, record a new decision (D124+) with tests, and update
 design/plan/handover in the same change.
 
 ## Deferred items
@@ -2454,8 +2504,9 @@ design/plan/handover in the same change.
   targets for overloaded compound operators, short-circuit forward user
   `and`/`or` (reverse Bool short-circuit is D084/D087), or overloading built-in
   types, tuple/pattern destructuring, and wider
-  user generics beyond D111 generic functions and D122 generic members
-  (D037–D085, D111, D122). Proof-lite still treats symbolic-index element paths,
+  user generics beyond D111 generic functions, D122 generic members, and D123
+  explicit call-site type arguments
+  (D037–D085, D111, D122, D123). Proof-lite still treats symbolic-index element paths,
   paths deeper than four steps, per-step indices `>= 256`, base indices
   `>= 4096`, recursive/over-budget shapes, match scrutinees on calls, enum
   equality/discriminant inspection, symbolic-index places, unknown-content
@@ -2473,10 +2524,10 @@ design/plan/handover in the same change.
   visibility, and stable symbol mangling in D109; separate compilation and
   module object caching for multi-module native executables in D110).
 - Wider user-defined generics and monomorphization (D111 implements top-level
-  generic functions and D122 generic instance methods/associated functions on
-  concrete structs/enums; generic structs/enums, generic operator methods,
-  explicit call-site type arguments, and traits/bounds remain future work with
-  D106 guardrails).
+  generic functions, D122 generic instance methods/associated functions on
+  concrete structs/enums, and D123 explicit call-site type arguments; generic
+  structs/enums, generic operator methods, and traits/bounds remain future
+  work with D106 guardrails).
 - Higher language-level meta-programming (macros/`comptime` beyond pure
   constants/reflection/derives/syntax extensions) is a gated future direction
   (D107: typed staged evaluator, hygiene/provenance, budgets/capabilities,

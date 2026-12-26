@@ -1,0 +1,26 @@
+module util
+import prelude
+
+pub struct Box:
+    v: Int
+
+pub enum Crate:
+    Full
+
+pub def Box.get[T](self: ref Box, x: T) -> T:
+    return x
+
+pub def Box.empty[T]() -> Option[T]:
+    return None
+
+pub def Crate.value[T](self: ref Crate, x: T) -> T:
+    return x
+
+pub def pair[A, B](a: A, b: B) -> Int:
+    return len([a]) + len([b])
+
+pub def tag[T]() -> Int:
+    return 9
+
+pub def wrap[T](x: T) -> Int:
+    return tag[T]()

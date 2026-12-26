@@ -1,0 +1,27 @@
+struct Box:
+    v: Int
+
+def Box.get[T](self: ref Box, x: T) -> T:
+    return x
+
+def Box.only[T]() -> Option[T]:
+    return None
+
+def tag[T]() -> Int:
+    return 3
+
+def id[T](x: T) -> T:
+    return x
+
+def main():
+    print(tag[Int]())
+    print(tag[Bool]())
+    print(id[Int](4))
+    b = Box(1)
+    print(b.get[Str]("k" + ""))
+    o = Box.only[Int]()
+    match o:
+        case Some(v):
+            print(v)
+        case None:
+            print(-1)

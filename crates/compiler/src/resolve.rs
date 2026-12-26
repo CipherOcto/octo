@@ -2867,6 +2867,7 @@ impl<'a> FnCtx<'a> {
                     return Some(hir::Stmt::Expr(hir::Expr {
                         kind: hir::ExprKind::Call {
                             callee: hir::Callee::Function(id),
+                            type_args: Vec::new(),
                             args: vec![receiver_arg, operand_arg],
                         },
                         ty: Ty::None,
@@ -3940,9 +3941,18 @@ impl<'a> FnCtx<'a> {
                 receiver,
                 method,
                 method_span,
+                type_args,
                 args,
                 span,
-            } => self.resolve_method_call(receiver, method, *method_span, args, *span, expected),
+            } => self.resolve_method_call(
+                receiver,
+                method,
+                *method_span,
+                type_args,
+                args,
+                *span,
+                expected,
+            ),
             Expr::Field {
                 base,
                 field,
@@ -3956,6 +3966,7 @@ impl<'a> FnCtx<'a> {
                     return Some(hir::Expr {
                         kind: hir::ExprKind::Call {
                             callee: Callee::VectorLane,
+                            type_args: Vec::new(),
                             args: vec![base_hir, index_hir],
                         },
                         ty: *elem,
@@ -4304,6 +4315,7 @@ impl<'a> FnCtx<'a> {
         &mut self,
         owner: &str,
         method: &str,
+        type_args: &[TypeAnn],
         args: &[Expr],
         span: Span,
         expected: Option<&Ty>,
@@ -4313,6 +4325,14 @@ impl<'a> FnCtx<'a> {
             .get(&(owner.to_string(), method.to_string()))
             .expect("associated call checked by caller");
         let sig = &self.sigs[id as usize];
+        if sig.type_params.is_empty() && !type_args.is_empty() {
+            self.reject_type_args(
+                type_args,
+                &format!("associated function `{}`", sig.name),
+                span,
+            );
+            return None;
+        }
         let expected_args = sig.params.len();
         if args.len() != expected_args {
             for arg in args {
@@ -4341,21 +4361,41 @@ impl<'a> FnCtx<'a> {
             return Some(hir::Expr {
                 kind: hir::ExprKind::Call {
                     callee: Callee::Function(id),
+                    type_args: Vec::new(),
                     args: all_args,
                 },
                 ty: sig.ret_ty.clone(),
                 span,
             });
         }
-        let mut subst = Self::generic_subst(sig, expected);
+        let mut subst = if type_args.is_empty() {
+            Self::generic_subst(sig, expected)
+        } else {
+            self.resolve_explicit_type_args(
+                type_args,
+                &sig.type_params,
+                &sig.name,
+                "associated function",
+                span,
+            )?
+        };
         for (arg_ast, param) in args.iter().zip(&sig.params) {
             all_args.push(self.resolve_generic_arg(arg_ast, param, &mut subst, &sig.name)?);
         }
         let ret_ty =
             self.finish_generic_call(sig, &subst, span, &sig.name, "associated function")?;
+        let explicit = if type_args.is_empty() {
+            Vec::new()
+        } else {
+            sig.type_params
+                .iter()
+                .map(|param| subst[param].clone())
+                .collect()
+        };
         Some(hir::Expr {
             kind: hir::ExprKind::Call {
                 callee: Callee::Function(id),
+                type_args: explicit,
                 args: all_args,
             },
             ty: ret_ty,
@@ -4471,6 +4511,7 @@ impl<'a> FnCtx<'a> {
         Some(hir::Expr {
             kind: hir::ExprKind::Call {
                 callee: Callee::Function(id),
+                type_args: Vec::new(),
                 args: vec![receiver_arg, operand_arg],
             },
             ty: ret_ty,
@@ -4631,6 +4672,7 @@ impl<'a> FnCtx<'a> {
         Some(hir::Expr {
             kind: hir::ExprKind::Call {
                 callee: Callee::Function(id),
+                type_args: Vec::new(),
                 args: vec![receiver_arg],
             },
             ty: ret_ty,
@@ -4717,10 +4759,12 @@ impl<'a> FnCtx<'a> {
             Expr::MethodCall {
                 receiver,
                 method,
+                type_args,
                 args,
                 span,
                 ..
             } if method == "splat"
+                && type_args.is_empty()
                 && args.len() == 1
                 && matches!(receiver.as_ref(), Expr::Ident(name, _) if name == "Vector" && self.lookup(name).is_none()) =>
             {
@@ -4743,6 +4787,7 @@ impl<'a> FnCtx<'a> {
                 Some(hir::Expr {
                     kind: hir::ExprKind::Call {
                         callee: Callee::VectorSplat,
+                        type_args: Vec::new(),
                         args: vec![arg],
                     },
                     ty: Ty::Vector(Box::new(elem), lanes),
@@ -4880,9 +4925,14 @@ impl<'a> FnCtx<'a> {
         receiver_hir: hir::Expr,
         method: &str,
         method_span: Span,
+        type_args: &[TypeAnn],
         args: &[Expr],
         span: Span,
     ) -> Option<hir::Expr> {
+        if !type_args.is_empty() {
+            self.reject_type_args(type_args, &format!("vector method `{method}`"), method_span);
+            return None;
+        }
         let vector_ty = receiver_hir.ty.clone();
         let Ty::Vector(elem, lanes) = vector_ty.clone() else {
             unreachable!("caller checks vector receiver");
@@ -4907,6 +4957,7 @@ impl<'a> FnCtx<'a> {
                 Some(hir::Expr {
                     kind: hir::ExprKind::Call {
                         callee: Callee::VectorLane,
+                        type_args: Vec::new(),
                         args: vec![receiver_hir, index],
                     },
                     ty: (*elem).clone(),
@@ -4951,6 +5002,7 @@ impl<'a> FnCtx<'a> {
                 Some(hir::Expr {
                     kind: hir::ExprKind::Call {
                         callee: Callee::VectorWithLane,
+                        type_args: Vec::new(),
                         args: vec![receiver_hir, index, value],
                     },
                     ty: vector_ty,
@@ -4975,6 +5027,7 @@ impl<'a> FnCtx<'a> {
                 Some(hir::Expr {
                     kind: hir::ExprKind::Call {
                         callee: Callee::VectorLen,
+                        type_args: Vec::new(),
                         args: vec![receiver_hir],
                     },
                     ty: Ty::Int,
@@ -5017,6 +5070,7 @@ impl<'a> FnCtx<'a> {
                         } else {
                             Callee::VectorAll
                         },
+                        type_args: Vec::new(),
                         args: vec![receiver_hir],
                     },
                     ty: Ty::Bool,
@@ -5059,6 +5113,7 @@ impl<'a> FnCtx<'a> {
                             "reduce_min" => Callee::VectorReduceMin,
                             _ => Callee::VectorReduceMax,
                         },
+                        type_args: Vec::new(),
                         args: vec![receiver_hir],
                     },
                     ty: Ty::Int,
@@ -5118,6 +5173,7 @@ impl<'a> FnCtx<'a> {
                         } else {
                             Callee::VectorMax
                         },
+                        type_args: Vec::new(),
                         args: vec![receiver_hir, other],
                     },
                     ty: vector_ty,
@@ -5142,6 +5198,7 @@ impl<'a> FnCtx<'a> {
                 Some(hir::Expr {
                     kind: hir::ExprKind::Call {
                         callee: Callee::VectorReverse,
+                        type_args: Vec::new(),
                         args: vec![receiver_hir],
                     },
                     ty: vector_ty,
@@ -5198,6 +5255,7 @@ impl<'a> FnCtx<'a> {
                 Some(hir::Expr {
                     kind: hir::ExprKind::Call {
                         callee: Callee::VectorSelect,
+                        type_args: Vec::new(),
                         args: vec![receiver_hir, a, b],
                     },
                     ty: a_ty,
@@ -5225,6 +5283,7 @@ impl<'a> FnCtx<'a> {
         receiver: &Expr,
         method: &str,
         method_span: Span,
+        type_args: &[TypeAnn],
         args: &[Expr],
         span: Span,
         expected: Option<&Ty>,
@@ -5240,7 +5299,8 @@ impl<'a> FnCtx<'a> {
                     .associated
                     .contains_key(&(name.clone(), method.to_string()))
                 {
-                    return self.resolve_associated_call(name, method, args, span, expected);
+                    return self
+                        .resolve_associated_call(name, method, type_args, args, span, expected);
                 }
                 if self
                     .methods
@@ -5271,6 +5331,14 @@ impl<'a> FnCtx<'a> {
                 return None;
             };
             let variant = &def.variants[index];
+            if !type_args.is_empty() {
+                self.reject_type_args(
+                    type_args,
+                    &format!("variant `{name}.{method}`"),
+                    method_span,
+                );
+                return None;
+            }
             if variant.fields.len() != args.len() {
                 self.diags.push(
                     Diagnostic::new(
@@ -5330,7 +5398,7 @@ impl<'a> FnCtx<'a> {
                 .associated
                 .contains_key(&(name.clone(), method.to_string()))
             {
-                return self.resolve_associated_call(name, method, args, span, expected);
+                return self.resolve_associated_call(name, method, type_args, args, span, expected);
             }
             if self
                 .methods
@@ -5372,6 +5440,10 @@ impl<'a> FnCtx<'a> {
                     )
                     .with_hint("write `Vector.splat(x)` to build a vector from a scalar"),
                 );
+                return None;
+            }
+            if !type_args.is_empty() {
+                self.reject_type_args(type_args, "`Vector.splat`", method_span);
                 return None;
             }
             if args.len() != 1 {
@@ -5419,6 +5491,7 @@ impl<'a> FnCtx<'a> {
             return Some(hir::Expr {
                 kind: hir::ExprKind::Call {
                     callee: Callee::VectorSplat,
+                    type_args: Vec::new(),
                     args: vec![arg],
                 },
                 ty: Ty::Vector(elem, lanes),
@@ -5427,6 +5500,10 @@ impl<'a> FnCtx<'a> {
         }
 
         if method == "clone" {
+            if !type_args.is_empty() {
+                self.reject_type_args(type_args, "`.clone()`", method_span);
+                return None;
+            }
             if !args.is_empty() {
                 self.diags.push(
                     Diagnostic::new(Code::Type, method_span, "`.clone()` takes no arguments")
@@ -5465,7 +5542,14 @@ impl<'a> FnCtx<'a> {
 
         let receiver_hir = self.resolve_expr(receiver, None)?;
         if matches!(receiver_hir.ty, Ty::Vector(_, _)) {
-            return self.resolve_vector_method(receiver_hir, method, method_span, args, span);
+            return self.resolve_vector_method(
+                receiver_hir,
+                method,
+                method_span,
+                type_args,
+                args,
+                span,
+            );
         }
         let (owner, owner_kind) = match &receiver_hir.ty {
             Ty::Struct(name) => (name.clone(), "struct"),
@@ -5498,6 +5582,10 @@ impl<'a> FnCtx<'a> {
             return None;
         };
         let sig = &self.sigs[id as usize];
+        if sig.type_params.is_empty() && !type_args.is_empty() {
+            self.reject_type_args(type_args, &format!("method `{}`", sig.name), span);
+            return None;
+        }
         let expected_args = sig.params.len().saturating_sub(1);
         if args.len() != expected_args {
             for arg in args {
@@ -5549,20 +5637,34 @@ impl<'a> FnCtx<'a> {
             return Some(hir::Expr {
                 kind: hir::ExprKind::Call {
                     callee: Callee::Function(id),
+                    type_args: Vec::new(),
                     args: all_args,
                 },
                 ty: sig.ret_ty.clone(),
                 span,
             });
         }
-        let mut subst = Self::generic_subst(&sig, expected);
+        let mut subst = if type_args.is_empty() {
+            Self::generic_subst(&sig, expected)
+        } else {
+            self.resolve_explicit_type_args(type_args, &sig.type_params, &sig.name, "method", span)?
+        };
         for (arg_ast, param) in args.iter().zip(&sig.params[1..]) {
             all_args.push(self.resolve_generic_arg(arg_ast, param, &mut subst, &sig.name)?);
         }
         let ret_ty = self.finish_generic_call(&sig, &subst, span, &sig.name, "method")?;
+        let explicit = if type_args.is_empty() {
+            Vec::new()
+        } else {
+            sig.type_params
+                .iter()
+                .map(|param| subst[param].clone())
+                .collect()
+        };
         Some(hir::Expr {
             kind: hir::ExprKind::Call {
                 callee: Callee::Function(id),
+                type_args: explicit,
                 args: all_args,
             },
             ty: ret_ty,
@@ -5571,6 +5673,34 @@ impl<'a> FnCtx<'a> {
     }
 
     fn resolve_call(&mut self, call: &ast::Call, expected: Option<&Ty>) -> Option<hir::Expr> {
+        if !call.type_args.is_empty() {
+            let generic_callee = self
+                .by_name
+                .get(&call.callee)
+                .is_some_and(|id| !self.sigs[*id as usize].type_params.is_empty());
+            if !generic_callee {
+                let known = self.by_name.contains_key(&call.callee)
+                    || self.extern_by_name.contains_key(&call.callee)
+                    || self.struct_names.contains(&call.callee)
+                    || matches!(
+                        call.callee.as_str(),
+                        "print" | "len" | "parallel_map" | "Some" | "Ok" | "Err" | "None" | "main"
+                    );
+                if known {
+                    let description = if self.extern_by_name.contains_key(&call.callee) {
+                        format!("extern function `{}`", call.callee)
+                    } else if self.struct_names.contains(&call.callee) {
+                        format!("struct `{}`", call.callee)
+                    } else if self.by_name.contains_key(&call.callee) {
+                        format!("function `{}`", call.callee)
+                    } else {
+                        format!("`{}`", call.callee)
+                    };
+                    self.reject_type_args(&call.type_args, &description, call.callee_span);
+                    return None;
+                }
+            }
+        }
         match call.callee.as_str() {
             "print" => {
                 if call.args.len() != 1 {
@@ -5605,6 +5735,7 @@ impl<'a> FnCtx<'a> {
                 return Some(hir::Expr {
                     kind: hir::ExprKind::Call {
                         callee: Callee::Print,
+                        type_args: Vec::new(),
                         args: vec![arg],
                     },
                     ty: Ty::None,
@@ -5645,6 +5776,7 @@ impl<'a> FnCtx<'a> {
                 return Some(hir::Expr {
                     kind: hir::ExprKind::Call {
                         callee,
+                        type_args: Vec::new(),
                         args: vec![arg],
                     },
                     ty: Ty::Int,
@@ -5868,6 +6000,7 @@ impl<'a> FnCtx<'a> {
                 return Some(hir::Expr {
                     kind: hir::ExprKind::Call {
                         callee: Callee::ParallelMap(worker),
+                        type_args: Vec::new(),
                         args,
                     },
                     ty: Ty::List(Box::new(Ty::Int)),
@@ -6115,6 +6248,7 @@ impl<'a> FnCtx<'a> {
             return Some(hir::Expr {
                 kind: hir::ExprKind::Call {
                     callee: Callee::Extern(id),
+                    type_args: Vec::new(),
                     args,
                 },
                 ty: ret_ty,
@@ -6166,11 +6300,80 @@ impl<'a> FnCtx<'a> {
         Some(hir::Expr {
             kind: hir::ExprKind::Call {
                 callee: Callee::Function(id),
+                type_args: Vec::new(),
                 args,
             },
             ty: sig.ret_ty.clone(),
             span: call.span,
         })
+    }
+
+    fn reject_type_args(&mut self, type_args: &[TypeAnn], description: &str, span: Span) {
+        if type_args.is_empty() {
+            return;
+        }
+        self.diags.push(
+            Diagnostic::new(
+                Code::Type,
+                span,
+                format!("{description} does not take type arguments"),
+            )
+            .with_hint("remove the `[...]` type arguments"),
+        );
+    }
+
+    fn resolve_explicit_type_args(
+        &mut self,
+        type_args: &[TypeAnn],
+        type_params: &[String],
+        callee: &str,
+        kind: &str,
+        span: Span,
+    ) -> Option<HashMap<String, Ty>> {
+        if type_args.len() != type_params.len() {
+            let noun = if type_params.len() == 1 {
+                "type argument"
+            } else {
+                "type arguments"
+            };
+            self.diags.push(
+                Diagnostic::new(
+                    Code::Type,
+                    span,
+                    format!(
+                        "generic {kind} `{callee}` expects {} {noun}, found {}",
+                        type_params.len(),
+                        type_args.len()
+                    ),
+                )
+                .with_hint("pass every type parameter in declaration order"),
+            );
+            return None;
+        }
+        let mut subst = HashMap::new();
+        for (param, ann) in type_params.iter().zip(type_args) {
+            let ty = resolve_type_ann(
+                ann,
+                false,
+                self.struct_names,
+                self.enum_names,
+                &self.type_params,
+                self.diags,
+            );
+            if ty == Ty::None {
+                self.diags.push(
+                    Diagnostic::new(
+                        Code::Type,
+                        ann.span,
+                        "None cannot be used as a type argument",
+                    )
+                    .with_hint("use a value type"),
+                );
+                return None;
+            }
+            subst.insert(param.clone(), ty);
+        }
+        Some(subst)
     }
 
     fn generic_subst(sig: &FuncSig, expected: Option<&Ty>) -> HashMap<String, Ty> {
@@ -6203,7 +6406,7 @@ impl<'a> FnCtx<'a> {
                         ),
                     )
                     .with_hint(format!(
-                        "pass an argument whose type determines `{type_param}` or annotate the result type"
+                        "pass an argument whose type determines `{type_param}`, annotate the result type, or pass explicit `[...]` type arguments"
                     )),
                 );
                 return None;
@@ -6340,16 +6543,35 @@ impl<'a> FnCtx<'a> {
             );
             return None;
         }
-        let mut subst = Self::generic_subst(&sig, expected);
+        let mut subst = if call.type_args.is_empty() {
+            Self::generic_subst(&sig, expected)
+        } else {
+            self.resolve_explicit_type_args(
+                &call.type_args,
+                &sig.type_params,
+                &call.callee,
+                "function",
+                call.callee_span,
+            )?
+        };
         let mut args = Vec::with_capacity(call.args.len());
         for (arg_ast, param) in call.args.iter().zip(&sig.params) {
             args.push(self.resolve_generic_arg(arg_ast, param, &mut subst, &call.callee)?);
         }
         let ret_ty =
             self.finish_generic_call(&sig, &subst, call.callee_span, &call.callee, "function")?;
+        let explicit = if call.type_args.is_empty() {
+            Vec::new()
+        } else {
+            sig.type_params
+                .iter()
+                .map(|param| subst[param].clone())
+                .collect()
+        };
         Some(hir::Expr {
             kind: hir::ExprKind::Call {
                 callee: Callee::Function(id),
+                type_args: explicit,
                 args,
             },
             ty: ret_ty,
@@ -7215,6 +7437,26 @@ fn ast_binop_parts(op: &AstBinOp) -> (u8, &'static str) {
     }
 }
 
+fn format_ast_type_ann(ann: &TypeAnn) -> String {
+    match &ann.kind {
+        TypeAnnKind::Name(name) => name.clone(),
+        TypeAnnKind::Generic { name, args } => {
+            let args: Vec<String> = args.iter().map(format_ast_type_ann).collect();
+            format!("{name}[{}]", args.join(", "))
+        }
+        TypeAnnKind::Vector { elem, lanes } => {
+            format!("Vector[{}, {lanes}]", format_ast_type_ann(elem))
+        }
+        TypeAnnKind::Ref { mutable, inner } => {
+            if *mutable {
+                format!("mut ref {}", format_ast_type_ann(inner))
+            } else {
+                format!("ref {}", format_ast_type_ann(inner))
+            }
+        }
+    }
+}
+
 fn format_ast_expr(expr: &Expr, parent_prec: u8) -> String {
     let (text, prec) = match expr {
         Expr::Int(value, _) => (value.to_string(), 8),
@@ -7248,16 +7490,30 @@ fn format_ast_expr(expr: &Expr, parent_prec: u8) -> String {
                 .iter()
                 .map(|arg| format_ast_expr(arg, 0))
                 .collect();
-            (format!("{}({})", call.callee, args.join(", ")), 7)
+            let callee = if call.type_args.is_empty() {
+                call.callee.clone()
+            } else {
+                let type_args: Vec<String> =
+                    call.type_args.iter().map(format_ast_type_ann).collect();
+                format!("{}[{}]", call.callee, type_args.join(", "))
+            };
+            (format!("{callee}({})", args.join(", ")), 7)
         }
         Expr::MethodCall {
             receiver,
             method,
+            type_args,
             args,
             ..
         } => {
             let base = format_ast_expr(receiver, 7);
             let args: Vec<String> = args.iter().map(|arg| format_ast_expr(arg, 0)).collect();
+            let method = if type_args.is_empty() {
+                method.clone()
+            } else {
+                let type_args: Vec<String> = type_args.iter().map(format_ast_type_ann).collect();
+                format!("{method}[{}]", type_args.join(", "))
+            };
             (format!("{base}.{method}({})", args.join(", ")), 7)
         }
         Expr::Field { base, field, .. } => {
@@ -7576,7 +7832,7 @@ mod tests {
             if let hir::Stmt::Block { body, .. } = stmt {
                 for inner in body {
                     if let hir::Stmt::Assign { expr, .. } = inner
-                        && let hir::ExprKind::Call { callee, args } = &expr.kind
+                        && let hir::ExprKind::Call { callee, args, .. } = &expr.kind
                     {
                         assert_eq!(*callee, Callee::ParallelMap(worker as FunctionId));
                         assert_eq!(args.len(), 1);
@@ -7672,7 +7928,7 @@ mod tests {
             if let hir::Stmt::Block { body, .. } = stmt {
                 for inner in body {
                     if let hir::Stmt::Assign { expr, .. } = inner
-                        && let hir::ExprKind::Call { callee, args } = &expr.kind
+                        && let hir::ExprKind::Call { callee, args, .. } = &expr.kind
                     {
                         assert_eq!(*callee, Callee::ParallelMap(scale as FunctionId));
                         assert_eq!(args.len(), 2);
@@ -8202,6 +8458,7 @@ mod tests {
                         && let hir::ExprKind::Call {
                             callee: Callee::Print,
                             args,
+                            ..
                         } = &expr.kind
                         && let hir::ExprKind::Call { args: inner, .. } = &args[0].kind
                     {
@@ -8582,7 +8839,7 @@ mod tests {
         fn count_function_calls(stmts: &[hir::Stmt]) -> usize {
             fn expr_calls(expr: &hir::Expr) -> usize {
                 match &expr.kind {
-                    hir::ExprKind::Call { callee, args } => {
+                    hir::ExprKind::Call { callee, args, .. } => {
                         matches!(callee, Callee::Function(_)) as usize
                             + args.iter().map(expr_calls).sum::<usize>()
                     }
@@ -8968,7 +9225,7 @@ mod tests {
         fn count_calls(stmts: &[hir::Stmt]) -> usize {
             fn expr_calls(expr: &hir::Expr) -> usize {
                 match &expr.kind {
-                    hir::ExprKind::Call { callee, args } => {
+                    hir::ExprKind::Call { callee, args, .. } => {
                         let own = matches!(callee, Callee::Function(_));
                         own as usize + args.iter().map(expr_calls).sum::<usize>()
                     }
@@ -9081,7 +9338,7 @@ mod tests {
         .unwrap();
         fn count_calls(expr: &hir::Expr) -> usize {
             match &expr.kind {
-                hir::ExprKind::Call { callee, args } => {
+                hir::ExprKind::Call { callee, args, .. } => {
                     let own = matches!(callee, Callee::Function(_)) as usize;
                     own + args.iter().map(count_calls).sum::<usize>()
                 }
@@ -9614,6 +9871,130 @@ mod tests {
                 && diag
                     .message
                     .contains("argument of `Box.same` must be `Int`, found `Bool`")
+        }));
+    }
+
+    #[test]
+    fn resolves_explicit_call_type_arguments_and_rejects_invalid_uses() {
+        let hir = resolve_str(
+            "struct Box:\n    v: Int\n\ndef Box.get[T](self: ref Box, x: T) -> T:\n    return x\n\ndef Box.only[T]() -> Option[T]:\n    return None\n\nenum Crate:\n    Full\n\ndef Crate.value[T](self: ref Crate, x: T) -> T:\n    return x\n\ndef tag[T]() -> Int:\n    return 3\n\ndef pair[A, B](a: A, b: B) -> Int:\n    return 1\n\ndef id[T](x: T) -> T:\n    return x\n\ndef wrap[T](x: T) -> Int:\n    return tag[T]()\n\ndef main():\n    print(tag[Int]())\n    print(tag[Bool]())\n    print(pair[Int, Bool](1, True))\n    print(id[Int](2))\n    b = Box(1)\n    print(b.get[Int](3))\n    o: Option[Int] = Box.only[Int]()\n    c = Crate.Full()\n    print(c.value[Bool](False))\n    print(wrap[Int](5))\n    xs = [1, 2]\n    print(xs[1])\n",
+        )
+        .unwrap();
+        assert!(hir.functions.iter().all(|f| f.type_params.is_empty()));
+        let names: Vec<&str> = hir.functions.iter().map(|f| f.name.as_str()).collect();
+        for expected in [
+            "tag[Int]",
+            "tag[Bool]",
+            "pair[Int, Bool]",
+            "id[Int]",
+            "Box.get[Int]",
+            "Box.only[Int]",
+            "Crate.value[Bool]",
+            "wrap[Int]",
+        ] {
+            assert!(
+                names.contains(&expected),
+                "missing `{expected}` in {names:?}"
+            );
+        }
+
+        let diags = resolve_str(
+            "def tag[T]() -> Int:\n    return 1\n\ndef main():\n    print(tag[None]())\n",
+        )
+        .unwrap_err();
+        assert!(diags.iter().any(|diag| {
+            diag.code == Code::Type
+                && diag
+                    .message
+                    .contains("None cannot be used as a type argument")
+        }));
+
+        let diags = resolve_str(
+            "def tag[T]() -> Int:\n    return 1\n\ndef main():\n    print(tag[Int, Bool]())\n",
+        )
+        .unwrap_err();
+        assert!(diags.iter().any(|diag| {
+            diag.code == Code::Type
+                && diag
+                    .message
+                    .contains("generic function `tag` expects 1 type argument, found 2")
+        }));
+
+        let diags = resolve_str(
+            "def tag[T]() -> Int:\n    return 1\n\ndef main():\n    print(tag[Missing]())\n",
+        )
+        .unwrap_err();
+        assert!(
+            diags
+                .iter()
+                .any(|diag| diag.code == Code::Type
+                    && diag.message.contains("unknown type `Missing`"))
+        );
+
+        let diags = resolve_str(
+            "def id[T](x: T) -> T:\n    return x\n\ndef main():\n    print(id[Bool](1))\n",
+        )
+        .unwrap_err();
+        assert!(diags.iter().any(|diag| {
+            diag.code == Code::Type
+                && diag
+                    .message
+                    .contains("argument of `id` must be `Bool`, found `Int`")
+        }));
+
+        let diags = resolve_str(
+            "def add(a: Int, b: Int) -> Int:\n    return a + b\n\ndef main():\n    print(add[Int](1, 2))\n",
+        )
+        .unwrap_err();
+        assert!(diags.iter().any(|diag| {
+            diag.code == Code::Type
+                && diag
+                    .message
+                    .contains("function `add` does not take type arguments")
+        }));
+
+        let diags = resolve_str(
+            "struct Box:\n    v: Int\n\ndef Box.pick(self: ref Box, x: Int) -> Int:\n    return x\n\ndef Box.count() -> Int:\n    return 1\n\ndef main():\n    b = Box(1)\n    print(b.pick[Int](1))\n    print(Box.count[Int]())\n",
+        )
+        .unwrap_err();
+        assert!(diags.iter().any(|diag| {
+            diag.code == Code::Type
+                && diag
+                    .message
+                    .contains("method `Box.pick` does not take type arguments")
+        }));
+        assert!(diags.iter().any(|diag| {
+            diag.code == Code::Type
+                && diag
+                    .message
+                    .contains("associated function `Box.count` does not take type arguments")
+        }));
+
+        let diags =
+            resolve_str("enum Crate:\n    Full\n\ndef main():\n    print(Crate.Full[Int]())\n")
+                .unwrap_err();
+        assert!(diags.iter().any(|diag| {
+            diag.code == Code::Type
+                && diag
+                    .message
+                    .contains("variant `Crate.Full` does not take type arguments")
+        }));
+
+        let diags = resolve_str(
+            "def tag[T]() -> Int:\n    return 1\n\ndef main():\n    v: Vector[Int, 4] = Vector.splat(0)\n    print(v.len[Int]())\n    print(Vector.splat[Int](1))\n",
+        )
+        .unwrap_err();
+        assert!(diags.iter().any(|diag| {
+            diag.code == Code::Type
+                && diag
+                    .message
+                    .contains("vector method `len` does not take type arguments")
+        }));
+        assert!(diags.iter().any(|diag| {
+            diag.code == Code::Type
+                && diag
+                    .message
+                    .contains("`Vector.splat` does not take type arguments")
         }));
     }
 

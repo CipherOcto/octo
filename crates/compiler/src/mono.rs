@@ -407,7 +407,15 @@ impl Mono {
                 lhs: Box::new(self.rewrite_expr(*lhs, subst, depth)?),
                 rhs: Box::new(self.rewrite_expr(*rhs, subst, depth)?),
             },
-            hir::ExprKind::Call { callee, args } => {
+            hir::ExprKind::Call {
+                callee,
+                type_args,
+                args,
+            } => {
+                let explicit: Vec<Ty> = type_args
+                    .into_iter()
+                    .map(|type_arg| type_arg.substitute(subst))
+                    .collect();
                 let mut new_args = Vec::with_capacity(args.len());
                 for arg in args {
                     new_args.push(self.rewrite_expr(arg, subst, depth)?);
@@ -434,11 +442,32 @@ impl Mono {
                                     ),
                                 ));
                             }
-                            let mut callee_subst: HashMap<String, Ty> = HashMap::new();
-                            let mut expected_subst = callee_subst.clone();
-                            if unify_pattern(&template.ret_ty, &ty, &mut expected_subst).is_ok() {
-                                callee_subst = expected_subst;
-                            }
+                            let mut callee_subst: HashMap<String, Ty> = if explicit.is_empty() {
+                                let mut initial = HashMap::new();
+                                let mut expected_subst = initial.clone();
+                                if unify_pattern(&template.ret_ty, &ty, &mut expected_subst).is_ok()
+                                {
+                                    initial = expected_subst;
+                                }
+                                initial
+                            } else {
+                                if explicit.len() != template.type_params.len() {
+                                    return Err(Diagnostic::new(
+                                        Code::Type,
+                                        span,
+                                        format!(
+                                            "internal error: explicit type argument count changed during monomorphization of `{}`",
+                                            template.name
+                                        ),
+                                    ));
+                                }
+                                template
+                                    .type_params
+                                    .iter()
+                                    .cloned()
+                                    .zip(explicit.iter().cloned())
+                                    .collect()
+                            };
                             for (param_id, arg) in template.params.iter().zip(&new_args) {
                                 let pattern = &template.locals[*param_id as usize].ty;
                                 if unify_pattern(pattern, &arg.ty, &mut callee_subst).is_err() {
@@ -468,7 +497,7 @@ impl Mono {
                                         ),
                                     )
                                     .with_hint(format!(
-                                        "pass an argument whose type determines `{type_param}` or annotate the result type"
+                                        "pass an argument whose type determines `{type_param}`, annotate the result type, or pass explicit `[...]` type arguments"
                                     )));
                                 };
                                 if arg_ty.contains_param() {
@@ -499,6 +528,7 @@ impl Mono {
                 };
                 hir::ExprKind::Call {
                     callee,
+                    type_args: Vec::new(),
                     args: new_args,
                 }
             }

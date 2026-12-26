@@ -334,6 +334,7 @@ pub enum Expr {
         receiver: Box<Expr>,
         method: String,
         method_span: Span,
+        type_args: Vec<TypeAnn>,
         args: Vec<Expr>,
         span: Span,
     },
@@ -387,6 +388,7 @@ impl Expr {
 pub struct Call {
     pub callee: String,
     pub callee_span: Span,
+    pub type_args: Vec<TypeAnn>,
     pub args: Vec<Expr>,
     pub span: Span,
 }

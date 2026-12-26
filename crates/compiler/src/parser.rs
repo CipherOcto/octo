@@ -1389,6 +1389,18 @@ impl<'a> Parser<'a> {
                         receiver: Box::new(expr),
                         method: member,
                         method_span: member_span,
+                        type_args: Vec::new(),
+                        args,
+                        span: member_span,
+                    };
+                } else if self.at_call_type_args() {
+                    let type_args = self.parse_type_args()?;
+                    let args = self.parse_call_args()?;
+                    expr = Expr::MethodCall {
+                        receiver: Box::new(expr),
+                        method: member,
+                        method_span: member_span,
+                        type_args,
                         args,
                         span: member_span,
                     };
@@ -1446,6 +1458,17 @@ impl<'a> Parser<'a> {
                     Ok(Expr::Call(Call {
                         callee: name,
                         callee_span: span,
+                        type_args: Vec::new(),
+                        args,
+                        span,
+                    }))
+                } else if self.at_call_type_args() {
+                    let type_args = self.parse_type_args()?;
+                    let args = self.parse_call_args()?;
+                    Ok(Expr::Call(Call {
+                        callee: name,
+                        callee_span: span,
+                        type_args,
                         args,
                         span,
                     }))
@@ -1486,6 +1509,52 @@ impl<'a> Parser<'a> {
             }
             _ => Err(self.unexpected("expression")),
         }
+    }
+
+    /// Lookahead for explicit call type arguments: `Name[Types](`. Brackets
+    /// may nest for compound types such as `List[Int]`, and the call `(` must
+    /// immediately follow the matching `]` so `xs[i]` stays an index.
+    fn at_call_type_args(&self) -> bool {
+        if !self.at(&TokenKind::LBracket) {
+            return false;
+        }
+        let mut depth = 0usize;
+        let mut index = self.pos;
+        while index < self.tokens.len() {
+            match &self.tokens[index].kind {
+                TokenKind::LBracket => depth += 1,
+                TokenKind::RBracket => {
+                    depth -= 1;
+                    if depth == 0 {
+                        return self
+                            .tokens
+                            .get(index + 1)
+                            .is_some_and(|token| matches!(&token.kind, TokenKind::LParen));
+                    }
+                }
+                TokenKind::Eof => return false,
+                _ => {}
+            }
+            index += 1;
+        }
+        false
+    }
+
+    fn parse_type_args(&mut self) -> Result<Vec<TypeAnn>, Diagnostic> {
+        self.expect_kind(TokenKind::LBracket, "`[` to start type arguments")
+            .map_err(|d| d.with_hint("write `f[Int](...)`"))?;
+        let mut args = Vec::new();
+        loop {
+            args.push(self.parse_type()?);
+            if self.at(&TokenKind::Comma) {
+                self.bump();
+                continue;
+            }
+            break;
+        }
+        self.expect_kind(TokenKind::RBracket, "`]` to close type arguments")
+            .map_err(|d| d.with_hint("write `f[Int](...)`"))?;
+        Ok(args)
     }
 
     fn parse_call_args(&mut self) -> Result<Vec<Expr>, Diagnostic> {
@@ -1929,6 +1998,60 @@ mod tests {
         )
         .unwrap();
         assert_eq!(program.functions[0].body.len(), 4);
+    }
+
+    #[test]
+    fn parses_explicit_call_type_arguments_and_indexing() {
+        let program = parse_str(
+            "def f[T](x: T) -> T:\n    return x\n\ndef main():\n    xs = [1, 2]\n    i = 0\n    a = xs[i]\n    b = f[Int](xs[0])\n    c = value.method[List[Int]](1)\n    d = Type.assoc[Vector[Int, 4]]()\n",
+        )
+        .unwrap();
+        let body = &program.functions[1].body;
+        let values: Vec<&Expr> = body
+            .iter()
+            .map(|stmt| match stmt {
+                Stmt::Assign { value, .. } => value,
+                other => panic!("unexpected statement: {other:?}"),
+            })
+            .collect();
+        assert!(matches!(values[2], Expr::Index { .. }));
+        match values[3] {
+            Expr::Call(call) => {
+                assert_eq!(call.callee, "f");
+                assert_eq!(call.type_args.len(), 1);
+                assert!(matches!(
+                    call.type_args[0].kind,
+                    TypeAnnKind::Name(ref name) if name == "Int"
+                ));
+            }
+            other => panic!("expected explicit generic call, found {other:?}"),
+        }
+        match values[4] {
+            Expr::MethodCall {
+                method, type_args, ..
+            } => {
+                assert_eq!(method, "method");
+                assert!(matches!(
+                    &type_args[0].kind,
+                    TypeAnnKind::Generic { name, args }
+                        if name == "List" && matches!(args[0].kind, TypeAnnKind::Name(ref inner) if inner == "Int")
+                ));
+            }
+            other => panic!("expected explicit method call, found {other:?}"),
+        }
+        match values[5] {
+            Expr::MethodCall {
+                method, type_args, ..
+            } => {
+                assert_eq!(method, "assoc");
+                assert!(matches!(
+                    &type_args[0].kind,
+                    TypeAnnKind::Vector { elem, lanes }
+                        if *lanes == 4 && matches!(elem.kind, TypeAnnKind::Name(ref inner) if inner == "Int")
+                ));
+            }
+            other => panic!("expected explicit associated call, found {other:?}"),
+        }
     }
 }
 

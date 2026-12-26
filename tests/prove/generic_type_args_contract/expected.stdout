@@ -1,0 +1,4 @@
+Box.pick[Int]: ensures `true`: proved
+Box.make[Str]: ensures `true`: proved
+tag[Int]: ensures `true`: proved
+summary: 3 proved, 0 failed, 0 unknown

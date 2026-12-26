@@ -1,0 +1,7 @@
+call main() | locals: (none)
+assign v = Vector[Int, 4](1, 2, 3, 4) | locals: v=Vector[Int, 4](1, 2, 3, 4)
+assign v[1] = 9 | locals: v=Vector[Int, 4](1, 9, 3, 4)
+assign v[2] = 8 | locals: v=Vector[Int, 4](1, 9, 8, 4)
+print 9
+print 8
+return | locals: v=Vector[Int, 4](1, 9, 8, 4)

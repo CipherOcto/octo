@@ -1,0 +1,12 @@
+def rhs() -> Int:
+    print("rhs")
+    return 9
+
+def idx() -> Int:
+    print("idx")
+    return 4
+
+def main():
+    print("before")
+    v: Vector[Int, 4] = [1, 2, 3, 4]
+    v[idx()] = rhs()

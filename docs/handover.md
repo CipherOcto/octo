@@ -74,10 +74,11 @@ substrate of target/optimization profiles plus typed SIMD IR primitives
 (D112), Meta Level 1 pure compile-time constants plus prelude-as-source
 and `snake-dev outline` (D113), fixed-width SIMD vectors
 (`Vector[Int|Bool, N]`, D114), structured `parallel_map` with
-synchronized runtime output/allocation (D115), and read-only vector lane
-indexing syntax `v[i]` (D116).**
+synchronized runtime output/allocation (D115), read-only vector lane
+indexing syntax `v[i]` (D116), and vector lane assignment/compound/swap/
+parallel place targets `v[i] = x` (D117).**
 All three Clang legs were last re-measured green on the Ubuntu 20.04 host
-after D116 with `clang-19` 19.1.7, `clang-20` 20.1.8 / `clang-23` 23.1.9 from
+after D117 with `clang-19` 19.1.7, `clang-20` 20.1.8 / `clang-23` 23.1.9 from
 apt.llvm.org focal and the same full workspace suite
 (`./scripts/ci.sh clang-19 clang-20 clang-23`); see `docs/ci-matrix.md`.
 The compiler handles the core typed
@@ -100,7 +101,7 @@ host-compatible runtime archive, and native Rust ABI interop through
 from the same textual IR (`--library --target wasm32-unknown-unknown`). It
 compiles natively via textual LLVM IR and also runs on a MIR trace/oracle
 interpreter. See `docs/decisions.md` for the decision audit trail
-(D001–D116). Repository invariants are checked by the std-only `snake-dev`
+(D001–D117). Repository invariants are checked by the std-only `snake-dev`
 workspace tool (`refresh`, `counts`, `audit`, `outline`; D105/D113). Top-level generic
 functions with monomorphization are implemented in D111; generic
 structs/enums/methods and traits remain future work (D106/D107).
@@ -121,9 +122,11 @@ D115 adds `parallel_map(worker, count) -> List[Int]` over top-level
 native bounded pthread workers, deterministic sequential interpreter/wasm
 execution, synchronized runtime printing/allocation, count-range trap, and
 out-of-fragment proof-lite reporting. D116 adds read-only `v[i]` vector lane
-indexing (equivalent to `v.lane(i)`, bracket-span bounds trap, no assignment
-place). Wider execution-parallelism and GPU/Burn-style acceleration remain
-staged behind later decisions (D112/D114/D115/D116).
+indexing (equivalent to `v.lane(i)`, bracket-span bounds trap); D117 makes
+`v[i]` an assignment place (`v[i] = x`, compound, swap/parallel targets) via
+MIR `Place::Lane` with the same bracket-span bounds trap. Wider
+execution-parallelism and GPU/Burn-style acceleration remain staged behind
+later decisions (D112/D114/D115/D116/D117).
 
 ## Where we left off
 
@@ -1614,16 +1617,50 @@ typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
   non-moving reads, and proof-lite `unknown`. No new IR instruction, runtime
   helper, ABI mapping, or CLI flag; default IR snapshots stay unchanged.
 - **Tests:** resolver unit test covers valid indexed reads (parameters,
-  temporaries, list-element/bool/field vectors) and rejects non-Int indexes,
-  non-indexable values, and vector-index assignment targets (111 compiler unit
-  tests total). UI fixtures: exact `ir_vector_index` snapshot and
-  `vector_bad_index` diagnostics. Run/oracle fixtures: `vector_index_run`
+  temporaries, list-element/bool/field vectors) and rejects non-Int indexes
+  and non-indexable values (111 compiler unit tests total at D116). UI
+  fixtures: exact `ir_vector_index` snapshot and `vector_bad_index`
+  diagnostics. Run/oracle fixtures: `vector_index_run`
   (ordered results, base-before-index evaluation, temporaries, nested
   list/vector and field reads) and `vector_index_trap_bounds` (bracket-span
   trap). Trace: `vector_index_trace`; prove: `vector_index_unknown`.
 - **Deferred:** vector element stores/assignment places, compound/swap targets,
   slices/ranges, vector `len`/`print`, swizzles beyond `lane`/`with_lane`,
-  matrix/tensor multi-index syntax, and ABI mappings.
+  matrix/tensor multi-index syntax, and ABI mappings (lane assignment places
+  are implemented in D117 below).
+
+### Vector lane assignment and lane place targets (D117)
+
+- **Surface:** `v[i] = x` and `v[i] op= x` (`+= -= *= /= %=`) target lane `i`
+  of a vector place chain rooted in a local or `ref`/`mut ref` parameter:
+  locals (`v[i]`), fields (`p.v[i]`), list elements (`xs[j][i]`), and D038
+  chains. Indexes must be `Int` (`E0004` otherwise) and values must match the
+  lane element type. RHS evaluates before target index expressions; target
+  indices evaluate left-to-right; out-of-range lanes trap with
+  `LaneOutOfBounds` at the `[` span.
+- **Pipeline:** reads stay `Callee::VectorLane`; assignment targets resolve
+  through a place-target path to HIR `ExprKind::Index` and lower to new MIR
+  `Place::Lane { base, base_ty, index, elem_ty, lanes, span }`, reused by
+  `AssignPlace`, `CompoundAssign`, `Swap`, and `ParallelAssign`. LLVM performs
+  vector load/modify/store (`extractelement`/`insertelement`) plus the D116
+  checked lane bounds helper (never a pointer into `<N x i1>` memory); the
+  interpreter mutates shared vector slots and logs lane place assignments in
+  trace output. Vectors stay inline `Copy`, so no drops/move-state changes
+  occur. Proof-lite declines vector lane place chains and reports `unknown`.
+- **Tests:** resolver unit test covers local/field/list-element/mut-ref/bool
+  lane assignment, compound, swap, and parallel targets plus invalid index,
+  value type, immutable-ref, and swap-type diagnostics (112 compiler unit
+  tests total). UI fixtures: exact `ir_vector_lane_assign` and
+  `vector_bad_lane_assign` diagnostics; `vector_bad_index` drops its former
+  assignment-target case. Run/oracle fixtures: `vector_lane_assign_run`
+  (locals, compound, `mut ref`, bool lanes, fields, list elements, lane
+  swap/parallel assignment, RHS-before-index order, lane `.clone()`) and
+  `vector_lane_assign_trap_bounds` (bracket-span trap after RHS/index
+  side effects). Trace: `vector_lane_assign_trace`; prove:
+  `vector_lane_assign_unknown`.
+- **Deferred:** vector slices/ranges, `len`/`print`, swizzles beyond
+  `lane`/`with_lane`, element references/pointers, floats/tensors, ABI
+  mappings, and automatic vectorization.
 
 ### Pure compile-time constants, prelude-as-source, and outline tooling (D113)
 
@@ -1785,34 +1822,36 @@ the block by hand. `snake-dev audit` fails when it is stale.
 <!-- snake-dev counts begin -->
 | fact | count |
 |---|---|
-| compiler unit tests | 111 |
-| UI cases | 135 |
-| run cases | 36 |
-| oracle cases | 49 |
-| trace cases | 23 |
-| prove cases | 100 |
+| compiler unit tests | 112 |
+| UI cases | 137 |
+| run cases | 38 |
+| oracle cases | 51 |
+| trace cases | 24 |
+| prove cases | 101 |
 | wasm C exports | 32 |
 <!-- snake-dev counts end -->
 
-Measured (2026-12-26, current D116 suite): `cargo test --workspace` passes 111
+Measured (2026-12-26, current D117 suite): `cargo test --workspace` passes 112
 compiler unit tests, 2 `snake-dev` unit tests, 6 `snake-dev` integration
 tests, 6 `accel.rs` tests, 5 `interop.rs` tests, 2 `rust_to_snake.rs` tests, 3
 `rust_native.rs` tests, 3 `wasm.rs` tests, 5 `cache.rs` tests, 2 `modules.rs`
 tests, 6 `strip.rs` tests, 5 `manifest.rs` tests, 7 `fmt.rs` tests, 7 CLI
-`m0.rs` tests, 2 `parallel.rs` tests, 1 oracle suite test (49 cases), 1 trace
-suite test (23 cases), 1 prove suite test (100 cases), and 5
+`m0.rs` tests, 2 `parallel.rs` tests, 1 oracle suite test (51 cases), 1 trace
+suite test (24 cases), 1 prove suite test (101 cases), and 5
 test-runner tests (2 golden cases plus `--list`/`-k`/no-match/usage coverage);
-`cargo fmt --all -- --check` is clean. Fixtures: 135 UI cases (including D109
+`cargo fmt --all -- --check` is clean. Fixtures: 137 UI cases (including D109
 module visibility diagnostics, D111 generic diagnostics, D113 const
 diagnostics/`ir_const`, D114 vector diagnostics/`ir_vector`, D115
 `parallel_map` diagnostics/`ir_parallel_map`, D116 vector-index
-diagnostics/`ir_vector_index`, and the `ir_modules`/`ir_generics` exact IR
-snapshots), 36 run cases (including `modules_public`, D111
+diagnostics/`ir_vector_index`, D117 lane-assignment
+diagnostics/`ir_vector_lane_assign`, and the `ir_modules`/`ir_generics` exact
+IR snapshots), 38 run cases (including `modules_public`, D111
 `generic_functions`/`generic_modules`, D113 `const_values`, D114 `vector_run`
-plus vector traps, D115 `parallel_map_run` plus parallel-map traps, and D116
-`vector_index_run` plus its bounds trap), 49 oracle cases (including D114
-vector parity/traps, D115 parallel-map parity/traps, and D116 vector-index
-parity/traps), native snake->Rust interop goldens
+plus vector traps, D115 `parallel_map_run` plus parallel-map traps, D116
+`vector_index_run` plus its bounds trap, and D117 `vector_lane_assign_run`
+plus its bounds trap), 51 oracle cases (including D114 vector parity/traps,
+D115 parallel-map parity/traps, D116 vector-index parity/traps, and D117
+lane-assignment parity/traps), native snake->Rust interop goldens
 (including the two-bridge fixture and D036/D095/D097 list transfers), Rust->snake
 host/IR fixtures under `tests/rust_to_snake/` (including
 `List[Int]`/`List[Bool]`/`List[Str]` and nested-list both directions), native Rust ABI
@@ -1833,7 +1872,7 @@ assertions); recorded timings (2026-12-25, debug binary, 9 samples on
 build/run ~81/83 ms, warm build/run ~18 ms (see `docs/benchmarks.md`). No
 performance budgets are enforced. The Clang/LLVM matrix measured green on the
 Ubuntu 20.04 host with `clang-19` 19.1.7, `clang-20` 20.1.8, and `clang-23`
-23.1.9 (current D116 suite; earlier container legs through D099 — see
+23.1.9 (current D117 suite; earlier container legs through D099 — see
 `docs/ci-matrix.md`);
 `.github/workflows/ci.yml` was linted with `actionlint 1.7.7`
 and has not run on a hosted GitHub remote (none configured) — see
@@ -2211,8 +2250,9 @@ generic functions with monomorphization (D111), the acceleration substrate
 of target/optimization profiles plus typed SIMD IR primitives (D112), Meta
 Level 1 pure compile-time constants with prelude-as-source and
 `snake-dev outline` (D113), fixed-width SIMD vectors `Vector[Int|Bool, N]`
-(D114), structured `parallel_map` with synchronized runtime (D115), and
-read-only vector lane indexing `v[i]` (D116).
+(D114), structured `parallel_map` with synchronized runtime (D115),
+read-only vector lane indexing `v[i]` (D116), and vector lane assignment /
+lane place targets (D117).
 D107 sets the order; its first slice, the typed textual LLVM IR substrate
 (separate lowering/printer, centralized C/Rust ABI classification, and
 Clang/LLVM version/feature gate), is implemented in D108; its second slice
@@ -2223,7 +2263,8 @@ adds opt-in `--opt`/`--cpu` profiles and typed IR vector/lane primitives;
 D114 implements language-level fixed-width SIMD vectors on those primitives;
 D115 implements the first stage-3 execution-parallelism slice with
 `parallel_map` and synchronized runtime output/allocation; D116 adds read-only
-`v[i]` vector lane indexing on the existing `VectorLane` path. Next are wider
+`v[i]` vector lane indexing on the existing `VectorLane` path, and D117 adds
+lane assignment/compound/swap/parallel place targets via `Place::Lane`. Next are wider
 generics (generic structs/enums/methods, traits), higher staged
 meta-programming levels, wider execution-parallelism surfaces (shared memory/
 atomics/handles/channels), and the gated GPU track behind their own decisions
@@ -2237,7 +2278,7 @@ reporting intact. Rust interop is at M3.5–M3.8 (D016–D028, D036, D095, D097,
 silently widen its ABI or automate Cargo without a new recorded decision and
 tests. The native Rust ABI stays pinned to the measured rustc profile until a
 new decision says otherwise. Pick the next slice from the deferred list
-below, record a new decision (D117+) with tests, and update
+below, record a new decision (D118+) with tests, and update
 design/plan/handover in the same change.
 
 ## Deferred items
@@ -2275,15 +2316,16 @@ design/plan/handover in the same change.
   syntax/evaluator exists until a new decision. Const generics, collection/
   user-type/float constants, and runtime constant globals/ABI mappings remain
   deferred.
-- Acceleration follow-ups (D112/D114/D115/D116): wider execution parallelism
+- Acceleration follow-ups (D112/D114/D115/D116/D117): wider execution parallelism
   (shared-memory/atomics/synchronization language surface, spawn/join/task
   handles, channels/cancellation, wasm threads, generic/affine workers),
   GPU/Burn-style tensor/float/device typing and integration, LTO/PGO/
   environment profile overrides, and ABI mappings for vector types (D114
   vectors stay rejected by the C and native Rust ABIs). SIMD non-goals from
-  D114 (floats/tensors, dynamic widths/const generics, vector element stores/
-  slices/swizzles, load/store intrinsics, saturating/wrapping modes, automatic
-  vectorization guarantees; D116 adds read-only `v[i]` indexing) and D115
+  D114 (floats/tensors, dynamic widths/const generics, vector slices/swizzles,
+  load/store intrinsics, saturating/wrapping modes, automatic vectorization
+  guarantees; D116 adds `v[i]` reads and D117 adds `v[i]` lane assignment
+  places) and D115
   non-goals (worker print order, automatic parallelization) remain deferred.
 - Separate CFG MIR (deferred past M3; structured MIR + `Check` suffices).
 - Native executable

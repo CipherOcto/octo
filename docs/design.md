@@ -234,7 +234,10 @@ def main():
   `v.lane(i)`/`v.with_lane(i, x)` are runtime bounds-checked with
   `LaneOutOfBounds` (`vector lane index out of bounds`); D116 adds read-only
   lane indexing syntax `v[i]`, equivalent to `v.lane(i)` on any vector-valued
-  expression, trapping at the `[` span and never forming an assignment place;
+  expression, trapping at the `[` span; D117 makes `v[i]` an assignment place
+  for locals, fields, list elements, and `ref`/`mut ref` roots (`v[i] = x`,
+  `v[i] op= x`, swap/parallel targets) through a `Place::Lane` MIR place with
+  the same bracket-span trap and vector load/modify/store lowering;
   `mask.any()`,
   `mask.all()`, `mask.select(a, b)`, and `v.reduce_add()` (checked
   left-to-right `Int` sum) work on matching masks/vectors. Built-in vector
@@ -248,8 +251,8 @@ def main():
   native Rust ABI mapping (`E0009` on ABI signatures). LLVM lowers them to
   `<N x i64>`/`<N x i1>` through the D112 typed IR primitives (with checked
   vector overflow intrinsics only when used). No floats, tensors, dynamic
-  widths, vector element stores/slices/swizzles, or automatic vectorization
-  guarantees are added (D116 adds read-only `v[i]` indexing only); D115 adds
+  widths, vector slices/swizzles, or automatic vectorization guarantees are
+  added (D116 adds `v[i]` reads and D117 adds `v[i]` assignment places); D115 adds
   only the structured `parallel_map` execution-parallelism builtin, and
   further execution-parallelism/GPU/Burn-style surfaces remain staged behind
   later decisions.
@@ -1131,7 +1134,8 @@ path in trap strings) and snapshotted exactly.
   with opt-in target/optimization profiles and typed SIMD IR primitives,
   D114 implements fixed-width `Vector[Int|Bool, N]` SIMD vectors, D115 adds
   the structured no-shared-state `parallel_map` builtin with synchronized
-  runtime output/allocation, and later execution-parallelism extensions and
+  runtime output/allocation, D116/D117 add vector lane indexing and lane
+  assignment places, and later execution-parallelism extensions and
   GPU/Burn-style tracks require their own decisions. WASI,
   standalone
   wasm executables/`@main`/stdout, host
@@ -1527,7 +1531,8 @@ Resolved as post-M4 direction (rationale in `docs/decisions.md`):
   first-class fixed-width `Vector[Int|Bool, N]` values, lane operations,
   checked vector operators, interpreter/trace parity, proof-lite `unknown`
   behavior, and ABI rejection; D116 adds read-only `v[i]` lane indexing lowered
-  to the existing `VectorLane` HIR/MIR path; D115 implements the first stage-3
+  to the existing `VectorLane` HIR/MIR path and D117 extends `v[i]` to
+  assignment places; D115 implements the first stage-3
   slice:
   structured `parallel_map(worker, count)` over top-level `(Int) -> Int`
   workers with no shared mutable state, native pthread workers, sequential
@@ -1559,7 +1564,7 @@ Still open for later milestones:
 - Higher staged meta-programming levels (D107; level 1 pure compile-time
   constants is implemented in D113; reflection/derive, quote/splice, and
   syntax blocks need new decisions and measurement evidence).
-- Remaining acceleration stages (D112/D114/D115): wider execution
+- Remaining acceleration stages (D112/D114/D115/D116/D117): wider execution
   parallelism (shared-memory/atomics/synchronization surface, spawn/join or
   task handles, channels/cancellation, wasm threads), GPU/Burn-style
   acceleration, vector floats/tensors/ABI mappings, and any automatic

@@ -1,0 +1,7 @@
+def lane(v: Vector[Int, 4]) -> Int:
+    ensures result == 9
+    v[0] = 9
+    return v[0]
+
+def main():
+    print(lane([1, 2, 3, 4]))

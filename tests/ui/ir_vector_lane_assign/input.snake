@@ -1,0 +1,7 @@
+def main():
+    v: Vector[Int, 4] = [1, 2, 3, 4]
+    i = 1
+    v[i] = 7
+    v[2] += 5
+    print(v[1])
+    print(v[2])

@@ -3,5 +3,4 @@ def main():
     a = v[True]
     b = 1[0]
     c = v[0][1]
-    v[0] = 5
     return

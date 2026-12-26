@@ -1545,6 +1545,9 @@ fn place_chain(
             Some((root, path))
         }
         ExprKind::Index { base, index } => {
+            if matches!(base.ty, Ty::Vector(_, _)) {
+                return None;
+            }
             let (root, mut path) = place_chain(base, env, bounds, fresh)?;
             let Sym::Int(value) = eval_expr(index, env, bounds, fresh)? else {
                 return None;

@@ -262,7 +262,7 @@ impl<'a> Interpreter<'a> {
                 };
                 format!("{base_text}.{field_name}")
             }
-            Place::Index { base, index, .. } => {
+            Place::Index { base, index, .. } | Place::Lane { base, index, .. } => {
                 let base_text = self.place_text(base, function, env);
                 let index_text = match index {
                     Operand::Int(value) => value.to_string(),
@@ -337,6 +337,40 @@ impl<'a> Interpreter<'a> {
                             f(&mut items[index as usize])
                         }
                         _ => Err(Trap::new(TrapKind::IndexOutOfBounds, span)),
+                    }
+                };
+                self.with_place_mut(base, env, &mut inner)
+            }
+            Place::Lane {
+                base,
+                index,
+                elem_ty,
+                lanes,
+                span,
+                ..
+            } => {
+                let index_value = self.eval_operand(index, env)?;
+                let Value::Int(index) = index_value else {
+                    return Err(Trap::new(TrapKind::LaneOutOfBounds, *span));
+                };
+                if index < 0 || index >= i64::from(*lanes) {
+                    return Err(Trap::new(TrapKind::LaneOutOfBounds, *span));
+                }
+                let span = *span;
+                let elem_ty = elem_ty.clone();
+                let lanes = *lanes;
+                let lane = index as usize;
+                let mut inner = |base_value: &mut Value| -> Result<(), Trap> {
+                    match base_value {
+                        Value::Vector { elem, values }
+                            if *elem == elem_ty && values.len() == lanes as usize =>
+                        {
+                            if lane >= values.len() {
+                                return Err(Trap::new(TrapKind::LaneOutOfBounds, span));
+                            }
+                            f(&mut values[lane])
+                        }
+                        _ => Err(Trap::new(TrapKind::LaneOutOfBounds, span)),
                     }
                 };
                 self.with_place_mut(base, env, &mut inner)
@@ -738,6 +772,28 @@ impl<'a> Interpreter<'a> {
                 }
                 let _ = elem_ty;
                 Ok(items[index as usize].clone())
+            }
+            Place::Lane {
+                base,
+                index,
+                elem_ty,
+                lanes,
+                span,
+                ..
+            } => {
+                let base_value = self.eval_place(base, env)?;
+                let index_value = self.eval_operand(index, env)?;
+                let Value::Int(index) = index_value else {
+                    return Err(Trap::new(TrapKind::LaneOutOfBounds, *span));
+                };
+                let Value::Vector { values, .. } = base_value else {
+                    return Err(Trap::new(TrapKind::LaneOutOfBounds, *span));
+                };
+                let _ = elem_ty;
+                if index < 0 || index >= i64::from(*lanes) || index as usize >= values.len() {
+                    return Err(Trap::new(TrapKind::LaneOutOfBounds, *span));
+                }
+                Ok(values[index as usize].clone())
             }
         }
     }

@@ -1,0 +1,57 @@
+struct Boxed:
+    v: Vector[Int, 4]
+
+def mark(label: Str, value: Int) -> Int:
+    print(label)
+    return value
+
+def rhs() -> Int:
+    print("rhs")
+    return 42
+
+def set_lane(v: mut ref Vector[Int, 4], i: Int, x: Int):
+    v[i] = x
+
+def add_lane(v: mut ref Vector[Int, 4], i: Int, x: Int):
+    v[i] += x
+
+def main():
+    v: Vector[Int, 4] = [1, 2, 3, 4]
+    v[1] = 20
+    print(v[1])
+    v[2] += 5
+    print(v[2])
+    v[2] *= 2
+    print(v[2])
+    print(v[0].clone())
+    set_lane(v, 3, 40)
+    add_lane(v, 3, 2)
+    print(v[3])
+    m: Vector[Bool, 4] = [False, True, False, True]
+    m[1] = False
+    m[3] = True
+    print(m[0])
+    print(m[1])
+    print(m[2])
+    print(m[3])
+    box = Boxed(v)
+    box.v[0] = 99
+    print(box.v[0])
+    xs: List[Vector[Int, 4]] = [[1, 1, 1, 1], [2, 2, 2, 2]]
+    xs[1][2] = 7
+    print(xs[1][2])
+    xs[0][2] = 1
+    xs[0][3] = 2
+    xs[0][2], xs[0][3] = xs[0][3], xs[0][2]
+    print(xs[0][2])
+    print(xs[0][3])
+    v[0], v[1] = v[1], v[0]
+    print(v[0])
+    print(v[1])
+    v[0], v[1] = 100, 200
+    print(v[0])
+    print(v[1])
+    xs[mark("base", 1)][mark("lane", 2)] = rhs()
+    print(xs[1][2])
+    v[mark("cidx", 2)] += rhs()
+    print(v[2])

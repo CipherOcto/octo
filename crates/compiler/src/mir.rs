@@ -151,6 +151,16 @@ pub enum Place {
         elem_ty: Ty,
         span: Span,
     },
+    /// Vector lane place target (D117): read-modify-write one lane of the
+    /// inline vector at `base`, bounds-checked at `span`.
+    Lane {
+        base: Box<Place>,
+        base_ty: Ty,
+        index: Operand,
+        elem_ty: Ty,
+        lanes: u32,
+        span: Span,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

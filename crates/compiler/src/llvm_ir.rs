@@ -4208,6 +4208,28 @@ impl Codegen<'_> {
                 let new_val = self
                     .emit_rvalue(value, function)
                     .expect("place assignment RHS produces a value");
+                if let Place::Lane {
+                    base,
+                    base_ty,
+                    index,
+                    elem_ty,
+                    lanes,
+                    span,
+                } = place
+                {
+                    let (base_ptr, old_vec, index_32) =
+                        self.emit_lane_context(base, base_ty, index, *lanes, *span, function);
+                    self.emit_lane_store_updated(
+                        &base_ptr,
+                        base_ty,
+                        &old_vec,
+                        &index_32,
+                        elem_ty,
+                        *lanes,
+                        &new_val.value,
+                    );
+                    return false;
+                }
                 let ptr = self.emit_place_ptr(place, function);
                 if !self.defs.is_copy(ty) {
                     let ll = llvm_ty(ty);
@@ -4228,6 +4250,13 @@ impl Codegen<'_> {
                 false
             }
             Stmt::Swap { left, right, ty } => {
+                if matches!(left, Place::Lane { .. }) || matches!(right, Place::Lane { .. }) {
+                    let left_val = self.emit_place(left, function);
+                    let right_val = self.emit_place(right, function);
+                    self.emit_store_place(left, &right_val, function);
+                    self.emit_store_place(right, &left_val, function);
+                    return false;
+                }
                 let left_ptr = self.emit_place_ptr(left, function);
                 let right_ptr = self.emit_place_ptr(right, function);
                 let ll = llvm_ty(ty);
@@ -4265,6 +4294,40 @@ impl Codegen<'_> {
                 let rhs = self
                     .emit_rvalue(value, function)
                     .expect("compound assignment RHS produces a value");
+                if let Place::Lane {
+                    base,
+                    base_ty,
+                    index,
+                    elem_ty,
+                    lanes,
+                    span: lane_span,
+                } = place
+                {
+                    let (base_ptr, old_vec, index_32) =
+                        self.emit_lane_context(base, base_ty, index, *lanes, *lane_span, function);
+                    let old_lane = self.new_temp();
+                    self.ins(Instruction::extract_element_dynamic(
+                        old_lane.clone(),
+                        vector_ir_type(elem_ty, *lanes),
+                        Value::from(old_vec.clone()),
+                        Value::from(index_32.clone()),
+                    ));
+                    let old_val = Val {
+                        ty: ty.clone(),
+                        value: old_lane,
+                    };
+                    let new_val = self.emit_binary_vals(*op, &old_val, &rhs, *span, ty);
+                    self.emit_lane_store_updated(
+                        &base_ptr,
+                        base_ty,
+                        &old_vec,
+                        &index_32,
+                        elem_ty,
+                        *lanes,
+                        &new_val.value,
+                    );
+                    return false;
+                }
                 let ptr = self.emit_place_ptr(place, function);
                 let ll = llvm_ty(ty);
                 let old = self.new_temp();
@@ -6223,6 +6286,100 @@ impl Codegen<'_> {
         }
     }
 
+    fn emit_lane_index_checked(&mut self, index: &str, lanes: u32, span: Span) -> String {
+        self.emit_vector_bounds_check(index, lanes, span);
+        let index_32 = self.new_temp();
+        self.ins(Instruction::trunc(
+            index_32.clone(),
+            Type::I64,
+            Value::from(index.to_string()),
+            Type::I32,
+        ));
+        index_32
+    }
+
+    fn emit_lane_context(
+        &mut self,
+        base: &Place,
+        base_ty: &Ty,
+        index: &Operand,
+        lanes: u32,
+        span: Span,
+        function: &mir::Function,
+    ) -> (String, String, String) {
+        let base_ptr = self.emit_place_ptr(base, function);
+        let base_ll = llvm_ty(base_ty);
+        let old_vec = self.new_temp();
+        self.ins(Instruction::load(
+            old_vec.clone(),
+            Type::from(base_ll),
+            Value::from(base_ptr.clone()),
+        ));
+        let index_val = self.emit_operand(index, function);
+        let index_32 = self.emit_lane_index_checked(&index_val.value, lanes, span);
+        (base_ptr, old_vec, index_32)
+    }
+
+    fn emit_lane_store_updated(
+        &mut self,
+        base_ptr: &str,
+        base_ty: &Ty,
+        old_vec: &str,
+        index_32: &str,
+        elem_ty: &Ty,
+        lanes: u32,
+        new_value: &str,
+    ) {
+        let updated = self.new_temp();
+        self.ins(Instruction::insert_element_dynamic(
+            updated.clone(),
+            vector_ir_type(elem_ty, lanes),
+            Value::from(old_vec.to_string()),
+            vector_elem_ir_type(elem_ty),
+            Value::from(new_value.to_string()),
+            Value::from(index_32.to_string()),
+        ));
+        self.ins(Instruction::store(
+            Type::from(llvm_ty(base_ty)),
+            Value::from(updated),
+            Value::from(base_ptr.to_string()),
+        ));
+    }
+
+    fn emit_store_place(&mut self, place: &Place, value: &Val, function: &mir::Function) {
+        match place {
+            Place::Lane {
+                base,
+                base_ty,
+                index,
+                elem_ty,
+                lanes,
+                span,
+            } => {
+                let (base_ptr, old_vec, index_32) =
+                    self.emit_lane_context(base, base_ty, index, *lanes, *span, function);
+                self.emit_lane_store_updated(
+                    &base_ptr,
+                    base_ty,
+                    &old_vec,
+                    &index_32,
+                    elem_ty,
+                    *lanes,
+                    &value.value,
+                );
+            }
+            _ => {
+                let ptr = self.emit_place_ptr(place, function);
+                let ll = llvm_ty(&value.ty);
+                self.ins(Instruction::store(
+                    Type::from(ll),
+                    Value::from(value.value.clone()),
+                    Value::from(ptr),
+                ));
+            }
+        }
+    }
+
     fn emit_place_ptr(&mut self, place: &Place, function: &mir::Function) -> String {
         match place {
             Place::Local(id) => self.emit_ref_ptr(*id, function),
@@ -6244,6 +6401,9 @@ impl Codegen<'_> {
                     ],
                 ));
                 ptr
+            }
+            Place::Lane { .. } => {
+                unreachable!("vector lane places use value read-modify-write lowering")
             }
             Place::Index {
                 base,
@@ -6350,6 +6510,30 @@ impl Codegen<'_> {
                 let mut adjusted = base_val;
                 adjusted.ty = base_ty.clone();
                 self.emit_index_load(adjusted, index, elem_ty, *span, function)
+            }
+            Place::Lane {
+                base,
+                base_ty,
+                index,
+                elem_ty,
+                lanes,
+                span,
+            } => {
+                let mut base_val = self.emit_place(base, function);
+                base_val.ty = base_ty.clone();
+                let index_val = self.emit_operand(index, function);
+                let index_32 = self.emit_lane_index_checked(&index_val.value, *lanes, *span);
+                let lane = self.new_temp();
+                self.ins(Instruction::extract_element_dynamic(
+                    lane.clone(),
+                    vector_ir_type(elem_ty, *lanes),
+                    Value::from(base_val.value),
+                    Value::from(index_32),
+                ));
+                Val {
+                    ty: elem_ty.clone(),
+                    value: lane,
+                }
             }
         }
     }

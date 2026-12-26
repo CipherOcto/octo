@@ -1,0 +1,10 @@
+def bad_ref(v: ref Vector[Int, 4]):
+    v[0] = 1
+
+def main():
+    v: Vector[Int, 4] = [1, 2, 3, 4]
+    w: Vector[Bool, 4] = v < v
+    v[True] = 1
+    v[0] = True
+    v[1] += True
+    v[0], w[0] = w[0], v[0]

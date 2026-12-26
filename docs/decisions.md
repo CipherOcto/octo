@@ -5103,3 +5103,71 @@ Solution implemented in the driver/compiler:
   snapshots remain byte-identical; `ir_vector_index` fixes the exact bracketed
   trap span and native/interpreter parity is covered by `vector_index_run` and
   `vector_index_trap_bounds`.
+
+## D117 — Vector lane assignment and lane place targets (`v[i] = x`) — 2026-12-26 — accepted
+
+- **Motivation and surface:** complete the D116 vector indexing form by making
+  `v[i]` usable as an assignment place on a vector-valued place chain rooted
+  in a local or reference parameter. `v[i] = x` stores `x` into lane `i` of a
+  `Vector[T, N]` value, and `v[i] op= x` applies the existing D039 compound
+  assignment rules to that lane (`Int` vectors for `+= -= *= /= %=`, matching
+  the scalar compound rules). Targets may be a local (`v[i]`), field
+  (`p.v[i]`), list element (`xs[j][i]`), or any existing D038 place chain that
+  resolves to a vector; the lane index must be `Int` (`E0004` lane-index
+  diagnostic otherwise), and the stored value must match the lane element
+  type `T`.
+- **Evaluation order and traps:** RHS is evaluated before target index
+  expressions, and target indices are evaluated left-to-right, matching D038.
+  The base place and lane index are evaluated once per statement; lane bounds
+  (`0 <= i < N`) trap with `TrapKind::LaneOutOfBounds` at the `[` token span
+  (the D116 convention). Out-of-range compound assignment traps the same way
+  after evaluating the RHS. Vectors remain inline `Copy` values, so no drops
+  or move-state changes are introduced by storing a lane.
+- **Lowering and reuse:** `v[i] = x` resolves through a place-target path to
+  the existing HIR `ExprKind::Index` place shape (read `v[i]` stays the D116
+  `Callee::VectorLane` call). MIR gains `Place::Lane { base, base_ty, index,
+  elem_ty, lanes, span }`; lowering `lower_place` builds it for vector bases.
+  `AssignPlace`, `CompoundAssign`, `Swap`, and `ParallelAssign` reuse their
+  existing MIR statements with lane places. LLVM lowers a lane store as a
+  vector load/modify/store (`extractelement`/`insertelement`) with the
+  existing checked lane bounds helper rather than taking a pointer into
+  `<N x i1>` vector memory; the interpreter mutates the shared vector slot
+  and logs lane place assignments (`v[<index>]`) in trace mode. No new
+  runtime helper, ABI mapping, CLI flag, or provenance path is added, and
+  default pre-D117 IR snapshots stay byte-identical.
+- **Ownership and places:** lane assignment targets obey D038 root rules:
+  immutable `ref` roots, borrowed roots, and moved roots keep their `E0006`
+  diagnostics; non-place targets remain rejected. `v[i]` is not a place for
+  reads/borrows outside assignment targets (it remains a read-only lane
+  extraction), and vector elements remain scalar `Int`/`Bool` values.
+- **Proof-lite:** vector lane places are outside the bounded fragment;
+  `place_chain` declines vector-index target chains, and contracts whose
+  conditions depend on lane assignment/compound/swap report `unknown` rather
+  than a fabricated proof.
+- **Non-goals / deferred:** no vector element references/pointers,
+  `.with_lane` change, vector slices/ranges, swizzles beyond `lane`/`with_lane`,
+  vector `len`/`print`, floats/tensors, ABI mappings, or automatic
+  vectorization. `Vector` remains `Copy` and immutable through read indexing;
+  only statement assignment targets gain lane stores.
+- **Tests:** resolver unit tests cover valid local/field/list-element/bool
+  lane assignment, compound lane assignment, swap/parallel lane targets, and
+  rejection of non-Int indexes, wrong value types, immutable `ref` roots, and
+  non-place roots. UI fixtures cover exact native IR for a lane assignment
+  (with the bracket-span bounds trap) and diagnostics for invalid lane
+  assignment targets. Run/oracle fixtures cover local/field/list-element
+  lane stores, compound lane ops, bool lanes, lane swap/parallel assignment,
+  evaluation order, `.clone()` on a lane place, and native-vs-interpreter
+  parity and traps; trace and prove fixtures cover interpreter place logs and
+  `unknown` proof reporting. The existing `accel.rs` vector-profile test also builds a wasm32 library
+  with `Int`/`Bool` lane stores and compound assignment under default and
+  `--cpu wasm-simd128` profiles.
+- **Verification (measured 2026-12-26):** `cargo test --workspace` and
+  `./scripts/ci.sh clang-19 clang-20 clang-23` pass with `matrix: ok` and 112
+  compiler unit tests, 137 UI cases, 38 run cases, 51 oracle cases, 24 trace
+  cases, 101 prove cases, 32 wasm C exports, and all CLI/interop/wasm/devtool
+  suites; `snake-dev audit`, `counts --check`, `refresh --check`,
+  `cargo fmt --all -- --check`, and `git diff --check` are clean. Existing
+  pre-D117 default IR snapshots remain byte-identical; `ir_vector_lane_assign`
+  fixes the native lane-store IR and bracket-span bounds trap, and
+  native/interpreter parity is covered by `vector_lane_assign_run` and
+  `vector_lane_assign_trap_bounds`.

@@ -2517,7 +2517,7 @@ impl<'a> FnCtx<'a> {
                 value,
                 span,
             } => {
-                let target_hir = self.resolve_expr(target, None)?;
+                let target_hir = self.resolve_place_target(target)?;
                 let Some(root_id) = target_hir.place_root_local() else {
                     self.diags.push(
                         Diagnostic::new(
@@ -2600,7 +2600,7 @@ impl<'a> FnCtx<'a> {
                 op_span,
                 value,
             } => {
-                let target_hir = self.resolve_expr(target, None)?;
+                let target_hir = self.resolve_place_target(target)?;
                 let Some(root_id) = target_hir.place_root_local() else {
                     self.diags.push(
                         Diagnostic::new(
@@ -2959,8 +2959,8 @@ impl<'a> FnCtx<'a> {
                 second,
                 span,
             } => {
-                let first_hir = self.resolve_expr(first, None)?;
-                let second_hir = self.resolve_expr(second, None)?;
+                let first_hir = self.resolve_place_target(first)?;
+                let second_hir = self.resolve_place_target(second)?;
                 for (target_hir, target_ast) in [(&first_hir, first), (&second_hir, second)] {
                     let Some(root_id) = target_hir.place_root_local() else {
                         self.diags.push(
@@ -3029,7 +3029,7 @@ impl<'a> FnCtx<'a> {
             } => {
                 let mut target_hirs = Vec::with_capacity(targets.len());
                 for target in targets {
-                    let target_hir = self.resolve_expr(target, None)?;
+                    let target_hir = self.resolve_place_target(target)?;
                     let Some(root_id) = target_hir.place_root_local() else {
                         self.diags.push(
                             Diagnostic::new(
@@ -3951,54 +3951,7 @@ impl<'a> FnCtx<'a> {
                         span: *span,
                     });
                 }
-                if !base.is_place() {
-                    self.diags.push(
-                        Diagnostic::new(
-                            Code::Type,
-                            base.span(),
-                            "indexing requires a list variable, field, or list element",
-                        )
-                        .with_hint("bind the value to a variable first"),
-                    );
-                    return None;
-                }
-                let elem_ty = match &base_hir.ty {
-                    Ty::List(inner) => (**inner).clone(),
-                    other => {
-                        self.diags.push(
-                            Diagnostic::new(
-                                Code::Type,
-                                base_hir.span,
-                                format!(
-                                    "cannot index value of type `{}`; only List[T] and Vector[T, N] support indexing",
-                                    other.display()
-                                ),
-                            )
-                            .with_hint("index a `List[T]` or `Vector[T, N]` value"),
-                        );
-                        return None;
-                    }
-                };
-                let index_hir = self.resolve_expr(index, Some(&Ty::Int))?;
-                if index_hir.ty != Ty::Int {
-                    self.diags.push(
-                        Diagnostic::new(
-                            Code::Type,
-                            index_hir.span,
-                            format!("list index must be Int, found `{}`", index_hir.ty.display()),
-                        )
-                        .with_hint("use an Int index"),
-                    );
-                    return None;
-                }
-                Some(hir::Expr {
-                    kind: hir::ExprKind::Index {
-                        base: Box::new(base_hir),
-                        index: Box::new(index_hir),
-                    },
-                    ty: elem_ty,
-                    span: *span,
-                })
+                self.resolve_list_index(base, base_hir, index, *span)
             }
             Expr::ListLit { items, span } => self.resolve_list_lit(items, *span, expected),
         }
@@ -4800,6 +4753,84 @@ impl<'a> FnCtx<'a> {
         }
     }
 
+    /// Resolve an assignment/swap/parallel target. Vector lane targets use
+    /// the place `ExprKind::Index` shape (D117) while reads stay `VectorLane`.
+    fn resolve_place_target(&mut self, target: &Expr) -> Option<hir::Expr> {
+        if let Expr::Index { base, index, span } = target {
+            let base_hir = self.resolve_expr(base, None)?;
+            if let Ty::Vector(elem, _) = base_hir.ty.clone() {
+                let index_hir = self.resolve_lane_index(index)?;
+                return Some(hir::Expr {
+                    kind: hir::ExprKind::Index {
+                        base: Box::new(base_hir),
+                        index: Box::new(index_hir),
+                    },
+                    ty: *elem,
+                    span: *span,
+                });
+            }
+            return self.resolve_list_index(base, base_hir, index, *span);
+        }
+        self.resolve_expr(target, None)
+    }
+
+    fn resolve_list_index(
+        &mut self,
+        base: &Expr,
+        base_hir: hir::Expr,
+        index: &Expr,
+        span: Span,
+    ) -> Option<hir::Expr> {
+        if !base.is_place() {
+            self.diags.push(
+                Diagnostic::new(
+                    Code::Type,
+                    base.span(),
+                    "indexing requires a list variable, field, or list element",
+                )
+                .with_hint("bind the value to a variable first"),
+            );
+            return None;
+        }
+        let elem_ty = match &base_hir.ty {
+            Ty::List(inner) => (**inner).clone(),
+            other => {
+                self.diags.push(
+                    Diagnostic::new(
+                        Code::Type,
+                        base_hir.span,
+                        format!(
+                            "cannot index value of type `{}`; only List[T] and Vector[T, N] support indexing",
+                            other.display()
+                        ),
+                    )
+                    .with_hint("index a `List[T]` or `Vector[T, N]` value"),
+                );
+                return None;
+            }
+        };
+        let index_hir = self.resolve_expr(index, Some(&Ty::Int))?;
+        if index_hir.ty != Ty::Int {
+            self.diags.push(
+                Diagnostic::new(
+                    Code::Type,
+                    index_hir.span,
+                    format!("list index must be Int, found `{}`", index_hir.ty.display()),
+                )
+                .with_hint("use an Int index"),
+            );
+            return None;
+        }
+        Some(hir::Expr {
+            kind: hir::ExprKind::Index {
+                base: Box::new(base_hir),
+                index: Box::new(index_hir),
+            },
+            ty: elem_ty,
+            span,
+        })
+    }
+
     fn resolve_lane_index(&mut self, index: &Expr) -> Option<hir::Expr> {
         let index = self.resolve_expr(index, Some(&Ty::Int))?;
         if index.ty != Ty::Int {
@@ -5278,7 +5309,7 @@ impl<'a> FnCtx<'a> {
                 );
                 return None;
             }
-            let inner = self.resolve_expr(receiver, None)?;
+            let inner = self.resolve_place_target(receiver)?;
             if inner.ty == Ty::None {
                 self.diags.push(
                     Diagnostic::new(Code::Type, inner.span, "cannot clone a None value")
@@ -7079,14 +7110,10 @@ mod tests {
         assert_eq!(pick.ret_ty, Ty::Int);
 
         let diags = resolve_str(
-            "def main():\n    v: Vector[Int, 4] = [1, 2, 3, 4]\n    a = v[True]\n    b = 1[0]\n    c = v[0][1]\n    v[0] = 5\n",
+            "def main():\n    v: Vector[Int, 4] = [1, 2, 3, 4]\n    a = v[True]\n    b = 1[0]\n    c = v[0][1]\n",
         )
         .unwrap_err();
-        for expected in [
-            "lane index must be Int",
-            "cannot index value of type `Int`",
-            "assignment target must be a variable, field, or list element",
-        ] {
+        for expected in ["lane index must be Int", "cannot index value of type `Int`"] {
             assert!(
                 diags
                     .iter()
@@ -7094,6 +7121,75 @@ mod tests {
                 "missing `{expected}` in {diags:?}"
             );
         }
+    }
+
+    #[test]
+    fn resolves_vector_lane_assignments_and_rejects_invalid_targets() {
+        let hir = resolve_str(
+            "struct Boxed:\n    v: Vector[Int, 4]\n\ndef update(v: mut ref Vector[Int, 4], i: Int):\n    v[i] = 5\n    v[i] += 2\n\ndef main():\n    a: Vector[Int, 4] = [1, 2, 3, 4]\n    m: Vector[Bool, 4] = a < a\n    xs: List[Vector[Int, 4]] = [a]\n    box = Boxed(a)\n    a[0] = 9\n    a[1] += 1\n    m[2] = True\n    xs[0][3] = 7\n    box.v[1] = 8\n    print(a[0].clone())\n    a[0], a[1] = a[1], a[0]\n    a[2], a[3] = 8, 9\n",
+        )
+        .unwrap();
+        let main = &hir.functions[hir.main as usize];
+        fn count_lane_targets(stmts: &[hir::Stmt]) -> usize {
+            fn is_lane(target: &hir::Expr) -> bool {
+                matches!(&target.kind, hir::ExprKind::Index { base, .. } if matches!(base.ty, Ty::Vector(_, _)))
+            }
+            stmts
+                .iter()
+                .map(|stmt| match stmt {
+                    hir::Stmt::AssignPlace { target, .. }
+                    | hir::Stmt::CompoundAssign { target, .. } => is_lane(target) as usize,
+                    hir::Stmt::Swap { first, second, .. } => {
+                        is_lane(first) as usize + is_lane(second) as usize
+                    }
+                    hir::Stmt::ParallelAssign { targets, .. } => {
+                        targets.iter().filter(|target| is_lane(target)).count()
+                    }
+                    hir::Stmt::Block { body, .. } => count_lane_targets(body),
+                    _ => 0,
+                })
+                .sum()
+        }
+        assert_eq!(count_lane_targets(&main.body), 9);
+
+        let update = hir
+            .functions
+            .iter()
+            .find(|function| function.name == "update")
+            .expect("update function");
+        assert_eq!(count_lane_targets(&update.body), 2);
+
+        let diags = resolve_str(
+            "def bad_ref(v: ref Vector[Int, 4]):\n    v[0] = 1\n\ndef main():\n    v: Vector[Int, 4] = [1, 2, 3, 4]\n    v[True] = 1\n    v[0] = True\n    v[1] += True\n    v[0], v[1] = v[1], v[0]\n",
+        )
+        .unwrap_err();
+        assert!(diags.iter().any(|diag| {
+            diag.code == Code::Ownership && diag.message.contains("immutable reference")
+        }));
+        assert!(
+            diags
+                .iter()
+                .any(|diag| diag.code == Code::Type
+                    && diag.message.contains("lane index must be Int"))
+        );
+        assert!(diags.iter().any(|diag| {
+            diag.code == Code::Type
+                && diag
+                    .message
+                    .contains("cannot assign `Bool` to target of type `Int`")
+        }));
+        assert!(
+            diags
+                .iter()
+                .any(|diag| diag.code == Code::Type && diag.message.contains("operator `+=`"))
+        );
+        let swap_diags = resolve_str(
+            "def main():\n    v: Vector[Int, 4] = [1, 2, 3, 4]\n    w: Vector[Bool, 4] = v < v\n    v[0], w[0] = w[0], v[0]\n",
+        )
+        .unwrap_err();
+        assert!(swap_diags.iter().any(|diag| {
+            diag.code == Code::Type && diag.message.contains("cannot swap values of types")
+        }));
     }
 
     #[test]

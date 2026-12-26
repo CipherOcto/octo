@@ -250,12 +250,23 @@ impl<'a> Lowerer<'a> {
                 let lowered_base = self.lower_place(base, out);
                 let index_lowered = self.lower_expr(index, out);
                 let index_operand = self.into_copy(index_lowered);
-                Place::Index {
-                    base: Box::new(lowered_base),
-                    base_ty,
-                    index: index_operand,
-                    elem_ty,
-                    span: expr.span,
+                if let Ty::Vector(_, lanes) = base_ty.clone() {
+                    Place::Lane {
+                        base: Box::new(lowered_base),
+                        base_ty,
+                        index: index_operand,
+                        elem_ty,
+                        lanes,
+                        span: expr.span,
+                    }
+                } else {
+                    Place::Index {
+                        base: Box::new(lowered_base),
+                        base_ty,
+                        index: index_operand,
+                        elem_ty,
+                        span: expr.span,
+                    }
                 }
             }
             _ => unreachable!("resolver restricts places to locals, fields, and indexes"),

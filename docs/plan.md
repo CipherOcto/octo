@@ -134,8 +134,8 @@ M3.41/D069, and proof-lite field-list elements in M3.42/D070, and the proof-lite
 linear-feasibility pruning in M3.68/D096, and recursive C-ABI nested list
 ownership transfer in M3.69/D097, and proof-lite string-origin boundary conflict
 contradictions in M3.70/D098, proof-lite bounded DPLL fallback on the cube
-cap in M3.71/D099, and scalar C-ABI `Option[Int]`/`Option[Bool]` mapping in
-M3.72/D100; closures
+cap in M3.71/D099, scalar C-ABI `Option[Int]`/`Option[Bool]` mapping in
+M3.72/D100, and affine C-ABI `Option[Str]` mapping in M3.73/D101; closures
 remain deferred), as do user generics.
 
 ## M3 — Contracts and proof-lite (complete, 2026-12-24)
@@ -1692,6 +1692,33 @@ keeping list elements, non-scalar options, and the native Rust ABI unchanged.
 - Canonical details/tests: `docs/decisions.md` D100. Deferred: `Option[Str]`,
   `Option[List[...]]`, `Result`/struct/enum ABI mappings, owned `Str` returns
   on the native Rust ABI, and the existing ABI/CI/WASM deferrals.
+
+## M3.73 — Affine C-ABI `Option[Str]` mapping (D101) — complete
+
+Goal: let optional strings cross the stable C ABI as an ownership-transferring
+option without widening list elements, other options, or the native Rust ABI.
+
+- `is_c_abi_type` accepts `Option[Str]` alongside `Option[Int]`/`Option[Bool]`;
+  list elements still exclude options, and `Option[List[...]]`,
+  `Option[Result[...]]`, aggregates, references, and native Rust ABI options
+  remain `E0009`. `%T.COptionStr = type { i64, %T.CStr }` (tag 0 `Some`, 1
+  `None`) is emitted only when used; extern arguments move the snake value and
+  transfer/clone string buffers, returns transfer CStr buffers into owning
+  snake strings, and C export wrappers take/return owned buffers. Native SysV
+  declarations/wrappers use `sret`/`byval` for the 24-byte aggregate with
+  entry-allocated call slots; wasm32 keeps flattened `(tag, ptr, len)`
+  parameters and a 24-byte sret return.
+- Exit (measured 2026-12-26): resolver unit test
+  `resolves_c_abi_scalar_options`; updated UI help text; snake->Rust,
+  Rust->snake, and wasm32 `Option[Str]` `Some`/`None`/literal roundtrips with
+  regenerated snapshots (wasm now 22 exports); host `clang-19`: 78 compiler
+  unit tests, 97 UI cases, 20 run cases, 35 oracle cases, 19 trace cases, 96
+  prove cases, plus all CLI suites; Clang 20/23 legs last re-measured after
+  D099.
+- Canonical details/tests: `docs/decisions.md` D101. Deferred:
+  `Option[List[...]]`, nested options, `Result`/struct/enum ABI mappings,
+  options on the native Rust ABI, owned `Str` returns on the native ABI, and
+  the existing ABI/CI/WASM deferrals.
 
 ## M4 — Packaging and polish
 

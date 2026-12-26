@@ -87,3 +87,20 @@ export "C" def wasm_opt_not(x: Option[Bool]) -> Option[Bool]:
             return Some(not v)
         case None:
             return None
+
+export "C" def wasm_opt_str_len(x: Option[Str]) -> Int:
+    match x:
+        case Some(s):
+            return len(s)
+        case None:
+            return -1
+
+export "C" def wasm_opt_str_wrap(x: Option[Str]) -> Option[Str]:
+    match x:
+        case Some(s):
+            return Some("[" + s + "]")
+        case None:
+            return None
+
+export "C" def wasm_opt_str_lit() -> Option[Str]:
+    return Some("literal")

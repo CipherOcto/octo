@@ -7,6 +7,7 @@ target triple = "x86_64-pc-linux-gnu"
 %T.CStr = type { ptr, i64 }
 %T.CList = type { ptr, i64 }
 %T.COption = type { i64, i64 }
+%T.COptionStr = type { i64, %T.CStr }
 %T.L_Int = type { ptr, i64 }
 %T.L_L_Int = type { ptr, i64 }
 %T.L_L_Str = type { ptr, i64 }
@@ -17,6 +18,9 @@ target triple = "x86_64-pc-linux-gnu"
 %T.P_O_Int_0 = type { i64 }
 %T.P_O_Int_1 = type {}
 %T.O_Int = type { i64, %T.P_O_Int_0, %T.P_O_Int_1 }
+%T.P_O_Str_0 = type { %T.Str }
+%T.P_O_Str_1 = type {}
+%T.O_Str = type { i64, %T.P_O_Str_0, %T.P_O_Str_1 }
 
 declare void @snake_print(ptr, i64)
 declare void @snake_print_int(i64)
@@ -50,6 +54,10 @@ declare { i64, i1 } @llvm.smul.with.overflow.i64(i64, i64)
 @.str.val.7 = private unnamed_addr constant %T.Str { ptr @.str.7, i64 1, i1 false }, align 8
 @.str.8 = private unnamed_addr constant [1 x i8] c"c", align 1
 @.str.val.8 = private unnamed_addr constant %T.Str { ptr @.str.8, i64 1, i1 false }, align 8
+@.str.9 = private unnamed_addr constant [1 x i8] c"[", align 1
+@.str.val.9 = private unnamed_addr constant %T.Str { ptr @.str.9, i64 1, i1 false }, align 8
+@.str.10 = private unnamed_addr constant [1 x i8] c"]", align 1
+@.str.val.10 = private unnamed_addr constant %T.Str { ptr @.str.10, i64 1, i1 false }, align 8
 
 @.trap.0 = private unnamed_addr constant [72 x i8] c"tests/rust_to_snake/a.snake:2:14: runtime error: integer overflow in `+`", align 1
 @.trap.1 = private unnamed_addr constant [72 x i8] c"tests/rust_to_snake/a.snake:5:22: runtime error: integer overflow in `+`", align 1
@@ -62,6 +70,7 @@ declare { i64, i1 } @llvm.smul.with.overflow.i64(i64, i64)
 @.trap.8 = private unnamed_addr constant [74 x i8] c"tests/rust_to_snake/a.snake:51:17: runtime error: list index out of bounds", align 1
 @.trap.9 = private unnamed_addr constant [74 x i8] c"tests/rust_to_snake/a.snake:53:23: runtime error: list index out of bounds", align 1
 @.trap.10 = private unnamed_addr constant [73 x i8] c"tests/rust_to_snake/a.snake:59:27: runtime error: integer overflow in `+`", align 1
+@.trap.11 = private unnamed_addr constant [79 x i8] c"tests/rust_to_snake/a.snake:75:20: runtime error: integer overflow in unary `-`", align 1
 
 define internal void @snake_drop_L_Int(%T.L_Int %v) {
 entry:
@@ -266,6 +275,49 @@ entry:
   %h4 = insertvalue %T.Str %h3, i64 %h1, 1
   %h5 = insertvalue %T.Str %h4, i1 true, 2
   ret %T.Str %h5
+}
+define internal void @snake_drop_O_Str(%T.O_Str %v) {
+entry:
+  %h0 = extractvalue %T.O_Str %v, 0
+  %h1 = icmp eq i64 %h0, 0
+  br i1 %h1, label %case1, label %next2
+case1:
+  %h2 = extractvalue %T.O_Str %v, 1
+  %h3 = extractvalue %T.P_O_Str_0 %h2, 0
+  call void @snake_drop_Str(%T.Str %h3)
+  br label %done0
+next2:
+  br label %case3
+case3:
+  %h4 = extractvalue %T.O_Str %v, 2
+  br label %done0
+done0:
+  ret void
+}
+define internal %T.O_Str @snake_clone_O_Str(%T.O_Str %v) {
+entry:
+  %h0 = alloca %T.O_Str
+  %h1 = extractvalue %T.O_Str %v, 0
+  %h2 = icmp eq i64 %h1, 0
+  br i1 %h2, label %case1, label %next2
+case1:
+  %h3 = extractvalue %T.O_Str %v, 1
+  %h4 = extractvalue %T.P_O_Str_0 %h3, 0
+  %h5 = call %T.Str @snake_clone_Str(%T.Str %h4)
+  %h6 = insertvalue %T.P_O_Str_0 undef, %T.Str %h5, 0
+  %h7 = insertvalue %T.O_Str undef, i64 0, 0
+  %h8 = insertvalue %T.O_Str %h7, %T.P_O_Str_0 %h6, 1
+  store %T.O_Str %h8, ptr %h0
+  br label %done0
+next2:
+  br label %case3
+case3:
+  %h9 = insertvalue %T.O_Str undef, i64 1, 0
+  store %T.O_Str %h9, ptr %h0
+  br label %done0
+done0:
+  %h10 = load %T.O_Str, ptr %h0
+  ret %T.O_Str %h10
 }
 
 define internal i64 @snake_fn_helper(i64 %arg0) {
@@ -1492,566 +1544,1002 @@ match_arm156:
   %t401 = load %T.O_Bool, ptr %l7
   ret %T.O_Bool %t401
 }
+define internal i64 @snake_fn_lib_a_opt_str_len(%T.O_Str %arg0) {
+entry:
+  %l0 = alloca %T.O_Str
+  %l1 = alloca %T.Str
+  %l2 = alloca %T.O_Str
+  %l3 = alloca i64
+  %l4 = alloca i64
+  %l5 = alloca i64
+  %l6 = alloca i64
+  %d0 = alloca i1
+  store i1 false, ptr %d0
+  %d1 = alloca i1
+  store i1 false, ptr %d1
+  %d2 = alloca i1
+  store i1 false, ptr %d2
+  store %T.O_Str %arg0, ptr %l0
+  store i1 true, ptr %d0
+  %t402 = load %T.O_Str, ptr %l0
+  store i1 false, ptr %d0
+  %t403 = load i1, ptr %d2
+  br i1 %t403, label %drop157, label %drop_done158
+drop157:
+  store i1 false, ptr %d2
+  %t404 = load %T.O_Str, ptr %l2
+  call void @snake_drop_O_Str(%T.O_Str %t404)
+  br label %drop_done158
+drop_done158:
+  store %T.O_Str %t402, ptr %l2
+  store i1 true, ptr %d2
+  %t405 = load %T.O_Str, ptr %l2
+  %t406 = extractvalue %T.O_Str %t405, 0
+  %t407 = icmp eq i64 %t406, 0
+  br i1 %t407, label %match_arm160, label %match_next161
+match_arm160:
+  %t408 = extractvalue %T.O_Str %t405, 1
+  %t409 = extractvalue %T.P_O_Str_0 %t408, 0
+  store %T.Str %t409, ptr %l1
+  store i1 true, ptr %d1
+  %t410 = load %T.Str, ptr %l1
+  %t411 = extractvalue %T.Str %t410, 1
+  store i64 %t411, ptr %l3
+  %t412 = load i64, ptr %l3
+  store i64 %t412, ptr %l4
+  %t413 = load i1, ptr %d1
+  br i1 %t413, label %drop162, label %drop_done163
+drop162:
+  store i1 false, ptr %d1
+  %t414 = load %T.Str, ptr %l1
+  call void @snake_drop_Str(%T.Str %t414)
+  br label %drop_done163
+drop_done163:
+  %t415 = load i1, ptr %d0
+  br i1 %t415, label %drop164, label %drop_done165
+drop164:
+  store i1 false, ptr %d0
+  %t416 = load %T.O_Str, ptr %l0
+  call void @snake_drop_O_Str(%T.O_Str %t416)
+  br label %drop_done165
+drop_done165:
+  %t417 = load i64, ptr %l4
+  ret i64 %t417
+match_next161:
+  br label %match_arm166
+match_arm166:
+  %t418 = call { i64, i1 } @llvm.ssub.with.overflow.i64(i64 0, i64 1)
+  %t419 = extractvalue { i64, i1 } %t418, 0
+  %t420 = extractvalue { i64, i1 } %t418, 1
+  br i1 %t420, label %trap167, label %ok168
+trap167:
+  call void @snake_abort(ptr @.trap.11, i64 79)
+  unreachable
+ok168:
+  store i64 %t419, ptr %l5
+  %t421 = load i64, ptr %l5
+  store i64 %t421, ptr %l6
+  %t422 = load i1, ptr %d0
+  br i1 %t422, label %drop169, label %drop_done170
+drop169:
+  store i1 false, ptr %d0
+  %t423 = load %T.O_Str, ptr %l0
+  call void @snake_drop_O_Str(%T.O_Str %t423)
+  br label %drop_done170
+drop_done170:
+  %t424 = load i64, ptr %l6
+  ret i64 %t424
+}
+define internal %T.O_Str @snake_fn_lib_a_opt_str_wrap(%T.O_Str %arg0) {
+entry:
+  %l0 = alloca %T.O_Str
+  %l1 = alloca %T.Str
+  %l2 = alloca %T.O_Str
+  %l3 = alloca %T.Str
+  %l4 = alloca %T.Str
+  %l5 = alloca %T.O_Str
+  %l6 = alloca %T.O_Str
+  %l7 = alloca %T.O_Str
+  %l8 = alloca %T.O_Str
+  %d0 = alloca i1
+  store i1 false, ptr %d0
+  %d1 = alloca i1
+  store i1 false, ptr %d1
+  %d2 = alloca i1
+  store i1 false, ptr %d2
+  %d3 = alloca i1
+  store i1 false, ptr %d3
+  %d4 = alloca i1
+  store i1 false, ptr %d4
+  %d5 = alloca i1
+  store i1 false, ptr %d5
+  %d6 = alloca i1
+  store i1 false, ptr %d6
+  %d7 = alloca i1
+  store i1 false, ptr %d7
+  %d8 = alloca i1
+  store i1 false, ptr %d8
+  store %T.O_Str %arg0, ptr %l0
+  store i1 true, ptr %d0
+  %t425 = load %T.O_Str, ptr %l0
+  store i1 false, ptr %d0
+  %t426 = load i1, ptr %d2
+  br i1 %t426, label %drop171, label %drop_done172
+drop171:
+  store i1 false, ptr %d2
+  %t427 = load %T.O_Str, ptr %l2
+  call void @snake_drop_O_Str(%T.O_Str %t427)
+  br label %drop_done172
+drop_done172:
+  store %T.O_Str %t425, ptr %l2
+  store i1 true, ptr %d2
+  %t428 = load %T.O_Str, ptr %l2
+  %t429 = extractvalue %T.O_Str %t428, 0
+  %t430 = icmp eq i64 %t429, 0
+  br i1 %t430, label %match_arm174, label %match_next175
+match_arm174:
+  %t431 = extractvalue %T.O_Str %t428, 1
+  %t432 = extractvalue %T.P_O_Str_0 %t431, 0
+  store %T.Str %t432, ptr %l1
+  store i1 true, ptr %d1
+  %t433 = load %T.Str, ptr @.str.val.9
+  %t434 = load %T.Str, ptr %l1
+  %t435 = extractvalue %T.Str %t433, 0
+  %t436 = extractvalue %T.Str %t433, 1
+  %t437 = extractvalue %T.Str %t434, 0
+  %t438 = extractvalue %T.Str %t434, 1
+  %t439 = add i64 %t436, %t438
+  %t440 = call ptr @snake_str_concat(ptr %t435, i64 %t436, ptr %t437, i64 %t438)
+  %t441 = insertvalue %T.Str undef, ptr %t440, 0
+  %t442 = insertvalue %T.Str %t441, i64 %t439, 1
+  %t443 = insertvalue %T.Str %t442, i1 true, 2
+  %t444 = load i1, ptr %d3
+  br i1 %t444, label %drop176, label %drop_done177
+drop176:
+  store i1 false, ptr %d3
+  %t445 = load %T.Str, ptr %l3
+  call void @snake_drop_Str(%T.Str %t445)
+  br label %drop_done177
+drop_done177:
+  store %T.Str %t443, ptr %l3
+  store i1 true, ptr %d3
+  %t446 = load %T.Str, ptr %l3
+  %t447 = load %T.Str, ptr @.str.val.10
+  %t448 = extractvalue %T.Str %t446, 0
+  %t449 = extractvalue %T.Str %t446, 1
+  %t450 = extractvalue %T.Str %t447, 0
+  %t451 = extractvalue %T.Str %t447, 1
+  %t452 = add i64 %t449, %t451
+  %t453 = call ptr @snake_str_concat(ptr %t448, i64 %t449, ptr %t450, i64 %t451)
+  %t454 = insertvalue %T.Str undef, ptr %t453, 0
+  %t455 = insertvalue %T.Str %t454, i64 %t452, 1
+  %t456 = insertvalue %T.Str %t455, i1 true, 2
+  %t457 = load i1, ptr %d4
+  br i1 %t457, label %drop178, label %drop_done179
+drop178:
+  store i1 false, ptr %d4
+  %t458 = load %T.Str, ptr %l4
+  call void @snake_drop_Str(%T.Str %t458)
+  br label %drop_done179
+drop_done179:
+  store %T.Str %t456, ptr %l4
+  store i1 true, ptr %d4
+  %t459 = load %T.Str, ptr %l4
+  store i1 false, ptr %d4
+  %t460 = insertvalue %T.P_O_Str_0 undef, %T.Str %t459, 0
+  %t461 = insertvalue %T.O_Str undef, i64 0, 0
+  %t462 = insertvalue %T.O_Str %t461, %T.P_O_Str_0 %t460, 1
+  %t463 = load i1, ptr %d5
+  br i1 %t463, label %drop180, label %drop_done181
+drop180:
+  store i1 false, ptr %d5
+  %t464 = load %T.O_Str, ptr %l5
+  call void @snake_drop_O_Str(%T.O_Str %t464)
+  br label %drop_done181
+drop_done181:
+  store %T.O_Str %t462, ptr %l5
+  store i1 true, ptr %d5
+  %t465 = load %T.O_Str, ptr %l5
+  store i1 false, ptr %d5
+  %t466 = load i1, ptr %d6
+  br i1 %t466, label %drop182, label %drop_done183
+drop182:
+  store i1 false, ptr %d6
+  %t467 = load %T.O_Str, ptr %l6
+  call void @snake_drop_O_Str(%T.O_Str %t467)
+  br label %drop_done183
+drop_done183:
+  store %T.O_Str %t465, ptr %l6
+  store i1 true, ptr %d6
+  %t468 = load i1, ptr %d5
+  br i1 %t468, label %drop184, label %drop_done185
+drop184:
+  store i1 false, ptr %d5
+  %t469 = load %T.O_Str, ptr %l5
+  call void @snake_drop_O_Str(%T.O_Str %t469)
+  br label %drop_done185
+drop_done185:
+  %t470 = load i1, ptr %d4
+  br i1 %t470, label %drop186, label %drop_done187
+drop186:
+  store i1 false, ptr %d4
+  %t471 = load %T.Str, ptr %l4
+  call void @snake_drop_Str(%T.Str %t471)
+  br label %drop_done187
+drop_done187:
+  %t472 = load i1, ptr %d3
+  br i1 %t472, label %drop188, label %drop_done189
+drop188:
+  store i1 false, ptr %d3
+  %t473 = load %T.Str, ptr %l3
+  call void @snake_drop_Str(%T.Str %t473)
+  br label %drop_done189
+drop_done189:
+  %t474 = load i1, ptr %d1
+  br i1 %t474, label %drop190, label %drop_done191
+drop190:
+  store i1 false, ptr %d1
+  %t475 = load %T.Str, ptr %l1
+  call void @snake_drop_Str(%T.Str %t475)
+  br label %drop_done191
+drop_done191:
+  %t476 = load i1, ptr %d0
+  br i1 %t476, label %drop192, label %drop_done193
+drop192:
+  store i1 false, ptr %d0
+  %t477 = load %T.O_Str, ptr %l0
+  call void @snake_drop_O_Str(%T.O_Str %t477)
+  br label %drop_done193
+drop_done193:
+  %t478 = load %T.O_Str, ptr %l6
+  ret %T.O_Str %t478
+match_next175:
+  br label %match_arm194
+match_arm194:
+  %t479 = insertvalue %T.O_Str undef, i64 1, 0
+  %t480 = load i1, ptr %d7
+  br i1 %t480, label %drop195, label %drop_done196
+drop195:
+  store i1 false, ptr %d7
+  %t481 = load %T.O_Str, ptr %l7
+  call void @snake_drop_O_Str(%T.O_Str %t481)
+  br label %drop_done196
+drop_done196:
+  store %T.O_Str %t479, ptr %l7
+  store i1 true, ptr %d7
+  %t482 = load %T.O_Str, ptr %l7
+  store i1 false, ptr %d7
+  %t483 = load i1, ptr %d8
+  br i1 %t483, label %drop197, label %drop_done198
+drop197:
+  store i1 false, ptr %d8
+  %t484 = load %T.O_Str, ptr %l8
+  call void @snake_drop_O_Str(%T.O_Str %t484)
+  br label %drop_done198
+drop_done198:
+  store %T.O_Str %t482, ptr %l8
+  store i1 true, ptr %d8
+  %t485 = load i1, ptr %d7
+  br i1 %t485, label %drop199, label %drop_done200
+drop199:
+  store i1 false, ptr %d7
+  %t486 = load %T.O_Str, ptr %l7
+  call void @snake_drop_O_Str(%T.O_Str %t486)
+  br label %drop_done200
+drop_done200:
+  %t487 = load i1, ptr %d0
+  br i1 %t487, label %drop201, label %drop_done202
+drop201:
+  store i1 false, ptr %d0
+  %t488 = load %T.O_Str, ptr %l0
+  call void @snake_drop_O_Str(%T.O_Str %t488)
+  br label %drop_done202
+drop_done202:
+  %t489 = load %T.O_Str, ptr %l8
+  ret %T.O_Str %t489
+}
+define internal %T.O_Str @snake_fn_lib_a_opt_str_lit() {
+entry:
+  %l0 = alloca %T.O_Str
+  %l1 = alloca %T.O_Str
+  %d0 = alloca i1
+  store i1 false, ptr %d0
+  %d1 = alloca i1
+  store i1 false, ptr %d1
+  %t490 = load %T.Str, ptr @.str.val.1
+  %t491 = insertvalue %T.P_O_Str_0 undef, %T.Str %t490, 0
+  %t492 = insertvalue %T.O_Str undef, i64 0, 0
+  %t493 = insertvalue %T.O_Str %t492, %T.P_O_Str_0 %t491, 1
+  %t494 = load i1, ptr %d0
+  br i1 %t494, label %drop203, label %drop_done204
+drop203:
+  store i1 false, ptr %d0
+  %t495 = load %T.O_Str, ptr %l0
+  call void @snake_drop_O_Str(%T.O_Str %t495)
+  br label %drop_done204
+drop_done204:
+  store %T.O_Str %t493, ptr %l0
+  store i1 true, ptr %d0
+  %t496 = load %T.O_Str, ptr %l0
+  store i1 false, ptr %d0
+  %t497 = load i1, ptr %d1
+  br i1 %t497, label %drop205, label %drop_done206
+drop205:
+  store i1 false, ptr %d1
+  %t498 = load %T.O_Str, ptr %l1
+  call void @snake_drop_O_Str(%T.O_Str %t498)
+  br label %drop_done206
+drop_done206:
+  store %T.O_Str %t496, ptr %l1
+  store i1 true, ptr %d1
+  %t499 = load i1, ptr %d0
+  br i1 %t499, label %drop207, label %drop_done208
+drop207:
+  store i1 false, ptr %d0
+  %t500 = load %T.O_Str, ptr %l0
+  call void @snake_drop_O_Str(%T.O_Str %t500)
+  br label %drop_done208
+drop_done208:
+  %t501 = load %T.O_Str, ptr %l1
+  ret %T.O_Str %t501
+}
 define internal void @snake_fn_main() {
 entry:
   ret void
 }
 define i64 @lib_a_add(i64 %arg0) {
 entry:
-  %t402 = call i64 @snake_fn_lib_a_add(i64 %arg0)
-  ret i64 %t402
+  %t502 = call i64 @snake_fn_lib_a_add(i64 %arg0)
+  ret i64 %t502
 }
 define %T.CStr @lib_a_greet(%T.CStr %arg0) {
-entry:
-  %t403 = extractvalue %T.CStr %arg0, 0
-  %t404 = extractvalue %T.CStr %arg0, 1
-  %t405 = insertvalue %T.Str undef, ptr %t403, 0
-  %t406 = insertvalue %T.Str %t405, i64 %t404, 1
-  %t407 = insertvalue %T.Str %t406, i1 false, 2
-  %t408 = call %T.Str @snake_fn_lib_a_greet(%T.Str %t407)
-  %t409 = extractvalue %T.Str %t408, 0
-  %t410 = extractvalue %T.Str %t408, 1
-  %t411 = extractvalue %T.Str %t408, 2
-  br i1 %t411, label %export_owned157, label %export_clone158
-export_owned157:
-  br label %export_done159
-export_clone158:
-  %t412 = call ptr @snake_str_clone(ptr %t409, i64 %t410)
-  br label %export_done159
-export_done159:
-  %t413 = phi ptr [ %t409, %export_owned157 ], [ %t412, %export_clone158 ]
-  %t414 = insertvalue %T.CStr undef, ptr %t413, 0
-  %t415 = insertvalue %T.CStr %t414, i64 %t410, 1
-  ret %T.CStr %t415
-}
-define %T.CStr @lib_a_lit() {
-entry:
-  %t416 = call %T.Str @snake_fn_lib_a_lit()
-  %t417 = extractvalue %T.Str %t416, 0
-  %t418 = extractvalue %T.Str %t416, 1
-  %t419 = extractvalue %T.Str %t416, 2
-  br i1 %t419, label %export_owned160, label %export_clone161
-export_owned160:
-  br label %export_done162
-export_clone161:
-  %t420 = call ptr @snake_str_clone(ptr %t417, i64 %t418)
-  br label %export_done162
-export_done162:
-  %t421 = phi ptr [ %t417, %export_owned160 ], [ %t420, %export_clone161 ]
-  %t422 = insertvalue %T.CStr undef, ptr %t421, 0
-  %t423 = insertvalue %T.CStr %t422, i64 %t418, 1
-  ret %T.CStr %t423
-}
-define i64 @lib_a_sum(%T.CList %arg0) {
-entry:
-  %t424 = extractvalue %T.CList %arg0, 0
-  %t425 = extractvalue %T.CList %arg0, 1
-  %t426 = insertvalue %T.L_Int undef, ptr %t424, 0
-  %t427 = insertvalue %T.L_Int %t426, i64 %t425, 1
-  %t428 = call i64 @snake_fn_lib_a_sum(%T.L_Int %t427)
-  ret i64 %t428
-}
-define %T.CList @lib_a_twice(%T.CList %arg0) {
-entry:
-  %t429 = extractvalue %T.CList %arg0, 0
-  %t430 = extractvalue %T.CList %arg0, 1
-  %t431 = insertvalue %T.L_Int undef, ptr %t429, 0
-  %t432 = insertvalue %T.L_Int %t431, i64 %t430, 1
-  %t433 = call %T.L_Int @snake_fn_lib_a_twice(%T.L_Int %t432)
-  %t434 = extractvalue %T.L_Int %t433, 0
-  %t435 = extractvalue %T.L_Int %t433, 1
-  %t436 = insertvalue %T.CList undef, ptr %t434, 0
-  %t437 = insertvalue %T.CList %t436, i64 %t435, 1
-  ret %T.CList %t437
-}
-define %T.CStr @lib_a_join_strs(%T.CList %arg0) {
-entry:
-  %t438 = extractvalue %T.CList %arg0, 0
-  %t439 = extractvalue %T.CList %arg0, 1
-  %t440 = getelementptr %T.Str, ptr null, i64 %t439
-  %t441 = ptrtoint ptr %t440 to i64
-  %t442 = call ptr @snake_alloc(i64 %t441)
-  br label %snake_list_pre163
-snake_list_pre163:
-  br label %snake_list_loop164
-snake_list_loop164:
-  %t443 = phi i64 [ 0, %snake_list_pre163 ], [ %t444, %snake_list_merge167 ]
-  %t445 = icmp slt i64 %t443, %t439
-  br i1 %t445, label %snake_list_body165, label %snake_list_done166
-snake_list_body165:
-  %t446 = getelementptr %T.CStr, ptr %t438, i64 %t443
-  %t447 = load %T.CStr, ptr %t446
-  %t448 = extractvalue %T.CStr %t447, 0
-  %t449 = extractvalue %T.CStr %t447, 1
-  %t450 = insertvalue %T.Str undef, ptr %t448, 0
-  %t451 = insertvalue %T.Str %t450, i64 %t449, 1
-  %t452 = insertvalue %T.Str %t451, i1 true, 2
-  br label %snake_list_merge167
-snake_list_merge167:
-  %t453 = getelementptr %T.Str, ptr %t442, i64 %t443
-  store %T.Str %t452, ptr %t453
-  %t444 = add i64 %t443, 1
-  br label %snake_list_loop164
-snake_list_done166:
-  call void @snake_free(ptr %t438)
-  %t454 = insertvalue %T.L_Str undef, ptr %t442, 0
-  %t455 = insertvalue %T.L_Str %t454, i64 %t439, 1
-  %t456 = call %T.Str @snake_fn_lib_a_join_strs(%T.L_Str %t455)
-  %t457 = extractvalue %T.Str %t456, 0
-  %t458 = extractvalue %T.Str %t456, 1
-  %t459 = extractvalue %T.Str %t456, 2
-  br i1 %t459, label %export_owned168, label %export_clone169
-export_owned168:
-  br label %export_done170
-export_clone169:
-  %t460 = call ptr @snake_str_clone(ptr %t457, i64 %t458)
-  br label %export_done170
-export_done170:
-  %t461 = phi ptr [ %t457, %export_owned168 ], [ %t460, %export_clone169 ]
-  %t462 = insertvalue %T.CStr undef, ptr %t461, 0
-  %t463 = insertvalue %T.CStr %t462, i64 %t458, 1
-  ret %T.CStr %t463
-}
-define %T.CList @lib_a_echo_strs(%T.CList %arg0) {
-entry:
-  %t464 = extractvalue %T.CList %arg0, 0
-  %t465 = extractvalue %T.CList %arg0, 1
-  %t466 = getelementptr %T.Str, ptr null, i64 %t465
-  %t467 = ptrtoint ptr %t466 to i64
-  %t468 = call ptr @snake_alloc(i64 %t467)
-  br label %snake_list_pre171
-snake_list_pre171:
-  br label %snake_list_loop172
-snake_list_loop172:
-  %t469 = phi i64 [ 0, %snake_list_pre171 ], [ %t470, %snake_list_merge175 ]
-  %t471 = icmp slt i64 %t469, %t465
-  br i1 %t471, label %snake_list_body173, label %snake_list_done174
-snake_list_body173:
-  %t472 = getelementptr %T.CStr, ptr %t464, i64 %t469
-  %t473 = load %T.CStr, ptr %t472
-  %t474 = extractvalue %T.CStr %t473, 0
-  %t475 = extractvalue %T.CStr %t473, 1
-  %t476 = insertvalue %T.Str undef, ptr %t474, 0
-  %t477 = insertvalue %T.Str %t476, i64 %t475, 1
-  %t478 = insertvalue %T.Str %t477, i1 true, 2
-  br label %snake_list_merge175
-snake_list_merge175:
-  %t479 = getelementptr %T.Str, ptr %t468, i64 %t469
-  store %T.Str %t478, ptr %t479
-  %t470 = add i64 %t469, 1
-  br label %snake_list_loop172
-snake_list_done174:
-  call void @snake_free(ptr %t464)
-  %t480 = insertvalue %T.L_Str undef, ptr %t468, 0
-  %t481 = insertvalue %T.L_Str %t480, i64 %t465, 1
-  %t482 = call %T.L_Str @snake_fn_lib_a_echo_strs(%T.L_Str %t481)
-  %t483 = extractvalue %T.L_Str %t482, 0
-  %t484 = extractvalue %T.L_Str %t482, 1
-  %t485 = getelementptr %T.CStr, ptr null, i64 %t484
-  %t486 = ptrtoint ptr %t485 to i64
-  %t487 = call ptr @snake_alloc(i64 %t486)
-  br label %cabi_list_pre176
-cabi_list_pre176:
-  br label %cabi_list_loop177
-cabi_list_loop177:
-  %t488 = phi i64 [ 0, %cabi_list_pre176 ], [ %t489, %cabi_list_merge180 ]
-  %t490 = icmp slt i64 %t488, %t484
-  br i1 %t490, label %cabi_list_body178, label %cabi_list_done179
-cabi_list_body178:
-  %t491 = getelementptr %T.Str, ptr %t483, i64 %t488
-  %t492 = load %T.Str, ptr %t491
-  %t493 = extractvalue %T.Str %t492, 0
-  %t494 = extractvalue %T.Str %t492, 1
-  %t495 = extractvalue %T.Str %t492, 2
-  br i1 %t495, label %cabi_str_owned181, label %cabi_str_clone182
-cabi_str_owned181:
-  br label %cabi_list_merge180
-cabi_str_clone182:
-  %t496 = call ptr @snake_str_clone(ptr %t493, i64 %t494)
-  br label %cabi_list_merge180
-cabi_list_merge180:
-  %t497 = phi ptr [ %t493, %cabi_str_owned181 ], [ %t496, %cabi_str_clone182 ]
-  %t498 = insertvalue %T.CStr undef, ptr %t497, 0
-  %t499 = insertvalue %T.CStr %t498, i64 %t494, 1
-  %t500 = getelementptr %T.CStr, ptr %t487, i64 %t488
-  store %T.CStr %t499, ptr %t500
-  %t489 = add i64 %t488, 1
-  br label %cabi_list_loop177
-cabi_list_done179:
-  call void @snake_free(ptr %t483)
-  %t501 = insertvalue %T.CList undef, ptr %t487, 0
-  %t502 = insertvalue %T.CList %t501, i64 %t484, 1
-  ret %T.CList %t502
-}
-define %T.CList @lib_a_str_pair(%T.CStr %arg0, %T.CStr %arg1) {
 entry:
   %t503 = extractvalue %T.CStr %arg0, 0
   %t504 = extractvalue %T.CStr %arg0, 1
   %t505 = insertvalue %T.Str undef, ptr %t503, 0
   %t506 = insertvalue %T.Str %t505, i64 %t504, 1
   %t507 = insertvalue %T.Str %t506, i1 false, 2
-  %t508 = extractvalue %T.CStr %arg1, 0
-  %t509 = extractvalue %T.CStr %arg1, 1
-  %t510 = insertvalue %T.Str undef, ptr %t508, 0
-  %t511 = insertvalue %T.Str %t510, i64 %t509, 1
-  %t512 = insertvalue %T.Str %t511, i1 false, 2
-  %t513 = call %T.L_Str @snake_fn_lib_a_str_pair(%T.Str %t507, %T.Str %t512)
-  %t514 = extractvalue %T.L_Str %t513, 0
-  %t515 = extractvalue %T.L_Str %t513, 1
-  %t516 = getelementptr %T.CStr, ptr null, i64 %t515
-  %t517 = ptrtoint ptr %t516 to i64
-  %t518 = call ptr @snake_alloc(i64 %t517)
-  br label %cabi_list_pre183
-cabi_list_pre183:
-  br label %cabi_list_loop184
-cabi_list_loop184:
-  %t519 = phi i64 [ 0, %cabi_list_pre183 ], [ %t520, %cabi_list_merge187 ]
-  %t521 = icmp slt i64 %t519, %t515
-  br i1 %t521, label %cabi_list_body185, label %cabi_list_done186
-cabi_list_body185:
-  %t522 = getelementptr %T.Str, ptr %t514, i64 %t519
-  %t523 = load %T.Str, ptr %t522
-  %t524 = extractvalue %T.Str %t523, 0
-  %t525 = extractvalue %T.Str %t523, 1
-  %t526 = extractvalue %T.Str %t523, 2
-  br i1 %t526, label %cabi_str_owned188, label %cabi_str_clone189
-cabi_str_owned188:
-  br label %cabi_list_merge187
-cabi_str_clone189:
-  %t527 = call ptr @snake_str_clone(ptr %t524, i64 %t525)
-  br label %cabi_list_merge187
-cabi_list_merge187:
-  %t528 = phi ptr [ %t524, %cabi_str_owned188 ], [ %t527, %cabi_str_clone189 ]
-  %t529 = insertvalue %T.CStr undef, ptr %t528, 0
-  %t530 = insertvalue %T.CStr %t529, i64 %t525, 1
-  %t531 = getelementptr %T.CStr, ptr %t518, i64 %t519
-  store %T.CStr %t530, ptr %t531
-  %t520 = add i64 %t519, 1
-  br label %cabi_list_loop184
-cabi_list_done186:
-  call void @snake_free(ptr %t514)
-  %t532 = insertvalue %T.CList undef, ptr %t518, 0
-  %t533 = insertvalue %T.CList %t532, i64 %t515, 1
-  ret %T.CList %t533
+  %t508 = call %T.Str @snake_fn_lib_a_greet(%T.Str %t507)
+  %t509 = extractvalue %T.Str %t508, 0
+  %t510 = extractvalue %T.Str %t508, 1
+  %t511 = extractvalue %T.Str %t508, 2
+  br i1 %t511, label %export_owned209, label %export_clone210
+export_owned209:
+  br label %export_done211
+export_clone210:
+  %t512 = call ptr @snake_str_clone(ptr %t509, i64 %t510)
+  br label %export_done211
+export_done211:
+  %t513 = phi ptr [ %t509, %export_owned209 ], [ %t512, %export_clone210 ]
+  %t514 = insertvalue %T.CStr undef, ptr %t513, 0
+  %t515 = insertvalue %T.CStr %t514, i64 %t510, 1
+  ret %T.CStr %t515
+}
+define %T.CStr @lib_a_lit() {
+entry:
+  %t516 = call %T.Str @snake_fn_lib_a_lit()
+  %t517 = extractvalue %T.Str %t516, 0
+  %t518 = extractvalue %T.Str %t516, 1
+  %t519 = extractvalue %T.Str %t516, 2
+  br i1 %t519, label %export_owned212, label %export_clone213
+export_owned212:
+  br label %export_done214
+export_clone213:
+  %t520 = call ptr @snake_str_clone(ptr %t517, i64 %t518)
+  br label %export_done214
+export_done214:
+  %t521 = phi ptr [ %t517, %export_owned212 ], [ %t520, %export_clone213 ]
+  %t522 = insertvalue %T.CStr undef, ptr %t521, 0
+  %t523 = insertvalue %T.CStr %t522, i64 %t518, 1
+  ret %T.CStr %t523
+}
+define i64 @lib_a_sum(%T.CList %arg0) {
+entry:
+  %t524 = extractvalue %T.CList %arg0, 0
+  %t525 = extractvalue %T.CList %arg0, 1
+  %t526 = insertvalue %T.L_Int undef, ptr %t524, 0
+  %t527 = insertvalue %T.L_Int %t526, i64 %t525, 1
+  %t528 = call i64 @snake_fn_lib_a_sum(%T.L_Int %t527)
+  ret i64 %t528
+}
+define %T.CList @lib_a_twice(%T.CList %arg0) {
+entry:
+  %t529 = extractvalue %T.CList %arg0, 0
+  %t530 = extractvalue %T.CList %arg0, 1
+  %t531 = insertvalue %T.L_Int undef, ptr %t529, 0
+  %t532 = insertvalue %T.L_Int %t531, i64 %t530, 1
+  %t533 = call %T.L_Int @snake_fn_lib_a_twice(%T.L_Int %t532)
+  %t534 = extractvalue %T.L_Int %t533, 0
+  %t535 = extractvalue %T.L_Int %t533, 1
+  %t536 = insertvalue %T.CList undef, ptr %t534, 0
+  %t537 = insertvalue %T.CList %t536, i64 %t535, 1
+  ret %T.CList %t537
+}
+define %T.CStr @lib_a_join_strs(%T.CList %arg0) {
+entry:
+  %t538 = extractvalue %T.CList %arg0, 0
+  %t539 = extractvalue %T.CList %arg0, 1
+  %t540 = getelementptr %T.Str, ptr null, i64 %t539
+  %t541 = ptrtoint ptr %t540 to i64
+  %t542 = call ptr @snake_alloc(i64 %t541)
+  br label %snake_list_pre215
+snake_list_pre215:
+  br label %snake_list_loop216
+snake_list_loop216:
+  %t543 = phi i64 [ 0, %snake_list_pre215 ], [ %t544, %snake_list_merge219 ]
+  %t545 = icmp slt i64 %t543, %t539
+  br i1 %t545, label %snake_list_body217, label %snake_list_done218
+snake_list_body217:
+  %t546 = getelementptr %T.CStr, ptr %t538, i64 %t543
+  %t547 = load %T.CStr, ptr %t546
+  %t548 = extractvalue %T.CStr %t547, 0
+  %t549 = extractvalue %T.CStr %t547, 1
+  %t550 = insertvalue %T.Str undef, ptr %t548, 0
+  %t551 = insertvalue %T.Str %t550, i64 %t549, 1
+  %t552 = insertvalue %T.Str %t551, i1 true, 2
+  br label %snake_list_merge219
+snake_list_merge219:
+  %t553 = getelementptr %T.Str, ptr %t542, i64 %t543
+  store %T.Str %t552, ptr %t553
+  %t544 = add i64 %t543, 1
+  br label %snake_list_loop216
+snake_list_done218:
+  call void @snake_free(ptr %t538)
+  %t554 = insertvalue %T.L_Str undef, ptr %t542, 0
+  %t555 = insertvalue %T.L_Str %t554, i64 %t539, 1
+  %t556 = call %T.Str @snake_fn_lib_a_join_strs(%T.L_Str %t555)
+  %t557 = extractvalue %T.Str %t556, 0
+  %t558 = extractvalue %T.Str %t556, 1
+  %t559 = extractvalue %T.Str %t556, 2
+  br i1 %t559, label %export_owned220, label %export_clone221
+export_owned220:
+  br label %export_done222
+export_clone221:
+  %t560 = call ptr @snake_str_clone(ptr %t557, i64 %t558)
+  br label %export_done222
+export_done222:
+  %t561 = phi ptr [ %t557, %export_owned220 ], [ %t560, %export_clone221 ]
+  %t562 = insertvalue %T.CStr undef, ptr %t561, 0
+  %t563 = insertvalue %T.CStr %t562, i64 %t558, 1
+  ret %T.CStr %t563
+}
+define %T.CList @lib_a_echo_strs(%T.CList %arg0) {
+entry:
+  %t564 = extractvalue %T.CList %arg0, 0
+  %t565 = extractvalue %T.CList %arg0, 1
+  %t566 = getelementptr %T.Str, ptr null, i64 %t565
+  %t567 = ptrtoint ptr %t566 to i64
+  %t568 = call ptr @snake_alloc(i64 %t567)
+  br label %snake_list_pre223
+snake_list_pre223:
+  br label %snake_list_loop224
+snake_list_loop224:
+  %t569 = phi i64 [ 0, %snake_list_pre223 ], [ %t570, %snake_list_merge227 ]
+  %t571 = icmp slt i64 %t569, %t565
+  br i1 %t571, label %snake_list_body225, label %snake_list_done226
+snake_list_body225:
+  %t572 = getelementptr %T.CStr, ptr %t564, i64 %t569
+  %t573 = load %T.CStr, ptr %t572
+  %t574 = extractvalue %T.CStr %t573, 0
+  %t575 = extractvalue %T.CStr %t573, 1
+  %t576 = insertvalue %T.Str undef, ptr %t574, 0
+  %t577 = insertvalue %T.Str %t576, i64 %t575, 1
+  %t578 = insertvalue %T.Str %t577, i1 true, 2
+  br label %snake_list_merge227
+snake_list_merge227:
+  %t579 = getelementptr %T.Str, ptr %t568, i64 %t569
+  store %T.Str %t578, ptr %t579
+  %t570 = add i64 %t569, 1
+  br label %snake_list_loop224
+snake_list_done226:
+  call void @snake_free(ptr %t564)
+  %t580 = insertvalue %T.L_Str undef, ptr %t568, 0
+  %t581 = insertvalue %T.L_Str %t580, i64 %t565, 1
+  %t582 = call %T.L_Str @snake_fn_lib_a_echo_strs(%T.L_Str %t581)
+  %t583 = extractvalue %T.L_Str %t582, 0
+  %t584 = extractvalue %T.L_Str %t582, 1
+  %t585 = getelementptr %T.CStr, ptr null, i64 %t584
+  %t586 = ptrtoint ptr %t585 to i64
+  %t587 = call ptr @snake_alloc(i64 %t586)
+  br label %cabi_list_pre228
+cabi_list_pre228:
+  br label %cabi_list_loop229
+cabi_list_loop229:
+  %t588 = phi i64 [ 0, %cabi_list_pre228 ], [ %t589, %cabi_list_merge232 ]
+  %t590 = icmp slt i64 %t588, %t584
+  br i1 %t590, label %cabi_list_body230, label %cabi_list_done231
+cabi_list_body230:
+  %t591 = getelementptr %T.Str, ptr %t583, i64 %t588
+  %t592 = load %T.Str, ptr %t591
+  %t593 = extractvalue %T.Str %t592, 0
+  %t594 = extractvalue %T.Str %t592, 1
+  %t595 = extractvalue %T.Str %t592, 2
+  br i1 %t595, label %cabi_str_owned233, label %cabi_str_clone234
+cabi_str_owned233:
+  br label %cabi_list_merge232
+cabi_str_clone234:
+  %t596 = call ptr @snake_str_clone(ptr %t593, i64 %t594)
+  br label %cabi_list_merge232
+cabi_list_merge232:
+  %t597 = phi ptr [ %t593, %cabi_str_owned233 ], [ %t596, %cabi_str_clone234 ]
+  %t598 = insertvalue %T.CStr undef, ptr %t597, 0
+  %t599 = insertvalue %T.CStr %t598, i64 %t594, 1
+  %t600 = getelementptr %T.CStr, ptr %t587, i64 %t588
+  store %T.CStr %t599, ptr %t600
+  %t589 = add i64 %t588, 1
+  br label %cabi_list_loop229
+cabi_list_done231:
+  call void @snake_free(ptr %t583)
+  %t601 = insertvalue %T.CList undef, ptr %t587, 0
+  %t602 = insertvalue %T.CList %t601, i64 %t584, 1
+  ret %T.CList %t602
+}
+define %T.CList @lib_a_str_pair(%T.CStr %arg0, %T.CStr %arg1) {
+entry:
+  %t603 = extractvalue %T.CStr %arg0, 0
+  %t604 = extractvalue %T.CStr %arg0, 1
+  %t605 = insertvalue %T.Str undef, ptr %t603, 0
+  %t606 = insertvalue %T.Str %t605, i64 %t604, 1
+  %t607 = insertvalue %T.Str %t606, i1 false, 2
+  %t608 = extractvalue %T.CStr %arg1, 0
+  %t609 = extractvalue %T.CStr %arg1, 1
+  %t610 = insertvalue %T.Str undef, ptr %t608, 0
+  %t611 = insertvalue %T.Str %t610, i64 %t609, 1
+  %t612 = insertvalue %T.Str %t611, i1 false, 2
+  %t613 = call %T.L_Str @snake_fn_lib_a_str_pair(%T.Str %t607, %T.Str %t612)
+  %t614 = extractvalue %T.L_Str %t613, 0
+  %t615 = extractvalue %T.L_Str %t613, 1
+  %t616 = getelementptr %T.CStr, ptr null, i64 %t615
+  %t617 = ptrtoint ptr %t616 to i64
+  %t618 = call ptr @snake_alloc(i64 %t617)
+  br label %cabi_list_pre235
+cabi_list_pre235:
+  br label %cabi_list_loop236
+cabi_list_loop236:
+  %t619 = phi i64 [ 0, %cabi_list_pre235 ], [ %t620, %cabi_list_merge239 ]
+  %t621 = icmp slt i64 %t619, %t615
+  br i1 %t621, label %cabi_list_body237, label %cabi_list_done238
+cabi_list_body237:
+  %t622 = getelementptr %T.Str, ptr %t614, i64 %t619
+  %t623 = load %T.Str, ptr %t622
+  %t624 = extractvalue %T.Str %t623, 0
+  %t625 = extractvalue %T.Str %t623, 1
+  %t626 = extractvalue %T.Str %t623, 2
+  br i1 %t626, label %cabi_str_owned240, label %cabi_str_clone241
+cabi_str_owned240:
+  br label %cabi_list_merge239
+cabi_str_clone241:
+  %t627 = call ptr @snake_str_clone(ptr %t624, i64 %t625)
+  br label %cabi_list_merge239
+cabi_list_merge239:
+  %t628 = phi ptr [ %t624, %cabi_str_owned240 ], [ %t627, %cabi_str_clone241 ]
+  %t629 = insertvalue %T.CStr undef, ptr %t628, 0
+  %t630 = insertvalue %T.CStr %t629, i64 %t625, 1
+  %t631 = getelementptr %T.CStr, ptr %t618, i64 %t619
+  store %T.CStr %t630, ptr %t631
+  %t620 = add i64 %t619, 1
+  br label %cabi_list_loop236
+cabi_list_done238:
+  call void @snake_free(ptr %t614)
+  %t632 = insertvalue %T.CList undef, ptr %t618, 0
+  %t633 = insertvalue %T.CList %t632, i64 %t615, 1
+  ret %T.CList %t633
 }
 define %T.CList @lib_a_empty_strs() {
 entry:
-  %t534 = call %T.L_Str @snake_fn_lib_a_empty_strs()
-  %t535 = extractvalue %T.L_Str %t534, 0
-  %t536 = extractvalue %T.L_Str %t534, 1
-  %t537 = getelementptr %T.CStr, ptr null, i64 %t536
-  %t538 = ptrtoint ptr %t537 to i64
-  %t539 = call ptr @snake_alloc(i64 %t538)
-  br label %cabi_list_pre190
-cabi_list_pre190:
-  br label %cabi_list_loop191
-cabi_list_loop191:
-  %t540 = phi i64 [ 0, %cabi_list_pre190 ], [ %t541, %cabi_list_merge194 ]
-  %t542 = icmp slt i64 %t540, %t536
-  br i1 %t542, label %cabi_list_body192, label %cabi_list_done193
-cabi_list_body192:
-  %t543 = getelementptr %T.Str, ptr %t535, i64 %t540
-  %t544 = load %T.Str, ptr %t543
-  %t545 = extractvalue %T.Str %t544, 0
-  %t546 = extractvalue %T.Str %t544, 1
-  %t547 = extractvalue %T.Str %t544, 2
-  br i1 %t547, label %cabi_str_owned195, label %cabi_str_clone196
-cabi_str_owned195:
-  br label %cabi_list_merge194
-cabi_str_clone196:
-  %t548 = call ptr @snake_str_clone(ptr %t545, i64 %t546)
-  br label %cabi_list_merge194
-cabi_list_merge194:
-  %t549 = phi ptr [ %t545, %cabi_str_owned195 ], [ %t548, %cabi_str_clone196 ]
-  %t550 = insertvalue %T.CStr undef, ptr %t549, 0
-  %t551 = insertvalue %T.CStr %t550, i64 %t546, 1
-  %t552 = getelementptr %T.CStr, ptr %t539, i64 %t540
-  store %T.CStr %t551, ptr %t552
-  %t541 = add i64 %t540, 1
-  br label %cabi_list_loop191
-cabi_list_done193:
-  call void @snake_free(ptr %t535)
-  %t553 = insertvalue %T.CList undef, ptr %t539, 0
-  %t554 = insertvalue %T.CList %t553, i64 %t536, 1
-  ret %T.CList %t554
+  %t634 = call %T.L_Str @snake_fn_lib_a_empty_strs()
+  %t635 = extractvalue %T.L_Str %t634, 0
+  %t636 = extractvalue %T.L_Str %t634, 1
+  %t637 = getelementptr %T.CStr, ptr null, i64 %t636
+  %t638 = ptrtoint ptr %t637 to i64
+  %t639 = call ptr @snake_alloc(i64 %t638)
+  br label %cabi_list_pre242
+cabi_list_pre242:
+  br label %cabi_list_loop243
+cabi_list_loop243:
+  %t640 = phi i64 [ 0, %cabi_list_pre242 ], [ %t641, %cabi_list_merge246 ]
+  %t642 = icmp slt i64 %t640, %t636
+  br i1 %t642, label %cabi_list_body244, label %cabi_list_done245
+cabi_list_body244:
+  %t643 = getelementptr %T.Str, ptr %t635, i64 %t640
+  %t644 = load %T.Str, ptr %t643
+  %t645 = extractvalue %T.Str %t644, 0
+  %t646 = extractvalue %T.Str %t644, 1
+  %t647 = extractvalue %T.Str %t644, 2
+  br i1 %t647, label %cabi_str_owned247, label %cabi_str_clone248
+cabi_str_owned247:
+  br label %cabi_list_merge246
+cabi_str_clone248:
+  %t648 = call ptr @snake_str_clone(ptr %t645, i64 %t646)
+  br label %cabi_list_merge246
+cabi_list_merge246:
+  %t649 = phi ptr [ %t645, %cabi_str_owned247 ], [ %t648, %cabi_str_clone248 ]
+  %t650 = insertvalue %T.CStr undef, ptr %t649, 0
+  %t651 = insertvalue %T.CStr %t650, i64 %t646, 1
+  %t652 = getelementptr %T.CStr, ptr %t639, i64 %t640
+  store %T.CStr %t651, ptr %t652
+  %t641 = add i64 %t640, 1
+  br label %cabi_list_loop243
+cabi_list_done245:
+  call void @snake_free(ptr %t635)
+  %t653 = insertvalue %T.CList undef, ptr %t639, 0
+  %t654 = insertvalue %T.CList %t653, i64 %t636, 1
+  ret %T.CList %t654
 }
 define %T.CList @lib_a_nested_echo(%T.CList %arg0) {
 entry:
-  %t555 = extractvalue %T.CList %arg0, 0
-  %t556 = extractvalue %T.CList %arg0, 1
-  %t557 = getelementptr %T.L_Int, ptr null, i64 %t556
-  %t558 = ptrtoint ptr %t557 to i64
-  %t559 = call ptr @snake_alloc(i64 %t558)
-  br label %snake_list_pre197
-snake_list_pre197:
-  br label %snake_list_loop198
-snake_list_loop198:
-  %t560 = phi i64 [ 0, %snake_list_pre197 ], [ %t561, %snake_list_merge201 ]
-  %t562 = icmp slt i64 %t560, %t556
-  br i1 %t562, label %snake_list_body199, label %snake_list_done200
-snake_list_body199:
-  %t563 = getelementptr %T.CList, ptr %t555, i64 %t560
-  %t564 = load %T.CList, ptr %t563
-  %t565 = extractvalue %T.CList %t564, 0
-  %t566 = extractvalue %T.CList %t564, 1
-  %t567 = insertvalue %T.L_Int undef, ptr %t565, 0
-  %t568 = insertvalue %T.L_Int %t567, i64 %t566, 1
-  br label %snake_list_merge201
-snake_list_merge201:
-  %t569 = getelementptr %T.L_Int, ptr %t559, i64 %t560
-  store %T.L_Int %t568, ptr %t569
-  %t561 = add i64 %t560, 1
-  br label %snake_list_loop198
-snake_list_done200:
-  call void @snake_free(ptr %t555)
-  %t570 = insertvalue %T.L_L_Int undef, ptr %t559, 0
-  %t571 = insertvalue %T.L_L_Int %t570, i64 %t556, 1
-  %t572 = call %T.L_L_Int @snake_fn_lib_a_nested_echo(%T.L_L_Int %t571)
-  %t573 = extractvalue %T.L_L_Int %t572, 0
-  %t574 = extractvalue %T.L_L_Int %t572, 1
-  %t575 = getelementptr %T.CList, ptr null, i64 %t574
-  %t576 = ptrtoint ptr %t575 to i64
-  %t577 = call ptr @snake_alloc(i64 %t576)
-  br label %cabi_list_pre202
-cabi_list_pre202:
-  br label %cabi_list_loop203
-cabi_list_loop203:
-  %t578 = phi i64 [ 0, %cabi_list_pre202 ], [ %t579, %cabi_list_merge206 ]
-  %t580 = icmp slt i64 %t578, %t574
-  br i1 %t580, label %cabi_list_body204, label %cabi_list_done205
-cabi_list_body204:
-  %t581 = getelementptr %T.L_Int, ptr %t573, i64 %t578
-  %t582 = load %T.L_Int, ptr %t581
-  %t583 = extractvalue %T.L_Int %t582, 0
-  %t584 = extractvalue %T.L_Int %t582, 1
-  %t585 = insertvalue %T.CList undef, ptr %t583, 0
-  %t586 = insertvalue %T.CList %t585, i64 %t584, 1
-  br label %cabi_list_merge206
-cabi_list_merge206:
-  %t587 = getelementptr %T.CList, ptr %t577, i64 %t578
-  store %T.CList %t586, ptr %t587
-  %t579 = add i64 %t578, 1
-  br label %cabi_list_loop203
-cabi_list_done205:
-  call void @snake_free(ptr %t573)
-  %t588 = insertvalue %T.CList undef, ptr %t577, 0
-  %t589 = insertvalue %T.CList %t588, i64 %t574, 1
-  ret %T.CList %t589
+  %t655 = extractvalue %T.CList %arg0, 0
+  %t656 = extractvalue %T.CList %arg0, 1
+  %t657 = getelementptr %T.L_Int, ptr null, i64 %t656
+  %t658 = ptrtoint ptr %t657 to i64
+  %t659 = call ptr @snake_alloc(i64 %t658)
+  br label %snake_list_pre249
+snake_list_pre249:
+  br label %snake_list_loop250
+snake_list_loop250:
+  %t660 = phi i64 [ 0, %snake_list_pre249 ], [ %t661, %snake_list_merge253 ]
+  %t662 = icmp slt i64 %t660, %t656
+  br i1 %t662, label %snake_list_body251, label %snake_list_done252
+snake_list_body251:
+  %t663 = getelementptr %T.CList, ptr %t655, i64 %t660
+  %t664 = load %T.CList, ptr %t663
+  %t665 = extractvalue %T.CList %t664, 0
+  %t666 = extractvalue %T.CList %t664, 1
+  %t667 = insertvalue %T.L_Int undef, ptr %t665, 0
+  %t668 = insertvalue %T.L_Int %t667, i64 %t666, 1
+  br label %snake_list_merge253
+snake_list_merge253:
+  %t669 = getelementptr %T.L_Int, ptr %t659, i64 %t660
+  store %T.L_Int %t668, ptr %t669
+  %t661 = add i64 %t660, 1
+  br label %snake_list_loop250
+snake_list_done252:
+  call void @snake_free(ptr %t655)
+  %t670 = insertvalue %T.L_L_Int undef, ptr %t659, 0
+  %t671 = insertvalue %T.L_L_Int %t670, i64 %t656, 1
+  %t672 = call %T.L_L_Int @snake_fn_lib_a_nested_echo(%T.L_L_Int %t671)
+  %t673 = extractvalue %T.L_L_Int %t672, 0
+  %t674 = extractvalue %T.L_L_Int %t672, 1
+  %t675 = getelementptr %T.CList, ptr null, i64 %t674
+  %t676 = ptrtoint ptr %t675 to i64
+  %t677 = call ptr @snake_alloc(i64 %t676)
+  br label %cabi_list_pre254
+cabi_list_pre254:
+  br label %cabi_list_loop255
+cabi_list_loop255:
+  %t678 = phi i64 [ 0, %cabi_list_pre254 ], [ %t679, %cabi_list_merge258 ]
+  %t680 = icmp slt i64 %t678, %t674
+  br i1 %t680, label %cabi_list_body256, label %cabi_list_done257
+cabi_list_body256:
+  %t681 = getelementptr %T.L_Int, ptr %t673, i64 %t678
+  %t682 = load %T.L_Int, ptr %t681
+  %t683 = extractvalue %T.L_Int %t682, 0
+  %t684 = extractvalue %T.L_Int %t682, 1
+  %t685 = insertvalue %T.CList undef, ptr %t683, 0
+  %t686 = insertvalue %T.CList %t685, i64 %t684, 1
+  br label %cabi_list_merge258
+cabi_list_merge258:
+  %t687 = getelementptr %T.CList, ptr %t677, i64 %t678
+  store %T.CList %t686, ptr %t687
+  %t679 = add i64 %t678, 1
+  br label %cabi_list_loop255
+cabi_list_done257:
+  call void @snake_free(ptr %t673)
+  %t688 = insertvalue %T.CList undef, ptr %t677, 0
+  %t689 = insertvalue %T.CList %t688, i64 %t674, 1
+  ret %T.CList %t689
 }
 define %T.CList @lib_a_nested_make() {
 entry:
-  %t590 = call %T.L_L_Int @snake_fn_lib_a_nested_make()
-  %t591 = extractvalue %T.L_L_Int %t590, 0
-  %t592 = extractvalue %T.L_L_Int %t590, 1
-  %t593 = getelementptr %T.CList, ptr null, i64 %t592
-  %t594 = ptrtoint ptr %t593 to i64
-  %t595 = call ptr @snake_alloc(i64 %t594)
-  br label %cabi_list_pre207
-cabi_list_pre207:
-  br label %cabi_list_loop208
-cabi_list_loop208:
-  %t596 = phi i64 [ 0, %cabi_list_pre207 ], [ %t597, %cabi_list_merge211 ]
-  %t598 = icmp slt i64 %t596, %t592
-  br i1 %t598, label %cabi_list_body209, label %cabi_list_done210
-cabi_list_body209:
-  %t599 = getelementptr %T.L_Int, ptr %t591, i64 %t596
-  %t600 = load %T.L_Int, ptr %t599
-  %t601 = extractvalue %T.L_Int %t600, 0
-  %t602 = extractvalue %T.L_Int %t600, 1
-  %t603 = insertvalue %T.CList undef, ptr %t601, 0
-  %t604 = insertvalue %T.CList %t603, i64 %t602, 1
-  br label %cabi_list_merge211
-cabi_list_merge211:
-  %t605 = getelementptr %T.CList, ptr %t595, i64 %t596
-  store %T.CList %t604, ptr %t605
-  %t597 = add i64 %t596, 1
-  br label %cabi_list_loop208
-cabi_list_done210:
-  call void @snake_free(ptr %t591)
-  %t606 = insertvalue %T.CList undef, ptr %t595, 0
-  %t607 = insertvalue %T.CList %t606, i64 %t592, 1
-  ret %T.CList %t607
+  %t690 = call %T.L_L_Int @snake_fn_lib_a_nested_make()
+  %t691 = extractvalue %T.L_L_Int %t690, 0
+  %t692 = extractvalue %T.L_L_Int %t690, 1
+  %t693 = getelementptr %T.CList, ptr null, i64 %t692
+  %t694 = ptrtoint ptr %t693 to i64
+  %t695 = call ptr @snake_alloc(i64 %t694)
+  br label %cabi_list_pre259
+cabi_list_pre259:
+  br label %cabi_list_loop260
+cabi_list_loop260:
+  %t696 = phi i64 [ 0, %cabi_list_pre259 ], [ %t697, %cabi_list_merge263 ]
+  %t698 = icmp slt i64 %t696, %t692
+  br i1 %t698, label %cabi_list_body261, label %cabi_list_done262
+cabi_list_body261:
+  %t699 = getelementptr %T.L_Int, ptr %t691, i64 %t696
+  %t700 = load %T.L_Int, ptr %t699
+  %t701 = extractvalue %T.L_Int %t700, 0
+  %t702 = extractvalue %T.L_Int %t700, 1
+  %t703 = insertvalue %T.CList undef, ptr %t701, 0
+  %t704 = insertvalue %T.CList %t703, i64 %t702, 1
+  br label %cabi_list_merge263
+cabi_list_merge263:
+  %t705 = getelementptr %T.CList, ptr %t695, i64 %t696
+  store %T.CList %t704, ptr %t705
+  %t697 = add i64 %t696, 1
+  br label %cabi_list_loop260
+cabi_list_done262:
+  call void @snake_free(ptr %t691)
+  %t706 = insertvalue %T.CList undef, ptr %t695, 0
+  %t707 = insertvalue %T.CList %t706, i64 %t692, 1
+  ret %T.CList %t707
 }
 define %T.CList @lib_a_nested_str_make() {
 entry:
-  %t608 = call %T.L_L_Str @snake_fn_lib_a_nested_str_make()
-  %t609 = extractvalue %T.L_L_Str %t608, 0
-  %t610 = extractvalue %T.L_L_Str %t608, 1
-  %t611 = getelementptr %T.CList, ptr null, i64 %t610
-  %t612 = ptrtoint ptr %t611 to i64
-  %t613 = call ptr @snake_alloc(i64 %t612)
-  br label %cabi_list_pre212
-cabi_list_pre212:
-  br label %cabi_list_loop213
-cabi_list_loop213:
-  %t614 = phi i64 [ 0, %cabi_list_pre212 ], [ %t615, %cabi_list_merge216 ]
-  %t616 = icmp slt i64 %t614, %t610
-  br i1 %t616, label %cabi_list_body214, label %cabi_list_done215
-cabi_list_body214:
-  %t617 = getelementptr %T.L_Str, ptr %t609, i64 %t614
-  %t618 = load %T.L_Str, ptr %t617
-  %t619 = extractvalue %T.L_Str %t618, 0
-  %t620 = extractvalue %T.L_Str %t618, 1
-  %t621 = getelementptr %T.CStr, ptr null, i64 %t620
-  %t622 = ptrtoint ptr %t621 to i64
-  %t623 = call ptr @snake_alloc(i64 %t622)
-  br label %cabi_list_pre217
-cabi_list_pre217:
-  br label %cabi_list_loop218
-cabi_list_loop218:
-  %t624 = phi i64 [ 0, %cabi_list_pre217 ], [ %t625, %cabi_list_merge221 ]
-  %t626 = icmp slt i64 %t624, %t620
-  br i1 %t626, label %cabi_list_body219, label %cabi_list_done220
-cabi_list_body219:
-  %t627 = getelementptr %T.Str, ptr %t619, i64 %t624
-  %t628 = load %T.Str, ptr %t627
-  %t629 = extractvalue %T.Str %t628, 0
-  %t630 = extractvalue %T.Str %t628, 1
-  %t631 = extractvalue %T.Str %t628, 2
-  br i1 %t631, label %cabi_str_owned222, label %cabi_str_clone223
-cabi_str_owned222:
-  br label %cabi_list_merge221
-cabi_str_clone223:
-  %t632 = call ptr @snake_str_clone(ptr %t629, i64 %t630)
-  br label %cabi_list_merge221
-cabi_list_merge221:
-  %t633 = phi ptr [ %t629, %cabi_str_owned222 ], [ %t632, %cabi_str_clone223 ]
-  %t634 = insertvalue %T.CStr undef, ptr %t633, 0
-  %t635 = insertvalue %T.CStr %t634, i64 %t630, 1
-  %t636 = getelementptr %T.CStr, ptr %t623, i64 %t624
-  store %T.CStr %t635, ptr %t636
-  %t625 = add i64 %t624, 1
-  br label %cabi_list_loop218
-cabi_list_done220:
-  call void @snake_free(ptr %t619)
-  %t637 = insertvalue %T.CList undef, ptr %t623, 0
-  %t638 = insertvalue %T.CList %t637, i64 %t620, 1
-  br label %cabi_list_merge216
-cabi_list_merge216:
-  %t639 = getelementptr %T.CList, ptr %t613, i64 %t614
-  store %T.CList %t638, ptr %t639
-  %t615 = add i64 %t614, 1
-  br label %cabi_list_loop213
-cabi_list_done215:
-  call void @snake_free(ptr %t609)
-  %t640 = insertvalue %T.CList undef, ptr %t613, 0
-  %t641 = insertvalue %T.CList %t640, i64 %t610, 1
-  ret %T.CList %t641
+  %t708 = call %T.L_L_Str @snake_fn_lib_a_nested_str_make()
+  %t709 = extractvalue %T.L_L_Str %t708, 0
+  %t710 = extractvalue %T.L_L_Str %t708, 1
+  %t711 = getelementptr %T.CList, ptr null, i64 %t710
+  %t712 = ptrtoint ptr %t711 to i64
+  %t713 = call ptr @snake_alloc(i64 %t712)
+  br label %cabi_list_pre264
+cabi_list_pre264:
+  br label %cabi_list_loop265
+cabi_list_loop265:
+  %t714 = phi i64 [ 0, %cabi_list_pre264 ], [ %t715, %cabi_list_merge268 ]
+  %t716 = icmp slt i64 %t714, %t710
+  br i1 %t716, label %cabi_list_body266, label %cabi_list_done267
+cabi_list_body266:
+  %t717 = getelementptr %T.L_Str, ptr %t709, i64 %t714
+  %t718 = load %T.L_Str, ptr %t717
+  %t719 = extractvalue %T.L_Str %t718, 0
+  %t720 = extractvalue %T.L_Str %t718, 1
+  %t721 = getelementptr %T.CStr, ptr null, i64 %t720
+  %t722 = ptrtoint ptr %t721 to i64
+  %t723 = call ptr @snake_alloc(i64 %t722)
+  br label %cabi_list_pre269
+cabi_list_pre269:
+  br label %cabi_list_loop270
+cabi_list_loop270:
+  %t724 = phi i64 [ 0, %cabi_list_pre269 ], [ %t725, %cabi_list_merge273 ]
+  %t726 = icmp slt i64 %t724, %t720
+  br i1 %t726, label %cabi_list_body271, label %cabi_list_done272
+cabi_list_body271:
+  %t727 = getelementptr %T.Str, ptr %t719, i64 %t724
+  %t728 = load %T.Str, ptr %t727
+  %t729 = extractvalue %T.Str %t728, 0
+  %t730 = extractvalue %T.Str %t728, 1
+  %t731 = extractvalue %T.Str %t728, 2
+  br i1 %t731, label %cabi_str_owned274, label %cabi_str_clone275
+cabi_str_owned274:
+  br label %cabi_list_merge273
+cabi_str_clone275:
+  %t732 = call ptr @snake_str_clone(ptr %t729, i64 %t730)
+  br label %cabi_list_merge273
+cabi_list_merge273:
+  %t733 = phi ptr [ %t729, %cabi_str_owned274 ], [ %t732, %cabi_str_clone275 ]
+  %t734 = insertvalue %T.CStr undef, ptr %t733, 0
+  %t735 = insertvalue %T.CStr %t734, i64 %t730, 1
+  %t736 = getelementptr %T.CStr, ptr %t723, i64 %t724
+  store %T.CStr %t735, ptr %t736
+  %t725 = add i64 %t724, 1
+  br label %cabi_list_loop270
+cabi_list_done272:
+  call void @snake_free(ptr %t719)
+  %t737 = insertvalue %T.CList undef, ptr %t723, 0
+  %t738 = insertvalue %T.CList %t737, i64 %t720, 1
+  br label %cabi_list_merge268
+cabi_list_merge268:
+  %t739 = getelementptr %T.CList, ptr %t713, i64 %t714
+  store %T.CList %t738, ptr %t739
+  %t715 = add i64 %t714, 1
+  br label %cabi_list_loop265
+cabi_list_done267:
+  call void @snake_free(ptr %t709)
+  %t740 = insertvalue %T.CList undef, ptr %t713, 0
+  %t741 = insertvalue %T.CList %t740, i64 %t710, 1
+  ret %T.CList %t741
 }
 define %T.CStr @lib_a_nested_str_join(%T.CList %arg0) {
 entry:
-  %t642 = extractvalue %T.CList %arg0, 0
-  %t643 = extractvalue %T.CList %arg0, 1
-  %t644 = getelementptr %T.L_Str, ptr null, i64 %t643
-  %t645 = ptrtoint ptr %t644 to i64
-  %t646 = call ptr @snake_alloc(i64 %t645)
-  br label %snake_list_pre224
-snake_list_pre224:
-  br label %snake_list_loop225
-snake_list_loop225:
-  %t647 = phi i64 [ 0, %snake_list_pre224 ], [ %t648, %snake_list_merge228 ]
-  %t649 = icmp slt i64 %t647, %t643
-  br i1 %t649, label %snake_list_body226, label %snake_list_done227
-snake_list_body226:
-  %t650 = getelementptr %T.CList, ptr %t642, i64 %t647
-  %t651 = load %T.CList, ptr %t650
-  %t652 = extractvalue %T.CList %t651, 0
-  %t653 = extractvalue %T.CList %t651, 1
-  %t654 = getelementptr %T.Str, ptr null, i64 %t653
-  %t655 = ptrtoint ptr %t654 to i64
-  %t656 = call ptr @snake_alloc(i64 %t655)
-  br label %snake_list_pre229
-snake_list_pre229:
-  br label %snake_list_loop230
-snake_list_loop230:
-  %t657 = phi i64 [ 0, %snake_list_pre229 ], [ %t658, %snake_list_merge233 ]
-  %t659 = icmp slt i64 %t657, %t653
-  br i1 %t659, label %snake_list_body231, label %snake_list_done232
-snake_list_body231:
-  %t660 = getelementptr %T.CStr, ptr %t652, i64 %t657
-  %t661 = load %T.CStr, ptr %t660
-  %t662 = extractvalue %T.CStr %t661, 0
-  %t663 = extractvalue %T.CStr %t661, 1
-  %t664 = insertvalue %T.Str undef, ptr %t662, 0
-  %t665 = insertvalue %T.Str %t664, i64 %t663, 1
-  %t666 = insertvalue %T.Str %t665, i1 true, 2
-  br label %snake_list_merge233
-snake_list_merge233:
-  %t667 = getelementptr %T.Str, ptr %t656, i64 %t657
-  store %T.Str %t666, ptr %t667
-  %t658 = add i64 %t657, 1
-  br label %snake_list_loop230
-snake_list_done232:
-  call void @snake_free(ptr %t652)
-  %t668 = insertvalue %T.L_Str undef, ptr %t656, 0
-  %t669 = insertvalue %T.L_Str %t668, i64 %t653, 1
-  br label %snake_list_merge228
-snake_list_merge228:
-  %t670 = getelementptr %T.L_Str, ptr %t646, i64 %t647
-  store %T.L_Str %t669, ptr %t670
-  %t648 = add i64 %t647, 1
-  br label %snake_list_loop225
-snake_list_done227:
-  call void @snake_free(ptr %t642)
-  %t671 = insertvalue %T.L_L_Str undef, ptr %t646, 0
-  %t672 = insertvalue %T.L_L_Str %t671, i64 %t643, 1
-  %t673 = call %T.Str @snake_fn_lib_a_nested_str_join(%T.L_L_Str %t672)
-  %t674 = extractvalue %T.Str %t673, 0
-  %t675 = extractvalue %T.Str %t673, 1
-  %t676 = extractvalue %T.Str %t673, 2
-  br i1 %t676, label %export_owned234, label %export_clone235
-export_owned234:
-  br label %export_done236
-export_clone235:
-  %t677 = call ptr @snake_str_clone(ptr %t674, i64 %t675)
-  br label %export_done236
-export_done236:
-  %t678 = phi ptr [ %t674, %export_owned234 ], [ %t677, %export_clone235 ]
-  %t679 = insertvalue %T.CStr undef, ptr %t678, 0
-  %t680 = insertvalue %T.CStr %t679, i64 %t675, 1
-  ret %T.CStr %t680
+  %t742 = extractvalue %T.CList %arg0, 0
+  %t743 = extractvalue %T.CList %arg0, 1
+  %t744 = getelementptr %T.L_Str, ptr null, i64 %t743
+  %t745 = ptrtoint ptr %t744 to i64
+  %t746 = call ptr @snake_alloc(i64 %t745)
+  br label %snake_list_pre276
+snake_list_pre276:
+  br label %snake_list_loop277
+snake_list_loop277:
+  %t747 = phi i64 [ 0, %snake_list_pre276 ], [ %t748, %snake_list_merge280 ]
+  %t749 = icmp slt i64 %t747, %t743
+  br i1 %t749, label %snake_list_body278, label %snake_list_done279
+snake_list_body278:
+  %t750 = getelementptr %T.CList, ptr %t742, i64 %t747
+  %t751 = load %T.CList, ptr %t750
+  %t752 = extractvalue %T.CList %t751, 0
+  %t753 = extractvalue %T.CList %t751, 1
+  %t754 = getelementptr %T.Str, ptr null, i64 %t753
+  %t755 = ptrtoint ptr %t754 to i64
+  %t756 = call ptr @snake_alloc(i64 %t755)
+  br label %snake_list_pre281
+snake_list_pre281:
+  br label %snake_list_loop282
+snake_list_loop282:
+  %t757 = phi i64 [ 0, %snake_list_pre281 ], [ %t758, %snake_list_merge285 ]
+  %t759 = icmp slt i64 %t757, %t753
+  br i1 %t759, label %snake_list_body283, label %snake_list_done284
+snake_list_body283:
+  %t760 = getelementptr %T.CStr, ptr %t752, i64 %t757
+  %t761 = load %T.CStr, ptr %t760
+  %t762 = extractvalue %T.CStr %t761, 0
+  %t763 = extractvalue %T.CStr %t761, 1
+  %t764 = insertvalue %T.Str undef, ptr %t762, 0
+  %t765 = insertvalue %T.Str %t764, i64 %t763, 1
+  %t766 = insertvalue %T.Str %t765, i1 true, 2
+  br label %snake_list_merge285
+snake_list_merge285:
+  %t767 = getelementptr %T.Str, ptr %t756, i64 %t757
+  store %T.Str %t766, ptr %t767
+  %t758 = add i64 %t757, 1
+  br label %snake_list_loop282
+snake_list_done284:
+  call void @snake_free(ptr %t752)
+  %t768 = insertvalue %T.L_Str undef, ptr %t756, 0
+  %t769 = insertvalue %T.L_Str %t768, i64 %t753, 1
+  br label %snake_list_merge280
+snake_list_merge280:
+  %t770 = getelementptr %T.L_Str, ptr %t746, i64 %t747
+  store %T.L_Str %t769, ptr %t770
+  %t748 = add i64 %t747, 1
+  br label %snake_list_loop277
+snake_list_done279:
+  call void @snake_free(ptr %t742)
+  %t771 = insertvalue %T.L_L_Str undef, ptr %t746, 0
+  %t772 = insertvalue %T.L_L_Str %t771, i64 %t743, 1
+  %t773 = call %T.Str @snake_fn_lib_a_nested_str_join(%T.L_L_Str %t772)
+  %t774 = extractvalue %T.Str %t773, 0
+  %t775 = extractvalue %T.Str %t773, 1
+  %t776 = extractvalue %T.Str %t773, 2
+  br i1 %t776, label %export_owned286, label %export_clone287
+export_owned286:
+  br label %export_done288
+export_clone287:
+  %t777 = call ptr @snake_str_clone(ptr %t774, i64 %t775)
+  br label %export_done288
+export_done288:
+  %t778 = phi ptr [ %t774, %export_owned286 ], [ %t777, %export_clone287 ]
+  %t779 = insertvalue %T.CStr undef, ptr %t778, 0
+  %t780 = insertvalue %T.CStr %t779, i64 %t775, 1
+  ret %T.CStr %t780
 }
 define %T.COption @lib_a_opt_inc(%T.COption %arg0) {
 entry:
-  %t681 = extractvalue %T.COption %arg0, 0
-  %t682 = extractvalue %T.COption %arg0, 1
-  %t683 = icmp eq i64 %t681, 0
-  %t684 = select i1 %t683, i64 0, i64 1
-  %t685 = select i1 %t683, i64 %t682, i64 0
-  %t686 = insertvalue %T.P_O_Int_0 undef, i64 %t685, 0
-  %t687 = insertvalue %T.O_Int undef, i64 %t684, 0
-  %t688 = insertvalue %T.O_Int %t687, %T.P_O_Int_0 %t686, 1
-  %t689 = call %T.O_Int @snake_fn_lib_a_opt_inc(%T.O_Int %t688)
-  %t690 = extractvalue %T.O_Int %t689, 0
-  %t691 = extractvalue %T.O_Int %t689, 1
-  %t692 = extractvalue %T.P_O_Int_0 %t691, 0
-  %t693 = icmp eq i64 %t690, 0
-  %t694 = select i1 %t693, i64 0, i64 1
-  %t695 = select i1 %t693, i64 %t692, i64 0
-  %t696 = insertvalue %T.COption undef, i64 %t694, 0
-  %t697 = insertvalue %T.COption %t696, i64 %t695, 1
-  ret %T.COption %t697
+  %t781 = extractvalue %T.COption %arg0, 0
+  %t782 = extractvalue %T.COption %arg0, 1
+  %t783 = icmp eq i64 %t781, 0
+  %t784 = select i1 %t783, i64 0, i64 1
+  %t785 = select i1 %t783, i64 %t782, i64 0
+  %t786 = insertvalue %T.P_O_Int_0 undef, i64 %t785, 0
+  %t787 = insertvalue %T.O_Int undef, i64 %t784, 0
+  %t788 = insertvalue %T.O_Int %t787, %T.P_O_Int_0 %t786, 1
+  %t789 = call %T.O_Int @snake_fn_lib_a_opt_inc(%T.O_Int %t788)
+  %t790 = extractvalue %T.O_Int %t789, 0
+  %t791 = extractvalue %T.O_Int %t789, 1
+  %t792 = extractvalue %T.P_O_Int_0 %t791, 0
+  %t793 = icmp eq i64 %t790, 0
+  %t794 = select i1 %t793, i64 0, i64 1
+  %t795 = select i1 %t793, i64 %t792, i64 0
+  %t796 = insertvalue %T.COption undef, i64 %t794, 0
+  %t797 = insertvalue %T.COption %t796, i64 %t795, 1
+  ret %T.COption %t797
 }
 define %T.COption @lib_a_opt_not(%T.COption %arg0) {
 entry:
-  %t698 = extractvalue %T.COption %arg0, 0
-  %t699 = extractvalue %T.COption %arg0, 1
-  %t700 = icmp eq i64 %t698, 0
-  %t701 = select i1 %t700, i64 0, i64 1
-  %t702 = select i1 %t700, i64 %t699, i64 0
-  %t703 = icmp ne i64 %t702, 0
-  %t704 = insertvalue %T.P_O_Bool_0 undef, i1 %t703, 0
-  %t705 = insertvalue %T.O_Bool undef, i64 %t701, 0
-  %t706 = insertvalue %T.O_Bool %t705, %T.P_O_Bool_0 %t704, 1
-  %t707 = call %T.O_Bool @snake_fn_lib_a_opt_not(%T.O_Bool %t706)
-  %t708 = extractvalue %T.O_Bool %t707, 0
-  %t709 = extractvalue %T.O_Bool %t707, 1
-  %t710 = extractvalue %T.P_O_Bool_0 %t709, 0
-  %t711 = zext i1 %t710 to i64
-  %t712 = icmp eq i64 %t708, 0
-  %t713 = select i1 %t712, i64 0, i64 1
-  %t714 = select i1 %t712, i64 %t711, i64 0
-  %t715 = insertvalue %T.COption undef, i64 %t713, 0
-  %t716 = insertvalue %T.COption %t715, i64 %t714, 1
-  ret %T.COption %t716
+  %t798 = extractvalue %T.COption %arg0, 0
+  %t799 = extractvalue %T.COption %arg0, 1
+  %t800 = icmp eq i64 %t798, 0
+  %t801 = select i1 %t800, i64 0, i64 1
+  %t802 = select i1 %t800, i64 %t799, i64 0
+  %t803 = icmp ne i64 %t802, 0
+  %t804 = insertvalue %T.P_O_Bool_0 undef, i1 %t803, 0
+  %t805 = insertvalue %T.O_Bool undef, i64 %t801, 0
+  %t806 = insertvalue %T.O_Bool %t805, %T.P_O_Bool_0 %t804, 1
+  %t807 = call %T.O_Bool @snake_fn_lib_a_opt_not(%T.O_Bool %t806)
+  %t808 = extractvalue %T.O_Bool %t807, 0
+  %t809 = extractvalue %T.O_Bool %t807, 1
+  %t810 = extractvalue %T.P_O_Bool_0 %t809, 0
+  %t811 = zext i1 %t810 to i64
+  %t812 = icmp eq i64 %t808, 0
+  %t813 = select i1 %t812, i64 0, i64 1
+  %t814 = select i1 %t812, i64 %t811, i64 0
+  %t815 = insertvalue %T.COption undef, i64 %t813, 0
+  %t816 = insertvalue %T.COption %t815, i64 %t814, 1
+  ret %T.COption %t816
+}
+define i64 @lib_a_opt_str_len(ptr byval(%T.COptionStr) align 8 %arg0) {
+entry:
+  %t817 = load %T.COptionStr, ptr %arg0
+  %t818 = extractvalue %T.COptionStr %t817, 0
+  %t819 = extractvalue %T.COptionStr %t817, 1
+  %t820 = extractvalue %T.CStr %t819, 0
+  %t821 = extractvalue %T.CStr %t819, 1
+  %t822 = icmp eq i64 %t818, 0
+  %t823 = select i1 %t822, i64 0, i64 1
+  %t824 = select i1 %t822, ptr %t820, ptr null
+  %t825 = select i1 %t822, i64 %t821, i64 0
+  %t826 = insertvalue %T.Str undef, ptr %t824, 0
+  %t827 = insertvalue %T.Str %t826, i64 %t825, 1
+  %t828 = insertvalue %T.Str %t827, i1 %t822, 2
+  %t829 = insertvalue %T.P_O_Str_0 undef, %T.Str %t828, 0
+  %t830 = insertvalue %T.O_Str undef, i64 %t823, 0
+  %t831 = insertvalue %T.O_Str %t830, %T.P_O_Str_0 %t829, 1
+  %t832 = call i64 @snake_fn_lib_a_opt_str_len(%T.O_Str %t831)
+  ret i64 %t832
+}
+define void @lib_a_opt_str_wrap(ptr sret(%T.COptionStr) align 8 %sret, ptr byval(%T.COptionStr) align 8 %arg0) {
+entry:
+  %t833 = load %T.COptionStr, ptr %arg0
+  %t834 = extractvalue %T.COptionStr %t833, 0
+  %t835 = extractvalue %T.COptionStr %t833, 1
+  %t836 = extractvalue %T.CStr %t835, 0
+  %t837 = extractvalue %T.CStr %t835, 1
+  %t838 = icmp eq i64 %t834, 0
+  %t839 = select i1 %t838, i64 0, i64 1
+  %t840 = select i1 %t838, ptr %t836, ptr null
+  %t841 = select i1 %t838, i64 %t837, i64 0
+  %t842 = insertvalue %T.Str undef, ptr %t840, 0
+  %t843 = insertvalue %T.Str %t842, i64 %t841, 1
+  %t844 = insertvalue %T.Str %t843, i1 %t838, 2
+  %t845 = insertvalue %T.P_O_Str_0 undef, %T.Str %t844, 0
+  %t846 = insertvalue %T.O_Str undef, i64 %t839, 0
+  %t847 = insertvalue %T.O_Str %t846, %T.P_O_Str_0 %t845, 1
+  %t848 = call %T.O_Str @snake_fn_lib_a_opt_str_wrap(%T.O_Str %t847)
+  %t849 = extractvalue %T.O_Str %t848, 0
+  %t850 = extractvalue %T.O_Str %t848, 1
+  %t851 = extractvalue %T.P_O_Str_0 %t850, 0
+  %t852 = extractvalue %T.Str %t851, 0
+  %t853 = extractvalue %T.Str %t851, 1
+  %t854 = extractvalue %T.Str %t851, 2
+  %t855 = icmp eq i64 %t849, 0
+  br i1 %t855, label %cabi_optstr_some289, label %cabi_optstr_none290
+cabi_optstr_some289:
+  br i1 %t854, label %cabi_optstr_owned291, label %cabi_optstr_clone292
+cabi_optstr_owned291:
+  br label %cabi_optstr_merge293
+cabi_optstr_clone292:
+  %t856 = call ptr @snake_str_clone(ptr %t852, i64 %t853)
+  br label %cabi_optstr_merge293
+cabi_optstr_none290:
+  br label %cabi_optstr_merge293
+cabi_optstr_merge293:
+  %t857 = phi ptr [ %t852, %cabi_optstr_owned291 ], [ %t856, %cabi_optstr_clone292 ], [ null, %cabi_optstr_none290 ]
+  %t858 = select i1 %t855, i64 %t853, i64 0
+  %t859 = insertvalue %T.CStr undef, ptr %t857, 0
+  %t860 = insertvalue %T.CStr %t859, i64 %t858, 1
+  %t861 = select i1 %t855, i64 0, i64 1
+  %t862 = insertvalue %T.COptionStr undef, i64 %t861, 0
+  %t863 = insertvalue %T.COptionStr %t862, %T.CStr %t860, 1
+  store %T.COptionStr %t863, ptr %sret
+  ret void
+}
+define void @lib_a_opt_str_lit(ptr sret(%T.COptionStr) align 8 %sret) {
+entry:
+  %t864 = call %T.O_Str @snake_fn_lib_a_opt_str_lit()
+  %t865 = extractvalue %T.O_Str %t864, 0
+  %t866 = extractvalue %T.O_Str %t864, 1
+  %t867 = extractvalue %T.P_O_Str_0 %t866, 0
+  %t868 = extractvalue %T.Str %t867, 0
+  %t869 = extractvalue %T.Str %t867, 1
+  %t870 = extractvalue %T.Str %t867, 2
+  %t871 = icmp eq i64 %t865, 0
+  br i1 %t871, label %cabi_optstr_some294, label %cabi_optstr_none295
+cabi_optstr_some294:
+  br i1 %t870, label %cabi_optstr_owned296, label %cabi_optstr_clone297
+cabi_optstr_owned296:
+  br label %cabi_optstr_merge298
+cabi_optstr_clone297:
+  %t872 = call ptr @snake_str_clone(ptr %t868, i64 %t869)
+  br label %cabi_optstr_merge298
+cabi_optstr_none295:
+  br label %cabi_optstr_merge298
+cabi_optstr_merge298:
+  %t873 = phi ptr [ %t868, %cabi_optstr_owned296 ], [ %t872, %cabi_optstr_clone297 ], [ null, %cabi_optstr_none295 ]
+  %t874 = select i1 %t871, i64 %t869, i64 0
+  %t875 = insertvalue %T.CStr undef, ptr %t873, 0
+  %t876 = insertvalue %T.CStr %t875, i64 %t874, 1
+  %t877 = select i1 %t871, i64 0, i64 1
+  %t878 = insertvalue %T.COptionStr undef, i64 %t877, 0
+  %t879 = insertvalue %T.COptionStr %t878, %T.CStr %t876, 1
+  store %T.COptionStr %t879, ptr %sret
+  ret void
 }

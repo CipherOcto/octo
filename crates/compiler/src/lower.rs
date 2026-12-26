@@ -532,9 +532,12 @@ impl<'a> Lowerer<'a> {
                         // view. The owning local/temporary stays in snake and
                         // drops at its normal scope exit.
                         call_args.push(CallArg::Value(self.as_operand(lowered)));
-                    } else if matches!(param_ty, Ty::List(_)) {
-                        // C-ABI list arguments transfer ownership (D036);
-                        // clear the drop flag just like a snake move.
+                    } else if matches!(param_ty, Ty::List(_))
+                        || matches!(param_ty, Ty::Option(inner) if **inner == Ty::Str)
+                    {
+                        // C-ABI list arguments (D036) and `Option[Str]` (D101)
+                        // transfer ownership; clear the drop flag just like a
+                        // snake move.
                         call_args.push(CallArg::Owned(self.into_owned(lowered)));
                     } else {
                         call_args.push(CallArg::Value(self.into_copy(lowered)));

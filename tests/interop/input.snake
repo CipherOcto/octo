@@ -16,6 +16,8 @@ extern "C":
     def rs_nested_str_wrap(xs: List[List[Str]]) -> List[List[Str]]
     def rs_opt_inc(x: Option[Int]) -> Option[Int]
     def rs_opt_not(x: Option[Bool]) -> Option[Bool]
+    def rs_opt_str_len(x: Option[Str]) -> Int
+    def rs_opt_str_wrap(x: Option[Str]) -> Option[Str]
 
 def main():
     n = rs_add(20, 22)
@@ -80,6 +82,37 @@ def main():
     no_flag: Option[Bool] = None
     opt_none_flag = rs_opt_not(no_flag)
     match opt_none_flag:
+        case Some(v):
+            print("bad")
+        case None:
+            print("none")
+    text_some: Option[Str] = Some("hello")
+    print(rs_opt_str_len(text_some))
+    text_none: Option[Str] = None
+    print(rs_opt_str_len(text_none))
+    text_wrap = rs_opt_str_wrap(Some("lit"))
+    match text_wrap:
+        case Some(v):
+            print(v)
+        case None:
+            print("none")
+    word = "a" + "b"
+    text_owned: Option[Str] = Some(word)
+    owned_wrap = rs_opt_str_wrap(text_owned)
+    match owned_wrap:
+        case Some(v):
+            print(v)
+        case None:
+            print("none")
+    empty_wrap = rs_opt_str_wrap(Some(""))
+    match empty_wrap:
+        case Some(v):
+            print(v)
+        case None:
+            print("none")
+    no_wrap: Option[Str] = None
+    wrap_none = rs_opt_str_wrap(no_wrap)
+    match wrap_none:
         case Some(v):
             print("bad")
         case None:

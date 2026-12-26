@@ -118,6 +118,17 @@ function readCOption(out) {
   };
 }
 
+function readCOptionStr(out) {
+  const view = new DataView(e.memory.buffer);
+  const tag = Number(view.getBigInt64(out, true));
+  const ptr = view.getInt32(out + 8, true);
+  const len = Number(view.getBigInt64(out + 16, true));
+  const text = tag === 0
+    ? decoder.decode(new Uint8Array(e.memory.buffer, ptr, len))
+    : "";
+  return { tag, ptr, len, text };
+}
+
 function freeStrList(list) {
   for (const entry of list.entries) {
     e.snake_free(entry.ptr);
@@ -403,6 +414,53 @@ const optNotNone = readCOption(optNotNoneOut);
 check(optNotNone.tag === 1, `opt not none ${optNotNone.tag}`);
 console.log(`wasm_opt_not_none=${optNotNone.tag === 1}`);
 e.snake_free(optNotNoneOut);
+
+const optStrHello = allocString("hello");
+const optStrLen = e.wasm_opt_str_len(0n, optStrHello.ptr, BigInt(optStrHello.len));
+check(optStrLen === 5n, `opt str len ${optStrLen}`);
+console.log(`wasm_opt_str_len=${optStrLen}`);
+
+const optStrNoneLen = e.wasm_opt_str_len(1n, 0, 0n);
+check(optStrNoneLen === -1n, `opt str none len ${optStrNoneLen}`);
+console.log(`wasm_opt_str_len_none=${optStrNoneLen === -1n}`);
+
+const optStrEmpty = allocString("");
+const optStrEmptyLen = e.wasm_opt_str_len(0n, optStrEmpty.ptr, BigInt(optStrEmpty.len));
+check(optStrEmptyLen === 0n, `opt str empty len ${optStrEmptyLen}`);
+console.log(`wasm_opt_str_len_empty=${optStrEmptyLen === 0n}`);
+
+const optStrWrapOut = e.snake_alloc(24n);
+const optStrWrapInput = allocString("abc");
+e.wasm_opt_str_wrap(optStrWrapOut, 0n, optStrWrapInput.ptr, BigInt(optStrWrapInput.len));
+const optStrWrapped = readCOptionStr(optStrWrapOut);
+check(
+  optStrWrapped.tag === 0 && optStrWrapped.text === "[abc]",
+  `opt str wrap ${optStrWrapped.tag}/${optStrWrapped.text}`,
+);
+console.log(`wasm_opt_str_wrap=${optStrWrapped.text}`);
+e.snake_free(optStrWrapped.ptr);
+e.snake_free(optStrWrapOut);
+
+const optStrNoneOut = e.snake_alloc(24n);
+e.wasm_opt_str_wrap(optStrNoneOut, 1n, 0, 0n);
+const optStrNone = readCOptionStr(optStrNoneOut);
+check(
+  optStrNone.tag === 1 && optStrNone.ptr === 0 && optStrNone.len === 0,
+  `opt str none ${optStrNone.tag}/${optStrNone.ptr}/${optStrNone.len}`,
+);
+console.log(`wasm_opt_str_wrap_none=${optStrNone.tag === 1}`);
+e.snake_free(optStrNoneOut);
+
+const optStrLitOut = e.snake_alloc(24n);
+e.wasm_opt_str_lit(optStrLitOut);
+const optStrLit = readCOptionStr(optStrLitOut);
+check(
+  optStrLit.tag === 0 && optStrLit.text === "literal",
+  `opt str lit ${optStrLit.tag}/${optStrLit.text}`,
+);
+console.log(`wasm_opt_str_lit=${optStrLit.text}`);
+e.snake_free(optStrLit.ptr);
+e.snake_free(optStrLitOut);
 
 e.snake_runtime_finish();
 console.log("wasm_finish=ok");

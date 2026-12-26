@@ -54,6 +54,17 @@ pub struct SnakeOption {
     pub payload: i64,
 }
 
+/// Affine C-ABI string option view (D101). `tag == 0` is `Some` with an owned
+/// `SnakeStr` buffer that the bridge releases with `snake_free`; any non-zero
+/// tag is `None` and the bridge ignores the payload slot. Returned `Some`
+/// buffers are allocated through `snake_alloc` and transfer to snake.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct SnakeOptionStr {
+    pub tag: i64,
+    pub value: SnakeStr,
+}
+
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct SnakeStrList {
@@ -402,5 +413,54 @@ pub extern "C" fn rs_opt_not(x: SnakeOption) -> SnakeOption {
         }
     } else {
         SnakeOption { tag: 1, payload: 0 }
+    }
+}
+
+fn take_option_str(option: SnakeOptionStr) -> Option<Vec<u8>> {
+    if option.tag != 0 {
+        return None;
+    }
+    let bytes = if option.value.len == 0 {
+        Vec::new()
+    } else {
+        // SAFETY: snake transfers ownership of the buffer for `len` bytes.
+        unsafe { std::slice::from_raw_parts(option.value.ptr, option.value.len) }.to_vec()
+    };
+    // SAFETY: ownership of the string buffer transferred to this bridge.
+    unsafe { snake_free(option.value.ptr as *mut u8) };
+    Some(bytes)
+}
+
+fn owned_option_str(bytes: Option<&[u8]>) -> SnakeOptionStr {
+    match bytes {
+        Some(value) => SnakeOptionStr {
+            tag: 0,
+            value: owned_bytes(value),
+        },
+        None => SnakeOptionStr {
+            tag: 1,
+            value: SnakeStr {
+                ptr: std::ptr::null(),
+                len: 0,
+            },
+        },
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_opt_str_len(x: SnakeOptionStr) -> i64 {
+    take_option_str(x).map_or(-1, |value| value.len() as i64)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_opt_str_wrap(x: SnakeOptionStr) -> SnakeOptionStr {
+    match take_option_str(x) {
+        Some(mut value) => {
+            let mut out = Vec::from(&b"["[..]);
+            out.append(&mut value);
+            out.push(b']');
+            owned_option_str(Some(&out))
+        }
+        None => owned_option_str(None),
     }
 }

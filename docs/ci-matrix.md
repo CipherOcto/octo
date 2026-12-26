@@ -490,6 +490,13 @@ UI cases, 20 run cases, oracle (35 cases), trace (19 cases), prove (96 cases),
 plus the same CLI/interop/wasm suites listed above through `./scripts/ci.sh
 clang-19`; the Clang 20/23 container legs were last re-measured after D099.
 
+After D101 (affine C-ABI `Option[Str]` mapping), the host `clang-19` 19.1.7
+leg was re-measured green with 78 compiler unit tests, 97 UI cases, 20 run
+cases, oracle (35 cases), trace (19 cases), prove (96 cases), interop (5
+tests), `rust_to_snake` (2 tests), wasm (3 tests, 22 C exports), plus the same
+CLI suites through `./scripts/ci.sh clang-19`; the Clang 20/23 container legs
+were last re-measured after D099.
+
 `.github/workflows/ci.yml` runs the same gate on `ubuntu-24.04` with
 `apt.llvm.org/noble` packages for Clang 19, 20, and 23, Rust 1.96.0 with the
 wasm target, and Node 22. The workflow YAML was validated locally with

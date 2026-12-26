@@ -200,10 +200,15 @@ silently drift.
     converted recursively with every level's array ownership transferring;
     `%T.CList` is emitted only when used). Scalar `Option[Int]`/`Option[Bool]`
     map to `%T.COption { i64, i64 }` (tag 0 `Some`, 1 `None`, `i64` payload;
-    copy values, D100); list elements never include options. Other element
-    types/aggregates, non-scalar options, references, and all lists/options on
-    the native Rust ABI stay rejected (`E0009`). The same wrappers apply to
-    freestanding wasm32 C exports.
+    copy values, D100), and affine `Option[Str]` maps to
+    `%T.COptionStr { i64, %T.CStr }` (tag 0 `Some`, 1 `None`; string ownership
+    transfers in both directions and non-owned snake strings are cloned via
+    `snake_str_clone`; native SysV uses `sret`/`byval` for the 24-byte
+    aggregate, wasm32 keeps flattened `(tag, ptr, len)` params and 24-byte
+    sret returns, D101); list elements never include options. Other element
+    types/aggregates, other non-scalar options, references, and all
+    lists/options on the native Rust ABI stay rejected (`E0009`). The same
+    wrappers apply to freestanding wasm32 C exports.
   - pinned native Rust ABI: `extern "Rust":` / `export "Rust"` and
     `build --rust-crate` generated Rust crates (D026–D028), pinned to the
     measured `rust-1.96.0-x86_64-unknown-linux-gnu` profile (no aggregates or

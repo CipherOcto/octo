@@ -16,6 +16,10 @@ pub struct SnakeOption { pub tag: i64, pub payload: i64 }
 
 #[repr(C)]
 #[derive(Clone, Copy)]
+pub struct SnakeOptionStr { pub tag: i64, pub value: SnakeStr }
+
+#[repr(C)]
+#[derive(Clone, Copy)]
 pub struct SnakeStrList { pub ptr: *mut SnakeStr, pub len: i64 }
 
 #[repr(C)]
@@ -50,6 +54,10 @@ unsafe extern "C" {
     fn lib_a_opt_inc(x: SnakeOption) -> SnakeOption;
     fn lib_a_opt_not(x: SnakeOption) -> SnakeOption;
     fn lib_b_opt_is_some(x: SnakeOption) -> bool;
+    fn lib_a_opt_str_len(x: SnakeOptionStr) -> i64;
+    fn lib_a_opt_str_wrap(x: SnakeOptionStr) -> SnakeOptionStr;
+    fn lib_a_opt_str_lit() -> SnakeOptionStr;
+    fn lib_b_opt_str_is_some(x: SnakeOptionStr) -> bool;
     fn snake_alloc(size: i64) -> *mut u8;
     fn snake_free(ptr: *mut u8);
     fn snake_runtime_finish();
@@ -132,6 +140,38 @@ fn take_strs(list: SnakeStrList) -> Vec<String> {
     }
     unsafe { snake_free(list.ptr as *mut u8) };
     values
+}
+
+fn alloc_opt_str(value: Option<&str>) -> SnakeOptionStr {
+    match value {
+        Some(text) => {
+            let buffer = unsafe { snake_alloc(text.len() as i64) };
+            if !text.is_empty() {
+                unsafe { std::ptr::copy_nonoverlapping(text.as_ptr(), buffer, text.len()) };
+            }
+            SnakeOptionStr {
+                tag: 0,
+                value: SnakeStr { ptr: buffer, len: text.len() },
+            }
+        }
+        None => SnakeOptionStr {
+            tag: 1,
+            value: SnakeStr { ptr: std::ptr::null(), len: 0 },
+        },
+    }
+}
+
+fn take_opt_str(option: SnakeOptionStr) -> Option<String> {
+    if option.tag != 0 {
+        return None;
+    }
+    let bytes = if option.value.len == 0 {
+        Vec::new()
+    } else {
+        unsafe { std::slice::from_raw_parts(option.value.ptr, option.value.len) }.to_vec()
+    };
+    unsafe { snake_free(option.value.ptr as *mut u8) };
+    Some(String::from_utf8(bytes).unwrap())
 }
 
 fn alloc_nested_ints(rows: &[&[i64]]) -> SnakeIntListList {
@@ -252,6 +292,24 @@ fn main() {
     assert_eq!(opt_not_none.tag, 1);
     assert!(unsafe { lib_b_opt_is_some(SnakeOption { tag: 0, payload: 7 }) });
     assert!(!unsafe { lib_b_opt_is_some(SnakeOption { tag: 1, payload: 0 }) });
+    assert_eq!(unsafe { lib_a_opt_str_len(alloc_opt_str(Some("hello"))) }, 5);
+    assert_eq!(unsafe { lib_a_opt_str_len(alloc_opt_str(Some(""))) }, 0);
+    assert_eq!(unsafe { lib_a_opt_str_len(alloc_opt_str(None)) }, -1);
+    assert!(unsafe { lib_b_opt_str_is_some(alloc_opt_str(Some("x"))) });
+    assert!(!unsafe { lib_b_opt_str_is_some(alloc_opt_str(None)) });
+    assert_eq!(
+        take_opt_str(unsafe { lib_a_opt_str_wrap(alloc_opt_str(Some("abc"))) }),
+        Some("[abc]".to_string())
+    );
+    assert_eq!(
+        take_opt_str(unsafe { lib_a_opt_str_wrap(alloc_opt_str(Some(""))) }),
+        Some("[]".to_string())
+    );
+    assert_eq!(take_opt_str(unsafe { lib_a_opt_str_wrap(alloc_opt_str(None)) }), None);
+    assert_eq!(
+        take_opt_str(unsafe { lib_a_opt_str_lit() }),
+        Some("literal".to_string())
+    );
     unsafe { snake_runtime_finish() };
     println!("rust-to-snake-ok");
 }

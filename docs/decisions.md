@@ -3938,3 +3938,70 @@ Solution implemented in the driver/compiler:
   struct/enum C-ABI mappings, owned `Str` returns on the native Rust ABI,
   callbacks/threads, fallible error conventions, and the existing
   language/CI/WASM deferrals.
+
+## D101 — Affine C-ABI `Option[Str]` mapping — 2026-12-26 — accepted, measured
+
+- **Motivation:** `Option[Str]` is the natural shape for an optional string
+  argument or result across the stable C boundary, but the C ABI rejected all
+  string-carrying options. Because `Str` is affine, this option is the first
+  C-ABI aggregate that must transfer string ownership and the first aggregate
+  larger than two machine words.
+- **Surface and type validation:** `is_c_abi_type` accepts
+  `Ty::Option(inner)` exactly when `inner` is `Int`, `Bool`, or `Str`. List
+  element validation still allows only `Int`/`Bool`/`Str` and nested lists, so
+  `List[Option[Int]]` and `List[Option[Str]]` remain rejected;
+  `Option[List[...]]`, `Option[Result[...]]`, other aggregates, references,
+  and all options on the native Rust ABI remain `E0009`. The four `E0009` help
+  strings now include `Option[Str]`.
+- **Representation and ownership:** `%T.COptionStr = type { i64, %T.CStr }` is
+  emitted only when a C-ABI declaration/wrapper uses an `Option[Str]`. Tag `0`
+  is `Some` and tag `1` is `None`; the payload is `%T.CStr { ptr, i64 }`
+  (`ptr` is 32-bit on wasm32). The option is affine: an extern parameter moves
+  the snake local, transfers an owned internal `%T.Str` buffer, and clones a
+  non-owned string (literal or borrowed parameter) with `snake_str_clone`;
+  bridge-returned `Some` buffers transfer into an owning `%T.Str`
+  (`owned = true`) and are freed by snake's drop, while `None` normalizes the
+  payload slot to `{null, 0}`. Export `"C"` wrappers take parameter ownership
+  into snake (snake frees the buffer at scope exit) and return caller-owned
+  buffers (non-owned internal strings are cloned), which hosts free with
+  `snake_free`. Borrow/move checking and lowering reuse the existing D036
+  list-ownership treatment rather than introducing a new MIR path; the
+  interpreter/proof boundary is unchanged (extern calls trap in the
+  interpreter and are out of proof-lite).
+- **ABI lowering:** On the native SysV ABI the 24-byte aggregate crosses by
+  memory: extern declarations and C export wrappers use a hidden
+  `ptr sret(%T.COptionStr) align 8` return parameter and
+  `ptr byval(%T.COptionStr) align 8` parameters, and extern call arguments
+  use stack slots allocated once in the function entry. The wasm32 target
+  keeps the existing default aggregate lowering for C exports: flattened
+  `(i64 tag, i32 ptr, i64 len)` parameters and a 24-byte sret return with the
+  `%T.CStr` element at offset 8.
+- **Implementation:** `crates/compiler/src/resolve.rs` extends
+  `is_c_abi_type`, the help text, and `resolves_c_abi_scalar_options`;
+  `crates/compiler/src/borrow.rs` and `crates/compiler/src/lower.rs` treat
+  `Option[Str]` extern arguments as ownership-transferring; `llvm_ir.rs` adds
+  `is_c_abi_scalar_option_type`/`is_c_abi_str_option_type`/
+  `cabi_option_llvm`, emits `%T.COptionStr`, adds
+  `emit_cabi_str_option_from_snake`/`emit_snake_str_option_from_cabi`, and
+  wires sret/byval declarations, call slots, and export wrappers by target.
+  `examples/rust_bridge/src/lib.rs` adds the `SnakeOptionStr` ABI struct with
+  `rs_opt_str_len`/`rs_opt_str_wrap`.
+- **Tests (measured 2026-12-26):** resolver unit test
+  `resolves_c_abi_scalar_options` (positive `Option[Str]` plus
+  `Option[Result[Int, Str]]`/`List[Option[Int]]`/`Option[List[Int]]`/native
+  Rust ABI rejections); updated UI `extern_types`/`export_types` help text;
+  `tests/interop/input.snake` covers literal/non-owned and owned string
+  options plus `None` through `rs_opt_str_len`/`rs_opt_str_wrap`;
+  `tests/rust_to_snake/{a.snake,b.snake,host.rs,expected.ll}` cover Rust->snake
+  `Option[Str]` parameters/returns, literals, empty strings, and `None` with
+  leak-checked frees; `tests/wasm/{library.snake,host.mjs,expected.ll,
+  expected.stdout}` cover wasm32 `Option[Str]` `Some`/`None` and literal
+  returns (22 C exports). Snapshots regenerated. Full gate
+  `./scripts/ci.sh clang-19` and `cargo fmt --all -- --check` pass (host
+  `clang-19` 19.1.7: 78 compiler unit tests, 97 UI cases, 20 run cases, 35
+  oracle cases, 19 trace cases, 96 prove cases, plus all CLI/interop/wasm
+  suites); Clang 20/23 container legs were last re-measured after D099.
+- **Deferred:** `Option[List[...]]`, nested options, `Result`/struct/enum
+  C-ABI mappings, options on the native Rust ABI, owned `Str` returns on the
+  native ABI, fallible error conventions, and the existing language/ABI/CI/
+  WASM deferrals.

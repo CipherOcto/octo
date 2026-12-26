@@ -3,7 +3,7 @@ error[E0009]: extern parameter `x` cannot be a reference
   help: pass values by value; use a Rust bridge for mutable state
 error[E0009]: extern parameter `xs` has unsupported C ABI type `List[Box]`
   --> tests/ui/extern_types/input.snake:6:23
-  help: supported C ABI types are `Int`, `Bool`, `Str`, `Option[Int]`, `Option[Bool]`, and nested `List[T]` of the scalar/string types
+  help: supported C ABI types are `Int`, `Bool`, `Str`, `Option[Int]`, `Option[Bool]`, `Option[Str]`, and nested `List[T]` of the scalar/string types
 error[E0009]: extern return type `List[Box]` is not supported by the C ABI bridge
   --> tests/ui/extern_types/input.snake:7:25
-  help: supported C ABI types are `Int`, `Bool`, `Str`, `Option[Int]`, `Option[Bool]`, and nested `List[T]` of the scalar/string types
+  help: supported C ABI types are `Int`, `Bool`, `Str`, `Option[Int]`, `Option[Bool]`, `Option[Str]`, and nested `List[T]` of the scalar/string types

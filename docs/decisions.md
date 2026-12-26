@@ -3568,3 +3568,39 @@ Solution implemented in the driver/compiler:
   origin/congruence/cancellation/empty-literal fragment, string
   indexing/lexicographic ordering if added, and the existing proof-lite/
   language/ABI/CI deferred items.
+
+## D094 — Proof-lite boolean unit propagation before DNF — 2026-12-26 — accepted, measured
+
+- **Motivation:** after D092/D093, the two-premise congruence
+  `requires s == t; requires u == v; ensures s + u == t + v` still reported
+  `unknown`: the counterexample formula's DNF expansion of transitivity and
+  congruence clauses exceeded the unchanged `CUBE_CAP = 256` even though the
+  assumptions directly force the involved opaque predicates. The same held
+  for `(s + u) + "!" == (t + v) + "!"`.
+- **Semantics and soundness:** `propagate_boolean_units` collects top-level
+  boolean unit conjuncts (`Var(id)` true or `Not(Var(id))` false), substitutes
+  them through the whole formula with `simplify_forced` (using the existing
+  `bf_and`/`bf_or`/`bf_not` simplifiers), flattens new top-level conjunctions,
+  and repeats to a fixed point. Simplified clauses can become new units or
+  contradiction; conflicting forced values or `Const(false)` return
+  unsatisfiable. `Le` constraints are untouched because only boolean literals
+  are substituted, so this is an equivalence/satisfiability-preserving
+  simplification. `sat_bf` runs it before NNF/DNF; `CUBE_CAP` and the D082
+  opaque-counterexample downgrade are unchanged.
+- **Precision changes:** the four-origin two-premise congruence and its
+  literal-suffix cancellation variant now prove. A six-origin three-pair
+  congruence still reports `unknown`, so the cube cap remains a real bound.
+  All existing prove fixture verdicts are unchanged.
+- **Implementation:** `crates/compiler/src/prove.rs` adds
+  `simplify_forced` and `propagate_boolean_units`, calls the latter at the
+  start of `sat_bf`, and updates the module solver description. No
+  HIR/MIR/LLVM/interpreter/resolver/borrow changes.
+- **Tests (measured 2026-12-26):** `str_eq_proved` adds the two-premise
+  congruence and suffix cases (77 proved total); `str_eq_unknown` stays at 14
+  unknown; `str_eq_failed` stays at 11 failed. Full workspace suite and
+  `cargo fmt --all -- --check` pass (host `clang-19`: 75 compiler unit tests,
+  97 UI cases, 20 run cases, 35 oracle cases, 19 trace cases, 94 prove cases).
+- **Deferred:** branching/DPLL-style boolean search beyond top-level unit
+  propagation, arithmetic constraint propagation, six-origin/multi-premise
+  obligations still beyond the cube cap, the D093 concatenation deferrals,
+  and the existing proof-lite/language/ABI/CI deferred items.

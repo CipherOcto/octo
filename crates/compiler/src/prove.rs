@@ -104,8 +104,10 @@
 //!   equality condition and arbitrary fresh modeled payload bindings. An
 //!   out-of-fragment scrutinee makes the state `unknown`.
 //! - No external SMT solver and no floating point are used; constants and
-//!   coefficients use checked 128-bit integers and exact rationals. Solver
-//!   limits turn into `unknown` rather than an unsound answer.
+//!   coefficients use checked 128-bit integers and exact rationals. Top-level
+//!   boolean unit conjuncts are propagated to a fixed point before DNF
+//!   expansion, pruning cube expansion without changing satisfiability
+//!   (D094). Solver limits turn into `unknown` rather than an unsound answer.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
@@ -3073,8 +3075,85 @@ fn dnf(nnf: &Nnf, cap: usize) -> Option<Vec<Cube>> {
 
 const CUBE_CAP: usize = 256;
 
+fn simplify_forced(bf: &BF, forced: &BTreeMap<LinVar, bool>) -> BF {
+    match bf {
+        BF::Const(value) => BF::Const(*value),
+        BF::Le(lin) => BF::Le(lin.clone()),
+        BF::Var(id) => match forced.get(id) {
+            Some(&value) => BF::Const(value),
+            None => BF::Var(*id),
+        },
+        BF::Not(inner) => bf_not(simplify_forced(inner, forced)),
+        BF::And(values) => bf_and(
+            values
+                .iter()
+                .map(|value| simplify_forced(value, forced))
+                .collect(),
+        ),
+        BF::Or(values) => bf_or(
+            values
+                .iter()
+                .map(|value| simplify_forced(value, forced))
+                .collect(),
+        ),
+    }
+}
+
+/// Propagate top-level boolean unit conjuncts to a fixed point before DNF
+/// expansion (D094). This is equivalence-preserving simplification: forced
+/// literals are substituted into all conjuncts, which can turn clauses into
+/// new units or false and prune formula expansion that would otherwise hit
+/// the cube cap. Returns `None` when the formula is definitely unsatisfiable.
+fn propagate_boolean_units(bf: &BF) -> Option<BF> {
+    let mut forced: BTreeMap<LinVar, bool> = BTreeMap::new();
+    loop {
+        let simplified = simplify_forced(bf, &forced);
+        let conjuncts = match simplified {
+            BF::Const(false) => return None,
+            BF::Const(true) => return Some(BF::Const(true)),
+            BF::And(values) => values,
+            other => vec![other],
+        };
+        let mut grew = false;
+        for conjunct in &conjuncts {
+            let unit = match conjunct {
+                BF::Var(id) => Some((*id, true)),
+                BF::Not(inner) => match inner.as_ref() {
+                    BF::Var(id) => Some((*id, false)),
+                    _ => None,
+                },
+                _ => None,
+            };
+            let Some((id, value)) = unit else {
+                continue;
+            };
+            match forced.get(&id) {
+                Some(&existing) if existing != value => return None,
+                Some(_) => {}
+                None => {
+                    forced.insert(id, value);
+                    grew = true;
+                }
+            }
+        }
+        if !grew {
+            let kept: Vec<BF> = conjuncts
+                .into_iter()
+                .filter(|value| !matches!(value, BF::Const(true)))
+                .collect();
+            if kept.iter().any(|value| matches!(value, BF::Const(false))) {
+                return None;
+            }
+            return Some(bf_and(kept));
+        }
+    }
+}
+
 fn sat_bf(bf: &BF) -> SatResult {
-    let nnf = to_nnf(bf, false);
+    let Some(bf) = propagate_boolean_units(bf) else {
+        return SatResult::Unsat;
+    };
+    let nnf = to_nnf(&bf, false);
     let Some(cubes) = dnf(&nnf, CUBE_CAP) else {
         return SatResult::Unknown;
     };

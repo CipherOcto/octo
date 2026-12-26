@@ -56,8 +56,9 @@ cancellation for string origins (D088), M3.61 proof-lite exact empty-string
 equality by length (D089), and M3.62 proof-lite non-literal origin-piece
 cancellation (D090), M3.63 proof-lite empty-string equality after origin
 cancellation (D091), M3.64 proof-lite concatenation congruence and
-targeted concat transitivity (D092), and M3.65 proof-lite transitivity
-through tracked concatenation origins (D093).**
+targeted concat transitivity (D092), M3.65 proof-lite transitivity
+through tracked concatenation origins (D093), and M3.66 proof-lite boolean
+unit propagation before DNF (D094).**
 The Clang 20/23 Debian container legs were re-measured green after D068 with
 the same full workspace suite (`./scripts/ci.sh clang-20` and
 `./scripts/ci.sh clang-23`); see `docs/ci-matrix.md`.
@@ -81,7 +82,7 @@ host-compatible runtime archive, and native Rust ABI interop through
 from the same textual IR (`--library --target wasm32-unknown-unknown`). It
 compiles natively via textual LLVM IR and also runs on a MIR trace/oracle
 interpreter. See `docs/decisions.md` for the decision audit trail
-(D001–D093).
+(D001–D094).
 
 ## Where we left off
 
@@ -1011,6 +1012,16 @@ typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
   all-concat double chain, and mixed atomic continuations while preserving
   D092 verdicts. Canonical details/tests: `docs/decisions.md` D093.
 
+### Proof-lite boolean-unit-propagation slice (D094)
+
+- `sat_bf` now propagates top-level boolean unit conjuncts to a fixed point
+  (substituting forced literals through all conjuncts) before NNF/DNF,
+  preserving satisfiability and leaving `CUBE_CAP` and the opaque downgrade
+  unchanged. This unlocks two-premise four-origin concatenation congruence
+  and its suffix-cancelled variant that previously overflowed cube expansion;
+  a six-origin three-pair case remains `unknown`. Canonical details/tests:
+  `docs/decisions.md` D094.
+
 ### M3 additions
 
 - **Front end** (`diag.rs`, `lexer.rs`, `ast.rs`, `parser.rs`):
@@ -1514,10 +1525,10 @@ design/plan/handover in the same change.
   equality/discriminant inspection, symbolic-index places, unknown-content
   string equality between distinct or literal-mixed contents beyond
   length/origin/pair/conflict/congruence/cancellation/empty-literal reasoning
-  (D080/D081/D082/D083/D085/D086/D088/D089/D090/D091/D092/D093), `/`/`%`
+  (D080/D081/D082/D083/D085/D086/D088/D089/D090/D091/D092/D093/D094), `/`/`%`
   with variable/zero divisors or non-linear arithmetic, and user-call effects
   (including `ShortCircuitReverseCall`) as out of fragment
-  (D048/D049/D051/D052/D054/D055/D056/D057/D058/D059/D060/D061/D062/D063/D064/D065/D066/D067/D068/D069/D070/D071/D072/D073/D074/D075/D077/D080/D081/D082/D083/D084/D085/D086/D087/D088/D089/D090/D091/D092/D093).
+  (D048/D049/D051/D052/D054/D055/D056/D057/D058/D059/D060/D061/D062/D063/D064/D065/D066/D067/D068/D069/D070/D071/D072/D073/D074/D075/D077/D080/D081/D082/D083/D084/D085/D086/D087/D088/D089/D090/D091/D092/D093/D094).
 - User-defined generics and monomorphization.
 - Separate CFG MIR (deferred past M3; structured MIR + `Check` suffices).
 - Module object cache (needs module boundaries). Native executable
@@ -1564,7 +1575,8 @@ design/plan/handover in the same change.
   non-literal origin-piece cancellation (D090), proof-lite empty-string
   equality after origin cancellation (D091), and proof-lite concatenation
   congruence and targeted concat transitivity (D092), and proof-lite
-  transitivity through tracked concatenation origins (D093) are done.
+  transitivity through tracked concatenation origins (D093), and proof-lite
+  boolean unit propagation before DNF (D094) are done.
 - CI follow-ups: Windows/macOS runners, sanitizers, coverage, Cargo/apt
   caching, aarch64, and running the workflow on a hosted remote (no remote
   exists here).

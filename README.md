@@ -82,8 +82,9 @@ proof-lite literal prefix/suffix string-origin cancellation (D088), and
 proof-lite exact empty-string equality by length (D089), proof-lite
 non-literal origin-piece cancellation (D090), proof-lite empty-string
 equality after origin cancellation (D091), proof-lite concatenation
-congruence and targeted concat transitivity (D092), and proof-lite
-transitivity through tracked concatenation origins (D093).
+congruence and targeted concat transitivity (D092), proof-lite
+transitivity through tracked concatenation origins (D093), and proof-lite
+boolean unit propagation before DNF (D094).
 M4 packaging and polish is complete; deferred work is
 tracked in
 [docs/plan.md](docs/plan.md) and [docs/handover.md](docs/handover.md).
@@ -311,7 +312,7 @@ snake prelude. Full decisions are in
    post-M4 directions.
 3. [docs/design.md](docs/design.md) — language, pipeline, toolchain, and
    deliberate non-goals.
-4. [docs/decisions.md](docs/decisions.md) — decision audit trail (D001–D093).
+4. [docs/decisions.md](docs/decisions.md) — decision audit trail (D001–D094).
 5. [docs/plan.md](docs/plan.md) — milestones with exit criteria.
 6. [docs/research-notes.md](docs/research-notes.md) — what was learned from the
    Blood, Rattle, Ahsare, and Rust sibling exploration that shaped the design.

@@ -300,6 +300,31 @@ selecting any mechanism.
      budget/capability rules, and the measure-first gate; note Snake's current
      non-goal for language meta-programming and no traits/macros decision.
 
+2. **Grok Bot artifact — “ax”**
+   (`https://grok.com/bot/b2e4dd7c-3299-4ab6-b310-842cabb917ab`), captured
+   2026-12-26 via an isolated logged-in `site-login`/cloakbrowser profile.
+   Full captured proposal: [meta-survey-ax.md](meta-survey-ax.md).
+   - Core bet: staging is the meta system — ordinary stage-0 ax builds types,
+     functions, and constants for stage 1+; agents read generators, never
+     expansions. One homogeneous language/AST for runtime and meta, Rust
+     semantics interpreter first, optional typed-AST quote/splice as library
+     sugar, hygiene by default.
+   - Types: parametric + Rust-style traits/bounds and coherence, Zig-style
+     types-as-values (`fn Vec(T: Type) -> Type`), associated types/simple GATs
+     before HKT, `derive(...)` as stage-0 reflection over `@typeInfo`.
+   - Syntax/token strategy: tiny keyword set (~12–16), BPE-friendly words over
+     punctuation, one canonical formatter (`ax fmt --canon`), explicit
+     callsite stage markers (`map!(...)`/`map @ ...`), and a first-class
+     compression catalog (specialize, derive, canon, named patterns, token
+     sugar, machine-readable error codes, traits as docs).
+   - Pipeline/bootstrap: source → parse → stage-0 eval → residual MIR → LLVM
+     IR → object; Rust `axc0`, then self-hosted `axc1`; in-box agent contract
+     (`AGENTS.md` defaults, `ax check --json`, no IR dumps unless asked).
+   - Review against Snake D106: compare staging-as-meta vs Snake's non-goal,
+     trait/bound and GAT prerequisites, derive/reflection model, residual MIR
+     and monomorphization interaction, syntax-minimalism risks, and the
+     bootstrap/self-hosting sequencing.
+
 ## Synthesis that produced this design
 
 - Start with one front end, one typed IR, one native LLVM backend, and one HIR

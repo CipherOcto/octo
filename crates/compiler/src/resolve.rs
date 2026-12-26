@@ -65,16 +65,21 @@ fn is_c_abi_list_element_type(ty: &Ty) -> bool {
 }
 
 /// Types with a defined snake-to-C ABI mapping (D017, D021, D036, D095, D097,
-/// D100, D101). `None` is only valid as a return type. `List[T]` uses heap
-/// buffers over recursively supported list element types, and `Option[T]`
-/// (`Option[Int]`, `Option[Bool]`, `Option[Str]`) uses `%T.COption`/
-/// `%T.COptionStr`; other element types stay out of the C ABI (see
+/// D100, D101, D102). `None` is only valid as a return type. `List[T]` uses
+/// heap buffers over recursively supported list element types, and `Option[T]`
+/// (`Option[Int]`, `Option[Bool]`, `Option[Str]`, and `Option[List[T]]` over
+/// supported list elements) uses `%T.COption`/`%T.COptionStr`/
+/// `%T.COptionList`; other element types stay out of the C ABI (see
 /// `docs/design.md` §3.5).
 fn is_c_abi_type(ty: &Ty) -> bool {
     match ty {
         Ty::Int | Ty::Bool | Ty::Str => true,
         Ty::List(inner) => is_c_abi_list_element_type(inner),
-        Ty::Option(inner) => matches!(**inner, Ty::Int | Ty::Bool | Ty::Str),
+        Ty::Option(inner) => match inner.as_ref() {
+            Ty::Int | Ty::Bool | Ty::Str => true,
+            Ty::List(elem) => is_c_abi_list_element_type(elem),
+            _ => false,
+        },
         _ => false,
     }
 }
@@ -545,7 +550,7 @@ pub fn resolve(program: &Program, sources: &[String]) -> Result<hir::Program, Ve
                     ),
                 )
                 .with_hint(
-                    "supported C ABI types are `Int`, `Bool`, `Str`, `Option[Int]`, `Option[Bool]`, `Option[Str]`, and nested `List[T]` of the scalar/string types",
+                    "supported C ABI types are `Int`, `Bool`, `Str`, `Option[Int]`, `Option[Bool]`, `Option[Str]`, `Option[List[T]]`, and nested `List[T]` of the scalar/string types",
                 ),
             );
         }
@@ -590,7 +595,7 @@ pub fn resolve(program: &Program, sources: &[String]) -> Result<hir::Program, Ve
                                 param.name,
                                 ty.display()
                             ),
-                            "supported C ABI types are `Int`, `Bool`, `Str`, `Option[Int]`, `Option[Bool]`, `Option[Str]`, and nested `List[T]` of the scalar/string types",
+                            "supported C ABI types are `Int`, `Bool`, `Str`, `Option[Int]`, `Option[Bool]`, `Option[Str]`, `Option[List[T]]`, and nested `List[T]` of the scalar/string types",
                         )
                     };
                     diags.push(
@@ -720,7 +725,7 @@ pub fn resolve(program: &Program, sources: &[String]) -> Result<hir::Program, Ve
                     ),
                 )
                 .with_hint(
-                    "supported C ABI types are `Int`, `Bool`, `Str`, `Option[Int]`, `Option[Bool]`, `Option[Str]`, and nested `List[T]` of the scalar/string types",
+                    "supported C ABI types are `Int`, `Bool`, `Str`, `Option[Int]`, `Option[Bool]`, `Option[Str]`, `Option[List[T]]`, and nested `List[T]` of the scalar/string types",
                 ),
             );
         }
@@ -762,7 +767,7 @@ pub fn resolve(program: &Program, sources: &[String]) -> Result<hir::Program, Ve
                             param.name,
                             ty.display()
                         ),
-                        "supported C ABI types are `Int`, `Bool`, `Str`, `Option[Int]`, `Option[Bool]`, `Option[Str]`, and nested `List[T]` of the scalar/string types",
+                        "supported C ABI types are `Int`, `Bool`, `Str`, `Option[Int]`, `Option[Bool]`, `Option[Str]`, `Option[List[T]]`, and nested `List[T]` of the scalar/string types",
                     )
                 };
                 diags.push(Diagnostic::new(Code::Extern, param.ty.span, message).with_hint(hint));
@@ -4958,7 +4963,7 @@ mod tests {
     #[test]
     fn resolves_c_abi_scalar_options() {
         let hir = resolve_str(
-            "extern \"C\":\n    def opt_inc(x: Option[Int]) -> Option[Int]\n    def opt_flag(x: Option[Bool]) -> Option[Bool]\n    def opt_str(x: Option[Str]) -> Option[Str]\n\nexport \"C\" def give_opt(x: Option[Int]) -> Option[Int]:\n    return x\n",
+            "extern \"C\":\n    def opt_inc(x: Option[Int]) -> Option[Int]\n    def opt_flag(x: Option[Bool]) -> Option[Bool]\n    def opt_str(x: Option[Str]) -> Option[Str]\n    def opt_list(x: Option[List[Int]]) -> Option[List[Str]]\n\nexport \"C\" def give_opt(x: Option[Int]) -> Option[Int]:\n    return x\n",
         )
         .unwrap();
         assert_eq!(hir.externs[0].params, vec![Ty::Option(Box::new(Ty::Int))]);
@@ -4967,11 +4972,20 @@ mod tests {
         assert_eq!(hir.externs[1].ret_ty, Ty::Option(Box::new(Ty::Bool)));
         assert_eq!(hir.externs[2].params, vec![Ty::Option(Box::new(Ty::Str))]);
         assert_eq!(hir.externs[2].ret_ty, Ty::Option(Box::new(Ty::Str)));
+        assert_eq!(
+            hir.externs[3].params,
+            vec![Ty::Option(Box::new(Ty::List(Box::new(Ty::Int))))]
+        );
+        assert_eq!(
+            hir.externs[3].ret_ty,
+            Ty::Option(Box::new(Ty::List(Box::new(Ty::Str))))
+        );
         assert_eq!(hir.functions[0].ret_ty, Ty::Option(Box::new(Ty::Int)));
         for bad in [
             "extern \"C\":\n    def bad(x: Option[Result[Int, Str]]) -> Int\n\ndef main():\n    print(0)\n",
+            "extern \"C\":\n    def bad(x: Option[Option[Int]]) -> Int\n\ndef main():\n    print(0)\n",
             "extern \"C\":\n    def bad(x: List[Option[Int]]) -> Int\n\ndef main():\n    print(0)\n",
-            "extern \"C\":\n    def bad(x: Option[List[Int]]) -> Int\n\ndef main():\n    print(0)\n",
+            "extern \"C\":\n    def bad(x: Option[List[Option[Int]]]) -> Int\n\ndef main():\n    print(0)\n",
         ] {
             let diags = resolve_str(bad).unwrap_err();
             assert!(

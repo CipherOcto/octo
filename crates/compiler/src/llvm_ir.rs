@@ -74,6 +74,7 @@ fn emit_mode(program: &mir::Program, mode: Mode, target: Target) -> String {
         strings: Vec::new(),
         traps: Vec::new(),
         code: String::new(),
+        current_block: String::new(),
         label_counter: 0,
         temp_counter: 0,
         cabi_slot_next: 0,
@@ -107,18 +108,32 @@ fn emit_mode(program: &mir::Program, mode: Mode, target: Target) -> String {
     if has_cstr {
         out.push_str("%T.CStr = type { ptr, i64 }\n");
     }
-    let has_clist = program.externs.iter().any(|function| {
+    let has_coption_list = program.externs.iter().any(|function| {
         function.abi == "C"
-            && (function.params.iter().any(|ty| matches!(ty, Ty::List(_)))
-                || matches!(function.ret_ty, Ty::List(_)))
+            && (function.params.iter().any(is_c_abi_list_option_type)
+                || is_c_abi_list_option_type(&function.ret_ty))
     }) || program.functions.iter().any(|function| {
         function.export_abi.as_deref() == Some("C")
             && (function
                 .params
                 .iter()
-                .any(|id| matches!(function.locals[*id as usize].ty, Ty::List(_)))
-                || matches!(function.ret_ty, Ty::List(_)))
+                .any(|id| is_c_abi_list_option_type(&function.locals[*id as usize].ty))
+                || is_c_abi_list_option_type(&function.ret_ty))
     });
+    let has_clist = has_coption_list
+        || program.externs.iter().any(|function| {
+            function.abi == "C"
+                && (function.params.iter().any(|ty| matches!(ty, Ty::List(_)))
+                    || matches!(function.ret_ty, Ty::List(_)))
+        })
+        || program.functions.iter().any(|function| {
+            function.export_abi.as_deref() == Some("C")
+                && (function
+                    .params
+                    .iter()
+                    .any(|id| matches!(function.locals[*id as usize].ty, Ty::List(_)))
+                    || matches!(function.ret_ty, Ty::List(_)))
+        });
     if has_clist {
         out.push_str("%T.CList = type { ptr, i64 }\n");
     }
@@ -151,6 +166,9 @@ fn emit_mode(program: &mir::Program, mode: Mode, target: Target) -> String {
     });
     if has_coption_str {
         out.push_str("%T.COptionStr = type { i64, %T.CStr }\n");
+    }
+    if has_coption_list {
+        out.push_str("%T.COptionList = type { i64, %T.CList }\n");
     }
     emit_type_defs(&registry, defs, &mut out);
     out.push('\n');
@@ -256,15 +274,27 @@ fn is_c_abi_str_option_type(ty: &Ty) -> bool {
     matches!(ty, Ty::Option(inner) if **inner == Ty::Str)
 }
 
-/// True for any option value with a C ABI mapping (D100, D101).
-fn is_c_abi_option_type(ty: &Ty) -> bool {
-    is_c_abi_scalar_option_type(ty) || is_c_abi_str_option_type(ty)
+/// True for affine `Option[List[...]]` values with a C ABI mapping (D102).
+fn is_c_abi_list_option_type(ty: &Ty) -> bool {
+    matches!(ty, Ty::Option(inner) if matches!(**inner, Ty::List(_)))
 }
 
-/// LLVM type for a C-ABI option parameter or return (D100, D101).
+/// True for affine options carried as 24-byte aggregates (D101, D102).
+fn is_c_abi_large_option_type(ty: &Ty) -> bool {
+    is_c_abi_str_option_type(ty) || is_c_abi_list_option_type(ty)
+}
+
+/// True for any option value with a C ABI mapping (D100, D101, D102).
+fn is_c_abi_option_type(ty: &Ty) -> bool {
+    is_c_abi_scalar_option_type(ty) || is_c_abi_large_option_type(ty)
+}
+
+/// LLVM type for a C-ABI option parameter or return (D100, D101, D102).
 fn cabi_option_llvm(ty: &Ty) -> &'static str {
     if is_c_abi_str_option_type(ty) {
         "%T.COptionStr"
+    } else if is_c_abi_list_option_type(ty) {
+        "%T.COptionList"
     } else {
         "%T.COption"
     }
@@ -318,24 +348,27 @@ fn emit_extern_declarations(out: &mut String, externs: &[mir::ExternFunction], t
     out.push('\n');
     for function in externs {
         let abi = function.abi.as_str();
-        // On the native SysV ABI a 24-byte `Option[Str]` aggregate crosses by
-        // memory: the return uses a hidden `sret` pointer and parameters use
-        // `byval` copies (D101). The wasm32 target keeps the default aggregate
-        // lowering already used for `Str`/list/option views.
-        let native_opt_str_ret =
-            target == Target::Native && abi == "C" && is_c_abi_str_option_type(&function.ret_ty);
-        let ret = if native_opt_str_ret {
+        // On the native SysV ABI a 24-byte affine option aggregate
+        // (`Option[Str]` D101, `Option[List[...]]` D102) crosses by memory:
+        // the return uses a hidden `sret` pointer and parameters use `byval`
+        // copies. The wasm32 target keeps the default aggregate lowering
+        // already used for `Str`/list/option views.
+        let native_long_opt_ret =
+            target == Target::Native && abi == "C" && is_c_abi_large_option_type(&function.ret_ty);
+        let ret = if native_long_opt_ret {
             "void".to_string()
         } else {
             extern_ret_llvm(&function.ret_ty)
         };
         let mut params = Vec::new();
-        if native_opt_str_ret {
-            params.push("ptr sret(%T.COptionStr) align 8".to_string());
+        if native_long_opt_ret {
+            let ty = cabi_option_llvm(&function.ret_ty);
+            params.push(format!("ptr sret({ty}) align 8"));
         }
         for ty in &function.params {
-            if target == Target::Native && abi == "C" && is_c_abi_str_option_type(ty) {
-                params.push("ptr byval(%T.COptionStr) align 8".to_string());
+            if target == Target::Native && abi == "C" && is_c_abi_large_option_type(ty) {
+                let cabi_ty = cabi_option_llvm(ty);
+                params.push(format!("ptr byval({cabi_ty}) align 8"));
             } else {
                 params.extend(extern_param_entries(abi, ty));
             }
@@ -1017,6 +1050,7 @@ struct Codegen<'a> {
     strings: Vec<String>,
     traps: Vec<String>,
     code: String,
+    current_block: String,
     label_counter: u64,
     temp_counter: u64,
     cabi_slot_next: usize,
@@ -1036,6 +1070,7 @@ impl Codegen<'_> {
     }
     fn begin_block(&mut self, label: &str) {
         let _ = writeln!(self.code, "{label}:");
+        self.current_block = label.to_string();
     }
     fn ins(&mut self, instruction: &str) {
         self.code.push_str("  ");
@@ -1047,54 +1082,49 @@ impl Codegen<'_> {
         self.cabi_slot_next += 1;
         format!("%cabi{index}")
     }
-    fn rvalue_cabi_slots(&self, rv: &RValue) -> usize {
+    fn rvalue_cabi_slots(&self, rv: &RValue, slots: &mut Vec<&'static str>) {
         let RValue::Call {
             callee: Callee::Extern(id),
             ret_ty,
             ..
         } = rv
         else {
-            return 0;
+            return;
         };
         let function = &self.program.externs[*id as usize];
-        if function.abi != "C" {
-            return 0;
+        if function.abi != "C" || self.target != Target::Native {
+            return;
         }
-        let mut slots = 0;
-        if self.target == Target::Native && is_c_abi_str_option_type(ret_ty) {
-            slots += 1;
+        if is_c_abi_large_option_type(ret_ty) {
+            slots.push(cabi_option_llvm(ret_ty));
         }
-        if self.target == Target::Native {
-            for ty in &function.params {
-                if is_c_abi_str_option_type(ty) {
-                    slots += 1;
-                }
+        for ty in &function.params {
+            if is_c_abi_large_option_type(ty) {
+                slots.push(cabi_option_llvm(ty));
             }
         }
-        slots
     }
-    fn stmt_cabi_slots(&self, stmts: &[Stmt]) -> usize {
-        let mut slots = 0;
+    fn stmt_cabi_slots(&self, stmts: &[Stmt], slots: &mut Vec<&'static str>) {
         for stmt in stmts {
             match stmt {
                 Stmt::Assign { value, .. }
                 | Stmt::AssignPlace { value, .. }
                 | Stmt::CompoundAssign { value, .. }
-                | Stmt::Expr(value) => slots += self.rvalue_cabi_slots(value),
+                | Stmt::Expr(value) => self.rvalue_cabi_slots(value, slots),
                 Stmt::If {
                     then_body,
                     else_body,
                     ..
                 } => {
-                    slots += self.stmt_cabi_slots(then_body);
-                    slots += self.stmt_cabi_slots(else_body);
+                    self.stmt_cabi_slots(then_body, slots);
+                    self.stmt_cabi_slots(else_body, slots);
                 }
                 Stmt::Loop { body } | Stmt::ForRange { body, .. } | Stmt::ForList { body, .. } => {
-                    slots += self.stmt_cabi_slots(body)
+                    self.stmt_cabi_slots(body, slots)
                 }
                 Stmt::Match { arms, .. } => {
                     for arm in arms {
-                        slots += self.stmt_cabi_slots(&arm.body);
+                        self.stmt_cabi_slots(&arm.body, slots);
                     }
                 }
                 Stmt::Swap { .. }
@@ -1105,7 +1135,6 @@ impl Codegen<'_> {
                 | Stmt::Check(_) => {}
             }
         }
-        slots
     }
     fn intern_string(&mut self, value: &str) -> usize {
         if let Some(index) = self.strings.iter().position(|s| s == value) {
@@ -1316,9 +1345,10 @@ impl Codegen<'_> {
                 let _ = writeln!(self.code, "  store i1 false, ptr %d{id}");
             }
         }
-        let cabi_slots = self.stmt_cabi_slots(&function.body);
-        for index in 0..cabi_slots {
-            let _ = writeln!(self.code, "  %cabi{index} = alloca %T.COptionStr, align 8");
+        let mut cabi_slots = Vec::new();
+        self.stmt_cabi_slots(&function.body, &mut cabi_slots);
+        for (index, slot_ty) in cabi_slots.iter().enumerate() {
+            let _ = writeln!(self.code, "  %cabi{index} = alloca {slot_ty}, align 8");
         }
         self.cabi_slot_next = 0;
         for (index, &local_id) in function.params.iter().enumerate() {
@@ -1555,6 +1585,125 @@ impl Codegen<'_> {
         v1
     }
 
+    /// Convert an internal affine `Option[List[...]]` to the C-ABI
+    /// `%T.COptionList { i64, %T.CList }` value (D102). Tag 0 is `Some` and
+    /// tag 1 is `None`; `Some` converts the inner list (transferring ownership
+    /// recursively) and `None` normalizes the payload to `{null, 0}`.
+    fn emit_cabi_list_option_from_snake(&mut self, ty: &Ty, value: &str) -> String {
+        let Ty::Option(inner) = ty else {
+            unreachable!("C ABI option conversion requires an option type");
+        };
+        let inner_ty = inner.as_ref();
+        let Ty::List(_) = inner_ty else {
+            unreachable!("C ABI list option conversion requires a list payload");
+        };
+        let ll = llvm_ty(ty);
+        let key = ty_key(ty);
+        let tag = self.new_temp();
+        self.ins(&format!("{tag} = extractvalue {ll} {value}, 0"));
+        let payload = self.new_temp();
+        self.ins(&format!("{payload} = extractvalue {ll} {value}, 1"));
+        let list_value = self.new_temp();
+        self.ins(&format!(
+            "{list_value} = extractvalue %T.P_{key}_0 {payload}, 0"
+        ));
+        let is_some = self.new_temp();
+        self.ins(&format!("{is_some} = icmp eq i64 {tag}, 0"));
+        let some_label = self.new_label("cabi_optlist_some");
+        let none_label = self.new_label("cabi_optlist_none");
+        let merge_label = self.new_label("cabi_optlist_merge");
+        self.ins(&format!(
+            "br i1 {is_some}, label %{some_label}, label %{none_label}"
+        ));
+        self.begin_block(&some_label);
+        let converted = self.emit_cabi_list_from_snake(inner_ty, &list_value);
+        let some_pred = self.current_block.clone();
+        self.ins(&format!("br label %{merge_label}"));
+        self.begin_block(&none_label);
+        let none0 = self.new_temp();
+        self.ins(&format!(
+            "{none0} = insertvalue %T.CList undef, ptr null, 0"
+        ));
+        let none1 = self.new_temp();
+        self.ins(&format!("{none1} = insertvalue %T.CList {none0}, i64 0, 1"));
+        let none_pred = self.current_block.clone();
+        self.ins(&format!("br label %{merge_label}"));
+        self.begin_block(&merge_label);
+        let payload_c = self.new_temp();
+        self.ins(&format!(
+            "{payload_c} = phi %T.CList [ {converted}, %{some_pred} ], [ {none1}, %{none_pred} ]"
+        ));
+        let norm_tag = self.new_temp();
+        self.ins(&format!("{norm_tag} = select i1 {is_some}, i64 0, i64 1"));
+        let c0 = self.new_temp();
+        self.ins(&format!(
+            "{c0} = insertvalue %T.COptionList undef, i64 {norm_tag}, 0"
+        ));
+        let c1 = self.new_temp();
+        self.ins(&format!(
+            "{c1} = insertvalue %T.COptionList {c0}, %T.CList {payload_c}, 1"
+        ));
+        c1
+    }
+
+    /// Convert a C-ABI `%T.COptionList { i64, %T.CList }` value to an internal
+    /// affine snake `Option[List[...]]` (D102). Tag 0 is `Some` with the list
+    /// converted recursively; any other tag becomes `None` with an empty
+    /// zero-initialized payload.
+    fn emit_snake_list_option_from_cabi(&mut self, ty: &Ty, value: &str) -> String {
+        let Ty::Option(inner) = ty else {
+            unreachable!("C ABI option conversion requires an option type");
+        };
+        let inner_ty = inner.as_ref();
+        let Ty::List(_) = inner_ty else {
+            unreachable!("C ABI list option conversion requires a list payload");
+        };
+        let ll = llvm_ty(ty);
+        let key = ty_key(ty);
+        let list_ll = llvm_ty(inner_ty);
+        let raw_tag = self.new_temp();
+        self.ins(&format!(
+            "{raw_tag} = extractvalue %T.COptionList {value}, 0"
+        ));
+        let raw_list = self.new_temp();
+        self.ins(&format!(
+            "{raw_list} = extractvalue %T.COptionList {value}, 1"
+        ));
+        let is_some = self.new_temp();
+        self.ins(&format!("{is_some} = icmp eq i64 {raw_tag}, 0"));
+        let some_label = self.new_label("snake_optlist_some");
+        let none_label = self.new_label("snake_optlist_none");
+        let merge_label = self.new_label("snake_optlist_merge");
+        self.ins(&format!(
+            "br i1 {is_some}, label %{some_label}, label %{none_label}"
+        ));
+        self.begin_block(&some_label);
+        let converted = self.emit_snake_list_from_cabi(inner_ty, &raw_list);
+        let some_pred = self.current_block.clone();
+        self.ins(&format!("br label %{merge_label}"));
+        self.begin_block(&none_label);
+        let none_pred = self.current_block.clone();
+        self.ins(&format!("br label %{merge_label}"));
+        self.begin_block(&merge_label);
+        let list_value = self.new_temp();
+        self.ins(&format!(
+            "{list_value} = phi {list_ll} [ {converted}, %{some_pred} ], [ zeroinitializer, %{none_pred} ]"
+        ));
+        let norm_tag = self.new_temp();
+        self.ins(&format!("{norm_tag} = select i1 {is_some}, i64 0, i64 1"));
+        let payload0 = self.new_temp();
+        self.ins(&format!(
+            "{payload0} = insertvalue %T.P_{key}_0 undef, {list_ll} {list_value}, 0"
+        ));
+        let r0 = self.new_temp();
+        self.ins(&format!("{r0} = insertvalue {ll} undef, i64 {norm_tag}, 0"));
+        let r1 = self.new_temp();
+        self.ins(&format!(
+            "{r1} = insertvalue {ll} {r0}, %T.P_{key}_0 {payload0}, 1"
+        ));
+        r1
+    }
+
     /// Convert an internal affine `Option[Str]` to the C-ABI
     /// `%T.COptionStr { i64, %T.CStr }` value (D101). Tag 0 is `Some` and tag 1
     /// is `None`; `Some` transfers an owned string buffer or clones a
@@ -1694,6 +1843,9 @@ impl Codegen<'_> {
         if *inner_ty == Ty::Str {
             return self.emit_cabi_str_option_from_snake(ty, value);
         }
+        if matches!(inner_ty, Ty::List(_)) {
+            return self.emit_cabi_list_option_from_snake(ty, value);
+        }
         let ll = llvm_ty(ty);
         let key = ty_key(ty);
         let tag = self.new_temp();
@@ -1741,6 +1893,9 @@ impl Codegen<'_> {
         if *inner_ty == Ty::Str {
             return self.emit_snake_str_option_from_cabi(ty, value);
         }
+        if matches!(inner_ty, Ty::List(_)) {
+            return self.emit_snake_list_option_from_cabi(ty, value);
+        }
         let ll = llvm_ty(ty);
         let key = ty_key(ty);
         let raw_tag = self.new_temp();
@@ -1781,11 +1936,12 @@ impl Codegen<'_> {
     }
 
     fn emit_export_wrapper_c(&mut self, function: &mir::Function) {
-        let native_opt_str_ret =
-            self.target == Target::Native && is_c_abi_str_option_type(&function.ret_ty);
+        let native_long_opt_ret =
+            self.target == Target::Native && is_c_abi_large_option_type(&function.ret_ty);
         let mut param_decls = Vec::new();
-        if native_opt_str_ret {
-            param_decls.push("ptr sret(%T.COptionStr) align 8 %sret".to_string());
+        if native_long_opt_ret {
+            let ret_cabi = cabi_option_llvm(&function.ret_ty);
+            param_decls.push(format!("ptr sret({ret_cabi}) align 8 %sret"));
         }
         for (index, &local_id) in function.params.iter().enumerate() {
             let ty = &function.locals[local_id as usize].ty;
@@ -1794,8 +1950,11 @@ impl Codegen<'_> {
                 Ty::Bool => format!("i1 zeroext %arg{index}"),
                 Ty::Str => format!("%T.CStr %arg{index}"),
                 Ty::List(_) => format!("%T.CList %arg{index}"),
-                Ty::Option(_) if self.target == Target::Native && is_c_abi_str_option_type(ty) => {
-                    format!("ptr byval(%T.COptionStr) align 8 %arg{index}")
+                Ty::Option(_)
+                    if self.target == Target::Native && is_c_abi_large_option_type(ty) =>
+                {
+                    let cabi_ty = cabi_option_llvm(ty);
+                    format!("ptr byval({cabi_ty}) align 8 %arg{index}")
                 }
                 Ty::Option(_) => {
                     format!("{} %arg{index}", cabi_option_llvm(ty))
@@ -1804,7 +1963,7 @@ impl Codegen<'_> {
             };
             param_decls.push(decl);
         }
-        let ret_decl = if native_opt_str_ret {
+        let ret_decl = if native_long_opt_ret {
             "void".to_string()
         } else {
             match &function.ret_ty {
@@ -1861,9 +2020,10 @@ impl Codegen<'_> {
                 }
                 Ty::Option(_) => {
                     let option_ll = llvm_ty(ty);
-                    let raw = if self.target == Target::Native && is_c_abi_str_option_type(ty) {
+                    let raw = if self.target == Target::Native && is_c_abi_large_option_type(ty) {
                         let loaded = self.new_temp();
-                        self.ins(&format!("{loaded} = load %T.COptionStr, ptr %arg{index}"));
+                        let cabi_ty = cabi_option_llvm(ty);
+                        self.ins(&format!("{loaded} = load {cabi_ty}, ptr %arg{index}"));
                         loaded
                     } else {
                         format!("%arg{index}")
@@ -1946,8 +2106,9 @@ impl Codegen<'_> {
                 let result = self.new_temp();
                 self.ins(&format!("{result} = call {option_ll} {inner}({args_text})"));
                 let converted = self.emit_cabi_option_from_snake(&function.ret_ty, &result);
-                if native_opt_str_ret {
-                    self.ins(&format!("store %T.COptionStr {converted}, ptr %sret"));
+                if native_long_opt_ret {
+                    let cabi_ret = cabi_option_llvm(&function.ret_ty);
+                    self.ins(&format!("store {cabi_ret} {converted}, ptr %sret"));
                     self.ins("ret void");
                 } else {
                     let cabi_ret = cabi_option_llvm(&function.ret_ty);
@@ -3051,17 +3212,17 @@ impl Codegen<'_> {
                 let param_tys = extern_fn.params.clone();
                 let ret_ty = extern_fn.ret_ty.clone();
                 let ret_ll = extern_ret_llvm(&ret_ty);
-                let native_opt_str_ret = self.target == Target::Native
+                let native_long_opt_ret = self.target == Target::Native
                     && abi == "C"
-                    && is_c_abi_str_option_type(&ret_ty);
-                let sret_slot = if native_opt_str_ret {
+                    && is_c_abi_large_option_type(&ret_ty);
+                let sret_slot = if native_long_opt_ret {
                     Some(self.next_cabi_slot())
                 } else {
                     None
                 };
                 let mut arg_texts = Vec::new();
                 if let Some(slot) = &sret_slot {
-                    arg_texts.push(format!("ptr sret(%T.COptionStr) align 8 {slot}"));
+                    arg_texts.push(format!("ptr sret({ret_ll}) align 8 {slot}"));
                 }
                 for (arg, param_ty) in args.iter().zip(param_tys.iter()) {
                     let value = match arg {
@@ -3116,10 +3277,12 @@ impl Codegen<'_> {
                         Ty::Option(_) => {
                             let converted =
                                 self.emit_cabi_option_from_snake(param_ty, &value.value);
-                            if self.target == Target::Native && is_c_abi_str_option_type(param_ty) {
+                            if self.target == Target::Native && is_c_abi_large_option_type(param_ty)
+                            {
                                 let slot = self.next_cabi_slot();
-                                self.ins(&format!("store %T.COptionStr {converted}, ptr {slot}"));
-                                arg_texts.push(format!("ptr byval(%T.COptionStr) align 8 {slot}"));
+                                let cabi_param = cabi_option_llvm(param_ty);
+                                self.ins(&format!("store {cabi_param} {converted}, ptr {slot}"));
+                                arg_texts.push(format!("ptr byval({cabi_param}) align 8 {slot}"));
                             } else {
                                 let cabi_param = cabi_option_llvm(param_ty);
                                 arg_texts.push(format!("{cabi_param} {converted}"));
@@ -3189,7 +3352,7 @@ impl Codegen<'_> {
                         let raw = if let Some(slot) = &sret_slot {
                             self.ins(&format!("call void @{extern_name}({args_text})"));
                             let loaded = self.new_temp();
-                            self.ins(&format!("{loaded} = load %T.COptionStr, ptr {slot}"));
+                            self.ins(&format!("{loaded} = load {ret_ll}, ptr {slot}"));
                             loaded
                         } else {
                             let raw = self.new_temp();

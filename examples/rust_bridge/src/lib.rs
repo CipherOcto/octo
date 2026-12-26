@@ -65,6 +65,16 @@ pub struct SnakeOptionStr {
     pub value: SnakeStr,
 }
 
+/// Affine C-ABI list option view (D102). `tag == 0` is `Some` with an owned
+/// `SnakeIntList` whose buffer the bridge releases with `snake_free`; any
+/// non-zero tag is `None` and the bridge ignores the payload slot.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct SnakeOptionList {
+    pub tag: i64,
+    pub value: SnakeIntList,
+}
+
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct SnakeStrList {
@@ -462,5 +472,49 @@ pub extern "C" fn rs_opt_str_wrap(x: SnakeOptionStr) -> SnakeOptionStr {
             owned_option_str(Some(&out))
         }
         None => owned_option_str(None),
+    }
+}
+
+fn take_option_list(option: SnakeOptionList) -> Option<Vec<i64>> {
+    if option.tag != 0 {
+        return None;
+    }
+    Some(take_ints(option.value))
+}
+
+fn owned_option_list(values: Option<&[i64]>) -> SnakeOptionList {
+    match values {
+        Some(values) => SnakeOptionList {
+            tag: 0,
+            value: owned_ints(values),
+        },
+        None => SnakeOptionList {
+            tag: 1,
+            value: SnakeIntList {
+                ptr: std::ptr::null_mut(),
+                len: 0,
+            },
+        },
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_opt_list_sum(x: SnakeOptionList) -> i64 {
+    take_option_list(x).map_or(-1, |values| {
+        values.into_iter().fold(0i64, i64::wrapping_add)
+    })
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_opt_list_double(x: SnakeOptionList) -> SnakeOptionList {
+    match take_option_list(x) {
+        Some(values) => {
+            let doubled: Vec<i64> = values
+                .into_iter()
+                .map(|value| value.wrapping_mul(2))
+                .collect();
+            owned_option_list(Some(&doubled))
+        }
+        None => owned_option_list(None),
     }
 }

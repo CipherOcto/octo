@@ -83,3 +83,29 @@ export "C" def lib_a_opt_str_wrap(x: Option[Str]) -> Option[Str]:
 
 export "C" def lib_a_opt_str_lit() -> Option[Str]:
     return Some("literal")
+
+export "C" def lib_a_opt_list_len(x: Option[List[Int]]) -> Int:
+    match x:
+        case Some(xs):
+            return len(xs)
+        case None:
+            return -1
+
+export "C" def lib_a_opt_list_echo(x: Option[List[Int]]) -> Option[List[Int]]:
+    return x
+
+export "C" def lib_a_opt_list_make() -> Option[List[Int]]:
+    values: List[Int] = [1, 2]
+    return Some(values)
+
+export "C" def lib_a_opt_str_list_join(x: Option[List[Str]]) -> Str:
+    match x:
+        case Some(xs):
+            out = ""
+            for i in 0..len(xs):
+                if i > 0:
+                    out += "|"
+                out += xs[i].clone()
+            return out
+        case None:
+            return "none"

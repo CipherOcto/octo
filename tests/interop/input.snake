@@ -18,6 +18,8 @@ extern "C":
     def rs_opt_not(x: Option[Bool]) -> Option[Bool]
     def rs_opt_str_len(x: Option[Str]) -> Int
     def rs_opt_str_wrap(x: Option[Str]) -> Option[Str]
+    def rs_opt_list_sum(x: Option[List[Int]]) -> Int
+    def rs_opt_list_double(x: Option[List[Int]]) -> Option[List[Int]]
 
 def main():
     n = rs_add(20, 22)
@@ -114,6 +116,31 @@ def main():
     wrap_none = rs_opt_str_wrap(no_wrap)
     match wrap_none:
         case Some(v):
+            print("bad")
+        case None:
+            print("none")
+    list_some: Option[List[Int]] = Some([1, 2, 3])
+    print(rs_opt_list_sum(list_some))
+    list_none: Option[List[Int]] = None
+    print(rs_opt_list_sum(list_none))
+    list_double = rs_opt_list_double(Some([4, 5]))
+    match list_double:
+        case Some(vs):
+            print(len(vs))
+            for v in vs:
+                print(v)
+        case None:
+            print("none")
+    empty_list: Option[List[Int]] = Some([])
+    empty_double = rs_opt_list_double(empty_list)
+    match empty_double:
+        case Some(vs):
+            print(len(vs))
+        case None:
+            print("none")
+    no_double = rs_opt_list_double(None)
+    match no_double:
+        case Some(vs):
             print("bad")
         case None:
             print("none")

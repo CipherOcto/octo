@@ -20,6 +20,14 @@ pub struct SnakeOptionStr { pub tag: i64, pub value: SnakeStr }
 
 #[repr(C)]
 #[derive(Clone, Copy)]
+pub struct SnakeOptionList { pub tag: i64, pub value: SnakeIntList }
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct SnakeOptionStrList { pub tag: i64, pub value: SnakeStrList }
+
+#[repr(C)]
+#[derive(Clone, Copy)]
 pub struct SnakeStrList { pub ptr: *mut SnakeStr, pub len: i64 }
 
 #[repr(C)]
@@ -58,6 +66,11 @@ unsafe extern "C" {
     fn lib_a_opt_str_wrap(x: SnakeOptionStr) -> SnakeOptionStr;
     fn lib_a_opt_str_lit() -> SnakeOptionStr;
     fn lib_b_opt_str_is_some(x: SnakeOptionStr) -> bool;
+    fn lib_a_opt_list_len(x: SnakeOptionList) -> i64;
+    fn lib_a_opt_list_echo(x: SnakeOptionList) -> SnakeOptionList;
+    fn lib_a_opt_list_make() -> SnakeOptionList;
+    fn lib_b_opt_list_is_some(x: SnakeOptionList) -> bool;
+    fn lib_a_opt_str_list_join(x: SnakeOptionStrList) -> SnakeStr;
     fn snake_alloc(size: i64) -> *mut u8;
     fn snake_free(ptr: *mut u8);
     fn snake_runtime_finish();
@@ -172,6 +185,35 @@ fn take_opt_str(option: SnakeOptionStr) -> Option<String> {
     };
     unsafe { snake_free(option.value.ptr as *mut u8) };
     Some(String::from_utf8(bytes).unwrap())
+}
+
+fn opt_list(values: &[i64]) -> SnakeOptionList {
+    SnakeOptionList { tag: 0, value: alloc_ints(values) }
+}
+
+fn no_opt_list() -> SnakeOptionList {
+    SnakeOptionList {
+        tag: 1,
+        value: SnakeIntList { ptr: std::ptr::null_mut(), len: 0 },
+    }
+}
+
+fn take_opt_list(option: SnakeOptionList) -> Option<Vec<i64>> {
+    if option.tag != 0 {
+        return None;
+    }
+    Some(take_ints(option.value))
+}
+
+fn opt_str_list(values: &[&str]) -> SnakeOptionStrList {
+    SnakeOptionStrList { tag: 0, value: alloc_strs(values) }
+}
+
+fn no_opt_str_list() -> SnakeOptionStrList {
+    SnakeOptionStrList {
+        tag: 1,
+        value: SnakeStrList { ptr: std::ptr::null_mut(), len: 0 },
+    }
 }
 
 fn alloc_nested_ints(rows: &[&[i64]]) -> SnakeIntListList {
@@ -309,6 +351,35 @@ fn main() {
     assert_eq!(
         take_opt_str(unsafe { lib_a_opt_str_lit() }),
         Some("literal".to_string())
+    );
+    assert_eq!(unsafe { lib_a_opt_list_len(opt_list(&[1, 2, 3])) }, 3);
+    assert_eq!(unsafe { lib_a_opt_list_len(opt_list(&[])) }, 0);
+    assert_eq!(unsafe { lib_a_opt_list_len(no_opt_list()) }, -1);
+    assert_eq!(
+        take_opt_list(unsafe { lib_a_opt_list_echo(opt_list(&[4, 5])) }),
+        Some(vec![4, 5])
+    );
+    assert_eq!(
+        take_opt_list(unsafe { lib_a_opt_list_echo(no_opt_list()) }),
+        None
+    );
+    assert_eq!(
+        take_opt_list(unsafe { lib_a_opt_list_make() }),
+        Some(vec![1, 2])
+    );
+    assert!(unsafe { lib_b_opt_list_is_some(opt_list(&[7])) });
+    assert!(!unsafe { lib_b_opt_list_is_some(no_opt_list()) });
+    assert_eq!(
+        take_owned(unsafe { lib_a_opt_str_list_join(opt_str_list(&["a", "bb"])) }),
+        "a|bb"
+    );
+    assert_eq!(
+        take_owned(unsafe { lib_a_opt_str_list_join(opt_str_list(&[])) }),
+        ""
+    );
+    assert_eq!(
+        take_owned(unsafe { lib_a_opt_str_list_join(no_opt_str_list()) }),
+        "none"
     );
     unsafe { snake_runtime_finish() };
     println!("rust-to-snake-ok");

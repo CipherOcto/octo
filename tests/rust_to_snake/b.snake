@@ -39,3 +39,10 @@ export "C" def lib_b_opt_str_is_some(x: Option[Str]) -> Bool:
             return True
         case None:
             return False
+
+export "C" def lib_b_opt_list_is_some(x: Option[List[Int]]) -> Bool:
+    match x:
+        case Some(xs):
+            return True
+        case None:
+            return False

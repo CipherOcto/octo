@@ -4005,3 +4005,63 @@ Solution implemented in the driver/compiler:
   C-ABI mappings, options on the native Rust ABI, owned `Str` returns on the
   native ABI, fallible error conventions, and the existing language/ABI/CI/
   WASM deferrals.
+
+## D102 — Affine C-ABI `Option[List[T]]` mapping — 2026-12-26 — accepted, measured
+
+- **Motivation:** optional lists are a common bridge shape (an optional
+  argument or a missing result), and extending the affine option model to
+  `Option[List[T]]` covers lists of every already-supported C-ABI element type
+  without adding a separate ABI type per element.
+- **Surface and type validation:** `is_c_abi_type` accepts
+  `Ty::Option(inner)` when `inner` is `Int`, `Bool`, `Str`, or a `List` over
+  supported list elements (`Int`/`Bool`/`Str` and recursively nested lists).
+  List elements still never include options, so `List[Option[...]]` and
+  `Option[List[Option[...]]]` remain rejected; `Option[Option[...]]`,
+  `Option[Result[...]]`, aggregates, references, and all options on the
+  native Rust ABI remain `E0009`. The four `E0009` help strings now include
+  `Option[List[T]]`.
+- **Representation and ownership:** `%T.COptionList = type { i64, %T.CList }`
+  is emitted only when used (and pulls in `%T.CList`). Tag `0` is `Some` and
+  tag `1` is `None`. The affine option transfers list ownership recursively
+  through the existing D036/D095/D097 list conversion: a snake->Rust
+  parameter moves the local and transfers owned buffers/clones non-owned
+  strings before the bridge frees the list; a bridge-returned `Some` list
+  moves into an owning snake list while `None` normalizes the payload to a
+  null list; Rust->snake export parameters take ownership into snake and
+  exported `Some` returns are caller-owned with non-owned strings cloned.
+  Empty `Some` lists convert through the existing zero-size list path.
+- **ABI lowering:** Native SysV uses hidden `ptr sret(%T.COptionList) align 8`
+  returns and `ptr byval(%T.COptionList) align 8` parameters (the shared
+  entry-allocated call-slot path now records the exact option aggregate type,
+  so `Option[Str]` and `Option[List[T]]` can mix in one function). The wasm32
+  target keeps flattened `(i64 tag, i32 ptr, i64 len)` parameters and a
+  24-byte sret return with the `%T.CList` element at offset 8.
+- **Implementation:** `crates/compiler/src/resolve.rs` updates
+  `is_c_abi_type`, help text, and `resolves_c_abi_scalar_options`;
+  `crates/compiler/src/borrow.rs` and `crates/compiler/src/lower.rs` treat
+  `Option[List[...]]` extern arguments as ownership-transferring;
+  `crates/compiler/src/llvm_ir.rs` adds `is_c_abi_list_option_type`/
+  `is_c_abi_large_option_type`, emits `%T.COptionList`, adds
+  `emit_cabi_list_option_from_snake`/
+  `emit_snake_list_option_from_cabi` (tracking the current LLVM block for
+  conversion-loop phis), and generalizes large-option `sret`/`byval`/slot
+  handling. `examples/rust_bridge/src/lib.rs` adds `SnakeOptionList`,
+  `rs_opt_list_sum`, and `rs_opt_list_double`.
+- **Tests (measured 2026-12-26):** resolver unit test
+  `resolves_c_abi_scalar_options` (positive `Option[List[Int]]`/
+  `Option[List[Str]]` plus `Option[Option[Int]]`/`Option[List[Option[Int]]]`
+  rejections); updated UI help text; snake->Rust `Option[List[Int]]`
+  sum/double/empty/`None` through `rs_opt_list_*`;
+  `tests/rust_to_snake/{a.snake,b.snake,host.rs,expected.ll}` cover
+  `Option[List[Int]]` and `Option[List[Str]]` parameters/returns,
+  empty/`None` cases, and cross-library `lib_b_opt_list_is_some` with
+  leak-checked frees; `tests/wasm/{library.snake,host.mjs,expected.ll,
+  expected.stdout}` cover wasm32 `Option[List[Int]]` and
+  `Option[List[Str]]` sum/make/none/len (26 C exports). Snapshots regenerated.
+  Full gate `./scripts/ci.sh clang-19` and `cargo fmt --all -- --check` pass
+  (host `clang-19` 19.1.7: 78 compiler unit tests, 97 UI cases, 20 run cases,
+  35 oracle cases, 19 trace cases, 96 prove cases, plus all CLI/interop/wasm
+  suites); Clang 20/23 container legs were last re-measured after D099.
+- **Deferred:** nested options, `Result`/struct/enum C-ABI mappings, options
+  on the native Rust ABI, owned `Str` returns on the native ABI, fallible
+  error conventions, and the existing language/ABI/CI/WASM deferrals.

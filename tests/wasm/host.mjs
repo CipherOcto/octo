@@ -129,6 +129,15 @@ function readCOptionStr(out) {
   return { tag, ptr, len, text };
 }
 
+function readCOptionList(out) {
+  const view = new DataView(e.memory.buffer);
+  return {
+    tag: Number(view.getBigInt64(out, true)),
+    ptr: view.getInt32(out + 8, true),
+    len: Number(view.getBigInt64(out + 16, true)),
+  };
+}
+
 function freeStrList(list) {
   for (const entry of list.entries) {
     e.snake_free(entry.ptr);
@@ -461,6 +470,58 @@ check(
 console.log(`wasm_opt_str_lit=${optStrLit.text}`);
 e.snake_free(optStrLit.ptr);
 e.snake_free(optStrLitOut);
+
+const optListInput = allocInts([1, 2, 3]);
+const optListSum = e.wasm_opt_list_sum(0n, optListInput.ptr, BigInt(optListInput.len));
+check(optListSum === 6n, `opt list sum ${optListSum}`);
+console.log(`wasm_opt_list_sum=${optListSum}`);
+
+const optListNoneSum = e.wasm_opt_list_sum(1n, 0, 0n);
+check(optListNoneSum === -1n, `opt list none sum ${optListNoneSum}`);
+console.log(`wasm_opt_list_sum_none=${optListNoneSum === -1n}`);
+
+const optListEmpty = allocInts([]);
+const optListEmptySum = e.wasm_opt_list_sum(0n, optListEmpty.ptr, BigInt(optListEmpty.len));
+check(optListEmptySum === 0n, `opt list empty sum ${optListEmptySum}`);
+console.log(`wasm_opt_list_sum_empty=${optListEmptySum === 0n}`);
+
+const optListMakeOut = e.snake_alloc(24n);
+e.wasm_opt_list_make(optListMakeOut);
+const optListMade = readCOptionList(optListMakeOut);
+const optListMadeValues = [0, 1].map((index) =>
+  new DataView(e.memory.buffer).getBigInt64(optListMade.ptr + index * 8, true),
+);
+check(
+  optListMade.tag === 0 && optListMade.len === 2 &&
+    optListMadeValues.join(",") === "1,2",
+  `opt list make ${optListMade.tag}/${optListMade.len}/${optListMadeValues}`,
+);
+console.log(`wasm_opt_list_make=${optListMadeValues.join(",")}`);
+e.snake_free(optListMade.ptr);
+e.snake_free(optListMakeOut);
+
+const optListNoneOut = e.snake_alloc(24n);
+e.wasm_opt_list_none(optListNoneOut);
+const optListNone = readCOptionList(optListNoneOut);
+check(
+  optListNone.tag === 1 && optListNone.ptr === 0 && optListNone.len === 0,
+  `opt list none ${optListNone.tag}/${optListNone.ptr}/${optListNone.len}`,
+);
+console.log(`wasm_opt_list_none=${optListNone.tag === 1}`);
+e.snake_free(optListNoneOut);
+
+const optStrListInput = allocStrList(["a", "bb"]);
+const optStrListLen = e.wasm_opt_str_list_len(
+  0n,
+  optStrListInput.ptr,
+  BigInt(optStrListInput.len),
+);
+check(optStrListLen === 2n, `opt str list len ${optStrListLen}`);
+console.log(`wasm_opt_str_list_len=${optStrListLen}`);
+
+const optStrListNoneLen = e.wasm_opt_str_list_len(1n, 0, 0n);
+check(optStrListNoneLen === -1n, `opt str list none len ${optStrListNoneLen}`);
+console.log(`wasm_opt_str_list_len_none=${optStrListNoneLen === -1n}`);
 
 e.snake_runtime_finish();
 console.log("wasm_finish=ok");

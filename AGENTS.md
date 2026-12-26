@@ -205,10 +205,13 @@ silently drift.
     transfers in both directions and non-owned snake strings are cloned via
     `snake_str_clone`; native SysV uses `sret`/`byval` for the 24-byte
     aggregate, wasm32 keeps flattened `(tag, ptr, len)` params and 24-byte
-    sret returns, D101); list elements never include options. Other element
-    types/aggregates, other non-scalar options, references, and all
-    lists/options on the native Rust ABI stay rejected (`E0009`). The same
-    wrappers apply to freestanding wasm32 C exports.
+    sret returns, D101), and affine `Option[List[T]]` maps to
+    `%T.COptionList { i64, %T.CList }` over supported list element types with
+    recursive list ownership transfer and the same native/wasm lowering
+    (D102); list elements never include options. Other element
+    types/aggregates, nested options, references, and all lists/options on
+    the native Rust ABI stay rejected (`E0009`). The same wrappers apply to
+    freestanding wasm32 C exports.
   - pinned native Rust ABI: `extern "Rust":` / `export "Rust"` and
     `build --rust-crate` generated Rust crates (D026–D028), pinned to the
     measured `rust-1.96.0-x86_64-unknown-linux-gnu` profile (no aggregates or

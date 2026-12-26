@@ -135,7 +135,8 @@ linear-feasibility pruning in M3.68/D096, and recursive C-ABI nested list
 ownership transfer in M3.69/D097, and proof-lite string-origin boundary conflict
 contradictions in M3.70/D098, proof-lite bounded DPLL fallback on the cube
 cap in M3.71/D099, scalar C-ABI `Option[Int]`/`Option[Bool]` mapping in
-M3.72/D100, and affine C-ABI `Option[Str]` mapping in M3.73/D101; closures
+M3.72/D100, affine C-ABI `Option[Str]` mapping in M3.73/D101, and affine
+C-ABI `Option[List[T]]` mapping in M3.74/D102; closures
 remain deferred), as do user generics.
 
 ## M3 — Contracts and proof-lite (complete, 2026-12-24)
@@ -1719,6 +1720,29 @@ option without widening list elements, other options, or the native Rust ABI.
   `Option[List[...]]`, nested options, `Result`/struct/enum ABI mappings,
   options on the native Rust ABI, owned `Str` returns on the native ABI, and
   the existing ABI/CI/WASM deferrals.
+
+## M3.74 — Affine C-ABI `Option[List[T]]` mapping (D102) — complete
+
+Goal: let optional lists of supported element types cross the stable C ABI
+through the affine option model without widening list elements or the native
+Rust ABI.
+
+- `is_c_abi_type` accepts `Option[List[T]]` when `T` is a supported list
+  element type; list elements still exclude options. `%T.COptionList = { i64,
+  %T.CList }` (tag 0 `Some`, tag 1 `None`) is emitted only when used and
+  reuses recursive D036/D095/D097 list ownership conversion. Native SysV uses
+  `sret`/`byval` for this 24-byte aggregate with per-type call slots; wasm32
+  keeps flattened `(tag, ptr, len)` parameters and a 24-byte sret return.
+- Exit (measured 2026-12-26): resolver unit test
+  `resolves_c_abi_scalar_options`; updated UI help text; snake->Rust,
+  Rust->snake, and wasm32 `Option[List[Int]]`/`Option[List[Str]]`
+  sum/double/echo/make/none/len roundtrips with regenerated snapshots (wasm
+  now 26 exports); host `clang-19`: 78 compiler unit tests, 97 UI cases, 20
+  run cases, 35 oracle cases, 19 trace cases, 96 prove cases, plus all CLI
+  suites; Clang 20/23 legs last re-measured after D099.
+- Canonical details/tests: `docs/decisions.md` D102. Deferred: nested options,
+  `Result`/struct/enum ABI mappings, options on the native Rust ABI, owned
+  `Str` returns on the native ABI, and the existing ABI/CI/WASM deferrals.
 
 ## M4 — Packaging and polish
 

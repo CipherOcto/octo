@@ -40,8 +40,9 @@ the Clang/LLVM CI matrix (`scripts/ci.sh`, `.github/workflows/ci.yml`, D035),
 C-ABI list transfers (`List[Int]`/`List[Bool]` D036, `List[Str]` D095, nested
 lists D097), scalar `Option[Int]`/`Option[Bool]` transfers (D100), and affine
 `Option[Str]` transfers (D101), affine `Option[List[T]]` transfers (D102),
-scalar `Result[ok, err]` transfers (D103), and affine `Result[Str, Str]`
-transfers (D104), struct
+scalar `Result[ok, err]` transfers (D103), affine `Result[Str, Str]`
+transfers (D104), and repository development helpers (`snake-dev`, D105),
+struct
 methods (`def Type.method(self: ...)`, D037), field/list-element place
 assignment (`p.x = v`, `xs[i] = v`, `self.x = v`, D038), compound
 assignment (`+=`, `-=`, `*=`, `/=`, `%=`, D039), enum methods (D040),
@@ -95,13 +96,15 @@ string-origin boundary conflicts (D098), and proof-lite bounded DPLL fallback
 on the cube cap (D099), scalar C-ABI `Option[Int]`/`Option[Bool]` mapping
 (D100), affine C-ABI `Option[Str]` mapping (D101), affine C-ABI
 `Option[List[T]]` mapping (D102), scalar C-ABI `Result[ok, err]` mapping
-(D103), and affine C-ABI `Result[Str, Str]` mapping (D104).
+(D103), affine C-ABI `Result[Str, Str]` mapping (D104), and repository
+development helpers `snake-dev` (D105).
 M4 packaging and polish is complete; deferred work is
 tracked in
 [docs/plan.md](docs/plan.md) and [docs/handover.md](docs/handover.md).
 
 Measured on the current host (2026-12-26): `cargo test --workspace` passes
-(80 compiler unit tests, 5 `interop.rs` tests, 2 `rust_to_snake.rs` tests, 3
+(80 compiler unit tests, 2 `snake-dev` unit tests, 4 `snake-dev` integration
+tests, 5 `interop.rs` tests, 2 `rust_to_snake.rs` tests, 3
 `rust_native.rs` tests, 3 `wasm.rs` tests, 5 CLI `cache.rs` tests, 6 CLI
 `strip.rs` tests, 5 CLI `manifest.rs` tests, 7 CLI `fmt.rs` tests, 7 CLI
 `m0.rs` integration tests, 1 oracle suite test over 35 cases, 1 trace suite
@@ -341,7 +344,7 @@ snake prelude. Full decisions are in
    post-M4 directions.
 3. [docs/design.md](docs/design.md) — language, pipeline, toolchain, and
    deliberate non-goals.
-4. [docs/decisions.md](docs/decisions.md) — decision audit trail (D001–D104).
+4. [docs/decisions.md](docs/decisions.md) — decision audit trail (D001–D105).
 5. [docs/plan.md](docs/plan.md) — milestones with exit criteria.
 6. [docs/research-notes.md](docs/research-notes.md) — what was learned from the
    Blood, Rattle, Ahsare, and Rust sibling exploration that shaped the design.

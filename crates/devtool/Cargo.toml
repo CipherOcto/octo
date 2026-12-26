@@ -1,0 +1,7 @@
+[package]
+name = "snake-dev"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+snake-compiler.workspace = true

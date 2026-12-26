@@ -137,9 +137,9 @@ contradictions in M3.70/D098, proof-lite bounded DPLL fallback on the cube
 cap in M3.71/D099, scalar C-ABI `Option[Int]`/`Option[Bool]` mapping in
 M3.72/D100, affine C-ABI `Option[Str]` mapping in M3.73/D101, affine
 C-ABI `Option[List[T]]` mapping in M3.74/D102, and scalar C-ABI
-`Result[ok, err]` mapping in M3.75/D103, and affine C-ABI
-`Result[Str, Str]` mapping in M3.76/D104; closures
-remain deferred), as do user generics.
+`Result[ok, err]` mapping in M3.75/D103, affine C-ABI
+`Result[Str, Str]` mapping in M3.76/D104, and repository development helpers
+`snake-dev` in M4.8/D105; closures remain deferred), as do user generics.
 
 ## M3 — Contracts and proof-lite (complete, 2026-12-24)
 
@@ -1961,6 +1961,31 @@ elements or the native Rust ABI.
   `./scripts/ci.sh clang-20 clang-23`; see `docs/ci-matrix.md`.
 - Deferred: Windows/macOS, sanitizers, coverage, CI caches, aarch64, hosted
   GitHub execution.
+
+### M4.8 — Repository development tool `snake-dev` (D105) — complete
+
+- Std-only workspace member `crates/devtool` (`std` + `snake-compiler`, no
+  third-party dependencies) providing `snake-dev refresh [--check]`,
+  `counts [--check|--write]`, and `audit`; no public `snake` CLI flags.
+- `refresh` regenerates exact snapshots from the compiler library (UI
+  `expected.ll`/`expected.stderr`, Rust->snake, wasm, and native Rust ABI
+  snapshots); `--check` reports stale paths without writing and exits 1.
+- `counts` derives compiler unit tests, UI/run/oracle/trace/prove case counts,
+  and wasm C exports; `--write` updates the marked block in
+  `docs/handover.md` and `--check` fails when stale.
+- `audit` checks decision heading format/body/unique contiguous ids (not file
+  order, because D051/D052 were backfilled after D053), `DNNN` references,
+  `D001–DNNN` ranges, `current DNNN suite` markers, diagnostic codes, fixture
+  layout, snapshot presence, and counts freshness.
+- Exit (measured 2026-12-26): 2 `snake-dev` unit tests and 4 integration tests
+  pass; `snake-dev audit`, `counts --check`, and `refresh --check` are clean;
+  host `clang-19` full gate green with 80 compiler unit tests, 97 UI cases, 20
+  run cases, 35 oracle cases, 19 trace cases, 96 prove cases, plus all CLI
+  suites; Clang 20/23 legs last re-measured after D099.
+- Canonical details/tests: `docs/decisions.md` D105. Deferred: fixture
+  scaffolding, automatic commit integration, rewriting historical decision
+  order, public-CLI documentation checks, decisions.md error-code allowlist,
+  and cross-checking test names/behaviors beyond snapshot refresh.
 
 ## Cross-cutting testing rules
 

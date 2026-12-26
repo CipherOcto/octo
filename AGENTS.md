@@ -250,6 +250,19 @@ silently drift.
   formatting) is silent. `<file>` omitted resolves manifest `entry`. Keep the
   fixture sweep in `crates/cli/tests/fmt.rs` green; do not add reflow/wrapping,
   import traversal, or config without a new decision.
+- **Repository development tool (`snake-dev`, D105):** std-only workspace
+  member `crates/devtool` built from `std` + `snake-compiler`; no third-party
+  dependencies and no public `snake` CLI flags. `refresh [--check]` regenerates
+  the exact UI/LLVM snapshots from the compiler library; `counts
+  [--check|--write]` derives compiler unit tests, UI/run/oracle/trace/prove
+  case counts, and wasm C exports, and keeps the block between
+  `<!-- snake-dev counts begin -->` and `<!-- snake-dev counts end -->` in
+  `docs/handover.md` fresh; `audit` checks decision headings/unique contiguous
+  ids/references, `D001–DNNN` and `current DNNN suite` markers, diagnostic
+  codes, fixture layout, snapshot presence, and counts. Regenerate snapshots
+  with `snake-dev refresh` and the counts block with `snake-dev counts
+  --write`; `snake-dev audit` must pass. Decision file order is not enforced
+  because backfilled decisions (D051/D052 after D053) may be out of order.
 - **Package manifest (`snake.toml`, D033):** current directory only and only
   when `<file>` is omitted; `[package] name` (ASCII letters/digits/`_`/`-`)
   and `entry` (relative path) are the only supported keys; the parser is

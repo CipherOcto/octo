@@ -4178,3 +4178,56 @@ Solution implemented in the driver/compiler:
   elements, `Result` on the native Rust ABI, struct/enum C-ABI mappings,
   nested options, owned `Str` returns on the native ABI, fallible error
   conventions, and the existing language/ABI/CI/WASM deferrals.
+
+## D105 — Repository development tool `snake-dev` — 2026-12-26 — accepted, measured
+
+- **Motivation:** the craftkit survey showed that repository-side meta tooling
+  cuts machine time by removing hand-maintained invariants, while keeping
+  handwritten Rust and fixtures readable. Snake has exact IR/diagnostic
+  snapshots, derived fixture/export counts, and documentation cross-references
+  that were previously refreshed by hand and could drift silently.
+- **Surface:** a new std-only workspace member `crates/devtool` builds the
+  binary `snake-dev` with `refresh [--check]`,
+  `counts [--check|--write]`, and `audit`; `-h/--help` prints usage and usage
+  errors exit 2. It adds no dependencies (`std` + `snake-compiler` only), no
+  public `snake` CLI flags, and no language syntax. It reads the repository
+  and compiler library directly; `find_root` walks up for the workspace root.
+- **`refresh`:** regenerates UI `expected.ll` via `emit_ll`, UI
+  `expected.stderr` via `compile_to_mir(...).render()`, and the library/wasm
+  snapshots for `tests/rust_to_snake/expected.ll`,
+  `tests/wasm/expected.ll`, `tests/rust_native/expected.ll`, and
+  `tests/rust_native/extern_expected.ll`. `--check` writes nothing, prints
+  `stale <path>` for each mismatch, and exits 1.
+- **`counts`:** derives compiler unit tests (lines starting with `#[test]`
+  under `crates/compiler/src`), UI/run/oracle/trace/prove case counts
+  (directories with `input.snake`), and wasm C exports (lines starting with
+  `export "C" def ` in `tests/wasm/library.snake`), then prints
+  `name: count` lines. `--write` replaces the block between
+  `<!-- snake-dev counts begin -->` and `<!-- snake-dev counts end -->` in
+  `docs/handover.md`; `--check` fails if the block is stale. The two flags
+  are mutually exclusive.
+- **`audit`:** checks `docs/decisions.md` headings are
+  `## DNNN — title — date — status`, bodies are non-empty, ids are unique and
+  form a contiguous `D001..=DNNN` range (file order is not enforced because
+  D051/D052 were backfilled after D053), and every `DNNN` reference in the
+  canonical docs names a known id; `D001–DNNN` ranges and `current DNNN
+  suite` markers must name the latest decision; referenced `ENNNN`
+  diagnostic codes must exist in `crates/compiler/src/diag.rs`; UI cases have
+  `input.snake` and exactly one of `expected.ll`/`expected.stderr`; run,
+  oracle, trace, and prove cases have `input.snake` and `expected.exit`;
+  known snapshot files exist; and the handover counts block is fresh.
+  Diagnostic-code scanning covers AGENTS/README/design/handover/plan/ci-matrix
+  (decisions.md mentions historical `E0152` from a Rust panic-language note).
+- **Implementation:** `Cargo.toml` adds `crates/devtool`;
+  `crates/devtool/{Cargo.toml,src/lib.rs,src/main.rs}` contain the logic and
+  CLI; `crates/devtool/tests/devtool.rs` covers clean audit/counts-check,
+  derived counts, fresh snapshots, and usage errors.
+- **Tests (measured 2026-12-26):** 2 `snake-dev` unit tests and 4 integration
+  tests; full gate `./scripts/ci.sh clang-19` and
+  `cargo fmt --all -- --check` pass with 80 compiler unit tests, 97 UI cases,
+  20 run cases, 35 oracle cases, 19 trace cases, 96 prove cases, plus all CLI
+  suites; Clang 20/23 container legs were last re-measured after D099.
+- **Deferred:** fixture scaffolding, automatic commit integration, rewriting
+  historical decision order, public-CLI documentation checks for `snake`,
+  scanning `docs/decisions.md` for error codes with an explicit allowlist, and
+  cross-checking test names or golden outputs beyond snapshot refresh.

@@ -14,5 +14,12 @@ name = "snake-compiler"
 version = "0.0.1"
 
 [[package]]
+name = "snake-dev"
+version = "0.0.1"
+dependencies = [
+ "snake-compiler",
+]
+
+[[package]]
 name = "snake-runtime"
 version = "0.0.1"

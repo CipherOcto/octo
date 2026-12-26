@@ -3,6 +3,10 @@ def main():
     m: Vector[Bool, 4] = a < a
     print(a.any())
     print(m.reduce_add())
+    print(m.reduce_min())
+    print(a.reduce_max(1))
+    print(a.len(1))
+    print(len(1))
     print(a.bogus())
     print(Vector.nope(1))
     return

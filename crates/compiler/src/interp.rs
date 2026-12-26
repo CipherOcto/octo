@@ -1034,6 +1034,46 @@ impl<'a> Interpreter<'a> {
                 }
                 Ok(Value::Int(total))
             }
+            RValue::VectorReduceMin { vector, .. } => {
+                let vector_value = self.eval_operand(vector, env)?;
+                let Value::Vector { values, .. } = vector_value else {
+                    return Ok(Value::None);
+                };
+                let mut best = None;
+                for lane in &values {
+                    let Value::Int(number) = lane else {
+                        return Ok(Value::None);
+                    };
+                    best = Some(match best {
+                        Some(current) if current <= *number => current,
+                        _ => *number,
+                    });
+                }
+                match best {
+                    Some(value) => Ok(Value::Int(value)),
+                    None => Ok(Value::None),
+                }
+            }
+            RValue::VectorReduceMax { vector, .. } => {
+                let vector_value = self.eval_operand(vector, env)?;
+                let Value::Vector { values, .. } = vector_value else {
+                    return Ok(Value::None);
+                };
+                let mut best = None;
+                for lane in &values {
+                    let Value::Int(number) = lane else {
+                        return Ok(Value::None);
+                    };
+                    best = Some(match best {
+                        Some(current) if current >= *number => current,
+                        _ => *number,
+                    });
+                }
+                match best {
+                    Some(value) => Ok(Value::Int(value)),
+                    None => Ok(Value::None),
+                }
+            }
             RValue::Call { callee, args, .. } => self.eval_call(callee, args, function, env, depth),
             RValue::Print { arg } => {
                 let value = self.eval_operand(arg, env)?;
@@ -1247,7 +1287,10 @@ impl<'a> Interpreter<'a> {
             | Callee::VectorSelect
             | Callee::VectorAny
             | Callee::VectorAll
-            | Callee::VectorReduceAdd => {
+            | Callee::VectorReduceAdd
+            | Callee::VectorReduceMin
+            | Callee::VectorReduceMax
+            | Callee::VectorLen => {
                 unreachable!("vector builtins lower to dedicated MIR rvalues")
             }
             Callee::ParallelMap(_) => {

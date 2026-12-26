@@ -5171,3 +5171,51 @@ Solution implemented in the driver/compiler:
   fixes the native lane-store IR and bracket-span bounds trap, and
   native/interpreter parity is covered by `vector_lane_assign_run` and
   `vector_lane_assign_trap_bounds`.
+
+## D118 — Vector length and integer min/max reductions (`len`, `reduce_min`, `reduce_max`) — 2026-12-26 — accepted
+
+- **Motivation and surface:** finish the remaining basic vector queries/reductions
+  deferred by D114. `len(v)` and the method form `v.len()` accept any
+  `Vector[T, N]` and return its compile-time lane count `N` as `Int`; the
+  receiver/argument expression is still evaluated exactly once (so side
+  effects and traps are preserved), then the length constant is yielded.
+  `v.reduce_min()` and `v.reduce_max()` accept `Vector[Int, N]` and fold lanes
+  left-to-right to the minimum/maximum `Int`; `N >= 1` guarantees a value.
+  `Vector[Bool]` has no min/max reduction (`E0004` with a
+  `Vector[Int, N]` hint); reductions take no arguments, and `len` keeps its
+  existing List/Str support while gaining Vector.
+- **Lowering and reuse:** resolver emits HIR `Callee::VectorLen` for both
+  `len(v)` and `v.len()`; lowering evaluates the vector argument for its side
+  effects and yields a constant `Int` operand, so no new MIR, LLVM, interpreter,
+  runtime, or ABI path is needed for length. Min/max use new
+  `Callee::VectorReduceMin`/`VectorReduceMax` and MIR
+  `RValue::VectorReduceMin`/`VectorReduceMax`; LLVM extracts lane 0 and uses
+  scalar `icmp` + `select` for each remaining lane (no overflow traps or new
+  intrinsics), and the interpreter folds values in the same left-to-right
+  order. Vectors remain `Copy`; no drops or borrow movement rules change.
+  Default pre-D118 IR snapshots stay byte-identical; fixtures that use the new
+  operations get exact snapshots.
+- **Proof-lite / ABI:** `len(v)` on a vector and min/max reductions remain
+  outside the linear-integer fragment and report `unknown`; the C/native Rust
+  ABI still rejects vector signatures with `E0009`. No CLI flag or target
+  profile change.
+- **Non-goals / deferred:** no vector `print`, `min`/`max` for Bool vectors,
+  saturating/wrapping reductions, product/bitwise reductions, float/tensor
+  types, slices/swizzles, or automatic vectorization.
+- **Tests:** resolver unit test covers `len(v)`, `v.len()`, bool-vector length,
+  `reduce_min`/`reduce_max`, and rejects bool min/max, bad arity, and
+  non-List/Str/Vector `len`. UI fixtures cover an exact
+  `ir_vector_len_reduce` IR snapshot and updated `vector_bad_method`/`len`
+  diagnostics. Run/oracle fixtures cover length, min/max, negative lanes,
+  lane-wise-expression reductions, and single-evaluation of receiver side
+  effects; trace and prove fixtures cover interpreter parity and `unknown`
+  proof reporting.
+- **Verification (measured 2026-12-26):** `cargo test --workspace` and
+  `./scripts/ci.sh clang-19 clang-20 clang-23` pass with `matrix: ok` and 113
+  compiler unit tests, 138 UI cases, 39 run cases, 52 oracle cases, 25 trace
+  cases, 102 prove cases, 32 wasm C exports, and all CLI/interop/wasm/devtool
+  suites; `snake-dev audit`, `counts --check`, `refresh --check`,
+  `cargo fmt --all -- --check`, and `git diff --check` are clean. Existing
+  pre-D118 default IR snapshots remain byte-identical; `ir_vector_len_reduce`
+  fixes the constant length and min/max reduction IR, and native/interpreter
+  parity is covered by `vector_len_reduce_run`.

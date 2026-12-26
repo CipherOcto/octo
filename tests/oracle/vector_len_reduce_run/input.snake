@@ -1,0 +1,20 @@
+def base() -> Vector[Int, 4]:
+    print("base")
+    return [5, -3, 8, 2]
+
+def main():
+    v: Vector[Int, 4] = [3, -1, 4, 2]
+    m: Vector[Bool, 4] = [True, False, True, False]
+    print(len(v))
+    print(v.len())
+    print(m.len())
+    print(v.reduce_min())
+    print(v.reduce_max())
+    print((-v).reduce_min())
+    print((v * v).reduce_max())
+    print(base().len())
+    print(base().reduce_max())
+    neg: Vector[Int, 4] = [-5, -7, -2, -9]
+    print(neg.reduce_max())
+    w: Vector[Int, 4] = Vector.splat(7)
+    print(w.reduce_min())

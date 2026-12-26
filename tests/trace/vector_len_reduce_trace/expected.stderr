@@ -1,0 +1,12 @@
+call main() | locals: (none)
+assign v = Vector[Int, 4](3, -1, 4, 2) | locals: v=Vector[Int, 4](3, -1, 4, 2)
+assign v[0] = 7 | locals: v=Vector[Int, 4](7, -1, 4, 2)
+print 4
+print 4
+print -1
+print 7
+  call base() | locals: (none)
+  print "base"
+  return Vector[Int, 4](5, -3, 8, 2) | locals: (none)
+print 4
+return | locals: v=Vector[Int, 4](7, -1, 4, 2)

@@ -1,0 +1,3 @@
+vec_len: ensures `result == 4`: unknown
+vec_min: ensures `result == -1`: unknown
+summary: 0 proved, 0 failed, 2 unknown

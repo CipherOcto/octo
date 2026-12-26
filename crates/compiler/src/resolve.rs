@@ -4929,6 +4929,30 @@ impl<'a> FnCtx<'a> {
                     span,
                 })
             }
+            "len" => {
+                if !args.is_empty() {
+                    for arg in args {
+                        let _ = self.resolve_expr(arg, None);
+                    }
+                    self.diags.push(
+                        Diagnostic::new(
+                            Code::Type,
+                            span,
+                            format!("method `len` takes no arguments, found {}", args.len()),
+                        )
+                        .with_hint("write `v.len()`"),
+                    );
+                    return None;
+                }
+                Some(hir::Expr {
+                    kind: hir::ExprKind::Call {
+                        callee: Callee::VectorLen,
+                        args: vec![receiver_hir],
+                    },
+                    ty: Ty::Int,
+                    span,
+                })
+            }
             "any" | "all" => {
                 if !args.is_empty() {
                     for arg in args {
@@ -4971,7 +4995,7 @@ impl<'a> FnCtx<'a> {
                     span,
                 })
             }
-            "reduce_add" => {
+            "reduce_add" | "reduce_min" | "reduce_max" => {
                 if !args.is_empty() {
                     for arg in args {
                         let _ = self.resolve_expr(arg, None);
@@ -4980,12 +5004,9 @@ impl<'a> FnCtx<'a> {
                         Diagnostic::new(
                             Code::Type,
                             span,
-                            format!(
-                                "method `reduce_add` takes no arguments, found {}",
-                                args.len()
-                            ),
+                            format!("method `{method}` takes no arguments, found {}", args.len()),
                         )
-                        .with_hint("write `v.reduce_add()`"),
+                        .with_hint(format!("write `v.{method}()`")),
                     );
                     return None;
                 }
@@ -4995,17 +5016,21 @@ impl<'a> FnCtx<'a> {
                             Code::Type,
                             receiver_hir.span,
                             format!(
-                                "method `reduce_add` requires `Vector[Int, N]`, found `{}`",
+                                "method `{method}` requires `Vector[Int, N]`, found `{}`",
                                 vector_ty.display()
                             ),
                         )
-                        .with_hint("call `reduce_add` on an Int vector"),
+                        .with_hint(format!("call `{method}` on an Int vector")),
                     );
                     return None;
                 }
                 Some(hir::Expr {
                     kind: hir::ExprKind::Call {
-                        callee: Callee::VectorReduceAdd,
+                        callee: match method {
+                            "reduce_add" => Callee::VectorReduceAdd,
+                            "reduce_min" => Callee::VectorReduceMin,
+                            _ => Callee::VectorReduceMax,
+                        },
                         args: vec![receiver_hir],
                     },
                     ty: Ty::Int,
@@ -5076,7 +5101,7 @@ impl<'a> FnCtx<'a> {
                         format!("type `{}` has no method `{method}`", vector_ty.display()),
                     )
                     .with_hint(
-                        "vector methods are `lane`, `with_lane`, `select`, `any`, `all`, and `reduce_add`",
+                        "vector methods are `lane`, `with_lane`, `select`, `any`, `all`, `reduce_add`, `reduce_min`, `reduce_max`, and `len`",
                     ),
                 );
                 None
@@ -5473,23 +5498,27 @@ impl<'a> FnCtx<'a> {
                     return None;
                 }
                 let arg = self.resolve_expr(&call.args[0], None)?;
-                match &arg.ty {
-                    Ty::List(_) | Ty::Str => {}
+                let callee = match &arg.ty {
+                    Ty::List(_) | Ty::Str => Callee::Len,
+                    Ty::Vector(_, _) => Callee::VectorLen,
                     other => {
                         self.diags.push(
                             Diagnostic::new(
                                 Code::Type,
                                 arg.span,
-                                format!("`len` expects a List or Str, found `{}`", other.display()),
+                                format!(
+                                    "`len` expects a List, Str, or Vector, found `{}`",
+                                    other.display()
+                                ),
                             )
-                            .with_hint("`len` supports `List[T]` and `Str`"),
+                            .with_hint("`len` supports `List[T]`, `Str`, and `Vector[T, N]`"),
                         );
                         return None;
                     }
-                }
+                };
                 return Some(hir::Expr {
                     kind: hir::ExprKind::Call {
-                        callee: Callee::Len,
+                        callee,
                         args: vec![arg],
                     },
                     ty: Ty::Int,
@@ -7190,6 +7219,39 @@ mod tests {
         assert!(swap_diags.iter().any(|diag| {
             diag.code == Code::Type && diag.message.contains("cannot swap values of types")
         }));
+    }
+
+    #[test]
+    fn resolves_vector_len_and_reductions_and_rejects_invalid_uses() {
+        let hir = resolve_str(
+            "def pick(v: Vector[Int, 4], m: Vector[Bool, 4]) -> Int:\n    a = len(v)\n    b = v.len()\n    c = m.len()\n    d = v.reduce_min()\n    e = v.reduce_max()\n    return a + b + c + d + e\n\ndef main():\n    v: Vector[Int, 4] = [3, 1, 4, 2]\n    m: Vector[Bool, 4] = v < v\n    print(len(v))\n    print(v.len())\n    print(m.len())\n    print(v.reduce_min())\n    print(v.reduce_max())\n",
+        )
+        .unwrap();
+        let pick = hir
+            .functions
+            .iter()
+            .find(|function| function.name == "pick")
+            .expect("pick function");
+        assert_eq!(pick.ret_ty, Ty::Int);
+
+        let diags = resolve_str(
+            "def main():\n    v: Vector[Int, 4] = [1, 2, 3, 4]\n    m: Vector[Bool, 4] = v < v\n    print(m.reduce_min())\n    print(m.reduce_max())\n    print(v.reduce_max(1))\n    print(v.len(1))\n    print(len(1))\n",
+        )
+        .unwrap_err();
+        for expected in [
+            "method `reduce_min` requires `Vector[Int, N]`",
+            "method `reduce_max` requires `Vector[Int, N]`",
+            "method `reduce_max` takes no arguments, found 1",
+            "method `len` takes no arguments, found 1",
+            "`len` expects a List, Str, or Vector, found `Int`",
+        ] {
+            assert!(
+                diags
+                    .iter()
+                    .any(|diag| diag.code == Code::Type && diag.message.contains(expected)),
+                "missing `{expected}` in {diags:?}"
+            );
+        }
     }
 
     #[test]

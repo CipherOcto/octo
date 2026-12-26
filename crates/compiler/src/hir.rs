@@ -585,6 +585,9 @@ pub enum Callee {
     VectorAny,
     VectorAll,
     VectorReduceAdd,
+    VectorReduceMin,
+    VectorReduceMax,
+    VectorLen,
     Function(FunctionId),
     Extern(ExternId),
 }

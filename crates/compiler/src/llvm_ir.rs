@@ -5168,6 +5168,47 @@ impl Codegen<'_> {
         }
     }
 
+    fn emit_vector_reduce_min_max(&mut self, vector: &str, lanes: u32, want_min: bool) -> Val {
+        let vec_ty = Type::vector(lanes, Type::I64);
+        let mut best = self.new_temp();
+        self.ins(Instruction::extract_element(
+            best.clone(),
+            vec_ty.clone(),
+            Value::from(vector.to_string()),
+            0,
+        ));
+        for lane in 1..lanes {
+            let lane_val = self.new_temp();
+            self.ins(Instruction::extract_element(
+                lane_val.clone(),
+                vec_ty.clone(),
+                Value::from(vector.to_string()),
+                lane,
+            ));
+            let take_best = self.new_temp();
+            self.ins(Instruction::icmp(
+                take_best.clone(),
+                if want_min { CmpPred::Slt } else { CmpPred::Sgt },
+                Type::I64,
+                Value::from(best.clone()),
+                Value::from(lane_val.clone()),
+            ));
+            let chosen = self.new_temp();
+            self.ins(Instruction::select(
+                chosen.clone(),
+                Value::from(take_best),
+                Type::I64,
+                Value::from(best.clone()),
+                Value::from(lane_val),
+            ));
+            best = chosen;
+        }
+        Val {
+            ty: Ty::Int,
+            value: best,
+        }
+    }
+
     fn emit_rvalue(&mut self, rv: &RValue, function: &mir::Function) -> Option<Val> {
         match rv {
             RValue::Copy(operand) => Some(self.emit_operand(operand, function)),
@@ -5397,6 +5438,14 @@ impl Codegen<'_> {
             } => {
                 let vector_val = self.emit_operand(vector, function);
                 Some(self.emit_vector_reduce_add(&vector_val.value, *lanes, *span))
+            }
+            RValue::VectorReduceMin { vector, lanes } => {
+                let vector_val = self.emit_operand(vector, function);
+                Some(self.emit_vector_reduce_min_max(&vector_val.value, *lanes, true))
+            }
+            RValue::VectorReduceMax { vector, lanes } => {
+                let vector_val = self.emit_operand(vector, function);
+                Some(self.emit_vector_reduce_min_max(&vector_val.value, *lanes, false))
             }
             RValue::Call {
                 callee,
@@ -6552,7 +6601,10 @@ impl Codegen<'_> {
             | Callee::VectorSelect
             | Callee::VectorAny
             | Callee::VectorAll
-            | Callee::VectorReduceAdd => {
+            | Callee::VectorReduceAdd
+            | Callee::VectorReduceMin
+            | Callee::VectorReduceMax
+            | Callee::VectorLen => {
                 unreachable!("vector builtins lower to dedicated MIR rvalues")
             }
             Callee::ParallelMap(_) => {

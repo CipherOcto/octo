@@ -668,19 +668,33 @@ impl<'a> Lowerer<'a> {
                 });
                 self.lowered_from_temp(temp, &expr.ty)
             }
-            Callee::VectorReduceAdd => {
+            Callee::VectorLen => {
+                // Evaluate the receiver/argument for its side effects, then
+                // yield the compile-time lane count (D118).
+                let _ = self.lower_expr(&args[0], out);
+                let Ty::Vector(_, lanes) = args[0].ty.clone() else {
+                    unreachable!("resolver types vector len")
+                };
+                Lowered::Copy(Operand::Int(i64::from(lanes)))
+            }
+            Callee::VectorReduceAdd | Callee::VectorReduceMin | Callee::VectorReduceMax => {
                 let vector_lowered = self.lower_expr(&args[0], out);
                 let vector = self.as_operand(vector_lowered);
                 let Ty::Vector(_, lanes) = args[0].ty.clone() else {
-                    unreachable!("resolver types reduce_add")
+                    unreachable!("resolver types vector reduction")
                 };
                 let temp = self.scoped_temp(expr.ty.clone(), expr.span);
                 out.push(Stmt::Assign {
                     local: temp,
-                    value: RValue::VectorReduceAdd {
-                        vector,
-                        lanes,
-                        span: expr.span,
+                    value: match callee {
+                        Callee::VectorReduceAdd => RValue::VectorReduceAdd {
+                            vector,
+                            lanes,
+                            span: expr.span,
+                        },
+                        Callee::VectorReduceMin => RValue::VectorReduceMin { vector, lanes },
+                        Callee::VectorReduceMax => RValue::VectorReduceMax { vector, lanes },
+                        _ => unreachable!("vector reduction arm"),
                     },
                 });
                 self.lowered_from_temp(temp, &expr.ty)

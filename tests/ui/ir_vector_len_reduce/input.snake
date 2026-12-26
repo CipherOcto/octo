@@ -1,0 +1,8 @@
+def main():
+    v: Vector[Int, 4] = [3, 1, 4, 2]
+    m: Vector[Bool, 4] = v < v + v
+    print(len(v))
+    print(v.len())
+    print(m.len())
+    print(v.reduce_min())
+    print(v.reduce_max())

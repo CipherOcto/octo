@@ -272,6 +272,14 @@ pub enum RValue {
         lanes: u32,
         span: Span,
     },
+    VectorReduceMin {
+        vector: Operand,
+        lanes: u32,
+    },
+    VectorReduceMax {
+        vector: Operand,
+        lanes: u32,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

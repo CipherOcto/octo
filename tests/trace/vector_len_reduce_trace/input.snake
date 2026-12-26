@@ -1,0 +1,12 @@
+def base() -> Vector[Int, 4]:
+    print("base")
+    return [5, -3, 8, 2]
+
+def main():
+    v: Vector[Int, 4] = [3, -1, 4, 2]
+    v[0] = 7
+    print(len(v))
+    print(v.len())
+    print(v.reduce_min())
+    print(v.reduce_max())
+    print(base().len())

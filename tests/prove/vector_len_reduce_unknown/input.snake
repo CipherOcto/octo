@@ -1,0 +1,12 @@
+def vec_len(v: Vector[Int, 4]) -> Int:
+    ensures result == 4
+    return len(v)
+
+def vec_min(v: Vector[Int, 4]) -> Int:
+    ensures result == -1
+    return v.reduce_min()
+
+def main():
+    v: Vector[Int, 4] = [3, -1, 4, 2]
+    print(vec_len(v))
+    print(vec_min(v))

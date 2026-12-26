@@ -107,7 +107,12 @@
 //!   coefficients use checked 128-bit integers and exact rationals. Top-level
 //!   boolean unit conjuncts are propagated to a fixed point before DNF
 //!   expansion, pruning cube expansion without changing satisfiability
-//!   (D094). Solver limits turn into `unknown` rather than an unsound answer.
+//!   (D094). During DNF expansion, conjunction parts are ordered to process
+//!   linear constraints and literals before disjunctions, and partial cubes
+//!   whose accumulated linear constraints are infeasible are pruned before
+//!   boolean expansion multiplies; `Unknown` feasibility is retained
+//!   conservatively (D096). Solver limits turn into `unknown` rather than an
+//!   unsound answer.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
@@ -3029,6 +3034,20 @@ fn product_cubes(left: Vec<Cube>, right: Vec<Cube>, cap: usize) -> Option<Vec<Cu
                 continue;
             }
             cube.lins.extend(b.lins.iter().cloned());
+            // Linear feasibility is independent of the remaining boolean
+            // choices, so an infeasible partial cube can never contribute a
+            // model (D096). Keep unknown results so the final cube loop still
+            // reports `unknown` conservatively.
+            if !cube.lins.is_empty() {
+                let constraints = linear_constraints(&cube);
+                let mut nodes = 0usize;
+                if matches!(
+                    integer_feasible(&constraints, 0, &mut nodes),
+                    IntResult::Infeasible
+                ) {
+                    continue;
+                }
+            }
             out.push(cube);
             if out.len() > cap {
                 return None;
@@ -3052,10 +3071,24 @@ fn dnf(nnf: &Nnf, cap: usize) -> Option<Vec<Cube>> {
             lins: vec![lin.clone()],
         }]),
         Nnf::And(parts) => {
+            // Process linear constraints and literals before disjunctions so
+            // infeasible linear cubes are pruned before boolean expansion
+            // multiplies (D096).
+            let mut ordered: Vec<&Nnf> = parts.iter().collect();
+            ordered.sort_by_key(|part| match part {
+                Nnf::Const(_) => 0,
+                Nnf::Le(_) => 1,
+                Nnf::BoolLit(..) => 2,
+                Nnf::And(_) => 3,
+                Nnf::Or(_) => 4,
+            });
             let mut cubes = vec![Cube::default()];
-            for part in parts {
+            for part in ordered {
                 let part_cubes = dnf(part, cap)?;
                 cubes = product_cubes(cubes, part_cubes, cap)?;
+                if cubes.is_empty() {
+                    return Some(Vec::new());
+                }
             }
             Some(cubes)
         }

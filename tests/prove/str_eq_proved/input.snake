@@ -393,6 +393,20 @@ def concat_congruence_two_pairs_suffix_eq(s: Str, t: Str, u: Str, v: Str) -> Boo
     ensures result == True
     return (s + u) + "!" == (t + v) + "!"
 
+def concat_congruence_three_pairs_eq(s: Str, t: Str, u: Str, v: Str, w: Str, x: Str) -> Bool:
+    requires s == t
+    requires u == v
+    requires w == x
+    ensures result == True
+    return s + u + w == t + v + x
+
+def concat_congruence_three_pairs_suffix_eq(s: Str, t: Str, u: Str, v: Str, w: Str, x: Str) -> Bool:
+    requires s == t
+    requires u == v
+    requires w == x
+    ensures result == True
+    return (s + u + w) + "!" == (t + v + x) + "!"
+
 def main():
     print(literal_eq())
     print(literal_ne())
@@ -471,3 +485,5 @@ def main():
     print(concat_origin_mixed_chain_eq("a", "b", "ab", "c", "abc", "abc"))
     print(concat_congruence_two_pairs_eq("a", "a", "b", "b"))
     print(concat_congruence_two_pairs_suffix_eq("a", "a", "b", "b"))
+    print(concat_congruence_three_pairs_eq("a", "a", "b", "b", "c", "c"))
+    print(concat_congruence_three_pairs_suffix_eq("a", "a", "b", "b", "c", "c"))

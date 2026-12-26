@@ -3669,3 +3669,50 @@ Solution implemented in the driver/compiler:
 - **Deferred:** nested lists, structs/enums/`Option`/`Result`, references,
   callbacks/threads, fallible error conventions, owned `Str` returns and all
   list types on the native Rust ABI, and the existing ABI/CI/WASM deferrals.
+
+## D096 — Proof-lite DNF linear-feasibility pruning — 2026-12-26 — accepted, measured
+
+- **Motivation:** D094 proved two-premise four-origin concatenation
+  congruence but left the six-origin three-pair case
+  `requires s == t; requires u == v; requires w == x; ensures s + u + w == t + v + x`
+  `unknown` because DNF expansion multiplied unrelated boolean
+  transitivity clauses past `CUBE_CAP = 256` even though the accumulated
+  top-level length constraints were already contradictory. Any formula whose
+  linear conjuncts conflict (or whose branch-local linear constraints
+  conflict) should be rejected before boolean expansion multiplies cubes.
+- **Semantics and soundness:** conjunction is commutative, so `dnf` now
+  orders `Nnf::And` parts with constants, linear constraints, and boolean
+  literals before nested conjunctions/disjunctions; this preserves the
+  represented formula while accumulating linear constraints early. Each
+  candidate cube produced by `product_cubes` with non-empty linear constraints
+  is checked with the existing `integer_feasible` solver on
+  `linear_constraints(&cube)`; cubes returning `Infeasible` are dropped because
+  linear feasibility is independent of unresolved boolean choices and is
+  implied by any model of the cube. `Unknown` feasibility keeps the cube so
+  the existing final loop still reports `unknown` if no satisfiable cube is
+  found. An empty cube list from a conjunction short-circuits to
+  unsatisfiable. Boolean unit propagation (D094), `CUBE_CAP`, the opaque
+  counterexample downgrade (D082), and integer limits are unchanged, so the
+  optimization can only remove cubes that cannot satisfy the linear fragment
+  and never claims a proof the final solver did not produce.
+- **Precision changes:** the six-origin three-pair congruence
+  `s + u + w == t + v + x` and its suffix variant
+  `(s + u + w) + "!" == (t + v + x) + "!"` now report `proved`; every existing
+  prove fixture verdict is unchanged, and unrelated/partial congruence cases
+  still report `unknown`.
+- **Implementation:** `crates/compiler/src/prove.rs` updates `product_cubes`
+  (drop infeasible partial cubes) and `dnf` (`Nnf::And` deterministic ordering
+  and empty-conjunction short-circuit), and updates the module solver
+  description. No HIR/MIR/LLVM/interpreter/resolver/borrow changes.
+- **Tests (measured 2026-12-26):** `str_eq_proved` adds
+  `concat_congruence_three_pairs_eq` and
+  `concat_congruence_three_pairs_suffix_eq` (79 proved total);
+  `str_eq_unknown` stays at 14 unknown; `str_eq_failed` stays at 11 failed.
+  Full gate `./scripts/ci.sh clang-19` and `cargo fmt --all -- --check` pass
+  (host `clang-19`: 76 compiler unit tests, 97 UI cases, 20 run cases, 35
+  oracle cases, 19 trace cases, 94 prove cases, plus all CLI suites); Clang
+  20/23 container legs were not re-measured for this slice.
+- **Deferred:** full DPLL-style branching/learning beyond unit propagation
+  and linear-cube pruning, arithmetic constraint propagation, cube-cap-bound
+  multi-premise or purely boolean obligations, the D093/D095 deferrals, and
+  the existing proof-lite/language/ABI/CI deferred items.

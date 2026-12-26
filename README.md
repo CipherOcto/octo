@@ -344,7 +344,7 @@ snake prelude. Full decisions are in
    post-M4 directions.
 3. [docs/design.md](docs/design.md) — language, pipeline, toolchain, and
    deliberate non-goals.
-4. [docs/decisions.md](docs/decisions.md) — decision audit trail (D001–D105).
+4. [docs/decisions.md](docs/decisions.md) — decision audit trail (D001–D106).
 5. [docs/plan.md](docs/plan.md) — milestones with exit criteria.
 6. [docs/research-notes.md](docs/research-notes.md) — what was learned from the
    Blood, Rattle, Ahsare, and Rust sibling exploration that shaped the design.

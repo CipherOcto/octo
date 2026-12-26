@@ -1987,6 +1987,60 @@ elements or the native Rust ABI.
   order, public-CLI documentation checks, decisions.md error-code allowlist,
   and cross-checking test names/behaviors beyond snapshot refresh.
 
+## Future goals — generics and meta-programming (unscheduled; D106)
+
+Current state and guardrails are recorded in `docs/decisions.md` D106 and
+`docs/handover.md`; this section is the forward-looking roadmap, not a
+commitment to implement in the next slice.
+
+### User-defined generics and monomorphization
+
+Goal: replace the hard-coded `List[T]`/`Option[T]`/`Result[T, E]` special
+cases with user-declared generic structs/enums/functions/methods and
+monomorphization, while preserving the existing ownership, operator,
+interpreter, proof-lite, and ABI guarantees.
+
+Before implementation, record a new decision covering:
+
+- declaration syntax and where type parameters are allowed (structs, enums,
+  functions, methods, associated functions), including recursive generic
+  types and infinite-size rejection;
+- trait/bound policy (traits remain out of scope unless explicitly decided);
+- monomorphization strategy, naming in HIR/MIR/LLVM, recursion/depth limits,
+  and diagnostics for unsatisfiable or infinite instantiation;
+- move/copy/drop/borrow and operator/method dispatch behavior after type
+  substitution, plus inference for generic constructors/calls;
+- interpreter and proof-lite behavior for monomorphized or symbolic generic
+  types;
+- C/native ABI rules: concrete monomorphized signatures only or explicit
+  rejection, never silent widening;
+- tests at each stage (resolver units, UI diagnostics, run/oracle/trace, IR
+  snapshots, proof-lite, ABI rejection/acceptance).
+
+### Language-level meta-programming
+
+Remains a prototype non-goal: macros, `comptime`/const evaluation,
+reflection, derives, and syntax extensions require a new explicit decision.
+No hidden source rewriting or macro-like codegen hooks are added to normal
+language features. Repository automation stays in `snake-dev` (D105).
+
+### Forward-engineering guardrails while doing current work (D106)
+
+- **Centralize type/ABI classification.** Prefer shared `Ty` helpers or one
+  classification table over new scattered `match`es on `List`/`Option`/
+  `Result`; when touching the ABI path, consolidate the duplicated predicates
+  in `resolve.rs`/`llvm_ir.rs` first so a future type-variable/substitution
+  visitor has one place to extend.
+- **Reuse generic recursion helpers.** Display, copy/affine, type traversal,
+  and element/payload classification should stay helper-based so user
+  generics can reuse them.
+- **Keep stage boundaries.** Generic-shaped syntax is parser/AST; semantics
+  are resolver/HIR; LLVM/interpreter/proof-lite consume concrete typed forms.
+- **Lock diagnostics with fixtures.** Add a UI/resolver fixture for generic
+  rejection and arity messages before or with the next type-system slice.
+- **Use repository tooling.** Regenerate snapshots/counts with `snake-dev` and
+  keep `snake-dev audit` green; no ad hoc rewriting scripts.
+
 ## Cross-cutting testing rules
 
 - **UI tests:** each case directory has one source file plus expected

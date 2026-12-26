@@ -62,8 +62,9 @@ propagation before DNF (D094), M3.67 C-ABI `List[Str]` ownership transfer
 (D095), and M3.68 proof-lite DNF linear-feasibility pruning (D096), and M3.69 recursive C-ABI nested list ownership transfer (D097), and M3.70 proof-lite string-origin boundary conflicts (D098), and M3.71 proof-lite bounded DPLL fallback on the cube cap (D099), M3.72 scalar C-ABI `Option[Int]`/`Option[Bool]` mapping (D100), M3.73 affine
 C-ABI `Option[Str]` mapping (D101), M3.74 affine C-ABI `Option[List[T]]`
 mapping (D102), M3.75 scalar C-ABI `Result[ok, err]` mapping (D103),
-M3.76 affine C-ABI `Result[Str, Str]` mapping (D104), and M4.8 repository
-development tooling `snake-dev` (D105).**
+M3.76 affine C-ABI `Result[Str, Str]` mapping (D104), M4.8 repository
+development tooling `snake-dev` (D105), and the generics/meta-programming
+current-state and forward-engineering record (D106).**
 The Clang 20/23 Debian container legs were last re-measured green after D099
 with the same full workspace suite (`./scripts/ci.sh clang-20 clang-23`); see
 `docs/ci-matrix.md`.
@@ -87,8 +88,10 @@ host-compatible runtime archive, and native Rust ABI interop through
 from the same textual IR (`--library --target wasm32-unknown-unknown`). It
 compiles natively via textual LLVM IR and also runs on a MIR trace/oracle
 interpreter. See `docs/decisions.md` for the decision audit trail
-(D001–D105). Repository invariants are checked by the std-only `snake-dev`
-workspace tool (`refresh`, `counts`, `audit`; D105).
+(D001–D106). Repository invariants are checked by the std-only `snake-dev`
+workspace tool (`refresh`, `counts`, `audit`; D105). User-defined generics and
+monomorphization are an unscheduled future goal; language-level
+meta-programming remains a non-goal until a new decision (D106).
 
 ## Where we left off
 
@@ -1220,6 +1223,37 @@ typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
   presence, and counts freshness. Canonical details/tests:
   `docs/decisions.md` D105.
 
+### Generics and meta-programming status (D106)
+
+- **Generics today:** only built-in `List[T]`, `Option[T]`, and `Result[T, E]`
+  work end-to-end. The parser accepts generic-shaped `Name[args]` annotations,
+  but `Ty` is a closed enum (`crates/compiler/src/hir.rs`) and the resolver
+  accepts only those three built-ins with fixed arity; user struct/enum type
+  arguments report “type `X` does not take type arguments” with the
+  “user-defined generic types are not supported yet” hint
+  (`crates/compiler/src/resolve.rs`). There are no type parameters, bounds/
+  traits, substitution, or monomorphization pass. Existing generic-rejection
+  and arity diagnostics have no dedicated UI/resolver fixture yet.
+- **Meta-programming today:** no language-level macros, `comptime`/const
+  evaluation, reflection, derives, or syntax extensions; this remains a
+  prototype non-goal. `snake-dev` (D105) is repository development tooling,
+  not user meta-programming; `docs/research-notes.md` has no craftkit/meta
+  section and D105 is the recorded survey outcome.
+- **Future goal (unscheduled):** user-defined generics with monomorphization
+  (first decision must settle syntax/type parameters, trait/bound policy,
+  monomorphization limits, ownership/operator/method behavior, interpreter/
+  proof-lite behavior, ABI rules, and stage tests). Language-level
+  meta-programming remains non-goal unless a new decision chooses a bounded
+  mechanism; keep repository automation in `snake-dev`.
+- **Forward-engineering guardrails (avoid wasted effort):** centralize
+  type/ABI classification (shared `Ty` helpers or one table; consolidate the
+  duplicated `resolve.rs`/`llvm_ir.rs` ABI predicates when that path is next
+  touched), keep generic recursion behind helpers, keep parser/resolver/
+  backend stage boundaries, lock generic diagnostics with fixtures before the
+  next type-system slice, and do not add ad-hoc macro-like source rewriting
+  or codegen hooks. Full decision and rationale: `docs/decisions.md` D106;
+  roadmap: `docs/plan.md` “Future goals”.
+
 ### M3 additions
 
 - **Front end** (`diag.rs`, `lexer.rs`, `ast.rs`, `parser.rs`):
@@ -1350,7 +1384,7 @@ the block by hand. `snake-dev audit` fails when it is stale.
 | wasm C exports | 32 |
 <!-- snake-dev counts end -->
 
-Measured (2026-12-26, current D105 suite): `cargo test --workspace` passes 80
+Measured (2026-12-26, current D106 suite): `cargo test --workspace` passes 80
 compiler unit tests, 2 `snake-dev` unit tests, 4 `snake-dev` integration
 tests, 5 `interop.rs` tests, 2 `rust_to_snake.rs` tests, 3
 `rust_native.rs` tests, 3 `wasm.rs` tests, 5 `cache.rs` tests, 6 `strip.rs`
@@ -1379,7 +1413,7 @@ assertions); recorded timings (2026-12-25, debug binary, 9 samples on
 `examples/fib.snake`): check ~0.99 ms median, emit-ir ~1.06 ms, cold
 build/run ~81/83 ms, warm build/run ~18 ms (see `docs/benchmarks.md`). No
 performance budgets are enforced. The Clang/LLVM matrix measured green on
-host `clang-19` 19.1.7 (current D105 suite) and in a Debian bookworm
+host `clang-19` 19.1.7 (current D106 suite) and in a Debian bookworm
 container with `clang-20` 20.1.8 and `clang-23` 23.1.9 (container legs last
 re-measured after D068 and again after D099 — see `docs/ci-matrix.md`);
 `.github/workflows/ci.yml` was linted with `actionlint 1.7.7`
@@ -1774,7 +1808,10 @@ design/plan/handover in the same change.
   with variable/zero divisors or non-linear arithmetic, and user-call effects
   (including `ShortCircuitReverseCall`) as out of fragment
   (D048/D049/D051/D052/D054/D055/D056/D057/D058/D059/D060/D061/D062/D063/D064/D065/D066/D067/D068/D069/D070/D071/D072/D073/D074/D075/D077/D080/D081/D082/D083/D084/D085/D086/D087/D088/D089/D090/D091/D092/D093/D094/D095/D096/D098/D099).
-- User-defined generics and monomorphization.
+- User-defined generics and monomorphization (unscheduled future goal with
+  status/guardrails in D106).
+- Language-level meta-programming (macros/`comptime`/reflection/derives/
+  syntax extensions) remains a non-goal until a new decision (D106).
 - Separate CFG MIR (deferred past M3; structured MIR + `Check` suffices).
 - Module object cache (needs module boundaries). Native executable
   caching/baseline (D030), filtered/listed tests (D031), explicit check

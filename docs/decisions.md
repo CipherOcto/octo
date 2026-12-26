@@ -4231,3 +4231,74 @@ Solution implemented in the driver/compiler:
   historical decision order, public-CLI documentation checks for `snake`,
   scanning `docs/decisions.md` for error codes with an explicit allowlist, and
   cross-checking test names or golden outputs beyond snapshot refresh.
+
+## D106 — Generics and meta-programming current state and forward engineering — 2026-12-26 — accepted
+
+- **Motivation:** the language survey found that generics are limited to
+  built-in `List[T]`/`Option[T]`/`Result[T, E]` and that language-level
+  meta-programming has no design yet. Both should be tracked explicitly so
+  current implementation work prepares for generics and avoids wasted
+  effort, without pretending generic or meta features already exist.
+- **Current state (measured by source survey, not a code change):**
+  - The parser accepts generic-shaped type annotations (`TypeAnnKind::
+    Generic`) for any name/argument list (`crates/compiler/src/ast.rs`,
+    `parser.rs`), but `Ty` is a closed enum with only `List`, `Option`,
+    `Result`, `Struct`, and `Enum` (`crates/compiler/src/hir.rs`).
+  - `resolve_type_ann` accepts only the three built-in generic names with
+    fixed arity; applying arguments to a user struct/enum reports
+    “type `X` does not take type arguments” with the hint
+    “user-defined generic types are not supported yet”; unknown generic
+    names are rejected (`crates/compiler/src/resolve.rs`). There are no
+    type parameters on declarations, no bounds/traits, no type-variable
+    substitution, and no monomorphization pass. Concrete built-in
+    instantiations work through ownership, interpreter, LLVM, proof-lite, and
+    supported ABI paths; that support is special-cased, not a general generic
+    system. No dedicated UI/resolver fixture currently locks the generic
+    rejection/arity diagnostics.
+  - Language-level meta-programming (macros, `comptime`/const evaluation,
+    reflection, derives, syntax extensions) is absent and listed as a
+    prototype non-goal; there is no recorded decision proposing such a
+    feature. The D105 `snake-dev` tool is repository-side development
+    tooling, not user meta-programming. `docs/research-notes.md` has no
+    craftkit/meta section; D105 is the recorded outcome of that survey.
+  - Canonical status references: design §3.2 and §8/§9, D011, plan D106
+    future-goals section, and handover D106 status section.
+- **Future goal:** user-defined generics with monomorphization remains the
+  intended direction, but is unscheduled and requires its own decision covering:
+  declaration syntax/type parameters (structs, enums, functions, methods,
+  associated functions), trait/bound policy (traits remain out of scope
+  unless decided), monomorphization timing/recursion/depth limits,
+  ownership/drop/move/operator/method behavior after substitution,
+  interpreter/proof-lite behavior, and C/native ABI rules (likely only
+  concrete monomorphized signatures, or explicit rejection). Language-level
+  meta-programming is not committed; any macro/comptime/reflection/derive
+  design needs a new explicit decision. Repository-side tooling remains the
+  preferred way to automate development meta-work for now.
+- **Forward-engineering guardrails (to avoid wasted effort):**
+  - Centralize type-shape and ABI classification. When touching a type or
+    ABI slice, prefer extending shared `Ty` helpers or a single
+    classification table over adding another scattered `match` on
+    `List`/`Option`/`Result`; keep it easy to add a type-variable case and a
+    substitution visitor later. The current duplicated ABI predicates in
+    `resolve.rs`/`llvm_ir.rs` are the first consolidation candidate when
+    that path is next changed.
+  - Keep built-in generic recursion behind helpers (display, copy/affine,
+    type traversal, element/payload classification) so user generics can
+    reuse them rather than duplicating per-stage logic.
+  - Keep stage boundaries: parser/AST carries generic-shaped syntax; resolver
+    owns semantic typing; LLVM/interpreter/proof-lite consume typed
+    concrete types. Do not add generic or macro logic to backend/interpreter
+    code.
+  - Treat diagnostics as API: add a UI/resolver fixture for generic
+    rejection and arity messages before or with the next type-system slice;
+    avoid growing ad hoc hint strings without coverage.
+  - Do not add macro-like hidden source rewriting, ad hoc code generation
+    hooks, or user-extensible syntax to ordinary language features; use
+    explicit compiler stages and `snake-dev` (`refresh`, `counts`, `audit`)
+    for repository automation.
+  - When generic slices start, require stage-appropriate tests (resolver
+    units, UI diagnostics, run/oracle/trace, IR snapshots, proof-lite, ABI
+    rejection/acceptance) and record a new decision before implementation.
+- **Deferred:** the generic design decision and implementation itself,
+  trait/bound policy, meta-programming policy, type/ABI classification
+  consolidation, and the generic rejection fixture.

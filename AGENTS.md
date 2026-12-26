@@ -184,6 +184,15 @@ silently drift.
   no Bazel. Runtime is a `#![no_std]` Rust staticlib with `panic = "abort"` and
   a C ABI (`extern "C"`), linked by Clang. Port the runtime to the new language
   only after the language stabilizes.
+- **Generics and meta-programming status (D106):** only built-in
+  `List[T]`/`Option[T]`/`Result[T, E]` generics exist; user-defined generics
+  and monomorphization are an unscheduled future goal, and language-level
+  meta-programming (macros/`comptime`/reflection/derives/syntax extensions)
+  remains a non-goal until a new decision. While doing current slices,
+  centralize type/ABI classification and generic recursion helpers rather
+  than scattering new `List`/`Option`/`Result` matches, keep parser/resolver/
+  backend stage boundaries, and do not add ad-hoc macro-like source rewriting
+  or codegen hooks. See D106 and the plan's “Future goals” section.
 - **No `unsafe` in programs written in the new language.** General C FFI is
   out of scope; the narrow Rust interop bridge in both directions is the only
   exception, and it must stay explicit and auditable:

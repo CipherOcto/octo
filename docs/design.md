@@ -207,6 +207,7 @@ def main():
   aggregates, so recursive value types of infinite size are rejected.
 - Generics beyond the built-in `List`/`Option`/`Result` are deferred past
   M2; monomorphization is the intended approach when user generics arrive.
+  Current status and forward-engineering guardrails are recorded in D106.
 - `print` is a builtin intrinsic, resolved by the checker and lowered to
   runtime calls. It takes exactly one `Int`, `Bool`, or `Str` argument and
   appends a trailing newline; `Bool` prints as `true`/`false` (D002, D009).
@@ -953,7 +954,10 @@ path in trap strings) and snapshotted exactly.
 - Self-hosting the compiler or runtime early.
 - Async, traits/macros, rich stdlib, package registry, formatter reflow/config
   polish, general C FFI beyond the narrow Rust/C-ABI and pinned native Rust ABI bridge
-  in §3.5, GPU/AI features; user-defined generics, closures, traits,
+  in §3.5, GPU/AI features; language-level meta-programming (macros,
+  `comptime`/const evaluation, reflection, derives, syntax extensions) is a
+  non-goal until a new decision (D106); user-defined generics are an
+  unscheduled future goal (D106), closures, traits,
   overloadable built-in types, reverse in-place or reverse unary operator
   methods, field/list-element targets for overloaded compound operators,
   tuple/pattern destructuring, and custom indexing. WASI,
@@ -1333,7 +1337,8 @@ Resolved during the post-M4 reverse-boolean slice (rationale in
 Still open for later milestones:
 
 - Closures.
-- User-defined generics and monomorphization (deferred beyond M3).
+- User-defined generics and monomorphization (unscheduled future goal;
+  status and forward-engineering guardrails in D106).
 - Traits, dynamic dispatch, overloading built-in types, reverse in-place or
   reverse unary operator methods, field/list-element targets for overloaded
   compound operators, tuple/pattern destructuring, and custom indexing.

@@ -325,6 +325,37 @@ selecting any mechanism.
      and monomorphization interaction, syntax-minimalism risks, and the
      bootstrap/self-hosting sequencing.
 
+3. **ChatGPT artifact — LNSL (LLM-Native Systems Language)**
+   (`https://chatgpt.com/c/6b2ff6bb-1cf0-83b0-86b1-1fafc7c71165`), captured
+   2026-12-26 via the logged-in `site-login`/cloakbrowser ChatGPT profile.
+   Summary: [meta-survey-lnsl.md](meta-survey-lnsl.md). Downloaded generated
+   package `lnsl-rfc-0.1.zip` (20,222 bytes; 6 RFCs + README) and unpacked it
+   under [meta-survey-lnsl/](meta-survey-lnsl/).
+   - Objective: minimum total LLM tokens per successfully completed task
+     (`generation + context + correction`, plus expansion cost), measured with
+     real tokenizers and repair/first-pass-success metrics; compiler should
+     recover anything deterministically inferable.
+   - Kernel/editing: aggressive source compression (selected by user),
+     structural `.field` projections, pipelines, `_` placeholders, adaptive
+     type annotations, source + structural deltas equally native against
+     stable semantic IDs, transactional validated edits, and canonical
+     Semantic Graph (CSG).
+   - Meta-programming (RFC-002): one typed staged model (CT/GEN/RT), evaluator
+     over compile-time values/types/syntax objects/semantic IR, typed quoted
+     syntax with hygiene, reflection, `@derive`, specialization with
+     budgets/cache identity, typed rewrite rules and transformation algebra.
+   - Tooling/process: LLM Context Interface (LCI) for summaries, query
+     operations, token budgets, discovery and structured diagnostics; RFC-005
+     token-economy benchmarks; RFC-006 Rust-bootstrap/LLVM architecture; the
+     conversation recommends a grammar/tokenizer experiment before backend
+     work.
+   - Review against Snake D106: compare LNSL's aggressive compression and
+     delta-native editing with Snake's canonical source/MIR and D106
+     guardrails; compare its one-evaluator typed synthesis model with Tern and
+     ax; note LCI vs Snake's current diagnostics/snapshots and `snake-dev`, and
+     that all three surveys call for measured token/task evidence before
+     expanding the language surface.
+
 ## Synthesis that produced this design
 
 - Start with one front end, one typed IR, one native LLVM backend, and one HIR

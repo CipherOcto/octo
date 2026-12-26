@@ -3518,3 +3518,53 @@ Solution implemented in the driver/compiler:
   differently, content reasoning beyond the established origin/congruence/
   cancellation/empty-literal fragment, string indexing/lexicographic ordering
   if added, and the existing proof-lite/language/ABI/CI deferred items.
+
+## D093 — Proof-lite transitivity through tracked concatenation origins — 2026-12-26 — accepted, measured
+
+- **Motivation:** D092 kept concatenation origins out of the global
+  transitivity closure and only related one concatenation origin to enrolled
+  atomic/literal origins, so chains through multiple concatenation origins
+  stayed `unknown`:
+  `requires s + t == u + v; requires u + v == w; ensures s + t == w` and
+  `requires s + t == u + v; requires u + v == w + x; ensures s + t == w + x`
+  could not use transitivity between the compared concatenation origins.
+- **Semantics and soundness:** string-content equality is transitive for all
+  origins, including concatenations. `Fresh` now tracks up to
+  `MAX_CONCAT_ORIGINS = 12` distinct concatenation origins separately from
+  the twelve-origin atomic/literal closure (D086/D092). A shared
+  `push_transitivity_triple` canonicalizes triples in a `BTreeSet` and emits
+  the existing three transitivity clauses once per triple. When a comparison
+  is between a concatenation and an atomic/literal origin,
+  `push_concat_mixed_transitivity` emits triples containing that
+  concatenation and pairs from the combined atomic/literal plus tracked
+  concatenation pool. When both sides are concatenations,
+  `push_concat_concat_transitivity` emits only all-concatenation triples, so
+  mixed atomic triples are not multiplied on concat-to-concat goals (the
+  D092 discriminant that kept congruence proofs under the solver cube cap).
+  All emitted clauses are valid transitivity instances; exceeding the
+  concatenation cap skips further tracking and leaves obligations `unknown`
+  rather than claiming a proof.
+- **Precision changes:** proved cases include the mixed chain
+  `s + t == u + v; u + v == w` → `s + t == w`, the all-concat chain
+  `s + t == u + v; u + v == w + x` → `s + t == w + x`, and a mixed chain
+  adding atomic equality `u + v == w; w == x` → `s + t == x`. All D092
+  congruence/targeted-atomic tests and every existing prove fixture verdict
+  remain unchanged; unrelated chains stay `unknown`.
+- **Implementation:** `crates/compiler/src/prove.rs` adds
+  `MAX_CONCAT_ORIGINS`, `Fresh::concat_origins`,
+  `register_concat_origin`, `push_transitivity_triple`,
+  `push_concat_mixed_transitivity`, and `push_concat_concat_transitivity`
+  (replacing the D092 `push_concat_transitivity` helper), and updates the
+  module/method doc comments. No HIR/MIR/LLVM/interpreter/resolver/borrow
+  changes.
+- **Tests (measured 2026-12-26):** `str_eq_proved` adds three multi-concat
+  transitivity cases (75 proved total); `str_eq_unknown` stays at 14 unknown;
+  `str_eq_failed` stays at 11 failed. Full workspace suite and
+  `cargo fmt --all -- --check` pass (host `clang-19`: 75 compiler unit tests,
+  97 UI cases, 20 run cases, 35 oracle cases, 19 trace cases, 94 prove cases).
+- **Deferred:** transitivity beyond twelve tracked concatenation origins,
+  concatenation reasoning when piece partitions differ or literals split
+  differently, content reasoning beyond the established
+  origin/congruence/cancellation/empty-literal fragment, string
+  indexing/lexicographic ordering if added, and the existing proof-lite/
+  language/ABI/CI deferred items.

@@ -40,9 +40,11 @@
 //!   (D083/D088/D090), equality congruence/
 //!   transitivity axioms over up to twelve enrolled atomic/literal origins
 //!   propagate chains and shared-literal equalities while subsuming the
-//!   literal-conflict implications (D085/D086), and concatenation origins
+//!   literal-conflict implications (D085/D086); concatenation origins
 //!   outside that closure are related by component-wise concatenation
-//!   congruence and targeted concat-to-atomic transitivity (D092);
+//!   congruence and targeted transitivity over up to twelve tracked
+//!   concatenation origins, including mixed concat/atomic and
+//!   concat-only chains (D092/D093);
 //!   comparisons involving the empty literal, including a canonical
 //!   core that becomes empty after cancellation, reduce to length equality
 //!   because the empty string is uniquely determined by length zero
@@ -794,15 +796,24 @@ fn list_index_bound(list: &ListVal, index: usize, bounds: &mut Vec<BF>) -> Optio
 /// for them, which is sound but leaves those obligations `unknown`.
 const MAX_STR_ORIGINS: usize = 12;
 
+/// Maximum number of distinct concatenation origins tracked for targeted
+/// concat transitivity and all-concat transitivity axioms (D093). Origins
+/// beyond the cap still get interned pair predicates and congruence, but
+/// transitivity involving them is not emitted, which is sound but leaves
+/// those obligations `unknown`.
+const MAX_CONCAT_ORIGINS: usize = 12;
+
 /// Fresh symbolic id allocator plus deterministic opaque string-content
 /// predicates keyed by canonical origin pairs (D082/D083), the global
 /// equality-congruence axioms over enrolled atomic/literal origins (D086),
 /// the concatenation-congruence axioms for compared origin pairs, and the
-/// targeted concat-to-atomic transitivity axioms (D092).
+/// targeted transitivity axioms over tracked concatenation origins
+/// (D092/D093).
 struct Fresh {
     next: u32,
     opaque: BTreeMap<(StrOrigin, StrOrigin), LinVar>,
     origins: Vec<StrOrigin>,
+    concat_origins: Vec<StrOrigin>,
     congruence: BTreeSet<(StrOrigin, StrOrigin)>,
     concat_transitivity: BTreeSet<(StrOrigin, StrOrigin, StrOrigin)>,
     axioms: Vec<BF>,
@@ -814,6 +825,7 @@ impl Fresh {
             next,
             opaque: BTreeMap::new(),
             origins: Vec::new(),
+            concat_origins: Vec::new(),
             congruence: BTreeSet::new(),
             concat_transitivity: BTreeSet::new(),
             axioms: Vec::new(),
@@ -867,6 +879,24 @@ impl Fresh {
         true
     }
 
+    fn register_concat_origin(&mut self, origin: &StrOrigin) -> bool {
+        if !matches!(origin, StrOrigin::Concat(_)) {
+            return false;
+        }
+        if self
+            .concat_origins
+            .iter()
+            .any(|existing| existing == origin)
+        {
+            return false;
+        }
+        if self.concat_origins.len() >= MAX_CONCAT_ORIGINS {
+            return false;
+        }
+        self.concat_origins.push(origin.clone());
+        true
+    }
+
     fn push_transitivity(&mut self, pij: &BF, pik: &BF, pjk: &BF) {
         let clauses = [
             (bf_and(vec![pij.clone(), pik.clone()]), pjk.clone()),
@@ -916,25 +946,53 @@ impl Fresh {
         }
     }
 
+    fn push_transitivity_triple(&mut self, a: &StrOrigin, b: &StrOrigin, c: &StrOrigin) {
+        let mut items = [a.clone(), b.clone(), c.clone()];
+        items.sort();
+        if items[0] == items[1] || items[1] == items[2] {
+            return;
+        }
+        let key = (items[0].clone(), items[1].clone(), items[2].clone());
+        if !self.concat_transitivity.insert(key) {
+            return;
+        }
+        let p01 = self.pair_formula(&items[0], &items[1]);
+        let p02 = self.pair_formula(&items[0], &items[2]);
+        let p12 = self.pair_formula(&items[1], &items[2]);
+        self.push_transitivity(&p01, &p02, &p12);
+    }
+
     /// Emit targeted transitivity axioms for one concatenation origin against
-    /// every pair of enrolled atomic/literal origins (D092), so
-    /// `requires C == u; requires u == v` still proves `C == v` without
-    /// enrolling `C` in the global origin closure. Triples are emitted once.
-    fn push_concat_transitivity(&mut self, concat: &StrOrigin) {
+    /// every pair of other tracked origins (D092/D093), so chains such as
+    /// `requires A == B; requires B == w` prove `A == w` even when `A`/`B` are
+    /// concatenation origins. All triples are canonicalized and emitted once.
+    fn push_concat_mixed_transitivity(&mut self, concat: &StrOrigin) {
         if !matches!(concat, StrOrigin::Concat(_)) {
             return;
         }
-        let origins = self.origins.clone();
+        let mut others = Vec::new();
+        for origin in self.origins.iter().chain(self.concat_origins.iter()) {
+            if origin != concat && !others.iter().any(|existing| existing == origin) {
+                others.push(origin.clone());
+            }
+        }
+        for i in 0..others.len() {
+            for j in (i + 1)..others.len() {
+                self.push_transitivity_triple(concat, &others[i], &others[j]);
+            }
+        }
+    }
+
+    /// Emit transitivity triples among tracked concatenation origins only
+    /// (D093), so concat-to-concat-to-concat chains prove without generating
+    /// mixed atomic-origin triples on every concat comparison.
+    fn push_concat_concat_transitivity(&mut self) {
+        let origins = self.concat_origins.clone();
         for i in 0..origins.len() {
             for j in (i + 1)..origins.len() {
-                let key = (concat.clone(), origins[i].clone(), origins[j].clone());
-                if !self.concat_transitivity.insert(key) {
-                    continue;
+                for k in (j + 1)..origins.len() {
+                    self.push_transitivity_triple(&origins[i], &origins[j], &origins[k]);
                 }
-                let pcx = self.pair_formula(concat, &origins[i]);
-                let pcy = self.pair_formula(concat, &origins[j]);
-                let pxy = self.pair_formula(&origins[i], &origins[j]);
-                self.push_transitivity(&pcx, &pcy, &pxy);
             }
         }
     }
@@ -943,8 +1001,9 @@ impl Fresh {
     /// matching literal prefix/suffix characters (D088), then enrolling the
     /// resulting atomic/literal core origins and emitting equality-congruence
     /// (transitivity) axioms for every newly formed origin triple (D086) plus
-    /// on-demand concatenation congruence and concat-to-atomic transitivity
-    /// (D092). Equality of string contents is an equivalence relation, agrees
+    /// on-demand concatenation congruence and targeted transitivity over
+    /// tracked concatenation origins (D092/D093). Equality of string contents
+    /// is an equivalence relation, agrees
     /// with literal contents, and is cancellative for shared literal
     /// prefixes/suffixes, so these invariants are universally valid; they
     /// make shared literal equalities and chained assumed equalities
@@ -961,6 +1020,12 @@ impl Fresh {
             return BF::Const(true);
         }
         self.push_concat_congruence(&left, &right);
+        if matches!(&left, StrOrigin::Concat(_)) {
+            self.register_concat_origin(&left);
+        }
+        if matches!(&right, StrOrigin::Concat(_)) {
+            self.register_concat_origin(&right);
+        }
         let old_len = self.origins.len();
         let mut grew = false;
         if self.register_origin(&left) {
@@ -986,9 +1051,15 @@ impl Fresh {
             }
         }
         match (&left, &right) {
-            (StrOrigin::Concat(_), StrOrigin::Concat(_)) => {}
-            (concat @ StrOrigin::Concat(_), _) => self.push_concat_transitivity(concat),
-            (_, concat @ StrOrigin::Concat(_)) => self.push_concat_transitivity(concat),
+            (StrOrigin::Concat(_), StrOrigin::Concat(_)) => {
+                self.push_concat_concat_transitivity();
+            }
+            (concat @ StrOrigin::Concat(_), _) => {
+                self.push_concat_mixed_transitivity(concat);
+            }
+            (_, concat @ StrOrigin::Concat(_)) => {
+                self.push_concat_mixed_transitivity(concat);
+            }
             _ => {}
         }
         self.pair_formula(&left, &right)

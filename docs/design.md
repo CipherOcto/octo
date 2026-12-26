@@ -406,18 +406,19 @@ def main():
   core origins propagate chains and shared-literal equalities and subsume
   literal-conflict implications (D085/D086), compared equal-piece-count
   concatenation origins outside that closure use a forward component-wise
-  congruence implication plus targeted concat-to-atomic transitivity (D092),
-  `failed` counterexamples
+  congruence implication plus targeted transitivity over up to twelve tracked
+  concatenation origins (mixed concat/atomic triples and all-concat triples;
+  D092/D093), `failed` counterexamples
   that still depend on an opaque content predicate are conservatively
   reported `unknown`, comparisons with the empty literal reduce exactly to
   length equality because the empty string is the unique length-zero string
   (D089), cancellation that exposes an empty core also reduces to length
   equality (D091), and missing origins/out-of-fragment comparisons stay out
   of fragment
-  (D062/D080/D081/D082/D083/D085/D086/D088/D089/D090/D091/D092). Loops
+  (D062/D080/D081/D082/D083/D085/D086/D088/D089/D090/D091/D092/D093). Loops
   without invariants, calls, non-linear multiplication, variable or zero
   `/`/`%` divisors (D066/D077), unknown-content string equality beyond
-  D082/D086/D088/D089/D090/D091/D092
+  D082/D086/D088/D089/D090/D091/D092/D093
   length/origin/congruence/cancellation/empty-literal reasoning, symbolic list
   indexing, and paths outside the D075 path bounds (or unmodeled out-of-range
   indices) are out of fragment and yield `unknown`; obligations beyond the

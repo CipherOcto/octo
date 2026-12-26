@@ -70,4 +70,7 @@ concat_congruence_chain_eq: ensures `result == true`: proved
 concat_congruence_multi_eq: ensures `result == true`: proved
 concat_congruence_suffix_eq: ensures `result == true`: proved
 concat_origin_transitivity_eq: ensures `result == true`: proved
-summary: 72 proved, 0 failed, 0 unknown
+concat_origin_chain_transitivity_eq: ensures `result == true`: proved
+concat_origin_double_chain_eq: ensures `result == true`: proved
+concat_origin_mixed_chain_eq: ensures `result == true`: proved
+summary: 75 proved, 0 failed, 0 unknown

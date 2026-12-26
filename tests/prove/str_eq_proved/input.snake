@@ -362,6 +362,25 @@ def concat_origin_transitivity_eq(s: Str, t: Str, u: Str, v: Str) -> Bool:
     ensures result == True
     return s + t == v
 
+def concat_origin_chain_transitivity_eq(s: Str, t: Str, u: Str, v: Str, w: Str) -> Bool:
+    requires s + t == u + v
+    requires u + v == w
+    ensures result == True
+    return s + t == w
+
+def concat_origin_double_chain_eq(s: Str, t: Str, u: Str, v: Str, w: Str, x: Str) -> Bool:
+    requires s + t == u + v
+    requires u + v == w + x
+    ensures result == True
+    return s + t == w + x
+
+def concat_origin_mixed_chain_eq(s: Str, t: Str, u: Str, v: Str, w: Str, x: Str) -> Bool:
+    requires s + t == u + v
+    requires u + v == w
+    requires w == x
+    ensures result == True
+    return s + t == x
+
 def main():
     print(literal_eq())
     print(literal_ne())
@@ -435,3 +454,6 @@ def main():
     print(concat_congruence_multi_eq("a", "a", "a"))
     print(concat_congruence_suffix_eq("a", "a"))
     print(concat_origin_transitivity_eq("a", "b", "ab", "ab"))
+    print(concat_origin_chain_transitivity_eq("a", "b", "ab", "c", "abc"))
+    print(concat_origin_double_chain_eq("a", "b", "ab", "c", "a", "bc"))
+    print(concat_origin_mixed_chain_eq("a", "b", "ab", "c", "abc", "abc"))

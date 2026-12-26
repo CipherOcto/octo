@@ -1,0 +1,9 @@
+def id[T](x: T) -> T:
+    return x
+
+def choose[T](a: T, b: T) -> T:
+    return id(a)
+
+def main():
+    print(id(1))
+    print(choose(2, 3))

@@ -1,0 +1,5 @@
+def pair[T, T](a: T, b: T) -> T:
+    return a
+
+def main():
+    print(0)

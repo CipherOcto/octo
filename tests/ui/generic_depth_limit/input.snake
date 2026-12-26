@@ -1,0 +1,5 @@
+def grow[T](x: Option[T]) -> Int:
+    return grow(Some(x))
+
+def main():
+    print(grow(Some(1)))

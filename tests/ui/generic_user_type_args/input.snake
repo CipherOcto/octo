@@ -1,0 +1,8 @@
+struct Box:
+    v: Int
+
+def take(b: Box[Int]) -> Int:
+    return b.v
+
+def main():
+    return

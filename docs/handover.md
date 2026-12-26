@@ -67,10 +67,11 @@ development tooling `snake-dev` (D105), and the generics/meta-programming
 current-state and forward-engineering record (D106), the post-M4
 direction review (D107), the typed textual LLVM IR substrate plus
 Clang/LLVM version/feature gate (D108), and named modules with explicit
-`pub` visibility and stable symbol mangling (D109), and separate compilation
-with module object caching for multi-module native executables (D110).**
+`pub` visibility and stable symbol mangling (D109), separate compilation
+with module object caching for multi-module native executables (D110), and
+generic functions with monomorphization (D111).**
 The Clang 20/23 legs were last re-measured green on the Ubuntu 20.04 host
-after D110 with `clang-20` 20.1.8 / `clang-23` 23.1.9 from apt.llvm.org focal
+after D111 with `clang-20` 20.1.8 / `clang-23` 23.1.9 from apt.llvm.org focal
 and the same full workspace suite (`./scripts/ci.sh clang-20 clang-23`); see
 `docs/ci-matrix.md`.
 The compiler handles the core typed
@@ -93,11 +94,12 @@ host-compatible runtime archive, and native Rust ABI interop through
 from the same textual IR (`--library --target wasm32-unknown-unknown`). It
 compiles natively via textual LLVM IR and also runs on a MIR trace/oracle
 interpreter. See `docs/decisions.md` for the decision audit trail
-(D001–D110). Repository invariants are checked by the std-only `snake-dev`
-workspace tool (`refresh`, `counts`, `audit`; D105). User-defined generics and
-monomorphization are an unscheduled future goal with modules ordered before
-them (D106/D107); language-level meta-programming is a gated future direction
-with no syntax/evaluator until a new decision (D107).
+(D001–D111). Repository invariants are checked by the std-only `snake-dev`
+workspace tool (`refresh`, `counts`, `audit`; D105). Top-level generic
+functions with monomorphization are implemented in D111; generic
+structs/enums/methods and traits remain future work (D106/D107).
+Language-level meta-programming is a gated future direction with no
+syntax/evaluator until a new decision (D107).
 
 ## Where we left off
 
@@ -1232,26 +1234,30 @@ typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
 
 ### Generics and meta-programming status (D106)
 
-- **Generics today:** only built-in `List[T]`, `Option[T]`, and `Result[T, E]`
-  work end-to-end. The parser accepts generic-shaped `Name[args]` annotations,
-  but `Ty` is a closed enum (`crates/compiler/src/hir.rs`) and the resolver
-  accepts only those three built-ins with fixed arity; user struct/enum type
-  arguments report “type `X` does not take type arguments” with the
-  “user-defined generic types are not supported yet” hint
-  (`crates/compiler/src/resolve.rs`). There are no type parameters, bounds/
-  traits, substitution, or monomorphization pass. Existing generic-rejection
-  and arity diagnostics have no dedicated UI/resolver fixture yet.
+- **Generics today:** built-in `List[T]`, `Option[T]`, and `Result[T, E]`
+  plus top-level generic functions (`def f[T](...)`, D111) work end-to-end.
+  Generic templates are checked with `Ty::Param`, then monomorphized at the
+  end of resolution in `crates/compiler/src/mono.rs` into concrete HIR with
+  reusable `name[Type, ...]` functions and `<template_symbol>__<mangle>`
+  symbols (depth 16 / 256 instances). Generic structs/enums/methods/
+  associated functions, explicit call-site type arguments, and trait bounds
+  remain deferred; user struct/enum type arguments still report “type `X`
+  does not take type arguments” with the “generic structs and enums are not
+  supported yet” hint (`crates/compiler/src/resolve.rs`). UI/resolver
+  fixtures cover generic method/export/main/duplicate/conflict/uninferable/
+  depth/ABI rejection plus exact IR symbols.
 - **Meta-programming today:** no language-level macros, `comptime`/const
   evaluation, reflection, derives, or syntax extensions; this remains a
   prototype non-goal. `snake-dev` (D105) is repository development tooling,
   not user meta-programming; `docs/research-notes.md` has no craftkit/meta
   section and D105 is the recorded survey outcome.
-- **Future goal (unscheduled):** user-defined generics with monomorphization
-  (first decision must settle syntax/type parameters, trait/bound policy,
-  monomorphization limits, ownership/operator/method behavior, interpreter/
-  proof-lite behavior, ABI rules, and stage tests). Language-level
-  meta-programming remains non-goal unless a new decision chooses a bounded
-  mechanism; keep repository automation in `snake-dev`.
+- **Future goal:** generic structs/enums/methods/associated functions,
+  explicit call-site type arguments, and traits/bounds (the first slice of
+  top-level generic functions and monomorphization is D111; later slices need
+  their own decisions covering inference/substitution, ownership/operator/
+  method behavior, interpreter/proof-lite behavior, ABI rules, and tests).
+  Language-level meta-programming remains non-goal unless a new decision
+  chooses a bounded mechanism; keep repository automation in `snake-dev`.
 - **Forward-engineering guardrails (avoid wasted effort):** centralize
   type/ABI classification (shared `Ty` helpers or one table; consolidate the
   duplicated `resolve.rs`/`llvm_ir.rs` ABI predicates when that path is next
@@ -1279,7 +1285,8 @@ typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
 - **After the substrate:** (1) named modules/separate compilation with stable
   symbol identity/mangling, visibility/imports, and module object caching
   (implemented in D109/D110); (2) user-defined generics and monomorphization
-  under D106 (not started; needs its own decision).
+  under D106 (first slice implemented in D111; generic structs/enums/methods
+  and traits remain).
 - **Meta-programming:** tracked as a gated future direction, not an
   implemented feature. Prerequisites include module/stable declaration
   identities, a deterministic budgeted/capability-limited typed evaluator,
@@ -1291,11 +1298,12 @@ typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
   public context interfaces require measured total-token/task evidence and
   a new decision; repository automation stays in `snake-dev`.
 - **Next action:** the typed textual LLVM IR substrate was implemented in
-  D108, named modules/visibility/stable symbols in D109, and separate
-  compilation with module object caching for multi-module native executables
-  in D110 (see below). The next D107 slice is user-defined generics and
-  monomorphization under D106; it needs its own recorded decision and tests.
-  Do not start generics/meta-programming without their own decisions.
+  D108, named modules/visibility/stable symbols in D109, separate compilation
+  with module object caching for multi-module native executables in D110, and
+  generic functions with monomorphization in D111 (see below). Remaining
+  generics work (generic structs/enums/methods, traits) and staged
+  meta-programming need their own recorded decisions and tests. Do not start
+  them without those decisions.
 
 ### Typed textual LLVM IR substrate (D108)
 
@@ -1400,6 +1408,34 @@ typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
   generated Rust crates, and `emit`; dependency-graph invalidation beyond
   content-addressed per-module IR; qualified module call syntax;
   re-exports/globs/aliases; field-level visibility; per-module type identity.
+
+### Generic functions and monomorphization (D111)
+
+- **Surface:** top-level `def f[T](...)` / `def pair[A, B](...)` type
+  parameters; validation rejects duplicate/conflicting names and generic
+  methods/exports/`main`; generic structs/enums remain parser/type-rejected.
+  Type parameters substitute through parameter/return/local annotations and
+  nested built-ins. Calls infer from value/ref arguments and expected result
+  type; uninferable calls and conflicts diagnose at the call site.
+- **Compiler:** resolver type-checks generic bodies with `Ty::Param`;
+  `crates/compiler/src/mono.rs` runs at the end of resolution, substitutes
+  templates, rebuilds calls, reuses instances by `(template, type_args)`,
+  and emits concrete HIR only (`name[Type, ...]`, symbol
+  `<template_symbol>__<I|B|S|N|L...|O...|R...|S<len>_<name>|E<len>_<name>>`).
+  Budgets are 16 nested levels and 256 instances per program. D110 module
+  prefixes are preserved; instances stay in their defining module and cannot
+  be exported. Borrow/drop/MIR/interpreter/proof-lite/LLVM consume concrete
+  HIR unchanged; contract clause spans/text stay from the template.
+- **Fixtures/tests:** parser/resolver unit tests (96 total compiler tests),
+  UI diagnostics `generic_method`, `generic_export`, `generic_main`,
+  `generic_duplicate_param`, `generic_uninferable`,
+  `generic_argument_conflict`, `generic_unknown_type_param`,
+  `generic_depth_limit`, `generic_user_type_args`, exact IR snapshot
+  `ir_generics`; run `generic_functions`/`generic_modules`, oracle
+  `generic_functions`, trace `generic_functions`, prove `generic_contract`.
+- **Deferred:** generic structs/enums/methods/associated functions, explicit
+  call-site type arguments, traits/bounds, generic operators on substituted
+  types, and generic C/native ABI signatures.
 
 ### M3 additions
 
@@ -1522,27 +1558,28 @@ the block by hand. `snake-dev audit` fails when it is stale.
 <!-- snake-dev counts begin -->
 | fact | count |
 |---|---|
-| compiler unit tests | 93 |
-| UI cases | 106 |
-| run cases | 21 |
-| oracle cases | 35 |
-| trace cases | 19 |
-| prove cases | 96 |
+| compiler unit tests | 96 |
+| UI cases | 116 |
+| run cases | 23 |
+| oracle cases | 36 |
+| trace cases | 20 |
+| prove cases | 97 |
 | wasm C exports | 32 |
 <!-- snake-dev counts end -->
 
-Measured (2026-12-26, current D110 suite): `cargo test --workspace` passes 93
+Measured (2026-12-26, current D111 suite): `cargo test --workspace` passes 96
 compiler unit tests, 2 `snake-dev` unit tests, 4 `snake-dev` integration
 tests, 5 `interop.rs` tests, 2 `rust_to_snake.rs` tests, 3
 `rust_native.rs` tests, 3 `wasm.rs` tests, 5 `cache.rs` tests, 2 `modules.rs`
 tests, 6 `strip.rs` tests, 5 `manifest.rs` tests, 7 `fmt.rs` tests, 7 CLI
-`m0.rs` tests, 1 oracle suite test (35 cases), 1 trace suite test (19 cases),
-1 prove suite test (96 cases; `str_eq_proved` 84 proved, `str_eq_unknown` 12
+`m0.rs` tests, 1 oracle suite test (36 cases), 1 trace suite test (20 cases),
+1 prove suite test (97 cases; `str_eq_proved` 85 proved, `str_eq_unknown` 12
 unknown, `str_eq_failed` 11 failed), and 5 test-runner tests (2 golden cases
 plus `--list`/`-k`/no-match/usage coverage); `cargo fmt --all -- --check` is
-clean. Fixtures: 106 UI cases (including D109 module visibility diagnostics
-and the `ir_modules` exact IR snapshot), 21 run cases (including
-`modules_public`),
+clean. Fixtures: 116 UI cases (including D109 module visibility diagnostics,
+D111 generic diagnostics, and the `ir_modules`/`ir_generics` exact IR
+snapshots), 23 run cases (including `modules_public` and D111
+`generic_functions`/`generic_modules`),
 native snake->Rust interop goldens
 (including the two-bridge fixture and D036/D095/D097 list transfers), Rust->snake
 host/IR fixtures under `tests/rust_to_snake/` (including
@@ -1564,7 +1601,7 @@ assertions); recorded timings (2026-12-25, debug binary, 9 samples on
 build/run ~81/83 ms, warm build/run ~18 ms (see `docs/benchmarks.md`). No
 performance budgets are enforced. The Clang/LLVM matrix measured green on the
 Ubuntu 20.04 host with `clang-19` 19.1.7, `clang-20` 20.1.8, and `clang-23`
-23.1.9 (current D110 suite; earlier container legs through D099 — see
+23.1.9 (current D111 suite; earlier container legs through D099 — see
 `docs/ci-matrix.md`);
 `.github/workflows/ci.yml` was linted with `actionlint 1.7.7`
 and has not run on a hosted GitHub remote (none configured) — see
@@ -1936,15 +1973,18 @@ scalar C-ABI `Result[ok, err]` (D103), and affine C-ABI `Result[Str, Str]`
 (D104), the repository development tool (D105), the generics/
 meta-programming status record (D106), the post-M4 direction review
 (D107), the typed textual LLVM IR substrate and Clang gate (D108),
-named modules/visibility/stable symbols (D109), and separate
-compilation/module object caching for multi-module native executables (D110).
+named modules/visibility/stable symbols (D109), separate
+compilation/module object caching for multi-module native executables (D110),
+and generic functions with monomorphization (D111).
 D107 sets the order; its first slice, the typed textual LLVM IR substrate
 (separate lowering/printer, centralized C/Rust ABI classification, and
 Clang/LLVM version/feature gate), is implemented in D108; its second slice
 (named modules/visibility/stable symbols) in D109 and its module object
-cache/separate-compilation completion in D110. Next are user-defined
-generics/monomorphization (D106), with staged meta-programming as a gated
-future direction behind its own decision and measurement gate. Re-run `./scripts/ci.sh` after changes;
+cache/separate-compilation completion in D110; generic functions and
+monomorphization are implemented in D111. Next are wider generics
+(generic structs/enums/methods, traits) and staged meta-programming as
+gated future directions behind their own decisions and measurement gate.
+Re-run `./scripts/ci.sh` after changes;
 keep separate compilation/object caching for libraries,
 wasm32, generated crates, and `emit` deferred until its own decision. The freestanding wasm32 exporter
 is done (D029): keep it library mode/zero-import unless a new decision extends
@@ -1953,7 +1993,7 @@ reporting intact. Rust interop is at M3.5–M3.8 (D016–D028, D036, D095, D097,
 silently widen its ABI or automate Cargo without a new recorded decision and
 tests. The native Rust ABI stays pinned to the measured rustc profile until a
 new decision says otherwise. Pick the next slice from the deferred list
-below, record a new decision (D111+) with tests, and update
+below, record a new decision (D112+) with tests, and update
 design/plan/handover in the same change.
 
 ## Deferred items
@@ -1961,8 +2001,8 @@ design/plan/handover in the same change.
 - Closures; traits, reverse in-place/unary operator methods, field/list-element
   targets for overloaded compound operators, short-circuit forward user
   `and`/`or` (reverse Bool short-circuit is D084/D087), or overloading built-in
-  types, tuple/pattern destructuring, and user
-  generics (D037–D085). Proof-lite still treats symbolic-index element paths,
+  types, tuple/pattern destructuring, and wider
+  user generics beyond D111 generic functions (D037–D085, D111). Proof-lite still treats symbolic-index element paths,
   paths deeper than four steps, per-step indices `>= 256`, base indices
   `>= 4096`, recursive/over-budget shapes, match scrutinees on calls, enum
   equality/discriminant inspection, symbolic-index places, unknown-content
@@ -1979,8 +2019,10 @@ design/plan/handover in the same change.
   version/feature gate were completed in D108; named modules, explicit `pub`
   visibility, and stable symbol mangling in D109; separate compilation and
   module object caching for multi-module native executables in D110).
-- User-defined generics and monomorphization (unscheduled future goal with
-  status/guardrails in D106; ordered after modules by D107).
+- Wider user-defined generics and monomorphization (D111 implements top-level
+  generic functions; generic structs/enums/methods/associated functions,
+  explicit call-site type arguments, and traits/bounds remain future work with
+  D106 guardrails).
 - Language-level meta-programming (macros/`comptime`/reflection/derives/
   syntax extensions) is a gated future direction (D107: typed staged
   evaluator, hygiene/provenance, budgets/capabilities, expansion inspection,

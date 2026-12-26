@@ -26,6 +26,7 @@ use crate::diag::{Code, Diagnostic, Span};
 use crate::hir::{
     self, BinOp, Callee, ExternId, FunctionId, LocalId, LocalKind, Ty, TypeDefs, UnaryOp,
 };
+use crate::mono::{monomorphize, unify_pattern};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ParamMode {
@@ -42,10 +43,12 @@ struct ParamSig {
     span: Span,
 }
 
+#[derive(Clone)]
 struct FuncSig {
     name: String,
     params: Vec<ParamSig>,
     ret_ty: Ty,
+    type_params: Vec<String>,
     name_span: Span,
     ret_span: Option<Span>,
 }
@@ -164,7 +167,7 @@ fn exposed_private_type(ty: &Ty, type_info: &HashMap<String, TypeInfo>) -> Optio
         Ty::Result(ok, err) => {
             exposed_private_type(ok, type_info).or_else(|| exposed_private_type(err, type_info))
         }
-        Ty::Int | Ty::Bool | Ty::Str | Ty::None => None,
+        Ty::Int | Ty::Bool | Ty::Str | Ty::None | Ty::Param(_) => None,
     }
 }
 
@@ -387,8 +390,66 @@ pub fn resolve_modules(
         .collect();
     let mut method_names: HashSet<(String, String)> = HashSet::new();
     for (index, &(function, module_idx)) in all_functions.iter().enumerate() {
+        if !function.type_params.is_empty() {
+            let mut seen_type_params = HashSet::new();
+            for tp in &function.type_params {
+                if !seen_type_params.insert(tp.name.clone()) {
+                    diags.push(
+                        Diagnostic::new(
+                            Code::Name,
+                            tp.span,
+                            format!("duplicate type parameter `{}`", tp.name),
+                        )
+                        .with_hint("type parameter names must be unique within a declaration"),
+                    );
+                    accepted_functions[index] = false;
+                } else if reserved.contains(tp.name.as_str()) || type_info.contains_key(&tp.name) {
+                    diags.push(
+                        Diagnostic::new(
+                            Code::Name,
+                            tp.span,
+                            format!(
+                                "type parameter `{}` conflicts with a built-in or user type name",
+                                tp.name
+                            ),
+                        )
+                        .with_hint("rename the type parameter"),
+                    );
+                    accepted_functions[index] = false;
+                }
+            }
+            if function.method_of.is_some() {
+                diags.push(
+                    Diagnostic::new(
+                        Code::Name,
+                        function.name_span,
+                        format!("generic method `{}` is not supported yet", function.name),
+                    )
+                    .with_hint("declare a generic top-level function instead"),
+                );
+                accepted_functions[index] = false;
+            }
+            if let Some(export) = &function.export {
+                diags.push(
+                    Diagnostic::new(
+                        Code::Extern,
+                        export.span,
+                        format!("exported function `{}` cannot be generic", function.name),
+                    )
+                    .with_hint("export a concrete wrapper that calls a generic instance"),
+                );
+                accepted_functions[index] = false;
+            }
+            if function.name == "main" {
+                diags.push(
+                    Diagnostic::new(Code::Name, function.name_span, "`main` cannot be generic")
+                        .with_hint("remove the type parameters from `main`"),
+                );
+                accepted_functions[index] = false;
+            }
+        }
         if let Some(owner) = &function.method_of {
-            let mut accepted = true;
+            let mut accepted = accepted_functions[index];
             match type_info.get(owner) {
                 None => {
                     diags.push(
@@ -507,7 +568,7 @@ pub fn resolve_modules(
             continue;
         }
 
-        let mut accepted = true;
+        let mut accepted = accepted_functions[index];
         if !check_reserved(&function.name, function.name_span, &mut diags) {
             accepted = false;
         }
@@ -798,6 +859,7 @@ pub fn resolve_modules(
 
     // Resolve struct and enum definitions using the declaring module's
     // visible types; public types may not expose private user types.
+    let empty_type_params: HashMap<String, Ty> = HashMap::new();
     let mut structs: Vec<hir::StructDef> = Vec::new();
     let mut struct_spans: HashMap<String, Span> = HashMap::new();
     for &(decl, module_idx) in &accepted_structs {
@@ -821,6 +883,7 @@ pub fn resolve_modules(
                 false,
                 &scope.struct_names,
                 &scope.enum_names,
+                &empty_type_params,
                 &mut diags,
             );
             if ty == Ty::None {
@@ -886,6 +949,7 @@ pub fn resolve_modules(
                     false,
                     &scope.struct_names,
                     &scope.enum_names,
+                    &empty_type_params,
                     &mut diags,
                 );
                 if ty == Ty::None {
@@ -941,21 +1005,28 @@ pub fn resolve_modules(
     let mut associated_by_key: HashMap<(String, String), FunctionId> = HashMap::new();
     for (index, &(function, module_idx)) in all_functions.iter().enumerate() {
         let scope = &scopes[module_idx];
+        let type_params_map: HashMap<String, Ty> = function
+            .type_params
+            .iter()
+            .map(|tp| (tp.name.clone(), Ty::Param(tp.name.clone())))
+            .collect();
         let ret_ty = match &function.ret {
             Some(ann) => resolve_type_ann(
                 ann,
                 false,
                 &scope.struct_names,
                 &scope.enum_names,
+                &type_params_map,
                 &mut diags,
             ),
             None => Ty::None,
         };
-        let exported = function.export.is_some();
-        let rust_export = function
-            .export
-            .as_ref()
-            .is_some_and(|export| export.abi == "Rust");
+        let exported = function.export.is_some() && function.type_params.is_empty();
+        let rust_export = exported
+            && function
+                .export
+                .as_ref()
+                .is_some_and(|export| export.abi == "Rust");
         let ret_span = function
             .ret
             .as_ref()
@@ -998,6 +1069,7 @@ pub fn resolve_modules(
                 &param.ty,
                 &scope.struct_names,
                 &scope.enum_names,
+                &type_params_map,
                 &mut diags,
             );
             if exported {
@@ -1158,6 +1230,11 @@ pub fn resolve_modules(
             name: function.name.clone(),
             params,
             ret_ty,
+            type_params: function
+                .type_params
+                .iter()
+                .map(|tp| tp.name.clone())
+                .collect(),
             name_span: function.name_span,
             ret_span: function.ret.as_ref().map(|ann| ann.span),
         });
@@ -1175,6 +1252,7 @@ pub fn resolve_modules(
                 false,
                 &scope.struct_names,
                 &scope.enum_names,
+                &empty_type_params,
                 &mut diags,
             ),
             None => Ty::None,
@@ -1222,6 +1300,7 @@ pub fn resolve_modules(
                 &param.ty,
                 &scope.struct_names,
                 &scope.enum_names,
+                &empty_type_params,
                 &mut diags,
             );
             if mode != ParamMode::Value {
@@ -1388,6 +1467,11 @@ pub fn resolve_modules(
         let sig = &sigs[index];
         let scope = &scopes[module_idx];
         let diagnostics_before = diags.len();
+        let type_params_map: HashMap<String, Ty> = function
+            .type_params
+            .iter()
+            .map(|tp| (tp.name.clone(), Ty::Param(tp.name.clone())))
+            .collect();
         let mut ctx = FnCtx {
             ret_ty: sig.ret_ty.clone(),
             locals: Vec::new(),
@@ -1404,6 +1488,7 @@ pub fn resolve_modules(
             defs,
             struct_names: &scope.struct_names,
             enum_names: &scope.enum_names,
+            type_params: type_params_map,
             in_ensures: false,
             has_result: false,
         };
@@ -1508,6 +1593,11 @@ pub fn resolve_modules(
             name: function.name.clone(),
             module: module_names[module_idx].to_string(),
             symbol: function_symbols[index].clone(),
+            type_params: function
+                .type_params
+                .iter()
+                .map(|tp| tp.name.clone())
+                .collect(),
             export_abi: function.export.as_ref().map(|spec| spec.abi.clone()),
             params: param_ids,
             ret_ty: sig.ret_ty.clone(),
@@ -1532,6 +1622,7 @@ pub fn resolve_modules(
             name: "main".to_string(),
             module: entry_module_name.clone(),
             symbol,
+            type_params: Vec::new(),
             export_abi: None,
             params: Vec::new(),
             ret_ty: Ty::None,
@@ -1576,6 +1667,7 @@ pub fn resolve_modules(
             defs,
             struct_names: &entry_scope.struct_names,
             enum_names: &entry_scope.enum_names,
+            type_params: HashMap::new(),
             in_ensures: false,
             has_result: false,
         };
@@ -1593,6 +1685,7 @@ pub fn resolve_modules(
             name: format!("__snake_test_{index}"),
             module: entry_module_name.clone(),
             symbol,
+            type_params: Vec::new(),
             export_abi: None,
             params: Vec::new(),
             ret_ty: Ty::None,
@@ -1629,7 +1722,7 @@ pub fn resolve_modules(
         .collect();
 
     if diags.is_empty() {
-        Ok(hir::Program {
+        let program = hir::Program {
             sources: sources.to_vec(),
             structs,
             enums,
@@ -1637,6 +1730,10 @@ pub fn resolve_modules(
             externs: hir_externs,
             main: main_id,
             tests: hir_tests,
+        };
+        monomorphize(program).map_err(|mut errors| {
+            errors.sort_by_key(|d| (d.span, d.code.as_str()));
+            errors
         })
     } else {
         diags.sort_by_key(|d| (d.span, d.code.as_str()));
@@ -1666,6 +1763,7 @@ struct FnCtx<'a> {
     defs: TypeDefs<'a>,
     struct_names: &'a HashSet<String>,
     enum_names: &'a HashSet<String>,
+    type_params: HashMap<String, Ty>,
     in_ensures: bool,
     has_result: bool,
 }
@@ -1777,6 +1875,7 @@ impl<'a> FnCtx<'a> {
                         false,
                         self.struct_names,
                         self.enum_names,
+                        &self.type_params,
                         self.diags,
                     );
                     if ty == Ty::None {
@@ -4486,6 +4585,9 @@ impl<'a> FnCtx<'a> {
             );
             return None;
         };
+        if !self.sigs[id as usize].type_params.is_empty() {
+            return self.resolve_generic_call(id, call, expected);
+        }
         let sig = &self.sigs[id as usize];
         if sig.params.len() != call.args.len() {
             for arg in &call.args {
@@ -4516,6 +4618,170 @@ impl<'a> FnCtx<'a> {
                 args,
             },
             ty: sig.ret_ty.clone(),
+            span: call.span,
+        })
+    }
+
+    fn resolve_generic_call(
+        &mut self,
+        id: FunctionId,
+        call: &ast::Call,
+        expected: Option<&Ty>,
+    ) -> Option<hir::Expr> {
+        let sig = self.sigs[id as usize].clone();
+        if sig.params.len() != call.args.len() {
+            for arg in &call.args {
+                let _ = self.resolve_expr(arg, None);
+            }
+            self.diags.push(
+                Diagnostic::new(
+                    Code::Type,
+                    call.callee_span,
+                    format!(
+                        "function `{}` expects {} arguments, found {}",
+                        call.callee,
+                        sig.params.len(),
+                        call.args.len()
+                    ),
+                )
+                .with_hint("arguments are never optional"),
+            );
+            return None;
+        }
+        let mut subst: HashMap<String, Ty> = HashMap::new();
+        if let Some(expected) = expected {
+            let mut trial = subst.clone();
+            if unify_pattern(&sig.ret_ty, expected, &mut trial).is_ok() {
+                subst = trial;
+            }
+        }
+        let mut args = Vec::with_capacity(call.args.len());
+        for (arg_ast, param) in call.args.iter().zip(&sig.params) {
+            match param.mode {
+                ParamMode::Value => {
+                    let partial = param.ty.substitute(&subst);
+                    let arg_expected = if partial.contains_param() {
+                        None
+                    } else {
+                        Some(&partial)
+                    };
+                    let expr = self.resolve_expr(arg_ast, arg_expected)?;
+                    let mut trial = subst.clone();
+                    if unify_pattern(&param.ty, &expr.ty, &mut trial).is_err() {
+                        let expected_ty = param.ty.substitute(&subst);
+                        self.diags.push(
+                            Diagnostic::new(
+                                Code::Type,
+                                expr.span,
+                                format!(
+                                    "argument of `{}` must be `{}`, found `{}`",
+                                    call.callee,
+                                    expected_ty.display(),
+                                    expr.ty.display()
+                                ),
+                            )
+                            .with_hint("no implicit conversions"),
+                        );
+                        return None;
+                    }
+                    subst = trial;
+                    args.push(expr);
+                }
+                ParamMode::Ref | ParamMode::MutRef => {
+                    let Expr::Ident(name, span) = arg_ast else {
+                        self.diags.push(
+                            Diagnostic::new(
+                                Code::Type,
+                                arg_ast.span(),
+                                format!(
+                                    "parameter `{}` of `{}` is a reference; pass a variable",
+                                    param.name, call.callee
+                                ),
+                            )
+                            .with_hint("bind the value to a variable and pass it"),
+                        );
+                        return None;
+                    };
+                    let Some(local_id) = self.lookup(name) else {
+                        self.diags.push(
+                            Diagnostic::new(
+                                Code::Name,
+                                *span,
+                                format!("unknown variable `{name}`"),
+                            )
+                            .with_hint("assign to it before using it as a reference"),
+                        );
+                        return None;
+                    };
+                    let local = &self.locals[local_id as usize];
+                    let local_ty = local.ty.clone();
+                    let mut trial = subst.clone();
+                    if unify_pattern(&param.ty, &local_ty, &mut trial).is_err() {
+                        let expected_ty = param.ty.substitute(&subst);
+                        self.diags.push(
+                            Diagnostic::new(
+                                Code::Type,
+                                *span,
+                                format!(
+                                    "argument of `{}` must be `{}`, found `{}`",
+                                    call.callee,
+                                    expected_ty.display(),
+                                    local_ty.display()
+                                ),
+                            )
+                            .with_hint("no implicit conversions"),
+                        );
+                        return None;
+                    }
+                    if param.mode == ParamMode::MutRef
+                        && matches!(local.kind, LocalKind::ParamRef { mutable: false })
+                    {
+                        self.diags.push(
+                            Diagnostic::new(
+                                Code::Ownership,
+                                *span,
+                                format!(
+                                    "cannot pass `{name}` as `mut ref`: it is an immutable reference"
+                                ),
+                            )
+                            .with_hint("declare the parameter as `mut ref`"),
+                        );
+                        return None;
+                    }
+                    subst = trial;
+                    args.push(hir::Expr {
+                        kind: hir::ExprKind::Local(local_id),
+                        ty: local_ty,
+                        span: *span,
+                    });
+                }
+            }
+        }
+        for type_param in &sig.type_params {
+            if !subst.contains_key(type_param) {
+                self.diags.push(
+                    Diagnostic::new(
+                        Code::Name,
+                        call.callee_span,
+                        format!(
+                            "cannot infer type parameter `{type_param}` for generic function `{}`",
+                            call.callee
+                        ),
+                    )
+                    .with_hint(format!(
+                        "pass an argument whose type determines `{type_param}` or annotate the result type"
+                    )),
+                );
+                return None;
+            }
+        }
+        let ret_ty = sig.ret_ty.substitute(&subst);
+        Some(hir::Expr {
+            kind: hir::ExprKind::Call {
+                callee: Callee::Function(id),
+                args,
+            },
+            ty: ret_ty,
             span: call.span,
         })
     }
@@ -4652,6 +4918,7 @@ fn resolve_param_type(
     ann: &TypeAnn,
     struct_names: &HashSet<String>,
     enum_names: &HashSet<String>,
+    type_params: &HashMap<String, Ty>,
     diags: &mut Vec<Diagnostic>,
 ) -> (Ty, ParamMode) {
     if let TypeAnnKind::Ref { mutable, inner } = &ann.kind {
@@ -4665,7 +4932,7 @@ fn resolve_param_type(
                 .with_hint("use a single `ref T` or `mut ref T` parameter"),
             );
         }
-        let ty = resolve_type_ann(inner, false, struct_names, enum_names, diags);
+        let ty = resolve_type_ann(inner, false, struct_names, enum_names, type_params, diags);
         let mode = if *mutable {
             ParamMode::MutRef
         } else {
@@ -4674,7 +4941,7 @@ fn resolve_param_type(
         (ty, mode)
     } else {
         (
-            resolve_type_ann(ann, false, struct_names, enum_names, diags),
+            resolve_type_ann(ann, false, struct_names, enum_names, type_params, diags),
             ParamMode::Value,
         )
     }
@@ -4685,6 +4952,7 @@ fn resolve_type_ann(
     allow_ref: bool,
     struct_names: &HashSet<String>,
     enum_names: &HashSet<String>,
+    type_params: &HashMap<String, Ty>,
     diags: &mut Vec<Diagnostic>,
 ) -> Ty {
     match &ann.kind {
@@ -4733,6 +5001,7 @@ fn resolve_type_ann(
                 );
                 Ty::Int
             }
+            other if type_params.contains_key(other) => type_params[other].clone(),
             other if struct_names.contains(other) => Ty::Struct(other.to_string()),
             other if enum_names.contains(other) => Ty::Enum(other.to_string()),
             other => {
@@ -4752,7 +5021,7 @@ fn resolve_type_ann(
         TypeAnnKind::Generic { name, args } => {
             let mut resolved = Vec::new();
             for arg in args {
-                let ty = resolve_type_ann(arg, false, struct_names, enum_names, diags);
+                let ty = resolve_type_ann(arg, false, struct_names, enum_names, type_params, diags);
                 if ty == Ty::None {
                     diags.push(
                         Diagnostic::new(
@@ -4822,6 +5091,17 @@ fn resolve_type_ann(
                         _ => Ty::None,
                     }
                 }
+                other if type_params.contains_key(other) => {
+                    diags.push(
+                        Diagnostic::new(
+                            Code::Type,
+                            ann.span,
+                            format!("type parameter `{other}` does not take type arguments"),
+                        )
+                        .with_hint("remove the `[...]`"),
+                    );
+                    type_params[other].clone()
+                }
                 other if struct_names.contains(other) || enum_names.contains(other) => {
                     diags.push(
                         Diagnostic::new(
@@ -4829,7 +5109,7 @@ fn resolve_type_ann(
                             ann.span,
                             format!("type `{other}` does not take type arguments"),
                         )
-                        .with_hint("user-defined generic types are not supported yet"),
+                        .with_hint("generic structs and enums are not supported yet"),
                     );
                     if struct_names.contains(other) {
                         Ty::Struct(other.to_string())
@@ -4848,7 +5128,8 @@ fn resolve_type_ann(
         }
         TypeAnnKind::Ref { mutable, inner } => {
             if allow_ref {
-                let inner_ty = resolve_type_ann(inner, false, struct_names, enum_names, diags);
+                let inner_ty =
+                    resolve_type_ann(inner, false, struct_names, enum_names, type_params, diags);
                 return inner_ty;
             }
             diags.push(
@@ -4862,7 +5143,7 @@ fn resolve_type_ann(
                 )
                 .with_hint("references cannot be stored, returned, or used in fields/elements"),
             );
-            resolve_type_ann(inner, false, struct_names, enum_names, diags)
+            resolve_type_ann(inner, false, struct_names, enum_names, type_params, diags)
         }
     }
 }
@@ -4944,7 +5225,7 @@ fn check_type_cycles(
                     diags,
                 );
             }
-            Ty::Int | Ty::Bool | Ty::Str | Ty::None => {}
+            Ty::Int | Ty::Bool | Ty::Str | Ty::None | Ty::Param(_) => {}
         }
     }
 
@@ -7120,6 +7401,68 @@ mod tests {
             d.code == Code::Type
                 && d.message
                     .contains("operator `==` method `Point.op_eq` must return `Bool`")
+        }));
+    }
+
+    #[test]
+    fn monomorphizes_generic_functions_and_reuses_instances() {
+        let hir = resolve_str(
+            "struct Point:\n    x: Int\n    y: Int\n\ndef id[T](x: T) -> T:\n    return x\n\ndef pair[A, B](a: A, b: B) -> B:\n    return b\n\ndef nothing[T]() -> Option[T]:\n    return None\n\ndef first[T](xs: List[T]) -> T:\n    return xs[0]\n\ndef main():\n    print(id(1))\n    print(id(True))\n    print(id(2))\n    print(pair(1, 2))\n    print(first([3, 4]))\n    p = first([Point(1, 2), Point(3, 4)])\n    print(p.x)\n    o: Option[Int] = nothing()\n    print(0)\n",
+        )
+        .unwrap();
+        assert!(hir.functions.iter().all(|f| f.type_params.is_empty()));
+        let names: (Vec<&str>, Vec<&str>) = hir
+            .functions
+            .iter()
+            .map(|f| (f.name.as_str(), f.symbol.as_str()))
+            .unzip();
+        assert_eq!(names.0.iter().filter(|name| **name == "id[Int]").count(), 1);
+        assert!(names.0.contains(&"id[Bool]"));
+        assert!(names.0.contains(&"pair[Int, Int]"));
+        assert!(names.0.contains(&"first[Int]"));
+        assert!(names.0.contains(&"first[Point]"));
+        assert!(names.0.contains(&"nothing[Int]"));
+        assert!(names.1.contains(&"snake_fn_id__I"));
+        assert!(names.1.contains(&"snake_fn_id__B"));
+        assert!(names.1.contains(&"snake_fn_pair__I__I"));
+        assert!(names.1.contains(&"snake_fn_first__S5_Point"));
+        assert!(names.1.contains(&"snake_fn_nothing__I"));
+        assert_eq!(
+            hir.main,
+            names.0.iter().position(|n| *n == "main").unwrap() as u32
+        );
+    }
+
+    #[test]
+    fn diagnoses_generic_inference_conflicts_and_limits() {
+        let diags = resolve_str(
+            "def same[T](a: T, b: T) -> T:\n    return a\n\ndef main():\n    print(same(1, True))\n",
+        )
+        .unwrap_err();
+        assert!(diags.iter().any(|d| {
+            d.code == Code::Type
+                && d.message
+                    .contains("argument of `same` must be `Int`, found `Bool`")
+        }));
+
+        let diags = resolve_str(
+            "def empty[T]() -> Option[T]:\n    return None\n\ndef main():\n    x = empty()\n    return\n",
+        )
+        .unwrap_err();
+        assert!(diags.iter().any(|d| {
+            d.code == Code::Name
+                && d.message
+                    .contains("cannot infer type parameter `T` for generic function `empty`")
+        }));
+
+        let diags = resolve_str(
+            "def grow[T](x: Option[T]) -> Int:\n    return grow(Some(x))\n\ndef main():\n    print(grow(Some(1)))\n",
+        )
+        .unwrap_err();
+        assert!(diags.iter().any(|d| {
+            d.code == Code::Name
+                && d.message
+                    .contains("generic instantiation depth limit (16) exceeded for `grow`")
         }));
     }
 

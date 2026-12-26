@@ -115,6 +115,8 @@ pub struct Function {
     pub visible: bool,
     /// `Some("Type")` for `def Type.method(...)` declarations (D037).
     pub method_of: Option<String>,
+    /// Optional generic type parameter list (`def id[T](...)`, D111).
+    pub type_params: Vec<TypeParam>,
     pub params: Vec<Param>,
     pub ret: Option<TypeAnn>,
     /// Present for `export "C" def ...` functions; absent for normal ones.
@@ -128,6 +130,12 @@ pub struct Function {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ExportSpec {
     pub abi: String,
+    pub span: Span,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TypeParam {
+    pub name: String,
     pub span: Span,
 }
 

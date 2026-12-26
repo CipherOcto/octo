@@ -336,7 +336,11 @@ Files are modules (`module <name>` or the file stem), and relative imports
 bring only direct `pub` declarations (non-transitively, with stable mangled
 symbols for non-entry modules); `import prelude` loads the embedded snake
 prelude module. Multi-module native executables compile and cache one object
-per code-bearing module (D110). Full decisions are in
+per code-bearing module (D110). Top-level generic functions
+(`def f[T](...)`) infer type arguments from values/references and expected
+results and are monomorphized into concrete functions with stable
+`<template_symbol>__<mangle>` symbols (D111); generic structs/enums/methods
+and traits remain deferred. Full decisions are in
 [docs/decisions.md](docs/decisions.md).
 
 ## Start here
@@ -346,7 +350,7 @@ per code-bearing module (D110). Full decisions are in
    post-M4 directions.
 3. [docs/design.md](docs/design.md) — language, pipeline, toolchain, and
    deliberate non-goals.
-4. [docs/decisions.md](docs/decisions.md) — decision audit trail (D001–D110).
+4. [docs/decisions.md](docs/decisions.md) — decision audit trail (D001–D111).
 5. [docs/plan.md](docs/plan.md) — milestones with exit criteria.
 6. [docs/research-notes.md](docs/research-notes.md) — what was learned from the
    Blood, Rattle, Ahsare, and Rust sibling exploration that shaped the design.

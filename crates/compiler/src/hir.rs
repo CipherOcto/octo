@@ -6,6 +6,8 @@
 //! IDs so the borrow checker and drop lowerer know scope-exit drops without
 //! re-resolving names.
 
+use std::collections::HashMap;
+
 use crate::diag::Span;
 
 pub type LocalId = u32;
@@ -122,6 +124,9 @@ impl<'a> TypeDefs<'a> {
             Ty::Str | Ty::List(_) => false,
             Ty::Option(inner) => self.is_copy(inner),
             Ty::Result(ok, err) => self.is_copy(ok) && self.is_copy(err),
+            // A bare type parameter may be affine at instantiation; template
+            // structural checks treat it conservatively as non-copy.
+            Ty::Param(_) => false,
             Ty::Struct(name) => self
                 .struct_def(name)
                 .map(|def| def.fields.iter().all(|f| self.is_copy(&f.ty)))
@@ -167,6 +172,10 @@ pub struct Function {
     /// Stable LLVM function symbol: entry-module functions keep
     /// `snake_fn_<name>`; other modules use a length-prefixed module name.
     pub symbol: String,
+    /// Ordered generic type parameter names (D111). Non-empty only on
+    /// resolver-stage templates; monomorphization emits concrete functions
+    /// with this list empty.
+    pub type_params: Vec<String>,
     /// `Some("C")` when declared `export "C" def ...`.
     pub export_abi: Option<String>,
     /// Local IDs of parameters, in declaration order.
@@ -222,9 +231,56 @@ pub enum Ty {
     Result(Box<Ty>, Box<Ty>),
     Struct(String),
     Enum(String),
+    /// Generic type parameter placeholder, valid only in resolver-stage
+    /// function templates before monomorphization (D111).
+    Param(String),
 }
 
 impl Ty {
+    /// True when this type contains a resolver-stage generic parameter.
+    pub fn contains_param(&self) -> bool {
+        match self {
+            Ty::Param(_) => true,
+            Ty::List(inner) | Ty::Option(inner) => inner.contains_param(),
+            Ty::Result(ok, err) => ok.contains_param() || err.contains_param(),
+            Ty::Int | Ty::Bool | Ty::Str | Ty::None | Ty::Struct(_) | Ty::Enum(_) => false,
+        }
+    }
+
+    /// Substitute generic type parameters using `subst` (D111).
+    pub fn substitute(&self, subst: &HashMap<String, Ty>) -> Ty {
+        match self {
+            Ty::Param(name) => subst.get(name).cloned().unwrap_or_else(|| self.clone()),
+            Ty::List(inner) => Ty::List(Box::new(inner.substitute(subst))),
+            Ty::Option(inner) => Ty::Option(Box::new(inner.substitute(subst))),
+            Ty::Result(ok, err) => Ty::Result(
+                Box::new(ok.substitute(subst)),
+                Box::new(err.substitute(subst)),
+            ),
+            Ty::Int | Ty::Bool | Ty::Str | Ty::None | Ty::Struct(_) | Ty::Enum(_) => self.clone(),
+        }
+    }
+
+    /// Stable injective type-key encoding used in monomorphized symbols
+    /// (D111). User type names are length-prefixed so concatenation stays
+    /// unambiguous.
+    pub fn mangle_key(&self) -> String {
+        match self {
+            Ty::Int => "I".to_string(),
+            Ty::Bool => "B".to_string(),
+            Ty::Str => "S".to_string(),
+            Ty::None => "N".to_string(),
+            Ty::List(inner) => format!("L{}", inner.mangle_key()),
+            Ty::Option(inner) => format!("O{}", inner.mangle_key()),
+            Ty::Result(ok, err) => {
+                format!("R{}_{}", ok.mangle_key(), err.mangle_key())
+            }
+            Ty::Struct(name) => format!("S{}_{name}", name.len()),
+            Ty::Enum(name) => format!("E{}_{name}", name.len()),
+            Ty::Param(name) => format!("P{}_{name}", name.len()),
+        }
+    }
+
     pub fn display(&self) -> String {
         match self {
             Ty::Int => "Int".to_string(),
@@ -234,7 +290,7 @@ impl Ty {
             Ty::List(inner) => format!("List[{}]", inner.display()),
             Ty::Option(inner) => format!("Option[{}]", inner.display()),
             Ty::Result(ok, err) => format!("Result[{}, {}]", ok.display(), err.display()),
-            Ty::Struct(name) | Ty::Enum(name) => name.clone(),
+            Ty::Struct(name) | Ty::Enum(name) | Ty::Param(name) => name.clone(),
         }
     }
 }

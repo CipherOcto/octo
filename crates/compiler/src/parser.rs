@@ -42,7 +42,7 @@
 use crate::ast::{
     BinOp, Binding, Call, Clause, EnumDecl, ExportSpec, Expr, ExternBlock, ExternFunction,
     FieldDecl, Function, ImportDecl, ImportTarget, MatchArm, ModuleDecl, Param, Pattern, Program,
-    Stmt, StructDecl, TestDecl, TypeAnn, TypeAnnKind, UnaryOp, VariantDecl,
+    Stmt, StructDecl, TestDecl, TypeAnn, TypeAnnKind, TypeParam, UnaryOp, VariantDecl,
 };
 use crate::diag::{Code, Diagnostic, Span};
 use crate::lexer::{Token, TokenKind};
@@ -443,6 +443,38 @@ impl<'a> Parser<'a> {
         })
     }
 
+    fn parse_type_params(&mut self) -> Result<Vec<TypeParam>, Diagnostic> {
+        if !self.at(&TokenKind::LBracket) {
+            return Ok(Vec::new());
+        }
+        let open = self.bump().span;
+        let mut params = Vec::new();
+        if self.at(&TokenKind::RBracket) {
+            return Err(Diagnostic::new(
+                Code::Syntax,
+                open,
+                "type parameter list requires at least one parameter",
+            )
+            .with_hint("write `def name[T](...)`"));
+        }
+        loop {
+            let (name, span) = self
+                .expect_ident("type parameter name")
+                .map_err(|d| d.with_hint("type parameters are identifiers, e.g. `T`"))?;
+            params.push(TypeParam { name, span });
+            if self.at(&TokenKind::Comma) {
+                self.bump();
+                if self.at(&TokenKind::RBracket) {
+                    break;
+                }
+                continue;
+            }
+            break;
+        }
+        self.expect_kind(TokenKind::RBracket, "`]` after type parameters")?;
+        Ok(params)
+    }
+
     fn parse_params(&mut self) -> Result<Vec<Param>, Diagnostic> {
         let mut params = Vec::new();
         while !self.at(&TokenKind::RParen) {
@@ -525,6 +557,7 @@ impl<'a> Parser<'a> {
         } else {
             (first, first_span, None)
         };
+        let type_params = self.parse_type_params()?;
         self.expect_kind(TokenKind::LParen, "`(` after function name")
             .map_err(|d| d.with_hint("functions are written `def name(...):`"))?;
         let params = self.parse_params()?;
@@ -536,6 +569,7 @@ impl<'a> Parser<'a> {
             name_span,
             visible: false,
             method_of,
+            type_params,
             params,
             ret,
             export: None,
@@ -1471,6 +1505,27 @@ mod tests {
             &f.params[2].ty.kind,
             TypeAnnKind::Ref { mutable: true, .. }
         ));
+    }
+
+    #[test]
+    fn parses_generic_function_type_parameters() {
+        let program = parse_str(
+            "def id[T](x: T) -> T:\n    return x\n\ndef pair[A, B](a: A, b: B) -> B:\n    return b\n",
+        )
+        .unwrap();
+        let id = &program.functions[0];
+        assert_eq!(id.type_params.len(), 1);
+        assert_eq!(id.type_params[0].name, "T");
+        let pair = &program.functions[1];
+        let names: Vec<&str> = pair.type_params.iter().map(|tp| tp.name.as_str()).collect();
+        assert_eq!(names, vec!["A", "B"]);
+
+        let err = parse_str("def empty[]() -> Int:\n    return 0\n").unwrap_err();
+        assert_eq!(err.code, Code::Syntax);
+        assert!(err.message.contains("type parameter list requires"));
+
+        let err = parse_str("struct Box[T]:\n    v: Int\n\ndef main():\n    return\n").unwrap_err();
+        assert_eq!(err.code, Code::Syntax);
     }
 
     #[test]

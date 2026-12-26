@@ -1,0 +1,29 @@
+module app
+
+struct Point:
+    x: Int
+    y: Int
+
+def id[T](x: T) -> T:
+    return x
+
+def pair[A, B](a: A, b: B) -> B:
+    return b
+
+def first[T](x: T, y: Int) -> Int:
+    return y
+
+def dup[T](x: T) -> T:
+    return id(x)
+
+def main():
+    print(id(4))
+    print(id(True))
+    s = "x" + ""
+    print(id(s))
+    print(pair(1, 2))
+    p = Point(3, 4)
+    print(first(p, 5))
+    t = "y" + ""
+    u = dup(t)
+    print(u)

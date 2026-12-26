@@ -656,6 +656,7 @@ fn collect_ty(ty: &Ty, defs: TypeDefs<'_>, set: &mut HashSet<Ty>) {
             }
         }
         Ty::Int | Ty::Bool | Ty::Str | Ty::None => {}
+        Ty::Param(name) => unreachable!("type parameter `{name}` escaped monomorphization"),
     }
 }
 
@@ -678,6 +679,7 @@ fn order_type(
     }
     let deps: Vec<Ty> = match ty {
         Ty::Int | Ty::Bool | Ty::None | Ty::List(_) | Ty::Str => Vec::new(),
+        Ty::Param(name) => unreachable!("type parameter `{name}` escaped monomorphization"),
         Ty::Option(inner) => vec![(**inner).clone()],
         Ty::Result(ok, err) => vec![(**ok).clone(), (**err).clone()],
         Ty::Struct(name) => defs
@@ -785,6 +787,7 @@ fn emit_type_defs(registry: &Registry, defs: TypeDefs<'_>, out: &mut Vec<NamedTy
                 out.push(NamedType::new(llvm_ty_name(ty), Type::Struct(fields)));
             }
             Ty::Int | Ty::Bool | Ty::Str | Ty::None => {}
+            Ty::Param(name) => unreachable!("type parameter `{name}` escaped monomorphization"),
         }
     }
 }
@@ -1026,6 +1029,7 @@ fn emit_drop_helper(ty: &Ty, defs: TypeDefs<'_>, internal: bool) -> ir::Function
         Ty::Int | Ty::Bool | Ty::None => {
             b.ins(ir::Instruction::ret(ir::Type::Void, None));
         }
+        Ty::Param(name) => unreachable!("type parameter `{name}` escaped monomorphization"),
     }
     b.finish()
 }
@@ -1347,6 +1351,7 @@ fn emit_clone_helper(ty: &Ty, defs: TypeDefs<'_>, internal: bool) -> ir::Functio
                 Some(Value::local("%v")),
             ));
         }
+        Ty::Param(name) => unreachable!("type parameter `{name}` escaped monomorphization"),
     }
     b.finish()
 }
@@ -1449,6 +1454,7 @@ fn ty_key(ty: &Ty) -> String {
         Ty::Result(ok, err) => format!("R_{}_{}", ty_key(ok), ty_key(err)),
         Ty::Struct(name) => format!("S_{name}"),
         Ty::Enum(name) => format!("E_{name}"),
+        Ty::Param(name) => unreachable!("type parameter `{name}` escaped monomorphization"),
     }
 }
 
@@ -1472,6 +1478,7 @@ fn llvm_ty_name(ty: &Ty) -> String {
         }
         Ty::Struct(name) => format!("%T.S_{name}"),
         Ty::Enum(name) => format!("%T.E_{name}"),
+        Ty::Param(name) => unreachable!("type parameter `{name}` escaped monomorphization"),
     }
 }
 

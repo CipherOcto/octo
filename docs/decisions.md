@@ -4577,3 +4577,104 @@ Solution implemented in the driver/compiler:
   call syntax, re-exports/globs/aliases, field-level visibility, per-module
   type identity, or new public CLI flags. User-defined generics and gated
   staged meta-programming still require their own decisions.
+
+## D111 — Generic functions with monomorphization (first user-generics slice) — 2026-12-26 — accepted
+
+- **Motivation:** start the D106/D107 user-defined generics work with the
+  smallest end-to-end slice that exercises declaration syntax, generic type
+  checking, inference, monomorphization, ownership after substitution, and
+  stable codegen symbols, while leaving generic structs/enums/methods and
+  traits to later decisions.
+- **Declaration syntax (new):**
+  - A top-level function may declare type parameters after its name:
+    `def id[T](x: T) -> T:` / `def pair[A, B](a: A, b: B) -> ...:`.
+    Type parameters are ASCII identifiers, must be unique within the
+    declaration, and may not collide with built-in type names (`Int`, `Bool`,
+    `Str`, `None`, `List`, `Option`, `Result`) or program-global user type
+    names (`E0003`).
+  - Type parameters may appear in parameter/return annotations, local type
+    annotations, and nested built-in generic arguments (`List[T]`,
+    `Option[T]`, `Result[T, E]`), including `ref T`/`mut ref T` parameters.
+  - Generic methods/associated functions, exported generic functions, generic
+    `main`, and generic members of extern blocks are rejected with diagnostics
+    (`E0003`/`E0009`). Generic structs and enums are not implemented in this
+    slice; generic declarations on structs/enums are parser-rejected and
+    applying type arguments to a user type keeps the existing `E0004`
+    rejection. Traits/bounds are not added: operations that require a
+    concrete built-in type (arithmetic, `print`, equality, indexing a bare
+    `T`, field access on bare `T`, `for ... in List[T]` owned-element check)
+    remain rejected at template resolution.
+  - Explicit call-site type arguments are not added; type parameters are
+    inferred from value/reference argument types and, when needed, from the
+    expected result type. If a type parameter remains uninferable, the call
+    reports `E0003` at the call site. Inference is structural over concrete
+    and generic-shaped types and rejects conflicts without implicit
+    conversions.
+- **Typed HIR and monomorphization (new):**
+  - `Ty::Param(String)` and HIR `Function.type_params` represent resolved
+    generic templates in the resolver/HIR template stage only. Resolver
+    checks generic bodies once with type-parameter placeholders; assigning
+    types passed in, moving/cloning values, constructing/matching built-in
+    `Option[T]`/`Result[T, E]`, and calling other generic or concrete
+    functions type-check symbolically.
+  - At the end of resolution, a monomorphization pass in `mono.rs`
+    substitutes template type parameters, rewrites all call targets to
+    concrete functions, and emits only concrete `hir::Function`s with no
+    `Ty::Param` left. Downstream borrow checking, owner lowering, MIR,
+    interpreter, proof-lite, and LLVM emission consume concrete HIR unchanged;
+    copy/affine/drop decisions are therefore made after substitution.
+  - Instances are keyed by `(template function, ordered concrete type
+    arguments)` and reused. Concrete names display as `name[Type, ...]`;
+    LLVM symbols extend the template's stable symbol with
+    `__<type-mangle>` (`I`/`B`/`S`/`N` scalars, `L<inner>`,
+    `O<inner>`, `R<ok>_<err>`, length-prefixed `S<len>_<name>` /
+    `E<len>_<name>` user types), preserving the D109 module prefix and
+    checked for collisions program-wide.
+  - Monomorphization is bounded to prevent infinite generic recursion:
+    at most 16 nested instantiation levels and 256 total instances per
+    program; exceeding either reports `E0003` at the call site. Recursive
+    generic functions are supported while within the budget (including
+    polymorphic recursion when it remains finite).
+- **Modules / ABI / tooling:** generic functions follow normal `pub`/import
+  rules; instances belong to the defining module's symbol namespace and
+  cannot be exported, so all monomorphized functions stay internal snake
+  functions with no C/native ABI widening. Interpreter trace and proof-lite
+  see concrete instances; contract clause text keeps the template source
+  span/text and concreteness follows substituted types. No new public CLI
+  flag or cache format is added; multi-module object emission from D110
+  already keys on the emitted concrete IR.
+- **Tests (measured 2026-12-26):** parser unit test for `def id[T]`/`pair[A, B]`
+  type parameters plus empty-list and generic-struct syntax rejection; resolver
+  unit tests cover monomorphization reuse, expected-result inference
+  (`Option[Int] = nothing()`), struct arguments, concrete instance display
+  names and symbols (`snake_fn_id__I`, `snake_fn_first__S5_Point`, ...),
+  argument conflicts, uninferable calls, and the instantiation depth limit.
+  UI diagnostics: `generic_method`, `generic_export`, `generic_main`,
+  `generic_duplicate_param`, `generic_uninferable`,
+  `generic_argument_conflict`, `generic_unknown_type_param`,
+  `generic_depth_limit`, `generic_user_type_args`; `ir_generics` is an exact
+  IR snapshot locking the monomorphized instance symbols. Run fixture
+  `generic_functions` and oracle fixture `generic_functions` exercise generic
+  calls, nested built-ins, expected-result inference, affine moves/clones,
+  recursion, generic-call-generic, list/ref arguments, and `Option` matching;
+  run fixture `generic_modules` covers imported `pub` generic functions whose
+  instances stay in the utility module (`snake_fn_m4_util_pick__I`/`__S`/`__B`)
+  plus an entry-module instance (`snake_fn_local_id__S5_Point`). Trace fixture
+  `generic_functions` records concrete instance names (`id[Int]`,
+  `choose[Int]`), and prove fixture `generic_contract` reports
+  `constant[Int]: ensures \`true\`: proved`. Actual diagnostic codes:
+  duplicate/conflicting type parameters and unsupported generic methods/main
+  are `E0003`, exported generics are `E0009`, unknown type names (including
+  undeclared type parameters) are `E0004`, uninferable calls and the
+  instantiation depth limit are `E0003`, and argument conflicts are `E0004`.
+- **Not changed / deferred:** generic structs/enums/methods/associated
+  functions, explicit call-site type arguments, traits/bounds, generic
+  operators/methods on substituted types, generic C/native ABI exports,
+  and generic externs. Staged meta-programming remains gated by D107.
+- **Verification (measured after implementation):** `cargo test -p
+  snake-compiler` passes 96 unit tests; `snake-dev audit`, `counts --check`,
+  and `refresh --check` are clean; `./scripts/ci.sh clang-19` and
+  `./scripts/ci.sh clang-20 clang-23` pass all three full workspace legs on
+  the Ubuntu 20.04 host with 96 compiler unit tests, 116 UI cases, 23 run
+  cases, oracle 36, trace 20, prove 97, and all CLI/interop/wasm/devtool
+  suites (`docs/ci-matrix.md`).

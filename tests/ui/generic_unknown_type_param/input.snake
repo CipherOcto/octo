@@ -1,0 +1,5 @@
+def f(x: U) -> U:
+    return x
+
+def main():
+    print(f(1))

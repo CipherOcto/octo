@@ -1,0 +1,3 @@
+error[E0003]: duplicate type parameter `T`
+  --> tests/ui/generic_duplicate_param/input.snake:1:13
+  help: type parameter names must be unique within a declaration

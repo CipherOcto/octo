@@ -1,0 +1,7 @@
+def constant[T](x: T) -> T:
+    requires True
+    ensures True
+    return x
+
+def main():
+    print(constant(1))

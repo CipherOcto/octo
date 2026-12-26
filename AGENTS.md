@@ -183,6 +183,17 @@ silently drift.
   separate compilation for those targets, qualified `module.name` syntax,
   re-exports/globs/aliases, or field-level visibility without a new recorded
   decision and tests.
+- **Generic functions (D111):** top-level `def f[T](...)` supports generic
+  functions only, with type parameters validated against duplicates/built-ins/
+  user types; inference comes from value/ref arguments and expected result
+  type; resolver-time monomorphization (`crates/compiler/src/mono.rs`) emits
+  concrete HIR with reusable `name[Type, ...]` functions and
+  `<template_symbol>__<mangle>` symbols (depth 16, 256 instances per program),
+  and downstream stages never see `Ty::Param`. Generic methods/associated
+  functions, exports, `main`, and extern members are rejected; generic
+  structs/enums remain rejected. Do not add explicit call-site type arguments,
+  traits/bounds, generic structs/enums/methods, or generic ABI signatures
+  without a new recorded decision and tests.
 - **One interpreter, no second semantics.** The trace interpreter consumes the
   same typed HIR and enforces the same overflow, bounds, and contract checks.
   Native execution is the source of truth; the interpreter exists for
@@ -209,12 +220,14 @@ silently drift.
   no Bazel. Runtime is a `#![no_std]` Rust staticlib with `panic = "abort"` and
   a C ABI (`extern "C"`), linked by Clang. Port the runtime to the new language
   only after the language stabilizes.
-- **Generics and meta-programming status (D106, D107, D108, D109, D110):** only
-  built-in `List[T]`/`Option[T]`/`Result[T, E]` generics exist; user-defined
-  generics and monomorphization are an unscheduled future goal ordered after
-  named modules/separate compilation (D107; named module/visibility/stable
-  symbols are implemented in D109, and separate compilation/module object
-  caching for multi-module native executables in D110), and language-level meta-programming
+- **Generics and meta-programming status (D106, D107, D108, D109, D110, D111):** built-in
+  `List[T]`/`Option[T]`/`Result[T, E]` generics and top-level generic
+  functions with monomorphization (D111) exist; generic structs/enums/methods,
+  explicit call-site type arguments, and traits/bounds remain future work
+  ordered after named modules/separate compilation (D107; named
+  module/visibility/stable symbols are implemented in D109, and separate
+  compilation/module object caching for multi-module native executables in
+  D110, generic functions in D111), and language-level meta-programming
   (macros/`comptime`/reflection/derives/syntax extensions) is a gated future
   direction with no syntax/evaluator until a new decision (D107: typed
   staged evaluator, hygiene/provenance, budgets/capabilities, inspectable

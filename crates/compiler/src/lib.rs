@@ -24,6 +24,7 @@ pub mod llvm_ir;
 mod llvm_version;
 pub mod lower;
 pub mod mir;
+mod mono;
 pub mod parser;
 pub mod prove;
 pub mod resolve;

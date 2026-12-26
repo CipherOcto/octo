@@ -6,8 +6,9 @@ M4 packaging/polish, struct and enum methods, associated functions, place
 assignment, compound assignment, swap statements, multi-target parallel
 assignment, operator overloading, reverse operator dispatch, automatic `!=`,
 in-place compound-assignment operator methods, compound-assignment binary
-fallback, and named modules with explicit `pub` visibility and stable symbol
-mangling implemented (2026-12-26). This
+fallback, named modules with explicit `pub` visibility and stable symbol
+mangling, and generic functions with monomorphization implemented
+(2026-12-26). This
 document is normative for the prototype; decisions that settle open questions
 are recorded in `docs/decisions.md` and summarized in `docs/handover.md`.
 
@@ -213,10 +214,14 @@ def main():
   type from an annotation, return type, or argument.
 - User-defined `struct`s and `enum`s with `match`; enum values are inline
   aggregates, so recursive value types of infinite size are rejected.
-- Generics beyond the built-in `List`/`Option`/`Result` are deferred past
-  M2; monomorphization is the intended approach when user generics arrive.
-  Current status and forward-engineering guardrails are recorded in D106;
-  the post-M4 backend/module/generics priority order is in D107.
+- Top-level functions may declare type parameters (`def id[T](x: T) -> T`,
+  D111); parameters are inferred from value/ref arguments and expected result
+  types, and templates are monomorphized at the end of resolution into
+  concrete functions (`name[Type, ...]`, symbols `<template_symbol>__<mangle>`)
+  with depth/instance budgets. Generic structs/enums/methods/associated
+  functions, explicit call-site type arguments, traits/bounds, and generic
+  exports remain deferred; current status and forward-engineering guardrails
+  are recorded in D106, and the post-M4 order is in D107.
 - `print` is a builtin intrinsic, resolved by the checker and lowered to
   runtime calls. It takes exactly one `Int`, `Bool`, or `Str` argument and
   appends a trailing newline; `Bool` prints as `true`/`false` (D002, D009).
@@ -702,7 +707,8 @@ source(s) + imports/prelude
   → lexer (INDENT/DEDENT, reject mixed tabs/spaces, source-tagged spans)
   → AST (per-file modules + direct import edges, D109)
   → name resolution + type checking (per-module visible scopes, contracts, invariants, tests, asserts)
-  → typed HIR
+  → monomorphization of generic functions (D111)
+  → typed HIR (concrete)
   → ownership/borrow checking
   → owner lowering (moves, temporaries, explicit drops, runtime Check stmts)
   → structured MIR
@@ -1387,8 +1393,11 @@ Resolved as post-M4 direction (rationale in `docs/decisions.md`):
 - The typed textual LLVM IR model/printer, centralized ABI classification,
   and Clang version/feature gate are implemented (D108) under the D107
   direction; named modules, explicit `pub` visibility, and stable symbol
-  mangling are implemented in D109, and separate compilation/module object
-  caching for multi-module native executables is implemented in D110.
+  mangling are implemented in D109, separate compilation/module object
+  caching for multi-module native executables is implemented in D110, and
+  generic functions with resolver-time monomorphization are implemented in
+  D111 (concrete HIR feeds borrowing, drops, MIR, interpreter, proof-lite,
+  and LLVM unchanged; template contract spans/text are preserved).
 - Order module boundaries before user generics; track staged
   meta-programming as a gated future direction with typed/hygienic/budgeted
   evaluation and measurable token/task gates; reject LLVM C API bindings,
@@ -1401,9 +1410,9 @@ Still open for later milestones:
 - Per-module object caching/separation beyond native executables (libraries,
   wasm32, generated crates, `emit`), plus qualified module paths, re-exports,
   and field visibility.
-- User-defined generics and monomorphization (unscheduled future goal;
-  status and forward-engineering guardrails in D106; priority after modules
-  per D107).
+- Generic structs/enums/methods/associated functions, explicit call-site type
+  arguments, trait bounds, and generic exports/native ABI signatures
+  (generic functions are implemented in D111; D106 guardrails still apply).
 - Gated staged meta-programming levels (D107; needs new decision and
   measurement evidence).
 - Traits, dynamic dispatch, overloading built-in types, reverse in-place or

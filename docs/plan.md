@@ -1987,7 +1987,7 @@ elements or the native Rust ABI.
   order, public-CLI documentation checks, decisions.md error-code allowlist,
   and cross-checking test names/behaviors beyond snapshot refresh.
 
-## Future goals — direction and roadmap (D106, D107, D108, D109, D110)
+## Future goals — direction and roadmap (D106, D107, D108, D109, D110, D111)
 
 Current state and D106 guardrails are recorded in `docs/decisions.md` D106;
 the post-M4 direction review is D107; external surveys and LLVM backend
@@ -2048,13 +2048,19 @@ measurements.
      `emit`, libraries, wasm32, and generated Rust crates keep the
      whole-program path. Qualified module syntax, re-exports, and field
      visibility remain deferred.
-3. **User-defined generics and monomorphization (D106; new decision
-   required; not started).**
+3. **User-defined generics and monomorphization (D106; first slice
+   implemented in D111).**
    - Use the stable declaration/module identities and typed IR builder from
      steps 1–2 so monomorphization naming, cache keys, and cross-module
      linkage are not ad hoc.
    - Keep the D106 requirement list below; start with a decision and
      stage-appropriate tests before implementation.
+   - Status (D111): top-level generic functions (`def f[T](...)`) with
+     argument/expected-result inference, resolver-time monomorphization into
+     concrete HIR, stable `<template_symbol>__<mangle>` instance symbols,
+     16-depth/256-instance budgets, and no `Ty::Param` downstream are
+     implemented. Generic structs/enums/methods/associated functions, explicit
+     call-site type arguments, and traits/bounds remain deferred.
 4. **Gated staged meta-programming (future direction; new decision and
    measurement gate required).**
    - No meta syntax/evaluator is committed yet. Prerequisites: module/stable
@@ -2102,6 +2108,10 @@ Before implementation, record a new decision covering:
   rejection, never silent widening;
 - tests at each stage (resolver units, UI diagnostics, run/oracle/trace, IR
   snapshots, proof-lite, ABI rejection/acceptance).
+
+First slice (D111) implements only top-level generic functions and
+monomorphization, with concrete HIR for all downstream stages; the remaining
+items above stay open for later decisions.
 
 ### Language-level meta-programming (gated future direction, D107)
 

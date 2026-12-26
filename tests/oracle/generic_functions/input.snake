@@ -1,0 +1,75 @@
+struct Point:
+    x: Int
+    y: Int
+
+def id[T](x: T) -> T:
+    return x
+
+def pair[A, B](a: A, b: B) -> B:
+    return b
+
+def none_of[T]() -> Option[T]:
+    return None
+
+def wrap[T](x: T) -> Option[T]:
+    return Some(x)
+
+def twice_wrap[T](x: T) -> Option[Option[T]]:
+    return Some(Some(x))
+
+def singleton[T](x: T) -> List[T]:
+    return [x]
+
+def first[T](xs: List[T]) -> T:
+    return xs[0].clone()
+
+def dup[T](x: T) -> T:
+    return id(x)
+
+def countdown[T](n: Int, seed: T) -> T:
+    if n <= 0:
+        return seed
+    return countdown(n - 1, seed)
+
+def read_ref[T](x: ref T) -> T:
+    return x.clone()
+
+def main():
+    print(id(42))
+    print(id(True))
+    s = "hello" + ""
+    t = id(s)
+    print(t)
+    print(pair(1, "ok" + ""))
+    o: Option[Int] = none_of()
+    match o:
+        case Some(v):
+            print(v)
+        case None:
+            print(-1)
+    print(id(7))
+    print(dup(5))
+    print(dup("gy" + ""))
+    print(countdown(3, False))
+    print(first([7, 8, 9]))
+    print(first(["a" + "", "b" + ""]))
+    print(first(singleton(9)))
+    n = "cloned" + ""
+    print(read_ref(n))
+    print(n)
+    w = wrap(3)
+    match w:
+        case Some(v):
+            print(v)
+        case None:
+            print(0)
+    tw = twice_wrap(4)
+    match tw:
+        case Some(inner):
+            match inner:
+                case Some(v):
+                    print(v)
+                case None:
+                    print(-2)
+        case None:
+            print(-3)

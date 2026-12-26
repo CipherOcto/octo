@@ -67,9 +67,10 @@ development tooling `snake-dev` (D105), and the generics/meta-programming
 current-state and forward-engineering record (D106), the post-M4
 direction review (D107), the typed textual LLVM IR substrate plus
 Clang/LLVM version/feature gate (D108), and named modules with explicit
-`pub` visibility and stable symbol mangling (D109).**
+`pub` visibility and stable symbol mangling (D109), and separate compilation
+with module object caching for multi-module native executables (D110).**
 The Clang 20/23 legs were last re-measured green on the Ubuntu 20.04 host
-after D109 with `clang-20` 20.1.8 / `clang-23` 23.1.9 from apt.llvm.org focal
+after D110 with `clang-20` 20.1.8 / `clang-23` 23.1.9 from apt.llvm.org focal
 and the same full workspace suite (`./scripts/ci.sh clang-20 clang-23`); see
 `docs/ci-matrix.md`.
 The compiler handles the core typed
@@ -82,7 +83,7 @@ compound operator methods with binary-method fallback, deterministic drops,
 source-located
 bounds/arithmetic traps, contracts
 (`requires`/`ensures`), loop `invariant`s, `assert`, `test` blocks, relative
-imports with explicit module visibility and an embedded snake prelude, runtime contract checks, in-tree
+imports with explicit module visibility and an embedded snake prelude, separate per-module native object compilation and caching, runtime contract checks, in-tree
 proof-lite verdicts (`snake prove`), calling Rust `cdylib` bridges through
 `extern "C":` + `--link`, and exporting C-ABI snake functions to Rust `std`
 hosts through `export "C"` + library-mode static archives + the
@@ -92,7 +93,7 @@ host-compatible runtime archive, and native Rust ABI interop through
 from the same textual IR (`--library --target wasm32-unknown-unknown`). It
 compiles natively via textual LLVM IR and also runs on a MIR trace/oracle
 interpreter. See `docs/decisions.md` for the decision audit trail
-(D001–D109). Repository invariants are checked by the std-only `snake-dev`
+(D001–D110). Repository invariants are checked by the std-only `snake-dev`
 workspace tool (`refresh`, `counts`, `audit`; D105). User-defined generics and
 monomorphization are an unscheduled future goal with modules ordered before
 them (D106/D107); language-level meta-programming is a gated future direction
@@ -1276,9 +1277,9 @@ typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
   no public CLI change in that refactor. Do not add LLVM C API bindings/JIT/
   second backend.
 - **After the substrate:** (1) named modules/separate compilation with stable
-  symbol identity/mangling, visibility/imports, and module object caching;
-  (2) user-defined generics and monomorphization under D106. Each needs its
-  own recorded decision before implementation.
+  symbol identity/mangling, visibility/imports, and module object caching
+  (implemented in D109/D110); (2) user-defined generics and monomorphization
+  under D106 (not started; needs its own decision).
 - **Meta-programming:** tracked as a gated future direction, not an
   implemented feature. Prerequisites include module/stable declaration
   identities, a deterministic budgeted/capability-limited typed evaluator,
@@ -1290,10 +1291,11 @@ typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
   public context interfaces require measured total-token/task evidence and
   a new decision; repository automation stays in `snake-dev`.
 - **Next action:** the typed textual LLVM IR substrate was implemented in
-  D108 and named modules/visibility/stable symbols in D109 (see below). The
-  remaining module slice is separate compilation with module object caching
-  (new decision D110+); do not start generics/meta/separate-compilation
-  without their own decisions.
+  D108, named modules/visibility/stable symbols in D109, and separate
+  compilation with module object caching for multi-module native executables
+  in D110 (see below). The next D107 slice is user-defined generics and
+  monomorphization under D106; it needs its own recorded decision and tests.
+  Do not start generics/meta-programming without their own decisions.
 
 ### Typed textual LLVM IR substrate (D108)
 
@@ -1320,9 +1322,9 @@ typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
   `docs/ci-matrix.md`). Timings are appended to `docs/benchmarks.md` (no
   budget).
 - **Frontier ordering:** named modules/visibility/stable symbols are
-  implemented in D109; next is separate compilation and module object caching
-  (new decision required), then user generics monomorphization (D106), then
-  gated staged meta-programming (D107).
+  implemented in D109 and separate compilation/module object caching for
+  multi-module native executables in D110; next is user generics
+  monomorphization (D106), then gated staged meta-programming (D107).
 
 ### Named modules, visibility, and stable symbols (D109)
 
@@ -1359,9 +1361,45 @@ typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
   `tests/oracle/m3_import_contract_fail`) mark helpers `pub`; the prelude is
   module `prelude` with `pub def min`/`max`/`abs`. Single-file snapshots stay
   byte-identical.
-- **Deferred:** separate compilation/module object cache, qualified module
-  call syntax, re-exports/globs/aliases, field-level visibility, per-module
-  type identity.
+- **Deferred:** qualified module call syntax, re-exports/globs/aliases,
+  field-level visibility, per-module type identity; separate compilation for
+  libraries/wasm/crates/`emit` (implemented for multi-module native
+  executables in D110).
+
+### Separate compilation and module object cache (D110)
+
+- **Scope:** native executable `build`/`run` for programs with more than one
+  code-bearing module (the imported embedded prelude counts). Single-module
+  programs, `emit`, `--library`, `wasm32-unknown-unknown`, and `--rust-crate`
+  keep the whole-program IR path and existing single-object behavior; links
+  still bypass caching per D030.
+- **Emitter:** `llvm_ir::emit_module` / `emit_modules` emit one scoped native
+  executable IR text per code-bearing module in stable first-appearance order.
+  Each module defines only its own MIR functions/export wrappers, all type
+  definitions, runtime/extern declarations, private string/trap globals, and
+  internal `snake_drop_*`/`snake_clone_*` helpers; it declares other modules'
+  stable function symbols through the typed `Module::snake_declarations` list
+  and emits `@main` only in the entry module. `code_module_names` exposes the
+  ordered module names without emitting IR.
+- **Driver/cache:** module objects compile via `clang -O0 -g -c` and cache
+  atomically as `obj-<digest>` keyed by module object format, module IR,
+  Clang path/version, and compile flags (runtime identity is excluded because
+  objects only reference runtime symbols). Multi-module executables cache
+  atomically as `exe-<digest>` keyed by ordered `(module name, IR)` pairs,
+  Clang path/version, runtime identity, and flags under the D030 cache
+  root/controls; a changed module recompiles only its object and relinks.
+  Linked multi-module builds compile fresh objects and bypass both caches.
+- **Fixtures/tests:** `llvm_ir` unit test covers scoped definitions,
+  cross-module `snake_fn_m<len>_*` declarations, internal drop helpers, and
+  entry-only `@main`; `crates/cli/tests/modules.rs` covers cold 3-object
+  compile (app/util/prelude), cache contents, warm build/run (`--version`
+  only), entry-module edit recompiling exactly one object and relinking, and
+  linked-build cache bypass with correct output. Existing `cache.rs` tests
+  remain unchanged and green.
+- **Deferred:** separate compilation/object caching for libraries, wasm32,
+  generated Rust crates, and `emit`; dependency-graph invalidation beyond
+  content-addressed per-module IR; qualified module call syntax;
+  re-exports/globs/aliases; field-level visibility; per-module type identity.
 
 ### M3 additions
 
@@ -1484,7 +1522,7 @@ the block by hand. `snake-dev audit` fails when it is stale.
 <!-- snake-dev counts begin -->
 | fact | count |
 |---|---|
-| compiler unit tests | 92 |
+| compiler unit tests | 93 |
 | UI cases | 106 |
 | run cases | 21 |
 | oracle cases | 35 |
@@ -1493,17 +1531,18 @@ the block by hand. `snake-dev audit` fails when it is stale.
 | wasm C exports | 32 |
 <!-- snake-dev counts end -->
 
-Measured (2026-12-26, current D109 suite): `cargo test --workspace` passes 92
+Measured (2026-12-26, current D110 suite): `cargo test --workspace` passes 93
 compiler unit tests, 2 `snake-dev` unit tests, 4 `snake-dev` integration
 tests, 5 `interop.rs` tests, 2 `rust_to_snake.rs` tests, 3
-`rust_native.rs` tests, 3 `wasm.rs` tests, 5 `cache.rs` tests, 6 `strip.rs`
-tests, 5 `manifest.rs` tests, 7 `fmt.rs` tests, 7 CLI `m0.rs` tests, 1 oracle
-suite test (35 cases), 1 trace suite test (19 cases), 1 prove suite test (96
-cases; `str_eq_proved` 84 proved, `str_eq_unknown` 12 unknown,
-`str_eq_failed` 11 failed), and 5 test-runner tests (2 golden cases plus
-`--list`/`-k`/no-match/usage coverage); `cargo fmt --all -- --check` is clean.
-Fixtures: 106 UI cases (including D109 module visibility diagnostics and the
-`ir_modules` exact IR snapshot), 21 run cases (including `modules_public`),
+`rust_native.rs` tests, 3 `wasm.rs` tests, 5 `cache.rs` tests, 2 `modules.rs`
+tests, 6 `strip.rs` tests, 5 `manifest.rs` tests, 7 `fmt.rs` tests, 7 CLI
+`m0.rs` tests, 1 oracle suite test (35 cases), 1 trace suite test (19 cases),
+1 prove suite test (96 cases; `str_eq_proved` 84 proved, `str_eq_unknown` 12
+unknown, `str_eq_failed` 11 failed), and 5 test-runner tests (2 golden cases
+plus `--list`/`-k`/no-match/usage coverage); `cargo fmt --all -- --check` is
+clean. Fixtures: 106 UI cases (including D109 module visibility diagnostics
+and the `ir_modules` exact IR snapshot), 21 run cases (including
+`modules_public`),
 native snake->Rust interop goldens
 (including the two-bridge fixture and D036/D095/D097 list transfers), Rust->snake
 host/IR fixtures under `tests/rust_to_snake/` (including
@@ -1525,7 +1564,7 @@ assertions); recorded timings (2026-12-25, debug binary, 9 samples on
 build/run ~81/83 ms, warm build/run ~18 ms (see `docs/benchmarks.md`). No
 performance budgets are enforced. The Clang/LLVM matrix measured green on the
 Ubuntu 20.04 host with `clang-19` 19.1.7, `clang-20` 20.1.8, and `clang-23`
-23.1.9 (current D109 suite; earlier container legs through D099 — see
+23.1.9 (current D110 suite; earlier container legs through D099 — see
 `docs/ci-matrix.md`);
 `.github/workflows/ci.yml` was linted with `actionlint 1.7.7`
 and has not run on a hosted GitHub remote (none configured) — see
@@ -1678,7 +1717,10 @@ and has not run on a hosted GitHub remote (none configured) — see
   qualifier syntax yet); deterministic DFS load order; repeated normalized
   paths load once; missing/absolute/empty/cycle/duplicate-module-name paths
   are `E0008`. Runtime/diagnostic paths use the source table, so
-  imported-file errors point at the imported path.
+  imported-file errors point at the imported path. Multi-module native
+  executables compile per-module objects with `internal` helpers and cached
+  `obj-`/`exe-` entries (D110); single-module paths keep the whole-program
+  IR cache format.
 - **Test runner:** tests are hidden synthetic functions appended after user
   functions; the runner uses the interpreter (same MIR checks/traps), discards
   test stdout, prints declaration-order lines and a summary, and returns 1 on
@@ -1815,8 +1857,9 @@ and has not run on a hosted GitHub remote (none configured) — see
   and the `--rust-crate` package stem; explicit `-o` wins. File-based
   defaults remain `a.out`/`lib<stem>.a`/`<stem>.wasm`. Missing manifest and
   file is exit 2. Do not add dependencies, profiles, workspaces, or upward
-  discovery without a new decision; module object caching is still deferred
-  (one translation unit per entry, D030 caches executables).
+  discovery without a new decision; multi-module native executables use the
+  content-addressed module object cache (D110), while single-module programs
+  remain one translation unit (D030 caches executables).
 - **Check-stripping pitfalls (D032):** `--strip-checks <proved|all>` is only
   on `build`/`run`/`emit`; `proved` runs proof-lite on typed HIR before
   lowering and removes `Ensures` MIR checks matching a proved clause by
@@ -1892,24 +1935,25 @@ affine C-ABI `Option[Str]` (D101), affine C-ABI `Option[List[T]]` (D102),
 scalar C-ABI `Result[ok, err]` (D103), and affine C-ABI `Result[Str, Str]`
 (D104), the repository development tool (D105), the generics/
 meta-programming status record (D106), the post-M4 direction review
-(D107), the typed textual LLVM IR substrate and Clang gate (D108), and
-named modules/visibility/stable symbols (D109).
+(D107), the typed textual LLVM IR substrate and Clang gate (D108),
+named modules/visibility/stable symbols (D109), and separate
+compilation/module object caching for multi-module native executables (D110).
 D107 sets the order; its first slice, the typed textual LLVM IR substrate
 (separate lowering/printer, centralized C/Rust ABI classification, and
-Clang/LLVM version/feature gate), is implemented in D108, and its second
-slice, named modules/visibility/stable symbols, is implemented in D109. Next
-is separate compilation with module object caching, then user-defined
+Clang/LLVM version/feature gate), is implemented in D108; its second slice
+(named modules/visibility/stable symbols) in D109 and its module object
+cache/separate-compilation completion in D110. Next are user-defined
 generics/monomorphization (D106), with staged meta-programming as a gated
 future direction behind its own decision and measurement gate. Re-run `./scripts/ci.sh` after changes;
-keep separate compilation/module object caching
-deferred until its own decision. The freestanding wasm32 exporter
+keep separate compilation/object caching for libraries,
+wasm32, generated crates, and `emit` deferred until its own decision. The freestanding wasm32 exporter
 is done (D029): keep it library mode/zero-import unless a new decision extends
 it. Measure before setting budgets; keep checks non-silent and honest proof
 reporting intact. Rust interop is at M3.5–M3.8 (D016–D028, D036, D095, D097, D100, D101, D102, D103, D104); do not
 silently widen its ABI or automate Cargo without a new recorded decision and
 tests. The native Rust ABI stays pinned to the measured rustc profile until a
 new decision says otherwise. Pick the next slice from the deferred list
-below, record a new decision (D110+) with tests, and update
+below, record a new decision (D111+) with tests, and update
 design/plan/handover in the same change.
 
 ## Deferred items
@@ -1928,12 +1972,13 @@ design/plan/handover in the same change.
   with variable/zero divisors or non-linear arithmetic, and user-call effects
   (including `ShortCircuitReverseCall`) as out of fragment
   (D048/D049/D051/D052/D054/D055/D056/D057/D058/D059/D060/D061/D062/D063/D064/D065/D066/D067/D068/D069/D070/D071/D072/D073/D074/D075/D077/D080/D081/D082/D083/D084/D085/D086/D087/D088/D089/D090/D091/D092/D093/D094/D095/D096/D098/D099).
-- Post-M4 direction items (D107): separate compilation and module object
-  cache, qualified module call syntax, re-exports/globs/aliases, and
-  field-level visibility (typed textual IR model/printer, centralized ABI
-  classification, and Clang/LLVM version/feature gate were completed in D108;
-  named modules, explicit `pub` visibility, and stable symbol mangling were
-  completed in D109).
+- Post-M4 direction items (D107): qualified module call syntax,
+  re-exports/globs/aliases, field-level visibility, and separate
+  compilation/object caching beyond native executables (typed textual IR
+  model/printer, centralized ABI classification, and Clang/LLVM
+  version/feature gate were completed in D108; named modules, explicit `pub`
+  visibility, and stable symbol mangling in D109; separate compilation and
+  module object caching for multi-module native executables in D110).
 - User-defined generics and monomorphization (unscheduled future goal with
   status/guardrails in D106; ordered after modules by D107).
 - Language-level meta-programming (macros/`comptime`/reflection/derives/
@@ -1941,7 +1986,7 @@ design/plan/handover in the same change.
   evaluator, hygiene/provenance, budgets/capabilities, expansion inspection,
   caching and a measurement gate); no syntax/evaluator until a new decision.
 - Separate CFG MIR (deferred past M3; structured MIR + `Check` suffices).
-- Module object cache/separate compilation (module boundaries now exist from D109). Native executable
+- Native executable
   caching/baseline (D030), filtered/listed tests (D031), explicit check
   stripping (D032), the entry manifest (D033), the canonical formatter
   (D034), the Clang/LLVM CI matrix (D035), C-ABI lists (D036 integer/bool,

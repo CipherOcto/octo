@@ -58,18 +58,51 @@ pub enum Target {
 }
 
 pub fn emit(program: &mir::Program) -> String {
-    emit_mode(program, Mode::Executable, Target::Native)
+    emit_mode(program, Mode::Executable, Target::Native, None)
 }
 
 pub fn emit_library(program: &mir::Program) -> String {
-    emit_mode(program, Mode::Library, Target::Native)
+    emit_mode(program, Mode::Library, Target::Native, None)
 }
 
 pub fn emit_wasm_library(program: &mir::Program) -> String {
-    emit_mode(program, Mode::Library, Target::Wasm32)
+    emit_mode(program, Mode::Library, Target::Wasm32, None)
 }
 
-fn emit_mode(program: &mir::Program, mode: Mode, target: Target) -> String {
+/// Emit separate-compilation IR for native executable modules (D110): defines
+/// only functions belonging to `module_name`, declares snake functions owned
+/// by other modules, marks drop/clone helpers internal, and emits `@main` only
+/// in the entry module. Whole-program [`emit`] remains the default for
+/// single-module programs and IR snapshots.
+pub fn emit_module(program: &mir::Program, module_name: &str) -> String {
+    emit_mode(program, Mode::Executable, Target::Native, Some(module_name))
+}
+
+/// Code-bearing module names in stable program order (first appearance in MIR
+/// functions; entry module first).
+pub fn module_names(program: &mir::Program) -> Vec<String> {
+    let mut names: Vec<String> = Vec::new();
+    for function in &program.functions {
+        if !names.contains(&function.module) {
+            names.push(function.module.clone());
+        }
+    }
+    names
+}
+
+/// Emit one separate-compilation IR module per code-bearing module in stable
+/// program order (D110).
+pub fn emit_modules(program: &mir::Program) -> Vec<(String, String)> {
+    module_names(program)
+        .into_iter()
+        .map(|name| {
+            let ir = emit_module(program, &name);
+            (name, ir)
+        })
+        .collect()
+}
+
+fn emit_mode(program: &mir::Program, mode: Mode, target: Target, scope: Option<&str>) -> String {
     let defs = program.defs();
     let registry = collect_registry(program, defs);
 
@@ -89,9 +122,15 @@ fn emit_mode(program: &mir::Program, mode: Mode, target: Target) -> String {
         loops: std::cell::RefCell::new(Vec::new()),
     };
     for function in &program.functions {
+        if scope.is_some_and(|module| function.module != module) {
+            continue;
+        }
         codegen.emit_function(function);
     }
     for function in &program.functions {
+        if scope.is_some_and(|module| function.module != module) {
+            continue;
+        }
         if function.export_abi.as_deref() == Some("Rust") {
             codegen.emit_export_wrapper_rust(function);
         } else if function.export_abi.is_some() {
@@ -232,6 +271,14 @@ fn emit_mode(program: &mir::Program, mode: Mode, target: Target) -> String {
     emit_type_defs(&registry, defs, &mut module.types);
     module.runtime_declarations = runtime_declarations();
     module.extern_declarations = extern_declarations(&program.externs, target);
+    if let Some(module_name) = scope {
+        module.snake_declarations = program
+            .functions
+            .iter()
+            .filter(|function| function.module != module_name)
+            .map(emit_snake_declaration)
+            .collect();
+    }
 
     for (index, value) in codegen.strings.iter().enumerate() {
         let len = value.len();
@@ -286,14 +333,28 @@ fn emit_mode(program: &mir::Program, mode: Mode, target: Target) -> String {
         }
     }
 
+    let internal_helpers = mode == Mode::Library || scope.is_some();
     for ty in &registry.ordered {
         if !defs.is_copy(ty) {
-            module.helpers.push(emit_drop_helper(ty, defs, mode));
-            module.helpers.push(emit_clone_helper(ty, defs, mode));
+            module
+                .helpers
+                .push(emit_drop_helper(ty, defs, internal_helpers));
+            module
+                .helpers
+                .push(emit_clone_helper(ty, defs, internal_helpers));
         }
     }
     module.functions = codegen.functions;
-    if mode == Mode::Executable {
+    let entry_module = program
+        .functions
+        .get(program.main as usize)
+        .map(|function| function.module.as_str());
+    let emit_main = mode == Mode::Executable
+        && match scope {
+            None => true,
+            Some(module_name) => entry_module == Some(module_name),
+        };
+    if emit_main {
         let mut main = ir::Function::new("@main", RetType::plain(Type::I32));
         let mut entry = ir::Block::new("entry");
         entry.instructions.push(Instruction::call(
@@ -315,6 +376,27 @@ fn emit_mode(program: &mir::Program, mode: Mode, target: Target) -> String {
         module.main = Some(main);
     }
     module.print()
+}
+
+fn emit_snake_declaration(function: &mir::Function) -> ir::Declaration {
+    let ret = if function.ret_ty == Ty::None {
+        RetType::plain(Type::Void)
+    } else {
+        RetType::plain(Type::from(llvm_ty(&function.ret_ty)))
+    };
+    let mut params = Vec::new();
+    for (index, &local_id) in function.params.iter().enumerate() {
+        let local = &function.locals[local_id as usize];
+        if local.kind.is_ref() {
+            params.push(Param::named(Type::Ptr, format!("%arg{index}")));
+        } else {
+            params.push(Param::named(
+                Type::from(llvm_ty(&local.ty)),
+                format!("%arg{index}"),
+            ));
+        }
+    }
+    ir::Declaration::new(format!("@{}", function.symbol), ret, params)
 }
 
 fn runtime_declarations() -> Vec<ir::Declaration> {
@@ -714,9 +796,9 @@ struct HelperBuilder {
 }
 
 impl HelperBuilder {
-    fn new(name: String, ret: ir::RetType, param_ty: ir::Type, mode: Mode) -> Self {
+    fn new(name: String, ret: ir::RetType, param_ty: ir::Type, internal: bool) -> Self {
         let mut function = ir::Function::new(name, ret);
-        if mode == Mode::Library {
+        if internal {
             function.linkage = ir::Linkage::Internal;
         }
         function.params.push(ir::Param::named(param_ty, "%v"));
@@ -756,14 +838,14 @@ fn snake_type(ty: &Ty) -> ir::Type {
     ir::Type::from(llvm_ty_name(ty))
 }
 
-fn emit_drop_helper(ty: &Ty, defs: TypeDefs<'_>, mode: Mode) -> ir::Function {
+fn emit_drop_helper(ty: &Ty, defs: TypeDefs<'_>, internal: bool) -> ir::Function {
     let key = ty_key(ty);
     let ty_ll = snake_type(ty);
     let mut b = HelperBuilder::new(
         format!("@snake_drop_{key}"),
         ir::RetType::plain(ir::Type::Void),
         ty_ll.clone(),
-        mode,
+        internal,
     );
     b.begin("entry");
     match ty {
@@ -985,14 +1067,14 @@ fn emit_enum_drop_fields(
     }
 }
 
-fn emit_clone_helper(ty: &Ty, defs: TypeDefs<'_>, mode: Mode) -> ir::Function {
+fn emit_clone_helper(ty: &Ty, defs: TypeDefs<'_>, internal: bool) -> ir::Function {
     let key = ty_key(ty);
     let ty_ll = snake_type(ty);
     let mut b = HelperBuilder::new(
         format!("@snake_clone_{key}"),
         ir::RetType::plain(ty_ll.clone()),
         ty_ll.clone(),
-        mode,
+        internal,
     );
     b.begin("entry");
     match ty {
@@ -5972,5 +6054,29 @@ mod tests {
             ty_key(&Ty::Result(Box::new(Ty::Int), Box::new(Ty::Str))),
             "R_Int_Str"
         );
+    }
+
+    #[test]
+    fn emit_modules_scopes_definitions_and_cross_module_declarations() {
+        let program = crate::compile_to_mir(
+            "module app\nimport prelude\ndef main():\n    s: Str = \"hi\"\n    print(max(1, 2))\n    print(s)\n",
+            "test.snake",
+        )
+        .expect("compile module importing prelude");
+        assert_eq!(
+            module_names(&program),
+            vec!["app".to_string(), "prelude".to_string()]
+        );
+        let modules = emit_modules(&program);
+        let app = &modules[0].1;
+        let prelude = &modules[1].1;
+        assert!(app.contains("define i32 @main() {"));
+        assert!(!prelude.contains("define i32 @main()"));
+        assert!(app.contains("declare i64 @snake_fn_m7_prelude_max("));
+        assert!(prelude.contains("declare void @snake_fn_main("));
+        assert!(prelude.contains("define i64 @snake_fn_m7_prelude_max("));
+        assert!(!prelude.contains("define void @snake_fn_main("));
+        assert!(app.contains("define internal void @snake_drop_"));
+        assert!(prelude.contains("define internal void @snake_drop_"));
     }
 }

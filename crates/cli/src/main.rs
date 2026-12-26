@@ -13,8 +13,8 @@ use snake_compiler::interp;
 use snake_compiler::mir::Program;
 use snake_compiler::prove;
 use snake_compiler::{
-    StripChecksMode, compile_to_hir, compile_to_mir, compile_to_mir_stripping, emit_library_ll,
-    emit_ll, emit_wasm_library_ll, generate_rust_crate,
+    StripChecksMode, code_module_names, compile_to_hir, compile_to_mir, compile_to_mir_stripping,
+    emit_library_ll, emit_ll, emit_modules_ll, emit_wasm_library_ll, generate_rust_crate,
 };
 
 const HELP: &str = "\
@@ -682,6 +682,9 @@ fn cmd_build(args: &[String]) -> ExitCode {
     let result = if library {
         let ir = emit_library_ll(&program);
         driver::compile_ll_to_library(&ir, &output)
+    } else if code_module_names(&program).len() > 1 {
+        let modules = emit_modules_ll(&program);
+        driver::compile_modules_to_exe_with_links(&modules, &output, &links)
     } else {
         let ir = emit_ll(&program);
         driver::compile_ll_to_exe_with_links(&ir, &output, &links)
@@ -753,11 +756,25 @@ fn cmd_run(args: &[String]) -> ExitCode {
         Err(code) => return code,
     };
     report_strip(strip_checks, removed);
-    let ir = emit_ll(&program);
+    let separate_modules = code_module_names(&program).len() > 1;
+    let modules = if separate_modules {
+        emit_modules_ll(&program)
+    } else {
+        Vec::new()
+    };
+    let ir = if separate_modules {
+        None
+    } else {
+        Some(emit_ll(&program))
+    };
     // Native `run` without `--link` executes the cached executable directly on
-    // a cache hit (D030); linked builds keep the temporary-file path.
+    // a cache hit (D030/D110); linked builds keep the temporary-file path.
     let cached = if links.is_empty() {
-        match driver::cached_exe(&ir) {
+        let result = match &ir {
+            Some(ir) => driver::cached_exe(ir),
+            None => driver::cached_module_exe(&modules),
+        };
+        match result {
             Ok(cached) => cached,
             Err(message) => {
                 eprintln!("error: {message}");
@@ -772,7 +789,11 @@ fn cmd_run(args: &[String]) -> ExitCode {
         None => (temp_exe_path(), true),
     };
     if temporary {
-        if let Err(message) = driver::compile_ll_to_exe_with_links(&ir, &exe, &links) {
+        let result = match &ir {
+            Some(ir) => driver::compile_ll_to_exe_with_links(ir, &exe, &links),
+            None => driver::compile_modules_to_exe_with_links(&modules, &exe, &links),
+        };
+        if let Err(message) = result {
             eprintln!("error: {message}");
             let _ = std::fs::remove_file(&exe);
             return ExitCode::from(1);

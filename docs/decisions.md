@@ -4507,3 +4507,73 @@ Solution implemented in the driver/compiler:
   module object caching require a later decision (D110+). Separate backends,
   LLVM C API bindings, JIT, generics, and meta-programming remain out of
   scope.
+
+## D110 — Separate compilation and module object caching for native executables — 2026-12-26 — accepted
+
+- **Motivation:** implement the remaining D107 module slice on top of D109's
+  stable module symbols without changing single-file IR snapshots or the
+  existing D030 executable cache contract.
+- **Scope and compatibility (new):**
+  - Separate compilation applies only to native executable `build`/`run` of
+    programs with more than one code-bearing module (the embedded prelude
+    counts when imported). Single-module programs, `emit`, `--library`,
+    `wasm32-unknown-unknown`, and `--rust-crate` keep the whole-program
+    `emit_ll` path and existing single-object behavior unchanged.
+  - `--link` native executable builds still bypass the executable cache
+    (D030); multi-module linked builds compile fresh module objects and link
+    them without storing cache entries.
+- **Per-module IR (`llvm_ir::emit_module` / `emit_modules`):**
+  - Emit one native executable IR text per code-bearing module in stable
+    first-appearance order (MIR function order; the entry module is first).
+  - Each module IR contains the program's type definitions, runtime and
+    extern declarations, private string/trap globals, internal
+    `snake_drop_*`/`snake_clone_*` helpers, and only the MIR functions and
+    export wrappers owned by that module. Functions from other modules are
+    declared with their stable `module`-qualified symbols and matching
+    signature; `@main` is emitted only in the entry module and calls
+    `snake_fn_main`.
+  - Internal helpers are emitted `internal` in scoped module IR (duplicated
+    per object) and private constants stay `private`, so object-local
+    symbols do not collide while cross-module function symbols resolve at
+    link time. Cross-module declarations are emitted through the typed IR
+    `Module::snake_declarations` model.
+- **Driver and cache (new):**
+  - Module objects compile with the existing `-O0 -g` development flags via
+    `clang -c` and cache atomically as `obj-<digest>` under the D030 cache
+    root. The object key covers the module object cache format, that
+    module's textual IR, Clang path/`--version`, and compile flags; it does
+    not include runtime identity because objects only reference runtime
+    symbols.
+  - Multi-module executables cache atomically as `exe-<digest>` keyed by the
+    module executable cache format, ordered `(module name, IR)` pairs, Clang
+    path/version, runtime identity, and compile flags. A changed entry module
+    therefore relinks using cached unchanged-module objects while compiling
+    only the changed module; a warm build/run still invokes Clang only for
+    `--version`.
+  - `SNAKE_CACHE`, `SNAKE_CACHE_DIR`, and the D030 cache-root resolution
+    govern both module objects and module executables; `build -o` copies a
+    cached executable, `run` executes the cached path. Links are ordered
+    module objects first, then `--link` libraries, then the runtime, with the
+    existing shared-library version-script/rpath handling.
+- **Tests (measured after implementation):** unit test covers scoped module
+  definitions, cross-module `snake_fn_m<len>_*` declarations, internal drop
+  helpers, and entry-only `@main`. `crates/cli/tests/modules.rs` verifies a
+  cold multi-module build compiles one object per code-bearing module (3 with
+  prelude), caches 3 objects and 1 executable, runs with the expected output,
+  a warm build/run only probes `--version`, editing only the entry module
+  compiles exactly one new object and relinks, and linked module builds
+  compile fresh objects while leaving the cache empty. The existing
+  `cache.rs` single-module suite stays green unchanged.
+- **Verification (measured after implementation):** `cargo test -p
+  snake-compiler` passes 93 unit tests; `snake-dev audit`, `counts --check`,
+  and `refresh --check` are clean; `./scripts/ci.sh clang-19` and
+  `./scripts/ci.sh clang-20 clang-23` pass all three full workspace legs on
+  the Ubuntu 20.04 host with 93 compiler unit tests, 106 UI cases, 21 run
+  cases, oracle 35, trace 19, prove 96, and all CLI/interop/wasm/devtool
+  suites (`docs/ci-matrix.md`).
+- **Not changed / deferred:** no separate compilation or object cache for
+  libraries, wasm32 modules, generated Rust crates, or `emit`; no dependency
+  graph beyond content-addressed per-module IR; no qualified `module.name`
+  call syntax, re-exports/globs/aliases, field-level visibility, per-module
+  type identity, or new public CLI flags. User-defined generics and gated
+  staged meta-programming still require their own decisions.

@@ -706,8 +706,8 @@ source(s) + imports/prelude
   → ownership/borrow checking
   → owner lowering (moves, temporaries, explicit drops, runtime Check stmts)
   → structured MIR
-  → LLVM IR text
-  → clang-19
+  → LLVM IR text (whole-program, or one IR text per module for native executables, D110)
+  → clang-19 (single object or per-module objects + link)
   → executable
 ```
 
@@ -726,8 +726,9 @@ source(s) + imports/prelude
   lines, supports only `name`/`entry` string keys (`\"`/`\\` escapes), and
   rejects unknown sections/keys, duplicates, malformed strings, invalid names,
   and missing fields with `error: snake.toml:<line>: ...` (exit 1). No
-  dependencies/registry, workspaces, profiles, upward discovery, or module
-  object cache yet (snake remains one translation unit per entry).
+  dependencies/registry, workspaces, profiles, upward discovery, or
+  manifest-driven object cache (multi-module native executables use the
+  content-addressed module object cache from D110).
 - Canonical formatter (D034): `snake fmt [--check] [<file>]` validates with the
   real lexer/parser, then emits a line-oriented canonical form: 4 spaces per
   lexer block depth, canonical token spacing (binary operators separated,
@@ -785,6 +786,21 @@ source(s) + imports/prelude
   build hygiene, not a semantic optimization: the executable is byte-identical
   to the one the same Clang/runtime/flags would produce. `snake check` and IR
   emission are already ~1 ms; only Clang invocation is cached.
+- Module object cache and separate compilation (D110): native executable
+  `build`/`run` for a program with more than one code-bearing module emits one
+  scoped LLVM IR text per module (`emit_module`/`emit_modules`): each defines
+  its own functions/export wrappers and internal drop/clone helpers plus
+  private constants, declares the stable symbols of functions owned by other
+  modules, and emits `@main` only in the entry module. Module objects compile
+  with `clang -O0 -g -c` and cache as `obj-<digest>` keyed by the module
+  object cache format, module IR, Clang path/version, and compile flags.
+  Multi-module executables cache as `exe-<digest>` keyed by ordered
+  `(module name, IR)` pairs, Clang path/version, runtime identity, and
+  compile flags, using the D030 cache root/controls; a changed module
+  recompiles only its own object and relinks against cached unchanged-module
+  objects. `--link` builds bypass both caches per D030 and compile fresh
+  objects before linking. Single-module programs, `emit`, libraries, wasm32,
+  and generated Rust crates keep the whole-program path.
 - Rust interop linking extends the driver with user `--link <library>` entries:
   the emitted `.ll` object is linked with the user libraries followed by the
   snake runtime archive. Shared libraries (`.so`) are canonicalized and get
@@ -849,7 +865,11 @@ source(s) + imports/prelude
   `snake_fn_<name>` and non-entry functions use the stable length-prefixed
   `snake_fn_m<len>_<module>_<name>` form, with program-wide collision checks.
   `export` wrappers keep unmangled external names and call the internal
-  symbol. No separate compilation/module object cache yet (D110+).
+  symbol. Native executables with multiple code-bearing modules compile one
+  IR/object per module, cross-declare other modules' stable function
+  symbols, and cache objects/executables separately (D110); single-module
+  programs, `emit`, libraries, wasm32, and generated Rust crates keep the
+  whole-program IR path.
 
 ## 6. Bootstrap and runtime
 
@@ -906,6 +926,7 @@ source(s) + imports/prelude
       src/manifest.rs           # dependency-free snake.toml parser (D033)
       tests/m0.rs               # file-based run/ui/IR harness + CLI checks
       tests/cache.rs            # warm executable cache hit/miss/env/bypass tests
+      tests/modules.rs          # separate compilation module object cache tests (D110)
       tests/baseline.rs         # ignored timing harness (no assertions)
       tests/strip.rs            # --strip-checks IR/runtime/usage tests
       tests/manifest.rs         # snake.toml entry/default-output/error tests
@@ -1119,8 +1140,10 @@ Resolved during the M4.5 manifest slice (rationale in `docs/decisions.md`):
 - Minimal `snake.toml` `[package] name`/`entry` manifest in the current
   directory; omitted `<file>` resolves through `entry`, explicit files ignore
   it; default outputs use `name`; strict dependency-free parser with
-  line-located errors (D033). Module object caching remains deferred because
-  snake is one translation unit per entry and D030 caches executables.
+  line-located errors (D033). Module object caching was deferred at that
+  point (D030 cached executables); it is now implemented for multi-module
+  native executables in D110 while single-module programs remain one
+  translation unit.
 
 Resolved during the M4.6 formatter slice (rationale in `docs/decisions.md`):
 
@@ -1364,8 +1387,8 @@ Resolved as post-M4 direction (rationale in `docs/decisions.md`):
 - The typed textual LLVM IR model/printer, centralized ABI classification,
   and Clang version/feature gate are implemented (D108) under the D107
   direction; named modules, explicit `pub` visibility, and stable symbol
-  mangling are implemented in D109, with separate compilation/module object
-  caching still pending.
+  mangling are implemented in D109, and separate compilation/module object
+  caching for multi-module native executables is implemented in D110.
 - Order module boundaries before user generics; track staged
   meta-programming as a gated future direction with typed/hygienic/budgeted
   evaluation and measurable token/task gates; reject LLVM C API bindings,
@@ -1375,9 +1398,9 @@ Resolved as post-M4 direction (rationale in `docs/decisions.md`):
 Still open for later milestones:
 
 - Closures.
-- Separate compilation/module object caching on top of D109 modules (D107
-  priority after the typed IR substrate; needs its own decision), plus
-  qualified module paths, re-exports, and field visibility.
+- Per-module object caching/separation beyond native executables (libraries,
+  wasm32, generated crates, `emit`), plus qualified module paths, re-exports,
+  and field visibility.
 - User-defined generics and monomorphization (unscheduled future goal;
   status and forward-engineering guardrails in D106; priority after modules
   per D107).

@@ -161,7 +161,7 @@ silently drift.
   path and external Clang, but introduce a typed textual LLVM IR model/
   builder, Clang/LLVM version/feature gate, and centralized type/ABI/naming
   path before modules/generics; do not add LLVM C API bindings.
-- **Modules, visibility, and symbols (D109):** a file may start with
+- **Modules, visibility, and symbols (D109, D110):** a file may start with
   `module <name>` (else file stem); module names are unique ASCII identifiers
   and `prelude` is reserved. `pub` before top-level `def`/`struct`/`enum`
   (including methods) exposes names to direct importers; imports are
@@ -173,8 +173,14 @@ silently drift.
   symbols are unique program-wide. Entry-module functions keep
   `snake_fn_<name>`; non-entry functions use stable
   `snake_fn_m<len>_<module>_<name>` symbols stored in HIR/MIR `Function`
-  (`module`, `symbol`) and collision-checked program-wide. Do not add
-  separate compilation/module object caching, qualified `module.name` syntax,
+  (`module`, `symbol`) and collision-checked program-wide. Native executable
+  `build`/`run` for programs with more than one code-bearing module compiles
+  one scoped IR/object per module (`emit_module`/`emit_modules`), caches
+  module objects as `obj-<digest>`, and caches executables as `exe-<digest>`
+  under the D030 cache controls; `--link` builds bypass both caches (D110).
+  Single-module programs, `emit`, libraries, wasm32, and generated Rust
+  crates keep the whole-program path and existing cache format; do not add
+  separate compilation for those targets, qualified `module.name` syntax,
   re-exports/globs/aliases, or field-level visibility without a new recorded
   decision and tests.
 - **One interpreter, no second semantics.** The trace interpreter consumes the
@@ -203,12 +209,12 @@ silently drift.
   no Bazel. Runtime is a `#![no_std]` Rust staticlib with `panic = "abort"` and
   a C ABI (`extern "C"`), linked by Clang. Port the runtime to the new language
   only after the language stabilizes.
-- **Generics and meta-programming status (D106, D107, D108, D109):** only
+- **Generics and meta-programming status (D106, D107, D108, D109, D110):** only
   built-in `List[T]`/`Option[T]`/`Result[T, E]` generics exist; user-defined
   generics and monomorphization are an unscheduled future goal ordered after
   named modules/separate compilation (D107; named module/visibility/stable
-  symbols are implemented in D109, separate compilation/module object cache
-  still pending), and language-level meta-programming
+  symbols are implemented in D109, and separate compilation/module object
+  caching for multi-module native executables in D110), and language-level meta-programming
   (macros/`comptime`/reflection/derives/syntax extensions) is a gated future
   direction with no syntax/evaluator until a new decision (D107: typed
   staged evaluator, hygiene/provenance, budgets/capabilities, inspectable

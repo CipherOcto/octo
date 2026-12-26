@@ -103,17 +103,17 @@ tracked in
 [docs/plan.md](docs/plan.md) and [docs/handover.md](docs/handover.md).
 
 Measured on the current host (2026-12-26): `cargo test --workspace` passes
-(80 compiler unit tests, 2 `snake-dev` unit tests, 4 `snake-dev` integration
+(93 compiler unit tests, 2 `snake-dev` unit tests, 4 `snake-dev` integration
 tests, 5 `interop.rs` tests, 2 `rust_to_snake.rs` tests, 3
-`rust_native.rs` tests, 3 `wasm.rs` tests, 5 CLI `cache.rs` tests, 6 CLI
-`strip.rs` tests, 5 CLI `manifest.rs` tests, 7 CLI `fmt.rs` tests, 7 CLI
-`m0.rs` integration tests, 1 oracle suite test over 35 cases, 1 trace suite
-test over 19 cases, 1 prove suite test over 96 cases, 5 test-runner tests over 2
-golden cases plus `--list`/`-k`/no-match/usage coverage); `cargo fmt --all --
---check` is clean. Fixtures: 97 UI cases, 20
+`rust_native.rs` tests, 3 `wasm.rs` tests, 5 CLI `cache.rs` tests, 2 CLI
+`modules.rs` tests, 6 CLI `strip.rs` tests, 5 CLI `manifest.rs` tests, 7 CLI
+`fmt.rs` tests, 7 CLI `m0.rs` integration tests, 1 oracle suite test over 35
+cases, 1 trace suite test over 19 cases, 1 prove suite test over 96 cases, 5
+test-runner tests over 2 golden cases plus `--list`/`-k`/no-match/usage
+coverage); `cargo fmt --all -- --check` is clean. Fixtures: 106 UI cases, 21
 run cases, native snake->Rust interop goldens (including the two-bridge
 fixture), Rust->snake host + library IR fixtures, native Rust ABI fixtures,
-and freestanding wasm fixtures with a Node 22 host (`tests/wasm/`, now 32 C
+and freestanding wasm fixtures with a Node 22 host (`tests/wasm/`, 32 C
 exports including D101 `Option[Str]`, D102 `Option[List[T]]`, D103 scalar
 `Result`, and D104 `Result[Str, Str]` checks).
 Baseline
@@ -335,7 +335,8 @@ eager ordinary calls (D050), and built-in Bool rules stay short-circuiting.
 Files are modules (`module <name>` or the file stem), and relative imports
 bring only direct `pub` declarations (non-transitively, with stable mangled
 symbols for non-entry modules); `import prelude` loads the embedded snake
-prelude module. Full decisions are in
+prelude module. Multi-module native executables compile and cache one object
+per code-bearing module (D110). Full decisions are in
 [docs/decisions.md](docs/decisions.md).
 
 ## Start here
@@ -345,7 +346,7 @@ prelude module. Full decisions are in
    post-M4 directions.
 3. [docs/design.md](docs/design.md) — language, pipeline, toolchain, and
    deliberate non-goals.
-4. [docs/decisions.md](docs/decisions.md) — decision audit trail (D001–D109).
+4. [docs/decisions.md](docs/decisions.md) — decision audit trail (D001–D110).
 5. [docs/plan.md](docs/plan.md) — milestones with exit criteria.
 6. [docs/research-notes.md](docs/research-notes.md) — what was learned from the
    Blood, Rattle, Ahsare, and Rust sibling exploration that shaped the design.
@@ -373,9 +374,10 @@ prelude module. Full decisions are in
 - `crates/cli` — the `snake` binary (`check`, `build`, `run`, `trace`,
   `test`, `prove`, `emit --emit=ll`, `runtime --host`; `--library` on
   `build`/`emit`; `--target wasm32-unknown-unknown` on `build`/`emit`) and
-  integration test harnesses (`m0.rs`, `cache.rs`, `baseline.rs`, `strip.rs`,
-  `manifest.rs`, `fmt.rs`, `interop.rs`, `rust_to_snake.rs`, `rust_native.rs`,
-  `wasm.rs`, `oracle.rs`, `trace.rs`, `prove.rs`, `runner.rs`).
+  integration test harnesses (`m0.rs`, `cache.rs`, `modules.rs`, `baseline.rs`,
+  `strip.rs`, `manifest.rs`, `fmt.rs`, `interop.rs`, `rust_to_snake.rs`,
+  `rust_native.rs`, `wasm.rs`, `oracle.rs`, `trace.rs`, `prove.rs`,
+  `runner.rs`).
   `src/manifest.rs` is the dependency-free `snake.toml` parser;
   `crates/compiler/src/formatter.rs` is the canonical token-line formatter.
 - `examples/hello.snake`, `examples/fib.snake`, `examples/rust_interop.snake`,
@@ -403,7 +405,8 @@ prelude module. Full decisions are in
   override with `SNAKE_CLANG`; clang drives `wasm-ld` for the wasm target.
   Matrix legs measured green with Clang 19.1.7, 20.1.8, and 23.1.9.
 - Native executable cache: enabled by default under
-  `$XDG_CACHE_HOME/snake` or `$HOME/.cache/snake`; `SNAKE_CACHE=0` disables,
+  `$XDG_CACHE_HOME/snake` or `$HOME/.cache/snake`; caches executables
+  (`exe-*`) and multi-module objects (`obj-*`); `SNAKE_CACHE=0` disables,
   `SNAKE_CACHE_DIR` overrides the directory
 - Node 22 (22.22.3 on the current host) for the wasm host tests/examples
 - Linux x86-64; default `clang` on this host is 10 and must not be used.

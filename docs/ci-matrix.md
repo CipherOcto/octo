@@ -46,6 +46,13 @@ mangling), the full matrix was re-measured on the Ubuntu 20.04 host:
 run cases, oracle 35 cases, trace 19 cases, prove 96 cases, and all
 CLI/interop/wasm/devtool suites.
 
+After D110 (separate compilation and module object caching for multi-module
+native executables), the full matrix was re-measured on the Ubuntu 20.04
+host: `./scripts/ci.sh clang-19` and `./scripts/ci.sh clang-20 clang-23`
+reported `matrix: ok` for all three legs with 93 compiler unit tests, 106 UI
+cases, 21 run cases, oracle 35 cases, trace 19 cases, prove 96 cases, and all
+CLI/interop/wasm/devtool suites (including the new `modules.rs` cache tests).
+
 The Clang 20/23 container legs were re-measured after D068 (proof-lite tagged
 length variables): `./scripts/ci.sh clang-20` and `./scripts/ci.sh clang-23`
 both reported `matrix: ok` in the Debian bookworm container with the mounted

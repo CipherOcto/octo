@@ -71,3 +71,29 @@ Observations:
   median 1.25 ms vs 1.06 ms before); cold/warm native cases are dominated by
   `clang-19`/process overhead and stay within run-to-run noise.
 - No performance budget is enforced; these are observations only.
+
+## 2026-12-26 — module object cache slice (D110)
+
+Host: same Ubuntu 20.04.6 x86-64 host and clang-19 19.1.7 setup; Rust 1.96.0
+debug build, 9 samples, `cargo test -p snake-cli --test baseline -- --ignored
+--nocapture`, fixture `examples/fib.snake` (single module, which intentionally
+keeps the whole-program path and D030 executable cache). Separate compilation
+and the `obj-`/`exe-` module caches are exercised by
+`crates/cli/tests/modules.rs` (cold build compiles 3 module objects; editing
+only the entry module compiles 1 new object and relinks).
+
+| case | min (ms) | median (ms) | mean (ms) |
+| --- | ---: | ---: | ---: |
+| check | 1.06 | 1.10 | 1.16 |
+| emit-ir | 1.24 | 1.35 | 1.36 |
+| build-cold (`SNAKE_CACHE=0`) | 81.31 | 83.83 | 84.17 |
+| build-warm | 17.59 | 19.10 | 18.84 |
+| run-cold (`SNAKE_CACHE=0`) | 83.03 | 83.92 | 84.12 |
+| run-warm | 17.50 | 18.03 | 18.11 |
+
+Observations:
+
+- Single-module timings remain within run-to-run noise of the D108 table;
+  this slice deliberately leaves the single-module IR/cache path unchanged.
+- No performance budget is enforced; multi-module object reuse is verified by
+  the invocation-count assertions in `modules.rs`, not by a timing budget.

@@ -197,6 +197,17 @@ pub fn emit_ll(program: &mir::Program) -> String {
     llvm_ir::emit(program)
 }
 
+/// Code-bearing module names in stable program order (D110).
+pub fn code_module_names(program: &mir::Program) -> Vec<String> {
+    llvm_ir::module_names(program)
+}
+
+/// Emit separate-compilation native executable IR, one entry per
+/// code-bearing module in stable program order (D110).
+pub fn emit_modules_ll(program: &mir::Program) -> Vec<(String, String)> {
+    llvm_ir::emit_modules(program)
+}
+
 /// Lower MIR to LLVM IR text for a static library: no `@main`, all
 /// snake-internal functions/helpers `internal`, only `export "C"` wrappers
 /// global (D021/D022).

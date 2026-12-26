@@ -1987,7 +1987,7 @@ elements or the native Rust ABI.
   order, public-CLI documentation checks, decisions.md error-code allowlist,
   and cross-checking test names/behaviors beyond snapshot refresh.
 
-## Future goals — direction and roadmap (D106, D107, D108, D109)
+## Future goals — direction and roadmap (D106, D107, D108, D109, D110)
 
 Current state and D106 guardrails are recorded in `docs/decisions.md` D106;
 the post-M4 direction review is D107; external surveys and LLVM backend
@@ -2022,9 +2022,7 @@ measurements.
      refreshed only for canonical empty-struct `{}` spelling; clang-19 local
      gate green and timings appended to `docs/benchmarks.md`; Clang 20/23
      legs still require the container matrix run.
-2. **Named modules and separate compilation (in progress: D109 implements
-   named modules/visibility/stable symbols; separate compilation + object
-   caching needs a new decision).**
+2. **Named modules and separate compilation (implemented across D109/D110).**
    - Replace the one-translation-unit/flat-namespace import model with named
      modules/files, explicit visibility/import rules, stable symbol identity
      and mangling, and per-module linking/library behavior.
@@ -2040,10 +2038,18 @@ measurements.
      program-global user type names, entry-module `main`/tests, program-global
      externs, stable `snake_fn_*`/length-prefixed mangled symbols in HIR/MIR/
      LLVM, UI diagnostics/IR snapshot, run fixture, and parser/formatter tests
-     are implemented. Separate compilation and module object caching remain
-     deferred (D110+).
+     are implemented.
+   - Status (D110): multi-module native executable `build`/`run` emit one
+     scoped IR text per code-bearing module (`emit_module`/`emit_modules`)
+     with cross-module declarations and entry-only `@main`, cache module
+     objects as `obj-<digest>`, and cache/link executables as `exe-<digest>`
+     under the D030 cache controls; editing one module reuses unchanged-module
+     objects, and `--link` builds bypass both caches. Single-module programs,
+     `emit`, libraries, wasm32, and generated Rust crates keep the
+     whole-program path. Qualified module syntax, re-exports, and field
+     visibility remain deferred.
 3. **User-defined generics and monomorphization (D106; new decision
-   required).**
+   required; not started).**
    - Use the stable declaration/module identities and typed IR builder from
      steps 1–2 so monomorphization naming, cache keys, and cross-module
      linkage are not ad hoc.

@@ -1167,6 +1167,8 @@ pub struct Module {
     pub types: Vec<NamedType>,
     pub runtime_declarations: Vec<Declaration>,
     pub extern_declarations: Vec<Declaration>,
+    /// Cross-module snake function declarations (separate compilation, D110).
+    pub snake_declarations: Vec<Declaration>,
     pub string_globals: Vec<Global>,
     pub trap_globals: Vec<Global>,
     pub used_global: Option<Global>,
@@ -1184,6 +1186,7 @@ impl Module {
             types: Vec::new(),
             runtime_declarations: Vec::new(),
             extern_declarations: Vec::new(),
+            snake_declarations: Vec::new(),
             string_globals: Vec::new(),
             trap_globals: Vec::new(),
             used_global: None,
@@ -1208,6 +1211,12 @@ impl Module {
         if !self.extern_declarations.is_empty() {
             out.push('\n');
             for declaration in &self.extern_declarations {
+                let _ = write!(out, "{declaration}");
+            }
+        }
+        if !self.snake_declarations.is_empty() {
+            out.push('\n');
+            for declaration in &self.snake_declarations {
                 let _ = write!(out, "{declaration}");
             }
         }

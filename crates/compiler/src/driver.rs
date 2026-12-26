@@ -116,6 +116,12 @@ pub fn resolve_clang() -> Result<String, String> {
 /// cache layout, compile flags, or key composition changes (D030).
 const EXE_CACHE_FORMAT: &str = "snake-exe-cache-v1";
 
+/// Format version for the separate-compilation module object cache (D110).
+const MODULE_OBJ_CACHE_FORMAT: &str = "snake-module-obj-cache-v1";
+
+/// Format version for the separate-compilation module executable cache (D110).
+const MODULE_EXE_CACHE_FORMAT: &str = "snake-module-exe-cache-v1";
+
 /// Resolve the executable cache root, or `None` when caching is disabled.
 ///
 /// `SNAKE_CACHE=0` (also `off`/`false`) disables caching; `SNAKE_CACHE_DIR`
@@ -203,6 +209,41 @@ fn cache_digest(parts: &[&[u8]]) -> String {
         pass("snake-exe-cache-a", parts),
         pass("snake-exe-cache-b", parts)
     )
+}
+
+fn module_object_cache_key(ir: &str, clang: &str, clang_version: &str) -> String {
+    let mut parts: Vec<&[u8]> = vec![
+        MODULE_OBJ_CACHE_FORMAT.as_bytes(),
+        ir.as_bytes(),
+        clang.as_bytes(),
+        clang_version.as_bytes(),
+    ];
+    for flag in CLANG_COMPILE_FLAGS {
+        parts.push(flag.as_bytes());
+    }
+    cache_digest(&parts)
+}
+
+fn module_exe_cache_key(
+    modules: &[(String, String)],
+    clang: &str,
+    clang_version: &str,
+) -> Result<String, String> {
+    let runtime = runtime_cache_identity()?;
+    let mut parts: Vec<&[u8]> = vec![
+        MODULE_EXE_CACHE_FORMAT.as_bytes(),
+        clang.as_bytes(),
+        clang_version.as_bytes(),
+        runtime.as_slice(),
+    ];
+    for flag in CLANG_COMPILE_FLAGS {
+        parts.push(flag.as_bytes());
+    }
+    for (name, ir) in modules {
+        parts.push(name.as_bytes());
+        parts.push(ir.as_bytes());
+    }
+    Ok(cache_digest(&parts))
 }
 
 fn exe_cache_key(ir: &str, clang: &str, clang_version: &str) -> Result<String, String> {
@@ -297,23 +338,291 @@ pub fn compile_ll_to_exe_with_links(
     if links.is_empty()
         && let Some(cached) = cached_exe(ir)?
     {
-        if let Some(parent) = output.parent()
-            && !parent.as_os_str().is_empty()
-            && !parent.is_dir()
-        {
-            return Err(format!(
-                "output directory `{}` does not exist",
-                parent.display()
-            ));
-        }
-        if cached != output {
-            std::fs::copy(&cached, output).map_err(|error| {
-                format!("cannot write executable `{}`: {error}", output.display())
-            })?;
-        }
-        return Ok(());
+        return install_cached_exe(&cached, output);
     }
     compile_ll_to_exe_with_links_uncached(ir, output, links)
+}
+
+fn install_cached_exe(cached: &Path, output: &Path) -> Result<(), String> {
+    if let Some(parent) = output.parent()
+        && !parent.as_os_str().is_empty()
+        && !parent.is_dir()
+    {
+        return Err(format!(
+            "output directory `{}` does not exist",
+            parent.display()
+        ));
+    }
+    if cached != output {
+        std::fs::copy(cached, output)
+            .map_err(|error| format!("cannot write executable `{}`: {error}", output.display()))?;
+    }
+    Ok(())
+}
+
+/// Return a cached separate-compilation executable for `modules`, compiling
+/// module objects and linking on a cache miss (D110).
+///
+/// Each module's textual IR is compiled to a cached `obj-<digest>` object;
+/// the executable is cached as `exe-<digest>` keyed by the ordered module
+/// names/IR, Clang path/version, runtime identity, and compile flags. A
+/// changed entry module reuses unchanged imported-module objects. Returns
+/// `Ok(None)` when caching is disabled.
+pub fn cached_module_exe(modules: &[(String, String)]) -> Result<Option<PathBuf>, String> {
+    let Some(root) = exe_cache_root()? else {
+        return Ok(None);
+    };
+    let (clang, clang_version) = resolve_clang_info()?;
+    let key = module_exe_cache_key(modules, &clang, &clang_version)?;
+    std::fs::create_dir_all(&root).map_err(|error| {
+        format!(
+            "cannot create executable cache directory `{}`: {error}",
+            root.display()
+        )
+    })?;
+    let target = root.join(format!("exe-{key}"));
+    if target.is_file() {
+        return Ok(Some(target));
+    }
+    let counter = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
+    let temporary = root.join(format!(".tmp-{}-{key}-{counter}", std::process::id()));
+    if let Err(error) = compile_modules_to_exe_at(
+        modules,
+        &temporary,
+        &[],
+        Some(&root),
+        &clang,
+        &clang_version,
+    ) {
+        let _ = std::fs::remove_file(&temporary);
+        return Err(error);
+    }
+    match std::fs::rename(&temporary, &target) {
+        Ok(()) => Ok(Some(target)),
+        Err(_) if target.is_file() => {
+            let _ = std::fs::remove_file(&temporary);
+            Ok(Some(target))
+        }
+        Err(error) => {
+            let _ = std::fs::remove_file(&temporary);
+            Err(format!(
+                "cannot store cached executable `{}`: {error}",
+                target.display()
+            ))
+        }
+    }
+}
+
+/// Compile separate module IR to objects and link them with the runtime into
+/// a native executable. `--link` builds bypass the executable and object
+/// caches (D030/D110).
+pub fn compile_modules_to_exe_with_links(
+    modules: &[(String, String)],
+    output: &Path,
+    links: &[PathBuf],
+) -> Result<(), String> {
+    if modules.is_empty() {
+        return Err("internal error: no modules to compile".to_string());
+    }
+    if links.is_empty()
+        && let Some(cached) = cached_module_exe(modules)?
+    {
+        return install_cached_exe(&cached, output);
+    }
+    let (clang, clang_version) = resolve_clang_info()?;
+    compile_modules_to_exe_at(modules, output, links, None, &clang, &clang_version)
+}
+
+struct ModuleObjects {
+    paths: Vec<PathBuf>,
+    temporary: Vec<PathBuf>,
+}
+
+impl ModuleObjects {
+    fn cleanup(&self) {
+        for path in &self.temporary {
+            let _ = std::fs::remove_file(path);
+        }
+    }
+}
+
+fn compile_modules_to_exe_at(
+    modules: &[(String, String)],
+    output: &Path,
+    links: &[PathBuf],
+    cache_root: Option<&Path>,
+    clang: &str,
+    clang_version: &str,
+) -> Result<(), String> {
+    let objects = build_module_objects(modules, cache_root, clang, clang_version)?;
+    let result = link_objects(&objects.paths, output, links, clang);
+    objects.cleanup();
+    result
+}
+
+fn build_module_objects(
+    modules: &[(String, String)],
+    cache_root: Option<&Path>,
+    clang: &str,
+    clang_version: &str,
+) -> Result<ModuleObjects, String> {
+    let mut objects = ModuleObjects {
+        paths: Vec::with_capacity(modules.len()),
+        temporary: Vec::new(),
+    };
+    for (name, ir) in modules {
+        if let Some(root) = cache_root {
+            let key = module_object_cache_key(ir, clang, clang_version);
+            let target = root.join(format!("obj-{key}"));
+            if target.is_file() {
+                objects.paths.push(target);
+                continue;
+            }
+            let counter = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
+            let temporary = root.join(format!(".tmp-obj-{}-{key}-{counter}", std::process::id()));
+            if let Err(error) = compile_ll_to_object(ir, clang, &temporary) {
+                let _ = std::fs::remove_file(&temporary);
+                objects.cleanup();
+                return Err(format!("module `{name}`: {error}"));
+            }
+            match std::fs::rename(&temporary, &target) {
+                Ok(()) => objects.paths.push(target),
+                Err(_) if target.is_file() => {
+                    let _ = std::fs::remove_file(&temporary);
+                    objects.paths.push(target);
+                }
+                Err(error) => {
+                    let _ = std::fs::remove_file(&temporary);
+                    objects.cleanup();
+                    return Err(format!(
+                        "cannot store cached module object `{}`: {error}",
+                        target.display()
+                    ));
+                }
+            }
+        } else {
+            let temporary = temp_path("o");
+            if let Err(error) = compile_ll_to_object(ir, clang, &temporary) {
+                let _ = std::fs::remove_file(&temporary);
+                objects.cleanup();
+                return Err(format!("module `{name}`: {error}"));
+            }
+            objects.paths.push(temporary.clone());
+            objects.temporary.push(temporary);
+        }
+    }
+    Ok(objects)
+}
+
+fn compile_ll_to_object(ir: &str, clang: &str, object: &Path) -> Result<(), String> {
+    let ll_path = temp_path("ll");
+    let result = (|| -> Result<(), String> {
+        std::fs::write(&ll_path, ir).map_err(|error| {
+            format!("cannot write temporary IR `{}`: {error}", ll_path.display())
+        })?;
+        let mut command = Command::new(clang);
+        command
+            .args(CLANG_COMPILE_FLAGS)
+            .arg("-c")
+            .arg(&ll_path)
+            .arg("-o")
+            .arg(object);
+        let process = command
+            .output()
+            .map_err(|error| format!("failed to run clang (`{clang}`): {error}"))?;
+        if process.status.success() {
+            Ok(())
+        } else {
+            Err(format!(
+                "clang (`{clang}`) failed with status {}:\n{}",
+                process.status,
+                String::from_utf8_lossy(&process.stderr).trim_end()
+            ))
+        }
+    })();
+    let _ = std::fs::remove_file(&ll_path);
+    if result.is_err() {
+        let _ = std::fs::remove_file(object);
+    }
+    result
+}
+
+fn link_objects(
+    objects: &[PathBuf],
+    output: &Path,
+    links: &[PathBuf],
+    clang: &str,
+) -> Result<(), String> {
+    let resolved_links = resolve_link_libraries(links)?;
+    let has_shared = resolved_links.iter().any(|path| is_shared_library(path));
+    let runtime = resolve_runtime()?;
+    let exports_path = has_shared.then(|| temp_path("map"));
+
+    let result = (|| -> Result<(), String> {
+        let mut command = Command::new(clang);
+        for object in objects {
+            command.arg(object);
+        }
+        if let Some(exports_path) = &exports_path {
+            std::fs::write(exports_path, runtime_export_script()).map_err(|error| {
+                format!(
+                    "cannot write temporary export script `{}`: {error}",
+                    exports_path.display()
+                )
+            })?;
+            command
+                .arg("-Wl,--export-dynamic")
+                .arg(format!("-Wl,--version-script={}", exports_path.display()));
+        }
+        append_link_libraries(&mut command, &resolved_links);
+        command.arg(runtime.path()).arg("-o").arg(output);
+        let process = command
+            .output()
+            .map_err(|error| format!("failed to run clang (`{clang}`): {error}"))?;
+        if process.status.success() {
+            Ok(())
+        } else {
+            Err(format!(
+                "clang (`{clang}`) failed with status {}:\n{}",
+                process.status,
+                String::from_utf8_lossy(&process.stderr).trim_end()
+            ))
+        }
+    })();
+
+    if let Some(exports_path) = exports_path {
+        let _ = std::fs::remove_file(exports_path);
+    }
+    runtime.cleanup();
+    result
+}
+
+fn resolve_link_libraries(links: &[PathBuf]) -> Result<Vec<PathBuf>, String> {
+    let mut resolved_links = Vec::with_capacity(links.len());
+    for link in links {
+        if !link.is_file() {
+            return Err(format!(
+                "link library `{}` does not exist or is not a file",
+                link.display()
+            ));
+        }
+        let absolute = std::fs::canonicalize(link).map_err(|error| {
+            format!("cannot resolve link library `{}`: {error}", link.display())
+        })?;
+        resolved_links.push(absolute);
+    }
+    Ok(resolved_links)
+}
+
+fn append_link_libraries(command: &mut Command, resolved_links: &[PathBuf]) {
+    for link in resolved_links {
+        command.arg(link);
+        if is_shared_library(link)
+            && let Some(parent) = link.parent()
+        {
+            command.arg(format!("-Wl,-rpath,{}", parent.display()));
+        }
+    }
 }
 
 fn compile_ll_to_exe_with_links_uncached(

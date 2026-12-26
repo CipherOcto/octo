@@ -232,7 +232,10 @@ def main():
   type: `[e0, ..., eN-1]` must have exactly `N` elements, and
   `Vector.splat(x)` requires a vector expected type. Methods:
   `v.lane(i)`/`v.with_lane(i, x)` are runtime bounds-checked with
-  `LaneOutOfBounds` (`vector lane index out of bounds`); `mask.any()`,
+  `LaneOutOfBounds` (`vector lane index out of bounds`); D116 adds read-only
+  lane indexing syntax `v[i]`, equivalent to `v.lane(i)` on any vector-valued
+  expression, trapping at the `[` span and never forming an assignment place;
+  `mask.any()`,
   `mask.all()`, `mask.select(a, b)`, and `v.reduce_add()` (checked
   left-to-right `Int` sum) work on matching masks/vectors. Built-in vector
   operators dispatch before user operator methods: same-type `Vector[Int, N]`
@@ -245,10 +248,11 @@ def main():
   native Rust ABI mapping (`E0009` on ABI signatures). LLVM lowers them to
   `<N x i64>`/`<N x i1>` through the D112 typed IR primitives (with checked
   vector overflow intrinsics only when used). No floats, tensors, dynamic
-  widths, indexing syntax, swizzles, or automatic vectorization guarantees
-  are added; D115 adds only the structured `parallel_map` execution-parallelism
-  builtin, and further execution-parallelism/GPU/Burn-style surfaces remain
-  staged behind later decisions.
+  widths, vector element stores/slices/swizzles, or automatic vectorization
+  guarantees are added (D116 adds read-only `v[i]` indexing only); D115 adds
+  only the structured `parallel_map` execution-parallelism builtin, and
+  further execution-parallelism/GPU/Burn-style surfaces remain staged behind
+  later decisions.
 - Pure compile-time constants (D113): `const NAME: Type = expr` and
   `pub const NAME: Type = expr` are top-level declarations with scalar
   `Int`, `Bool`, or `Str` annotations. Their pure expressions support
@@ -1522,7 +1526,9 @@ Resolved as post-M4 direction (rationale in `docs/decisions.md`):
   typed textual IR vector/lane primitives; D114 implements stage 2 with
   first-class fixed-width `Vector[Int|Bool, N]` values, lane operations,
   checked vector operators, interpreter/trace parity, proof-lite `unknown`
-  behavior, and ABI rejection; D115 implements the first stage-3 slice:
+  behavior, and ABI rejection; D116 adds read-only `v[i]` lane indexing lowered
+  to the existing `VectorLane` HIR/MIR path; D115 implements the first stage-3
+  slice:
   structured `parallel_map(worker, count)` over top-level `(Int) -> Int`
   workers with no shared mutable state, native pthread workers, sequential
   deterministic interpreter/wasm execution, and synchronized runtime

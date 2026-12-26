@@ -1,0 +1,6 @@
+def first(v: Vector[Int, 4]) -> Int:
+    ensures result == 1
+    return v[0]
+
+def main():
+    print(first([1, 2, 3, 4]))

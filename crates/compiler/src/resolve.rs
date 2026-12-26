@@ -3939,6 +3939,18 @@ impl<'a> FnCtx<'a> {
                 span,
             } => self.resolve_field(base, field, *field_span, *span),
             Expr::Index { base, index, span } => {
+                let base_hir = self.resolve_expr(base, None)?;
+                if let Ty::Vector(elem, _) = base_hir.ty.clone() {
+                    let index_hir = self.resolve_lane_index(index)?;
+                    return Some(hir::Expr {
+                        kind: hir::ExprKind::Call {
+                            callee: Callee::VectorLane,
+                            args: vec![base_hir, index_hir],
+                        },
+                        ty: *elem,
+                        span: *span,
+                    });
+                }
                 if !base.is_place() {
                     self.diags.push(
                         Diagnostic::new(
@@ -3950,7 +3962,6 @@ impl<'a> FnCtx<'a> {
                     );
                     return None;
                 }
-                let base_hir = self.resolve_expr(base, None)?;
                 let elem_ty = match &base_hir.ty {
                     Ty::List(inner) => (**inner).clone(),
                     other => {
@@ -3959,11 +3970,11 @@ impl<'a> FnCtx<'a> {
                                 Code::Type,
                                 base_hir.span,
                                 format!(
-                                    "cannot index value of type `{}`; only List[T] supports indexing",
+                                    "cannot index value of type `{}`; only List[T] and Vector[T, N] support indexing",
                                     other.display()
                                 ),
                             )
-                            .with_hint("index a `List[T]` value"),
+                            .with_hint("index a `List[T]` or `Vector[T, N]` value"),
                         );
                         return None;
                     }
@@ -4789,6 +4800,22 @@ impl<'a> FnCtx<'a> {
         }
     }
 
+    fn resolve_lane_index(&mut self, index: &Expr) -> Option<hir::Expr> {
+        let index = self.resolve_expr(index, Some(&Ty::Int))?;
+        if index.ty != Ty::Int {
+            self.diags.push(
+                Diagnostic::new(
+                    Code::Type,
+                    index.span,
+                    format!("lane index must be Int, found `{}`", index.ty.display()),
+                )
+                .with_hint("use an Int lane index"),
+            );
+            return None;
+        }
+        Some(index)
+    }
+
     fn resolve_vector_method(
         &mut self,
         receiver_hir: hir::Expr,
@@ -4817,18 +4844,7 @@ impl<'a> FnCtx<'a> {
                     );
                     return None;
                 }
-                let index = self.resolve_expr(&args[0], Some(&Ty::Int))?;
-                if index.ty != Ty::Int {
-                    self.diags.push(
-                        Diagnostic::new(
-                            Code::Type,
-                            index.span,
-                            format!("lane index must be Int, found `{}`", index.ty.display()),
-                        )
-                        .with_hint("use an Int lane index"),
-                    );
-                    return None;
-                }
+                let index = self.resolve_lane_index(&args[0])?;
                 Some(hir::Expr {
                     kind: hir::ExprKind::Call {
                         callee: Callee::VectorLane,
@@ -4856,18 +4872,7 @@ impl<'a> FnCtx<'a> {
                     );
                     return None;
                 }
-                let index = self.resolve_expr(&args[0], Some(&Ty::Int))?;
-                if index.ty != Ty::Int {
-                    self.diags.push(
-                        Diagnostic::new(
-                            Code::Type,
-                            index.span,
-                            format!("lane index must be Int, found `{}`", index.ty.display()),
-                        )
-                        .with_hint("use an Int lane index"),
-                    );
-                    return None;
-                }
+                let index = self.resolve_lane_index(&args[0])?;
                 let value = self.resolve_expr(&args[1], Some(elem.as_ref()))?;
                 if value.ty != *elem {
                     self.diags.push(
@@ -7058,6 +7063,37 @@ mod tests {
         assert_eq!(instance.ret_ty, vector_ty);
         assert_eq!(instance.type_params.len(), 0);
         assert!(hir.defs().is_copy(&Ty::Vector(Box::new(Ty::Bool), 4)));
+    }
+
+    #[test]
+    fn resolves_vector_index_and_rejects_invalid_targets() {
+        let hir = resolve_str(
+            "struct Boxed:\n    v: Vector[Int, 4]\n\ndef pick(v: Vector[Int, 4], i: Int) -> Int:\n    return v[i]\n\ndef main():\n    a: Vector[Int, 4] = [1, 2, 3, 4]\n    b: Vector[Int, 4] = Vector.splat(2)\n    c: Vector[Int, 4] = a + b\n    m: Vector[Bool, 4] = a < c\n    xs: List[Vector[Int, 4]] = [a, c]\n    box = Boxed(c)\n    print(pick(c, 2))\n    print(c[1])\n    print((a - b)[0])\n    print(m[2])\n    print(xs[1][3])\n    print(box.v[1])\n",
+        )
+        .unwrap();
+        let pick = hir
+            .functions
+            .iter()
+            .find(|function| function.name == "pick")
+            .expect("pick function");
+        assert_eq!(pick.ret_ty, Ty::Int);
+
+        let diags = resolve_str(
+            "def main():\n    v: Vector[Int, 4] = [1, 2, 3, 4]\n    a = v[True]\n    b = 1[0]\n    c = v[0][1]\n    v[0] = 5\n",
+        )
+        .unwrap_err();
+        for expected in [
+            "lane index must be Int",
+            "cannot index value of type `Int`",
+            "assignment target must be a variable, field, or list element",
+        ] {
+            assert!(
+                diags
+                    .iter()
+                    .any(|diag| diag.code == Code::Type && diag.message.contains(expected)),
+                "missing `{expected}` in {diags:?}"
+            );
+        }
     }
 
     #[test]

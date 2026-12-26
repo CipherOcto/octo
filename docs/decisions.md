@@ -5051,3 +5051,55 @@ Solution implemented in the driver/compiler:
   concurrency/result ordering/serialized output, optimized profile, and
   zero-import wasm32 Node execution); `snake-dev audit`, `counts --check`,
   `refresh --check`, and `cargo fmt --all -- --check` are clean.
+
+## D116 — Vector lane indexing syntax (`v[i]`) — 2026-12-26 — accepted
+
+- **Motivation and surface:** add the deferred D114 vector indexing read form
+  `v[i]` for any vector-valued expression `v` of type `Vector[T, N]`. It is
+  equivalent to the existing `v.lane(i)` operation: `i` must have type `Int`
+  (otherwise `E0004` with a lane-index hint), the result has type `T`, and the
+  index is bounds-checked against `N`. `Vector[Int, N]` and `Vector[Bool, N]`
+  both support indexing; no implicit vector/scalar conversion is added.
+- **Evaluation and traps:** the base expression is evaluated once, then the
+  index expression once; a runtime out-of-range index (`i < 0` or `i >= N`)
+  traps with `TrapKind::LaneOutOfBounds` (`vector lane index out of bounds`) at
+  the `[` token span, matching the list-index trap-span convention. The
+  existing `.lane(i)` method keeps its method-name span. Worker/parallel and
+  interpreter semantics are unchanged.
+- **Lowering and reuse:** resolver lowers `v[i]` to the existing HIR
+  `Callee::VectorLane` with arguments `[base, index]`, so MIR
+  `RValue::LaneExtract`, LLVM vector extract/bounds checks, interpreter lane
+  extraction, borrow non-moving reads, and proof-lite's out-of-fragment
+  `unknown` treatment are reused with no new IR instruction, runtime helper,
+  ABI mapping, or CLI flag. Default IR snapshots stay byte-identical unless a
+  fixture uses the new syntax.
+- **Ownership and place rules:** vectors remain inline `Copy` values, so the
+  base may be a variable, parameter, field, list element, or temporary vector
+  expression (for example `(a + b)[i]` or `base()[i]`). Vector indexing is a
+  read, never an assignment place: `v[i] = x`, compound assignment, and swap
+  targets are rejected by the existing non-place target diagnostics. List
+  indexing keeps its existing place-root requirement and bounds semantics;
+  non-int indexes and indexing non-vector values keep explicit `E0004`
+  diagnostics (the non-indexable message now names both `List[T]` and
+  `Vector[T, N]`).
+- **Non-goals / deferred:** no vector-element assignment/store (`v[i] = x`),
+  compound/swap targets, slices/ranges, vector `len`/`print`, swizzles beyond
+  `lane`/`with_lane`, matrix/tensor multi-index syntax, or new ABI mappings.
+- **Tests:** resolver unit test covers valid indexed reads (parameters,
+  temporaries, list-element vectors, bool vectors, field vectors) and rejects
+  non-Int indexes, non-indexable values, and vector-index assignment targets.
+  UI fixtures cover an exact `ir_vector_index` native IR snapshot plus
+  `vector_bad_index` diagnostics. Run and oracle fixtures cover indexed reads,
+  base-before-index evaluation order, temporaries, nested list/vector reads,
+  and the bracket-span bounds trap. Trace and prove fixtures cover sequential
+  interpreter parity and `unknown` proof reporting; existing default IR
+  snapshots remain unchanged.
+- **Verification (measured 2026-12-26):** `cargo test --workspace` and
+  `./scripts/ci.sh clang-19 clang-20 clang-23` pass with 111 compiler unit
+  tests, 135 UI cases, 36 run cases, 49 oracle cases, 23 trace cases, 100 prove
+  cases, 32 wasm C exports, and all CLI/interop/wasm/devtool suites;
+  `snake-dev audit`, `counts --check`, `refresh --check`, `cargo fmt --all --
+  --check`, and `git diff --check` are clean. Existing pre-D116 default IR
+  snapshots remain byte-identical; `ir_vector_index` fixes the exact bracketed
+  trap span and native/interpreter parity is covered by `vector_index_run` and
+  `vector_index_trap_bounds`.

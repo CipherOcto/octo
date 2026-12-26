@@ -1,0 +1,7 @@
+def main():
+    v: Vector[Int, 4] = [1, 2, 3, 4]
+    a = v[True]
+    b = 1[0]
+    c = v[0][1]
+    v[0] = 5
+    return

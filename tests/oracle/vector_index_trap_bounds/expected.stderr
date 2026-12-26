@@ -1,0 +1,1 @@
+tests/oracle/vector_index_trap_bounds/input.snake:4:12: runtime error: vector lane index out of bounds

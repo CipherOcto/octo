@@ -435,6 +435,118 @@ Recorded outcome: `docs/decisions.md` D107. Plan roadmap: `docs/plan.md`
   internal refactor that prepares for modules, monomorphization, debug info,
   and metaprogramming without changing the one-backend/textual-IR design.
 
+## MLIR parallelism facilities: research for forward engineering (2026-12-26)
+
+Context: survey of MLIR's parallelism/vectorization ecosystem to inform the
+staged acceleration direction (D112 substrate → language SIMD → structured
+parallelism → GPU), without adopting MLIR. The repository, host toolchain, and
+CI matrix use no MLIR libraries, dialects, passes, or binaries; `clang-19/20/23`
+remain the only LLVM tools. These notes are reference design input, not a
+decision to add MLIR.
+
+### Facilities reviewed
+
+- **Structured control flow (`scf`):** `scf.for`/`scf.while` (loop-carried
+  values), `scf.forall` (target-independent multi-dimensional parallel region
+  over virtual threads, optional `mapping` attributes, `shared_outs` with
+  `tensor.parallel_insert_slice`, implicit join/synchronization point), and
+  `scf.parallel` (parallel loop nest with explicit `scf.reduce`/
+  `scf.reduce.return` reductions). Lowering/transformation passes include
+  `convert-scf-to-openmp`, `convert-parallel-loops-to-gpu`,
+  `scf-forall-to-for`, `scf-forall-to-parallel`,
+  `scf-parallel-for-to-nested-fors`, and parallel-loop tiling/fusion/
+  specialization.
+- **Polyhedral/affine (`affine`):** quasi-affine maps and integer sets,
+  dependence analysis, `affine.parallel`, `affine.vector_load/store`; passes
+  `affine-parallelize`, `affine-loop-tile`, `affine-loop-fusion`,
+  `affine-loop-coalescing`, `affine-super-vectorize` (target-independent n-D
+  virtual vectors; reduction vectorization is opt-in via
+  `--vectorize-reductions`, default off), `lower-affine`,
+  `raise-scf-to-affine`.
+- **Structured ops (`linalg`):** `linalg.generic` and named ops with iterator
+  types `parallel`/`reduction` and indexing maps; tiling, fusion, promotion,
+  vectorization; `convert-linalg-to-parallel-loops`,
+  `convert-linalg-to-affine-loops`, `convert-linalg-to-loops`,
+  `convert-elementwise-to-linalg`.
+- **Retargetable vectors (`vector`):** multi-dimensional `vector` types and
+  operations (`vector.transfer_read/write` with masks,
+  `vector.reduction`, `vector.contract`, `vector.outerproduct`, broadcast/
+  shuffle/extract/insert, gather/scatter) with Virtual Vector → Hardware
+  Vector → LLVM lowering. The documentation states explicit automatic
+  vectorization (raising scalar loops to vector ops) is a separate,
+  out-of-scope piece.
+- **Async/task parallelism (`async`):** `async.execute`, `convert-async-to-llvm`,
+  and `async-parallel-for` (splits `scf.parallel` into concurrent async
+  compute tasks with optional work-splitting/workers).
+- **Device/runtime parallelism (`omp`, `gpu`, `acc`):** `convert-scf-to-openmp`
+  + `convert-openmp-to-llvm`; `gpu.launch`/`gpu.thread_id`,
+  `convert-parallel-loops-to-gpu`, `gpu-map-parallel-loops`, kernel outlining,
+  and a GPU device pipeline; OpenACC lowering. These are target-specific
+  lowering paths over the same structured parallel IR.
+- **Transform dialect:** external schedule/control IR over handles with
+  structured tiling/vectorization/fusion, loop transforms, and GPU mapping
+  (`transform.structured.*`, `transform.loop.*`,
+  `transform.gpu.map_forall_to_blocks`/`map_nested_forall_to_threads`,
+  `transform-interpreter`). Schedules are inspectable and composable.
+- **LLVM metadata:** `llvm.loop.parallel_accesses` and `llvm.access.group`
+  mark loop-carried memory independence for LLVM's loop transformations.
+- **Recent RFCs (not upstream baseline):** Ripple (September 2025) proposes a
+  compiler-interpreted API for SPMD blocks and loop annotations targeting SIMD
+  without new LLVM instructions/types, with a standalone `ripple` MLIR dialect
+  and API for block shape/index, reductions, broadcast, slicing, and
+  shuffles; discussion is ongoing and adoption is not assumed. A distributed
+  heterogeneous computing MLIR dialect RFC (June 2025) explores explicit
+  device/sharding abstractions.
+
+### Forward-engineering implications for Snake
+
+- **Do not adopt MLIR now.** Its value here is design vocabulary and pass
+  architecture. Adoption would need `mlir-<N>`/LLVM dev packages in CI, a
+  version/feature gate, and a recorded decision; the current textual LLVM IR
+  and Clang driver stay canonical (D107/D112 direction).
+- **SIMD surface first:** the next SIMD slice should keep fixed-width vector types
+  and explicit lane operations/constructors as first-class language values,
+  mapping directly onto the D112 `Type::Vector`/lane IR primitives. MLIR's
+  `vector` dialect argues for separating value-level vector ops from
+  buffer/load-store and target legalization, and for explicit extract/insert/
+  shuffle/reduction/broadcast operations rather than relying on an
+  auto-vectorizer; automatic loop vectorization remains a later opt-in with
+  legality checks and measurements.
+- **Structured parallelism over raw threads:** model parallel regions the way
+  `scf.forall`/`scf.parallel` do—parallel iteration space with unspecified
+  order, explicit reductions/shared outputs, private-by-default locals, and an
+  implicit join—rather than exposing unsynchronized threads. Snake must decide
+  and check shared-memory/ownership rules at the language level; runtime
+  synchronization, allocator/printing thread-safety, and deterministic
+  trace/interpreter behavior are prerequisites. Keep the default program
+  single-threaded and wasm single-threaded until decided.
+- **Separate legality from lowering:** MLIR's polyhedral/affine and transform
+  ecosystem shows that dependence analysis and schedule choice are distinct,
+  hard problems. Snake's proof-lite/contracts can express explicit obligations
+  and diagnostics; auto-parallelization/auto-vectorization should not be
+  promised before those analyses and measurements exist.
+- **Keep mapping/schedule inspectable:** `scf.forall` mapping attributes and
+  the transform dialect suggest a future explicit schedule or mapping layer
+  (CPU/thread count, chunking, GPU blocks/threads) that is inspectable and
+  separate from core semantics, consistent with D107's inspectable-expansion
+  gate.
+- **GPU remains a separate, gated pipeline:** MLIR's `gpu` path (launch/
+  thread-id/kernel outlining and separate device compilation) confirms that
+  GPU support is a substantial target/backend addition, not an extension of
+  the native `-O0` story; keep it behind an explicit external-runtime/FFI or
+  backend decision.
+
+### Sources
+
+- `https://mlir.llvm.org/docs/Dialects/SCFDialect/`
+- `https://mlir.llvm.org/docs/Dialects/Affine/`
+- `https://mlir.llvm.org/docs/Dialects/Linalg/`
+- `https://mlir.llvm.org/docs/Dialects/Vector/`
+- `https://mlir.llvm.org/docs/Dialects/Transform/`
+- `https://mlir.llvm.org/docs/Passes/`
+- `https://discourse.llvm.org/t/rfc-ripple-a-compiler-interpreted-api-to-support-spmd-and-loop-annotation-programming-for-simd-targets/88241`
+- `https://discourse.llvm.org/t/rfc-an-mlir-dialect-for-distributed-heterogeneous-computing/86960`
+
 ## Synthesis that produced this design
 
 - Start with one front end, one typed IR, one native LLVM backend, and one HIR

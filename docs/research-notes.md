@@ -278,8 +278,12 @@ selecting any mechanism.
    - Retrieval attempted 2026-12-26: direct HTTP fetch returned only the
      artifact shell; the frame API and the in-app browser were stopped by a
      Cloudflare challenge (HTTP 403 / “Just a moment...”), and the user Chrome
-     extension was not installed. Content has not been read; do not
-     summarize or rely on it until the text/export is available.
+     extension was not installed. A fresh isolated `site-login` profile using
+     its cloakbrowser driver got past Cloudflare, but the page then showed
+     “Sign in – Claude”; no Claude site-login profile exists and sign-in was
+     not attempted. Content has not been read; do not summarize or rely on it
+     until the text/export is available or the user signs in to an isolated
+     profile.
    - Review when accessible: compare its proposals for meta-programming
      surface, compile-time evaluation/macros/reflection, token/context cost,
      implementation and debugging cost, and fit with Snake's single pipeline

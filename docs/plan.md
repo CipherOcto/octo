@@ -135,8 +135,9 @@ linear-feasibility pruning in M3.68/D096, and recursive C-ABI nested list
 ownership transfer in M3.69/D097, and proof-lite string-origin boundary conflict
 contradictions in M3.70/D098, proof-lite bounded DPLL fallback on the cube
 cap in M3.71/D099, scalar C-ABI `Option[Int]`/`Option[Bool]` mapping in
-M3.72/D100, affine C-ABI `Option[Str]` mapping in M3.73/D101, and affine
-C-ABI `Option[List[T]]` mapping in M3.74/D102; closures
+M3.72/D100, affine C-ABI `Option[Str]` mapping in M3.73/D101, affine
+C-ABI `Option[List[T]]` mapping in M3.74/D102, and scalar C-ABI
+`Result[ok, err]` mapping in M3.75/D103; closures
 remain deferred), as do user generics.
 
 ## M3 — Contracts and proof-lite (complete, 2026-12-24)
@@ -1743,6 +1744,31 @@ Rust ABI.
 - Canonical details/tests: `docs/decisions.md` D102. Deferred: nested options,
   `Result`/struct/enum ABI mappings, options on the native Rust ABI, owned
   `Str` returns on the native ABI, and the existing ABI/CI/WASM deferrals.
+
+## M3.75 — Scalar C-ABI `Result[ok, err]` mapping (D103) — complete
+
+Goal: let scalar fallible results cross the stable C ABI as a copy value with
+both payloads visible, without widening list/option elements or the native
+Rust ABI.
+
+- `is_c_abi_type` accepts `Result[ok, err]` only when both payloads are `Int`
+  or `Bool`; non-scalar payloads, `List[Result[...]]`, `Option[Result[...]]`,
+  aggregates, references, and native Rust ABI `Result` remain `E0009`.
+  `%T.CResult = { i64, i64 }` (tag 0 `Ok`, tag 1 `Err`, payload `i64` or
+  normalized `Bool`) is emitted only when used. The type is copy, so no
+  ownership/drop changes apply; native SysV passes it directly and wasm32
+  flattens `(tag, payload)` parameters with a 16-byte sret return.
+- Exit (measured 2026-12-26): resolver unit test
+  `resolves_c_abi_scalar_results`; updated UI help text; snake->Rust,
+  Rust->snake, and wasm32 `Result[Int, Int]`/`Result[Bool, Bool]`/
+  `Result[Int, Bool]` roundtrips with regenerated snapshots (wasm now 29
+  exports); host `clang-19`: 79 compiler unit tests, 97 UI cases, 20 run
+  cases, 35 oracle cases, 19 trace cases, 96 prove cases, plus all CLI
+  suites; Clang 20/23 legs last re-measured after D099.
+- Canonical details/tests: `docs/decisions.md` D103. Deferred: non-scalar
+  `Result` payloads, `Result` list/option elements, struct/enum ABI mappings,
+  nested options, owned `Str` returns on the native ABI, and the existing
+  ABI/CI/WASM deferrals.
 
 ## M4 — Packaging and polish
 

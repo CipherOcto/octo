@@ -523,6 +523,63 @@ const optStrListNoneLen = e.wasm_opt_str_list_len(1n, 0, 0n);
 check(optStrListNoneLen === -1n, `opt str list none len ${optStrListNoneLen}`);
 console.log(`wasm_opt_str_list_len_none=${optStrListNoneLen === -1n}`);
 
+const resIncOut = e.snake_alloc(16n);
+e.wasm_result_inc(resIncOut, 0n, 41n);
+const resInc = readCOption(resIncOut);
+check(resInc.tag === 0 && resInc.payload === 42, `result inc ${resInc.tag}/${resInc.payload}`);
+console.log(`wasm_result_inc=${resInc.payload}`);
+e.snake_free(resIncOut);
+
+const resIncErrOut = e.snake_alloc(16n);
+e.wasm_result_inc(resIncErrOut, 1n, 7n);
+const resIncErr = readCOption(resIncErrOut);
+check(
+  resIncErr.tag === 1 && resIncErr.payload === 7,
+  `result inc err ${resIncErr.tag}/${resIncErr.payload}`,
+);
+console.log(`wasm_result_inc_err=${resIncErr.tag === 1 && resIncErr.payload === 7}`);
+e.snake_free(resIncErrOut);
+
+const resMixedOkOut = e.snake_alloc(16n);
+e.wasm_result_mixed(resMixedOkOut, 0n, 21n);
+const resMixedOk = readCOption(resMixedOkOut);
+check(
+  resMixedOk.tag === 0 && resMixedOk.payload === 42,
+  `result mixed ok ${resMixedOk.tag}/${resMixedOk.payload}`,
+);
+console.log(`wasm_result_mixed_ok=${resMixedOk.payload}`);
+e.snake_free(resMixedOkOut);
+
+const resMixedErrOut = e.snake_alloc(16n);
+e.wasm_result_mixed(resMixedErrOut, 1n, 1n);
+const resMixedErr = readCOption(resMixedErrOut);
+check(
+  resMixedErr.tag === 1 && resMixedErr.payload === 0,
+  `result mixed err ${resMixedErr.tag}/${resMixedErr.payload}`,
+);
+console.log(`wasm_result_mixed_err=${resMixedErr.tag === 1 && resMixedErr.payload === 0}`);
+e.snake_free(resMixedErrOut);
+
+const resBoolOkOut = e.snake_alloc(16n);
+e.wasm_result_bool(resBoolOkOut, 0n, 1n);
+const resBoolOk = readCOption(resBoolOkOut);
+check(
+  resBoolOk.tag === 0 && resBoolOk.payload === 0,
+  `result bool ok ${resBoolOk.tag}/${resBoolOk.payload}`,
+);
+console.log(`wasm_result_bool_ok=${resBoolOk.tag === 0 && resBoolOk.payload === 0}`);
+e.snake_free(resBoolOkOut);
+
+const resBoolErrOut = e.snake_alloc(16n);
+e.wasm_result_bool(resBoolErrOut, 1n, 1n);
+const resBoolErr = readCOption(resBoolErrOut);
+check(
+  resBoolErr.tag === 1 && resBoolErr.payload === 1,
+  `result bool err ${resBoolErr.tag}/${resBoolErr.payload}`,
+);
+console.log(`wasm_result_bool_err=${resBoolErr.tag === 1 && resBoolErr.payload === 1}`);
+e.snake_free(resBoolErrOut);
+
 e.snake_runtime_finish();
 console.log("wasm_finish=ok");
 

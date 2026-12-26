@@ -205,13 +205,18 @@ silently drift.
     transfers in both directions and non-owned snake strings are cloned via
     `snake_str_clone`; native SysV uses `sret`/`byval` for the 24-byte
     aggregate, wasm32 keeps flattened `(tag, ptr, len)` params and 24-byte
-    sret returns, D101), and affine `Option[List[T]]` maps to
+    sret returns, D101), affine `Option[List[T]]` maps to
     `%T.COptionList { i64, %T.CList }` over supported list element types with
     recursive list ownership transfer and the same native/wasm lowering
-    (D102); list elements never include options. Other element
-    types/aggregates, nested options, references, and all lists/options on
-    the native Rust ABI stay rejected (`E0009`). The same wrappers apply to
-    freestanding wasm32 C exports.
+    (D102), and scalar `Result[ok, err]` over `Int`/`Bool` payloads maps to
+    `%T.CResult { i64, i64 }` (tag 0 `Ok`, tag 1 `Err`, `i64`/normalized
+    `Bool` payload; copy value, direct native lowering, flattened wasm32
+    params with 16-byte sret return, D103); list elements never include
+    options or results and `Option[Result[...]]` stays rejected. Other
+    element types/aggregates, nested options, non-scalar `Result` payloads,
+    references, and all lists/options/results on the native Rust ABI stay
+    rejected (`E0009`). The same wrappers apply to freestanding wasm32 C
+    exports.
   - pinned native Rust ABI: `extern "Rust":` / `export "Rust"` and
     `build --rust-crate` generated Rust crates (D026–D028), pinned to the
     measured `rust-1.96.0-x86_64-unknown-linux-gnu` profile (no aggregates or

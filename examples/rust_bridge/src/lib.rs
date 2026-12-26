@@ -75,6 +75,16 @@ pub struct SnakeOptionList {
     pub value: SnakeIntList,
 }
 
+/// Scalar C-ABI result view (D103). `tag == 0` is `Ok` and any non-zero tag is
+/// `Err`; `payload` carries the active payload (`i64` for `Int`, `0`/`1` for
+/// `Bool`).
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct SnakeResult {
+    pub tag: i64,
+    pub payload: i64,
+}
+
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct SnakeStrList {
@@ -516,5 +526,43 @@ pub extern "C" fn rs_opt_list_double(x: SnakeOptionList) -> SnakeOptionList {
             owned_option_list(Some(&doubled))
         }
         None => owned_option_list(None),
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_result_inc(x: SnakeResult) -> SnakeResult {
+    if x.tag == 0 {
+        SnakeResult {
+            tag: 0,
+            payload: x.payload.wrapping_add(1),
+        }
+    } else {
+        SnakeResult {
+            tag: 1,
+            payload: x.payload,
+        }
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_result_not(x: SnakeResult) -> SnakeResult {
+    SnakeResult {
+        tag: x.tag,
+        payload: i64::from(x.payload == 0),
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_result_swap(x: SnakeResult) -> SnakeResult {
+    if x.tag == 0 {
+        SnakeResult {
+            tag: 1,
+            payload: x.payload.wrapping_add(100),
+        }
+    } else {
+        SnakeResult {
+            tag: 0,
+            payload: x.payload.wrapping_add(1),
+        }
     }
 }

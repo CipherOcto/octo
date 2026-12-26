@@ -24,6 +24,10 @@ pub struct SnakeOptionList { pub tag: i64, pub value: SnakeIntList }
 
 #[repr(C)]
 #[derive(Clone, Copy)]
+pub struct SnakeResult { pub tag: i64, pub payload: i64 }
+
+#[repr(C)]
+#[derive(Clone, Copy)]
 pub struct SnakeOptionStrList { pub tag: i64, pub value: SnakeStrList }
 
 #[repr(C)]
@@ -71,6 +75,10 @@ unsafe extern "C" {
     fn lib_a_opt_list_make() -> SnakeOptionList;
     fn lib_b_opt_list_is_some(x: SnakeOptionList) -> bool;
     fn lib_a_opt_str_list_join(x: SnakeOptionStrList) -> SnakeStr;
+    fn lib_a_res_inc(x: SnakeResult) -> SnakeResult;
+    fn lib_a_res_mixed(x: SnakeResult) -> SnakeResult;
+    fn lib_b_res_swap(x: SnakeResult) -> SnakeResult;
+    fn lib_b_res_ok(x: SnakeResult) -> bool;
     fn snake_alloc(size: i64) -> *mut u8;
     fn snake_free(ptr: *mut u8);
     fn snake_runtime_finish();
@@ -381,6 +389,24 @@ fn main() {
         take_owned(unsafe { lib_a_opt_str_list_join(no_opt_str_list()) }),
         "none"
     );
+    let res_inc = unsafe { lib_a_res_inc(SnakeResult { tag: 0, payload: 41 }) };
+    assert_eq!((res_inc.tag, res_inc.payload), (0, 42));
+    let res_inc_err = unsafe { lib_a_res_inc(SnakeResult { tag: 1, payload: 7 }) };
+    assert_eq!((res_inc_err.tag, res_inc_err.payload), (1, 7));
+    let res_mixed_ok = unsafe { lib_a_res_mixed(SnakeResult { tag: 0, payload: 21 }) };
+    assert_eq!((res_mixed_ok.tag, res_mixed_ok.payload), (0, 42));
+    let res_mixed_err = unsafe { lib_a_res_mixed(SnakeResult { tag: 1, payload: 0 }) };
+    assert_eq!((res_mixed_err.tag, res_mixed_err.payload), (1, 1));
+    let res_mixed_err_false = unsafe { lib_a_res_mixed(SnakeResult { tag: 1, payload: 1 }) };
+    assert_eq!((res_mixed_err_false.tag, res_mixed_err_false.payload), (1, 0));
+    let res_swap_ok = unsafe { lib_b_res_swap(SnakeResult { tag: 0, payload: 5 }) };
+    assert_eq!((res_swap_ok.tag, res_swap_ok.payload), (1, 15));
+    let res_swap_err = unsafe { lib_b_res_swap(SnakeResult { tag: 1, payload: 9 }) };
+    assert_eq!((res_swap_err.tag, res_swap_err.payload), (0, 10));
+    assert!(unsafe { lib_b_res_ok(SnakeResult { tag: 0, payload: 1 }) });
+    assert!(!unsafe { lib_b_res_ok(SnakeResult { tag: 0, payload: 0 }) });
+    assert!(unsafe { lib_b_res_ok(SnakeResult { tag: 1, payload: 0 }) });
+    assert!(!unsafe { lib_b_res_ok(SnakeResult { tag: 1, payload: 1 }) });
     unsafe { snake_runtime_finish() };
     println!("rust-to-snake-ok");
 }

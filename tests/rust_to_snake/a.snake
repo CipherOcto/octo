@@ -109,3 +109,17 @@ export "C" def lib_a_opt_str_list_join(x: Option[List[Str]]) -> Str:
             return out
         case None:
             return "none"
+
+export "C" def lib_a_res_inc(x: Result[Int, Int]) -> Result[Int, Int]:
+    match x:
+        case Ok(v):
+            return Ok(v + 1)
+        case Err(e):
+            return Err(e)
+
+export "C" def lib_a_res_mixed(x: Result[Int, Bool]) -> Result[Int, Bool]:
+    match x:
+        case Ok(v):
+            return Ok(v * 2)
+        case Err(flag):
+            return Err(not flag)

@@ -65,11 +65,12 @@ fn is_c_abi_list_element_type(ty: &Ty) -> bool {
 }
 
 /// Types with a defined snake-to-C ABI mapping (D017, D021, D036, D095, D097,
-/// D100, D101, D102). `None` is only valid as a return type. `List[T]` uses
-/// heap buffers over recursively supported list element types, and `Option[T]`
+/// D100, D101, D102, D103). `None` is only valid as a return type. `List[T]`
+/// uses heap buffers over recursively supported list element types, `Option[T]`
 /// (`Option[Int]`, `Option[Bool]`, `Option[Str]`, and `Option[List[T]]` over
 /// supported list elements) uses `%T.COption`/`%T.COptionStr`/
-/// `%T.COptionList`; other element types stay out of the C ABI (see
+/// `%T.COptionList`, and `Result[ok, err]` over `Int`/`Bool` payloads uses
+/// `%T.CResult`; other element types stay out of the C ABI (see
 /// `docs/design.md` §3.5).
 fn is_c_abi_type(ty: &Ty) -> bool {
     match ty {
@@ -80,6 +81,9 @@ fn is_c_abi_type(ty: &Ty) -> bool {
             Ty::List(elem) => is_c_abi_list_element_type(elem),
             _ => false,
         },
+        Ty::Result(ok, err) => {
+            matches!(ok.as_ref(), Ty::Int | Ty::Bool) && matches!(err.as_ref(), Ty::Int | Ty::Bool)
+        }
         _ => false,
     }
 }
@@ -550,7 +554,7 @@ pub fn resolve(program: &Program, sources: &[String]) -> Result<hir::Program, Ve
                     ),
                 )
                 .with_hint(
-                    "supported C ABI types are `Int`, `Bool`, `Str`, `Option[Int]`, `Option[Bool]`, `Option[Str]`, `Option[List[T]]`, and nested `List[T]` of the scalar/string types",
+                    "supported C ABI types are `Int`, `Bool`, `Str`, `Option[Int]`, `Option[Bool]`, `Option[Str]`, `Option[List[T]]`, `Result[T, E]` with `Int`/`Bool` payloads, and nested `List[T]` of the scalar/string types",
                 ),
             );
         }
@@ -595,7 +599,7 @@ pub fn resolve(program: &Program, sources: &[String]) -> Result<hir::Program, Ve
                                 param.name,
                                 ty.display()
                             ),
-                            "supported C ABI types are `Int`, `Bool`, `Str`, `Option[Int]`, `Option[Bool]`, `Option[Str]`, `Option[List[T]]`, and nested `List[T]` of the scalar/string types",
+                            "supported C ABI types are `Int`, `Bool`, `Str`, `Option[Int]`, `Option[Bool]`, `Option[Str]`, `Option[List[T]]`, `Result[T, E]` with `Int`/`Bool` payloads, and nested `List[T]` of the scalar/string types",
                         )
                     };
                     diags.push(
@@ -725,7 +729,7 @@ pub fn resolve(program: &Program, sources: &[String]) -> Result<hir::Program, Ve
                     ),
                 )
                 .with_hint(
-                    "supported C ABI types are `Int`, `Bool`, `Str`, `Option[Int]`, `Option[Bool]`, `Option[Str]`, `Option[List[T]]`, and nested `List[T]` of the scalar/string types",
+                    "supported C ABI types are `Int`, `Bool`, `Str`, `Option[Int]`, `Option[Bool]`, `Option[Str]`, `Option[List[T]]`, `Result[T, E]` with `Int`/`Bool` payloads, and nested `List[T]` of the scalar/string types",
                 ),
             );
         }
@@ -767,7 +771,7 @@ pub fn resolve(program: &Program, sources: &[String]) -> Result<hir::Program, Ve
                             param.name,
                             ty.display()
                         ),
-                        "supported C ABI types are `Int`, `Bool`, `Str`, `Option[Int]`, `Option[Bool]`, `Option[Str]`, `Option[List[T]]`, and nested `List[T]` of the scalar/string types",
+                        "supported C ABI types are `Int`, `Bool`, `Str`, `Option[Int]`, `Option[Bool]`, `Option[Str]`, `Option[List[T]]`, `Result[T, E]` with `Int`/`Bool` payloads, and nested `List[T]` of the scalar/string types",
                     )
                 };
                 diags.push(Diagnostic::new(Code::Extern, param.ty.span, message).with_hint(hint));
@@ -4996,6 +5000,55 @@ mod tests {
         }
         let diags = resolve_str("export \"Rust\" def bad(x: Option[Int]) -> Int:\n    return 0\n")
             .unwrap_err();
+        assert!(
+            diags
+                .iter()
+                .any(|d| d.code == Code::Extern && d.message.contains("unsupported Rust ABI type"))
+        );
+    }
+
+    #[test]
+    fn resolves_c_abi_scalar_results() {
+        let hir = resolve_str(
+            "extern \"C\":\n    def res_inc(x: Result[Int, Int]) -> Result[Int, Int]\n    def res_not(x: Result[Bool, Bool]) -> Result[Bool, Bool]\n\nexport \"C\" def give_res(x: Result[Int, Bool]) -> Result[Int, Bool]:\n    return x\n",
+        )
+        .unwrap();
+        assert_eq!(
+            hir.externs[0].params,
+            vec![Ty::Result(Box::new(Ty::Int), Box::new(Ty::Int))]
+        );
+        assert_eq!(
+            hir.externs[0].ret_ty,
+            Ty::Result(Box::new(Ty::Int), Box::new(Ty::Int))
+        );
+        assert_eq!(
+            hir.externs[1].params,
+            vec![Ty::Result(Box::new(Ty::Bool), Box::new(Ty::Bool))]
+        );
+        assert_eq!(
+            hir.externs[1].ret_ty,
+            Ty::Result(Box::new(Ty::Bool), Box::new(Ty::Bool))
+        );
+        assert_eq!(
+            hir.functions[0].ret_ty,
+            Ty::Result(Box::new(Ty::Int), Box::new(Ty::Bool))
+        );
+        for bad in [
+            "extern \"C\":\n    def bad(x: Result[Int, Str]) -> Int\n\ndef main():\n    print(0)\n",
+            "extern \"C\":\n    def bad(x: Result[Str, Int]) -> Int\n\ndef main():\n    print(0)\n",
+            "extern \"C\":\n    def bad(x: List[Result[Int, Int]]) -> Int\n\ndef main():\n    print(0)\n",
+            "extern \"C\":\n    def bad(x: Option[Result[Int, Int]]) -> Int\n\ndef main():\n    print(0)\n",
+        ] {
+            let diags = resolve_str(bad).unwrap_err();
+            assert!(
+                diags
+                    .iter()
+                    .any(|d| d.code == Code::Extern && d.message.contains("unsupported C ABI type"))
+            );
+        }
+        let diags =
+            resolve_str("export \"Rust\" def bad(x: Result[Int, Int]) -> Int:\n    return 0\n")
+                .unwrap_err();
         assert!(
             diags
                 .iter()

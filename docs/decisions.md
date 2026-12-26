@@ -4065,3 +4065,56 @@ Solution implemented in the driver/compiler:
 - **Deferred:** nested options, `Result`/struct/enum C-ABI mappings, options
   on the native Rust ABI, owned `Str` returns on the native ABI, fallible
   error conventions, and the existing language/ABI/CI/WASM deferrals.
+
+## D103 — Scalar C-ABI `Result[ok, err]` mapping — 2026-12-26 — accepted, measured
+
+- **Motivation:** fallible C boundaries need an explicit success/error value
+  rather than sentinel payloads, and scalar `Result[ok, err]` covers the
+  common status-plus-value case without introducing affine payload ownership
+  or aggregate ABI rules.
+- **Surface and type validation:** `is_c_abi_type` accepts
+  `Ty::Result(ok, err)` only when both payloads are `Int` or `Bool`.
+  `Result[Int, Str]`, `Result[Str, Int]`, `List[Result[...]]`,
+  `Option[Result[...]]`, aggregates, references, and all `Result` types on
+  the native Rust ABI remain `E0009`. The four `E0009` help strings now
+  include `Result[T, E]` with `Int`/`Bool` payloads.
+- **Representation and ownership:** `%T.CResult = type { i64, i64 }` is
+  emitted only when used. Tag `0` is `Ok` and tag `1` is `Err`; the payload
+  slot holds the active variant's `Int` or zero-extended `Bool` payload
+  (`0`/`1`). Both payloads are copy values, so `Result[ok, err]` is a copy
+  type under the existing ownership rules: no borrow, move-flag, drop, or
+  clone changes apply. Non-zero incoming tags normalize to `Err`; `Bool`
+  payloads normalize to `i1` on conversion back into snake.
+- **ABI lowering:** The 16-byte aggregate behaves like D100 scalar `Option`:
+  native SysV passes/returns `%T.CResult` directly (no `sret`/`byval`), and
+  wasm32 flattens `(i64 tag, i64 payload)` parameters with a 16-byte sret
+  return. Conversion applies to extern calls, C export wrappers, and wasm32
+  C exports.
+- **Implementation:** `crates/compiler/src/resolve.rs` updates
+  `is_c_abi_type`, help text, and adds unit test
+  `resolves_c_abi_scalar_results`; `crates/compiler/src/llvm_ir.rs` adds
+  `is_c_abi_scalar_result_type`, emits `%T.CResult`, adds
+  `emit_cabi_result_from_snake`/`emit_snake_result_from_cabi`, and wires
+  `Ty::Result` through extern declarations/calls, C export wrappers, and type
+  collection. `examples/rust_bridge/src/lib.rs` adds `SnakeResult`,
+  `rs_result_inc`, `rs_result_not`, and `rs_result_swap`.
+- **Tests (measured 2026-12-26):** resolver unit test
+  `resolves_c_abi_scalar_results` (positive `Result[Int, Int]`/
+  `Result[Bool, Bool]`/`Result[Int, Bool]` plus non-scalar payload,
+  list/option element, and native Rust ABI rejections); updated UI
+  `extern_types`/`export_types` help text; snake->Rust
+  `Result[Int, Int]`/`Result[Bool, Bool]` increment/flip/swap roundtrips
+  through `rs_result_*`; `tests/rust_to_snake/{a.snake,b.snake,host.rs,
+  expected.ll}` cover `Result[Int, Int]`, mixed `Result[Int, Bool]`, and
+  `Result[Bool, Bool]` parameters/returns with Bool payload normalization;
+  `tests/wasm/{library.snake,host.mjs,expected.ll,expected.stdout}` cover
+  wasm32 `Result[Int, Int]`/`Result[Int, Bool]`/`Result[Bool, Bool]`
+  (29 C exports). Snapshots regenerated. Full gate
+  `./scripts/ci.sh clang-19` and `cargo fmt --all -- --check` pass (host
+  `clang-19` 19.1.7: 79 compiler unit tests, 97 UI cases, 20 run cases, 35
+  oracle cases, 19 trace cases, 96 prove cases, plus all CLI/interop/wasm
+  suites); Clang 20/23 container legs were last re-measured after D099.
+- **Deferred:** non-scalar `Result` payloads, `Result` list/option elements,
+  `Result` on the native Rust ABI, struct/enum C-ABI mappings, nested options,
+  owned `Str` returns on the native ABI, fallible error conventions, and the
+  existing language/ABI/CI/WASM deferrals.

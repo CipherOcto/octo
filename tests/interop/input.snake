@@ -20,6 +20,9 @@ extern "C":
     def rs_opt_str_wrap(x: Option[Str]) -> Option[Str]
     def rs_opt_list_sum(x: Option[List[Int]]) -> Int
     def rs_opt_list_double(x: Option[List[Int]]) -> Option[List[Int]]
+    def rs_result_inc(x: Result[Int, Int]) -> Result[Int, Int]
+    def rs_result_not(x: Result[Bool, Bool]) -> Result[Bool, Bool]
+    def rs_result_swap(x: Result[Int, Int]) -> Result[Int, Int]
 
 def main():
     n = rs_add(20, 22)
@@ -144,3 +147,40 @@ def main():
             print("bad")
         case None:
             print("none")
+    inc_ok = rs_result_inc(Ok(41))
+    match inc_ok:
+        case Ok(v):
+            print(v)
+        case Err(e):
+            print("bad")
+    r_err: Result[Int, Int] = Err(7)
+    inc_err = rs_result_inc(r_err)
+    match inc_err:
+        case Ok(v):
+            print("bad")
+        case Err(e):
+            print(e)
+    flip_true = rs_result_not(Ok(True))
+    match flip_true:
+        case Ok(v):
+            print(v)
+        case Err(e):
+            print("bad")
+    flip_false = rs_result_not(Err(False))
+    match flip_false:
+        case Ok(v):
+            print("bad")
+        case Err(e):
+            print(e)
+    swap_ok = rs_result_swap(Ok(5))
+    match swap_ok:
+        case Ok(v):
+            print(v)
+        case Err(e):
+            print(e)
+    swap_err = rs_result_swap(Err(9))
+    match swap_err:
+        case Ok(v):
+            print(v)
+        case Err(e):
+            print(e)

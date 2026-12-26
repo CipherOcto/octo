@@ -39,8 +39,8 @@ manifest (`name`/`entry`, D033), a canonical formatter (`snake fmt`, D034),
 the Clang/LLVM CI matrix (`scripts/ci.sh`, `.github/workflows/ci.yml`, D035),
 C-ABI list transfers (`List[Int]`/`List[Bool]` D036, `List[Str]` D095, nested
 lists D097), scalar `Option[Int]`/`Option[Bool]` transfers (D100), and affine
-`Option[Str]` transfers (D101), and affine `Option[List[T]]` transfers
-(D102), struct
+`Option[Str]` transfers (D101), affine `Option[List[T]]` transfers (D102),
+and scalar `Result[ok, err]` transfers (D103), struct
 methods (`def Type.method(self: ...)`, D037), field/list-element place
 assignment (`p.x = v`, `xs[i] = v`, `self.x = v`, D038), compound
 assignment (`+=`, `-=`, `*=`, `/=`, `%=`, D039), enum methods (D040),
@@ -92,14 +92,15 @@ transfer (D095), proof-lite DNF linear-feasibility pruning (D096), and
 recursive C-ABI nested list ownership transfer (D097), and proof-lite
 string-origin boundary conflicts (D098), and proof-lite bounded DPLL fallback
 on the cube cap (D099), scalar C-ABI `Option[Int]`/`Option[Bool]` mapping
-(D100), affine C-ABI `Option[Str]` mapping (D101), and affine C-ABI
-`Option[List[T]]` mapping (D102).
+(D100), affine C-ABI `Option[Str]` mapping (D101), affine C-ABI
+`Option[List[T]]` mapping (D102), and scalar C-ABI `Result[ok, err]` mapping
+(D103).
 M4 packaging and polish is complete; deferred work is
 tracked in
 [docs/plan.md](docs/plan.md) and [docs/handover.md](docs/handover.md).
 
 Measured on the current host (2026-12-26): `cargo test --workspace` passes
-(78 compiler unit tests, 5 `interop.rs` tests, 2 `rust_to_snake.rs` tests, 3
+(79 compiler unit tests, 5 `interop.rs` tests, 2 `rust_to_snake.rs` tests, 3
 `rust_native.rs` tests, 3 `wasm.rs` tests, 5 CLI `cache.rs` tests, 6 CLI
 `strip.rs` tests, 5 CLI `manifest.rs` tests, 7 CLI `fmt.rs` tests, 7 CLI
 `m0.rs` integration tests, 1 oracle suite test over 35 cases, 1 trace suite
@@ -108,8 +109,9 @@ golden cases plus `--list`/`-k`/no-match/usage coverage); `cargo fmt --all --
 --check` is clean. Fixtures: 97 UI cases, 20
 run cases, native snake->Rust interop goldens (including the two-bridge
 fixture), Rust->snake host + library IR fixtures, native Rust ABI fixtures,
-and freestanding wasm fixtures with a Node 22 host (`tests/wasm/`, now 22 C
-exports including D101 `Option[Str]` and D102 `Option[List[T]]` checks).
+and freestanding wasm fixtures with a Node 22 host (`tests/wasm/`, now 29 C
+exports including D101 `Option[Str]`, D102 `Option[List[T]]`, and D103
+scalar `Result` checks).
 Baseline
 timings are recorded in [docs/benchmarks.md](docs/benchmarks.md); warm
 `build`/`run` on `examples/fib.snake` measured ~18 ms vs ~81 ms cold (9
@@ -230,9 +232,12 @@ the element array and each string buffer transfer ownership and are freed with
 level), scalar `Option[Int]`/`Option[Bool]` (D100: `%T.COption { i64, i64 }`
 with tag 0 `Some`/tag 1 `None` and an `i64` payload, a copy value), and affine
 `Option[Str]` (D101: `%T.COptionStr { i64, %T.CStr }` with string ownership
-transfer and non-owned clones), and affine `Option[List[T]]` (D102:
+transfer and non-owned clones), affine `Option[List[T]]` (D102:
 `%T.COptionList { i64, %T.CList }` over supported list element types with
-recursive ownership transfer). Other aggregates, nested options, references,
+recursive ownership transfer), and scalar `Result[ok, err]` (D103:
+`%T.CResult { i64, i64 }` with tag 0 `Ok`/tag 1 `Err` and `Int`/`Bool`
+payloads, a copy value). Other aggregates, nested options, non-scalar
+`Result` payloads, references,
 and callbacks stay out of the bridge; the native Rust ABI still supports only `Int`, `Bool`, and borrowed
 `Str` parameters with `Int`/`Bool` returns. For snake -> Rust,
 normal Rust crates are wrapped as `cdylib` libraries with `extern "C"` exports
@@ -333,7 +338,7 @@ snake prelude. Full decisions are in
    post-M4 directions.
 3. [docs/design.md](docs/design.md) — language, pipeline, toolchain, and
    deliberate non-goals.
-4. [docs/decisions.md](docs/decisions.md) — decision audit trail (D001–D102).
+4. [docs/decisions.md](docs/decisions.md) — decision audit trail (D001–D103).
 5. [docs/plan.md](docs/plan.md) — milestones with exit criteria.
 6. [docs/research-notes.md](docs/research-notes.md) — what was learned from the
    Blood, Rattle, Ahsare, and Rust sibling exploration that shaped the design.

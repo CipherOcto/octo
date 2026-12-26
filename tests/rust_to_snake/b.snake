@@ -60,3 +60,17 @@ export "C" def lib_b_res_ok(x: Result[Bool, Bool]) -> Bool:
             return flag
         case Err(flag):
             return not flag
+
+export "C" def lib_b_resstr_len(x: Result[Str, Str]) -> Int:
+    match x:
+        case Ok(s):
+            return len(s)
+        case Err(e):
+            return len(e)
+
+export "C" def lib_b_resstr_flip(x: Result[Str, Str]) -> Result[Str, Str]:
+    match x:
+        case Ok(s):
+            return Err(s)
+        case Err(e):
+            return Ok(e)

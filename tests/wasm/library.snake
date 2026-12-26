@@ -150,3 +150,24 @@ export "C" def wasm_result_bool(x: Result[Bool, Bool]) -> Result[Bool, Bool]:
             return Ok(not flag)
         case Err(flag):
             return Err(flag)
+
+export "C" def wasm_resstr_len(x: Result[Str, Str]) -> Int:
+    match x:
+        case Ok(s):
+            return len(s)
+        case Err(e):
+            return len(e)
+
+export "C" def wasm_resstr_wrap(x: Result[Str, Str]) -> Result[Str, Str]:
+    match x:
+        case Ok(s):
+            return Ok("<" + s + ">")
+        case Err(e):
+            return Err("[" + e + "]")
+
+export "C" def wasm_resstr_flip(x: Result[Str, Str]) -> Result[Str, Str]:
+    match x:
+        case Ok(s):
+            return Err(s)
+        case Err(e):
+            return Ok(e)

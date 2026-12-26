@@ -28,6 +28,10 @@ pub struct SnakeResult { pub tag: i64, pub payload: i64 }
 
 #[repr(C)]
 #[derive(Clone, Copy)]
+pub struct SnakeResultStr { pub tag: i64, pub value: SnakeStr }
+
+#[repr(C)]
+#[derive(Clone, Copy)]
 pub struct SnakeOptionStrList { pub tag: i64, pub value: SnakeStrList }
 
 #[repr(C)]
@@ -79,6 +83,9 @@ unsafe extern "C" {
     fn lib_a_res_mixed(x: SnakeResult) -> SnakeResult;
     fn lib_b_res_swap(x: SnakeResult) -> SnakeResult;
     fn lib_b_res_ok(x: SnakeResult) -> bool;
+    fn lib_a_resstr_wrap(x: SnakeResultStr) -> SnakeResultStr;
+    fn lib_b_resstr_len(x: SnakeResultStr) -> i64;
+    fn lib_b_resstr_flip(x: SnakeResultStr) -> SnakeResultStr;
     fn snake_alloc(size: i64) -> *mut u8;
     fn snake_free(ptr: *mut u8);
     fn snake_runtime_finish();
@@ -266,6 +273,27 @@ fn take_nested_strs(list: SnakeStrListList) -> Vec<Vec<String>> {
     values
 }
 
+fn alloc_result_str(tag: i64, text: &str) -> SnakeResultStr {
+    let buffer = unsafe { snake_alloc(text.len() as i64) };
+    if !text.is_empty() {
+        unsafe { std::ptr::copy_nonoverlapping(text.as_ptr(), buffer, text.len()) };
+    }
+    SnakeResultStr {
+        tag,
+        value: SnakeStr { ptr: buffer, len: text.len() },
+    }
+}
+
+fn take_result_str(result: SnakeResultStr) -> (i64, String) {
+    let bytes = if result.value.len == 0 {
+        Vec::new()
+    } else {
+        unsafe { std::slice::from_raw_parts(result.value.ptr, result.value.len) }.to_vec()
+    };
+    unsafe { snake_free(result.value.ptr as *mut u8) };
+    (result.tag, String::from_utf8(bytes).unwrap())
+}
+
 fn main() {
     assert_eq!(unsafe { lib_a_add(5) }, 16);
     assert_eq!(unsafe { lib_b_double(5) }, 110);
@@ -407,6 +435,16 @@ fn main() {
     assert!(!unsafe { lib_b_res_ok(SnakeResult { tag: 0, payload: 0 }) });
     assert!(unsafe { lib_b_res_ok(SnakeResult { tag: 1, payload: 0 }) });
     assert!(!unsafe { lib_b_res_ok(SnakeResult { tag: 1, payload: 1 }) });
+    let wrapped_ok = take_result_str(unsafe { lib_a_resstr_wrap(alloc_result_str(0, "abc")) });
+    assert_eq!(wrapped_ok, (0, "<abc>".to_string()));
+    let wrapped_err = take_result_str(unsafe { lib_a_resstr_wrap(alloc_result_str(1, "x")) });
+    assert_eq!(wrapped_err, (1, "[x]".to_string()));
+    assert_eq!(unsafe { lib_b_resstr_len(alloc_result_str(0, "hello")) }, 5);
+    assert_eq!(unsafe { lib_b_resstr_len(alloc_result_str(1, "")) }, 0);
+    let flipped_ok = take_result_str(unsafe { lib_b_resstr_flip(alloc_result_str(0, "s")) });
+    assert_eq!(flipped_ok, (1, "s".to_string()));
+    let flipped_err = take_result_str(unsafe { lib_b_resstr_flip(alloc_result_str(1, "e")) });
+    assert_eq!(flipped_err, (0, "e".to_string()));
     unsafe { snake_runtime_finish() };
     println!("rust-to-snake-ok");
 }

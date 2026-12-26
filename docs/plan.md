@@ -137,7 +137,8 @@ contradictions in M3.70/D098, proof-lite bounded DPLL fallback on the cube
 cap in M3.71/D099, scalar C-ABI `Option[Int]`/`Option[Bool]` mapping in
 M3.72/D100, affine C-ABI `Option[Str]` mapping in M3.73/D101, affine
 C-ABI `Option[List[T]]` mapping in M3.74/D102, and scalar C-ABI
-`Result[ok, err]` mapping in M3.75/D103; closures
+`Result[ok, err]` mapping in M3.75/D103, and affine C-ABI
+`Result[Str, Str]` mapping in M3.76/D104; closures
 remain deferred), as do user generics.
 
 ## M3 — Contracts and proof-lite (complete, 2026-12-24)
@@ -1769,6 +1770,31 @@ Rust ABI.
   `Result` payloads, `Result` list/option elements, struct/enum ABI mappings,
   nested options, owned `Str` returns on the native ABI, and the existing
   ABI/CI/WASM deferrals.
+
+## M3.76 — Affine C-ABI `Result[Str, Str]` mapping (D104) — complete
+
+Goal: let string success/error results cross the stable C ABI with ownership
+transfer, without adding heterogeneous payloads or widening list/option
+elements or the native Rust ABI.
+
+- `is_c_abi_type` accepts `Result[Str, Str]` in addition to D103's scalar
+  `Result` payloads; mixed scalar/string payloads, `List[Result[...]]`,
+  `Option[Result[...]]`, aggregates, references, and native Rust ABI `Result`
+  remain `E0009`. `%T.CResultStr = { i64, %T.CStr }` (tag 0 `Ok`, tag 1 `Err`)
+  is emitted only when used and follows the D101 affine string ownership
+  model; native SysV uses `sret`/`byval` for the 24-byte aggregate, and wasm32
+  flattens `(tag, ptr, len)` parameters with a 24-byte sret return.
+- Exit (measured 2026-12-26): resolver unit test
+  `resolves_c_abi_string_results`; updated UI help text; snake->Rust,
+  Rust->snake, and wasm32 `Result[Str, Str]` len/wrap/empty/flip roundtrips
+  with regenerated snapshots (wasm now 32 exports); host `clang-19`: 80
+  compiler unit tests, 97 UI cases, 20 run cases, 35 oracle cases, 19 trace
+  cases, 96 prove cases, plus all CLI suites; Clang 20/23 legs last
+  re-measured after D099.
+- Canonical details/tests: `docs/decisions.md` D104. Deferred: mixed
+  scalar/string payloads, `Result` list/option elements, struct/enum ABI
+  mappings, nested options, owned `Str` returns on the native ABI, and the
+  existing ABI/CI/WASM deferrals.
 
 ## M4 — Packaging and polish
 

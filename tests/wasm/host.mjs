@@ -129,6 +129,17 @@ function readCOptionStr(out) {
   return { tag, ptr, len, text };
 }
 
+function readCResultStr(out) {
+  const view = new DataView(e.memory.buffer);
+  const tag = Number(view.getBigInt64(out, true));
+  const ptr = view.getInt32(out + 8, true);
+  const len = Number(view.getBigInt64(out + 16, true));
+  const text = len === 0
+    ? ""
+    : decoder.decode(new Uint8Array(e.memory.buffer, ptr, len));
+  return { tag, ptr, len, text };
+}
+
 function readCOptionList(out) {
   const view = new DataView(e.memory.buffer);
   return {
@@ -579,6 +590,95 @@ check(
 );
 console.log(`wasm_result_bool_err=${resBoolErr.tag === 1 && resBoolErr.payload === 1}`);
 e.snake_free(resBoolErrOut);
+
+const resStrHello = allocString("hello");
+const resStrLenOk = e.wasm_resstr_len(0n, resStrHello.ptr, BigInt(resStrHello.len));
+check(resStrLenOk === 5n, `resstr len ok ${resStrLenOk}`);
+console.log(`wasm_resstr_len_ok=${resStrLenOk}`);
+
+const resStrBad = allocString("bad");
+const resStrLenErr = e.wasm_resstr_len(1n, resStrBad.ptr, BigInt(resStrBad.len));
+check(resStrLenErr === 3n, `resstr len err ${resStrLenErr}`);
+console.log(`wasm_resstr_len_err=${resStrLenErr}`);
+
+const resStrWrapOut = e.snake_alloc(24n);
+const resStrWrapInput = allocString("abc");
+e.wasm_resstr_wrap(resStrWrapOut, 0n, resStrWrapInput.ptr, BigInt(resStrWrapInput.len));
+const resStrWrappedOk = readCResultStr(resStrWrapOut);
+check(
+  resStrWrappedOk.tag === 0 && resStrWrappedOk.text === "<abc>",
+  `resstr wrap ok ${resStrWrappedOk.tag}/${resStrWrappedOk.text}`,
+);
+console.log(`wasm_resstr_wrap_ok=${resStrWrappedOk.text}`);
+e.snake_free(resStrWrappedOk.ptr);
+e.snake_free(resStrWrapOut);
+
+const resStrWrapErrOut = e.snake_alloc(24n);
+const resStrWrapErrInput = allocString("e");
+e.wasm_resstr_wrap(
+  resStrWrapErrOut,
+  1n,
+  resStrWrapErrInput.ptr,
+  BigInt(resStrWrapErrInput.len),
+);
+const resStrWrappedErr = readCResultStr(resStrWrapErrOut);
+check(
+  resStrWrappedErr.tag === 1 && resStrWrappedErr.text === "[e]",
+  `resstr wrap err ${resStrWrappedErr.tag}/${resStrWrappedErr.text}`,
+);
+console.log(`wasm_resstr_wrap_err=${resStrWrappedErr.text}`);
+e.snake_free(resStrWrappedErr.ptr);
+e.snake_free(resStrWrapErrOut);
+
+const resStrWrapEmptyOut = e.snake_alloc(24n);
+const resStrWrapEmptyInput = allocString("");
+e.wasm_resstr_wrap(
+  resStrWrapEmptyOut,
+  0n,
+  resStrWrapEmptyInput.ptr,
+  BigInt(resStrWrapEmptyInput.len),
+);
+const resStrWrappedEmpty = readCResultStr(resStrWrapEmptyOut);
+check(
+  resStrWrappedEmpty.tag === 0 && resStrWrappedEmpty.text === "<>",
+  `resstr wrap empty ${resStrWrappedEmpty.tag}/${resStrWrappedEmpty.text}`,
+);
+console.log(`wasm_resstr_wrap_empty=${resStrWrappedEmpty.text}`);
+e.snake_free(resStrWrappedEmpty.ptr);
+e.snake_free(resStrWrapEmptyOut);
+
+const resStrFlipOkOut = e.snake_alloc(24n);
+const resStrFlipOkInput = allocString("s");
+e.wasm_resstr_flip(resStrFlipOkOut, 0n, resStrFlipOkInput.ptr, BigInt(resStrFlipOkInput.len));
+const resStrFlippedOk = readCResultStr(resStrFlipOkOut);
+check(
+  resStrFlippedOk.tag === 1 && resStrFlippedOk.text === "s",
+  `resstr flip ok ${resStrFlippedOk.tag}/${resStrFlippedOk.text}`,
+);
+console.log(
+  `wasm_resstr_flip_ok=${resStrFlippedOk.tag === 1 && resStrFlippedOk.text === "s"}`,
+);
+e.snake_free(resStrFlippedOk.ptr);
+e.snake_free(resStrFlipOkOut);
+
+const resStrFlipErrOut = e.snake_alloc(24n);
+const resStrFlipErrInput = allocString("e");
+e.wasm_resstr_flip(
+  resStrFlipErrOut,
+  1n,
+  resStrFlipErrInput.ptr,
+  BigInt(resStrFlipErrInput.len),
+);
+const resStrFlippedErr = readCResultStr(resStrFlipErrOut);
+check(
+  resStrFlippedErr.tag === 0 && resStrFlippedErr.text === "e",
+  `resstr flip err ${resStrFlippedErr.tag}/${resStrFlippedErr.text}`,
+);
+console.log(
+  `wasm_resstr_flip_err=${resStrFlippedErr.tag === 0 && resStrFlippedErr.text === "e"}`,
+);
+e.snake_free(resStrFlippedErr.ptr);
+e.snake_free(resStrFlipErrOut);
 
 e.snake_runtime_finish();
 console.log("wasm_finish=ok");

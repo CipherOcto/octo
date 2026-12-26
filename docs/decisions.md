@@ -4118,3 +4118,63 @@ Solution implemented in the driver/compiler:
   `Result` on the native Rust ABI, struct/enum C-ABI mappings, nested options,
   owned `Str` returns on the native ABI, fallible error conventions, and the
   existing language/ABI/CI/WASM deferrals.
+
+## D104 — Affine C-ABI `Result[Str, Str]` mapping — 2026-12-26 — accepted, measured
+
+- **Motivation:** a fallible C boundary often returns either an owned success
+  string or an owned error string (for example a value or an error message).
+  Extending the scalar `Result` mapping with the affine `Result[Str, Str]`
+  shape covers that case without introducing heterogeneous payload layouts or
+  list/option element changes.
+- **Surface and type validation:** `is_c_abi_type` accepts
+  `Ty::Result(ok, err)` when both payloads are `Int`/`Bool` (D103) or both are
+  `Str` (D104). `Result[Str, Int]`, `Result[Int, Str]`, `Result[Str, Bool]`,
+  `List[Result[...]]`, `Option[Result[...]]`, aggregates, references, and all
+  `Result` types on the native Rust ABI remain `E0009`. The four `E0009` help
+  strings now include `Result[Str, Str]`.
+- **Representation and ownership:** `%T.CResultStr = type { i64, %T.CStr }` is
+  emitted only when used. Tag `0` is `Ok` and tag `1` is `Err`; the `%T.CStr`
+  payload holds the active variant's string buffer and transfers ownership in
+  both directions like D101 `Option[Str]`: a snake->Rust argument moves the
+  local, transfers an owned buffer, or clones a non-owned string
+  (literal/borrowed) with `snake_str_clone`; a bridge-returned result's active
+  buffer becomes an owning snake `Str` and the inactive payload normalizes to
+  an empty non-owned string; a Rust->snake export parameter transfers its
+  buffer to snake; an exported result return is caller-owned with non-owned
+  strings cloned. Inactive payloads are never dropped (the drop helper is
+  tag-directed).
+- **ABI lowering:** Native SysV uses hidden `ptr sret(%T.CResultStr) align 8`
+  returns and `ptr byval(%T.CResultStr) align 8` parameters through the shared
+  large-aggregate call-slot path (so `Result[Str, Str]` and the D101/D102
+  options can mix in one function). The wasm32 target keeps flattened
+  `(i64 tag, i32 ptr, i64 len)` parameters and a 24-byte sret return with the
+  `%T.CStr` payload at offset 8.
+- **Implementation:** `crates/compiler/src/resolve.rs` updates
+  `is_c_abi_type`, help text, and adds unit test
+  `resolves_c_abi_string_results`; `crates/compiler/src/borrow.rs` and
+  `crates/compiler/src/lower.rs` treat `Result[Str, Str]` extern arguments as
+  ownership-transferring; `crates/compiler/src/llvm_ir.rs` adds
+  `is_c_abi_str_result_type`/`is_c_abi_large_result_type`/
+  `is_c_abi_result_type`/`cabi_result_llvm`/`cabi_large_value_llvm`, emits
+  `%T.CResultStr`, adds `emit_cabi_str_result_from_snake`/
+  `emit_snake_str_result_from_cabi`, and generalizes native large-aggregate
+  `sret`/`byval` handling and slot preallocation. `examples/rust_bridge/src/
+  lib.rs` adds `SnakeResultStr`, `rs_resstr_len`, and `rs_resstr_wrap`.
+- **Tests (measured 2026-12-26):** resolver unit test
+  `resolves_c_abi_string_results` (positive `Result[Str, Str]` plus
+  mixed-payload, list/option element, and native Rust ABI rejections); updated
+  UI `extern_types`/`export_types` help text; snake->Rust `Result[Str, Str]`
+  len/wrap/literal/owned/`Ok`/`Err` roundtrips through `rs_resstr_*`;
+  `tests/rust_to_snake/{a.snake,b.snake,host.rs,expected.ll}` cover
+  `Result[Str, Str]` wrap/len/flip parameters and returns with leak-checked
+  frees; `tests/wasm/{library.snake,host.mjs,expected.ll,expected.stdout}`
+  cover wasm32 `Result[Str, Str]` len/wrap/empty/flip (32 C exports).
+  Snapshots regenerated. Full gate `./scripts/ci.sh clang-19` and
+  `cargo fmt --all -- --check` pass (host `clang-19` 19.1.7: 80 compiler unit
+  tests, 97 UI cases, 20 run cases, 35 oracle cases, 19 trace cases, 96 prove
+  cases, plus all CLI/interop/wasm suites); Clang 20/23 container legs were
+  last re-measured after D099.
+- **Deferred:** mixed scalar/string `Result` payloads, `Result` list/option
+  elements, `Result` on the native Rust ABI, struct/enum C-ABI mappings,
+  nested options, owned `Str` returns on the native ABI, fallible error
+  conventions, and the existing language/ABI/CI/WASM deferrals.

@@ -535,11 +535,13 @@ impl<'a> Lowerer<'a> {
                     } else if matches!(param_ty, Ty::List(_))
                         || matches!(param_ty, Ty::Option(inner)
                             if matches!(**inner, Ty::Str | Ty::List(_)))
+                        || matches!(param_ty, Ty::Result(ok, err)
+                            if **ok == Ty::Str && **err == Ty::Str)
                     {
-                        // C-ABI list arguments (D036) and affine options
-                        // (Option[Str] D101, Option[List[...]] D102) transfer
-                        // ownership; clear the drop flag just like a snake
-                        // move.
+                        // C-ABI list arguments (D036), affine options
+                        // (Option[Str] D101, Option[List[...]] D102), and
+                        // affine `Result[Str, Str]` (D104) transfer ownership;
+                        // clear the drop flag just like a snake move.
                         call_args.push(CallArg::Owned(self.into_owned(lowered)));
                     } else {
                         call_args.push(CallArg::Value(self.into_copy(lowered)));

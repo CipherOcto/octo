@@ -211,12 +211,16 @@ silently drift.
     (D102), and scalar `Result[ok, err]` over `Int`/`Bool` payloads maps to
     `%T.CResult { i64, i64 }` (tag 0 `Ok`, tag 1 `Err`, `i64`/normalized
     `Bool` payload; copy value, direct native lowering, flattened wasm32
-    params with 16-byte sret return, D103); list elements never include
-    options or results and `Option[Result[...]]` stays rejected. Other
-    element types/aggregates, nested options, non-scalar `Result` payloads,
-    references, and all lists/options/results on the native Rust ABI stay
-    rejected (`E0009`). The same wrappers apply to freestanding wasm32 C
-    exports.
+    params with 16-byte sret return, D103), and affine `Result[Str, Str]` maps
+    to `%T.CResultStr { i64, %T.CStr }` (tag 0 `Ok`, tag 1 `Err`;
+    active-variant string ownership transfer with non-owned clones and
+    inactive-payload normalization; native SysV `sret`/`byval` for the
+    24-byte aggregate, flattened wasm32 params with 24-byte sret return,
+    D104); list elements never include options or results and
+    `Option[Result[...]]` stays rejected. Other element types/aggregates,
+    nested options, mixed/non-scalar `Result` payloads, references, and all
+    lists/options/results on the native Rust ABI stay rejected (`E0009`). The
+    same wrappers apply to freestanding wasm32 C exports.
   - pinned native Rust ABI: `extern "Rust":` / `export "Rust"` and
     `build --rust-crate` generated Rust crates (D026–D028), pinned to the
     measured `rust-1.96.0-x86_64-unknown-linux-gnu` profile (no aggregates or

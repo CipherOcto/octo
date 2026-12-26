@@ -85,6 +85,17 @@ pub struct SnakeResult {
     pub payload: i64,
 }
 
+/// Affine C-ABI string result view (D104). `tag == 0` is `Ok` and any non-zero
+/// tag is `Err`; `value` is an owned `SnakeStr` buffer that the bridge releases
+/// with `snake_free`. Returned buffers are allocated through `snake_alloc` and
+/// transfer to snake.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct SnakeResultStr {
+    pub tag: i64,
+    pub value: SnakeStr,
+}
+
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct SnakeStrList {
@@ -564,5 +575,47 @@ pub extern "C" fn rs_result_swap(x: SnakeResult) -> SnakeResult {
             tag: 0,
             payload: x.payload.wrapping_add(1),
         }
+    }
+}
+
+fn take_result_str(result: SnakeResultStr) -> (i64, Vec<u8>) {
+    let bytes = if result.value.len == 0 {
+        Vec::new()
+    } else {
+        // SAFETY: snake transfers ownership of the active string buffer.
+        unsafe { std::slice::from_raw_parts(result.value.ptr, result.value.len) }.to_vec()
+    };
+    // SAFETY: ownership of the string buffer transferred to this bridge.
+    unsafe { snake_free(result.value.ptr as *mut u8) };
+    (result.tag, bytes)
+}
+
+fn owned_result_str(tag: i64, bytes: &[u8]) -> SnakeResultStr {
+    SnakeResultStr {
+        tag,
+        value: owned_bytes(bytes),
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_resstr_len(x: SnakeResultStr) -> i64 {
+    let (_, bytes) = take_result_str(x);
+    bytes.len() as i64
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_resstr_wrap(x: SnakeResultStr) -> SnakeResultStr {
+    let (tag, mut bytes) = take_result_str(x);
+    let mut out = Vec::new();
+    if tag == 0 {
+        out.push(b'[');
+        out.append(&mut bytes);
+        out.push(b']');
+        owned_result_str(0, &out)
+    } else {
+        out.push(b'!');
+        out.append(&mut bytes);
+        out.push(b'!');
+        owned_result_str(1, &out)
     }
 }

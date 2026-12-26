@@ -123,3 +123,10 @@ export "C" def lib_a_res_mixed(x: Result[Int, Bool]) -> Result[Int, Bool]:
             return Ok(v * 2)
         case Err(flag):
             return Err(not flag)
+
+export "C" def lib_a_resstr_wrap(x: Result[Str, Str]) -> Result[Str, Str]:
+    match x:
+        case Ok(s):
+            return Ok("<" + s + ">")
+        case Err(e):
+            return Err("[" + e + "]")

@@ -490,7 +490,7 @@ def main():
   as are reference parameters and non-ABI types; native Rust export names that
   are Rust keywords are also rejected. Export-only files receive a synthetic
   empty `main` for checking/executable mode; library artifacts omit `@main`.
-- **Value mapping (D017, D021, D036, D095, D097, D100, D101, D102, D103):** `Int` <-> `int64_t` / LLVM `i64`,
+- **Value mapping (D017, D021, D036, D095, D097, D100, D101, D102, D103, D104):** `Int` <-> `int64_t` / LLVM `i64`,
   `Bool` <-> C `bool` with `zeroext i1`, `None` return <-> `void`.
   - `Str` parameter in either direction is a borrowed `{ptr, len}` view
     (`%T.CStr`); the caller keeps ownership and the view is valid only for the
@@ -593,10 +593,23 @@ def main():
     remain rejected. Native SysV passes/returns the 16-byte aggregate
     directly; wasm32 uses flattened `(tag i64, payload i64)` parameters and a
     16-byte sret return.
-  Structs, enums, `Result` with non-scalar payloads, remaining non-scalar
-  `Option` (nested options), and `ref`/`mut ref` parameters are
-  not ABI-mapped in either ABI mode; the native Rust ABI still maps only
-  `Int`, `Bool`, and borrowed `Str` parameters.
+  - Affine `Result[Str, Str]` (D104, C ABI only) maps to
+    `%T.CResultStr = type { i64, %T.CStr }`, emitted only when used. Tag `0`
+    is `Ok` with a `%T.CStr { ptr, i64 }` payload and tag `1` is `Err`.
+    Ownership follows the D101 string-option model in both directions: a
+    snake->Rust argument moves the local, transfers an owned buffer, or
+    clones a non-owned string with `snake_str_clone`; a bridge-returned
+    active buffer becomes an owning snake string and the inactive payload
+    normalizes to an empty non-owned string; a Rust->snake export parameter
+    transfers its buffer to snake; exported returns are caller-owned with
+    non-owned strings cloned. Native SysV uses hidden `sret`/`byval` pointer
+    parameters for the 24-byte aggregate; wasm32 uses flattened
+    `(tag i64, ptr i32, len i64)` parameters and a 24-byte sret return with
+    the CStr at offset 8.
+  Structs, enums, mixed scalar/string or other non-scalar `Result` payloads,
+  remaining non-scalar `Option` (nested options), and `ref`/`mut ref`
+  parameters are not ABI-mapped in either ABI mode; the native Rust ABI still
+  maps only `Int`, `Bool`, and borrowed `Str` parameters.
 - **Native Rust ABI mapping (D026):** `Int` <-> Rust `i64`; `Bool` <-> Rust
   `bool` (`zeroext i1`); a borrowed `Str` parameter <-> Rust `&str`, lowered as
   two LLVM arguments `(ptr, i64)` in declarations, calls, and export wrappers
@@ -658,9 +671,9 @@ def main():
   `examples/rust_interop.snake` calls it via `--link`.
   `examples/rust_library.snake` exports C-ABI functions (including
   `List[Int]`/`List[Bool]`/`List[Str]`/nested-list transfers plus scalar
-  `Option`, affine `Option[Str]`, affine `Option[List[T]]`, and scalar
-  `Result` transfers, D036/D095/D097/D100/D101/D102/D103) and
-  `examples/rust_host.rs` is a
+  `Option`, affine `Option[Str]`, affine `Option[List[T]]`, scalar `Result`,
+  and affine `Result[Str, Str]` transfers,
+  D036/D095/D097/D100/D101/D102/D103/D104) and `examples/rust_host.rs` is a
   standalone Rust `std` host using
   `snake_alloc`/`snake_free`/`snake_runtime_finish`.
   Native Rust ABI examples:
@@ -952,10 +965,11 @@ path in trap strings) and snapshotted exactly.
   crate, callbacks/threads, fallible error conventions, and richer ABI types
   (beyond C-ABI lists of `Int`/`Bool`/`Str`, recursively nested lists, scalar
   `Option[Int]`/`Option[Bool]`, affine `Option[Str]`, affine
-  `Option[List[T]]`, and scalar `Result[ok, err]` over `Int`/`Bool` payloads from
-  D036/D095/D097/D100/D101/D102/D103, aggregates, nested options, or owned
-  `Str` returns on the native Rust ABI) are deferred
-  (D020, D024, D026–D028, D036, D095, D097, D100, D101, D102, D103).
+  `Option[List[T]]`, scalar `Result[ok, err]` over `Int`/`Bool` payloads, and
+  affine `Result[Str, Str]` from
+  D036/D095/D097/D100/D101/D102/D103/D104, aggregates, nested options, or
+  owned `Str` returns on the native Rust ABI) are deferred
+  (D020, D024, D026–D028, D036, D095, D097, D100, D101, D102, D103, D104).
 
 ## 9. Open decisions
 
@@ -1119,19 +1133,25 @@ Resolved during the post-M4 C-ABI list slice (rationale in
 - Affine `Option[Str]` maps to `%T.COptionStr { i64, %T.CStr }` with string
   ownership transfer in both directions, cloned non-owned strings, `None`
   normalization, native SysV `sret`/`byval` handling, and flattened wasm32
-  parameters; other non-scalar options, `Result`, aggregates, list elements
-  of option type, and options on the native Rust ABI remain unmapped (D101).
+  parameters; other non-scalar options, `Result` (partly mapped later by
+  D103/D104), aggregates, list elements of option type, and options on the
+  native Rust ABI remain unmapped (D101).
 - Affine `Option[List[T]]` maps to `%T.COptionList { i64, %T.CList }` over
   supported list element types with recursive list ownership transfer,
   `None` normalization, native SysV `sret`/`byval` handling with per-type
   call slots, and flattened wasm32 parameters; nested options, `Result`
-  (until D103), aggregates, list elements of option type, and options on the
-  native Rust ABI remain unmapped (D102).
+  (partly mapped later by D103/D104), aggregates, list elements of option
+  type, and options on the native Rust ABI remain unmapped (D102).
 - Scalar `Result[ok, err]` over `Int`/`Bool` payloads maps to
   `%T.CResult { i64, i64 }` (tag 0 `Ok`, tag 1 `Err`, `i64`/normalized `Bool`
   payload) as a copy value with direct native lowering and flattened wasm32
   parameters; non-scalar payloads, list/option elements, aggregates, and
   native Rust ABI results remain unmapped (D103).
+- Affine `Result[Str, Str]` maps to `%T.CResultStr { i64, %T.CStr }` with
+  active-variant string ownership transfer, non-owned clones, inactive-payload
+  normalization, native SysV `sret`/`byval` handling with shared call slots,
+  and flattened wasm32 parameters; mixed scalar/string payloads, list/option
+  elements, aggregates, and native Rust ABI results remain unmapped (D104).
 
 Resolved during the post-M4 struct method slice (rationale in
 `docs/decisions.md`):

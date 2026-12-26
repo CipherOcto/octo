@@ -23,6 +23,8 @@ extern "C":
     def rs_result_inc(x: Result[Int, Int]) -> Result[Int, Int]
     def rs_result_not(x: Result[Bool, Bool]) -> Result[Bool, Bool]
     def rs_result_swap(x: Result[Int, Int]) -> Result[Int, Int]
+    def rs_resstr_len(x: Result[Str, Str]) -> Int
+    def rs_resstr_wrap(x: Result[Str, Str]) -> Result[Str, Str]
 
 def main():
     n = rs_add(20, 22)
@@ -184,3 +186,27 @@ def main():
             print(v)
         case Err(e):
             print(e)
+    ok_text: Result[Str, Str] = Ok("hello")
+    print(rs_resstr_len(ok_text))
+    err_text: Result[Str, Str] = Err("bad")
+    print(rs_resstr_len(err_text))
+    wrapped_ok = rs_resstr_wrap(Ok("lit"))
+    match wrapped_ok:
+        case Ok(v):
+            print(v)
+        case Err(e):
+            print("bad")
+    wrapped_err = rs_resstr_wrap(Err("oops"))
+    match wrapped_err:
+        case Ok(v):
+            print("bad")
+        case Err(e):
+            print(e)
+    owned_word = "a" + "b"
+    owned_res: Result[Str, Str] = Ok(owned_word)
+    wrapped_owned = rs_resstr_wrap(owned_res)
+    match wrapped_owned:
+        case Ok(v):
+            print(v)
+        case Err(e):
+            print("bad")

@@ -349,6 +349,22 @@ levels) before selecting any mechanism.
      token-economy benchmarks; RFC-006 Rust-bootstrap/LLVM architecture; the
      conversation recommends a grammar/tokenizer experiment before backend
      work.
+   - Later conversation tail (also captured 2026-12-26 via the persisted
+     ChatGPT profile): survey of LLVM loop/SLP vectorizers, MLIR dialects,
+     TVM, IREE, and Triton; proposed hardware-independent optimization layer
+     with a Heterogeneous Execution and Optimization (HEO) subsystem, automatic
+     parallelization plus explicit `parallel for` intent, and an open
+     systems-vs-numerical/tensor scope question. The user identified APL
+     (Dyalog) as the “everything is a vector” language; APL-derived lessons
+     cover function-transforming operators/composability, rank/shape
+     polymorphism, tacit composition graphs, typed syntax quotation and
+     structural transformations instead of runtime source strings, semantic
+     idiom recognition/canonicalization, and a uniform rank-0..N value model,
+     synthesized with Terra staging, Zig comptime/reflection, MLIR lowering,
+     and CSG/semantic deltas. See the “Later conversation updates” section of
+     [meta-survey-lnsl.md](meta-survey-lnsl.md). These remain future-direction
+     input; D106/D107 gates and existing D112/D114/D115 non-goals are
+     unchanged.
    - Review against Snake D106: compare LNSL's aggressive compression and
      delta-native editing with Snake's canonical source/MIR and D106
      guardrails; compare its one-evaluator typed synthesis model with Tern and

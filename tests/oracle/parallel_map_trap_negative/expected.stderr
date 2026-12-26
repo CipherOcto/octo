@@ -1,0 +1,1 @@
+tests/oracle/parallel_map_trap_negative/input.snake:6:21: runtime error: parallel_map count out of range

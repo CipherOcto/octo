@@ -541,6 +541,20 @@ impl<'a> Lowerer<'a> {
                 });
                 Lowered::Copy(Operand::Local(temp))
             }
+            Callee::ParallelMap(worker) => {
+                let lowered = self.lower_expr(&args[0], out);
+                let count = self.as_operand(lowered);
+                let temp = self.scoped_temp(expr.ty.clone(), expr.span);
+                out.push(Stmt::Assign {
+                    local: temp,
+                    value: RValue::ParallelMap {
+                        worker: *worker,
+                        count,
+                        span: expr.span,
+                    },
+                });
+                self.lowered_from_temp(temp, &expr.ty)
+            }
             Callee::VectorSplat => {
                 let lowered = self.lower_expr(&args[0], out);
                 let value = self.as_operand(lowered);

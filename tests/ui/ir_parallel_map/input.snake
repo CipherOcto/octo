@@ -1,0 +1,6 @@
+def work(i: Int) -> Int:
+    return i + 1
+
+def main():
+    xs: List[Int] = parallel_map(work, 4)
+    print(len(xs))

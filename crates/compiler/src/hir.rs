@@ -572,6 +572,10 @@ impl BinOp {
 pub enum Callee {
     Print,
     Len,
+    /// Structured data-parallel map (D115): `parallel_map(worker, count)`.
+    /// The worker is a resolved top-level `(Int) -> Int` function; the single
+    /// argument is the count expression.
+    ParallelMap(FunctionId),
     /// Fixed-width vector builtins (D114); operand types come from the
     /// lowered HIR argument/result types.
     VectorSplat,

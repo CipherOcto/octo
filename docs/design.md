@@ -246,8 +246,9 @@ def main():
   `<N x i64>`/`<N x i1>` through the D112 typed IR primitives (with checked
   vector overflow intrinsics only when used). No floats, tensors, dynamic
   widths, indexing syntax, swizzles, or automatic vectorization guarantees
-  are added; execution parallelism and GPU/Burn-style features remain staged
-  behind later decisions.
+  are added; D115 adds only the structured `parallel_map` execution-parallelism
+  builtin, and further execution-parallelism/GPU/Burn-style surfaces remain
+  staged behind later decisions.
 - Pure compile-time constants (D113): `const NAME: Type = expr` and
   `pub const NAME: Type = expr` are top-level declarations with scalar
   `Int`, `Bool`, or `Str` annotations. Their pure expressions support
@@ -265,6 +266,26 @@ def main():
   are `E0010`, while annotation/value mismatches are `E0004`. Generic consts,
   collection/user-type constants, calls/control flow, and all higher
   meta-programming levels remain deferred.
+- Structured data-parallel map (D115): builtin
+  `parallel_map(worker, count) -> List[Int]`, where `parallel_map` is a
+  reserved top-level name and the first argument must be an unqualified
+  visible top-level non-generic function with signature `(Int) -> Int`,
+  written as `parallel_map(worker, count)`. The `Int` count is evaluated once;
+  `result[i] = worker(i)` for `0 <= i < count` in index order. `count` must be
+  in `0..=i64::MAX/8` or both native and interpreter trap with
+  `ParallelCount` (`parallel_map count out of range`) at the call span; a
+  worker trap aborts the process with the normal source-located message.
+  Workers receive only the `Int` index and return one `Int` stored in a
+  disjoint result slot: there is no shared mutable snake state, no captures,
+  no `ref`/`mut ref` parameters, and no non-`Int` result transfer. Native
+  execution may run workers concurrently on at most `min(count, 8)` pthreads;
+  the interpreter executes them sequentially in ascending index order, and
+  freestanding wasm32 executes the same sequential loop in generated IR (no
+  threads/host imports). Worker `print` calls are serialized line-by-line by
+  the runtime but their native order is scheduling-dependent and must not be
+  assumed; results and traps are deterministic across paths. Proof-lite treats
+  `parallel_map` as out of fragment (`unknown`); no new C/Rust ABI type is
+  added (the result is an ordinary `List[Int]`).
 - `print` is a builtin intrinsic, resolved by the checker and lowered to
   runtime calls. It takes exactly one `Int`, `Bool`, or `Str` argument and
   appends a trailing newline; `Bool` prints as `true`/`false` (D002, D009).
@@ -277,6 +298,12 @@ def main():
   (`Vector[T, N]`, D114) are `Copy`. `Str` and `List[T]` are always
   affine. A `struct` copies iff all fields copy; `enum`, `Option[T]`, and
   `Result[T, E]` copy iff all variant payload fields copy.
+- `parallel_map` is the only concurrent execution construct (D115): worker
+  functions take an `Int` index and return an `Int` into a disjoint list slot,
+  with no captured/shared mutable snake values; runtime allocation tracking
+  and output/abort writes are synchronized so worker allocations, drops, and
+  print lines are safe across threads. Language-level atomics, shared mutable
+  state, and thread handles remain absent.
 - Affine values move by default on assignment, passing by value, return,
   aggregate construction, and `match`. Reuse after a move is `E0006` with a
   suggested fix (`.clone()` or pass a reference). Reading an affine field or
@@ -930,6 +957,17 @@ source(s) + imports/prelude
   `trunc` are small model extensions), uses checked
   `@llvm.{sadd,ssub,smul}.with.overflow` intrinsics declared only when a
   module uses them, and leaves all pre-D114 default IR snapshots unchanged.
+- Structured parallelism (D115): native LLVM lowers `parallel_map` to a
+  range-checked `@snake_parallel_map(ptr @<worker_symbol>, i64 count) -> ptr`
+  call and builds the result `%T.L_Int { ptr, i64 }`; the declaration appears
+  only in modules that use it, preserving earlier default IR snapshots. The
+  wasm32 backend emits the same range check plus allocation and a sequential
+  loop calling the worker symbol directly (no function-pointer/runtime path,
+  no new wasm imports). The runtime helper in `runtime_core.rs` uses libc
+  `pthread_create`/`pthread_join`, an atomic index counter, bounded workers,
+  an output spinlock, and `AcqRel`/`Acquire` allocation-counter ordering;
+  native executable links add `-lpthread` after the runtime archive and
+  linked-executable dynamic exports remain the D025 runtime ABI.
 - Module symbol identity (D109): modules are separate scopes for `pub`
   top-level names, while user type names remain program-global. HIR/MIR
   `Function` carries `module` and `symbol`; entry-module functions keep
@@ -951,11 +989,16 @@ source(s) + imports/prelude
   - `snake-cli`: the `snake` binary and subcommands.
   - `snake-runtime`: `#![no_std]` Rust staticlib, `panic = "abort"`, C ABI.
 - Runtime responsibilities:
-  - `print`/stdout writing for `Str`, `Int`, and `Bool`;
+  - `print`/stdout writing for `Str`, `Int`, and `Bool` (serialized by the
+    runtime output lock so concurrent `parallel_map` worker lines do not
+    interleave);
   - `Str` concatenation, byte-wise equality, and allocation-backed clone;
-  - `snake_alloc`/`snake_free` for string and list buffers with live-allocation
-    counting, leak detection in `snake_runtime_finish`, and double-free/negative
-    size guards;
+  - `snake_alloc`/`snake_free` for string and list buffers with atomic
+    live-allocation counting, leak detection in `snake_runtime_finish`, and
+    double-free/negative size guards;
+  - `snake_parallel_map` for native `parallel_map` (D115): bounded pthread
+    workers fill disjoint result slots, joined before returning the owning
+    buffer; wasm32 does not use this helper;
   - one shared `snake_*` implementation (`runtime_core.rs`) compiled as the
     full runtime (`lib.rs`, with panic handler and `rust_eh_personality` shim)
     for snake executables/cdylibs and as the host-compatible object (`host.rs`,
@@ -1078,12 +1121,14 @@ path in trap strings) and snapshotted exactly.
   overloadable built-in types, reverse in-place or reverse unary operator
   methods, field/list-element targets for overloaded compound operators,
   tuple/pattern destructuring, and custom indexing. Language-level floats,
-  tensors, threads/parallel runtime APIs, and GPU/AI features remain out of
-  scope for the prototype; D112 establishes a staged acceleration direction
+  tensors, threads/parallel runtime APIs beyond D115's structured
+  `parallel_map`, shared mutable state/atomics, and GPU/AI features remain out
+  of scope for the prototype; D112 establishes a staged acceleration direction
   with opt-in target/optimization profiles and typed SIMD IR primitives,
-  D114 implements fixed-width `Vector[Int|Bool, N]` SIMD vectors, and later
-  execution-parallelism and GPU/Burn-style tracks require their own
-  decisions. WASI,
+  D114 implements fixed-width `Vector[Int|Bool, N]` SIMD vectors, D115 adds
+  the structured no-shared-state `parallel_map` builtin with synchronized
+  runtime output/allocation, and later execution-parallelism extensions and
+  GPU/Burn-style tracks require their own decisions. WASI,
   standalone
   wasm executables/`@main`/stdout, host
   imports or wasm-bindgen-style JS glue, multi-value/LTO/size tuning, language
@@ -1477,8 +1522,12 @@ Resolved as post-M4 direction (rationale in `docs/decisions.md`):
   typed textual IR vector/lane primitives; D114 implements stage 2 with
   first-class fixed-width `Vector[Int|Bool, N]` values, lane operations,
   checked vector operators, interpreter/trace parity, proof-lite `unknown`
-  behavior, and ABI rejection; execution parallelism and GPU/Burn-style
-  tracks remain gated by later decisions.
+  behavior, and ABI rejection; D115 implements the first stage-3 slice:
+  structured `parallel_map(worker, count)` over top-level `(Int) -> Int`
+  workers with no shared mutable state, native pthread workers, sequential
+  deterministic interpreter/wasm execution, and synchronized runtime
+  printing/allocation; wider execution parallelism and GPU/Burn-style tracks
+  remain gated by later decisions.
 - D113 implements the first D107 meta level: pure top-level `const`
   declarations over scalar `Int`/`Bool`/`Str` values (resolver-time checked
   evaluation, direct-import `pub` visibility, literal inlining into HIR),
@@ -1504,8 +1553,9 @@ Still open for later milestones:
 - Higher staged meta-programming levels (D107; level 1 pure compile-time
   constants is implemented in D113; reflection/derive, quote/splice, and
   syntax blocks need new decisions and measurement evidence).
-- Remaining acceleration stages (D112/D114): execution parallelism with an
-  explicit shared-memory/ownership and synchronization model, GPU/Burn-style
+- Remaining acceleration stages (D112/D114/D115): wider execution
+  parallelism (shared-memory/atomics/synchronization surface, spawn/join or
+  task handles, channels/cancellation, wasm threads), GPU/Burn-style
   acceleration, vector floats/tensors/ABI mappings, and any automatic
   vectorization work beyond the current opt-in `--opt`/`--cpu` profiles.
 - Traits, dynamic dispatch, overloading built-in types, reverse in-place or

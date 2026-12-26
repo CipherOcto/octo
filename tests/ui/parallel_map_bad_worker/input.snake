@@ -1,0 +1,23 @@
+def generic[T](i: T) -> T:
+    return i
+
+def wrong(i: Str) -> Int:
+    return 0
+
+def bad_ref(i: ref Int) -> Int:
+    return 0
+
+extern "C":
+    def ext(i: Int) -> Int
+
+def main():
+    n = 1
+    local_worker = n
+    a: List[Int] = parallel_map(missing, 1)
+    b: List[Int] = parallel_map(generic, 1)
+    c: List[Int] = parallel_map(wrong, 1)
+    d: List[Int] = parallel_map(bad_ref, 1)
+    e: List[Int] = parallel_map(ext, 1)
+    f: List[Int] = parallel_map(local_worker, 1)
+    g: List[Int] = parallel_map(1 + 2, 1)
+    return

@@ -1987,7 +1987,7 @@ elements or the native Rust ABI.
   order, public-CLI documentation checks, decisions.md error-code allowlist,
   and cross-checking test names/behaviors beyond snapshot refresh.
 
-## Future goals — direction and roadmap (D106, D107, D108, D109, D110, D111, D112, D113, D114)
+## Future goals — direction and roadmap (D106, D107, D108, D109, D110, D111, D112, D113, D114, D115)
 
 Current state and D106 guardrails are recorded in `docs/decisions.md` D106;
 the post-M4 direction review is D107; external surveys and LLVM backend
@@ -2087,7 +2087,7 @@ measurements.
      repair cost on a documented corpus; record results in
      `docs/benchmarks.md` or a dated research note. No placeholders in
      `--help`.
-6. **Acceleration track: vectorization/SIMD, execution parallelism, and GPU/Burn-style (D112 first slice; D114 SIMD vectors).**
+6. **Acceleration track: vectorization/SIMD, execution parallelism, and GPU/Burn-style (D112 first slice; D114 SIMD vectors; D115 structured `parallel_map`).**
    - Keep the canonical pipeline and textual LLVM backend; acceleration is
      opt-in and never slows the default development loop (`-O0 -g` native,
      `-O0` wasm) or requires third-party workspace dependencies without a new
@@ -2106,10 +2106,15 @@ measurements.
      (`E0009`) until a future decision adds mappings. Floats, tensors, dynamic
      widths, indexing/swizzle syntax, and automatic vectorization remain
      deferred.
-   - **Stage 3 (gated future decision):** explicit shared-memory/ownership
-     and synchronization model for execution parallelism, deterministic
-     traces/interpreter behavior, and synchronized runtime printing/allocation;
-     default programs stay single-threaded.
+   - **Stage 3 (first slice implemented in D115; wider surface gated):**
+     structured `parallel_map(worker, count) -> List[Int]` with top-level
+     `(Int) -> Int` workers, no shared mutable state or captures, disjoint
+     result slots, deterministic interpreter/wasm execution, native bounded
+     pthread workers, synchronized runtime printing/allocation, and a
+     deterministic `parallel_map count out of range` trap. Shared-memory/
+     atomics/synchronization language surfaces, spawn/join handles, channels/
+     cancellation, wasm threads, and other execution-parallelism extensions
+     remain behind later decisions; default programs stay single-threaded.
    - **Stage 4 (later gated track):** GPU/Burn-style acceleration through a
      recorded external runtime/FFI or explicit backend decision; no float/
      tensor/device syntax or third-party GPU dependency is implied by D112.

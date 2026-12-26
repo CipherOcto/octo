@@ -72,12 +72,13 @@ with module object caching for multi-module native executables (D110),
 generic functions with monomorphization (D111), the acceleration
 substrate of target/optimization profiles plus typed SIMD IR primitives
 (D112), Meta Level 1 pure compile-time constants plus prelude-as-source
-and `snake-dev outline` (D113), and fixed-width SIMD vectors
-(`Vector[Int|Bool, N]`, D114).**
-The Clang 20/23 legs were last re-measured green on the Ubuntu 20.04 host
-after D114 with `clang-20` 20.1.8 / `clang-23` 23.1.9 from apt.llvm.org focal
-and the same full workspace suite (`./scripts/ci.sh clang-20 clang-23`); see
-`docs/ci-matrix.md`.
+and `snake-dev outline` (D113), fixed-width SIMD vectors
+(`Vector[Int|Bool, N]`, D114), and structured `parallel_map` with
+synchronized runtime output/allocation (D115).**
+All three Clang legs were last re-measured green on the Ubuntu 20.04 host
+after D115 with `clang-19` 19.1.7, `clang-20` 20.1.8 / `clang-23` 23.1.9 from
+apt.llvm.org focal and the same full workspace suite
+(`./scripts/ci.sh clang-19 clang-20 clang-23`); see `docs/ci-matrix.md`.
 The compiler handles the core typed
 language, structs, enums, `match`, prelude `Option`/`Result`, `List[T]`, owned
 `Str`, moves/`.clone()`, `ref`/`mut ref` parameter borrowing, struct and enum
@@ -98,7 +99,7 @@ host-compatible runtime archive, and native Rust ABI interop through
 from the same textual IR (`--library --target wasm32-unknown-unknown`). It
 compiles natively via textual LLVM IR and also runs on a MIR trace/oracle
 interpreter. See `docs/decisions.md` for the decision audit trail
-(D001–D114). Repository invariants are checked by the std-only `snake-dev`
+(D001–D115). Repository invariants are checked by the std-only `snake-dev`
 workspace tool (`refresh`, `counts`, `audit`, `outline`; D105/D113). Top-level generic
 functions with monomorphization are implemented in D111; generic
 structs/enums/methods and traits remain future work (D106/D107).
@@ -114,8 +115,12 @@ IR primitives; D114 implements language-level fixed-width SIMD vectors
 (`Vector[Int|Bool, N]`, `1 <= N <= 16`) with Copy ownership, expected-type
 literals and `Vector.splat`, lane/mask builtins, checked lane-wise operators,
 interpreter/trace parity, proof-lite `unknown`, and rejected ABI signatures.
-Execution parallelism and GPU/Burn-style acceleration remain staged behind
-later decisions (D112/D114).
+D115 adds `parallel_map(worker, count) -> List[Int]` over top-level
+`(Int) -> Int` workers: no shared mutable state/captures, ordered results,
+native bounded pthread workers, deterministic sequential interpreter/wasm
+execution, synchronized runtime printing/allocation, count-range trap, and
+out-of-fragment proof-lite reporting. Wider execution-parallelism and
+GPU/Burn-style acceleration remain staged behind later decisions (D112/D114/D115).
 
 ## Where we left off
 
@@ -1537,6 +1542,56 @@ typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
   vector `print`/`len`, automatic vectorization guarantees, ABI mappings, and
   stages 3–4 (execution parallelism, GPU/Burn).
 
+### Structured data-parallel map (D115)
+
+- **Surface/ownership:** `parallel_map(worker, count) -> List[Int]`;
+  `parallel_map` is reserved. `worker` must be an unqualified identifier
+  naming a visible top-level non-generic snake function with signature
+  `(Int) -> Int` (not a method/associated function/extern/local/generic);
+  `count` is an `Int` expression evaluated once. Results are ordered by index
+  (`result[i] = worker(i)` for `0 <= i < count`), workers receive only their
+  `Int` index and return one `Int` into a disjoint slot, with no captures,
+  shared mutable snake state, or `ref`/`mut ref` parameters. Best-effort
+  `count` range is `0..=i64::MAX/8`; outside it both native and interpreter
+  trap with `TrapKind::ParallelCount` (`parallel_map count out of range`) at
+  the call span. Worker traps abort with their normal source-located message.
+  Worker `print` lines are serialized by the runtime; native print order is
+  scheduling-dependent and must not be assumed.
+- **Pipeline:** HIR `Callee::ParallelMap(FunctionId)` with one `count`
+  argument and `List[Int]` type; borrow checker treats `count` as a
+  non-moving read; proof-lite reports `unknown`; MIR `RValue::ParallelMap {
+  worker, count, span }`. The interpreter evaluates `count`, checks the range,
+  then calls the worker sequentially in ascending index order (nested
+  deterministic trace call/return lines). Native LLVM emits a range check,
+  `@snake_parallel_map(ptr @<worker_symbol>, i64 count) -> ptr`, and builds
+  `%T.L_Int`; the declaration is emitted only in modules using `parallel_map`
+  so prior default IR snapshots stay unchanged. Wasm32 emits the range check,
+  allocation, and a sequential loop calling the worker symbol directly, with
+  no runtime function-pointer path and no new imports.
+- **Runtime synchronization:** `runtime_core.rs` adds `snake_parallel_map`
+  using libc pthreads (bounded `min(count, 8)` workers), an atomic index
+  counter, and disjoint result stores; `snake_print*`/`snake_abort` share an
+  atomic output spinlock; `LIVE_ALLOCATIONS` uses `AcqRel` updates and
+  `Acquire` finish checks. Native executable links add `-lpthread` after the
+  runtime archive; the version-script dynamic export set is unchanged. The
+  wasm runtime is unchanged; the host-compatible runtime shares the
+  synchronized core. No new CLI flag, target profile, or cache-key field.
+- **Tests:** resolver unit test covers resolution and worker/count/arity/
+  reserved diagnostics (110 compiler unit tests total). UI fixtures:
+  exact `ir_parallel_map` snapshot, `parallel_map_bad_worker`,
+  `parallel_map_bad_count`. Run/oracle fixtures: `parallel_map_run`
+  (ordered results, worker string allocation/free under leak checks, zero
+  count), `parallel_map_trap_negative`, `parallel_map_trap_large`,
+  `parallel_map_trap_worker`. Trace: `parallel_map_trace`; prove:
+  `parallel_map_unknown`; CLI `parallel.rs` covers native default and
+  `--opt 2 --cpu x86-64-v3` result ordering/serialized worker prints and wasm
+  default/`wasm-simd128` zero-import Node execution (2 tests).
+- **Deferred:** shared-memory/atomic/synchronization language surfaces,
+  spawn/join handles, cancellation, channels, closures/captures, generic/
+  method/extern workers, `ref`/`Str`/list worker arguments/results, user
+  worker counts/CPU affinity, wasm threads/WASI threads, guaranteed worker
+  print order, automatic loop parallelization, and stages 4+ (GPU/Burn).
+
 ### Pure compile-time constants, prelude-as-source, and outline tooling (D113)
 
 - **Surface/evaluation:** top-level `const NAME: Type = expr` and
@@ -1697,31 +1752,32 @@ the block by hand. `snake-dev audit` fails when it is stale.
 <!-- snake-dev counts begin -->
 | fact | count |
 |---|---|
-| compiler unit tests | 109 |
-| UI cases | 130 |
-| run cases | 30 |
-| oracle cases | 43 |
-| trace cases | 21 |
-| prove cases | 98 |
+| compiler unit tests | 110 |
+| UI cases | 133 |
+| run cases | 34 |
+| oracle cases | 47 |
+| trace cases | 22 |
+| prove cases | 99 |
 | wasm C exports | 32 |
 <!-- snake-dev counts end -->
 
-Measured (2026-12-26, current D114 suite): `cargo test --workspace` passes 109
+Measured (2026-12-26, current D115 suite): `cargo test --workspace` passes 110
 compiler unit tests, 2 `snake-dev` unit tests, 6 `snake-dev` integration
 tests, 6 `accel.rs` tests, 5 `interop.rs` tests, 2 `rust_to_snake.rs` tests, 3
 `rust_native.rs` tests, 3 `wasm.rs` tests, 5 `cache.rs` tests, 2 `modules.rs`
 tests, 6 `strip.rs` tests, 5 `manifest.rs` tests, 7 `fmt.rs` tests, 7 CLI
-`m0.rs` tests, 1 oracle suite test (43 cases), 1 trace suite test (21 cases),
-1 prove suite test (98 cases; `str_eq_proved` 84 proved, `str_eq_unknown` 12
-unknown, `str_eq_failed` 11 failed, `vector_unknown` 2 unknown), and 5
+`m0.rs` tests, 2 `parallel.rs` tests, 1 oracle suite test (47 cases), 1 trace
+suite test (22 cases), 1 prove suite test (99 cases), and 5
 test-runner tests (2 golden cases plus `--list`/`-k`/no-match/usage coverage);
-`cargo fmt --all -- --check` is clean. Fixtures: 130 UI cases (including D109
+`cargo fmt --all -- --check` is clean. Fixtures: 133 UI cases (including D109
 module visibility diagnostics, D111 generic diagnostics, D113 const
-diagnostics/`ir_const`, D114 vector diagnostics/`ir_vector`, and the
-`ir_modules`/`ir_generics` exact IR snapshots), 30 run cases (including
+diagnostics/`ir_const`, D114 vector diagnostics/`ir_vector`, D115
+`parallel_map` diagnostics/`ir_parallel_map`, and the
+`ir_modules`/`ir_generics` exact IR snapshots), 34 run cases (including
 `modules_public`, D111 `generic_functions`/`generic_modules`, D113
-`const_values`, and D114 `vector_run` plus vector traps), 43 oracle cases
-(including D114 vector parity/traps),
+`const_values`, D114 `vector_run` plus vector traps, and D115
+`parallel_map_run` plus parallel-map traps), 47 oracle cases
+(including D114 vector parity/traps and D115 parallel-map parity/traps),
 native snake->Rust interop goldens
 (including the two-bridge fixture and D036/D095/D097 list transfers), Rust->snake
 host/IR fixtures under `tests/rust_to_snake/` (including
@@ -1743,7 +1799,7 @@ assertions); recorded timings (2026-12-25, debug binary, 9 samples on
 build/run ~81/83 ms, warm build/run ~18 ms (see `docs/benchmarks.md`). No
 performance budgets are enforced. The Clang/LLVM matrix measured green on the
 Ubuntu 20.04 host with `clang-19` 19.1.7, `clang-20` 20.1.8, and `clang-23`
-23.1.9 (current D114 suite; earlier container legs through D099 — see
+23.1.9 (current D115 suite; earlier container legs through D099 — see
 `docs/ci-matrix.md`);
 `.github/workflows/ci.yml` was linted with `actionlint 1.7.7`
 and has not run on a hosted GitHub remote (none configured) — see
@@ -2120,8 +2176,8 @@ compilation/module object caching for multi-module native executables (D110),
 generic functions with monomorphization (D111), the acceleration substrate
 of target/optimization profiles plus typed SIMD IR primitives (D112), Meta
 Level 1 pure compile-time constants with prelude-as-source and
-`snake-dev outline` (D113), and fixed-width SIMD vectors `Vector[Int|Bool, N]`
-(D114).
+`snake-dev outline` (D113), fixed-width SIMD vectors `Vector[Int|Bool, N]`
+(D114), and structured `parallel_map` with synchronized runtime (D115).
 D107 sets the order; its first slice, the typed textual LLVM IR substrate
 (separate lowering/printer, centralized C/Rust ABI classification, and
 Clang/LLVM version/feature gate), is implemented in D108; its second slice
@@ -2129,10 +2185,13 @@ Clang/LLVM version/feature gate), is implemented in D108; its second slice
 cache/separate-compilation completion in D110; generic functions and
 monomorphization are implemented in D111, and the D112 acceleration substrate
 adds opt-in `--opt`/`--cpu` profiles and typed IR vector/lane primitives;
-D114 implements language-level fixed-width SIMD vectors on those primitives.
-Next are wider generics (generic structs/enums/methods, traits), higher
-staged meta-programming levels, and the gated execution-parallelism/GPU
-tracks behind their own decisions and measurement gate. Re-run `./scripts/ci.sh`
+D114 implements language-level fixed-width SIMD vectors on those primitives;
+D115 implements the first stage-3 execution-parallelism slice with
+`parallel_map` and synchronized runtime output/allocation. Next are wider
+generics (generic structs/enums/methods, traits), higher staged
+meta-programming levels, wider execution-parallelism surfaces (shared memory/
+atomics/handles/channels), and the gated GPU track behind their own decisions
+and measurement gate. Re-run `./scripts/ci.sh`
 after changes;
 keep separate compilation/object caching for libraries,
 wasm32, generated crates, and `emit` deferred until its own decision. The freestanding wasm32 exporter
@@ -2142,7 +2201,7 @@ reporting intact. Rust interop is at M3.5–M3.8 (D016–D028, D036, D095, D097,
 silently widen its ABI or automate Cargo without a new recorded decision and
 tests. The native Rust ABI stays pinned to the measured rustc profile until a
 new decision says otherwise. Pick the next slice from the deferred list
-below, record a new decision (D115+) with tests, and update
+below, record a new decision (D116+) with tests, and update
 design/plan/handover in the same change.
 
 ## Deferred items
@@ -2180,14 +2239,16 @@ design/plan/handover in the same change.
   syntax/evaluator exists until a new decision. Const generics, collection/
   user-type/float constants, and runtime constant globals/ABI mappings remain
   deferred.
-- Acceleration follow-ups (D112/D114): execution parallelism and its
-  shared-memory/ownership/runtime synchronization model, GPU/Burn-style
-  tensor/float/device typing and integration, LTO/PGO/environment profile
-  overrides, and ABI mappings for vector types (D114 vectors stay rejected by
-  the C and native Rust ABIs). SIMD non-goals from D114 (floats/tensors,
-  dynamic widths/const generics, vector indexing/swizzles, load/store/slice
-  intrinsics, saturating/wrapping modes, automatic vectorization guarantees)
-  remain deferred.
+- Acceleration follow-ups (D112/D114/D115): wider execution parallelism
+  (shared-memory/atomics/synchronization language surface, spawn/join/task
+  handles, channels/cancellation, wasm threads, generic/affine workers),
+  GPU/Burn-style tensor/float/device typing and integration, LTO/PGO/
+  environment profile overrides, and ABI mappings for vector types (D114
+  vectors stay rejected by the C and native Rust ABIs). SIMD non-goals from
+  D114 (floats/tensors, dynamic widths/const generics, vector indexing/
+  swizzles, load/store/slice intrinsics, saturating/wrapping modes, automatic
+  vectorization guarantees) and D115 non-goals (worker print order, automatic
+  parallelization) remain deferred.
 - Separate CFG MIR (deferred past M3; structured MIR + `Check` suffices).
 - Native executable
   caching/baseline (D030), filtered/listed tests (D031), explicit check

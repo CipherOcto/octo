@@ -12,8 +12,10 @@
 //! `snake_runtime_finish` runs after the user `main` returns and aborts if any
 //! allocation is still live.
 
+use core::ffi::c_void;
+use core::hint::spin_loop;
 use core::ptr;
-use core::sync::atomic::{AtomicIsize, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicIsize, AtomicUsize, Ordering};
 
 unsafe extern "C" {
     fn write(fd: i32, buf: *const u8, count: usize) -> isize;
@@ -22,8 +24,35 @@ unsafe extern "C" {
     fn free(ptr: *mut u8);
 }
 
-/// Number of live heap allocations. Single-threaded generated programs, but
-/// atomics keep the runtime sound without `unsafe` mutable statics.
+#[cfg(unix)]
+unsafe extern "C" {
+    fn pthread_create(
+        thread: *mut usize,
+        attr: *const c_void,
+        start_routine: unsafe extern "C" fn(*mut c_void) -> *mut c_void,
+        arg: *mut c_void,
+    ) -> i32;
+    fn pthread_join(thread: usize, retval: *mut *mut c_void) -> i32;
+}
+
+/// Serializes whole output lines across native worker threads (D115).
+static OUTPUT_LOCK: AtomicBool = AtomicBool::new(false);
+
+fn lock_output() {
+    while OUTPUT_LOCK
+        .compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed)
+        .is_err()
+    {
+        spin_loop();
+    }
+}
+
+fn unlock_output() {
+    OUTPUT_LOCK.store(false, Ordering::Release);
+}
+
+/// Number of live heap allocations. Atomics keep the count sound across the
+/// D115 `parallel_map` worker threads and single-threaded programs.
 static LIVE_ALLOCATIONS: AtomicIsize = AtomicIsize::new(0);
 
 /// Write `bytes` to `fd`, retrying short writes.
@@ -45,6 +74,7 @@ unsafe fn write_all(fd: i32, bytes: *const u8, len: usize) {
 /// Runtime abort path: write a message to stderr, then exit with status 1.
 #[unsafe(no_mangle)]
 pub extern "C" fn snake_abort(msg: *const u8, len: usize) -> ! {
+    lock_output();
     unsafe {
         write_all(2, msg, len);
         let nl: u8 = b'\n';
@@ -60,11 +90,13 @@ pub(crate) fn abort_static(msg: &[u8]) -> ! {
 /// `print` for `Str`: write `len` bytes from `ptr` to stdout, then a newline.
 #[unsafe(no_mangle)]
 pub extern "C" fn snake_print(ptr: *const u8, len: usize) {
+    lock_output();
     unsafe {
         write_all(1, ptr, len);
         let nl: u8 = b'\n';
         write_all(1, &nl, 1);
     }
+    unlock_output();
 }
 
 /// `print` for `Int`: format the 64-bit signed value in decimal and write it
@@ -93,9 +125,11 @@ pub extern "C" fn snake_print_int(value: i64) {
         pos -= 1;
         buf[pos] = b'-';
     }
+    lock_output();
     unsafe {
         write_all(1, buf.as_ptr().add(pos), buf.len() - pos);
     }
+    unlock_output();
 }
 
 /// `print` for `Bool`: `flag != 0` prints `true`, otherwise `false`, with a
@@ -103,9 +137,11 @@ pub extern "C" fn snake_print_int(value: i64) {
 #[unsafe(no_mangle)]
 pub extern "C" fn snake_print_bool(flag: u8) {
     let bytes: &[u8] = if flag != 0 { b"true\n" } else { b"false\n" };
+    lock_output();
     unsafe {
         write_all(1, bytes.as_ptr(), bytes.len());
     }
+    unlock_output();
 }
 
 /// Allocate `size` bytes (at least one so the returned pointer is non-null)
@@ -124,7 +160,7 @@ pub extern "C" fn snake_alloc(size: i64) -> *mut u8 {
     if out.is_null() {
         abort_static(b"snake runtime: out of memory");
     }
-    LIVE_ALLOCATIONS.fetch_add(1, Ordering::Relaxed);
+    LIVE_ALLOCATIONS.fetch_add(1, Ordering::AcqRel);
     out
 }
 
@@ -138,7 +174,7 @@ pub extern "C" fn snake_free(ptr: *mut u8) {
     unsafe {
         free(ptr);
     }
-    let previous = LIVE_ALLOCATIONS.fetch_sub(1, Ordering::Relaxed);
+    let previous = LIVE_ALLOCATIONS.fetch_sub(1, Ordering::AcqRel);
     if previous <= 0 {
         abort_static(b"snake runtime: double free");
     }
@@ -207,11 +243,98 @@ pub extern "C" fn snake_str_eq(
     1
 }
 
+/// Function-pointer type of a `parallel_map` worker: snake `(Int) -> Int`.
+type ParallelWorker = unsafe extern "C" fn(i64) -> i64;
+
+struct ParallelMapContext {
+    worker: ParallelWorker,
+    count: usize,
+    out: *mut i64,
+    next: AtomicUsize,
+}
+
+unsafe extern "C" fn parallel_map_thread(arg: *mut c_void) -> *mut c_void {
+    let context = unsafe { &*(arg as *const ParallelMapContext) };
+    loop {
+        let index = context.next.fetch_add(1, Ordering::Relaxed);
+        if index >= context.count {
+            break;
+        }
+        let value = unsafe { (context.worker)(index as i64) };
+        unsafe {
+            context.out.add(index).write(value);
+        }
+    }
+    ptr::null_mut()
+}
+
+/// Native `parallel_map` runtime helper (D115): allocate the result buffer
+/// (owned by the caller's `List[Int]`), run the worker for each index on at
+/// most `min(count, 8)` pthreads, and return the buffer after all joins.
+/// Each worker writes a disjoint slot, so result order is deterministic.
+#[unsafe(no_mangle)]
+pub extern "C" fn snake_parallel_map(worker: Option<ParallelWorker>, count: i64) -> *mut u8 {
+    if count < 0 || count > i64::MAX / 8 {
+        abort_static(b"snake runtime: parallel_map count out of range");
+    }
+    let count_usize = count as usize;
+    let out = snake_alloc(count * 8) as *mut i64;
+    if count == 0 {
+        return out as *mut u8;
+    }
+    let Some(worker) = worker else {
+        abort_static(b"snake runtime: parallel_map worker is null");
+    };
+    let workers = core::cmp::min(count_usize, 8);
+    #[cfg(unix)]
+    {
+        let context = ParallelMapContext {
+            worker,
+            count: count_usize,
+            out,
+            next: AtomicUsize::new(0),
+        };
+        let mut threads = [0usize; 8];
+        for slot in threads.iter_mut().take(workers) {
+            let rc = unsafe {
+                pthread_create(
+                    slot,
+                    ptr::null(),
+                    parallel_map_thread,
+                    &context as *const ParallelMapContext as *mut c_void,
+                )
+            };
+            if rc != 0 {
+                abort_static(b"snake runtime: cannot spawn parallel worker");
+            }
+        }
+        for slot in threads.iter().take(workers) {
+            let rc = unsafe { pthread_join(*slot, ptr::null_mut()) };
+            if rc != 0 {
+                abort_static(b"snake runtime: cannot join parallel worker");
+            }
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        // Non-unix hosts fall back to the same deterministic index loop.
+        let context = ParallelMapContext {
+            worker,
+            count: count_usize,
+            out,
+            next: AtomicUsize::new(0),
+        };
+        let _ =
+            unsafe { parallel_map_thread(&context as *const ParallelMapContext as *mut c_void) };
+    }
+    out as *mut u8
+}
+
 /// Called by the `@main` wrapper after the user's main body returns normally.
 /// Aborts when any tracked allocation is still live.
 #[unsafe(no_mangle)]
 pub extern "C" fn snake_runtime_finish() {
-    if LIVE_ALLOCATIONS.load(Ordering::Relaxed) != 0 {
+    if LIVE_ALLOCATIONS.load(Ordering::Acquire) != 0 {
         abort_static(b"snake runtime: memory leak detected");
     }
 }

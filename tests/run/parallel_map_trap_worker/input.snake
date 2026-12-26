@@ -1,0 +1,8 @@
+def boom(i: Int) -> Int:
+    if i == 3:
+        return 9223372036854775807 + 1
+    return i
+
+def main():
+    xs: List[Int] = parallel_map(boom, 8)
+    print(len(xs))

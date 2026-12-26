@@ -1,0 +1,18 @@
+def compute(i: Int) -> Int:
+    tag: Str = "ab"
+    joined: Str = tag + "cd"
+    if i % 2 == 0:
+        return i + len(joined)
+    else:
+        return i - 1
+
+def main():
+    xs: List[Int] = parallel_map(compute, 8)
+    total = 0
+    for x in xs:
+        print(x)
+        total += x
+    print(total)
+    print(len(xs))
+    empty: List[Int] = parallel_map(compute, 0)
+    print(len(empty))

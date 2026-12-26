@@ -1004,6 +1004,32 @@ impl<'a> Interpreter<'a> {
                     _ => Ok(Value::Int(0)),
                 }
             }
+            RValue::ParallelMap {
+                worker,
+                count,
+                span,
+            } => {
+                let count_value = self.eval_operand(count, env)?;
+                let Value::Int(count) = count_value else {
+                    return Err(Trap::new(TrapKind::ParallelCount, *span));
+                };
+                if count < 0 || count > i64::MAX / 8 {
+                    return Err(Trap::new(TrapKind::ParallelCount, *span));
+                }
+                let mut items = Vec::with_capacity(count as usize);
+                for index in 0..count {
+                    let value = self.call_function(
+                        *worker,
+                        vec![RuntimeArg::Value(Value::Int(index))],
+                        depth + 1,
+                    )?;
+                    let Value::Int(value) = value else {
+                        return Ok(Value::None);
+                    };
+                    items.push(Value::Int(value));
+                }
+                Ok(Value::List(items))
+            }
             RValue::ListLit { elems, .. } => {
                 let mut items = Vec::with_capacity(elems.len());
                 for init in elems {
@@ -1167,6 +1193,9 @@ impl<'a> Interpreter<'a> {
             | Callee::VectorAll
             | Callee::VectorReduceAdd => {
                 unreachable!("vector builtins lower to dedicated MIR rvalues")
+            }
+            Callee::ParallelMap(_) => {
+                unreachable!("parallel_map lowers to a dedicated MIR rvalue")
             }
         }
     }

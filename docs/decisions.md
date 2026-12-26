@@ -4963,3 +4963,91 @@ Solution implemented in the driver/compiler:
   CLI acceleration tests cover default and `--cpu` builds/runs of a vector
   program, including wasm default vs `wasm-simd128`.
 - **Verification (measured after implementation):** `cargo fmt --all -- --check`, `git diff --check`, `snake-dev audit`, `snake-dev refresh --check`, and `snake-dev counts --check` are clean; `./scripts/ci.sh clang-19 clang-20 clang-23` reported `matrix: ok` for all three legs with 109 compiler unit tests, 130 UI cases, 30 run cases, 43 oracle cases, 21 trace cases, and 98 prove cases. Native `run`/`trace` and interpreter-oracle parity pass for the vector fixtures on `clang-19`, and the CLI acceleration tests cover default/`--cpu` native execution plus default/`--cpu wasm-simd128` wasm builds. Existing default IR snapshots remain byte-identical; `snake prove` reports the vector contracts in `vector_unknown` as `unknown`.
+
+## D115 — Structured data-parallel map (`parallel_map`) with synchronized runtime — 2026-12-26 — accepted
+
+- **Motivation and stage:** first execution-parallelism slice of the D112
+  acceleration track (stage 3) after D114 SIMD vectors. It adds one explicit,
+  structured data-parallel builtin with a no-shared-mutable-state ownership
+  model; all other code remains single-threaded, and thread/shared-memory
+  language surfaces, execution-parallelism extensions beyond this slice, and
+  GPU/Burn-style work stay behind later decisions.
+- **Surface:** builtin `parallel_map(worker, count) -> List[Int]`.
+  `parallel_map` is a reserved top-level name (not a value). The first
+  argument must be an unqualified identifier naming a visible top-level
+  non-generic function with exactly one value parameter `Int` and return type
+  `Int` (`def worker(i: Int) -> Int:`); methods/associated functions, generic
+  functions, externs, locals, and other argument forms are rejected with
+  `E0004` and a matching-worker hint. The second argument is an `Int`
+  expression evaluated once before any worker call. The result has length
+  `count` in index order: `result[i] = worker(i)` for `0 <= i < count`.
+- **Range/traps:** `count` must satisfy `0 <= count <= i64::MAX / 8`
+  (`1152921504606846975`), checked before any worker call; otherwise both
+  native and interpreter trap with new `TrapKind::ParallelCount`
+  (`parallel_map count out of range`) at the call span. A trap inside any
+  worker (overflow, bounds, contract, assert, allocation failure) aborts the
+  process from that worker with the normal source-located trap message; a
+  worker failure is not recoverable and there is no partial result.
+- **Ownership/concurrency model:** workers receive only their `Int` index and
+  return an `Int`; there is no shared mutable snake state, no captures, no
+  `ref`/`mut ref` parameters, and no non-`Int` result transfer. Each result is
+  stored into a distinct list slot, so the result list is deterministic and
+  safe to drop with the existing `List[Int]` ownership rules. On native
+  targets workers may run concurrently on a bounded platform thread set
+  (at most `min(count, 8)` pthread workers); the interpreter runs workers
+  sequentially in ascending index order, and freestanding wasm32 executes the
+  same loop sequentially in index order because it has no threads or host
+  imports. The observable result and traps are identical across paths; worker
+  `print` calls are serialized line-by-line by the runtime but their order is
+  scheduling-dependent on native (tests avoid relying on unsynchronized print
+  ordering, and programs must not assume a worker print order).
+- **Pipeline/lowering:** resolver validates the surface and emits HIR
+  `Callee::ParallelMap(FunctionId)` with the single `count` argument and type
+  `List[Int]`. Borrow checking reads `count` non-moving. Proof-lite treats
+  calls as out of fragment (contracts depending on `parallel_map` report
+  `unknown`). MIR gains `RValue::ParallelMap { worker, count, span }`; the
+  interpreter evaluates `count`, checks the range, then calls the worker
+  sequentially and collects `Value::Int` results (nested deterministic trace
+  call/return events). Native LLVM lowers to a range-checked call
+  `@snake_parallel_map(ptr @<worker_symbol>, i64 count) -> ptr` and builds the
+  `%T.L_Int { ptr, i64 }` result; the declaration is emitted only in modules
+  that use `parallel_map`, so all pre-D115 default IR snapshots stay
+  byte-identical. Wasm32 lowering emits a range check, allocation, sequential
+  loop calling the worker symbol directly, and list construction in IR (no
+  runtime function-pointer/indirect-call path and no new wasm imports).
+- **Runtime synchronization:** `crates/runtime/src/runtime_core.rs` adds
+  `snake_parallel_map` backed by libc `pthread_create`/`pthread_join` with an
+  atomic index counter and bounded workers; result slots are disjoint.
+  `LIVE_ALLOCATIONS` uses `AcqRel` updates and the finish check uses `Acquire`
+  so worker allocations/frees are visible after joins; `snake_print*` and
+  `snake_abort` serialize writes with an atomic spinlock so output lines do
+  not interleave. Native executable link commands add `-lpthread` after the
+  runtime archive; linked-executable dynamic exports stay exactly the D025
+  runtime ABI (the helper is not added to the version-script export list).
+  The wasm runtime is unchanged; the host-compatible runtime shares the
+  synchronized core, and Rust `std` hosts link pthread through their existing
+  toolchain support. No new CLI flag, target profile, cache-key input, or
+  public runtime ABI export is added.
+- **Non-goals / deferred:** no shared-memory/atomic/ownership language
+  surface, spawn/join handles, task cancellation, channels, worker closures or
+  captures, generic/method/extern workers, `ref`/`mut ref` or `Str`/list
+  worker arguments/results, user-controlled worker counts/CPU affinity,
+  wasm threads/WASI threads, guaranteed worker print order, automatic
+  parallelization of loops, or GPU/Burn integration.
+- **Tests:** resolver unit tests cover `parallel_map` validation
+  (worker signature/visibility/generic rejection, count type/arity). UI
+  fixtures cover an exact `ir_parallel_map` native IR snapshot plus
+  diagnostics for bad worker and bad count type/arity. Run and oracle
+  fixtures cover deterministic ordered results, worker allocation/free
+  synchronization under leak checking, count range traps, and worker trap
+  parity. Trace and prove fixtures cover deterministic sequential worker
+  call events and `unknown` proof reporting; CLI tests cover native
+  concurrency/result ordering, serialized worker output lines, optimized
+  profiles, and a wasm32 library executed through Node with zero imports.
+- **Verification (measured 2026-12-26):** `cargo test --workspace` and
+  `./scripts/ci.sh clang-19 clang-20 clang-23` pass with 110 compiler unit
+  tests, 133 UI cases, 34 run cases, 47 oracle cases, 22 trace cases, 99 prove
+  cases, 32 wasm C exports, and the new 2-test `parallel.rs` CLI suite (native
+  concurrency/result ordering/serialized output, optimized profile, and
+  zero-import wasm32 Node execution); `snake-dev audit`, `counts --check`,
+  `refresh --check`, and `cargo fmt --all -- --check` are clean.

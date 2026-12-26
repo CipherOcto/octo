@@ -412,6 +412,7 @@ impl Checker<'_> {
         match callee {
             Callee::Print
             | Callee::Len
+            | Callee::ParallelMap(_)
             | Callee::VectorSplat
             | Callee::VectorLane
             | Callee::VectorWithLane

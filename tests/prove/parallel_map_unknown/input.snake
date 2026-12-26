@@ -1,0 +1,10 @@
+def work(i: Int) -> Int:
+    return i
+
+def sum(n: Int) -> Int:
+    ensures result >= 0
+    xs: List[Int] = parallel_map(work, n)
+    return len(xs)
+
+def main():
+    print(sum(3))

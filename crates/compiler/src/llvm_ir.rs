@@ -120,6 +120,7 @@ fn emit_mode(program: &mir::Program, mode: Mode, target: Target, scope: Option<&
         temp_counter: 0,
         cabi_slot_next: 0,
         vector_ovf_intrinsics: Vec::new(),
+        parallel_map_used: false,
         loops: std::cell::RefCell::new(Vec::new()),
     };
     for function in &program.functions {
@@ -271,6 +272,13 @@ fn emit_mode(program: &mir::Program, mode: Mode, target: Target, scope: Option<&
     }
     emit_type_defs(&registry, defs, &mut module.types);
     module.runtime_declarations = runtime_declarations();
+    if target == Target::Native && codegen.parallel_map_used {
+        module.runtime_declarations.push(ir::Declaration::new(
+            "@snake_parallel_map",
+            RetType::plain(Type::Ptr),
+            vec![Param::unnamed(Type::Ptr), Param::unnamed(Type::I64)],
+        ));
+    }
     for (intrinsic, lanes) in &codegen.vector_ovf_intrinsics {
         module
             .runtime_declarations
@@ -1560,6 +1568,9 @@ struct Codegen<'a> {
     /// Vector with-overflow intrinsics used in this module (D114); declared
     /// only when used so default IR snapshots stay unchanged.
     vector_ovf_intrinsics: Vec<(String, u32)>,
+    /// True when this module uses the native `@snake_parallel_map` helper
+    /// (D115); its declaration is emitted only when used.
+    parallel_map_used: bool,
     loops: std::cell::RefCell<Vec<LoopTargets>>,
 }
 
@@ -5404,6 +5415,11 @@ impl Codegen<'_> {
                     value: temp,
                 })
             }
+            RValue::ParallelMap {
+                worker,
+                count,
+                span,
+            } => Some(self.emit_parallel_map(*worker, count, *span, function)),
             RValue::ListLit { elem_ty, elems } => {
                 Some(self.emit_list_lit(elem_ty, elems, function))
             }
@@ -5806,6 +5822,165 @@ impl Codegen<'_> {
         }
     }
 
+    fn emit_parallel_count_check(&mut self, count: &str, span: Span) {
+        // Unsigned `< 2^60` accepts `0..=i64::MAX / 8` and rejects negatives
+        // (which appear as large unsigned values).
+        let ok = self.new_temp();
+        self.ins(Instruction::icmp(
+            ok.clone(),
+            CmpPred::Ult,
+            Type::I64,
+            Value::from(count),
+            Value::from("1152921504606846976"),
+        ));
+        let trap_label = self.new_label("parallel_trap");
+        let ok_label = self.new_label("parallel_ok");
+        self.ins(Instruction::cond_br(
+            Value::from(ok),
+            ok_label.clone(),
+            trap_label.clone(),
+        ));
+        self.begin_block(&trap_label);
+        self.emit_trap(TrapKind::ParallelCount, span);
+        self.ins(Instruction::Unreachable);
+        self.begin_block(&ok_label);
+    }
+
+    fn emit_parallel_map(
+        &mut self,
+        worker: hir::FunctionId,
+        count: &Operand,
+        span: Span,
+        function: &mir::Function,
+    ) -> Val {
+        let count_val = self.emit_operand(count, function);
+        self.emit_parallel_count_check(&count_val.value, span);
+        self.parallel_map_used = true;
+        let worker_symbol = format!("@{}", self.program.functions[worker as usize].symbol);
+        let list_ty = Ty::List(Box::new(Ty::Int));
+        let list_ll = llvm_ty(&list_ty);
+        let base = if self.target == Target::Wasm32 {
+            // Freestanding wasm has no threads/host imports: run the same
+            // deterministic index loop sequentially in generated IR.
+            let size = self.new_temp();
+            self.ins(Instruction::binary(
+                size.clone(),
+                BinaryOp::Mul,
+                Type::I64,
+                Value::from(count_val.value.clone()),
+                Value::int(8),
+            ));
+            let base = self.new_temp();
+            self.ins(Instruction::call(
+                Some(base.clone()),
+                RetType::plain(Type::Ptr),
+                Value::global("@snake_alloc"),
+                vec![ir::CallArg::new(Type::I64, Value::from(size))],
+            ));
+            let index_slot = self.new_temp();
+            self.ins(Instruction::alloca(index_slot.clone(), Type::I64));
+            self.ins(Instruction::store(
+                Type::I64,
+                Value::int(0),
+                Value::from(index_slot.clone()),
+            ));
+            let cond_label = self.new_label("parallel_cond");
+            let body_label = self.new_label("parallel_body");
+            let done_label = self.new_label("parallel_done");
+            self.ins(Instruction::br(cond_label.clone()));
+            self.begin_block(&cond_label);
+            let current = self.new_temp();
+            self.ins(Instruction::load(
+                current.clone(),
+                Type::I64,
+                Value::from(index_slot.clone()),
+            ));
+            let keep = self.new_temp();
+            self.ins(Instruction::icmp(
+                keep.clone(),
+                CmpPred::Slt,
+                Type::I64,
+                Value::from(current.clone()),
+                Value::from(count_val.value.clone()),
+            ));
+            self.ins(Instruction::cond_br(
+                Value::from(keep.clone()),
+                body_label.clone(),
+                done_label.clone(),
+            ));
+            self.begin_block(&body_label);
+            let worker_value = self.new_temp();
+            self.ins(Instruction::call(
+                Some(worker_value.clone()),
+                RetType::plain(Type::I64),
+                Value::global(worker_symbol.clone()),
+                vec![ir::CallArg::new(Type::I64, Value::from(current.clone()))],
+            ));
+            let elem_ptr = self.new_temp();
+            self.ins(Instruction::gep(
+                elem_ptr.clone(),
+                Type::I64,
+                Value::from(base.clone()),
+                vec![(Type::I64, Value::from(current.clone()))],
+            ));
+            self.ins(Instruction::store(
+                Type::I64,
+                Value::from(worker_value.clone()),
+                Value::from(elem_ptr.clone()),
+            ));
+            let next = self.new_temp();
+            self.ins(Instruction::binary(
+                next.clone(),
+                BinaryOp::Add,
+                Type::I64,
+                Value::from(current.clone()),
+                Value::int(1),
+            ));
+            self.ins(Instruction::store(
+                Type::I64,
+                Value::from(next.clone()),
+                Value::from(index_slot.clone()),
+            ));
+            self.ins(Instruction::br(cond_label.clone()));
+            self.begin_block(&done_label);
+            base
+        } else {
+            let base = self.new_temp();
+            self.ins(Instruction::call(
+                Some(base.clone()),
+                RetType::plain(Type::Ptr),
+                Value::global("@snake_parallel_map"),
+                vec![
+                    ir::CallArg::new(Type::Ptr, Value::global(worker_symbol)),
+                    ir::CallArg::new(Type::I64, Value::from(count_val.value.clone())),
+                ],
+            ));
+            base
+        };
+        let l0 = self.new_temp();
+        self.ins(Instruction::insert_value(
+            l0.clone(),
+            Type::from(list_ll.clone()),
+            Value::from("undef"),
+            Type::Ptr,
+            Value::from(base),
+            0,
+        ));
+        let l1 = self.new_temp();
+        self.ins(Instruction::insert_value(
+            l1.clone(),
+            Type::from(list_ll.clone()),
+            Value::from(l0.clone()),
+            Type::I64,
+            Value::from(count_val.value.clone()),
+            1,
+        ));
+        Val {
+            ty: list_ty,
+            value: l1,
+        }
+    }
+
     fn emit_list_lit(&mut self, elem_ty: &Ty, elems: &[Init], function: &mir::Function) -> Val {
         let elem_ll = llvm_ty(elem_ty);
         let len = elems.len();
@@ -6195,6 +6370,9 @@ impl Codegen<'_> {
             | Callee::VectorAll
             | Callee::VectorReduceAdd => {
                 unreachable!("vector builtins lower to dedicated MIR rvalues")
+            }
+            Callee::ParallelMap(_) => {
+                unreachable!("parallel_map lowers to a dedicated MIR rvalue")
             }
             Callee::Print | Callee::Len => {
                 // These are lowered to RValue::Print/Len directly; keep a

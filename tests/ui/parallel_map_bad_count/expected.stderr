@@ -1,0 +1,9 @@
+error[E0004]: `parallel_map` count must be Int, found `Bool`
+  --> tests/ui/parallel_map_bad_count/input.snake:5:39
+  help: pass a non-negative count expression
+error[E0004]: `parallel_map` expects 2 arguments, found 1
+  --> tests/ui/parallel_map_bad_count/input.snake:6:20
+  help: write `parallel_map(worker, count)` with a top-level `def worker(i: Int) -> Int:`
+error[E0004]: `parallel_map` expects 2 arguments, found 3
+  --> tests/ui/parallel_map_bad_count/input.snake:7:20
+  help: write `parallel_map(worker, count)` with a top-level `def worker(i: Int) -> Int:`

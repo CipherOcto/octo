@@ -665,7 +665,11 @@ fn link_objects(
                 .arg(format!("-Wl,--version-script={}", exports_path.display()));
         }
         append_link_libraries(&mut command, &resolved_links);
-        command.arg(runtime.path()).arg("-o").arg(output);
+        command
+            .arg(runtime.path())
+            .arg("-lpthread")
+            .arg("-o")
+            .arg(output);
         let process = command
             .output()
             .map_err(|error| format!("failed to run clang (`{clang}`): {error}"))?;
@@ -766,7 +770,11 @@ fn compile_ll_to_exe_with_links_uncached(
                 command.arg(format!("-Wl,-rpath,{}", parent.display()));
             }
         }
-        command.arg(runtime.path()).arg("-o").arg(output);
+        command
+            .arg(runtime.path())
+            .arg("-lpthread")
+            .arg("-o")
+            .arg(output);
         let process = command
             .output()
             .map_err(|error| format!("failed to run clang (`{clang}`): {error}"))?;

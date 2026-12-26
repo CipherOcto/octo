@@ -1,0 +1,21 @@
+error[E0003]: unknown worker function `missing`
+  --> tests/ui/parallel_map_bad_worker/input.snake:16:33
+  help: define `def missing(i: Int) -> Int:` or check the spelling
+error[E0004]: `parallel_map` worker `generic` must not be generic
+  --> tests/ui/parallel_map_bad_worker/input.snake:17:33
+  help: define a concrete `def worker(i: Int) -> Int:` function
+error[E0004]: `parallel_map` worker `wrong` must have signature `(Int) -> Int`
+  --> tests/ui/parallel_map_bad_worker/input.snake:18:33
+  help: define `def wrong(i: Int) -> Int:` with one value parameter
+error[E0004]: `parallel_map` worker `bad_ref` must have signature `(Int) -> Int`
+  --> tests/ui/parallel_map_bad_worker/input.snake:19:33
+  help: define `def bad_ref(i: Int) -> Int:` with one value parameter
+error[E0004]: `parallel_map` worker `ext` must be a snake function, not an extern
+  --> tests/ui/parallel_map_bad_worker/input.snake:20:33
+  help: define a top-level `def worker(i: Int) -> Int:` function
+error[E0004]: `parallel_map` worker `local_worker` must be a top-level function, not a local
+  --> tests/ui/parallel_map_bad_worker/input.snake:21:33
+  help: pass the function name `local_worker` directly instead of a local variable
+error[E0004]: `parallel_map` first argument must be a top-level function name
+  --> tests/ui/parallel_map_bad_worker/input.snake:22:35
+  help: write `parallel_map(worker, count)` where `worker` names `def worker(i: Int) -> Int:`

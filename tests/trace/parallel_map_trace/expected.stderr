@@ -1,0 +1,15 @@
+call main() | locals: (none)
+  call double(0) | locals: i=0
+  return 0 | locals: i=0
+  call double(1) | locals: i=1
+  return 2 | locals: i=1
+  call double(2) | locals: i=2
+  return 4 | locals: i=2
+assign xs = [0, 2, 4] | locals: xs=[0, 2, 4]
+assign x = 0 | locals: xs=[0, 2, 4], x=0
+print 0
+assign x = 2 | locals: xs=[0, 2, 4], x=2
+print 2
+assign x = 4 | locals: xs=[0, 2, 4], x=4
+print 4
+return | locals: x=4

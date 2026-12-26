@@ -185,6 +185,13 @@ pub enum RValue {
     Len {
         operand: Operand,
     },
+    /// Structured data-parallel map (D115): evaluate `count` once, check its
+    /// range, call `worker(i)` for each index, and return `List[Int]`.
+    ParallelMap {
+        worker: FunctionId,
+        count: Operand,
+        span: Span,
+    },
     ListLit {
         elem_ty: Ty,
         elems: Vec<Init>,

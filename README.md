@@ -103,25 +103,25 @@ tracked in
 [docs/plan.md](docs/plan.md) and [docs/handover.md](docs/handover.md).
 
 Measured on the current host (2026-12-26): `cargo test --workspace` passes
-(106 compiler unit tests, 2 `snake-dev` unit tests, 6 `snake-dev` integration
-tests, 5 `accel.rs` tests, 5 `interop.rs` tests, 2 `rust_to_snake.rs` tests,
+(110 compiler unit tests, 2 `snake-dev` unit tests, 6 `snake-dev` integration
+tests, 6 `accel.rs` tests, 5 `interop.rs` tests, 2 `rust_to_snake.rs` tests,
 3 `rust_native.rs` tests, 3 `wasm.rs` tests, 5 CLI `cache.rs` tests, 2 CLI
 `modules.rs` tests, 6 CLI `strip.rs` tests, 5 CLI `manifest.rs` tests, 7 CLI
-`fmt.rs` tests, 7 CLI `m0.rs` integration tests, 1 oracle suite test over 37
-cases, 1 trace suite test over 20 cases, 1 prove suite test over 97 cases, 5
-test-runner tests over 2 golden cases plus `--list`/`-k`/no-match/usage
-coverage); `cargo fmt --all -- --check` is clean. Fixtures: 124 UI cases, 24
-run cases, native snake->Rust interop goldens (including the two-bridge
-fixture), Rust->snake host + library IR fixtures, native Rust ABI fixtures,
-and freestanding wasm fixtures with a Node 22 host (`tests/wasm/`, 32 C
-exports including D101 `Option[Str]`, D102 `Option[List[T]]`, D103 scalar
-`Result`, and D104 `Result[Str, Str]` checks).
+`fmt.rs` tests, 7 CLI `m0.rs` integration tests, 2 CLI `parallel.rs` tests,
+1 oracle suite test over 47 cases, 1 trace suite test over 22 cases, 1 prove
+suite test over 99 cases, 5 test-runner tests over 2 golden cases plus
+`--list`/`-k`/no-match/usage coverage); `cargo fmt --all -- --check` is clean.
+Fixtures: 133 UI cases, 34 run cases, 47 oracle cases, native snake->Rust
+interop goldens (including the two-bridge fixture), Rust->snake host + library
+IR fixtures, native Rust ABI fixtures, and freestanding wasm fixtures with a
+Node 22 host (`tests/wasm/`, 32 C exports including D101 `Option[Str]`, D102
+`Option[List[T]]`, D103 scalar `Result`, and D104 `Result[Str, Str]` checks).
 Baseline
 timings are recorded in [docs/benchmarks.md](docs/benchmarks.md); warm
 `build`/`run` on `examples/fib.snake` measured ~18 ms vs ~81 ms cold (9
 samples, debug binary). The Clang/LLVM matrix (`./scripts/ci.sh <clang>...`)
 was measured green with Clang 19.1.7, 20.1.8, and 23.1.9 on the Ubuntu 20.04
-host, re-measured after D114 (see
+host, re-measured after D115 (see
 [docs/ci-matrix.md](docs/ci-matrix.md)).
 
 ## Quick start
@@ -350,7 +350,11 @@ expected-type list literals and `Vector.splat`, `lane`/`with_lane`, masks with
 `any`/`all`/`select`, checked lane-wise operators and `reduce_add`, interpreter
 parity, proof-lite `unknown`, and rejected ABI signatures); later execution
 parallelism and GPU/Burn-style features remain staged behind later decisions.
-Full decisions are in
+D115 adds the structured `parallel_map(worker, count) -> List[Int]` builtin:
+workers are top-level `(Int) -> Int` functions with no shared mutable state,
+results are ordered by index, native execution uses bounded pthread workers
+with synchronized runtime printing/allocation, and interpreter/wasm32 execute
+the loop sequentially. Full decisions are in
 [docs/decisions.md](docs/decisions.md).
 
 ## Start here
@@ -360,7 +364,7 @@ Full decisions are in
    post-M4 directions.
 3. [docs/design.md](docs/design.md) — language, pipeline, toolchain, and
    deliberate non-goals.
-4. [docs/decisions.md](docs/decisions.md) — decision audit trail (D001–D114).
+4. [docs/decisions.md](docs/decisions.md) — decision audit trail (D001–D115).
 5. [docs/plan.md](docs/plan.md) — milestones with exit criteria.
 6. [docs/research-notes.md](docs/research-notes.md) — what was learned from the
    Blood, Rattle, Ahsare, and Rust sibling exploration that shaped the design.

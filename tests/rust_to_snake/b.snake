@@ -19,3 +19,6 @@ export "C" def lib_b_count_true(flags: List[Bool]) -> Int:
 
 export "C" def lib_b_invert(flags: List[Bool]) -> List[Bool]:
     return [not flags[0], not flags[1]]
+
+export "C" def lib_b_swap_strs(xs: List[Str]) -> List[Str]:
+    return [xs[1].clone(), xs[0].clone()]

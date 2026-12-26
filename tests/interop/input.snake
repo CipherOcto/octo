@@ -8,6 +8,8 @@ extern "C":
     def rs_double_all(xs: List[Int]) -> List[Int]
     def rs_count_true(flags: List[Bool]) -> Int
     def rs_invert_all(flags: List[Bool]) -> List[Bool]
+    def rs_str_join(xs: List[Str]) -> Str
+    def rs_str_reverse(xs: List[Str]) -> List[Str]
 
 def main():
     n = rs_add(20, 22)
@@ -32,3 +34,13 @@ def main():
     print(len(flags))
     for flag in flags:
         print(flag)
+    print(rs_str_join(["red", "green", "blue"]))
+    print(rs_str_join([]))
+    print(rs_str_join(["", "x"]))
+    words = ["first", "second"]
+    reversed_words = rs_str_reverse(words)
+    print(len(reversed_words))
+    for i in 0..len(reversed_words):
+        print(reversed_words[i].clone())
+    print(rs_str_join(rs_str_reverse(["a", "b"])))
+    print(len(rs_str_reverse([])))

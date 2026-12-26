@@ -18,3 +18,20 @@ export "C" def lib_a_sum(xs: List[Int]) -> Int:
 
 export "C" def lib_a_twice(xs: List[Int]) -> List[Int]:
     return [xs[0] * 2, xs[1] * 2]
+
+export "C" def lib_a_join_strs(xs: List[Str]) -> Str:
+    out = ""
+    for i in 0..len(xs):
+        if i > 0:
+            out += "|"
+        out += xs[i].clone()
+    return out
+
+export "C" def lib_a_echo_strs(xs: List[Str]) -> List[Str]:
+    return xs
+
+export "C" def lib_a_str_pair(a: Str, b: Str) -> List[Str]:
+    return [a + "!", "lit", b]
+
+export "C" def lib_a_empty_strs() -> List[Str]:
+    return []

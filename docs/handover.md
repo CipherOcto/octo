@@ -1,6 +1,6 @@
 # Handover
 
-Date: 2026-12-25
+Date: 2026-12-26
 Repo: `/mnt/kingston/projects/tools/snake`
 State: **M0, M1, M2, M3, and M4 complete and green, plus bidirectional
 post-M3 Rust interop slices (C ABI D016–D025 and pinned native Rust ABI
@@ -57,8 +57,9 @@ equality by length (D089), and M3.62 proof-lite non-literal origin-piece
 cancellation (D090), M3.63 proof-lite empty-string equality after origin
 cancellation (D091), M3.64 proof-lite concatenation congruence and
 targeted concat transitivity (D092), M3.65 proof-lite transitivity
-through tracked concatenation origins (D093), and M3.66 proof-lite boolean
-unit propagation before DNF (D094).**
+through tracked concatenation origins (D093), M3.66 proof-lite boolean unit
+propagation before DNF (D094), and M3.67 C-ABI `List[Str]` ownership transfer
+(D095).**
 The Clang 20/23 Debian container legs were re-measured green after D068 with
 the same full workspace suite (`./scripts/ci.sh clang-20` and
 `./scripts/ci.sh clang-23`); see `docs/ci-matrix.md`.
@@ -82,7 +83,7 @@ host-compatible runtime archive, and native Rust ABI interop through
 from the same textual IR (`--library --target wasm32-unknown-unknown`). It
 compiles natively via textual LLVM IR and also runs on a MIR trace/oracle
 interpreter. See `docs/decisions.md` for the decision audit trail
-(D001–D094).
+(D001–D095).
 
 ## Where we left off
 
@@ -258,9 +259,10 @@ typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
 - **Surface/type validation:** `extern "C"`/`export "C"` parameters and
   returns accept `List[Int]` and `List[Bool]` in addition to `Int`, `Bool`,
   `Str`; `List[Str]`, nested lists, other aggregates, and all `List` types on
-  the native Rust ABI remain `E0009`. `ref`/`mut ref` stay rejected. The
-  resolver uses separate C ABI (`Int`/`Bool`/`Str`/`List[Int]`/`List[Bool]`)
-  and Rust ABI predicates.
+  the native Rust ABI remain `E0009` (in this D036 slice; `List[Str]` was
+  later added in D095, and the rejection fixtures now use nested lists).
+  `ref`/`mut ref` stay rejected. The resolver uses separate C ABI
+  (`Int`/`Bool`/`Str`/`List[Int]`/`List[Bool]`) and Rust ABI predicates.
 - **IR/ownership:** `%T.CList = type { ptr, i64 }`, emitted only when a C ABI
   declaration/export uses a list (existing snapshots unchanged otherwise).
   `Int` elements are contiguous `i64`; `Bool` elements are one byte each
@@ -281,7 +283,8 @@ typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
 - **Interpreter/proof:** unchanged (extern boundary trap; out of proof-lite
   fragment).
 - **Tests/examples:** resolver unit tests (positive scalar lists plus
-  `List[Str]`/nested rejection, Rust ABI still rejects lists); updated UI
+  nested-list rejection after D095 moved `List[Str]` to a valid ABI type;
+  Rust ABI still rejects lists); updated UI
   `extern_types`/`export_types`; new UI `extern_list_move` (ownership move
   error) and exact IR snapshot `tests/ui/ir_cabi_list`; `tests/interop/
   input.snake` + `examples/rust_bridge/src/lib.rs` (Int sum/doubling, Bool
@@ -292,6 +295,43 @@ typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
   `expected.stdout` (`wasm_sum`, `wasm_twice`, `wasm_count_true`,
   `wasm_invert`); `examples/wasm_library.snake` + `examples/wasm_host.mjs`
   (`sum=42`).
+
+### C-ABI string-list slice (D095)
+
+- **Surface/type validation:** `extern "C"`/`export "C"` parameters and
+  returns also accept `List[Str]`; nested lists, other aggregates, references,
+  and all lists on the native Rust ABI stay `E0009`. `is_c_abi_type` accepts
+  `Int`, `Bool`, `Str`, `List[Int]`, `List[Bool]`, and `List[Str]`; the `E0009`
+  help text lists all six. `tests/ui/extern_types` and `export_types` now use
+  `List[List[Int]]` for rejection.
+- **IR/ownership:** `List[Str]` uses `%T.CList { ptr, i64 }` with element
+  entries of `%T.CStr { ptr, i64 }` (16-byte stride on wasm32). Ownership of the
+  element array and every string buffer transfers with the list: snake->Rust
+  extern arguments move the local, transfer owned `%T.Str` buffers, clone
+  non-owned elements (literals/borrowed `Str` params) with `snake_str_clone`,
+  and free the internal `%T.Str` array; Rust->snake extern returns allocate the
+  C array and each string with `snake_alloc`, and snake moves the buffers into
+  owning `%T.Str` elements while freeing the C array; Rust->snake export
+  parameters take each CStr buffer into an owned element and free the incoming
+  C array; exported returns are caller-owned, so hosts free every string buffer
+  and the array with `snake_free`. Empty input lists may be `{null, 0}`;
+  wrappers allocate zero-size buffers through `snake_alloc`. Scalar lists keep
+  their existing buffer-reuse path, no new runtime symbols are added, and the
+  same wrappers apply to wasm32 C exports.
+- **Interpreter/proof:** unchanged (extern boundary trap; out of proof-lite
+  fragment).
+- **Tests/examples:** resolver unit test `resolves_c_abi_string_lists`;
+  `tests/interop/input.snake` + `examples/rust_bridge/src/lib.rs` cover
+  snake->Rust join/reverse, literals, empty and empty-element lists, and
+  roundtrips with leak-checked frees; `tests/rust_to_snake/{a.snake,b.snake,
+  host.rs,expected.ll}` cover Rust->snake join/echo/literal+borrowed list/empty
+  list/cross-library swap with `snake_runtime_finish` leak checks;
+  `tests/wasm/{library.snake,host.mjs,expected.ll,expected.stdout}` cover wasm32
+  join/echo/make/empty with 13 exports (4 D036 + 3 D095 list functions).
+- **Tests (measured 2026-12-26):** host `clang-19` 19.1.7: 76 compiler unit
+  tests, 97 UI cases, 20 run cases, 35 oracle cases, 19 trace cases, 94 prove
+  cases, plus all CLI suites; `cargo fmt --all -- --check` clean. Clang 20/23
+  container legs last re-measured after D068.
 
 ### Struct method slice (D037)
 
@@ -1135,19 +1175,20 @@ rustc --edition=2024 examples/rust_host.rs \
 /tmp/snake_example/host    # prints "rust host: ok"
 ```
 
-Measured: `cargo test --workspace` passes 72 compiler unit tests, 5
-`interop.rs` tests, 2 `rust_to_snake.rs` tests, 3 `rust_native.rs` tests, 3
-`wasm.rs` tests, 5 `cache.rs` tests, 6 `strip.rs` tests, 5 `manifest.rs`
-tests, 7 `fmt.rs` tests, 7 CLI `m0.rs` tests, 1 oracle suite test (32 cases),
-1 trace suite test (16 cases), 1 prove suite test (31 cases), and 5
-test-runner tests (2 golden cases plus `--list`/`-k`/no-match/usage coverage);
-`cargo fmt --all -- --check` is clean. Fixtures: 92 UI cases, 17 run
-cases, native snake->Rust interop goldens (including
-the two-bridge fixture and D036 list transfers), Rust->snake host/IR fixtures
-under `tests/rust_to_snake/` (including `List[Int]`/`List[Bool]` both
-directions), native Rust ABI fixtures/snapshots under `tests/rust_native/`,
-and freestanding wasm fixtures/host/snapshot under `tests/wasm/` (10 C
-exports including four D036 list functions). The node host checks run with
+Measured (2026-12-26, current D095 suite): `cargo test --workspace` passes 76
+compiler unit tests, 5 `interop.rs` tests, 2 `rust_to_snake.rs` tests, 3
+`rust_native.rs` tests, 3 `wasm.rs` tests, 5 `cache.rs` tests, 6 `strip.rs`
+tests, 5 `manifest.rs` tests, 7 `fmt.rs` tests, 7 CLI `m0.rs` tests, 1 oracle
+suite test (35 cases), 1 trace suite test (19 cases), 1 prove suite test (94
+cases), and 5 test-runner tests (2 golden cases plus
+`--list`/`-k`/no-match/usage coverage); `cargo fmt --all -- --check` is clean.
+Fixtures: 97 UI cases, 20 run cases, native snake->Rust interop goldens
+(including the two-bridge fixture and D036/D095 list transfers), Rust->snake
+host/IR fixtures under `tests/rust_to_snake/` (including
+`List[Int]`/`List[Bool]`/`List[Str]` both directions), native Rust ABI
+fixtures/snapshots under `tests/rust_native/`, and freestanding wasm
+fixtures/host/snapshot under `tests/wasm/` (13 C exports including four D036
+and three D095 list functions). The node host checks run with
 Node 22.22.3 and assert zero wasm imports; `examples/wasm_library.snake` +
 `examples/wasm_host.mjs` print `add=42`, `flip=01`, and `sum=42`. The standalone Cargo bridge example builds as a
 `cdylib` and links/runs via `--link`; the Rust->snake example builds and runs
@@ -1157,9 +1198,9 @@ assertions); recorded timings (2026-12-25, debug binary, 9 samples on
 `examples/fib.snake`): check ~0.99 ms median, emit-ir ~1.06 ms, cold
 build/run ~81/83 ms, warm build/run ~18 ms (see `docs/benchmarks.md`). No
 performance budgets are enforced. The Clang/LLVM matrix measured green on
-host `clang-19` 19.1.7 (current D053 suite) and in a Debian bookworm
+host `clang-19` 19.1.7 (current D095 suite) and in a Debian bookworm
 container with `clang-20` 20.1.8 and `clang-23` 23.1.9 (container legs last
-re-measured after D046; host only since D047–D053 — see `docs/ci-matrix.md`);
+re-measured after D068; host only since D069–D095 — see `docs/ci-matrix.md`);
 `.github/workflows/ci.yml` was linted with `actionlint 1.7.7`
 and has not run on a hosted GitHub remote (none configured) — see
 `docs/ci-matrix.md`.
@@ -1367,20 +1408,28 @@ and has not run on a hosted GitHub remote (none configured) — see
   the consuming host's workspace directory (sibling path dependency works;
   `examples/rust_native_crate/` is git-ignored). The compiler does not invoke
   Cargo outside tests.
-- **C-ABI scalar list pitfalls (D036):** only `List[Int]` and `List[Bool]`
-  cross the C ABI (no `List[Str]`/nested lists/aggregates) and only in `"C"`
+- **C-ABI list pitfalls (D036, D095):** only `List[Int]`, `List[Bool]`, and
+  `List[Str]` cross the C ABI (no nested lists/aggregates) and only in `"C"`
   mode; keep `is_c_abi_type` and `is_rust_abi_type` separate so the native
   Rust ABI never accepts lists. `%T.CList` is emitted only when used; do not
   emit it unconditionally or existing IR snapshots churn. List parameters and
   returns transfer ownership (unlike borrowed `Str` views): snake->Rust calls
   move the local in `borrow.rs` and lower via `CallArg::Owned` (clearing the
   drop flag), Rust->snake wrappers take ownership into a snake list dropped
-  at scope exit, and exported returns are caller-owned. Empty lists may be
-  `{null, 0}` (`snake_free` ignores null); non-empty host buffers must come
-  from `snake_alloc` so the leak counter stays balanced. `Bool` elements are
-  one byte (`0`/`1`, not a packed bit array or Rust `bool` pointer unless the
-  bridge guarantees `0`/`1`). Wasm32 flattens `%T.CList` params like `%T.CStr`
-  and returns via a 16-byte sret buffer.
+  at scope exit, and exported returns are caller-owned. For `List[Str]`, the
+  element array holds `%T.CStr { ptr, i64 }` entries and ownership of **each
+  string buffer as well as the array** transfers in both directions: bridges
+  must free every element buffer and the array with `snake_free`; snake clones
+  non-owned elements (literals/borrowed `Str` params) with `snake_str_clone`
+  when converting to C and marks incoming CStr buffers owning when converting
+  from C; wrapper conversions free the replaced element array and use SSA
+  `phi` loop indices (no per-call `alloca`). Empty lists may be `{null, 0}`
+  (`snake_free` ignores null); host buffers (including zero-length strings)
+  must come from `snake_alloc` so the leak counter stays balanced. `Bool`
+  elements are one byte (`0`/`1`, not a packed bit array or Rust `bool` pointer
+  unless the bridge guarantees `0`/`1`). Wasm32 flattens `%T.CList` params
+  like `%T.CStr` and returns via a 16-byte sret buffer; `List[Str]` elements
+  are 16 bytes each (`ptr` i32 at offset 0, `i64` len at offset 8).
 - **WASM pitfalls (D029):** snake's runtime C ABI declarations use `i64`
   lengths/sizes (`snake_alloc(i64)`, `snake_str_concat(ptr, i64, ptr, i64)`),
   while wasm32 Rust `usize` is 32-bit: the wasm runtime must export `i64`
@@ -1487,8 +1536,8 @@ before proceeding. M4 is complete: M4.2 (warm executable cache + baseline,
 D030), M4.3 (filtered test selection/listing, D031), M4.4 (explicit check
 stripping, D032), M4.5 (minimal snake.toml manifest, D033), M4.6 (canonical
 formatter, D034), and M4.7 (Clang/LLVM CI matrix, D035) are done, as is the
-post-M4 C-ABI scalar list slice (D036: `List[Int]`/`List[Bool]` ownership
-transfer), struct methods (D037), field/list-element place assignment
+post-M4 C-ABI list slice (D036: `List[Int]`/`List[Bool]` ownership transfer;
+D095: `List[Str]` ownership transfer), struct methods (D037), field/list-element place assignment
 (D038), compound assignment (D039), enum methods (D040), associated
 functions (D041), swap statements (D042), parallel assignment (D043),
 operator overloading (D044), reverse operator dispatch plus automatic `!=`
@@ -1506,11 +1555,11 @@ keep module object caching
 deferred until real module boundaries exist. The freestanding wasm32 exporter
 is done (D029): keep it library mode/zero-import unless a new decision extends
 it. Measure before setting budgets; keep checks non-silent and honest proof
-reporting intact. Rust interop is at M3.5–M3.8 (D016–D028, D036); do not
+reporting intact. Rust interop is at M3.5–M3.8 (D016–D028, D036, D095); do not
 silently widen its ABI or automate Cargo without a new recorded decision and
 tests. The native Rust ABI stays pinned to the measured rustc profile until a
 new decision says otherwise. Pick the next slice from the deferred list
-below, record a new decision (D054+) with tests, and update
+below, record a new decision (D096+) with tests, and update
 design/plan/handover in the same change.
 
 ## Deferred items
@@ -1534,7 +1583,8 @@ design/plan/handover in the same change.
 - Module object cache (needs module boundaries). Native executable
   caching/baseline (D030), filtered/listed tests (D031), explicit check
   stripping (D032), the entry manifest (D033), the canonical formatter
-  (D034), the Clang/LLVM CI matrix (D035), C-ABI scalar lists (D036),
+  (D034), the Clang/LLVM CI matrix (D035), C-ABI lists (D036 integer/bool,
+  D095 string),
   struct methods (D037), place assignment (D038), compound assignment (D039),
   enum methods (D040), associated functions (D041), swap statements (D042),
   parallel assignment (D043), operator overloading (D044), reverse operator
@@ -1576,15 +1626,16 @@ design/plan/handover in the same change.
   equality after origin cancellation (D091), and proof-lite concatenation
   congruence and targeted concat transitivity (D092), and proof-lite
   transitivity through tracked concatenation origins (D093), and proof-lite
-  boolean unit propagation before DNF (D094) are done.
+  boolean unit propagation before DNF (D094), and C-ABI `List[Str]` ownership
+  transfer (D095) are done.
 - CI follow-ups: Windows/macOS runners, sanitizers, coverage, Cargo/apt
   caching, aarch64, and running the workflow on a hosted remote (no remote
   exists here).
 - Rust interop follow-ups: manifest-driven Cargo discovery, a first-party ABI
-  helper crate, `List[Str]`/nested-list and struct/enum/`Option`/`Result` ABI
-  mappings (including the pinned native Rust ABI aggregates), owned `Str`
-  returns on the native ABI, fallible result/status conventions, callbacks,
-  and threads (D020/D024/D026–D028, D036).
+  helper crate, nested-list and struct/enum/`Option`/`Result` ABI mappings
+  (including the pinned native Rust ABI aggregates), owned `Str` returns on
+  the native ABI, fallible result/status conventions, callbacks, and threads
+  (D020/D024/D026–D028, D036, D095).
 - WASM follow-ups: WASI, standalone wasm executables/`@main`/stdout, wasm host
   imports or JS glue, multi-value returns, SIMD/LTO/size optimization, native
   Rust ABI on wasm, and non-scalar exports (D029).

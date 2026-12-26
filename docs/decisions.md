@@ -3604,3 +3604,68 @@ Solution implemented in the driver/compiler:
   propagation, arithmetic constraint propagation, six-origin/multi-premise
   obligations still beyond the cube cap, the D093 concatenation deferrals,
   and the existing proof-lite/language/ABI/CI deferred items.
+
+## D095 — C-ABI `List[Str]` ownership transfer — 2026-12-26 — accepted, measured
+
+- **Motivation:** D036 mapped `List[Int]`/`List[Bool]` across the stable C ABI
+  but deferred `List[Str]`, even though internal `List[Str]` values already
+  have owned `%T.Str` elements, drop/clone helpers, and the runtime already
+  provides `snake_alloc`/`snake_free`/`snake_str_clone` on native and wasm.
+  String lists are the common interop aggregate left out of the bridge.
+- **C ABI design:** `List[Str]` uses the existing `%T.CList { ptr, i64 }`
+  container, emitted only when used, with element array entries of
+  `%T.CStr { ptr, i64 }` (`ptr` + `i64` length, 16-byte stride on wasm32).
+  Ownership of both the element array and every string buffer transfers with
+  the list, matching snake's list move semantics:
+  - snake -> Rust extern parameter: the local moves, owned `%T.Str` buffers
+    transfer their pointer, non-owned elements (literals and borrowed `Str`
+    parameters) are cloned with `snake_str_clone` into `snake_alloc` buffers,
+    and the old internal `%T.Str` element array is freed with `snake_free`;
+    the bridge frees every element buffer and the array.
+  - Rust -> snake extern return: the bridge allocates the `%T.CStr` array and
+    each string buffer with `snake_alloc`; snake moves each buffer into an
+    owning `%T.Str` element and frees the incoming C array, then drops the
+    list normally at scope exit.
+  - Rust -> snake `export "C"` parameter: each incoming `%T.CStr` buffer
+    becomes an owning `%T.Str` element, the incoming C array is freed, and
+    snake frees every string and the internal array at scope exit.
+  - snake -> Rust `export "C"` return: the snake list is converted to owned
+    `%T.CStr` elements (owned buffers transferred, non-owned cloned) and the
+    internal array is freed; the host frees every string buffer and the array
+    with `snake_free`.
+  Empty input lists may be `{null, 0}`; wrapper conversions allocate zero-size
+  buffers through `snake_alloc` (which returns a non-null allocation) and free
+  incoming null/empty arrays safely (`snake_free` ignores null). Borrowed
+  `Str` parameters remain borrowed/not moved; when placed in a returned list
+  the boundary clones them so the returned list is fully owned. Nested lists
+  and other element types remain `E0009`, the native Rust ABI still rejects
+  all list types, and no new runtime ABI symbols are introduced. The same
+  wrappers apply to freestanding wasm32 C exports (flattened `(ptr, len)` param
+  and 16-byte sret return; JS hosts allocate CStr element arrays with 16-byte
+  stride and free each returned buffer/array with `snake_free`).
+- **Implementation:** `crates/compiler/src/resolve.rs` extends `is_c_abi_type`
+  to accept `List[Str]` and updates the `E0009` help text; `tests/ui/
+  extern_types` and `export_types` now use `List[List[Int]]` for rejection
+  diagnostics. `crates/compiler/src/llvm_ir.rs` adds
+  `emit_cabi_list_from_snake` and `emit_snake_list_from_cabi` (SSA `phi`
+  loop indices, no per-call stack allocation) and wires them into export
+  wrappers, extern argument lowering, and extern return lowering; scalar
+  lists keep their existing buffer-reuse path. Borrow checking still moves
+  any `List[_]` passed to `extern "C"`.
+- **Tests (measured 2026-12-26):** resolver unit test
+  `resolves_c_abi_string_lists`; `tests/interop/input.snake` +
+  `examples/rust_bridge/src/lib.rs` cover snake->Rust `List[Str]` join/reverse,
+  literals, empty and empty-element lists, and roundtrips with leak-checked
+  frees; `tests/rust_to_snake/{a.snake,b.snake,host.rs,expected.ll}` covers
+  Rust->snake exports (`join`, echo, literal+borrowed-parameter list, empty
+  list, cross-library swap) with `snake_runtime_finish` leak checking;
+  `tests/wasm/{library.snake,host.mjs,expected.ll,expected.stdout}` covers
+  wasm32 `List[Str]` join/echo/make/empty with 13 exports; snapshots
+  regenerated. Full gate `./scripts/ci.sh clang-19` and
+  `cargo fmt --all -- --check` pass (host `clang-19`: 76 compiler unit tests,
+  97 UI cases, 20 run cases, 35 oracle cases, 19 trace cases, 94 prove cases,
+  plus all CLI suites); Clang 20/23 container legs were not re-measured for
+  this slice (last measured after D068).
+- **Deferred:** nested lists, structs/enums/`Option`/`Result`, references,
+  callbacks/threads, fallible error conventions, owned `Str` returns and all
+  list types on the native Rust ABI, and the existing ABI/CI/WASM deferrals.

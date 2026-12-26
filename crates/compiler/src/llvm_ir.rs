@@ -1177,6 +1177,185 @@ impl Codegen<'_> {
         }
         self.code.push_str("}\n");
     }
+    /// Convert an internal snake list to the C-ABI `%T.CList` view (D036, D095).
+    /// Scalar lists transfer their existing buffer; `List[Str]` allocates a
+    /// `%T.CStr` element array, transfers owned string buffers, clones literal
+    /// strings, and frees the old internal element array.
+    fn emit_cabi_list_from_snake(&mut self, ty: &Ty, value: &str) -> String {
+        let Ty::List(inner) = ty else {
+            unreachable!("C ABI list conversion requires a list type");
+        };
+        let list_ll = llvm_ty(ty);
+        let ptr = self.new_temp();
+        self.ins(&format!("{ptr} = extractvalue {list_ll} {value}, 0"));
+        let len = self.new_temp();
+        self.ins(&format!("{len} = extractvalue {list_ll} {value}, 1"));
+        if **inner != Ty::Str {
+            let v0 = self.new_temp();
+            self.ins(&format!("{v0} = insertvalue %T.CList undef, ptr {ptr}, 0"));
+            let v1 = self.new_temp();
+            self.ins(&format!("{v1} = insertvalue %T.CList {v0}, i64 {len}, 1"));
+            return v1;
+        }
+        let sz_ptr = self.new_temp();
+        self.ins(&format!(
+            "{sz_ptr} = getelementptr %T.CStr, ptr null, i64 {len}"
+        ));
+        let sz = self.new_temp();
+        self.ins(&format!("{sz} = ptrtoint ptr {sz_ptr} to i64"));
+        let cbase = self.new_temp();
+        self.ins(&format!("{cbase} = call ptr @snake_alloc(i64 {sz})"));
+        let pre_label = self.new_label("cabi_str_list_pre");
+        let loop_label = self.new_label("cabi_str_list_loop");
+        let body = self.new_label("cabi_str_list_body");
+        let done = self.new_label("cabi_str_list_done");
+        let own_label = self.new_label("cabi_str_owned");
+        let clone_label = self.new_label("cabi_str_clone");
+        let merge_label = self.new_label("cabi_str_merge");
+        let i = self.new_temp();
+        let next = self.new_temp();
+        self.ins(&format!("br label %{pre_label}"));
+        self.begin_block(&pre_label);
+        self.ins(&format!("br label %{loop_label}"));
+        self.begin_block(&loop_label);
+        self.ins(&format!(
+            "{i} = phi i64 [ 0, %{pre_label} ], [ {next}, %{merge_label} ]"
+        ));
+        let cond = self.new_temp();
+        self.ins(&format!("{cond} = icmp slt i64 {i}, {len}"));
+        self.ins(&format!("br i1 {cond}, label %{body}, label %{done}"));
+        self.begin_block(&body);
+        let src = self.new_temp();
+        self.ins(&format!("{src} = getelementptr %T.Str, ptr {ptr}, i64 {i}"));
+        let elem = self.new_temp();
+        self.ins(&format!("{elem} = load %T.Str, ptr {src}"));
+        let eptr = self.new_temp();
+        self.ins(&format!("{eptr} = extractvalue %T.Str {elem}, 0"));
+        let elen = self.new_temp();
+        self.ins(&format!("{elen} = extractvalue %T.Str {elem}, 1"));
+        let owned = self.new_temp();
+        self.ins(&format!("{owned} = extractvalue %T.Str {elem}, 2"));
+        self.ins(&format!(
+            "br i1 {owned}, label %{own_label}, label %{clone_label}"
+        ));
+        self.begin_block(&own_label);
+        self.ins(&format!("br label %{merge_label}"));
+        self.begin_block(&clone_label);
+        let cloned = self.new_temp();
+        self.ins(&format!(
+            "{cloned} = call ptr @snake_str_clone(ptr {eptr}, i64 {elen})"
+        ));
+        self.ins(&format!("br label %{merge_label}"));
+        self.begin_block(&merge_label);
+        let out_ptr = self.new_temp();
+        self.ins(&format!(
+            "{out_ptr} = phi ptr [ {eptr}, %{own_label} ], [ {cloned}, %{clone_label} ]"
+        ));
+        let dst = self.new_temp();
+        self.ins(&format!(
+            "{dst} = getelementptr %T.CStr, ptr {cbase}, i64 {i}"
+        ));
+        let c0 = self.new_temp();
+        self.ins(&format!(
+            "{c0} = insertvalue %T.CStr undef, ptr {out_ptr}, 0"
+        ));
+        let c1 = self.new_temp();
+        self.ins(&format!("{c1} = insertvalue %T.CStr {c0}, i64 {elen}, 1"));
+        self.ins(&format!("store %T.CStr {c1}, ptr {dst}"));
+        self.ins(&format!("{next} = add i64 {i}, 1"));
+        self.ins(&format!("br label %{loop_label}"));
+        self.begin_block(&done);
+        self.ins(&format!("call void @snake_free(ptr {ptr})"));
+        let v0 = self.new_temp();
+        self.ins(&format!(
+            "{v0} = insertvalue %T.CList undef, ptr {cbase}, 0"
+        ));
+        let v1 = self.new_temp();
+        self.ins(&format!("{v1} = insertvalue %T.CList {v0}, i64 {len}, 1"));
+        v1
+    }
+
+    /// Convert a C-ABI `%T.CList` view to an internal snake list (D036, D095).
+    /// Scalar lists reuse the transferred buffer; `List[Str]` moves each
+    /// `%T.CStr` string buffer into an owning `%T.Str` element array and frees
+    /// the incoming C element array.
+    fn emit_snake_list_from_cabi(&mut self, ty: &Ty, value: &str) -> String {
+        let Ty::List(inner) = ty else {
+            unreachable!("C ABI list conversion requires a list type");
+        };
+        let list_ll = llvm_ty(ty);
+        let cbase = self.new_temp();
+        self.ins(&format!("{cbase} = extractvalue %T.CList {value}, 0"));
+        let len = self.new_temp();
+        self.ins(&format!("{len} = extractvalue %T.CList {value}, 1"));
+        if **inner != Ty::Str {
+            let v0 = self.new_temp();
+            self.ins(&format!(
+                "{v0} = insertvalue {list_ll} undef, ptr {cbase}, 0"
+            ));
+            let v1 = self.new_temp();
+            self.ins(&format!("{v1} = insertvalue {list_ll} {v0}, i64 {len}, 1"));
+            return v1;
+        }
+        let sz_ptr = self.new_temp();
+        self.ins(&format!(
+            "{sz_ptr} = getelementptr %T.Str, ptr null, i64 {len}"
+        ));
+        let sz = self.new_temp();
+        self.ins(&format!("{sz} = ptrtoint ptr {sz_ptr} to i64"));
+        let base = self.new_temp();
+        self.ins(&format!("{base} = call ptr @snake_alloc(i64 {sz})"));
+        let pre_label = self.new_label("snake_str_list_pre");
+        let loop_label = self.new_label("snake_str_list_loop");
+        let body = self.new_label("snake_str_list_body");
+        let done = self.new_label("snake_str_list_done");
+        let i = self.new_temp();
+        let next = self.new_temp();
+        self.ins(&format!("br label %{pre_label}"));
+        self.begin_block(&pre_label);
+        self.ins(&format!("br label %{loop_label}"));
+        self.begin_block(&loop_label);
+        self.ins(&format!(
+            "{i} = phi i64 [ 0, %{pre_label} ], [ {next}, %{body} ]"
+        ));
+        let cond = self.new_temp();
+        self.ins(&format!("{cond} = icmp slt i64 {i}, {len}"));
+        self.ins(&format!("br i1 {cond}, label %{body}, label %{done}"));
+        self.begin_block(&body);
+        let src = self.new_temp();
+        self.ins(&format!(
+            "{src} = getelementptr %T.CStr, ptr {cbase}, i64 {i}"
+        ));
+        let elem = self.new_temp();
+        self.ins(&format!("{elem} = load %T.CStr, ptr {src}"));
+        let eptr = self.new_temp();
+        self.ins(&format!("{eptr} = extractvalue %T.CStr {elem}, 0"));
+        let elen = self.new_temp();
+        self.ins(&format!("{elen} = extractvalue %T.CStr {elem}, 1"));
+        let s0 = self.new_temp();
+        self.ins(&format!("{s0} = insertvalue %T.Str undef, ptr {eptr}, 0"));
+        let s1 = self.new_temp();
+        self.ins(&format!("{s1} = insertvalue %T.Str {s0}, i64 {elen}, 1"));
+        let s2 = self.new_temp();
+        self.ins(&format!("{s2} = insertvalue %T.Str {s1}, i1 true, 2"));
+        let dst = self.new_temp();
+        self.ins(&format!(
+            "{dst} = getelementptr %T.Str, ptr {base}, i64 {i}"
+        ));
+        self.ins(&format!("store %T.Str {s2}, ptr {dst}"));
+        self.ins(&format!("{next} = add i64 {i}, 1"));
+        self.ins(&format!("br label %{loop_label}"));
+        self.begin_block(&done);
+        self.ins(&format!("call void @snake_free(ptr {cbase})"));
+        let v0 = self.new_temp();
+        self.ins(&format!(
+            "{v0} = insertvalue {list_ll} undef, ptr {base}, 0"
+        ));
+        let v1 = self.new_temp();
+        self.ins(&format!("{v1} = insertvalue {list_ll} {v0}, i64 {len}, 1"));
+        v1
+    }
+
     fn emit_export_wrapper_c(&mut self, function: &mir::Function) {
         let mut param_decls = Vec::new();
         for (index, &local_id) in function.params.iter().enumerate() {
@@ -1233,17 +1412,12 @@ impl Codegen<'_> {
                 Ty::List(_) => {
                     // Ownership of the C-ABI list transfers to snake (D036):
                     // build an ordinary owning snake list from the view so
-                    // snake drops and frees it at normal scope exit.
+                    // snake drops and frees it at normal scope exit. For
+                    // `List[Str]`, each CStr buffer transfers into an owning
+                    // internal element and the C element array is released.
                     let list_ll = llvm_ty(ty);
-                    let ptr = self.new_temp();
-                    self.ins(&format!("{ptr} = extractvalue %T.CList %arg{index}, 0"));
-                    let len = self.new_temp();
-                    self.ins(&format!("{len} = extractvalue %T.CList %arg{index}, 1"));
-                    let v0 = self.new_temp();
-                    self.ins(&format!("{v0} = insertvalue {list_ll} undef, ptr {ptr}, 0"));
-                    let v1 = self.new_temp();
-                    self.ins(&format!("{v1} = insertvalue {list_ll} {v0}, i64 {len}, 1"));
-                    call_args.push(format!("{list_ll} {v1}"));
+                    let value = self.emit_snake_list_from_cabi(ty, &format!("%arg{index}"));
+                    call_args.push(format!("{list_ll} {value}"));
                 }
                 _ => unreachable!("resolver restricts export parameter types"),
             }
@@ -1306,19 +1480,14 @@ impl Codegen<'_> {
             }
             Ty::List(_) => {
                 // Snake lists are always owning heap buffers, so an exported
-                // list return is already caller-owned (D036).
+                // list return is already caller-owned (D036). `List[Str]`
+                // converts to owned CStr elements and releases the internal
+                // element array (D095).
                 let list_ll = llvm_ty(&function.ret_ty);
                 let result = self.new_temp();
                 self.ins(&format!("{result} = call {list_ll} {inner}({args_text})"));
-                let ptr = self.new_temp();
-                self.ins(&format!("{ptr} = extractvalue {list_ll} {result}, 0"));
-                let len = self.new_temp();
-                self.ins(&format!("{len} = extractvalue {list_ll} {result}, 1"));
-                let v0 = self.new_temp();
-                self.ins(&format!("{v0} = insertvalue %T.CList undef, ptr {ptr}, 0"));
-                let v1 = self.new_temp();
-                self.ins(&format!("{v1} = insertvalue %T.CList {v0}, i64 {len}, 1"));
-                self.ins(&format!("ret %T.CList {v1}"));
+                let converted = self.emit_cabi_list_from_snake(&function.ret_ty, &result);
+                self.ins(&format!("ret %T.CList {converted}"));
             }
             _ => unreachable!("resolver restricts export return types"),
         }
@@ -2462,26 +2631,11 @@ impl Codegen<'_> {
                         Ty::List(_) => {
                             // C-ABI list arguments transfer ownership (D036);
                             // lowering already cleared the drop flag.
-                            let list_ll = llvm_ty(param_ty);
-                            let ptr = self.new_temp();
-                            self.ins(&format!(
-                                "{ptr} = extractvalue {list_ll} {}, 0",
-                                value.value
-                            ));
-                            let len = self.new_temp();
-                            self.ins(&format!(
-                                "{len} = extractvalue {list_ll} {}, 1",
-                                value.value
-                            ));
-                            let view0 = self.new_temp();
-                            self.ins(&format!(
-                                "{view0} = insertvalue %T.CList undef, ptr {ptr}, 0"
-                            ));
-                            let view1 = self.new_temp();
-                            self.ins(&format!(
-                                "{view1} = insertvalue %T.CList {view0}, i64 {len}, 1"
-                            ));
-                            arg_texts.push(format!("%T.CList {view1}"));
+                            // `List[Str]` is converted to owned CStr elements
+                            // and its internal element array is released
+                            // (D095).
+                            let converted = self.emit_cabi_list_from_snake(param_ty, &value.value);
+                            arg_texts.push(format!("%T.CList {converted}"));
                         }
                         _ => unreachable!("resolver restricts extern parameter types"),
                     }
@@ -2534,27 +2688,14 @@ impl Codegen<'_> {
                     Ty::List(_) => {
                         // Extern-returned lists are caller-owned buffers that
                         // the bridge allocated through `snake_alloc` (D036).
+                        // `List[Str]` moves each CStr buffer into owned internal
+                        // elements and releases the C element array (D095).
                         let raw = self.new_temp();
                         self.ins(&format!(
                             "{raw} = call %T.CList @{extern_name}({args_text})"
                         ));
-                        let ptr = self.new_temp();
-                        self.ins(&format!("{ptr} = extractvalue %T.CList {raw}, 0"));
-                        let len = self.new_temp();
-                        self.ins(&format!("{len} = extractvalue %T.CList {raw}, 1"));
-                        let list_ll = llvm_ty(&ret_ty);
-                        let value0 = self.new_temp();
-                        self.ins(&format!(
-                            "{value0} = insertvalue {list_ll} undef, ptr {ptr}, 0"
-                        ));
-                        let value1 = self.new_temp();
-                        self.ins(&format!(
-                            "{value1} = insertvalue {list_ll} {value0}, i64 {len}, 1"
-                        ));
-                        Some(Val {
-                            ty: ret_ty,
-                            value: value1,
-                        })
+                        let value = self.emit_snake_list_from_cabi(&ret_ty, &raw);
+                        Some(Val { ty: ret_ty, value })
                     }
                     _ => unreachable!("resolver restricts extern return types"),
                 }

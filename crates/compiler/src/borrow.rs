@@ -416,9 +416,9 @@ impl Checker<'_> {
                 }
             }
             Callee::Extern(extern_id) => {
-                // Scalars copy and `Str` crosses as a borrowed view. C-ABI
-                // `List[Int]`/`List[Bool]` arguments transfer ownership to the
-                // bridge (snake's move semantics, D036), so the local is moved.
+                // Scalars copy and `Str` crosses as a borrowed view. C-ABI list
+                // arguments (D036/D095) transfer ownership to the bridge
+                // (snake's move semantics), so the local is moved.
                 let params = self.program.externs[*extern_id as usize].params.clone();
                 for (arg, param_ty) in args.iter().zip(params.iter()) {
                     let moving = matches!(param_ty, Ty::List(_));

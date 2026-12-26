@@ -483,7 +483,7 @@ def main():
   as are reference parameters and non-ABI types; native Rust export names that
   are Rust keywords are also rejected. Export-only files receive a synthetic
   empty `main` for checking/executable mode; library artifacts omit `@main`.
-- **Value mapping (D017, D021, D036):** `Int` <-> `int64_t` / LLVM `i64`,
+- **Value mapping (D017, D021, D036, D095):** `Int` <-> `int64_t` / LLVM `i64`,
   `Bool` <-> C `bool` with `zeroext i1`, `None` return <-> `void`.
   - `Str` parameter in either direction is a borrowed `{ptr, len}` view
     (`%T.CStr`); the caller keeps ownership and the view is valid only for the
@@ -497,8 +497,8 @@ def main():
     example a literal) with `snake_str_clone`; the Rust host must release every
     returned buffer with `snake_free` and may call `snake_runtime_finish` after
     freeing all returns to check for snake leaks.
-  - `List[Int]` and `List[Bool]` (C ABI only, D036) map to
-    `%T.CList = { ptr, i64 }`, emitted only when used. `Int` elements are
+  - `List[Int]`, `List[Bool]` (D036), and `List[Str]` (D095) (C ABI only) map
+    to `%T.CList = { ptr, i64 }`, emitted only when used. `Int` elements are
     contiguous `i64`/`int64_t`; `Bool` elements are one byte each (`0`/`1`,
     LLVM `i1` in memory, Rust `u8`/C `_Bool`). Parameters and returns
     **transfer ownership** (matching snake's move semantics): a snake->Rust
@@ -511,9 +511,25 @@ def main():
     and freed by the host with `snake_free`. The same wrappers apply to
     freestanding wasm32 C exports (flattened `(ptr, len)` params, 16-byte sret
     returns; JS hosts use the exported `snake_alloc`/`snake_free`).
-  `List[Str]`, nested lists, structs, enums, `Option`, `Result`, and
-  `ref`/`mut ref` parameters are not ABI-mapped in either ABI mode; the native
-  Rust ABI still maps only `Int`, `Bool`, and borrowed `Str` parameters.
+  - `List[Str]` (D095) uses the same `%T.CList` container whose element array
+    holds `%T.CStr { ptr, i64 }` entries. Ownership of the element array and of
+    every string buffer transfers with the list: a snake->Rust argument moves
+    the local, transfers owned string buffers, clones non-owned elements (for
+    example literals or borrowed `Str` parameters) with `snake_str_clone`, and
+    releases the internal `%T.Str` element array; a bridge-returned list must
+    allocate the element array and each string buffer (empty strings included)
+    with `snake_alloc`, and snake moves them into owning `%T.Str` elements
+    while releasing the C element array; a Rust->snake `export "C"` parameter
+    takes each CStr buffer into an owned snake element and releases the
+    incoming C element array, so snake frees every string and the internal
+    array at scope exit; exported returns are caller-owned, so the host frees
+    every string buffer and the element array with `snake_free`. Empty input
+    lists may be `{null, 0}`; wrappers allocate zero-size buffers through
+    `snake_alloc`. On wasm32 the same layout applies with 32-bit pointers and
+    `i64` lengths (16-byte CStr element stride).
+  Nested lists, structs, enums, `Option`, `Result`, and `ref`/`mut ref`
+  parameters are not ABI-mapped in either ABI mode; the native Rust ABI still
+  maps only `Int`, `Bool`, and borrowed `Str` parameters.
 - **Native Rust ABI mapping (D026):** `Int` <-> Rust `i64`; `Bool` <-> Rust
   `bool` (`zeroext i1`); a borrowed `Str` parameter <-> Rust `&str`, lowered as
   two LLVM arguments `(ptr, i64)` in declarations, calls, and export wrappers
@@ -574,15 +590,16 @@ def main():
   Cargo `cdylib` example with a small `SnakeStr` ABI shim;
   `examples/rust_interop.snake` calls it via `--link`.
   `examples/rust_library.snake` exports C-ABI functions (including
-  `List[Int]` transfers, D036) and `examples/rust_host.rs` is a standalone
-  Rust `std` host using `snake_alloc`/`snake_free`/`snake_runtime_finish`.
+  `List[Int]`/`List[Bool]`/`List[Str]` transfers, D036/D095) and
+  `examples/rust_host.rs` is a standalone Rust `std` host using
+  `snake_alloc`/`snake_free`/`snake_runtime_finish`.
   Native Rust ABI examples:
   `examples/rust_native_bridge/` + `examples/rust_native_interop.snake`, and
   `examples/rust_native_library.snake` + `examples/rust_native_host/` (Cargo
   host depending on the generated `examples/rust_native_crate/`, git-ignored).
   A first-party support crate, manifest discovery, richer ABI types
-  (`List[Str]`/nested lists, structs/enums/`Option`/`Result`, owned `Str`
-  returns on the native ABI), and fallible error conventions remain deferred;
+  (nested lists, structs/enums/`Option`/`Result`, owned `Str` returns on the
+  native ABI), and fallible error conventions remain deferred;
   the compiler does not invoke Cargo outside tests.
 
 ## 4. Pipeline
@@ -863,9 +880,9 @@ path in trap strings) and snapshotted exactly.
   and the native Rust ABI on wasm are deferred beyond the freestanding wasm32
   library slice (D029). Manifest-driven Cargo automation, a first-party ABI
   crate, callbacks/threads, fallible error conventions, and richer ABI types
-  (beyond C-ABI `List[Int]`/`List[Bool]` from D036, including `List[Str]`,
-  nested lists, aggregates, or owned `Str` returns on the native Rust ABI) are
-  deferred (D020, D024, D026–D028, D036).
+  (beyond C-ABI `List[Int]`/`List[Bool]`/`List[Str]` from D036/D095, nested
+  lists, aggregates, or owned `Str` returns on the native Rust ABI) are
+  deferred (D020, D024, D026–D028, D036, D095).
 
 ## 9. Open decisions
 
@@ -1013,6 +1030,11 @@ Resolved during the post-M4 C-ABI list slice (rationale in
   wrapper takes ownership and snake drops/frees; returns are caller-owned and
   freed with `snake_free`); other list shapes and the native Rust ABI remain
   unmapped; same wrappers apply to wasm32 C exports (D036).
+- C ABI also maps `List[Str]` to `%T.CList` with `%T.CStr {ptr, i64}` elements
+  whose element array and every string buffer transfer ownership in both
+  directions; non-owned snake elements are cloned with `snake_str_clone`,
+  nested lists remain unmapped, and the same wrappers apply to wasm32 C
+  exports (D095).
 
 Resolved during the post-M4 struct method slice (rationale in
 `docs/decisions.md`):

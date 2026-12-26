@@ -37,3 +37,17 @@ export "C" def wasm_count_true(flags: List[Bool]) -> Int:
 
 export "C" def wasm_invert(flags: List[Bool]) -> List[Bool]:
     return [not flags[0], not flags[1]]
+
+export "C" def wasm_join_strs(xs: List[Str]) -> Str:
+    out = ""
+    for i in 0..len(xs):
+        if i > 0:
+            out += "|"
+        out += xs[i].clone()
+    return out
+
+export "C" def wasm_echo_strs(xs: List[Str]) -> List[Str]:
+    return xs
+
+export "C" def wasm_make_strs(a: Str) -> List[Str]:
+    return ["lit", a + "!"]

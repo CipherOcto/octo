@@ -19,10 +19,12 @@ pub struct SnakeStr {
     pub len: usize,
 }
 
-/// Borrowed-by-ABI list views: the C ABI transfers ownership of the heap
-/// buffer to the callee (D036). `Int` elements are `i64`; `Bool` elements are
-/// one byte each (`0` or `1`). The callee releases the buffer with
-/// `snake_free` after copying out any values it needs.
+/// Ownership-transferring list views (D036/D095): the C ABI transfers
+/// ownership of the heap buffer to the callee. `Int` elements are `i64`;
+/// `Bool` elements are one byte each (`0` or `1`); `Str` elements are
+/// `SnakeStr` buffers owned by the list. The callee releases the element array
+/// (and, for `List[Str]`, every element buffer) with `snake_free` after copying
+/// out any values it needs.
 #[repr(C)]
 pub struct SnakeIntList {
     pub ptr: *mut i64,
@@ -32,6 +34,15 @@ pub struct SnakeIntList {
 #[repr(C)]
 pub struct SnakeBoolList {
     pub ptr: *mut u8,
+    pub len: i64,
+}
+
+/// C ABI string list (D095). Ownership of the element array and of every
+/// string buffer transfers with the list; the bridge releases both with
+/// `snake_free` after copying out what it needs.
+#[repr(C)]
+pub struct SnakeStrList {
+    pub ptr: *mut SnakeStr,
     pub len: i64,
 }
 
@@ -86,6 +97,44 @@ fn owned_bools(values: &[u8]) -> SnakeBoolList {
         unsafe { std::ptr::copy_nonoverlapping(values.as_ptr(), ptr, values.len()) };
     }
     SnakeBoolList {
+        ptr,
+        len: values.len() as i64,
+    }
+}
+
+fn take_strs(list: SnakeStrList) -> Vec<Vec<u8>> {
+    let mut values = Vec::new();
+    if list.len > 0 {
+        // SAFETY: snake transfers ownership of `list.ptr` for `list.len`
+        // initialized `SnakeStr` elements.
+        let elements = unsafe { std::slice::from_raw_parts(list.ptr, list.len as usize) };
+        for element in elements {
+            let bytes = if element.len == 0 {
+                Vec::new()
+            } else {
+                // SAFETY: each element buffer is owned and valid for `len` bytes.
+                unsafe { std::slice::from_raw_parts(element.ptr, element.len) }.to_vec()
+            };
+            // SAFETY: ownership of every element buffer transfers to this bridge.
+            unsafe { snake_free(element.ptr as *mut u8) };
+            values.push(bytes);
+        }
+    }
+    // SAFETY: ownership of the element array transfers to this bridge.
+    unsafe { snake_free(list.ptr as *mut u8) };
+    values
+}
+
+fn owned_strs(values: &[Vec<u8>]) -> SnakeStrList {
+    let byte_len = values.len() * std::mem::size_of::<SnakeStr>();
+    // SAFETY: ownership of the returned element array transfers to snake.
+    let ptr = unsafe { snake_alloc(byte_len as i64) } as *mut SnakeStr;
+    for (index, value) in values.iter().enumerate() {
+        let bytes = owned_bytes(value);
+        // SAFETY: `ptr` has room for `values.len()` elements; index is in range.
+        unsafe { std::ptr::write(ptr.add(index), bytes) };
+    }
+    SnakeStrList {
         ptr,
         len: values.len() as i64,
     }
@@ -171,4 +220,23 @@ pub extern "C" fn rs_invert_all(flags: SnakeBoolList) -> SnakeBoolList {
         .map(|flag| if flag == 0 { 1 } else { 0 })
         .collect();
     owned_bools(&inverted)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_str_join(xs: SnakeStrList) -> SnakeStr {
+    let mut out = Vec::new();
+    for (index, value) in take_strs(xs).into_iter().enumerate() {
+        if index > 0 {
+            out.push(b'|');
+        }
+        out.extend_from_slice(&value);
+    }
+    owned_bytes(&out)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_str_reverse(xs: SnakeStrList) -> SnakeStrList {
+    let mut values = take_strs(xs);
+    values.reverse();
+    owned_strs(&values)
 }

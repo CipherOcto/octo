@@ -37,7 +37,7 @@ cache for `build`/`run` and a measured performance baseline (D030; see
 `--strip-checks <proved|all>` switch (D032), a minimal `snake.toml` package
 manifest (`name`/`entry`, D033), a canonical formatter (`snake fmt`, D034),
 the Clang/LLVM CI matrix (`scripts/ci.sh`, `.github/workflows/ci.yml`, D035),
-C-ABI scalar list transfers (`List[Int]`/`List[Bool]`, D036), struct
+C-ABI list transfers (`List[Int]`/`List[Bool]` D036, `List[Str]` D095), struct
 methods (`def Type.method(self: ...)`, D037), field/list-element place
 assignment (`p.x = v`, `xs[i] = v`, `self.x = v`, D038), compound
 assignment (`+=`, `-=`, `*=`, `/=`, `%=`, D039), enum methods (D040),
@@ -208,12 +208,14 @@ and `--check` exits 1 without writing when unformatted;
 `export "C" def ...:`/`export "Rust" def ...:` mark snake functions for
 export; `build`/`run` accept repeatable
 `--link <library>` entries. The narrow C ABI bridge supports `Int`, `Bool`,
-`Str` (borrowed parameters and caller-owned returns), and `List[Int]`/
-`List[Bool]` (ownership-transferring `{ptr, len}` buffers in both directions,
-freed with `snake_free`; `Int` elements are `i64`, `Bool` elements one byte
-`0`/`1`). `List[Str]`, nested lists, aggregates, references, and callbacks
-stay out of the bridge; the native Rust ABI still supports only `Int`, `Bool`,
-and borrowed `Str` parameters with `Int`/`Bool` returns. For snake -> Rust,
+`Str` (borrowed parameters and caller-owned returns), `List[Int]`/`List[Bool]`
+(ownership-transferring `{ptr, len}` buffers in both directions, freed with
+`snake_free`; `Int` elements are `i64`, `Bool` elements one byte `0`/`1`), and
+`List[Str]` (D095: `{ptr, len}` of `{ptr, len}` string elements where both
+the element array and each string buffer transfer ownership and are freed with
+`snake_free`). Nested lists, aggregates, references, and callbacks stay out of
+the bridge; the native Rust ABI still supports only `Int`, `Bool`, and borrowed
+`Str` parameters with `Int`/`Bool` returns. For snake -> Rust,
 normal Rust crates are wrapped as `cdylib` libraries with `extern "C"` exports
 and `Str` returns are allocated with `snake_alloc` (linked executables export
 only the snake runtime C ABI to shared libraries, not snake internals); for Rust -> snake,
@@ -312,7 +314,7 @@ snake prelude. Full decisions are in
    post-M4 directions.
 3. [docs/design.md](docs/design.md) — language, pipeline, toolchain, and
    deliberate non-goals.
-4. [docs/decisions.md](docs/decisions.md) — decision audit trail (D001–D094).
+4. [docs/decisions.md](docs/decisions.md) — decision audit trail (D001–D095).
 5. [docs/plan.md](docs/plan.md) — milestones with exit criteria.
 6. [docs/research-notes.md](docs/research-notes.md) — what was learned from the
    Blood, Rattle, Ahsare, and Rust sibling exploration that shaped the design.

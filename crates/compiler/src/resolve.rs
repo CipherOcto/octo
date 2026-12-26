@@ -54,14 +54,15 @@ struct ExternSig {
     ret_ty: Ty,
 }
 
-/// Types with a defined snake-to-C ABI mapping (D017, D021, D036). `None` is
-/// only valid as a return type. `List[Int]` and `List[Bool]` use scalar heap
-/// elements so ownership can transfer across the boundary (see
-/// `docs/design.md` §3.5); other list element types stay out of the C ABI.
+/// Types with a defined snake-to-C ABI mapping (D017, D021, D036, D095).
+/// `None` is only valid as a return type. `List[Int]`, `List[Bool]`, and
+/// `List[Str]` use heap buffers so ownership can transfer across the boundary
+/// (see `docs/design.md` §3.5); other list element types stay out of the C
+/// ABI.
 fn is_c_abi_type(ty: &Ty) -> bool {
     match ty {
         Ty::Int | Ty::Bool | Ty::Str => true,
-        Ty::List(inner) => matches!(**inner, Ty::Int | Ty::Bool),
+        Ty::List(inner) => matches!(**inner, Ty::Int | Ty::Bool | Ty::Str),
         _ => false,
     }
 }
@@ -532,7 +533,7 @@ pub fn resolve(program: &Program, sources: &[String]) -> Result<hir::Program, Ve
                     ),
                 )
                 .with_hint(
-                    "supported C ABI types are `Int`, `Bool`, `Str`, `List[Int]`, and `List[Bool]`",
+                    "supported C ABI types are `Int`, `Bool`, `Str`, `List[Int]`, `List[Bool]`, and `List[Str]`",
                 ),
             );
         }
@@ -577,7 +578,7 @@ pub fn resolve(program: &Program, sources: &[String]) -> Result<hir::Program, Ve
                                 param.name,
                                 ty.display()
                             ),
-                            "supported C ABI types are `Int`, `Bool`, `Str`, `List[Int]`, and `List[Bool]`",
+                            "supported C ABI types are `Int`, `Bool`, `Str`, `List[Int]`, `List[Bool]`, and `List[Str]`",
                         )
                     };
                     diags.push(
@@ -707,7 +708,7 @@ pub fn resolve(program: &Program, sources: &[String]) -> Result<hir::Program, Ve
                     ),
                 )
                 .with_hint(
-                    "supported C ABI types are `Int`, `Bool`, `Str`, `List[Int]`, and `List[Bool]`",
+                    "supported C ABI types are `Int`, `Bool`, `Str`, `List[Int]`, `List[Bool]`, and `List[Str]`",
                 ),
             );
         }
@@ -749,7 +750,7 @@ pub fn resolve(program: &Program, sources: &[String]) -> Result<hir::Program, Ve
                             param.name,
                             ty.display()
                         ),
-                        "supported C ABI types are `Int`, `Bool`, `Str`, `List[Int]`, and `List[Bool]`",
+                        "supported C ABI types are `Int`, `Bool`, `Str`, `List[Int]`, `List[Bool]`, and `List[Str]`",
                     )
                 };
                 diags.push(Diagnostic::new(Code::Extern, param.ty.span, message).with_hint(hint));
@@ -4851,9 +4852,10 @@ mod tests {
                 .iter()
                 .any(|d| d.code == Code::Extern && d.message.contains("reserved `snake_` prefix"))
         );
-        let diags =
-            resolve_str("export \"C\" def bad(x: ref Int) -> List[Str]:\n    return [\"x\"]\n")
-                .unwrap_err();
+        let diags = resolve_str(
+            "export \"C\" def bad(x: ref Int) -> List[List[Int]]:\n    return [[\"x\"]]\n",
+        )
+        .unwrap_err();
         assert!(
             diags
                 .iter()
@@ -4865,11 +4867,35 @@ mod tests {
                 .any(|d| d.code == Code::Extern && d.message.contains("not supported by the C ABI"))
         );
         let diags =
-            resolve_str("export \"C\" def bad(xs: List[Str]) -> Int:\n    return 0\n").unwrap_err();
+            resolve_str("export \"C\" def bad(xs: List[List[Int]]) -> Int:\n    return 0\n")
+                .unwrap_err();
         assert!(
             diags
                 .iter()
                 .any(|d| d.code == Code::Extern && d.message.contains("unsupported C ABI type"))
+        );
+    }
+
+    #[test]
+    fn resolves_c_abi_string_lists() {
+        let hir = resolve_str(
+            "extern \"C\":\n    def take_strs(xs: List[Str]) -> List[Str]\n\nexport \"C\" def give_strs(xs: List[Str]) -> List[Str]:\n    return xs\n",
+        )
+        .unwrap();
+        assert_eq!(hir.externs[0].params, vec![Ty::List(Box::new(Ty::Str))]);
+        assert_eq!(hir.externs[0].ret_ty, Ty::List(Box::new(Ty::Str)));
+        let param_id = hir.functions[0].params[0];
+        assert_eq!(
+            hir.functions[0].locals[param_id as usize].ty,
+            Ty::List(Box::new(Ty::Str))
+        );
+        assert_eq!(hir.functions[0].ret_ty, Ty::List(Box::new(Ty::Str)));
+        let diags = resolve_str("export \"Rust\" def bad(xs: List[Str]) -> Int:\n    return 0\n")
+            .unwrap_err();
+        assert!(
+            diags
+                .iter()
+                .any(|d| d.code == Code::Extern && d.message.contains("unsupported Rust ABI type"))
         );
     }
 
@@ -4979,7 +5005,7 @@ mod tests {
                 .any(|d| d.code == Code::Extern && d.message.contains("cannot be a reference"))
         );
         let diags = resolve_str(
-            "extern \"C\":\n    def bad(xs: List[Str]) -> Int\n\ndef main():\n    print(0)\n",
+            "extern \"C\":\n    def bad(xs: List[List[Int]]) -> Int\n\ndef main():\n    print(0)\n",
         )
         .unwrap_err();
         assert!(
@@ -4988,7 +5014,7 @@ mod tests {
                 .any(|d| d.code == Code::Extern && d.message.contains("unsupported C ABI type"))
         );
         let diags = resolve_str(
-            "extern \"C\":\n    def bad(xs: List[List[Int]]) -> Int\n\ndef main():\n    print(0)\n",
+            "extern \"C\":\n    def bad(xs: List[List[Str]]) -> Int\n\ndef main():\n    print(0)\n",
         )
         .unwrap_err();
         assert!(

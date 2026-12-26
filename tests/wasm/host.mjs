@@ -5,6 +5,8 @@
 // - Str returns use a caller-provided 16-byte CStr out buffer (sret):
 //   pointer at offset 0 (i32), length at offset 8 (i64, little-endian)
 // - returned Str buffers are caller-owned and freed with snake_free
+// - List[Int]/List[Bool]/List[Str] params transfer ownership of the element
+//   array (and each CStr buffer for List[Str]); returns are caller-owned
 
 import fs from "node:fs";
 
@@ -82,6 +84,37 @@ function allocBools(values) {
     bytes[index] = value ? 1 : 0;
   });
   return { ptr, len: values.length };
+}
+
+function allocStrList(values) {
+  const ptr = e.snake_alloc(BigInt(values.length * 16));
+  values.forEach((text, index) => {
+    const element = allocString(text);
+    const view = new DataView(e.memory.buffer);
+    view.setInt32(ptr + index * 16, element.ptr, true);
+    view.setBigInt64(ptr + index * 16 + 8, BigInt(element.len), true);
+  });
+  return { ptr, len: values.length };
+}
+
+function readStrList(out) {
+  const list = readCList(out);
+  const entries = [];
+  for (let index = 0; index < list.len; index += 1) {
+    const view = new DataView(e.memory.buffer);
+    const ptr = view.getInt32(list.ptr + index * 16, true);
+    const len = Number(view.getBigInt64(list.ptr + index * 16 + 8, true));
+    const text = decoder.decode(new Uint8Array(e.memory.buffer, ptr, len));
+    entries.push({ ptr, len, text });
+  }
+  return { ...list, entries };
+}
+
+function freeStrList(list) {
+  for (const entry of list.entries) {
+    e.snake_free(entry.ptr);
+  }
+  e.snake_free(list.ptr);
 }
 
 console.log(`wasm_add=${e.wasm_add(20n, 22n)}`);
@@ -163,6 +196,52 @@ check(inverted.len === 2 && invertedBytes[0] === 0 && invertedBytes[1] === 1, `i
 console.log(`wasm_invert=${invertedBytes.join(",")}`);
 e.snake_free(inverted.ptr);
 e.snake_free(invertOut);
+
+const joinOut = e.snake_alloc(16n);
+const joinInput = allocStrList(["red", "green", "blue"]);
+e.wasm_join_strs(joinOut, joinInput.ptr, BigInt(joinInput.len));
+const joined = readCStr(joinOut);
+check(joined.text === "red|green|blue", `str join ${joined.text}`);
+console.log(`wasm_join_strs=${joined.text}`);
+e.snake_free(joined.ptr);
+e.snake_free(joinOut);
+
+const emptyJoinOut = e.snake_alloc(16n);
+const emptyJoinInput = allocStrList([]);
+e.wasm_join_strs(emptyJoinOut, emptyJoinInput.ptr, BigInt(emptyJoinInput.len));
+const emptyJoined = readCStr(emptyJoinOut);
+check(emptyJoined.text === "", `empty str join ${emptyJoined.text}`);
+console.log(`wasm_join_empty=${emptyJoined.text === ""}`);
+e.snake_free(emptyJoined.ptr);
+e.snake_free(emptyJoinOut);
+
+const echoOut = e.snake_alloc(16n);
+const echoInput = allocStrList(["first", "second", ""]);
+e.wasm_echo_strs(echoOut, echoInput.ptr, BigInt(echoInput.len));
+const echoed = readStrList(echoOut);
+check(
+  echoed.len === 3 &&
+    echoed.entries[0].text === "first" &&
+    echoed.entries[1].text === "second" &&
+    echoed.entries[2].text === "",
+  `echo strs ${echoed.entries.map((entry) => entry.text)}`,
+);
+console.log(`wasm_echo_strs=${echoed.entries.map((entry) => entry.text).join(",")}`);
+freeStrList(echoed);
+e.snake_free(echoOut);
+
+const makeOut = e.snake_alloc(16n);
+const makeInput = allocString("x");
+e.wasm_make_strs(makeOut, makeInput.ptr, BigInt(makeInput.len));
+const made = readStrList(makeOut);
+check(
+  made.len === 2 && made.entries[0].text === "lit" && made.entries[1].text === "x!",
+  `make strs ${made.entries.map((entry) => entry.text)}`,
+);
+console.log(`wasm_make_strs=${made.entries.map((entry) => entry.text).join(",")}`);
+freeStrList(made);
+e.snake_free(makeOut);
+e.snake_free(makeInput.ptr);
 
 e.snake_runtime_finish();
 console.log("wasm_finish=ok");

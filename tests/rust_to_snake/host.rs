@@ -10,6 +10,10 @@ pub struct SnakeIntList { pub ptr: *mut i64, pub len: i64 }
 #[derive(Clone, Copy)]
 pub struct SnakeBoolList { pub ptr: *mut u8, pub len: i64 }
 
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct SnakeStrList { pub ptr: *mut SnakeStr, pub len: i64 }
+
 unsafe extern "C" {
     fn lib_a_add(x: i64) -> i64;
     fn lib_a_greet(name: SnakeStr) -> SnakeStr;
@@ -21,6 +25,11 @@ unsafe extern "C" {
     fn lib_a_twice(xs: SnakeIntList) -> SnakeIntList;
     fn lib_b_count_true(flags: SnakeBoolList) -> i64;
     fn lib_b_invert(flags: SnakeBoolList) -> SnakeBoolList;
+    fn lib_a_join_strs(xs: SnakeStrList) -> SnakeStr;
+    fn lib_a_echo_strs(xs: SnakeStrList) -> SnakeStrList;
+    fn lib_a_str_pair(a: SnakeStr, b: SnakeStr) -> SnakeStrList;
+    fn lib_a_empty_strs() -> SnakeStrList;
+    fn lib_b_swap_strs(xs: SnakeStrList) -> SnakeStrList;
     fn snake_alloc(size: i64) -> *mut u8;
     fn snake_free(ptr: *mut u8);
     fn snake_runtime_finish();
@@ -72,6 +81,39 @@ fn take_bools(list: SnakeBoolList) -> Vec<u8> {
     values
 }
 
+fn alloc_strs(values: &[&str]) -> SnakeStrList {
+    let byte_len = values.len() * std::mem::size_of::<SnakeStr>();
+    let ptr = unsafe { snake_alloc(byte_len as i64) } as *mut SnakeStr;
+    for (index, value) in values.iter().enumerate() {
+        let buffer = unsafe { snake_alloc(value.len() as i64) };
+        if !value.is_empty() {
+            unsafe { std::ptr::copy_nonoverlapping(value.as_ptr(), buffer, value.len()) };
+        }
+        unsafe {
+            std::ptr::write(ptr.add(index), SnakeStr { ptr: buffer, len: value.len() });
+        }
+    }
+    SnakeStrList { ptr, len: values.len() as i64 }
+}
+
+fn take_strs(list: SnakeStrList) -> Vec<String> {
+    let mut values = Vec::new();
+    if list.len > 0 {
+        let elements = unsafe { std::slice::from_raw_parts(list.ptr, list.len as usize) };
+        for element in elements {
+            let bytes = if element.len == 0 {
+                Vec::new()
+            } else {
+                unsafe { std::slice::from_raw_parts(element.ptr, element.len) }.to_vec()
+            };
+            unsafe { snake_free(element.ptr as *mut u8) };
+            values.push(String::from_utf8(bytes).unwrap());
+        }
+    }
+    unsafe { snake_free(list.ptr as *mut u8) };
+    values
+}
+
 fn main() {
     assert_eq!(unsafe { lib_a_add(5) }, 16);
     assert_eq!(unsafe { lib_b_double(5) }, 110);
@@ -92,6 +134,25 @@ fn main() {
     assert_eq!(unsafe { lib_b_count_true(alloc_bools(&[true, false, true])) }, 2);
     let inverted = take_bools(unsafe { lib_b_invert(alloc_bools(&[true, false])) });
     assert_eq!(inverted, vec![0, 1]);
+    assert_eq!(take_owned(unsafe { lib_a_join_strs(alloc_strs(&["a", "bb", "ccc"])) }), "a|bb|ccc");
+    assert_eq!(take_owned(unsafe { lib_a_join_strs(alloc_strs(&[])) }), "");
+    assert_eq!(take_owned(unsafe { lib_a_join_strs(alloc_strs(&["", "x"])) }), "|x");
+    assert_eq!(
+        take_strs(unsafe { lib_a_echo_strs(alloc_strs(&["first", "second", ""])) }),
+        vec!["first".to_string(), "second".to_string(), String::new()]
+    );
+    let pair = take_strs(unsafe {
+        lib_a_str_pair(
+            SnakeStr { ptr: b"x".as_ptr(), len: 1 },
+            SnakeStr { ptr: b"y".as_ptr(), len: 1 },
+        )
+    });
+    assert_eq!(pair, vec!["x!".to_string(), "lit".to_string(), "y".to_string()]);
+    assert!(take_strs(unsafe { lib_a_empty_strs() }).is_empty());
+    assert_eq!(
+        take_strs(unsafe { lib_b_swap_strs(alloc_strs(&["one", "two"])) }),
+        vec!["two".to_string(), "one".to_string()]
+    );
     unsafe { snake_runtime_finish() };
     println!("rust-to-snake-ok");
 }

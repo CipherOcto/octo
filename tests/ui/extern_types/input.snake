@@ -1,6 +1,6 @@
 extern "C":
     def bad_ref(x: ref Int) -> Int
-    def bad_param(xs: List[Str]) -> Int
+    def bad_param(xs: List[List[Int]]) -> Int
     def bad_return() -> List[List[Int]]
 
 def main():

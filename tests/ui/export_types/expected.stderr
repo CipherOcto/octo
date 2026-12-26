@@ -1,9 +1,9 @@
 error[E0009]: exported parameter `x` cannot be a reference
   --> tests/ui/export_types/input.snake:1:23
   help: C ABI exports pass values by value; copy or return a value instead
-error[E0009]: exported parameter `xs` has unsupported C ABI type `List[Str]`
+error[E0009]: exported parameter `xs` has unsupported C ABI type `List[List[Int]]`
   --> tests/ui/export_types/input.snake:1:36
-  help: supported C ABI types are `Int`, `Bool`, `Str`, `List[Int]`, and `List[Bool]`
-error[E0009]: export return type `List[Str]` is not supported by the C ABI bridge
-  --> tests/ui/export_types/input.snake:1:50
-  help: supported C ABI types are `Int`, `Bool`, `Str`, `List[Int]`, and `List[Bool]`
+  help: supported C ABI types are `Int`, `Bool`, `Str`, `List[Int]`, `List[Bool]`, and `List[Str]`
+error[E0009]: export return type `List[List[Int]]` is not supported by the C ABI bridge
+  --> tests/ui/export_types/input.snake:1:56
+  help: supported C ABI types are `Int`, `Bool`, `Str`, `List[Int]`, `List[Bool]`, and `List[Str]`

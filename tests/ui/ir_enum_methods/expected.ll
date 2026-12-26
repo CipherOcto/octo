@@ -5,7 +5,7 @@ target triple = "x86_64-pc-linux-gnu"
 
 %T.Str = type { ptr, i64, i1 }
 %T.P_E_Shape_0 = type { i64 }
-%T.P_E_Shape_1 = type {  }
+%T.P_E_Shape_1 = type {}
 %T.E_Shape = type { i64, %T.P_E_Shape_0, %T.P_E_Shape_1 }
 
 declare void @snake_print(ptr, i64)

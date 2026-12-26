@@ -4,7 +4,7 @@ source_filename = "snake"
 target triple = "x86_64-pc-linux-gnu"
 
 %T.Str = type { ptr, i64, i1 }
-%T.P_E_Maybe_0 = type {  }
+%T.P_E_Maybe_0 = type {}
 %T.P_E_Maybe_1 = type { i64 }
 %T.E_Maybe = type { i64, %T.P_E_Maybe_0, %T.P_E_Maybe_1 }
 %T.L_Int = type { ptr, i64 }

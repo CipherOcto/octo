@@ -4302,3 +4302,135 @@ Solution implemented in the driver/compiler:
 - **Deferred:** the generic design decision and implementation itself,
   trait/bound policy, meta-programming policy, type/ABI classification
   consolidation, and the generic rejection fixture.
+
+## D107 — Post-M4 direction: LLVM IR substrate, modules/generics, and gated staged metaprogramming — 2026-12-26 — accepted
+
+- **Motivation:** review the three captured meta-programming surveys (Tern,
+  ax, LNSL; `docs/meta-survey-*.md`), the D106 state and guardrails, and the
+  LLVM backend architectures of GHC, Zig, and Rust to choose the direction
+  after M4.
+- **Review evidence:**
+  - The surveys optimize total LLM/source cost rather than characters and
+    converge on one language with staged/typed compile-time evaluation over
+    typed syntax or AST values, hygiene, deterministic/budgeted execution,
+    inspectable expansions, and measurement before expanding the surface.
+    Tern and ax favor readable familiar tokens plus derive/reflection; LNSL
+    adds structural/delta edits, a canonical semantic graph, and an LLM
+    context interface. None is adopted here as syntax or semantics.
+  - Snake baseline: `crates/compiler/src/llvm_ir.rs` is a 3,983-line direct
+    string emitter (`emit_mode`/`Codegen`) with duplicated C-ABI predicates;
+    there is no typed LLVM IR model, Clang version/feature gate, module
+    boundary, or DWARF debug-info layer. Existing strengths to preserve are
+    the canonical pipeline, structured MIR plus `Check`s, interpreter/native
+    parity, exact textual-IR snapshots, canonical formatter, honest
+    proof-lite verdicts, and `snake-dev`.
+  - LLVM backends: GHC models LLVM as typed `GHC.Llvm.Syntax` printed by
+    `GHC.Llvm.Ppr`, with explicit supported-version bounds
+    (`GHC.CmmToLlvm.Version*`) and symbol mangling; Zig has a typed
+    `std.zig.llvm.Builder`, target feature/legalization decisions, and a
+    per-function `FuncGen` with explicit value/block/loop tables plus LLVM
+    C-API target-machine emission; Rust separates backend-agnostic
+    `rustc_codegen_ssa` from `rustc_codegen_llvm` with explicit type/ABI/
+    builder/declaration/debuginfo modules. Offline `ontology-anything`
+    extraction of Rust's two codegen crates (partial because markdown prose
+    was skipped; 2,345 entities/3,993 relations and 2,139/3,721) concentrated
+    call fan-in around builder/type/ABI/debug helpers; GHC `.hs` and Zig
+    `.zig` are outside the offline ontology parser, so those were reviewed
+    directly from source. No reference code is copied.
+- **Direction (D107):**
+  1. Keep the single textual LLVM backend and external Clang driver; do not
+     adopt LLVM C API bindings, a JIT, or a second backend. The immediate
+     enabling slice is a typed textual LLVM IR module/builder layer inside
+     `snake-compiler` (module/type/function/block/instruction/value/linkage/
+     attribute model printed to text), separate MIR-to-backend lowering from
+     IR printing, a Clang/LLVM version/feature table validated across the
+     existing 19/20/23 matrix, and one type/ABI classification/naming path
+     per D106. Preserve existing IR semantics/snapshots; no public CLI change
+     in the refactor.
+  2. After that substrate, the next language-scale work order is: (a) named
+     modules/separate compilation with stable symbol identity/mangling,
+     visibility/imports, and module object caching; (b) user-defined
+     generics with monomorphization under D106. Each needs its own decision
+     before implementation: module work must settle namespaces/visibility,
+     cross-module linkage and ABI, and cache keys; generic work must settle
+     inference, substitution/ownership/operator behavior, monomorphization
+     limits/naming, interpreter/proof-lite behavior, and ABI policy.
+  3. Track language-level meta-programming as a gated future direction, not a
+     permanent blanket non-goal and not an implemented feature: no meta
+     syntax/evaluator is authorized by D107. Any proposal must first have the
+     module/stable-identity substrate and record a new decision; implementation
+     must start with a deterministic, budgeted, capability-limited evaluator
+     over a restricted typed subset, typed syntax values with hygiene and
+     provenance, and inspectable expansions/caching. Explore in levels: pure
+     compile-time values/types, then reflection/derive, then typed
+     quote/splice, then delimited syntax blocks (the last remains deferred).
+     No textual macro substitution, Rust proc-macro/second dialect, or hidden
+     codegen hook.
+  4. Before adopting token-compression, delta-editing/CSG, transformation
+     algebra, or an LCI-style public context interface, measure real total
+     token cost (generation + context + correction), first-pass correctness,
+     and repair cost on a documented task corpus; record the measurement in
+     `docs/benchmarks.md` or a dated research note. Repository-side automation
+     stays in `snake-dev`; public `snake` flags are added only when
+     implemented and never listed in `--help` as placeholders. Delta-native
+     editing, stable semantic IDs, rewrite rules, and aggressive syntax
+     compression are deferred, not adopted.
+  5. Keep existing non-goals: no multiple backends/JIT/C99 path, no proof
+     assistant/dependent types/verified backend/self-hosting, no general C FFI
+     widening (existing D016–D104 boundaries stay), and no query engine/salsa
+     dependency or full incremental compiler until module work justifies it.
+- **Canonical homes / next action:** roadmap in `docs/plan.md`, backend/design
+  direction in `docs/design.md` §5/§8, external review in
+  `docs/research-notes.md`, current state in `docs/handover.md`. This decision
+  is a docs-only direction record; implementation starts with a separately
+  recorded slice and tests.
+- **Deferred:** typed IR model/builder implementation, Clang version/feature
+  table, module system, module object cache, user generics, compile-time
+  evaluator/meta levels, token/delta/LCI experiments, and all associated
+  syntax/CLI decisions.
+
+## D108 — Typed textual LLVM IR substrate and Clang feature gate — 2026-12-26 — accepted
+
+- **Motivation:** implement the first D107 slice without adding a second
+  backend or changing language semantics: separate MIR-to-backend lowering
+  from textual IR printing, centralize the C/Rust ABI classification shared
+  by resolver and emitter, and gate supported Clang/LLVM versions explicitly.
+- **Typed textual IR model (new `llvm_ir/ir.rs`):** defines typed `Module`,
+  `NamedType`, `Type` (`Void`/`I1`/`I8`/`I32`/`I64`/`Ptr`/named/struct/array),
+  `Value`, `Linkage`, `RetType`, `Param`/`ParamKind`, `CallArg`/`CallArgKind`,
+  `FunctionAttr`, `Const`, `Global`, `Declaration`, `Instruction`
+  (`Alloca`/`Load`/`Store`/`Binary`/`Icmp`/`Call`/`Ret`/`Br`/`CondBr`/`Phi`/
+  `ExtractValue`/`InsertValue`/`Gep`/`Select`/`Zext`/`PtrToInt`/
+  `Unreachable`), `Block`, and `Function`. Its printer is the only writer of
+  module headers, type definitions, declarations, globals, function bodies,
+  and the executable `@main` wrapper. `llvm_ir.rs` keeps MIR lowering and
+  builds model values; it no longer emits raw instruction text.
+- **Centralized ABI classification (`abi.rs`):** `CAbiClass` and the
+  C/Rust ABI predicates used by the resolver and emitter live in one module
+  (D106/D107 consolidation); resolver and `llvm_ir.rs` import them instead
+  of duplicating predicates.
+- **Clang/LLVM version and feature gate (`llvm_version.rs`):** parses
+  `clang --version`, enforces the measured supported range `[19.0.0,
+  24.0.0)` (Clang 19/20/23 matrix; exclusive upper bound), and validates the
+  required textual-IR features (opaque pointers, `wasm-export-name`,
+  `@llvm.used` appending global). `driver.rs` rejects unparseable or
+  unsupported Clang versions and failed feature checks before compiling.
+- **Snapshot policy:** all existing snapshots stay byte-identical except two
+  intentional canonicalizations (`tests/ui/ir_m2`, `tests/ui/ir_enum_methods`)
+  where an empty payload struct now prints `{}` instead of `{  }` (matching
+  the existing option payload spelling); goldens were refreshed with
+  `snake-dev refresh`. No public CLI change.
+- **Tests/verification:** IR model/printer unit tests cover types, values,
+  attribute spelling, globals, instructions, functions, and module section
+  layout; version parser/gate unit tests cover supported/unsupported and
+  malformed versions; ABI unit tests cover accepted and rejected C/Rust ABI
+  shapes. `snake-dev audit`, `counts --check`, `refresh --check`, and
+  `./scripts/ci.sh clang-19` pass on the host. Clang 20/23 host executables
+  are not installed here; those legs require the existing container/matrix
+  run, and the gate encodes the same supported range. Compile-loop timing
+  is appended to `docs/benchmarks.md` (no budget enforced).
+- **Not changed / deferred:** named modules/separate compilation and module
+  object cache, user-defined generics/monomorphization, and gated staged
+  meta-programming still require their own decisions (D109+). No LLVM C API
+  bindings, JIT, Cranelift, C99 backend, WASI, or new public CLI flag was
+  added.

@@ -207,7 +207,8 @@ def main():
   aggregates, so recursive value types of infinite size are rejected.
 - Generics beyond the built-in `List`/`Option`/`Result` are deferred past
   M2; monomorphization is the intended approach when user generics arrive.
-  Current status and forward-engineering guardrails are recorded in D106.
+  Current status and forward-engineering guardrails are recorded in D106;
+  the post-M4 backend/module/generics priority order is in D107.
 - `print` is a builtin intrinsic, resolved by the checker and lowered to
   runtime calls. It takes exactly one `Int`, `Bool`, or `Str` argument and
   appends a trailing newline; `Bool` prints as `true`/`false` (D002, D009).
@@ -826,6 +827,14 @@ source(s) + imports/prelude
   (`%T.CStr`, `i64`, `zeroext i1`) lowers through the wasm32 C ABI (`Str`
   params flatten to `(ptr i32, len i64)`, `Str` returns use a 16-byte sret
   out buffer) (D029).
+- Post-M4 backend substrate (D107 direction, implemented in D108): the one
+  textual LLVM backend stays driven by external Clang. `llvm_ir/ir.rs` models
+  the emitted textual IR (module/type/function/block/instruction/value/
+  linkage/attribute/constant forms) and owns printing; `llvm_ir.rs` keeps
+  MIR-to-backend lowering and builds model values; `abi.rs` is the single
+  C/Rust ABI classification path shared with the resolver; `llvm_version.rs`
+  gates Clang/LLVM versions `[19.0.0, 24.0.0)` and required textual features
+  in the driver. No LLVM C API binding, JIT, or second backend is added.
 
 ## 6. Bootstrap and runtime
 
@@ -956,8 +965,8 @@ path in trap strings) and snapshotted exactly.
   polish, general C FFI beyond the narrow Rust/C-ABI and pinned native Rust ABI bridge
   in §3.5, GPU/AI features; language-level meta-programming (macros,
   `comptime`/const evaluation, reflection, derives, syntax extensions) is a
-  non-goal until a new decision (D106); user-defined generics are an
-  unscheduled future goal (D106), closures, traits,
+  gated future direction with no syntax/evaluator until a new decision (D107);
+  user-defined generics are an unscheduled future goal (D106), closures, traits,
   overloadable built-in types, reverse in-place or reverse unary operator
   methods, field/list-element targets for overloaded compound operators,
   tuple/pattern destructuring, and custom indexing. WASI,
@@ -1334,15 +1343,31 @@ Resolved during the post-M4 reverse-boolean slice (rationale in
   value copy or a call-scoped reference according to its parameter mode;
   forward overloaded `and`/`or` and non-Bool left parameters remain eager.
 
+Resolved as post-M4 direction (rationale in `docs/decisions.md`):
+
+- The typed textual LLVM IR model/printer, centralized ABI classification,
+  and Clang version/feature gate are implemented (D108) under the D107
+  direction.
+- Order module boundaries before user generics; track staged
+  meta-programming as a gated future direction with typed/hygienic/budgeted
+  evaluation and measurable token/task gates; reject LLVM C API bindings,
+  JIT/second backend, textual macros, and unmeasured syntax compression or
+  delta editing (D107).
+
 Still open for later milestones:
 
 - Closures.
+- Named modules/separate compilation and module object caching (D107 priority
+  after the typed IR substrate; needs its own decision).
 - User-defined generics and monomorphization (unscheduled future goal;
-  status and forward-engineering guardrails in D106).
+  status and forward-engineering guardrails in D106; priority after modules
+  per D107).
+- Gated staged meta-programming levels (D107; needs new decision and
+  measurement evidence).
 - Traits, dynamic dispatch, overloading built-in types, reverse in-place or
   reverse unary operator methods, field/list-element targets for overloaded
   compound operators, tuple/pattern destructuring, and custom indexing.
-- Separate CFG MIR and module object cache (needs module boundaries).
+- Separate CFG MIR.
 - M4 packaging/polish items are complete; see `docs/plan.md` §M4.
 - WASI, standalone wasm executables, wasm host imports/JS glue, and wasm
   optimization work (deferred beyond D029).

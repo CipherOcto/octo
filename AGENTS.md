@@ -14,8 +14,8 @@ silently drift.
 ## Repository rules
 
 - This is a from-scratch prototype. Modify only this repository. The sibling
-  repositories `blood`, `ahsare`, `rattle`, and `rust` are read-only
-  references.
+  repositories `blood`, `ahsare`, `rattle`, `rust`, `ghc`, and `zig` are
+  read-only references.
 - Do not copy source code from the reference repositories without checking
   their licenses. Borrow architectural ideas, not files.
 - Keep local scratch artifacts in git-ignored `scratch/`. Do not commit
@@ -157,7 +157,10 @@ silently drift.
   design as of D029 and uses the same textual IR and `clang-19`/`wasm-ld`
   (`--library --target wasm32-unknown-unknown`, zero imports); do not add
   WASI, standalone wasm executables/`@main`, host imports, or a second wasm
-  backend without a new recorded decision.
+  backend without a new recorded decision. D107 direction: keep the textual
+  path and external Clang, but introduce a typed textual LLVM IR model/
+  builder, Clang/LLVM version/feature gate, and centralized type/ABI/naming
+  path before modules/generics; do not add LLVM C API bindings.
 - **One interpreter, no second semantics.** The trace interpreter consumes the
   same typed HIR and enforces the same overflow, bounds, and contract checks.
   Native execution is the source of truth; the interpreter exists for
@@ -184,15 +187,18 @@ silently drift.
   no Bazel. Runtime is a `#![no_std]` Rust staticlib with `panic = "abort"` and
   a C ABI (`extern "C"`), linked by Clang. Port the runtime to the new language
   only after the language stabilizes.
-- **Generics and meta-programming status (D106):** only built-in
+- **Generics and meta-programming status (D106, D107, D108):** only built-in
   `List[T]`/`Option[T]`/`Result[T, E]` generics exist; user-defined generics
-  and monomorphization are an unscheduled future goal, and language-level
-  meta-programming (macros/`comptime`/reflection/derives/syntax extensions)
-  remains a non-goal until a new decision. While doing current slices,
+  and monomorphization are an unscheduled future goal ordered after named
+  modules/separate compilation (D107), and language-level meta-programming
+  (macros/`comptime`/reflection/derives/syntax extensions) is a gated future
+  direction with no syntax/evaluator until a new decision (D107: typed
+  staged evaluator, hygiene/provenance, budgets/capabilities, inspectable
+  expansions, caching, measurement gate). While doing current slices,
   centralize type/ABI classification and generic recursion helpers rather
   than scattering new `List`/`Option`/`Result` matches, keep parser/resolver/
   backend stage boundaries, and do not add ad-hoc macro-like source rewriting
-  or codegen hooks. See D106 and the plan's “Future goals” section.
+  or codegen hooks. See D106/D107 and the plan's “Future goals” section.
 - **No `unsafe` in programs written in the new language.** General C FFI is
   out of scope; the narrow Rust interop bridge in both directions is the only
   exception, and it must stay explicit and auditable:

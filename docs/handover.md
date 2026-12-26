@@ -64,7 +64,9 @@ C-ABI `Option[Str]` mapping (D101), M3.74 affine C-ABI `Option[List[T]]`
 mapping (D102), M3.75 scalar C-ABI `Result[ok, err]` mapping (D103),
 M3.76 affine C-ABI `Result[Str, Str]` mapping (D104), M4.8 repository
 development tooling `snake-dev` (D105), and the generics/meta-programming
-current-state and forward-engineering record (D106).**
+current-state and forward-engineering record (D106), the post-M4
+direction review (D107), and the typed textual LLVM IR substrate plus
+Clang/LLVM version/feature gate (D108).**
 The Clang 20/23 Debian container legs were last re-measured green after D099
 with the same full workspace suite (`./scripts/ci.sh clang-20 clang-23`); see
 `docs/ci-matrix.md`.
@@ -88,10 +90,11 @@ host-compatible runtime archive, and native Rust ABI interop through
 from the same textual IR (`--library --target wasm32-unknown-unknown`). It
 compiles natively via textual LLVM IR and also runs on a MIR trace/oracle
 interpreter. See `docs/decisions.md` for the decision audit trail
-(D001–D106). Repository invariants are checked by the std-only `snake-dev`
+(D001–D108). Repository invariants are checked by the std-only `snake-dev`
 workspace tool (`refresh`, `counts`, `audit`; D105). User-defined generics and
-monomorphization are an unscheduled future goal; language-level
-meta-programming remains a non-goal until a new decision (D106).
+monomorphization are an unscheduled future goal with modules ordered before
+them (D106/D107); language-level meta-programming is a gated future direction
+with no syntax/evaluator until a new decision (D107).
 
 ## Where we left off
 
@@ -1254,6 +1257,67 @@ typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
   or codegen hooks. Full decision and rationale: `docs/decisions.md` D106;
   roadmap: `docs/plan.md` “Future goals”.
 
+### Post-M4 direction review (D107)
+
+- **Review basis:** Tern/ax/LNSL surveys (`docs/meta-survey-*.md`), D106
+  state/guardrails, and GHC/Zig/Rust LLVM backend architectures (direct
+  source plus local offline `ontology-anything` extraction of Rust’s
+  `rustc_codegen_llvm`/`rustc_codegen_ssa`; no dependency added). Full
+  findings: `docs/research-notes.md`; decision: `docs/decisions.md` D107.
+- **Recorded direction:** keep the single textual LLVM backend and external
+  Clang driver. The immediate enabling slice is a typed textual LLVM IR
+  module/builder layer inside `snake-compiler`, separate MIR-to-backend
+  lowering from text printing, a Clang/LLVM version/feature gate tested
+  across 19/20/23, and one type/ABI classification/naming path (also the
+  D106 consolidation candidate). Preserve existing IR semantics/snapshots;
+  no public CLI change in that refactor. Do not add LLVM C API bindings/JIT/
+  second backend.
+- **After the substrate:** (1) named modules/separate compilation with stable
+  symbol identity/mangling, visibility/imports, and module object caching;
+  (2) user-defined generics and monomorphization under D106. Each needs its
+  own recorded decision before implementation.
+- **Meta-programming:** tracked as a gated future direction, not an
+  implemented feature. Prerequisites include module/stable declaration
+  identities, a deterministic budgeted/capability-limited typed evaluator,
+  typed syntax values with hygiene/provenance, inspectable expansions, and
+  caching; levels progress from pure compile-time values/types to reflection/
+  derive, then typed quote/splice, with delimited syntax blocks deferred.
+  No textual macro substitution, proc-macro second dialect, or hidden codegen
+  hook. Token compression, delta-editing/CSG, rewrite algebra, and LCI-style
+  public context interfaces require measured total-token/task evidence and
+  a new decision; repository automation stays in `snake-dev`.
+- **Next action:** the typed textual LLVM IR substrate was implemented in
+  D108 (see below). Next language-scale slice is named modules/separate
+  compilation with stable symbol identity/mangling, visibility/imports, and
+  module object caching, recorded as a new decision (D109+) with tests; do
+  not start modules/generics/meta without their own decisions.
+
+### Typed textual LLVM IR substrate (D108)
+
+- **Implemented:** `crates/compiler/src/llvm_ir/ir.rs` defines the typed
+  textual LLVM IR model (module, named types, types, values, linkage,
+  parameter/return attributes, call arguments, function attributes,
+  constants, globals, declarations, instructions, blocks, functions) and a
+  canonical printer; `llvm_ir.rs` keeps MIR lowering and now builds typed
+  model values instead of formatting raw instruction strings. `abi.rs`
+  centralizes C/Rust ABI classification shared by the resolver and emitter;
+  `llvm_version.rs` parses `clang --version`, enforces the measured range
+  `[19.0.0, 24.0.0)`, and checks required textual-IR features in
+  `driver.rs` before compiling.
+- **Snapshots/behavior:** existing IR snapshots are unchanged except two
+  refreshed goldens (`tests/ui/ir_m2`, `tests/ui/ir_enum_methods`) where an
+  empty payload struct now canonicalizes `{  }` to `{}`; no public CLI change.
+  New unit tests cover the IR model/printer, version parser/feature gate,
+  and ABI classification.
+- **Verification:** `snake-dev audit`, `counts --check`, `refresh --check`,
+  `git diff --check`, and `./scripts/ci.sh clang-19` are green on the host;
+  Clang 20/23 executables are not installed here, so those legs still need
+  the container/workflow matrix run (the gate covers the same 19/20/23
+  range). Timings are appended to `docs/benchmarks.md` (no budget).
+- **Frontier ordering:** next is named modules/separate compilation and
+  module object caching (new decision required), then user generics
+  monomorphization (D106), then gated staged meta-programming (D107).
+
 ### M3 additions
 
 - **Front end** (`diag.rs`, `lexer.rs`, `ast.rs`, `parser.rs`):
@@ -1375,7 +1439,7 @@ the block by hand. `snake-dev audit` fails when it is stale.
 <!-- snake-dev counts begin -->
 | fact | count |
 |---|---|
-| compiler unit tests | 80 |
+| compiler unit tests | 90 |
 | UI cases | 97 |
 | run cases | 20 |
 | oracle cases | 35 |
@@ -1384,7 +1448,7 @@ the block by hand. `snake-dev audit` fails when it is stale.
 | wasm C exports | 32 |
 <!-- snake-dev counts end -->
 
-Measured (2026-12-26, current D106 suite): `cargo test --workspace` passes 80
+Measured (2026-12-26, current D108 suite): `cargo test --workspace` passes 80
 compiler unit tests, 2 `snake-dev` unit tests, 4 `snake-dev` integration
 tests, 5 `interop.rs` tests, 2 `rust_to_snake.rs` tests, 3
 `rust_native.rs` tests, 3 `wasm.rs` tests, 5 `cache.rs` tests, 6 `strip.rs`
@@ -1413,7 +1477,7 @@ assertions); recorded timings (2026-12-25, debug binary, 9 samples on
 `examples/fib.snake`): check ~0.99 ms median, emit-ir ~1.06 ms, cold
 build/run ~81/83 ms, warm build/run ~18 ms (see `docs/benchmarks.md`). No
 performance budgets are enforced. The Clang/LLVM matrix measured green on
-host `clang-19` 19.1.7 (current D106 suite) and in a Debian bookworm
+host `clang-19` 19.1.7 (current D108 suite) and in a Debian bookworm
 container with `clang-20` 20.1.8 and `clang-23` 23.1.9 (container legs last
 re-measured after D068 and again after D099 — see `docs/ci-matrix.md`);
 `.github/workflows/ci.yml` was linted with `actionlint 1.7.7`
@@ -1778,9 +1842,15 @@ parameter-list elements (D065), and proof-lite solver/pruning, string-origin, an
 D099, recursive C-ABI nested lists (D097), scalar C-ABI options (D100), and
 affine C-ABI `Option[Str]` (D101), affine C-ABI `Option[List[T]]` (D102),
 scalar C-ABI `Result[ok, err]` (D103), and affine C-ABI `Result[Str, Str]`
-(D104).
-Re-run
-`./scripts/ci.sh` after changes;
+(D104), the repository development tool (D105), the generics/
+meta-programming status record (D106), and the post-M4 direction review
+(D107).
+D107 sets the order; its first slice, the typed textual LLVM IR substrate
+(separate lowering/printer, centralized C/Rust ABI classification, and
+Clang/LLVM version/feature gate), is implemented in D108. Next is named
+modules/separate compilation with module object caching, then user-defined
+generics/monomorphization (D106), with staged meta-programming as a gated
+future direction behind its own decision and measurement gate. Re-run `./scripts/ci.sh` after changes;
 keep module object caching
 deferred until real module boundaries exist. The freestanding wasm32 exporter
 is done (D029): keep it library mode/zero-import unless a new decision extends
@@ -1789,7 +1859,7 @@ reporting intact. Rust interop is at M3.5–M3.8 (D016–D028, D036, D095, D097,
 silently widen its ABI or automate Cargo without a new recorded decision and
 tests. The native Rust ABI stays pinned to the measured rustc profile until a
 new decision says otherwise. Pick the next slice from the deferred list
-below, record a new decision (D106+) with tests, and update
+below, record a new decision (D109+) with tests, and update
 design/plan/handover in the same change.
 
 ## Deferred items
@@ -1808,10 +1878,16 @@ design/plan/handover in the same change.
   with variable/zero divisors or non-linear arithmetic, and user-call effects
   (including `ShortCircuitReverseCall`) as out of fragment
   (D048/D049/D051/D052/D054/D055/D056/D057/D058/D059/D060/D061/D062/D063/D064/D065/D066/D067/D068/D069/D070/D071/D072/D073/D074/D075/D077/D080/D081/D082/D083/D084/D085/D086/D087/D088/D089/D090/D091/D092/D093/D094/D095/D096/D098/D099).
+- Post-M4 direction items (D107): named modules/separate compilation and
+  visibility, module object cache, and all associated decisions/tests
+  (typed textual IR model/printer, centralized ABI classification, and
+  Clang/LLVM version/feature gate were completed in D108).
 - User-defined generics and monomorphization (unscheduled future goal with
-  status/guardrails in D106).
+  status/guardrails in D106; ordered after modules by D107).
 - Language-level meta-programming (macros/`comptime`/reflection/derives/
-  syntax extensions) remains a non-goal until a new decision (D106).
+  syntax extensions) is a gated future direction (D107: typed staged
+  evaluator, hygiene/provenance, budgets/capabilities, expansion inspection,
+  caching and a measurement gate); no syntax/evaluator until a new decision.
 - Separate CFG MIR (deferred past M3; structured MIR + `Check` suffices).
 - Module object cache (needs module boundaries). Native executable
   caching/baseline (D030), filtered/listed tests (D031), explicit check

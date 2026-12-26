@@ -14,13 +14,20 @@
 //! statements. A normal `@main` wrapper calls the user main body and then
 //! `snake_runtime_finish`, which aborts on leaked runtime allocations.
 
-use std::collections::HashSet;
-use std::fmt::Write as _;
+mod ir;
 
+use std::collections::HashSet;
+
+use crate::abi::{
+    is_c_abi_large_option_type, is_c_abi_large_result_type, is_c_abi_list_option_type,
+    is_c_abi_option_type, is_c_abi_result_type, is_c_abi_scalar_option_type,
+    is_c_abi_scalar_result_type, is_c_abi_str_option_type, is_c_abi_str_result_type,
+};
 use crate::diag::Span;
 use crate::hir::{self, BinOp, Callee, LocalId, LocalKind, Ty, TypeDefs, UnaryOp};
 use crate::mir::{self, Arm, CallArg, Init, Operand, OwnedVal, Place, RValue, Stmt};
 use crate::trap::{TrapKind, check_message, trap_message};
+use ir::{BinaryOp, CmpPred, Instruction, Linkage, Module, NamedType, Param, RetType, Type, Value};
 
 const TARGET_TRIPLE: &str = "x86_64-pc-linux-gnu";
 /// Freestanding WebAssembly target (D029). The textual IR still uses the
@@ -73,7 +80,8 @@ fn emit_mode(program: &mir::Program, mode: Mode, target: Target) -> String {
         target,
         strings: Vec::new(),
         traps: Vec::new(),
-        code: String::new(),
+        blocks: Vec::new(),
+        functions: Vec::new(),
         current_block: String::new(),
         label_counter: 0,
         temp_counter: 0,
@@ -91,22 +99,25 @@ fn emit_mode(program: &mir::Program, mode: Mode, target: Target) -> String {
         }
     }
 
-    let mut out = String::new();
-    out.push_str("; ModuleID = 'snake'\n");
-    out.push_str("source_filename = \"snake\"\n");
     let triple = match target {
         Target::Native => TARGET_TRIPLE,
         Target::Wasm32 => WASM_TARGET_TRIPLE,
     };
-    let _ = writeln!(out, "\ntarget triple = \"{triple}\"\n");
-    out.push_str("%T.Str = type { ptr, i64, i1 }\n");
+    let mut module = Module::new(triple);
+    module.types.push(NamedType::new(
+        "%T.Str",
+        Type::Struct(vec![Type::Ptr, Type::I64, Type::I1]),
+    ));
     let has_cstr = program.externs.iter().any(|function| function.abi == "C")
         || program
             .functions
             .iter()
             .any(|function| function.export_abi.as_deref() == Some("C"));
     if has_cstr {
-        out.push_str("%T.CStr = type { ptr, i64 }\n");
+        module.types.push(NamedType::new(
+            "%T.CStr",
+            Type::Struct(vec![Type::Ptr, Type::I64]),
+        ));
     }
     let has_coption_list = program.externs.iter().any(|function| {
         function.abi == "C"
@@ -135,7 +146,10 @@ fn emit_mode(program: &mir::Program, mode: Mode, target: Target) -> String {
                     || matches!(function.ret_ty, Ty::List(_)))
         });
     if has_clist {
-        out.push_str("%T.CList = type { ptr, i64 }\n");
+        module.types.push(NamedType::new(
+            "%T.CList",
+            Type::Struct(vec![Type::Ptr, Type::I64]),
+        ));
     }
     let has_coption = program.externs.iter().any(|function| {
         function.abi == "C"
@@ -150,7 +164,10 @@ fn emit_mode(program: &mir::Program, mode: Mode, target: Target) -> String {
                 || is_c_abi_scalar_option_type(&function.ret_ty))
     });
     if has_coption {
-        out.push_str("%T.COption = type { i64, i64 }\n");
+        module.types.push(NamedType::new(
+            "%T.COption",
+            Type::Struct(vec![Type::I64, Type::I64]),
+        ));
     }
     let has_coption_str = program.externs.iter().any(|function| {
         function.abi == "C"
@@ -165,10 +182,16 @@ fn emit_mode(program: &mir::Program, mode: Mode, target: Target) -> String {
                 || is_c_abi_str_option_type(&function.ret_ty))
     });
     if has_coption_str {
-        out.push_str("%T.COptionStr = type { i64, %T.CStr }\n");
+        module.types.push(NamedType::new(
+            "%T.COptionStr",
+            Type::Struct(vec![Type::I64, Type::named("%T.CStr")]),
+        ));
     }
     if has_coption_list {
-        out.push_str("%T.COptionList = type { i64, %T.CList }\n");
+        module.types.push(NamedType::new(
+            "%T.COptionList",
+            Type::Struct(vec![Type::I64, Type::named("%T.CList")]),
+        ));
     }
     let has_cresult = program.externs.iter().any(|function| {
         function.abi == "C"
@@ -183,7 +206,10 @@ fn emit_mode(program: &mir::Program, mode: Mode, target: Target) -> String {
                 || is_c_abi_scalar_result_type(&function.ret_ty))
     });
     if has_cresult {
-        out.push_str("%T.CResult = type { i64, i64 }\n");
+        module.types.push(NamedType::new(
+            "%T.CResult",
+            Type::Struct(vec![Type::I64, Type::I64]),
+        ));
     }
     let has_cresult_str = program.externs.iter().any(|function| {
         function.abi == "C"
@@ -198,46 +224,41 @@ fn emit_mode(program: &mir::Program, mode: Mode, target: Target) -> String {
                 || is_c_abi_str_result_type(&function.ret_ty))
     });
     if has_cresult_str {
-        out.push_str("%T.CResultStr = type { i64, %T.CStr }\n");
+        module.types.push(NamedType::new(
+            "%T.CResultStr",
+            Type::Struct(vec![Type::I64, Type::named("%T.CStr")]),
+        ));
     }
-    emit_type_defs(&registry, defs, &mut out);
-    out.push('\n');
-    emit_declarations(&mut out);
-    emit_extern_declarations(&mut out, &program.externs, target);
+    emit_type_defs(&registry, defs, &mut module.types);
+    module.runtime_declarations = runtime_declarations();
+    module.extern_declarations = extern_declarations(&program.externs, target);
 
-    if !codegen.strings.is_empty() {
-        out.push('\n');
-        for (index, value) in codegen.strings.iter().enumerate() {
-            let len = value.len();
-            if len == 0 {
-                let _ = writeln!(
-                    out,
-                    "@.str.{index} = private unnamed_addr constant [0 x i8] zeroinitializer, align 1"
-                );
-            } else {
-                let _ = writeln!(
-                    out,
-                    "@.str.{index} = private unnamed_addr constant [{len} x i8] c\"{}\", align 1",
-                    escape_bytes(value)
-                );
-            }
-            let _ = writeln!(
-                out,
-                "@.str.val.{index} = private unnamed_addr constant %T.Str {{ ptr @.str.{index}, i64 {len}, i1 false }}, align 8"
-            );
-        }
+    for (index, value) in codegen.strings.iter().enumerate() {
+        let len = value.len();
+        module.string_globals.push(ir::Global::private_constant(
+            format!("@.str.{index}"),
+            Type::array(len, Type::I8),
+            ir::Const::string_initializer(value.as_bytes()),
+            Some(1),
+        ));
+        module.string_globals.push(ir::Global::private_constant(
+            format!("@.str.val.{index}"),
+            Type::named("%T.Str"),
+            ir::Const::Aggregate(vec![
+                (Type::Ptr, ir::Const::GlobalRef(format!("@.str.{index}"))),
+                (Type::I64, ir::Const::Int(len as i64)),
+                (Type::I1, ir::Const::Bool(false)),
+            ]),
+            Some(8),
+        ));
     }
-
-    if !codegen.traps.is_empty() {
-        out.push('\n');
-        for (index, message) in codegen.traps.iter().enumerate() {
-            let _ = writeln!(
-                out,
-                "@.trap.{index} = private unnamed_addr constant [{} x i8] c\"{}\", align 1",
-                message.len(),
-                escape_bytes(message)
-            );
-        }
+    for (index, message) in codegen.traps.iter().enumerate() {
+        module.trap_globals.push(ir::Global::private_constant(
+            format!("@.trap.{index}"),
+            Type::array(message.len(), Type::I8),
+            ir::Const::CString(message.as_bytes().to_vec()),
+            Some(1),
+        ));
     }
 
     if target == Target::Wasm32 {
@@ -251,75 +272,126 @@ fn emit_mode(program: &mir::Program, mode: Mode, target: Target) -> String {
             .map(|function| function.name.as_str())
             .collect();
         if !exports.is_empty() {
-            out.push('\n');
-            let refs: Vec<String> = exports.iter().map(|name| format!("ptr @{name}")).collect();
-            let _ = writeln!(
-                out,
-                "@llvm.used = appending global [{} x ptr] [{}], section \"llvm.metadata\"",
-                exports.len(),
-                refs.join(", ")
-            );
+            module.used_global = Some(ir::Global::appending_global(
+                "@llvm.used",
+                Type::array(exports.len(), Type::Ptr),
+                ir::Const::Array(
+                    exports
+                        .iter()
+                        .map(|name| (Type::Ptr, ir::Const::GlobalRef(format!("@{name}"))))
+                        .collect(),
+                ),
+                "llvm.metadata",
+            ));
         }
     }
 
-    out.push('\n');
     for ty in &registry.ordered {
         if !defs.is_copy(ty) {
-            out.push_str(&emit_drop_helper(ty, defs, mode));
-            out.push_str(&emit_clone_helper(ty, defs, mode));
+            module.helpers.push(emit_drop_helper(ty, defs, mode));
+            module.helpers.push(emit_clone_helper(ty, defs, mode));
         }
     }
-    out.push('\n');
-    out.push_str(&codegen.code);
+    module.functions = codegen.functions;
     if mode == Mode::Executable {
-        out.push_str("\ndefine i32 @main() {\nentry:\n  call void @snake_fn_main()\n  call void @snake_runtime_finish()\n  ret i32 0\n}\n");
+        let mut main = ir::Function::new("@main", RetType::plain(Type::I32));
+        let mut entry = ir::Block::new("entry");
+        entry.instructions.push(Instruction::call(
+            None,
+            RetType::plain(Type::Void),
+            Value::global("snake_fn_main"),
+            vec![],
+        ));
+        entry.instructions.push(Instruction::call(
+            None,
+            RetType::plain(Type::Void),
+            Value::global("snake_runtime_finish"),
+            vec![],
+        ));
+        entry
+            .instructions
+            .push(Instruction::ret(Type::I32, Some(Value::int(0))));
+        main.blocks.push(entry);
+        module.main = Some(main);
     }
-    out
+    module.print()
 }
 
-fn emit_declarations(out: &mut String) {
-    out.push_str("declare void @snake_print(ptr, i64)\n");
-    out.push_str("declare void @snake_print_int(i64)\n");
-    out.push_str("declare void @snake_print_bool(i8)\n");
-    out.push_str("declare ptr @snake_str_concat(ptr, i64, ptr, i64)\n");
-    out.push_str("declare i8 @snake_str_eq(ptr, i64, ptr, i64)\n");
-    out.push_str("declare ptr @snake_str_clone(ptr, i64)\n");
-    out.push_str("declare ptr @snake_alloc(i64)\n");
-    out.push_str("declare void @snake_free(ptr)\n");
-    out.push_str("declare void @snake_abort(ptr, i64) noreturn\n");
-    out.push_str("declare void @snake_runtime_finish()\n");
-    out.push_str("declare { i64, i1 } @llvm.sadd.with.overflow.i64(i64, i64)\n");
-    out.push_str("declare { i64, i1 } @llvm.ssub.with.overflow.i64(i64, i64)\n");
-    out.push_str("declare { i64, i1 } @llvm.smul.with.overflow.i64(i64, i64)\n");
+fn runtime_declarations() -> Vec<ir::Declaration> {
+    let mut declarations = Vec::new();
+    declarations.push(ir::Declaration::new(
+        "@snake_print",
+        RetType::plain(Type::Void),
+        vec![Param::unnamed(Type::Ptr), Param::unnamed(Type::I64)],
+    ));
+    declarations.push(ir::Declaration::new(
+        "@snake_print_int",
+        RetType::plain(Type::Void),
+        vec![Param::unnamed(Type::I64)],
+    ));
+    declarations.push(ir::Declaration::new(
+        "@snake_print_bool",
+        RetType::plain(Type::Void),
+        vec![Param::unnamed(Type::I8)],
+    ));
+    declarations.push(ir::Declaration::new(
+        "@snake_str_concat",
+        RetType::plain(Type::Ptr),
+        vec![
+            Param::unnamed(Type::Ptr),
+            Param::unnamed(Type::I64),
+            Param::unnamed(Type::Ptr),
+            Param::unnamed(Type::I64),
+        ],
+    ));
+    declarations.push(ir::Declaration::new(
+        "@snake_str_eq",
+        RetType::plain(Type::I8),
+        vec![
+            Param::unnamed(Type::Ptr),
+            Param::unnamed(Type::I64),
+            Param::unnamed(Type::Ptr),
+            Param::unnamed(Type::I64),
+        ],
+    ));
+    declarations.push(ir::Declaration::new(
+        "@snake_str_clone",
+        RetType::plain(Type::Ptr),
+        vec![Param::unnamed(Type::Ptr), Param::unnamed(Type::I64)],
+    ));
+    declarations.push(ir::Declaration::new(
+        "@snake_alloc",
+        RetType::plain(Type::Ptr),
+        vec![Param::unnamed(Type::I64)],
+    ));
+    declarations.push(ir::Declaration::new(
+        "@snake_free",
+        RetType::plain(Type::Void),
+        vec![Param::unnamed(Type::Ptr)],
+    ));
+    declarations.push(ir::Declaration {
+        attrs: vec![ir::FunctionAttr::NoReturn],
+        ..ir::Declaration::new(
+            "@snake_abort",
+            RetType::plain(Type::Void),
+            vec![Param::unnamed(Type::Ptr), Param::unnamed(Type::I64)],
+        )
+    });
+    declarations.push(ir::Declaration::new(
+        "@snake_runtime_finish",
+        RetType::plain(Type::Void),
+        vec![],
+    ));
+    for intrinsic in ["sadd", "ssub", "smul"] {
+        declarations.push(ir::Declaration::new(
+            format!("@llvm.{intrinsic}.with.overflow.i64"),
+            RetType::plain(Type::Struct(vec![Type::I64, Type::I1])),
+            vec![Param::unnamed(Type::I64), Param::unnamed(Type::I64)],
+        ));
+    }
+    declarations
 }
 
-/// True for scalar `Option[Int]`/`Option[Bool]` values with a C ABI mapping
-/// (D100).
-fn is_c_abi_scalar_option_type(ty: &Ty) -> bool {
-    matches!(ty, Ty::Option(inner) if matches!(**inner, Ty::Int | Ty::Bool))
-}
-
-/// True for affine `Option[Str]` values with a C ABI mapping (D101).
-fn is_c_abi_str_option_type(ty: &Ty) -> bool {
-    matches!(ty, Ty::Option(inner) if **inner == Ty::Str)
-}
-
-/// True for affine `Option[List[...]]` values with a C ABI mapping (D102).
-fn is_c_abi_list_option_type(ty: &Ty) -> bool {
-    matches!(ty, Ty::Option(inner) if matches!(**inner, Ty::List(_)))
-}
-
-/// True for affine options carried as 24-byte aggregates (D101, D102).
-fn is_c_abi_large_option_type(ty: &Ty) -> bool {
-    is_c_abi_str_option_type(ty) || is_c_abi_list_option_type(ty)
-}
-
-/// True for any option value with a C ABI mapping (D100, D101, D102).
-fn is_c_abi_option_type(ty: &Ty) -> bool {
-    is_c_abi_scalar_option_type(ty) || is_c_abi_large_option_type(ty)
-}
-
-/// LLVM type for a C-ABI option parameter or return (D100, D101, D102).
 fn cabi_option_llvm(ty: &Ty) -> &'static str {
     if is_c_abi_str_option_type(ty) {
         "%T.COptionStr"
@@ -330,30 +402,6 @@ fn cabi_option_llvm(ty: &Ty) -> &'static str {
     }
 }
 
-/// True for scalar `Result[ok, err]` values where both payloads are `Int` or
-/// `Bool` (D103).
-fn is_c_abi_scalar_result_type(ty: &Ty) -> bool {
-    matches!(ty, Ty::Result(ok, err)
-        if matches!(ok.as_ref(), Ty::Int | Ty::Bool)
-            && matches!(err.as_ref(), Ty::Int | Ty::Bool))
-}
-
-/// True for affine `Result[Str, Str]` values with a C ABI mapping (D104).
-fn is_c_abi_str_result_type(ty: &Ty) -> bool {
-    matches!(ty, Ty::Result(ok, err) if **ok == Ty::Str && **err == Ty::Str)
-}
-
-/// True for affine results carried as 24-byte aggregates (D104).
-fn is_c_abi_large_result_type(ty: &Ty) -> bool {
-    is_c_abi_str_result_type(ty)
-}
-
-/// True for any result value with a C ABI mapping (D103, D104).
-fn is_c_abi_result_type(ty: &Ty) -> bool {
-    is_c_abi_scalar_result_type(ty) || is_c_abi_str_result_type(ty)
-}
-
-/// LLVM type for a C-ABI result parameter or return (D103, D104).
 fn cabi_result_llvm(ty: &Ty) -> &'static str {
     if is_c_abi_str_result_type(ty) {
         "%T.CResultStr"
@@ -362,8 +410,6 @@ fn cabi_result_llvm(ty: &Ty) -> &'static str {
     }
 }
 
-/// LLVM type for a C-ABI aggregate carried by memory on the native SysV ABI
-/// (D101, D102, D104).
 fn cabi_large_value_llvm(ty: &Ty) -> Option<&'static str> {
     if is_c_abi_large_option_type(ty) {
         Some(cabi_option_llvm(ty))
@@ -374,54 +420,46 @@ fn cabi_large_value_llvm(ty: &Ty) -> Option<&'static str> {
     }
 }
 
-fn extern_ret_llvm(ty: &Ty) -> String {
+fn extern_ret_type(ty: &Ty) -> RetType {
     match ty {
-        Ty::Int => "i64".to_string(),
-        Ty::Bool => "zeroext i1".to_string(),
-        Ty::Str => "%T.CStr".to_string(),
-        Ty::List(_) => "%T.CList".to_string(),
-        Ty::Option(_) => cabi_option_llvm(ty).to_string(),
-        Ty::Result(_, _) => cabi_result_llvm(ty).to_string(),
-        Ty::None => "void".to_string(),
+        Ty::Int => RetType::plain(Type::I64),
+        Ty::Bool => RetType::zeroext_i1(),
+        Ty::Str => RetType::plain(Type::named("%T.CStr")),
+        Ty::List(_) => RetType::plain(Type::named("%T.CList")),
+        Ty::Option(_) => RetType::plain(Type::from(cabi_option_llvm(ty))),
+        Ty::Result(_, _) => RetType::plain(Type::from(cabi_result_llvm(ty))),
+        Ty::None => RetType::plain(Type::Void),
         _ => unreachable!("resolver restricts extern return types"),
     }
 }
 
-fn extern_param_llvm(ty: &Ty) -> String {
-    match ty {
-        Ty::Int => "i64".to_string(),
-        Ty::Bool => "i1 zeroext".to_string(),
-        Ty::Str => "%T.CStr".to_string(),
-        Ty::List(_) => "%T.CList".to_string(),
-        Ty::Option(_) => cabi_option_llvm(ty).to_string(),
-        Ty::Result(_, _) => cabi_result_llvm(ty).to_string(),
-        _ => unreachable!("resolver restricts extern parameter types"),
-    }
+fn extern_ret_llvm(ty: &Ty) -> String {
+    extern_ret_type(ty).to_string()
 }
 
-/// Parameter type entries for an ABI declaration.
-///
-/// C maps `Str` to a single `%T.CStr` aggregate; the measured native Rust ABI
-/// (rustc 1.96.0, x86-64 Linux) lowers `&str` to two separate arguments
-/// (`ptr`, `i64`) (D026).
-fn extern_param_entries(abi: &str, ty: &Ty) -> Vec<String> {
+fn extern_params(abi: &str, ty: &Ty) -> Vec<Param> {
     match abi {
-        "C" => vec![extern_param_llvm(ty)],
+        "C" => match ty {
+            Ty::Int => vec![Param::unnamed(Type::I64)],
+            Ty::Bool => vec![Param::unnamed(Type::I1).zeroext()],
+            Ty::Str => vec![Param::unnamed(Type::named("%T.CStr"))],
+            Ty::List(_) => vec![Param::unnamed(Type::named("%T.CList"))],
+            Ty::Option(_) => vec![Param::unnamed(Type::from(cabi_option_llvm(ty)))],
+            Ty::Result(_, _) => vec![Param::unnamed(Type::from(cabi_result_llvm(ty)))],
+            _ => unreachable!("resolver restricts extern parameter types"),
+        },
         "Rust" => match ty {
-            Ty::Int => vec!["i64".to_string()],
-            Ty::Bool => vec!["i1 zeroext".to_string()],
-            Ty::Str => vec!["ptr".to_string(), "i64".to_string()],
+            Ty::Int => vec![Param::unnamed(Type::I64)],
+            Ty::Bool => vec![Param::unnamed(Type::I1).zeroext()],
+            Ty::Str => vec![Param::unnamed(Type::Ptr), Param::unnamed(Type::I64)],
             _ => unreachable!("resolver restricts Rust ABI parameter types"),
         },
         _ => unreachable!("resolver restricts extern ABIs"),
     }
 }
 
-fn emit_extern_declarations(out: &mut String, externs: &[mir::ExternFunction], target: Target) {
-    if externs.is_empty() {
-        return;
-    }
-    out.push('\n');
+fn extern_declarations(externs: &[mir::ExternFunction], target: Target) -> Vec<ir::Declaration> {
+    let mut declarations = Vec::new();
     for function in externs {
         let abi = function.abi.as_str();
         // On the native SysV ABI a 24-byte affine option aggregate
@@ -433,31 +471,31 @@ fn emit_extern_declarations(out: &mut String, externs: &[mir::ExternFunction], t
             && abi == "C"
             && cabi_large_value_llvm(&function.ret_ty).is_some();
         let ret = if native_large_ret {
-            "void".to_string()
+            RetType::plain(Type::Void)
         } else {
-            extern_ret_llvm(&function.ret_ty)
+            extern_ret_type(&function.ret_ty)
         };
         let mut params = Vec::new();
         if native_large_ret {
-            let ty = cabi_large_value_llvm(&function.ret_ty).unwrap();
-            params.push(format!("ptr sret({ty}) align 8"));
+            let ty = Type::from(cabi_large_value_llvm(&function.ret_ty).unwrap());
+            params.push(Param::sret(ty));
         }
         for ty in &function.params {
             if target == Target::Native && abi == "C" {
                 if let Some(cabi_ty) = cabi_large_value_llvm(ty) {
-                    params.push(format!("ptr byval({cabi_ty}) align 8"));
+                    params.push(Param::byval(Type::from(cabi_ty)));
                     continue;
                 }
             }
-            params.extend(extern_param_entries(abi, ty));
+            params.extend(extern_params(abi, ty));
         }
-        let _ = writeln!(
-            out,
-            "declare {ret} @{}({})",
-            function.name,
-            params.join(", ")
-        );
+        declarations.push(ir::Declaration::new(
+            format!("@{}", function.name),
+            ret,
+            params,
+        ));
     }
+    declarations
 }
 
 struct Registry {
@@ -583,35 +621,56 @@ fn order_type(
     }
 }
 
-fn emit_type_defs(registry: &Registry, defs: TypeDefs<'_>, out: &mut String) {
+fn emit_type_defs(registry: &Registry, defs: TypeDefs<'_>, out: &mut Vec<NamedType>) {
     let _ = registry.types.len();
     for ty in &registry.ordered {
         match ty {
             Ty::List(_) => {
-                let _ = writeln!(out, "{} = type {{ ptr, i64 }}", llvm_ty_name(ty));
+                out.push(NamedType::new(
+                    llvm_ty_name(ty),
+                    Type::Struct(vec![Type::Ptr, Type::I64]),
+                ));
             }
             Ty::Option(inner) => {
                 let key = ty_key(ty);
-                let inner_ll = llvm_ty_name(inner);
-                let _ = writeln!(out, "%T.P_{key}_0 = type {{ {inner_ll} }}");
-                let _ = writeln!(out, "%T.P_{key}_1 = type {{}}");
-                let _ = writeln!(
-                    out,
-                    "{} = type {{ i64, %T.P_{key}_0, %T.P_{key}_1 }}",
-                    llvm_ty_name(ty)
-                );
+                let inner_ll = snake_type(inner);
+                out.push(NamedType::new(
+                    format!("%T.P_{key}_0"),
+                    Type::Struct(vec![inner_ll]),
+                ));
+                out.push(NamedType::new(
+                    format!("%T.P_{key}_1"),
+                    Type::Struct(vec![]),
+                ));
+                out.push(NamedType::new(
+                    llvm_ty_name(ty),
+                    Type::Struct(vec![
+                        Type::I64,
+                        Type::named(format!("%T.P_{key}_0")),
+                        Type::named(format!("%T.P_{key}_1")),
+                    ]),
+                ));
             }
             Ty::Result(ok, err) => {
                 let key = ty_key(ty);
-                let ok_ll = llvm_ty_name(ok);
-                let err_ll = llvm_ty_name(err);
-                let _ = writeln!(out, "%T.P_{key}_0 = type {{ {ok_ll} }}");
-                let _ = writeln!(out, "%T.P_{key}_1 = type {{ {err_ll} }}");
-                let _ = writeln!(
-                    out,
-                    "{} = type {{ i64, %T.P_{key}_0, %T.P_{key}_1 }}",
-                    llvm_ty_name(ty)
-                );
+                let ok_ll = snake_type(ok);
+                let err_ll = snake_type(err);
+                out.push(NamedType::new(
+                    format!("%T.P_{key}_0"),
+                    Type::Struct(vec![ok_ll]),
+                ));
+                out.push(NamedType::new(
+                    format!("%T.P_{key}_1"),
+                    Type::Struct(vec![err_ll]),
+                ));
+                out.push(NamedType::new(
+                    llvm_ty_name(ty),
+                    Type::Struct(vec![
+                        Type::I64,
+                        Type::named(format!("%T.P_{key}_0")),
+                        Type::named(format!("%T.P_{key}_1")),
+                    ]),
+                ));
             }
             Ty::Struct(name) => {
                 let fields = defs
@@ -619,30 +678,29 @@ fn emit_type_defs(registry: &Registry, defs: TypeDefs<'_>, out: &mut String) {
                     .map(|d| {
                         d.fields
                             .iter()
-                            .map(|f| llvm_ty_name(&f.ty))
+                            .map(|f| snake_type(&f.ty))
                             .collect::<Vec<_>>()
-                            .join(", ")
                     })
                     .unwrap_or_default();
-                let _ = writeln!(out, "{} = type {{ {fields} }}", llvm_ty_name(ty));
+                out.push(NamedType::new(llvm_ty_name(ty), Type::Struct(fields)));
             }
             Ty::Enum(name) => {
                 let key = ty_key(ty);
                 let variants = defs.variants(ty).unwrap_or_default();
                 for (index, (_, fields)) in variants.iter().enumerate() {
-                    let fields_ll = fields
-                        .iter()
-                        .map(llvm_ty_name)
-                        .collect::<Vec<_>>()
-                        .join(", ");
-                    let _ = writeln!(out, "%T.P_{key}_{index} = type {{ {fields_ll} }}");
+                    let fields_ll = fields.iter().map(snake_type).collect::<Vec<_>>();
+                    out.push(NamedType::new(
+                        format!("%T.P_{key}_{index}"),
+                        Type::Struct(fields_ll),
+                    ));
                 }
                 let payloads = (0..variants.len())
-                    .map(|i| format!("%T.P_{key}_{i}"))
-                    .collect::<Vec<_>>()
-                    .join(", ");
-                let _ = writeln!(out, "{} = type {{ i64, {payloads} }}", llvm_ty_name(ty));
-                let _ = name;
+                    .map(|i| Type::named(format!("%T.P_{key}_{i}")))
+                    .collect::<Vec<_>>();
+                let mut fields = vec![Type::I64];
+                fields.extend(payloads);
+                debug_assert!(!name.is_empty());
+                out.push(NamedType::new(llvm_ty_name(ty), Type::Struct(fields)));
             }
             Ty::Int | Ty::Bool | Ty::Str | Ty::None => {}
         }
@@ -650,15 +708,20 @@ fn emit_type_defs(registry: &Registry, defs: TypeDefs<'_>, out: &mut String) {
 }
 
 struct HelperBuilder {
-    code: String,
+    function: ir::Function,
     temp: u64,
     label: u64,
 }
 
 impl HelperBuilder {
-    fn new() -> Self {
+    fn new(name: String, ret: ir::RetType, param_ty: ir::Type, mode: Mode) -> Self {
+        let mut function = ir::Function::new(name, ret);
+        if mode == Mode::Library {
+            function.linkage = ir::Linkage::Internal;
+        }
+        function.params.push(ir::Param::named(param_ty, "%v"));
         Self {
-            code: String::new(),
+            function,
             temp: 0,
             label: 0,
         }
@@ -673,264 +736,438 @@ impl HelperBuilder {
         self.label += 1;
         format!("{prefix}{n}")
     }
-    fn ins(&mut self, instruction: &str) {
-        self.code.push_str("  ");
-        self.code.push_str(instruction);
-        self.code.push('\n');
+    fn ins(&mut self, instruction: ir::Instruction) {
+        self.function
+            .blocks
+            .last_mut()
+            .expect("helper instruction outside block")
+            .instructions
+            .push(instruction);
     }
     fn begin(&mut self, label: &str) {
-        let _ = writeln!(self.code, "{label}:");
+        self.function.blocks.push(ir::Block::new(label));
+    }
+    fn finish(self) -> ir::Function {
+        self.function
     }
 }
 
-fn emit_drop_helper(ty: &Ty, defs: TypeDefs<'_>, mode: Mode) -> String {
+fn snake_type(ty: &Ty) -> ir::Type {
+    ir::Type::from(llvm_ty_name(ty))
+}
+
+fn emit_drop_helper(ty: &Ty, defs: TypeDefs<'_>, mode: Mode) -> ir::Function {
     let key = ty_key(ty);
-    let ty_ll = llvm_ty_name(ty);
-    let linkage = if mode == Mode::Library {
-        "internal "
-    } else {
-        ""
-    };
-    let mut b = HelperBuilder::new();
-    let _ = writeln!(
-        b.code,
-        "define {linkage}void @snake_drop_{key}({ty_ll} %v) {{"
+    let ty_ll = snake_type(ty);
+    let mut b = HelperBuilder::new(
+        format!("@snake_drop_{key}"),
+        ir::RetType::plain(ir::Type::Void),
+        ty_ll.clone(),
+        mode,
     );
     b.begin("entry");
     match ty {
         Ty::Str => {
             let owned = b.temp();
-            b.ins(&format!("{owned} = extractvalue %T.Str %v, 2"));
+            b.ins(ir::Instruction::extract_value(
+                owned.clone(),
+                ir::Type::named("%T.Str"),
+                Value::local("%v"),
+                2,
+            ));
             let yes = b.label("owned");
             let done = b.label("done");
-            b.ins(&format!("br i1 {owned}, label %{yes}, label %{done}"));
+            b.ins(ir::Instruction::cond_br(owned, yes.clone(), done.clone()));
             b.begin(&yes);
             let ptr = b.temp();
-            b.ins(&format!("{ptr} = extractvalue %T.Str %v, 0"));
-            b.ins(&format!("call void @snake_free(ptr {ptr})"));
-            b.ins(&format!("br label %{done}"));
+            b.ins(ir::Instruction::extract_value(
+                ptr.clone(),
+                ir::Type::named("%T.Str"),
+                Value::local("%v"),
+                0,
+            ));
+            b.ins(ir::Instruction::call(
+                None,
+                ir::RetType::plain(ir::Type::Void),
+                Value::global("snake_free"),
+                vec![ir::CallArg::new(ir::Type::Ptr, ptr)],
+            ));
+            b.ins(ir::Instruction::br(done.clone()));
             b.begin(&done);
-            b.ins("ret void");
+            b.ins(ir::Instruction::ret(ir::Type::Void, None));
         }
         Ty::List(inner) => {
             let ptr = b.temp();
-            b.ins(&format!("{ptr} = extractvalue {ty_ll} %v, 0"));
+            b.ins(ir::Instruction::extract_value(
+                ptr.clone(),
+                ty_ll.clone(),
+                Value::local("%v"),
+                0,
+            ));
             if defs.is_copy(inner) {
-                b.ins(&format!("call void @snake_free(ptr {ptr})"));
-                b.ins("ret void");
+                b.ins(ir::Instruction::call(
+                    None,
+                    ir::RetType::plain(ir::Type::Void),
+                    Value::global("snake_free"),
+                    vec![ir::CallArg::new(ir::Type::Ptr, ptr)],
+                ));
+                b.ins(ir::Instruction::ret(ir::Type::Void, None));
             } else {
                 let len = b.temp();
-                b.ins(&format!("{len} = extractvalue {ty_ll} %v, 1"));
+                b.ins(ir::Instruction::extract_value(
+                    len.clone(),
+                    ty_ll.clone(),
+                    Value::local("%v"),
+                    1,
+                ));
                 let idx = b.temp();
-                b.ins(&format!("{idx} = alloca i64"));
-                b.ins(&format!("store i64 0, ptr {idx}"));
+                b.ins(ir::Instruction::alloca(idx.clone(), ir::Type::I64));
+                b.ins(ir::Instruction::store(
+                    ir::Type::I64,
+                    Value::int(0),
+                    idx.clone(),
+                ));
                 let loop_label = b.label("loop");
-                b.ins(&format!("br label %{loop_label}"));
+                b.ins(ir::Instruction::br(loop_label.clone()));
                 b.begin(&loop_label);
                 let i = b.temp();
-                b.ins(&format!("{i} = load i64, ptr {idx}"));
+                b.ins(ir::Instruction::load(i.clone(), ir::Type::I64, idx.clone()));
                 let cond = b.temp();
-                b.ins(&format!("{cond} = icmp slt i64 {i}, {len}"));
+                b.ins(ir::Instruction::icmp(
+                    cond.clone(),
+                    ir::CmpPred::Slt,
+                    ir::Type::I64,
+                    i.clone(),
+                    len,
+                ));
                 let body = b.label("body");
                 let done = b.label("done");
-                b.ins(&format!("br i1 {cond}, label %{body}, label %{done}"));
+                b.ins(ir::Instruction::cond_br(cond, body.clone(), done.clone()));
                 b.begin(&body);
-                let elem_ll = llvm_ty_name(inner);
+                let elem_ll = snake_type(inner);
                 let ep = b.temp();
-                b.ins(&format!(
-                    "{ep} = getelementptr {elem_ll}, ptr {ptr}, i64 {i}"
+                b.ins(ir::Instruction::gep(
+                    ep.clone(),
+                    elem_ll.clone(),
+                    ptr.clone(),
+                    vec![(ir::Type::I64, Value::from(i.clone()))],
                 ));
                 let elem = b.temp();
-                b.ins(&format!("{elem} = load {elem_ll}, ptr {ep}"));
-                b.ins(&format!(
-                    "call void @snake_drop_{}({elem_ll} {elem})",
-                    ty_key(inner)
+                b.ins(ir::Instruction::load(elem.clone(), elem_ll.clone(), ep));
+                b.ins(ir::Instruction::call(
+                    None,
+                    ir::RetType::plain(ir::Type::Void),
+                    Value::global(format!("@snake_drop_{}", ty_key(inner))),
+                    vec![ir::CallArg::new(elem_ll, elem)],
                 ));
                 let next = b.temp();
-                b.ins(&format!("{next} = add i64 {i}, 1"));
-                b.ins(&format!("store i64 {next}, ptr {idx}"));
-                b.ins(&format!("br label %{loop_label}"));
+                b.ins(ir::Instruction::binary(
+                    next.clone(),
+                    ir::BinaryOp::Add,
+                    ir::Type::I64,
+                    i,
+                    Value::int(1),
+                ));
+                b.ins(ir::Instruction::store(ir::Type::I64, next, idx.clone()));
+                b.ins(ir::Instruction::br(loop_label));
                 b.begin(&done);
-                b.ins(&format!("call void @snake_free(ptr {ptr})"));
-                b.ins("ret void");
+                b.ins(ir::Instruction::call(
+                    None,
+                    ir::RetType::plain(ir::Type::Void),
+                    Value::global("snake_free"),
+                    vec![ir::CallArg::new(ir::Type::Ptr, ptr)],
+                ));
+                b.ins(ir::Instruction::ret(ir::Type::Void, None));
             }
         }
         Ty::Struct(name) => {
             if let Some(def) = defs.struct_def(name) {
                 for (index, field) in def.fields.iter().enumerate() {
                     if !defs.is_copy(&field.ty) {
-                        let field_ll = llvm_ty_name(&field.ty);
+                        let field_ll = snake_type(&field.ty);
                         let fv = b.temp();
-                        b.ins(&format!("{fv} = extractvalue {ty_ll} %v, {index}"));
-                        b.ins(&format!(
-                            "call void @snake_drop_{}({field_ll} {fv})",
-                            ty_key(&field.ty)
+                        b.ins(ir::Instruction::extract_value(
+                            fv.clone(),
+                            ty_ll.clone(),
+                            Value::local("%v"),
+                            index as u32,
+                        ));
+                        b.ins(ir::Instruction::call(
+                            None,
+                            ir::RetType::plain(ir::Type::Void),
+                            Value::global(format!("@snake_drop_{}", ty_key(&field.ty))),
+                            vec![ir::CallArg::new(field_ll, fv)],
                         ));
                     }
                 }
             }
-            b.ins("ret void");
+            b.ins(ir::Instruction::ret(ir::Type::Void, None));
         }
         Ty::Option(_) | Ty::Result(_, _) | Ty::Enum(_) => {
             let variants = defs.variants(ty).unwrap_or_default();
             let tag = b.temp();
-            b.ins(&format!("{tag} = extractvalue {ty_ll} %v, 0"));
+            b.ins(ir::Instruction::extract_value(
+                tag.clone(),
+                ty_ll.clone(),
+                Value::local("%v"),
+                0,
+            ));
             let done = b.label("done");
             let last = variants.len().saturating_sub(1);
             for (index, (_, fields)) in variants.iter().enumerate() {
                 let case = b.label("case");
                 if index < last {
                     let cmp = b.temp();
-                    b.ins(&format!("{cmp} = icmp eq i64 {tag}, {index}"));
+                    b.ins(ir::Instruction::icmp(
+                        cmp.clone(),
+                        ir::CmpPred::Eq,
+                        ir::Type::I64,
+                        tag.clone(),
+                        Value::from(index.clone()),
+                    ));
                     let next = b.label("next");
-                    b.ins(&format!("br i1 {cmp}, label %{case}, label %{next}"));
+                    b.ins(ir::Instruction::cond_br(cmp, case.clone(), next.clone()));
                     b.begin(&case);
                     emit_enum_drop_fields(&mut b, ty, &ty_ll, index, fields, defs);
-                    b.ins(&format!("br label %{done}"));
+                    b.ins(ir::Instruction::br(done.clone()));
                     b.begin(&next);
                 } else {
-                    b.ins(&format!("br label %{case}"));
+                    b.ins(ir::Instruction::br(case.clone()));
                     b.begin(&case);
                     emit_enum_drop_fields(&mut b, ty, &ty_ll, index, fields, defs);
-                    b.ins(&format!("br label %{done}"));
+                    b.ins(ir::Instruction::br(done.clone()));
                 }
             }
             b.begin(&done);
-            b.ins("ret void");
+            b.ins(ir::Instruction::ret(ir::Type::Void, None));
         }
         Ty::Int | Ty::Bool | Ty::None => {
-            b.ins("ret void");
+            b.ins(ir::Instruction::ret(ir::Type::Void, None));
         }
     }
-    b.code.push_str("}\n");
-    b.code
+    b.finish()
 }
 
 fn emit_enum_drop_fields(
     b: &mut HelperBuilder,
     ty: &Ty,
-    ty_ll: &str,
+    ty_ll: &ir::Type,
     variant: usize,
     fields: &[Ty],
     defs: TypeDefs<'_>,
 ) {
     let key = ty_key(ty);
-    let payload_ll = format!("%T.P_{key}_{variant}");
+    let payload_ll = ir::Type::named(format!("%T.P_{key}_{variant}"));
     let payload = b.temp();
-    b.ins(&format!(
-        "{payload} = extractvalue {ty_ll} %v, {}",
-        variant + 1
+    b.ins(ir::Instruction::extract_value(
+        payload.clone(),
+        ty_ll.clone(),
+        Value::local("%v"),
+        (variant + 1) as u32,
     ));
     for (index, field_ty) in fields.iter().enumerate() {
         if !defs.is_copy(field_ty) {
-            let field_ll = llvm_ty_name(field_ty);
+            let field_ll = snake_type(field_ty);
             let fv = b.temp();
-            b.ins(&format!(
-                "{fv} = extractvalue {payload_ll} {payload}, {index}"
+            b.ins(ir::Instruction::extract_value(
+                fv.clone(),
+                payload_ll.clone(),
+                payload.clone(),
+                index as u32,
             ));
-            b.ins(&format!(
-                "call void @snake_drop_{}({field_ll} {fv})",
-                ty_key(field_ty)
+            b.ins(ir::Instruction::call(
+                None,
+                ir::RetType::plain(ir::Type::Void),
+                Value::global(format!("@snake_drop_{}", ty_key(field_ty))),
+                vec![ir::CallArg::new(field_ll, fv)],
             ));
         }
     }
 }
 
-fn emit_clone_helper(ty: &Ty, defs: TypeDefs<'_>, mode: Mode) -> String {
+fn emit_clone_helper(ty: &Ty, defs: TypeDefs<'_>, mode: Mode) -> ir::Function {
     let key = ty_key(ty);
-    let ty_ll = llvm_ty_name(ty);
-    let linkage = if mode == Mode::Library {
-        "internal "
-    } else {
-        ""
-    };
-    let mut b = HelperBuilder::new();
-    let _ = writeln!(
-        b.code,
-        "define {linkage}{ty_ll} @snake_clone_{key}({ty_ll} %v) {{"
+    let ty_ll = snake_type(ty);
+    let mut b = HelperBuilder::new(
+        format!("@snake_clone_{key}"),
+        ir::RetType::plain(ty_ll.clone()),
+        ty_ll.clone(),
+        mode,
     );
     b.begin("entry");
     match ty {
         Ty::Str => {
             let ptr = b.temp();
-            b.ins(&format!("{ptr} = extractvalue %T.Str %v, 0"));
+            b.ins(ir::Instruction::extract_value(
+                ptr.clone(),
+                ir::Type::named("%T.Str"),
+                Value::local("%v"),
+                0,
+            ));
             let len = b.temp();
-            b.ins(&format!("{len} = extractvalue %T.Str %v, 1"));
+            b.ins(ir::Instruction::extract_value(
+                len.clone(),
+                ir::Type::named("%T.Str"),
+                Value::local("%v"),
+                1,
+            ));
             let new_ptr = b.temp();
-            b.ins(&format!(
-                "{new_ptr} = call ptr @snake_str_clone(ptr {ptr}, i64 {len})"
+            b.ins(ir::Instruction::call(
+                Some(new_ptr.clone()),
+                ir::RetType::plain(ir::Type::Ptr),
+                Value::global("snake_str_clone"),
+                vec![
+                    ir::CallArg::new(ir::Type::Ptr, ptr),
+                    ir::CallArg::new(ir::Type::I64, len.clone()),
+                ],
             ));
             let s0 = b.temp();
-            b.ins(&format!(
-                "{s0} = insertvalue %T.Str undef, ptr {new_ptr}, 0"
+            b.ins(ir::Instruction::insert_value(
+                s0.clone(),
+                ir::Type::named("%T.Str"),
+                Value::Undef,
+                ir::Type::Ptr,
+                new_ptr,
+                0,
             ));
             let s1 = b.temp();
-            b.ins(&format!("{s1} = insertvalue %T.Str {s0}, i64 {len}, 1"));
+            b.ins(ir::Instruction::insert_value(
+                s1.clone(),
+                ir::Type::named("%T.Str"),
+                s0,
+                ir::Type::I64,
+                len,
+                1,
+            ));
             let s2 = b.temp();
-            b.ins(&format!("{s2} = insertvalue %T.Str {s1}, i1 true, 2"));
-            b.ins(&format!("ret %T.Str {s2}"));
+            b.ins(ir::Instruction::insert_value(
+                s2.clone(),
+                ir::Type::named("%T.Str"),
+                s1,
+                ir::Type::I1,
+                Value::bool(true),
+                2,
+            ));
+            b.ins(ir::Instruction::ret(
+                ir::Type::named("%T.Str"),
+                Some(Value::from(s2)),
+            ));
         }
         Ty::List(inner) => {
-            let elem_ll = llvm_ty_name(inner);
+            let elem_ll = snake_type(inner);
             let ptr = b.temp();
-            b.ins(&format!("{ptr} = extractvalue {ty_ll} %v, 0"));
+            b.ins(ir::Instruction::extract_value(
+                ptr.clone(),
+                ty_ll.clone(),
+                Value::local("%v"),
+                0,
+            ));
             let len = b.temp();
-            b.ins(&format!("{len} = extractvalue {ty_ll} %v, 1"));
+            b.ins(ir::Instruction::extract_value(
+                len.clone(),
+                ty_ll.clone(),
+                Value::local("%v"),
+                1,
+            ));
             let sz_ptr = b.temp();
-            b.ins(&format!(
-                "{sz_ptr} = getelementptr {elem_ll}, ptr null, i64 {len}"
+            b.ins(ir::Instruction::gep(
+                sz_ptr.clone(),
+                elem_ll.clone(),
+                Value::Null,
+                vec![(ir::Type::I64, Value::from(len.clone()))],
             ));
             let sz = b.temp();
-            b.ins(&format!("{sz} = ptrtoint ptr {sz_ptr} to i64"));
+            b.ins(ir::Instruction::ptrtoint(sz.clone(), sz_ptr, ir::Type::I64));
             let new_ptr = b.temp();
-            b.ins(&format!("{new_ptr} = call ptr @snake_alloc(i64 {sz})"));
+            b.ins(ir::Instruction::call(
+                Some(new_ptr.clone()),
+                ir::RetType::plain(ir::Type::Ptr),
+                Value::global("snake_alloc"),
+                vec![ir::CallArg::new(ir::Type::I64, sz)],
+            ));
             let idx = b.temp();
-            b.ins(&format!("{idx} = alloca i64"));
-            b.ins(&format!("store i64 0, ptr {idx}"));
+            b.ins(ir::Instruction::alloca(idx.clone(), ir::Type::I64));
+            b.ins(ir::Instruction::store(
+                ir::Type::I64,
+                Value::int(0),
+                idx.clone(),
+            ));
             let loop_label = b.label("loop");
-            b.ins(&format!("br label %{loop_label}"));
+            b.ins(ir::Instruction::br(loop_label.clone()));
             b.begin(&loop_label);
             let i = b.temp();
-            b.ins(&format!("{i} = load i64, ptr {idx}"));
+            b.ins(ir::Instruction::load(i.clone(), ir::Type::I64, idx.clone()));
             let cond = b.temp();
-            b.ins(&format!("{cond} = icmp slt i64 {i}, {len}"));
+            b.ins(ir::Instruction::icmp(
+                cond.clone(),
+                ir::CmpPred::Slt,
+                ir::Type::I64,
+                i.clone(),
+                len.clone(),
+            ));
             let body = b.label("body");
             let done = b.label("done");
-            b.ins(&format!("br i1 {cond}, label %{body}, label %{done}"));
+            b.ins(ir::Instruction::cond_br(cond, body.clone(), done.clone()));
             b.begin(&body);
             let src = b.temp();
-            b.ins(&format!(
-                "{src} = getelementptr {elem_ll}, ptr {ptr}, i64 {i}"
+            b.ins(ir::Instruction::gep(
+                src.clone(),
+                elem_ll.clone(),
+                ptr.clone(),
+                vec![(ir::Type::I64, Value::from(i.clone()))],
             ));
             let elem = b.temp();
-            b.ins(&format!("{elem} = load {elem_ll}, ptr {src}"));
+            b.ins(ir::Instruction::load(elem.clone(), elem_ll.clone(), src));
             let cloned = if defs.is_copy(inner) {
                 elem.clone()
             } else {
                 let c = b.temp();
-                b.ins(&format!(
-                    "{c} = call {elem_ll} @snake_clone_{}({elem_ll} {elem})",
-                    ty_key(inner)
+                b.ins(ir::Instruction::call(
+                    Some(c.clone()),
+                    ir::RetType::plain(elem_ll.clone()),
+                    Value::global(format!("@snake_clone_{}", ty_key(inner))),
+                    vec![ir::CallArg::new(elem_ll.clone(), elem)],
                 ));
                 c
             };
             let dst = b.temp();
-            b.ins(&format!(
-                "{dst} = getelementptr {elem_ll}, ptr {new_ptr}, i64 {i}"
+            b.ins(ir::Instruction::gep(
+                dst.clone(),
+                elem_ll.clone(),
+                new_ptr.clone(),
+                vec![(ir::Type::I64, Value::from(i.clone()))],
             ));
-            b.ins(&format!("store {elem_ll} {cloned}, ptr {dst}"));
+            b.ins(ir::Instruction::store(elem_ll, cloned, dst));
             let next = b.temp();
-            b.ins(&format!("{next} = add i64 {i}, 1"));
-            b.ins(&format!("store i64 {next}, ptr {idx}"));
-            b.ins(&format!("br label %{loop_label}"));
+            b.ins(ir::Instruction::binary(
+                next.clone(),
+                ir::BinaryOp::Add,
+                ir::Type::I64,
+                i,
+                Value::int(1),
+            ));
+            b.ins(ir::Instruction::store(ir::Type::I64, next, idx.clone()));
+            b.ins(ir::Instruction::br(loop_label));
             b.begin(&done);
             let r0 = b.temp();
-            b.ins(&format!(
-                "{r0} = insertvalue {ty_ll} undef, ptr {new_ptr}, 0"
+            b.ins(ir::Instruction::insert_value(
+                r0.clone(),
+                ty_ll.clone(),
+                Value::Undef,
+                ir::Type::Ptr,
+                new_ptr,
+                0,
             ));
             let r1 = b.temp();
-            b.ins(&format!("{r1} = insertvalue {ty_ll} {r0}, i64 {len}, 1"));
-            b.ins(&format!("ret {ty_ll} {r1}"));
+            b.ins(ir::Instruction::insert_value(
+                r1.clone(),
+                ty_ll.clone(),
+                r0,
+                ir::Type::I64,
+                len,
+                1,
+            ));
+            b.ins(ir::Instruction::ret(ty_ll.clone(), Some(Value::from(r1))));
         }
         Ty::Struct(name) => {
             let fields = defs
@@ -939,133 +1176,184 @@ fn emit_clone_helper(ty: &Ty, defs: TypeDefs<'_>, mode: Mode) -> String {
                 .unwrap_or_default();
             let mut current: Option<String> = None;
             for (index, field) in fields.iter().enumerate() {
-                let field_ll = llvm_ty_name(&field.ty);
+                let field_ll = snake_type(&field.ty);
                 let fv = b.temp();
-                b.ins(&format!("{fv} = extractvalue {ty_ll} %v, {index}"));
+                b.ins(ir::Instruction::extract_value(
+                    fv.clone(),
+                    ty_ll.clone(),
+                    Value::local("%v"),
+                    index as u32,
+                ));
                 let cloned = if defs.is_copy(&field.ty) {
                     fv
                 } else {
                     let c = b.temp();
-                    b.ins(&format!(
-                        "{c} = call {field_ll} @snake_clone_{}({field_ll} {fv})",
-                        ty_key(&field.ty)
+                    b.ins(ir::Instruction::call(
+                        Some(c.clone()),
+                        ir::RetType::plain(field_ll.clone()),
+                        Value::global(format!("@snake_clone_{}", ty_key(&field.ty))),
+                        vec![ir::CallArg::new(field_ll.clone(), fv)],
                     ));
                     c
                 };
                 let next = b.temp();
-                match &current {
-                    None => b.ins(&format!(
-                        "{next} = insertvalue {ty_ll} undef, {field_ll} {cloned}, {index}"
-                    )),
-                    Some(prev) => b.ins(&format!(
-                        "{next} = insertvalue {ty_ll} {prev}, {field_ll} {cloned}, {index}"
-                    )),
-                }
+                let aggregate = current.clone().map(Value::from).unwrap_or(Value::Undef);
+                b.ins(ir::Instruction::insert_value(
+                    next.clone(),
+                    ty_ll.clone(),
+                    aggregate,
+                    field_ll,
+                    cloned,
+                    index as u32,
+                ));
                 current = Some(next);
             }
             let result = current.unwrap_or_else(|| "undef".to_string());
-            b.ins(&format!("ret {ty_ll} {result}"));
+            b.ins(ir::Instruction::ret(
+                ty_ll.clone(),
+                Some(Value::from(result)),
+            ));
         }
         Ty::Option(_) | Ty::Result(_, _) | Ty::Enum(_) => {
             let variants = defs.variants(ty).unwrap_or_default();
             let out = b.temp();
-            b.ins(&format!("{out} = alloca {ty_ll}"));
+            b.ins(ir::Instruction::alloca(out.clone(), ty_ll.clone()));
             let tag = b.temp();
-            b.ins(&format!("{tag} = extractvalue {ty_ll} %v, 0"));
+            b.ins(ir::Instruction::extract_value(
+                tag.clone(),
+                ty_ll.clone(),
+                Value::local("%v"),
+                0,
+            ));
             let done = b.label("done");
             let last = variants.len().saturating_sub(1);
             for (index, (_, fields)) in variants.iter().enumerate() {
                 let case = b.label("case");
                 if index < last {
                     let cmp = b.temp();
-                    b.ins(&format!("{cmp} = icmp eq i64 {tag}, {index}"));
+                    b.ins(ir::Instruction::icmp(
+                        cmp.clone(),
+                        ir::CmpPred::Eq,
+                        ir::Type::I64,
+                        tag.clone(),
+                        Value::from(index.clone()),
+                    ));
                     let next = b.label("next");
-                    b.ins(&format!("br i1 {cmp}, label %{case}, label %{next}"));
+                    b.ins(ir::Instruction::cond_br(cmp, case.clone(), next.clone()));
                     b.begin(&case);
                     emit_enum_clone_case(&mut b, ty, &ty_ll, index, fields, &out, defs);
-                    b.ins(&format!("br label %{done}"));
+                    b.ins(ir::Instruction::br(done.clone()));
                     b.begin(&next);
                 } else {
-                    b.ins(&format!("br label %{case}"));
+                    b.ins(ir::Instruction::br(case.clone()));
                     b.begin(&case);
                     emit_enum_clone_case(&mut b, ty, &ty_ll, index, fields, &out, defs);
-                    b.ins(&format!("br label %{done}"));
+                    b.ins(ir::Instruction::br(done.clone()));
                 }
             }
             b.begin(&done);
             let result = b.temp();
-            b.ins(&format!("{result} = load {ty_ll}, ptr {out}"));
-            b.ins(&format!("ret {ty_ll} {result}"));
+            b.ins(ir::Instruction::load(result.clone(), ty_ll.clone(), out));
+            b.ins(ir::Instruction::ret(
+                ty_ll.clone(),
+                Some(Value::from(result)),
+            ));
         }
         Ty::Int | Ty::Bool | Ty::None => {
-            b.ins(&format!("ret {ty_ll} %v"));
+            b.ins(ir::Instruction::ret(
+                ty_ll.clone(),
+                Some(Value::local("%v")),
+            ));
         }
     }
-    b.code.push_str("}\n");
-    b.code
+    b.finish()
 }
 
 fn emit_enum_clone_case(
     b: &mut HelperBuilder,
     ty: &Ty,
-    ty_ll: &str,
+    ty_ll: &ir::Type,
     variant: usize,
     fields: &[Ty],
     out: &str,
     defs: TypeDefs<'_>,
 ) {
     let key = ty_key(ty);
-    let payload_ll = format!("%T.P_{key}_{variant}");
+    let payload_ll = ir::Type::named(format!("%T.P_{key}_{variant}"));
     let mut current_payload: Option<String> = None;
     if !fields.is_empty() {
         let payload = b.temp();
-        b.ins(&format!(
-            "{payload} = extractvalue {ty_ll} %v, {}",
-            variant + 1
+        b.ins(ir::Instruction::extract_value(
+            payload.clone(),
+            ty_ll.clone(),
+            Value::local("%v"),
+            (variant + 1) as u32,
         ));
         for (index, field_ty) in fields.iter().enumerate() {
-            let field_ll = llvm_ty_name(field_ty);
+            let field_ll = snake_type(field_ty);
             let fv = b.temp();
-            b.ins(&format!(
-                "{fv} = extractvalue {payload_ll} {payload}, {index}"
+            b.ins(ir::Instruction::extract_value(
+                fv.clone(),
+                payload_ll.clone(),
+                payload.clone(),
+                index as u32,
             ));
             let cloned = if defs.is_copy(field_ty) {
                 fv
             } else {
                 let c = b.temp();
-                b.ins(&format!(
-                    "{c} = call {field_ll} @snake_clone_{}({field_ll} {fv})",
-                    ty_key(field_ty)
+                b.ins(ir::Instruction::call(
+                    Some(c.clone()),
+                    ir::RetType::plain(field_ll.clone()),
+                    Value::global(format!("@snake_clone_{}", ty_key(field_ty))),
+                    vec![ir::CallArg::new(field_ll.clone(), fv)],
                 ));
                 c
             };
             let next = b.temp();
-            match &current_payload {
-                None => b.ins(&format!(
-                    "{next} = insertvalue {payload_ll} undef, {field_ll} {cloned}, {index}"
-                )),
-                Some(prev) => b.ins(&format!(
-                    "{next} = insertvalue {payload_ll} {prev}, {field_ll} {cloned}, {index}"
-                )),
-            }
+            let aggregate = current_payload
+                .clone()
+                .map(Value::from)
+                .unwrap_or(Value::Undef);
+            b.ins(ir::Instruction::insert_value(
+                next.clone(),
+                payload_ll.clone(),
+                aggregate,
+                field_ll,
+                cloned,
+                index as u32,
+            ));
             current_payload = Some(next);
         }
     }
     let e0 = b.temp();
-    b.ins(&format!(
-        "{e0} = insertvalue {ty_ll} undef, i64 {variant}, 0"
+    b.ins(ir::Instruction::insert_value(
+        e0.clone(),
+        ty_ll.clone(),
+        Value::Undef,
+        ir::Type::I64,
+        Value::from(variant.clone()),
+        0,
     ));
     let result = if let Some(payload_val) = current_payload {
         let e1 = b.temp();
-        b.ins(&format!(
-            "{e1} = insertvalue {ty_ll} {e0}, {payload_ll} {payload_val}, {}",
-            variant + 1
+        b.ins(ir::Instruction::insert_value(
+            e1.clone(),
+            ty_ll.clone(),
+            e0,
+            payload_ll,
+            payload_val,
+            (variant + 1) as u32,
         ));
         e1
     } else {
         e0
     };
-    b.ins(&format!("store {ty_ll} {result}, ptr {out}"));
+    b.ins(ir::Instruction::store(
+        ty_ll.clone(),
+        result,
+        Value::local(out),
+    ));
 }
 
 fn ty_key(ty: &Ty) -> String {
@@ -1127,7 +1415,8 @@ struct Codegen<'a> {
     target: Target,
     strings: Vec<String>,
     traps: Vec<String>,
-    code: String,
+    blocks: Vec<ir::Block>,
+    functions: Vec<ir::Function>,
     current_block: String,
     label_counter: u64,
     temp_counter: u64,
@@ -1147,13 +1436,19 @@ impl Codegen<'_> {
         format!("%t{n}")
     }
     fn begin_block(&mut self, label: &str) {
-        let _ = writeln!(self.code, "{label}:");
+        self.blocks.push(ir::Block::new(label));
         self.current_block = label.to_string();
     }
-    fn ins(&mut self, instruction: &str) {
-        self.code.push_str("  ");
-        self.code.push_str(instruction);
-        self.code.push('\n');
+    fn ins(&mut self, instruction: ir::Instruction) {
+        self.blocks
+            .last_mut()
+            .expect("instruction emitted outside a block")
+            .instructions
+            .push(instruction);
+    }
+    fn finish_function(&mut self, mut function: ir::Function) {
+        function.blocks = std::mem::take(&mut self.blocks);
+        self.functions.push(function);
     }
     fn next_cabi_slot(&mut self) -> String {
         let index = self.cabi_slot_next;
@@ -1234,14 +1529,24 @@ impl Codegen<'_> {
         let message = trap_message(self.program.source_for(span), span, kind);
         let len = message.len();
         let index = self.intern_trap(&message);
-        self.ins(&format!(
-            "call void @snake_abort(ptr @.trap.{index}, i64 {len})"
+        self.ins(Instruction::call(
+            None,
+            RetType::plain(Type::Void),
+            Value::global("@snake_abort"),
+            vec![
+                ir::CallArg::new(Type::Ptr, Value::from(format!("@.trap.{}", index))),
+                ir::CallArg::new(Type::I64, Value::from(len.clone())),
+            ],
         ));
     }
     fn emit_str_lit(&mut self, value: &str) -> Val {
         let index = self.intern_string(value);
         let temp = self.new_temp();
-        self.ins(&format!("{temp} = load %T.Str, ptr @.str.val.{index}"));
+        self.ins(Instruction::load(
+            temp.clone(),
+            Type::named("%T.Str"),
+            Value::from(format!("@.str.val.{}", index)),
+        ));
         Val {
             ty: Ty::Str,
             value: temp,
@@ -1261,16 +1566,28 @@ impl Codegen<'_> {
         let ll = llvm_ty(&local.ty);
         if local.kind.is_ref() {
             let ptr = self.new_temp();
-            self.ins(&format!("{ptr} = load ptr, ptr %l{id}"));
+            self.ins(Instruction::load(
+                ptr.clone(),
+                Type::Ptr,
+                Value::from(format!("%l{}", id)),
+            ));
             let value = self.new_temp();
-            self.ins(&format!("{value} = load {ll}, ptr {ptr}"));
+            self.ins(Instruction::load(
+                value.clone(),
+                Type::from(ll.clone()),
+                Value::from(ptr.clone()),
+            ));
             Val {
                 ty: local.ty,
                 value,
             }
         } else {
             let value = self.new_temp();
-            self.ins(&format!("{value} = load {ll}, ptr %l{id}"));
+            self.ins(Instruction::load(
+                value.clone(),
+                Type::from(ll.clone()),
+                Value::from(format!("%l{}", id)),
+            ));
             Val {
                 ty: local.ty,
                 value,
@@ -1302,7 +1619,11 @@ impl Codegen<'_> {
                 let local = function.locals[*id as usize].clone();
                 let value = self.emit_load_local(*id, function);
                 if !local.kind.is_ref() && !self.defs.is_copy(&local.ty) {
-                    self.ins(&format!("store i1 false, ptr %d{id}"));
+                    self.ins(Instruction::store(
+                        Type::I1,
+                        Value::from("false"),
+                        Value::from(format!("%d{}", id)),
+                    ));
                 }
                 value
             }
@@ -1324,7 +1645,11 @@ impl Codegen<'_> {
         let local = &function.locals[id as usize];
         if local.kind.is_ref() {
             let ptr = self.new_temp();
-            self.ins(&format!("{ptr} = load ptr, ptr %l{id}"));
+            self.ins(Instruction::load(
+                ptr.clone(),
+                Type::Ptr,
+                Value::from(format!("%l{}", id)),
+            ));
             ptr
         } else {
             format!("%l{id}")
@@ -1333,9 +1658,11 @@ impl Codegen<'_> {
     fn emit_value_drop(&mut self, ty: &Ty, value: &str) {
         if !self.defs.is_copy(ty) {
             let ll = llvm_ty(ty);
-            self.ins(&format!(
-                "call void @snake_drop_{}({ll} {value})",
-                ty_key(ty)
+            self.ins(Instruction::call(
+                None,
+                RetType::plain(Type::Void),
+                Value::global(format!("@snake_drop_{}", ty_key(ty))),
+                vec![ir::CallArg::new(Type::from(ll.clone()), Value::from(value))],
             ));
         }
     }
@@ -1345,9 +1672,11 @@ impl Codegen<'_> {
         } else {
             let ll = llvm_ty(ty);
             let temp = self.new_temp();
-            self.ins(&format!(
-                "{temp} = call {ll} @snake_clone_{}({ll} {value})",
-                ty_key(ty)
+            self.ins(Instruction::call(
+                Some(temp.clone()),
+                RetType::plain(Type::from(ll.clone())),
+                Value::global(format!("@snake_clone_{}", ty_key(ty))),
+                vec![ir::CallArg::new(Type::from(ll.clone()), Value::from(value))],
             ));
             temp
         }
@@ -1358,86 +1687,112 @@ impl Codegen<'_> {
             return;
         }
         let flag = self.new_temp();
-        self.ins(&format!("{flag} = load i1, ptr %d{id}"));
+        self.ins(Instruction::load(
+            flag.clone(),
+            Type::I1,
+            Value::from(format!("%d{}", id)),
+        ));
         let drop_label = self.new_label("drop");
         let done_label = self.new_label("drop_done");
-        self.ins(&format!(
-            "br i1 {flag}, label %{drop_label}, label %{done_label}"
+        self.ins(Instruction::cond_br(
+            Value::from(flag.clone()),
+            drop_label.clone(),
+            done_label.clone(),
         ));
         self.begin_block(&drop_label);
-        self.ins(&format!("store i1 false, ptr %d{id}"));
+        self.ins(Instruction::store(
+            Type::I1,
+            Value::from("false"),
+            Value::from(format!("%d{}", id)),
+        ));
         let value = self.new_temp();
         let ll = llvm_ty(&local.ty);
-        self.ins(&format!("{value} = load {ll}, ptr %l{id}"));
+        self.ins(Instruction::load(
+            value.clone(),
+            Type::from(ll.clone()),
+            Value::from(format!("%l{}", id)),
+        ));
         self.emit_value_drop(&local.ty, &value);
-        self.ins(&format!("br label %{done_label}"));
+        self.ins(Instruction::br(done_label.clone()));
         self.begin_block(&done_label);
     }
     fn emit_function(&mut self, function: &mir::Function) {
-        let _ = function;
         let llvm_name = format!("@snake_fn_{}", function.name);
         let default_ret = if function.ret_ty == Ty::None {
-            "void".to_string()
+            RetType::plain(Type::Void)
         } else {
-            llvm_ty(&function.ret_ty)
+            RetType::plain(Type::from(llvm_ty(&function.ret_ty)))
         };
-        let mut params = String::new();
+        let mut header = ir::Function::new(llvm_name, default_ret);
         for (index, &local_id) in function.params.iter().enumerate() {
-            if index > 0 {
-                params.push_str(", ");
-            }
             let local = &function.locals[local_id as usize];
-            if local.kind.is_ref() {
-                let _ = write!(params, "ptr %arg{index}");
+            let param = if local.kind.is_ref() {
+                Param::named(Type::Ptr, format!("%arg{index}"))
             } else {
-                let ll = llvm_ty(&local.ty);
-                let _ = write!(params, "{ll} %arg{index}");
-            }
+                Param::named(Type::from(llvm_ty(&local.ty)), format!("%arg{index}"))
+            };
+            header.params.push(param);
         }
-        let linkage = if self.mode == Mode::Library {
-            "internal "
-        } else {
-            ""
-        };
-        let _ = writeln!(
-            self.code,
-            "define {linkage}{default_ret} {llvm_name}({params}) {{"
-        );
+        if self.mode == Mode::Library {
+            header.linkage = Linkage::Internal;
+        }
         self.begin_block("entry");
         for (id, local) in function.locals.iter().enumerate() {
             if local.kind.is_ref() {
-                let _ = writeln!(self.code, "  %l{id} = alloca ptr");
+                self.ins(Instruction::alloca(format!("%l{id}"), Type::Ptr));
             } else {
-                let ll = llvm_ty(&local.ty);
-                let _ = writeln!(self.code, "  %l{id} = alloca {ll}");
+                self.ins(Instruction::alloca(
+                    format!("%l{id}"),
+                    Type::from(llvm_ty(&local.ty)),
+                ));
             }
         }
         let mut loop_ids = Vec::new();
         collect_for_list_ids(&function.body, &mut loop_ids);
         for id in &loop_ids {
-            let _ = writeln!(self.code, "  %fl{id} = alloca i64");
+            self.ins(Instruction::alloca(format!("%fl{id}"), Type::I64));
         }
         for (id, local) in function.locals.iter().enumerate() {
             if !local.kind.is_ref() && !self.defs.is_copy(&local.ty) {
-                let _ = writeln!(self.code, "  %d{id} = alloca i1");
-                let _ = writeln!(self.code, "  store i1 false, ptr %d{id}");
+                self.ins(Instruction::alloca(format!("%d{id}"), Type::I1));
+                self.ins(Instruction::store(
+                    Type::I1,
+                    Value::bool(false),
+                    Value::local(format!("%d{id}")),
+                ));
             }
         }
         let mut cabi_slots = Vec::new();
         self.stmt_cabi_slots(&function.body, &mut cabi_slots);
         for (index, slot_ty) in cabi_slots.iter().enumerate() {
-            let _ = writeln!(self.code, "  %cabi{index} = alloca {slot_ty}, align 8");
+            self.ins(Instruction::alloca_aligned(
+                format!("%cabi{index}"),
+                Type::from(*slot_ty),
+                8,
+            ));
         }
         self.cabi_slot_next = 0;
         for (index, &local_id) in function.params.iter().enumerate() {
             let local = function.locals[local_id as usize].clone();
             if local.kind.is_ref() {
-                self.ins(&format!("store ptr %arg{index}, ptr %l{local_id}"));
+                self.ins(Instruction::store(
+                    Type::Ptr,
+                    Value::from(format!("%arg{}", index)),
+                    Value::from(format!("%l{}", local_id)),
+                ));
             } else {
                 let ll = llvm_ty(&local.ty);
-                self.ins(&format!("store {ll} %arg{index}, ptr %l{local_id}"));
+                self.ins(Instruction::store(
+                    Type::from(ll.clone()),
+                    Value::from(format!("%arg{}", index)),
+                    Value::from(format!("%l{}", local_id)),
+                ));
                 if !self.defs.is_copy(&local.ty) {
-                    self.ins(&format!("store i1 true, ptr %d{local_id}"));
+                    self.ins(Instruction::store(
+                        Type::I1,
+                        Value::from("true"),
+                        Value::from(format!("%d{}", local_id)),
+                    ));
                 }
             }
         }
@@ -1445,12 +1800,12 @@ impl Codegen<'_> {
         let terminated = self.emit_stmts(&function.body, function);
         if !terminated {
             if function.ret_ty == Ty::None {
-                self.ins("ret void");
+                self.ins(Instruction::ret(Type::Void, None));
             } else {
-                self.ins("unreachable");
+                self.ins(Instruction::Unreachable);
             }
         }
-        self.code.push_str("}\n");
+        self.finish_function(header);
     }
     /// Convert an internal snake list to the C-ABI `%T.CList` view (D036,
     /// D095, D097). Scalar lists transfer their existing buffer; `List[Str]`
@@ -1465,27 +1820,63 @@ impl Codegen<'_> {
         let inner_ty = inner.as_ref();
         let list_ll = llvm_ty(ty);
         let ptr = self.new_temp();
-        self.ins(&format!("{ptr} = extractvalue {list_ll} {value}, 0"));
+        self.ins(Instruction::extract_value(
+            ptr.clone(),
+            Type::from(list_ll.clone()),
+            Value::from(value),
+            0,
+        ));
         let len = self.new_temp();
-        self.ins(&format!("{len} = extractvalue {list_ll} {value}, 1"));
+        self.ins(Instruction::extract_value(
+            len.clone(),
+            Type::from(list_ll.clone()),
+            Value::from(value),
+            1,
+        ));
         if matches!(inner_ty, Ty::Int | Ty::Bool) {
             let v0 = self.new_temp();
-            self.ins(&format!("{v0} = insertvalue %T.CList undef, ptr {ptr}, 0"));
+            self.ins(Instruction::insert_value(
+                v0.clone(),
+                Type::named("%T.CList"),
+                Value::from("undef"),
+                Type::Ptr,
+                Value::from(ptr.clone()),
+                0,
+            ));
             let v1 = self.new_temp();
-            self.ins(&format!("{v1} = insertvalue %T.CList {v0}, i64 {len}, 1"));
+            self.ins(Instruction::insert_value(
+                v1.clone(),
+                Type::named("%T.CList"),
+                Value::from(v0.clone()),
+                Type::I64,
+                Value::from(len.clone()),
+                1,
+            ));
             return v1;
         }
         let is_str = matches!(inner_ty, Ty::Str);
         let c_elem_ll = if is_str { "%T.CStr" } else { "%T.CList" };
         let internal_elem_ll = llvm_ty(inner_ty);
         let sz_ptr = self.new_temp();
-        self.ins(&format!(
-            "{sz_ptr} = getelementptr {c_elem_ll}, ptr null, i64 {len}"
+        self.ins(Instruction::gep(
+            sz_ptr.clone(),
+            Type::from(c_elem_ll),
+            Value::from("null"),
+            vec![(Type::I64, Value::from(len.clone()))],
         ));
         let sz = self.new_temp();
-        self.ins(&format!("{sz} = ptrtoint ptr {sz_ptr} to i64"));
+        self.ins(Instruction::ptrtoint(
+            sz.clone(),
+            Value::from(sz_ptr.clone()),
+            Type::I64,
+        ));
         let cbase = self.new_temp();
-        self.ins(&format!("{cbase} = call ptr @snake_alloc(i64 {sz})"));
+        self.ins(Instruction::call(
+            Some(cbase.clone()),
+            RetType::plain(Type::Ptr),
+            Value::global("@snake_alloc"),
+            vec![ir::CallArg::new(Type::I64, Value::from(sz.clone()))],
+        ));
         let pre_label = self.new_label("cabi_list_pre");
         let loop_label = self.new_label("cabi_list_loop");
         let body = self.new_label("cabi_list_body");
@@ -1493,76 +1884,168 @@ impl Codegen<'_> {
         let merge_label = self.new_label("cabi_list_merge");
         let i = self.new_temp();
         let next = self.new_temp();
-        self.ins(&format!("br label %{pre_label}"));
+        self.ins(Instruction::br(pre_label.clone()));
         self.begin_block(&pre_label);
-        self.ins(&format!("br label %{loop_label}"));
+        self.ins(Instruction::br(loop_label.clone()));
         self.begin_block(&loop_label);
-        self.ins(&format!(
-            "{i} = phi i64 [ 0, %{pre_label} ], [ {next}, %{merge_label} ]"
+        self.ins(Instruction::phi(
+            i.clone(),
+            Type::I64,
+            vec![
+                (Value::from("0"), (pre_label.clone())),
+                (Value::from(next.clone()), (merge_label.clone())),
+            ],
         ));
         let cond = self.new_temp();
-        self.ins(&format!("{cond} = icmp slt i64 {i}, {len}"));
-        self.ins(&format!("br i1 {cond}, label %{body}, label %{done}"));
+        self.ins(Instruction::icmp(
+            cond.clone(),
+            CmpPred::Slt,
+            Type::I64,
+            Value::from(i.clone()),
+            Value::from(len.clone()),
+        ));
+        self.ins(Instruction::cond_br(
+            Value::from(cond.clone()),
+            body.clone(),
+            done.clone(),
+        ));
         self.begin_block(&body);
         let src = self.new_temp();
-        self.ins(&format!(
-            "{src} = getelementptr {internal_elem_ll}, ptr {ptr}, i64 {i}"
+        self.ins(Instruction::gep(
+            src.clone(),
+            Type::from(internal_elem_ll.clone()),
+            Value::from(ptr.clone()),
+            vec![(Type::I64, Value::from(i.clone()))],
         ));
         let elem = self.new_temp();
-        self.ins(&format!("{elem} = load {internal_elem_ll}, ptr {src}"));
+        self.ins(Instruction::load(
+            elem.clone(),
+            Type::from(internal_elem_ll.clone()),
+            Value::from(src.clone()),
+        ));
         let stored_value = if is_str {
             let eptr = self.new_temp();
-            self.ins(&format!("{eptr} = extractvalue %T.Str {elem}, 0"));
+            self.ins(Instruction::extract_value(
+                eptr.clone(),
+                Type::named("%T.Str"),
+                Value::from(elem.clone()),
+                0,
+            ));
             let elen = self.new_temp();
-            self.ins(&format!("{elen} = extractvalue %T.Str {elem}, 1"));
+            self.ins(Instruction::extract_value(
+                elen.clone(),
+                Type::named("%T.Str"),
+                Value::from(elem.clone()),
+                1,
+            ));
             let owned = self.new_temp();
-            self.ins(&format!("{owned} = extractvalue %T.Str {elem}, 2"));
+            self.ins(Instruction::extract_value(
+                owned.clone(),
+                Type::named("%T.Str"),
+                Value::from(elem.clone()),
+                2,
+            ));
             let own_label = self.new_label("cabi_str_owned");
             let clone_label = self.new_label("cabi_str_clone");
-            self.ins(&format!(
-                "br i1 {owned}, label %{own_label}, label %{clone_label}"
+            self.ins(Instruction::cond_br(
+                Value::from(owned.clone()),
+                own_label.clone(),
+                clone_label.clone(),
             ));
             self.begin_block(&own_label);
-            self.ins(&format!("br label %{merge_label}"));
+            self.ins(Instruction::br(merge_label.clone()));
             self.begin_block(&clone_label);
             let cloned = self.new_temp();
-            self.ins(&format!(
-                "{cloned} = call ptr @snake_str_clone(ptr {eptr}, i64 {elen})"
+            self.ins(Instruction::call(
+                Some(cloned.clone()),
+                RetType::plain(Type::Ptr),
+                Value::global("@snake_str_clone"),
+                vec![
+                    ir::CallArg::new(Type::Ptr, Value::from(eptr.clone())),
+                    ir::CallArg::new(Type::I64, Value::from(elen.clone())),
+                ],
             ));
-            self.ins(&format!("br label %{merge_label}"));
+            self.ins(Instruction::br(merge_label.clone()));
             self.begin_block(&merge_label);
             let out_ptr = self.new_temp();
-            self.ins(&format!(
-                "{out_ptr} = phi ptr [ {eptr}, %{own_label} ], [ {cloned}, %{clone_label} ]"
+            self.ins(Instruction::phi(
+                out_ptr.clone(),
+                Type::Ptr,
+                vec![
+                    (Value::from(eptr.clone()), (own_label.clone())),
+                    (Value::from(cloned.clone()), (clone_label.clone())),
+                ],
             ));
             let c0 = self.new_temp();
-            self.ins(&format!(
-                "{c0} = insertvalue %T.CStr undef, ptr {out_ptr}, 0"
+            self.ins(Instruction::insert_value(
+                c0.clone(),
+                Type::named("%T.CStr"),
+                Value::from("undef"),
+                Type::Ptr,
+                Value::from(out_ptr.clone()),
+                0,
             ));
             let c1 = self.new_temp();
-            self.ins(&format!("{c1} = insertvalue %T.CStr {c0}, i64 {elen}, 1"));
+            self.ins(Instruction::insert_value(
+                c1.clone(),
+                Type::named("%T.CStr"),
+                Value::from(c0.clone()),
+                Type::I64,
+                Value::from(elen.clone()),
+                1,
+            ));
             c1
         } else {
             let converted = self.emit_cabi_list_from_snake(inner_ty, &elem);
-            self.ins(&format!("br label %{merge_label}"));
+            self.ins(Instruction::br(merge_label.clone()));
             self.begin_block(&merge_label);
             converted
         };
         let dst = self.new_temp();
-        self.ins(&format!(
-            "{dst} = getelementptr {c_elem_ll}, ptr {cbase}, i64 {i}"
+        self.ins(Instruction::gep(
+            dst.clone(),
+            Type::from(c_elem_ll),
+            Value::from(cbase.clone()),
+            vec![(Type::I64, Value::from(i.clone()))],
         ));
-        self.ins(&format!("store {c_elem_ll} {stored_value}, ptr {dst}"));
-        self.ins(&format!("{next} = add i64 {i}, 1"));
-        self.ins(&format!("br label %{loop_label}"));
+        self.ins(Instruction::store(
+            Type::from(c_elem_ll),
+            Value::from(stored_value.clone()),
+            Value::from(dst.clone()),
+        ));
+        self.ins(Instruction::binary(
+            next.clone(),
+            BinaryOp::Add,
+            Type::I64,
+            Value::from(i.clone()),
+            Value::from("1"),
+        ));
+        self.ins(Instruction::br(loop_label.clone()));
         self.begin_block(&done);
-        self.ins(&format!("call void @snake_free(ptr {ptr})"));
+        self.ins(Instruction::call(
+            None,
+            RetType::plain(Type::Void),
+            Value::global("@snake_free"),
+            vec![ir::CallArg::new(Type::Ptr, Value::from(ptr.clone()))],
+        ));
         let v0 = self.new_temp();
-        self.ins(&format!(
-            "{v0} = insertvalue %T.CList undef, ptr {cbase}, 0"
+        self.ins(Instruction::insert_value(
+            v0.clone(),
+            Type::named("%T.CList"),
+            Value::from("undef"),
+            Type::Ptr,
+            Value::from(cbase.clone()),
+            0,
         ));
         let v1 = self.new_temp();
-        self.ins(&format!("{v1} = insertvalue %T.CList {v0}, i64 {len}, 1"));
+        self.ins(Instruction::insert_value(
+            v1.clone(),
+            Type::named("%T.CList"),
+            Value::from(v0.clone()),
+            Type::I64,
+            Value::from(len.clone()),
+            1,
+        ));
         v1
     }
 
@@ -1579,29 +2062,63 @@ impl Codegen<'_> {
         let inner_ty = inner.as_ref();
         let list_ll = llvm_ty(ty);
         let cbase = self.new_temp();
-        self.ins(&format!("{cbase} = extractvalue %T.CList {value}, 0"));
+        self.ins(Instruction::extract_value(
+            cbase.clone(),
+            Type::named("%T.CList"),
+            Value::from(value),
+            0,
+        ));
         let len = self.new_temp();
-        self.ins(&format!("{len} = extractvalue %T.CList {value}, 1"));
+        self.ins(Instruction::extract_value(
+            len.clone(),
+            Type::named("%T.CList"),
+            Value::from(value),
+            1,
+        ));
         if matches!(inner_ty, Ty::Int | Ty::Bool) {
             let v0 = self.new_temp();
-            self.ins(&format!(
-                "{v0} = insertvalue {list_ll} undef, ptr {cbase}, 0"
+            self.ins(Instruction::insert_value(
+                v0.clone(),
+                Type::from(list_ll.clone()),
+                Value::from("undef"),
+                Type::Ptr,
+                Value::from(cbase.clone()),
+                0,
             ));
             let v1 = self.new_temp();
-            self.ins(&format!("{v1} = insertvalue {list_ll} {v0}, i64 {len}, 1"));
+            self.ins(Instruction::insert_value(
+                v1.clone(),
+                Type::from(list_ll.clone()),
+                Value::from(v0.clone()),
+                Type::I64,
+                Value::from(len.clone()),
+                1,
+            ));
             return v1;
         }
         let is_str = matches!(inner_ty, Ty::Str);
         let c_elem_ll = if is_str { "%T.CStr" } else { "%T.CList" };
         let internal_elem_ll = llvm_ty(inner_ty);
         let sz_ptr = self.new_temp();
-        self.ins(&format!(
-            "{sz_ptr} = getelementptr {internal_elem_ll}, ptr null, i64 {len}"
+        self.ins(Instruction::gep(
+            sz_ptr.clone(),
+            Type::from(internal_elem_ll.clone()),
+            Value::from("null"),
+            vec![(Type::I64, Value::from(len.clone()))],
         ));
         let sz = self.new_temp();
-        self.ins(&format!("{sz} = ptrtoint ptr {sz_ptr} to i64"));
+        self.ins(Instruction::ptrtoint(
+            sz.clone(),
+            Value::from(sz_ptr.clone()),
+            Type::I64,
+        ));
         let base = self.new_temp();
-        self.ins(&format!("{base} = call ptr @snake_alloc(i64 {sz})"));
+        self.ins(Instruction::call(
+            Some(base.clone()),
+            RetType::plain(Type::Ptr),
+            Value::global("@snake_alloc"),
+            vec![ir::CallArg::new(Type::I64, Value::from(sz.clone()))],
+        ));
         let pre_label = self.new_label("snake_list_pre");
         let loop_label = self.new_label("snake_list_loop");
         let body = self.new_label("snake_list_body");
@@ -1609,57 +2126,138 @@ impl Codegen<'_> {
         let merge_label = self.new_label("snake_list_merge");
         let i = self.new_temp();
         let next = self.new_temp();
-        self.ins(&format!("br label %{pre_label}"));
+        self.ins(Instruction::br(pre_label.clone()));
         self.begin_block(&pre_label);
-        self.ins(&format!("br label %{loop_label}"));
+        self.ins(Instruction::br(loop_label.clone()));
         self.begin_block(&loop_label);
-        self.ins(&format!(
-            "{i} = phi i64 [ 0, %{pre_label} ], [ {next}, %{merge_label} ]"
+        self.ins(Instruction::phi(
+            i.clone(),
+            Type::I64,
+            vec![
+                (Value::from("0"), (pre_label.clone())),
+                (Value::from(next.clone()), (merge_label.clone())),
+            ],
         ));
         let cond = self.new_temp();
-        self.ins(&format!("{cond} = icmp slt i64 {i}, {len}"));
-        self.ins(&format!("br i1 {cond}, label %{body}, label %{done}"));
+        self.ins(Instruction::icmp(
+            cond.clone(),
+            CmpPred::Slt,
+            Type::I64,
+            Value::from(i.clone()),
+            Value::from(len.clone()),
+        ));
+        self.ins(Instruction::cond_br(
+            Value::from(cond.clone()),
+            body.clone(),
+            done.clone(),
+        ));
         self.begin_block(&body);
         let src = self.new_temp();
-        self.ins(&format!(
-            "{src} = getelementptr {c_elem_ll}, ptr {cbase}, i64 {i}"
+        self.ins(Instruction::gep(
+            src.clone(),
+            Type::from(c_elem_ll),
+            Value::from(cbase.clone()),
+            vec![(Type::I64, Value::from(i.clone()))],
         ));
         let elem = self.new_temp();
-        self.ins(&format!("{elem} = load {c_elem_ll}, ptr {src}"));
+        self.ins(Instruction::load(
+            elem.clone(),
+            Type::from(c_elem_ll),
+            Value::from(src.clone()),
+        ));
         let internal_value = if is_str {
             let eptr = self.new_temp();
-            self.ins(&format!("{eptr} = extractvalue %T.CStr {elem}, 0"));
+            self.ins(Instruction::extract_value(
+                eptr.clone(),
+                Type::named("%T.CStr"),
+                Value::from(elem.clone()),
+                0,
+            ));
             let elen = self.new_temp();
-            self.ins(&format!("{elen} = extractvalue %T.CStr {elem}, 1"));
+            self.ins(Instruction::extract_value(
+                elen.clone(),
+                Type::named("%T.CStr"),
+                Value::from(elem.clone()),
+                1,
+            ));
             let s0 = self.new_temp();
-            self.ins(&format!("{s0} = insertvalue %T.Str undef, ptr {eptr}, 0"));
+            self.ins(Instruction::insert_value(
+                s0.clone(),
+                Type::named("%T.Str"),
+                Value::from("undef"),
+                Type::Ptr,
+                Value::from(eptr.clone()),
+                0,
+            ));
             let s1 = self.new_temp();
-            self.ins(&format!("{s1} = insertvalue %T.Str {s0}, i64 {elen}, 1"));
+            self.ins(Instruction::insert_value(
+                s1.clone(),
+                Type::named("%T.Str"),
+                Value::from(s0.clone()),
+                Type::I64,
+                Value::from(elen.clone()),
+                1,
+            ));
             let s2 = self.new_temp();
-            self.ins(&format!("{s2} = insertvalue %T.Str {s1}, i1 true, 2"));
+            self.ins(Instruction::insert_value(
+                s2.clone(),
+                Type::named("%T.Str"),
+                Value::from(s1.clone()),
+                Type::I1,
+                Value::from("true"),
+                2,
+            ));
             s2
         } else {
             self.emit_snake_list_from_cabi(inner_ty, &elem)
         };
-        self.ins(&format!("br label %{merge_label}"));
+        self.ins(Instruction::br(merge_label.clone()));
         self.begin_block(&merge_label);
         let dst = self.new_temp();
-        self.ins(&format!(
-            "{dst} = getelementptr {internal_elem_ll}, ptr {base}, i64 {i}"
+        self.ins(Instruction::gep(
+            dst.clone(),
+            Type::from(internal_elem_ll.clone()),
+            Value::from(base.clone()),
+            vec![(Type::I64, Value::from(i.clone()))],
         ));
-        self.ins(&format!(
-            "store {internal_elem_ll} {internal_value}, ptr {dst}"
+        self.ins(Instruction::store(
+            Type::from(internal_elem_ll.clone()),
+            Value::from(internal_value.clone()),
+            Value::from(dst.clone()),
         ));
-        self.ins(&format!("{next} = add i64 {i}, 1"));
-        self.ins(&format!("br label %{loop_label}"));
+        self.ins(Instruction::binary(
+            next.clone(),
+            BinaryOp::Add,
+            Type::I64,
+            Value::from(i.clone()),
+            Value::from("1"),
+        ));
+        self.ins(Instruction::br(loop_label.clone()));
         self.begin_block(&done);
-        self.ins(&format!("call void @snake_free(ptr {cbase})"));
+        self.ins(Instruction::call(
+            None,
+            RetType::plain(Type::Void),
+            Value::global("@snake_free"),
+            vec![ir::CallArg::new(Type::Ptr, Value::from(cbase.clone()))],
+        ));
         let v0 = self.new_temp();
-        self.ins(&format!(
-            "{v0} = insertvalue {list_ll} undef, ptr {base}, 0"
+        self.ins(Instruction::insert_value(
+            v0.clone(),
+            Type::from(list_ll.clone()),
+            Value::from("undef"),
+            Type::Ptr,
+            Value::from(base.clone()),
+            0,
         ));
         let v1 = self.new_temp();
-        self.ins(&format!("{v1} = insertvalue {list_ll} {v0}, i64 {len}, 1"));
+        self.ins(Instruction::insert_value(
+            v1.clone(),
+            Type::from(list_ll.clone()),
+            Value::from(v0.clone()),
+            Type::I64,
+            Value::from(len.clone()),
+            1,
+        ));
         v1
     }
 
@@ -1678,48 +2276,102 @@ impl Codegen<'_> {
         let ll = llvm_ty(ty);
         let key = ty_key(ty);
         let tag = self.new_temp();
-        self.ins(&format!("{tag} = extractvalue {ll} {value}, 0"));
+        self.ins(Instruction::extract_value(
+            tag.clone(),
+            Type::from(ll.clone()),
+            Value::from(value),
+            0,
+        ));
         let payload = self.new_temp();
-        self.ins(&format!("{payload} = extractvalue {ll} {value}, 1"));
+        self.ins(Instruction::extract_value(
+            payload.clone(),
+            Type::from(ll.clone()),
+            Value::from(value),
+            1,
+        ));
         let list_value = self.new_temp();
-        self.ins(&format!(
-            "{list_value} = extractvalue %T.P_{key}_0 {payload}, 0"
+        self.ins(Instruction::extract_value(
+            list_value.clone(),
+            Type::from(format!("%T.P_{}_0", key)),
+            Value::from(payload.clone()),
+            0,
         ));
         let is_some = self.new_temp();
-        self.ins(&format!("{is_some} = icmp eq i64 {tag}, 0"));
+        self.ins(Instruction::icmp(
+            is_some.clone(),
+            CmpPred::Eq,
+            Type::I64,
+            Value::from(tag.clone()),
+            Value::from("0"),
+        ));
         let some_label = self.new_label("cabi_optlist_some");
         let none_label = self.new_label("cabi_optlist_none");
         let merge_label = self.new_label("cabi_optlist_merge");
-        self.ins(&format!(
-            "br i1 {is_some}, label %{some_label}, label %{none_label}"
+        self.ins(Instruction::cond_br(
+            Value::from(is_some.clone()),
+            some_label.clone(),
+            none_label.clone(),
         ));
         self.begin_block(&some_label);
         let converted = self.emit_cabi_list_from_snake(inner_ty, &list_value);
         let some_pred = self.current_block.clone();
-        self.ins(&format!("br label %{merge_label}"));
+        self.ins(Instruction::br(merge_label.clone()));
         self.begin_block(&none_label);
         let none0 = self.new_temp();
-        self.ins(&format!(
-            "{none0} = insertvalue %T.CList undef, ptr null, 0"
+        self.ins(Instruction::insert_value(
+            none0.clone(),
+            Type::named("%T.CList"),
+            Value::from("undef"),
+            Type::Ptr,
+            Value::from("null"),
+            0,
         ));
         let none1 = self.new_temp();
-        self.ins(&format!("{none1} = insertvalue %T.CList {none0}, i64 0, 1"));
+        self.ins(Instruction::insert_value(
+            none1.clone(),
+            Type::named("%T.CList"),
+            Value::from(none0.clone()),
+            Type::I64,
+            Value::from("0"),
+            1,
+        ));
         let none_pred = self.current_block.clone();
-        self.ins(&format!("br label %{merge_label}"));
+        self.ins(Instruction::br(merge_label.clone()));
         self.begin_block(&merge_label);
         let payload_c = self.new_temp();
-        self.ins(&format!(
-            "{payload_c} = phi %T.CList [ {converted}, %{some_pred} ], [ {none1}, %{none_pred} ]"
+        self.ins(Instruction::phi(
+            payload_c.clone(),
+            Type::named("%T.CList"),
+            vec![
+                (Value::from(converted.clone()), (some_pred.clone())),
+                (Value::from(none1.clone()), (none_pred.clone())),
+            ],
         ));
         let norm_tag = self.new_temp();
-        self.ins(&format!("{norm_tag} = select i1 {is_some}, i64 0, i64 1"));
+        self.ins(Instruction::select(
+            norm_tag.clone(),
+            Value::from(is_some.clone()),
+            Type::I64,
+            Value::from("0"),
+            Value::from("1"),
+        ));
         let c0 = self.new_temp();
-        self.ins(&format!(
-            "{c0} = insertvalue %T.COptionList undef, i64 {norm_tag}, 0"
+        self.ins(Instruction::insert_value(
+            c0.clone(),
+            Type::named("%T.COptionList"),
+            Value::from("undef"),
+            Type::I64,
+            Value::from(norm_tag.clone()),
+            0,
         ));
         let c1 = self.new_temp();
-        self.ins(&format!(
-            "{c1} = insertvalue %T.COptionList {c0}, %T.CList {payload_c}, 1"
+        self.ins(Instruction::insert_value(
+            c1.clone(),
+            Type::named("%T.COptionList"),
+            Value::from(c0.clone()),
+            Type::named("%T.CList"),
+            Value::from(payload_c.clone()),
+            1,
         ));
         c1
     }
@@ -1740,44 +2392,86 @@ impl Codegen<'_> {
         let key = ty_key(ty);
         let list_ll = llvm_ty(inner_ty);
         let raw_tag = self.new_temp();
-        self.ins(&format!(
-            "{raw_tag} = extractvalue %T.COptionList {value}, 0"
+        self.ins(Instruction::extract_value(
+            raw_tag.clone(),
+            Type::named("%T.COptionList"),
+            Value::from(value),
+            0,
         ));
         let raw_list = self.new_temp();
-        self.ins(&format!(
-            "{raw_list} = extractvalue %T.COptionList {value}, 1"
+        self.ins(Instruction::extract_value(
+            raw_list.clone(),
+            Type::named("%T.COptionList"),
+            Value::from(value),
+            1,
         ));
         let is_some = self.new_temp();
-        self.ins(&format!("{is_some} = icmp eq i64 {raw_tag}, 0"));
+        self.ins(Instruction::icmp(
+            is_some.clone(),
+            CmpPred::Eq,
+            Type::I64,
+            Value::from(raw_tag.clone()),
+            Value::from("0"),
+        ));
         let some_label = self.new_label("snake_optlist_some");
         let none_label = self.new_label("snake_optlist_none");
         let merge_label = self.new_label("snake_optlist_merge");
-        self.ins(&format!(
-            "br i1 {is_some}, label %{some_label}, label %{none_label}"
+        self.ins(Instruction::cond_br(
+            Value::from(is_some.clone()),
+            some_label.clone(),
+            none_label.clone(),
         ));
         self.begin_block(&some_label);
         let converted = self.emit_snake_list_from_cabi(inner_ty, &raw_list);
         let some_pred = self.current_block.clone();
-        self.ins(&format!("br label %{merge_label}"));
+        self.ins(Instruction::br(merge_label.clone()));
         self.begin_block(&none_label);
         let none_pred = self.current_block.clone();
-        self.ins(&format!("br label %{merge_label}"));
+        self.ins(Instruction::br(merge_label.clone()));
         self.begin_block(&merge_label);
         let list_value = self.new_temp();
-        self.ins(&format!(
-            "{list_value} = phi {list_ll} [ {converted}, %{some_pred} ], [ zeroinitializer, %{none_pred} ]"
+        self.ins(Instruction::phi(
+            list_value.clone(),
+            Type::from(list_ll.clone()),
+            vec![
+                (Value::from(converted.clone()), (some_pred.clone())),
+                (Value::from("zeroinitializer"), (none_pred.clone())),
+            ],
         ));
         let norm_tag = self.new_temp();
-        self.ins(&format!("{norm_tag} = select i1 {is_some}, i64 0, i64 1"));
+        self.ins(Instruction::select(
+            norm_tag.clone(),
+            Value::from(is_some.clone()),
+            Type::I64,
+            Value::from("0"),
+            Value::from("1"),
+        ));
         let payload0 = self.new_temp();
-        self.ins(&format!(
-            "{payload0} = insertvalue %T.P_{key}_0 undef, {list_ll} {list_value}, 0"
+        self.ins(Instruction::insert_value(
+            payload0.clone(),
+            Type::from(format!("%T.P_{}_0", key)),
+            Value::from("undef"),
+            Type::from(list_ll.clone()),
+            Value::from(list_value.clone()),
+            0,
         ));
         let r0 = self.new_temp();
-        self.ins(&format!("{r0} = insertvalue {ll} undef, i64 {norm_tag}, 0"));
+        self.ins(Instruction::insert_value(
+            r0.clone(),
+            Type::from(ll.clone()),
+            Value::from("undef"),
+            Type::I64,
+            Value::from(norm_tag.clone()),
+            0,
+        ));
         let r1 = self.new_temp();
-        self.ins(&format!(
-            "{r1} = insertvalue {ll} {r0}, %T.P_{key}_0 {payload0}, 1"
+        self.ins(Instruction::insert_value(
+            r1.clone(),
+            Type::from(ll.clone()),
+            Value::from(r0.clone()),
+            Type::from(format!("%T.P_{}_0", key)),
+            Value::from(payload0.clone()),
+            1,
         ));
         r1
     }
@@ -1790,69 +2484,149 @@ impl Codegen<'_> {
         let ll = llvm_ty(ty);
         let key = ty_key(ty);
         let tag = self.new_temp();
-        self.ins(&format!("{tag} = extractvalue {ll} {value}, 0"));
+        self.ins(Instruction::extract_value(
+            tag.clone(),
+            Type::from(ll.clone()),
+            Value::from(value),
+            0,
+        ));
         let payload = self.new_temp();
-        self.ins(&format!("{payload} = extractvalue {ll} {value}, 1"));
+        self.ins(Instruction::extract_value(
+            payload.clone(),
+            Type::from(ll.clone()),
+            Value::from(value),
+            1,
+        ));
         let str_value = self.new_temp();
-        self.ins(&format!(
-            "{str_value} = extractvalue %T.P_{key}_0 {payload}, 0"
+        self.ins(Instruction::extract_value(
+            str_value.clone(),
+            Type::from(format!("%T.P_{}_0", key)),
+            Value::from(payload.clone()),
+            0,
         ));
         let ptr = self.new_temp();
-        self.ins(&format!("{ptr} = extractvalue %T.Str {str_value}, 0"));
+        self.ins(Instruction::extract_value(
+            ptr.clone(),
+            Type::named("%T.Str"),
+            Value::from(str_value.clone()),
+            0,
+        ));
         let len = self.new_temp();
-        self.ins(&format!("{len} = extractvalue %T.Str {str_value}, 1"));
+        self.ins(Instruction::extract_value(
+            len.clone(),
+            Type::named("%T.Str"),
+            Value::from(str_value.clone()),
+            1,
+        ));
         let owned = self.new_temp();
-        self.ins(&format!("{owned} = extractvalue %T.Str {str_value}, 2"));
+        self.ins(Instruction::extract_value(
+            owned.clone(),
+            Type::named("%T.Str"),
+            Value::from(str_value.clone()),
+            2,
+        ));
         let is_some = self.new_temp();
-        self.ins(&format!("{is_some} = icmp eq i64 {tag}, 0"));
+        self.ins(Instruction::icmp(
+            is_some.clone(),
+            CmpPred::Eq,
+            Type::I64,
+            Value::from(tag.clone()),
+            Value::from("0"),
+        ));
         let some_label = self.new_label("cabi_optstr_some");
         let none_label = self.new_label("cabi_optstr_none");
         let owned_label = self.new_label("cabi_optstr_owned");
         let clone_label = self.new_label("cabi_optstr_clone");
         let merge_label = self.new_label("cabi_optstr_merge");
-        self.ins(&format!(
-            "br i1 {is_some}, label %{some_label}, label %{none_label}"
+        self.ins(Instruction::cond_br(
+            Value::from(is_some.clone()),
+            some_label.clone(),
+            none_label.clone(),
         ));
         self.begin_block(&some_label);
-        self.ins(&format!(
-            "br i1 {owned}, label %{owned_label}, label %{clone_label}"
+        self.ins(Instruction::cond_br(
+            Value::from(owned.clone()),
+            owned_label.clone(),
+            clone_label.clone(),
         ));
         self.begin_block(&owned_label);
-        self.ins(&format!("br label %{merge_label}"));
+        self.ins(Instruction::br(merge_label.clone()));
         self.begin_block(&clone_label);
         let cloned = self.new_temp();
-        self.ins(&format!(
-            "{cloned} = call ptr @snake_str_clone(ptr {ptr}, i64 {len})"
+        self.ins(Instruction::call(
+            Some(cloned.clone()),
+            RetType::plain(Type::Ptr),
+            Value::global("@snake_str_clone"),
+            vec![
+                ir::CallArg::new(Type::Ptr, Value::from(ptr.clone())),
+                ir::CallArg::new(Type::I64, Value::from(len.clone())),
+            ],
         ));
-        self.ins(&format!("br label %{merge_label}"));
+        self.ins(Instruction::br(merge_label.clone()));
         self.begin_block(&none_label);
-        self.ins(&format!("br label %{merge_label}"));
+        self.ins(Instruction::br(merge_label.clone()));
         self.begin_block(&merge_label);
         let out_ptr = self.new_temp();
-        self.ins(&format!(
-            "{out_ptr} = phi ptr [ {ptr}, %{owned_label} ], [ {cloned}, %{clone_label} ], [ null, %{none_label} ]"
+        self.ins(Instruction::phi(
+            out_ptr.clone(),
+            Type::Ptr,
+            vec![
+                (Value::from(ptr.clone()), (owned_label.clone())),
+                (Value::from(cloned.clone()), (clone_label.clone())),
+                (Value::from("null"), (none_label.clone())),
+            ],
         ));
         let out_len = self.new_temp();
-        self.ins(&format!(
-            "{out_len} = select i1 {is_some}, i64 {len}, i64 0"
+        self.ins(Instruction::select(
+            out_len.clone(),
+            Value::from(is_some.clone()),
+            Type::I64,
+            Value::from(len.clone()),
+            Value::from("0"),
         ));
         let cstr0 = self.new_temp();
-        self.ins(&format!(
-            "{cstr0} = insertvalue %T.CStr undef, ptr {out_ptr}, 0"
+        self.ins(Instruction::insert_value(
+            cstr0.clone(),
+            Type::named("%T.CStr"),
+            Value::from("undef"),
+            Type::Ptr,
+            Value::from(out_ptr.clone()),
+            0,
         ));
         let cstr1 = self.new_temp();
-        self.ins(&format!(
-            "{cstr1} = insertvalue %T.CStr {cstr0}, i64 {out_len}, 1"
+        self.ins(Instruction::insert_value(
+            cstr1.clone(),
+            Type::named("%T.CStr"),
+            Value::from(cstr0.clone()),
+            Type::I64,
+            Value::from(out_len.clone()),
+            1,
         ));
         let norm_tag = self.new_temp();
-        self.ins(&format!("{norm_tag} = select i1 {is_some}, i64 0, i64 1"));
+        self.ins(Instruction::select(
+            norm_tag.clone(),
+            Value::from(is_some.clone()),
+            Type::I64,
+            Value::from("0"),
+            Value::from("1"),
+        ));
         let c0 = self.new_temp();
-        self.ins(&format!(
-            "{c0} = insertvalue %T.COptionStr undef, i64 {norm_tag}, 0"
+        self.ins(Instruction::insert_value(
+            c0.clone(),
+            Type::named("%T.COptionStr"),
+            Value::from("undef"),
+            Type::I64,
+            Value::from(norm_tag.clone()),
+            0,
         ));
         let c1 = self.new_temp();
-        self.ins(&format!(
-            "{c1} = insertvalue %T.COptionStr {c0}, %T.CStr {cstr1}, 1"
+        self.ins(Instruction::insert_value(
+            c1.clone(),
+            Type::named("%T.COptionStr"),
+            Value::from(c0.clone()),
+            Type::named("%T.CStr"),
+            Value::from(cstr1.clone()),
+            1,
         ));
         c1
     }
@@ -1865,46 +2639,118 @@ impl Codegen<'_> {
         let ll = llvm_ty(ty);
         let key = ty_key(ty);
         let raw_tag = self.new_temp();
-        self.ins(&format!(
-            "{raw_tag} = extractvalue %T.COptionStr {value}, 0"
+        self.ins(Instruction::extract_value(
+            raw_tag.clone(),
+            Type::named("%T.COptionStr"),
+            Value::from(value),
+            0,
         ));
         let raw_cstr = self.new_temp();
-        self.ins(&format!(
-            "{raw_cstr} = extractvalue %T.COptionStr {value}, 1"
+        self.ins(Instruction::extract_value(
+            raw_cstr.clone(),
+            Type::named("%T.COptionStr"),
+            Value::from(value),
+            1,
         ));
         let ptr = self.new_temp();
-        self.ins(&format!("{ptr} = extractvalue %T.CStr {raw_cstr}, 0"));
+        self.ins(Instruction::extract_value(
+            ptr.clone(),
+            Type::named("%T.CStr"),
+            Value::from(raw_cstr.clone()),
+            0,
+        ));
         let len = self.new_temp();
-        self.ins(&format!("{len} = extractvalue %T.CStr {raw_cstr}, 1"));
+        self.ins(Instruction::extract_value(
+            len.clone(),
+            Type::named("%T.CStr"),
+            Value::from(raw_cstr.clone()),
+            1,
+        ));
         let is_some = self.new_temp();
-        self.ins(&format!("{is_some} = icmp eq i64 {raw_tag}, 0"));
+        self.ins(Instruction::icmp(
+            is_some.clone(),
+            CmpPred::Eq,
+            Type::I64,
+            Value::from(raw_tag.clone()),
+            Value::from("0"),
+        ));
         let norm_tag = self.new_temp();
-        self.ins(&format!("{norm_tag} = select i1 {is_some}, i64 0, i64 1"));
+        self.ins(Instruction::select(
+            norm_tag.clone(),
+            Value::from(is_some.clone()),
+            Type::I64,
+            Value::from("0"),
+            Value::from("1"),
+        ));
         let sel_ptr = self.new_temp();
-        self.ins(&format!(
-            "{sel_ptr} = select i1 {is_some}, ptr {ptr}, ptr null"
+        self.ins(Instruction::select(
+            sel_ptr.clone(),
+            Value::from(is_some.clone()),
+            Type::Ptr,
+            Value::from(ptr.clone()),
+            Value::from("null"),
         ));
         let sel_len = self.new_temp();
-        self.ins(&format!(
-            "{sel_len} = select i1 {is_some}, i64 {len}, i64 0"
+        self.ins(Instruction::select(
+            sel_len.clone(),
+            Value::from(is_some.clone()),
+            Type::I64,
+            Value::from(len.clone()),
+            Value::from("0"),
         ));
         let s0 = self.new_temp();
-        self.ins(&format!(
-            "{s0} = insertvalue %T.Str undef, ptr {sel_ptr}, 0"
+        self.ins(Instruction::insert_value(
+            s0.clone(),
+            Type::named("%T.Str"),
+            Value::from("undef"),
+            Type::Ptr,
+            Value::from(sel_ptr.clone()),
+            0,
         ));
         let s1 = self.new_temp();
-        self.ins(&format!("{s1} = insertvalue %T.Str {s0}, i64 {sel_len}, 1"));
+        self.ins(Instruction::insert_value(
+            s1.clone(),
+            Type::named("%T.Str"),
+            Value::from(s0.clone()),
+            Type::I64,
+            Value::from(sel_len.clone()),
+            1,
+        ));
         let s2 = self.new_temp();
-        self.ins(&format!("{s2} = insertvalue %T.Str {s1}, i1 {is_some}, 2"));
+        self.ins(Instruction::insert_value(
+            s2.clone(),
+            Type::named("%T.Str"),
+            Value::from(s1.clone()),
+            Type::I1,
+            Value::from(is_some.clone()),
+            2,
+        ));
         let payload0 = self.new_temp();
-        self.ins(&format!(
-            "{payload0} = insertvalue %T.P_{key}_0 undef, %T.Str {s2}, 0"
+        self.ins(Instruction::insert_value(
+            payload0.clone(),
+            Type::from(format!("%T.P_{}_0", key)),
+            Value::from("undef"),
+            Type::named("%T.Str"),
+            Value::from(s2.clone()),
+            0,
         ));
         let r0 = self.new_temp();
-        self.ins(&format!("{r0} = insertvalue {ll} undef, i64 {norm_tag}, 0"));
+        self.ins(Instruction::insert_value(
+            r0.clone(),
+            Type::from(ll.clone()),
+            Value::from("undef"),
+            Type::I64,
+            Value::from(norm_tag.clone()),
+            0,
+        ));
         let r1 = self.new_temp();
-        self.ins(&format!(
-            "{r1} = insertvalue {ll} {r0}, %T.P_{key}_0 {payload0}, 1"
+        self.ins(Instruction::insert_value(
+            r1.clone(),
+            Type::from(ll.clone()),
+            Value::from(r0.clone()),
+            Type::from(format!("%T.P_{}_0", key)),
+            Value::from(payload0.clone()),
+            1,
         ));
         r1
     }
@@ -1927,35 +2773,81 @@ impl Codegen<'_> {
         let ll = llvm_ty(ty);
         let key = ty_key(ty);
         let tag = self.new_temp();
-        self.ins(&format!("{tag} = extractvalue {ll} {value}, 0"));
+        self.ins(Instruction::extract_value(
+            tag.clone(),
+            Type::from(ll.clone()),
+            Value::from(value),
+            0,
+        ));
         let payload = self.new_temp();
-        self.ins(&format!("{payload} = extractvalue {ll} {value}, 1"));
+        self.ins(Instruction::extract_value(
+            payload.clone(),
+            Type::from(ll.clone()),
+            Value::from(value),
+            1,
+        ));
         let field = self.new_temp();
-        self.ins(&format!("{field} = extractvalue %T.P_{key}_0 {payload}, 0"));
+        self.ins(Instruction::extract_value(
+            field.clone(),
+            Type::from(format!("%T.P_{}_0", key)),
+            Value::from(payload.clone()),
+            0,
+        ));
         let payload_c = match inner_ty {
             Ty::Int => field,
             Ty::Bool => {
                 let extended = self.new_temp();
-                self.ins(&format!("{extended} = zext i1 {field} to i64"));
+                self.ins(Instruction::zext(
+                    extended.clone(),
+                    Type::I1,
+                    Value::from(field.clone()),
+                    Type::I64,
+                ));
                 extended
             }
             _ => unreachable!("resolver restricts C ABI option payloads"),
         };
         let is_some = self.new_temp();
-        self.ins(&format!("{is_some} = icmp eq i64 {tag}, 0"));
+        self.ins(Instruction::icmp(
+            is_some.clone(),
+            CmpPred::Eq,
+            Type::I64,
+            Value::from(tag.clone()),
+            Value::from("0"),
+        ));
         let norm_tag = self.new_temp();
-        self.ins(&format!("{norm_tag} = select i1 {is_some}, i64 0, i64 1"));
+        self.ins(Instruction::select(
+            norm_tag.clone(),
+            Value::from(is_some.clone()),
+            Type::I64,
+            Value::from("0"),
+            Value::from("1"),
+        ));
         let norm_payload = self.new_temp();
-        self.ins(&format!(
-            "{norm_payload} = select i1 {is_some}, i64 {payload_c}, i64 0"
+        self.ins(Instruction::select(
+            norm_payload.clone(),
+            Value::from(is_some.clone()),
+            Type::I64,
+            Value::from(payload_c.clone()),
+            Value::from("0"),
         ));
         let c0 = self.new_temp();
-        self.ins(&format!(
-            "{c0} = insertvalue %T.COption undef, i64 {norm_tag}, 0"
+        self.ins(Instruction::insert_value(
+            c0.clone(),
+            Type::named("%T.COption"),
+            Value::from("undef"),
+            Type::I64,
+            Value::from(norm_tag.clone()),
+            0,
         ));
         let c1 = self.new_temp();
-        self.ins(&format!(
-            "{c1} = insertvalue %T.COption {c0}, i64 {norm_payload}, 1"
+        self.ins(Instruction::insert_value(
+            c1.clone(),
+            Type::named("%T.COption"),
+            Value::from(c0.clone()),
+            Type::I64,
+            Value::from(norm_payload.clone()),
+            1,
         ));
         c1
     }
@@ -1977,38 +2869,85 @@ impl Codegen<'_> {
         let ll = llvm_ty(ty);
         let key = ty_key(ty);
         let raw_tag = self.new_temp();
-        self.ins(&format!("{raw_tag} = extractvalue %T.COption {value}, 0"));
+        self.ins(Instruction::extract_value(
+            raw_tag.clone(),
+            Type::named("%T.COption"),
+            Value::from(value),
+            0,
+        ));
         let raw_payload = self.new_temp();
-        self.ins(&format!(
-            "{raw_payload} = extractvalue %T.COption {value}, 1"
+        self.ins(Instruction::extract_value(
+            raw_payload.clone(),
+            Type::named("%T.COption"),
+            Value::from(value),
+            1,
         ));
         let is_some = self.new_temp();
-        self.ins(&format!("{is_some} = icmp eq i64 {raw_tag}, 0"));
+        self.ins(Instruction::icmp(
+            is_some.clone(),
+            CmpPred::Eq,
+            Type::I64,
+            Value::from(raw_tag.clone()),
+            Value::from("0"),
+        ));
         let norm_tag = self.new_temp();
-        self.ins(&format!("{norm_tag} = select i1 {is_some}, i64 0, i64 1"));
+        self.ins(Instruction::select(
+            norm_tag.clone(),
+            Value::from(is_some.clone()),
+            Type::I64,
+            Value::from("0"),
+            Value::from("1"),
+        ));
         let selected = self.new_temp();
-        self.ins(&format!(
-            "{selected} = select i1 {is_some}, i64 {raw_payload}, i64 0"
+        self.ins(Instruction::select(
+            selected.clone(),
+            Value::from(is_some.clone()),
+            Type::I64,
+            Value::from(raw_payload.clone()),
+            Value::from("0"),
         ));
         let field_ll = llvm_ty(inner_ty);
         let inner_value = match inner_ty {
             Ty::Int => selected,
             Ty::Bool => {
                 let flag = self.new_temp();
-                self.ins(&format!("{flag} = icmp ne i64 {selected}, 0"));
+                self.ins(Instruction::icmp(
+                    flag.clone(),
+                    CmpPred::Ne,
+                    Type::I64,
+                    Value::from(selected.clone()),
+                    Value::from("0"),
+                ));
                 flag
             }
             _ => unreachable!("resolver restricts C ABI option payloads"),
         };
         let payload0 = self.new_temp();
-        self.ins(&format!(
-            "{payload0} = insertvalue %T.P_{key}_0 undef, {field_ll} {inner_value}, 0"
+        self.ins(Instruction::insert_value(
+            payload0.clone(),
+            Type::from(format!("%T.P_{}_0", key)),
+            Value::from("undef"),
+            Type::from(field_ll.clone()),
+            Value::from(inner_value.clone()),
+            0,
         ));
         let r0 = self.new_temp();
-        self.ins(&format!("{r0} = insertvalue {ll} undef, i64 {norm_tag}, 0"));
+        self.ins(Instruction::insert_value(
+            r0.clone(),
+            Type::from(ll.clone()),
+            Value::from("undef"),
+            Type::I64,
+            Value::from(norm_tag.clone()),
+            0,
+        ));
         let r1 = self.new_temp();
-        self.ins(&format!(
-            "{r1} = insertvalue {ll} {r0}, %T.P_{key}_0 {payload0}, 1"
+        self.ins(Instruction::insert_value(
+            r1.clone(),
+            Type::from(ll.clone()),
+            Value::from(r0.clone()),
+            Type::from(format!("%T.P_{}_0", key)),
+            Value::from(payload0.clone()),
+            1,
         ));
         r1
     }
@@ -2027,48 +2966,105 @@ impl Codegen<'_> {
         let ll = llvm_ty(ty);
         let key = ty_key(ty);
         let tag = self.new_temp();
-        self.ins(&format!("{tag} = extractvalue {ll} {value}, 0"));
+        self.ins(Instruction::extract_value(
+            tag.clone(),
+            Type::from(ll.clone()),
+            Value::from(value),
+            0,
+        ));
         let ok_payload = self.new_temp();
-        self.ins(&format!("{ok_payload} = extractvalue {ll} {value}, 1"));
+        self.ins(Instruction::extract_value(
+            ok_payload.clone(),
+            Type::from(ll.clone()),
+            Value::from(value),
+            1,
+        ));
         let err_payload = self.new_temp();
-        self.ins(&format!("{err_payload} = extractvalue {ll} {value}, 2"));
+        self.ins(Instruction::extract_value(
+            err_payload.clone(),
+            Type::from(ll.clone()),
+            Value::from(value),
+            2,
+        ));
         let ok_field = self.new_temp();
-        self.ins(&format!(
-            "{ok_field} = extractvalue %T.P_{key}_0 {ok_payload}, 0"
+        self.ins(Instruction::extract_value(
+            ok_field.clone(),
+            Type::from(format!("%T.P_{}_0", key)),
+            Value::from(ok_payload.clone()),
+            0,
         ));
         let err_field = self.new_temp();
-        self.ins(&format!(
-            "{err_field} = extractvalue %T.P_{key}_1 {err_payload}, 0"
+        self.ins(Instruction::extract_value(
+            err_field.clone(),
+            Type::from(format!("%T.P_{}_1", key)),
+            Value::from(err_payload.clone()),
+            0,
         ));
         let ok_c = if matches!(ok.as_ref(), Ty::Bool) {
             let extended = self.new_temp();
-            self.ins(&format!("{extended} = zext i1 {ok_field} to i64"));
+            self.ins(Instruction::zext(
+                extended.clone(),
+                Type::I1,
+                Value::from(ok_field.clone()),
+                Type::I64,
+            ));
             extended
         } else {
             ok_field
         };
         let err_c = if matches!(err.as_ref(), Ty::Bool) {
             let extended = self.new_temp();
-            self.ins(&format!("{extended} = zext i1 {err_field} to i64"));
+            self.ins(Instruction::zext(
+                extended.clone(),
+                Type::I1,
+                Value::from(err_field.clone()),
+                Type::I64,
+            ));
             extended
         } else {
             err_field
         };
         let is_ok = self.new_temp();
-        self.ins(&format!("{is_ok} = icmp eq i64 {tag}, 0"));
+        self.ins(Instruction::icmp(
+            is_ok.clone(),
+            CmpPred::Eq,
+            Type::I64,
+            Value::from(tag.clone()),
+            Value::from("0"),
+        ));
         let norm_tag = self.new_temp();
-        self.ins(&format!("{norm_tag} = select i1 {is_ok}, i64 0, i64 1"));
+        self.ins(Instruction::select(
+            norm_tag.clone(),
+            Value::from(is_ok.clone()),
+            Type::I64,
+            Value::from("0"),
+            Value::from("1"),
+        ));
         let payload_c = self.new_temp();
-        self.ins(&format!(
-            "{payload_c} = select i1 {is_ok}, i64 {ok_c}, i64 {err_c}"
+        self.ins(Instruction::select(
+            payload_c.clone(),
+            Value::from(is_ok.clone()),
+            Type::I64,
+            Value::from(ok_c.clone()),
+            Value::from(err_c.clone()),
         ));
         let c0 = self.new_temp();
-        self.ins(&format!(
-            "{c0} = insertvalue %T.CResult undef, i64 {norm_tag}, 0"
+        self.ins(Instruction::insert_value(
+            c0.clone(),
+            Type::named("%T.CResult"),
+            Value::from("undef"),
+            Type::I64,
+            Value::from(norm_tag.clone()),
+            0,
         ));
         let c1 = self.new_temp();
-        self.ins(&format!(
-            "{c1} = insertvalue %T.CResult {c0}, i64 {payload_c}, 1"
+        self.ins(Instruction::insert_value(
+            c1.clone(),
+            Type::named("%T.CResult"),
+            Value::from(c0.clone()),
+            Type::I64,
+            Value::from(payload_c.clone()),
+            1,
         ));
         c1
     }
@@ -2086,48 +3082,107 @@ impl Codegen<'_> {
         let ll = llvm_ty(ty);
         let key = ty_key(ty);
         let raw_tag = self.new_temp();
-        self.ins(&format!("{raw_tag} = extractvalue %T.CResult {value}, 0"));
+        self.ins(Instruction::extract_value(
+            raw_tag.clone(),
+            Type::named("%T.CResult"),
+            Value::from(value),
+            0,
+        ));
         let raw_payload = self.new_temp();
-        self.ins(&format!(
-            "{raw_payload} = extractvalue %T.CResult {value}, 1"
+        self.ins(Instruction::extract_value(
+            raw_payload.clone(),
+            Type::named("%T.CResult"),
+            Value::from(value),
+            1,
         ));
         let is_ok = self.new_temp();
-        self.ins(&format!("{is_ok} = icmp eq i64 {raw_tag}, 0"));
+        self.ins(Instruction::icmp(
+            is_ok.clone(),
+            CmpPred::Eq,
+            Type::I64,
+            Value::from(raw_tag.clone()),
+            Value::from("0"),
+        ));
         let norm_tag = self.new_temp();
-        self.ins(&format!("{norm_tag} = select i1 {is_ok}, i64 0, i64 1"));
+        self.ins(Instruction::select(
+            norm_tag.clone(),
+            Value::from(is_ok.clone()),
+            Type::I64,
+            Value::from("0"),
+            Value::from("1"),
+        ));
         let ok_ll = llvm_ty(ok);
         let err_ll = llvm_ty(err);
         let ok_value = if matches!(ok.as_ref(), Ty::Bool) {
             let flag = self.new_temp();
-            self.ins(&format!("{flag} = icmp ne i64 {raw_payload}, 0"));
+            self.ins(Instruction::icmp(
+                flag.clone(),
+                CmpPred::Ne,
+                Type::I64,
+                Value::from(raw_payload.clone()),
+                Value::from("0"),
+            ));
             flag
         } else {
             raw_payload.clone()
         };
         let err_value = if matches!(err.as_ref(), Ty::Bool) {
             let flag = self.new_temp();
-            self.ins(&format!("{flag} = icmp ne i64 {raw_payload}, 0"));
+            self.ins(Instruction::icmp(
+                flag.clone(),
+                CmpPred::Ne,
+                Type::I64,
+                Value::from(raw_payload.clone()),
+                Value::from("0"),
+            ));
             flag
         } else {
             raw_payload
         };
         let ok_payload0 = self.new_temp();
-        self.ins(&format!(
-            "{ok_payload0} = insertvalue %T.P_{key}_0 undef, {ok_ll} {ok_value}, 0"
+        self.ins(Instruction::insert_value(
+            ok_payload0.clone(),
+            Type::from(format!("%T.P_{}_0", key)),
+            Value::from("undef"),
+            Type::from(ok_ll.clone()),
+            Value::from(ok_value.clone()),
+            0,
         ));
         let err_payload0 = self.new_temp();
-        self.ins(&format!(
-            "{err_payload0} = insertvalue %T.P_{key}_1 undef, {err_ll} {err_value}, 0"
+        self.ins(Instruction::insert_value(
+            err_payload0.clone(),
+            Type::from(format!("%T.P_{}_1", key)),
+            Value::from("undef"),
+            Type::from(err_ll.clone()),
+            Value::from(err_value.clone()),
+            0,
         ));
         let r0 = self.new_temp();
-        self.ins(&format!("{r0} = insertvalue {ll} undef, i64 {norm_tag}, 0"));
+        self.ins(Instruction::insert_value(
+            r0.clone(),
+            Type::from(ll.clone()),
+            Value::from("undef"),
+            Type::I64,
+            Value::from(norm_tag.clone()),
+            0,
+        ));
         let r1 = self.new_temp();
-        self.ins(&format!(
-            "{r1} = insertvalue {ll} {r0}, %T.P_{key}_0 {ok_payload0}, 1"
+        self.ins(Instruction::insert_value(
+            r1.clone(),
+            Type::from(ll.clone()),
+            Value::from(r0.clone()),
+            Type::from(format!("%T.P_{}_0", key)),
+            Value::from(ok_payload0.clone()),
+            1,
         ));
         let r2 = self.new_temp();
-        self.ins(&format!(
-            "{r2} = insertvalue {ll} {r1}, %T.P_{key}_1 {err_payload0}, 2"
+        self.ins(Instruction::insert_value(
+            r2.clone(),
+            Type::from(ll.clone()),
+            Value::from(r1.clone()),
+            Type::from(format!("%T.P_{}_1", key)),
+            Value::from(err_payload0.clone()),
+            2,
         ));
         r2
     }
@@ -2140,81 +3195,189 @@ impl Codegen<'_> {
         let ll = llvm_ty(ty);
         let key = ty_key(ty);
         let tag = self.new_temp();
-        self.ins(&format!("{tag} = extractvalue {ll} {value}, 0"));
+        self.ins(Instruction::extract_value(
+            tag.clone(),
+            Type::from(ll.clone()),
+            Value::from(value),
+            0,
+        ));
         let ok_payload = self.new_temp();
-        self.ins(&format!("{ok_payload} = extractvalue {ll} {value}, 1"));
+        self.ins(Instruction::extract_value(
+            ok_payload.clone(),
+            Type::from(ll.clone()),
+            Value::from(value),
+            1,
+        ));
         let err_payload = self.new_temp();
-        self.ins(&format!("{err_payload} = extractvalue {ll} {value}, 2"));
+        self.ins(Instruction::extract_value(
+            err_payload.clone(),
+            Type::from(ll.clone()),
+            Value::from(value),
+            2,
+        ));
         let ok_str = self.new_temp();
-        self.ins(&format!(
-            "{ok_str} = extractvalue %T.P_{key}_0 {ok_payload}, 0"
+        self.ins(Instruction::extract_value(
+            ok_str.clone(),
+            Type::from(format!("%T.P_{}_0", key)),
+            Value::from(ok_payload.clone()),
+            0,
         ));
         let err_str = self.new_temp();
-        self.ins(&format!(
-            "{err_str} = extractvalue %T.P_{key}_1 {err_payload}, 0"
+        self.ins(Instruction::extract_value(
+            err_str.clone(),
+            Type::from(format!("%T.P_{}_1", key)),
+            Value::from(err_payload.clone()),
+            0,
         ));
         let ok_ptr = self.new_temp();
-        self.ins(&format!("{ok_ptr} = extractvalue %T.Str {ok_str}, 0"));
+        self.ins(Instruction::extract_value(
+            ok_ptr.clone(),
+            Type::named("%T.Str"),
+            Value::from(ok_str.clone()),
+            0,
+        ));
         let ok_len = self.new_temp();
-        self.ins(&format!("{ok_len} = extractvalue %T.Str {ok_str}, 1"));
+        self.ins(Instruction::extract_value(
+            ok_len.clone(),
+            Type::named("%T.Str"),
+            Value::from(ok_str.clone()),
+            1,
+        ));
         let ok_owned = self.new_temp();
-        self.ins(&format!("{ok_owned} = extractvalue %T.Str {ok_str}, 2"));
+        self.ins(Instruction::extract_value(
+            ok_owned.clone(),
+            Type::named("%T.Str"),
+            Value::from(ok_str.clone()),
+            2,
+        ));
         let err_ptr = self.new_temp();
-        self.ins(&format!("{err_ptr} = extractvalue %T.Str {err_str}, 0"));
+        self.ins(Instruction::extract_value(
+            err_ptr.clone(),
+            Type::named("%T.Str"),
+            Value::from(err_str.clone()),
+            0,
+        ));
         let err_len = self.new_temp();
-        self.ins(&format!("{err_len} = extractvalue %T.Str {err_str}, 1"));
+        self.ins(Instruction::extract_value(
+            err_len.clone(),
+            Type::named("%T.Str"),
+            Value::from(err_str.clone()),
+            1,
+        ));
         let err_owned = self.new_temp();
-        self.ins(&format!("{err_owned} = extractvalue %T.Str {err_str}, 2"));
+        self.ins(Instruction::extract_value(
+            err_owned.clone(),
+            Type::named("%T.Str"),
+            Value::from(err_str.clone()),
+            2,
+        ));
         let is_ok = self.new_temp();
-        self.ins(&format!("{is_ok} = icmp eq i64 {tag}, 0"));
+        self.ins(Instruction::icmp(
+            is_ok.clone(),
+            CmpPred::Eq,
+            Type::I64,
+            Value::from(tag.clone()),
+            Value::from("0"),
+        ));
         let active_ptr = self.new_temp();
-        self.ins(&format!(
-            "{active_ptr} = select i1 {is_ok}, ptr {ok_ptr}, ptr {err_ptr}"
+        self.ins(Instruction::select(
+            active_ptr.clone(),
+            Value::from(is_ok.clone()),
+            Type::Ptr,
+            Value::from(ok_ptr.clone()),
+            Value::from(err_ptr.clone()),
         ));
         let active_len = self.new_temp();
-        self.ins(&format!(
-            "{active_len} = select i1 {is_ok}, i64 {ok_len}, i64 {err_len}"
+        self.ins(Instruction::select(
+            active_len.clone(),
+            Value::from(is_ok.clone()),
+            Type::I64,
+            Value::from(ok_len.clone()),
+            Value::from(err_len.clone()),
         ));
         let active_owned = self.new_temp();
-        self.ins(&format!(
-            "{active_owned} = select i1 {is_ok}, i1 {ok_owned}, i1 {err_owned}"
+        self.ins(Instruction::select(
+            active_owned.clone(),
+            Value::from(is_ok.clone()),
+            Type::I1,
+            Value::from(ok_owned.clone()),
+            Value::from(err_owned.clone()),
         ));
         let owned_label = self.new_label("cabi_resstr_owned");
         let clone_label = self.new_label("cabi_resstr_clone");
         let merge_label = self.new_label("cabi_resstr_merge");
-        self.ins(&format!(
-            "br i1 {active_owned}, label %{owned_label}, label %{clone_label}"
+        self.ins(Instruction::cond_br(
+            Value::from(active_owned.clone()),
+            owned_label.clone(),
+            clone_label.clone(),
         ));
         self.begin_block(&owned_label);
-        self.ins(&format!("br label %{merge_label}"));
+        self.ins(Instruction::br(merge_label.clone()));
         self.begin_block(&clone_label);
         let cloned = self.new_temp();
-        self.ins(&format!(
-            "{cloned} = call ptr @snake_str_clone(ptr {active_ptr}, i64 {active_len})"
+        self.ins(Instruction::call(
+            Some(cloned.clone()),
+            RetType::plain(Type::Ptr),
+            Value::global("@snake_str_clone"),
+            vec![
+                ir::CallArg::new(Type::Ptr, Value::from(active_ptr.clone())),
+                ir::CallArg::new(Type::I64, Value::from(active_len.clone())),
+            ],
         ));
-        self.ins(&format!("br label %{merge_label}"));
+        self.ins(Instruction::br(merge_label.clone()));
         self.begin_block(&merge_label);
         let out_ptr = self.new_temp();
-        self.ins(&format!(
-            "{out_ptr} = phi ptr [ {active_ptr}, %{owned_label} ], [ {cloned}, %{clone_label} ]"
+        self.ins(Instruction::phi(
+            out_ptr.clone(),
+            Type::Ptr,
+            vec![
+                (Value::from(active_ptr.clone()), (owned_label.clone())),
+                (Value::from(cloned.clone()), (clone_label.clone())),
+            ],
         ));
         let norm_tag = self.new_temp();
-        self.ins(&format!("{norm_tag} = select i1 {is_ok}, i64 0, i64 1"));
+        self.ins(Instruction::select(
+            norm_tag.clone(),
+            Value::from(is_ok.clone()),
+            Type::I64,
+            Value::from("0"),
+            Value::from("1"),
+        ));
         let cstr0 = self.new_temp();
-        self.ins(&format!(
-            "{cstr0} = insertvalue %T.CStr undef, ptr {out_ptr}, 0"
+        self.ins(Instruction::insert_value(
+            cstr0.clone(),
+            Type::named("%T.CStr"),
+            Value::from("undef"),
+            Type::Ptr,
+            Value::from(out_ptr.clone()),
+            0,
         ));
         let cstr1 = self.new_temp();
-        self.ins(&format!(
-            "{cstr1} = insertvalue %T.CStr {cstr0}, i64 {active_len}, 1"
+        self.ins(Instruction::insert_value(
+            cstr1.clone(),
+            Type::named("%T.CStr"),
+            Value::from(cstr0.clone()),
+            Type::I64,
+            Value::from(active_len.clone()),
+            1,
         ));
         let c0 = self.new_temp();
-        self.ins(&format!(
-            "{c0} = insertvalue %T.CResultStr undef, i64 {norm_tag}, 0"
+        self.ins(Instruction::insert_value(
+            c0.clone(),
+            Type::named("%T.CResultStr"),
+            Value::from("undef"),
+            Type::I64,
+            Value::from(norm_tag.clone()),
+            0,
         ));
         let c1 = self.new_temp();
-        self.ins(&format!(
-            "{c1} = insertvalue %T.CResultStr {c0}, %T.CStr {cstr1}, 1"
+        self.ins(Instruction::insert_value(
+            c1.clone(),
+            Type::named("%T.CResultStr"),
+            Value::from(c0.clone()),
+            Type::named("%T.CStr"),
+            Value::from(cstr1.clone()),
+            1,
         ));
         c1
     }
@@ -2227,82 +3390,195 @@ impl Codegen<'_> {
         let ll = llvm_ty(ty);
         let key = ty_key(ty);
         let raw_tag = self.new_temp();
-        self.ins(&format!(
-            "{raw_tag} = extractvalue %T.CResultStr {value}, 0"
+        self.ins(Instruction::extract_value(
+            raw_tag.clone(),
+            Type::named("%T.CResultStr"),
+            Value::from(value),
+            0,
         ));
         let raw_cstr = self.new_temp();
-        self.ins(&format!(
-            "{raw_cstr} = extractvalue %T.CResultStr {value}, 1"
+        self.ins(Instruction::extract_value(
+            raw_cstr.clone(),
+            Type::named("%T.CResultStr"),
+            Value::from(value),
+            1,
         ));
         let ptr = self.new_temp();
-        self.ins(&format!("{ptr} = extractvalue %T.CStr {raw_cstr}, 0"));
+        self.ins(Instruction::extract_value(
+            ptr.clone(),
+            Type::named("%T.CStr"),
+            Value::from(raw_cstr.clone()),
+            0,
+        ));
         let len = self.new_temp();
-        self.ins(&format!("{len} = extractvalue %T.CStr {raw_cstr}, 1"));
+        self.ins(Instruction::extract_value(
+            len.clone(),
+            Type::named("%T.CStr"),
+            Value::from(raw_cstr.clone()),
+            1,
+        ));
         let is_ok = self.new_temp();
-        self.ins(&format!("{is_ok} = icmp eq i64 {raw_tag}, 0"));
+        self.ins(Instruction::icmp(
+            is_ok.clone(),
+            CmpPred::Eq,
+            Type::I64,
+            Value::from(raw_tag.clone()),
+            Value::from("0"),
+        ));
         let norm_tag = self.new_temp();
-        self.ins(&format!("{norm_tag} = select i1 {is_ok}, i64 0, i64 1"));
+        self.ins(Instruction::select(
+            norm_tag.clone(),
+            Value::from(is_ok.clone()),
+            Type::I64,
+            Value::from("0"),
+            Value::from("1"),
+        ));
         let ok_ptr = self.new_temp();
-        self.ins(&format!(
-            "{ok_ptr} = select i1 {is_ok}, ptr {ptr}, ptr null"
+        self.ins(Instruction::select(
+            ok_ptr.clone(),
+            Value::from(is_ok.clone()),
+            Type::Ptr,
+            Value::from(ptr.clone()),
+            Value::from("null"),
         ));
         let ok_len = self.new_temp();
-        self.ins(&format!("{ok_len} = select i1 {is_ok}, i64 {len}, i64 0"));
+        self.ins(Instruction::select(
+            ok_len.clone(),
+            Value::from(is_ok.clone()),
+            Type::I64,
+            Value::from(len.clone()),
+            Value::from("0"),
+        ));
         let err_ptr = self.new_temp();
-        self.ins(&format!(
-            "{err_ptr} = select i1 {is_ok}, ptr null, ptr {ptr}"
+        self.ins(Instruction::select(
+            err_ptr.clone(),
+            Value::from(is_ok.clone()),
+            Type::Ptr,
+            Value::from("null"),
+            Value::from(ptr.clone()),
         ));
         let err_len = self.new_temp();
-        self.ins(&format!("{err_len} = select i1 {is_ok}, i64 0, i64 {len}"));
+        self.ins(Instruction::select(
+            err_len.clone(),
+            Value::from(is_ok.clone()),
+            Type::I64,
+            Value::from("0"),
+            Value::from(len.clone()),
+        ));
         let ok_owned = self.new_temp();
-        self.ins(&format!(
-            "{ok_owned} = select i1 {is_ok}, i1 true, i1 false"
+        self.ins(Instruction::select(
+            ok_owned.clone(),
+            Value::from(is_ok.clone()),
+            Type::I1,
+            Value::from("true"),
+            Value::from("false"),
         ));
         let err_owned = self.new_temp();
-        self.ins(&format!(
-            "{err_owned} = select i1 {is_ok}, i1 false, i1 true"
+        self.ins(Instruction::select(
+            err_owned.clone(),
+            Value::from(is_ok.clone()),
+            Type::I1,
+            Value::from("false"),
+            Value::from("true"),
         ));
         let ok_s0 = self.new_temp();
-        self.ins(&format!(
-            "{ok_s0} = insertvalue %T.Str undef, ptr {ok_ptr}, 0"
+        self.ins(Instruction::insert_value(
+            ok_s0.clone(),
+            Type::named("%T.Str"),
+            Value::from("undef"),
+            Type::Ptr,
+            Value::from(ok_ptr.clone()),
+            0,
         ));
         let ok_s1 = self.new_temp();
-        self.ins(&format!(
-            "{ok_s1} = insertvalue %T.Str {ok_s0}, i64 {ok_len}, 1"
+        self.ins(Instruction::insert_value(
+            ok_s1.clone(),
+            Type::named("%T.Str"),
+            Value::from(ok_s0.clone()),
+            Type::I64,
+            Value::from(ok_len.clone()),
+            1,
         ));
         let ok_s2 = self.new_temp();
-        self.ins(&format!(
-            "{ok_s2} = insertvalue %T.Str {ok_s1}, i1 {ok_owned}, 2"
+        self.ins(Instruction::insert_value(
+            ok_s2.clone(),
+            Type::named("%T.Str"),
+            Value::from(ok_s1.clone()),
+            Type::I1,
+            Value::from(ok_owned.clone()),
+            2,
         ));
         let err_s0 = self.new_temp();
-        self.ins(&format!(
-            "{err_s0} = insertvalue %T.Str undef, ptr {err_ptr}, 0"
+        self.ins(Instruction::insert_value(
+            err_s0.clone(),
+            Type::named("%T.Str"),
+            Value::from("undef"),
+            Type::Ptr,
+            Value::from(err_ptr.clone()),
+            0,
         ));
         let err_s1 = self.new_temp();
-        self.ins(&format!(
-            "{err_s1} = insertvalue %T.Str {err_s0}, i64 {err_len}, 1"
+        self.ins(Instruction::insert_value(
+            err_s1.clone(),
+            Type::named("%T.Str"),
+            Value::from(err_s0.clone()),
+            Type::I64,
+            Value::from(err_len.clone()),
+            1,
         ));
         let err_s2 = self.new_temp();
-        self.ins(&format!(
-            "{err_s2} = insertvalue %T.Str {err_s1}, i1 {err_owned}, 2"
+        self.ins(Instruction::insert_value(
+            err_s2.clone(),
+            Type::named("%T.Str"),
+            Value::from(err_s1.clone()),
+            Type::I1,
+            Value::from(err_owned.clone()),
+            2,
         ));
         let ok_payload0 = self.new_temp();
-        self.ins(&format!(
-            "{ok_payload0} = insertvalue %T.P_{key}_0 undef, %T.Str {ok_s2}, 0"
+        self.ins(Instruction::insert_value(
+            ok_payload0.clone(),
+            Type::from(format!("%T.P_{}_0", key)),
+            Value::from("undef"),
+            Type::named("%T.Str"),
+            Value::from(ok_s2.clone()),
+            0,
         ));
         let err_payload0 = self.new_temp();
-        self.ins(&format!(
-            "{err_payload0} = insertvalue %T.P_{key}_1 undef, %T.Str {err_s2}, 0"
+        self.ins(Instruction::insert_value(
+            err_payload0.clone(),
+            Type::from(format!("%T.P_{}_1", key)),
+            Value::from("undef"),
+            Type::named("%T.Str"),
+            Value::from(err_s2.clone()),
+            0,
         ));
         let r0 = self.new_temp();
-        self.ins(&format!("{r0} = insertvalue {ll} undef, i64 {norm_tag}, 0"));
+        self.ins(Instruction::insert_value(
+            r0.clone(),
+            Type::from(ll.clone()),
+            Value::from("undef"),
+            Type::I64,
+            Value::from(norm_tag.clone()),
+            0,
+        ));
         let r1 = self.new_temp();
-        self.ins(&format!(
-            "{r1} = insertvalue {ll} {r0}, %T.P_{key}_0 {ok_payload0}, 1"
+        self.ins(Instruction::insert_value(
+            r1.clone(),
+            Type::from(ll.clone()),
+            Value::from(r0.clone()),
+            Type::from(format!("%T.P_{}_0", key)),
+            Value::from(ok_payload0.clone()),
+            1,
         ));
         let r2 = self.new_temp();
-        self.ins(&format!(
-            "{r2} = insertvalue {ll} {r1}, %T.P_{key}_1 {err_payload0}, 2"
+        self.ins(Instruction::insert_value(
+            r2.clone(),
+            Type::from(ll.clone()),
+            Value::from(r1.clone()),
+            Type::from(format!("%T.P_{}_1", key)),
+            Value::from(err_payload0.clone()),
+            2,
         ));
         r2
     }
@@ -2310,83 +3586,111 @@ impl Codegen<'_> {
     fn emit_export_wrapper_c(&mut self, function: &mir::Function) {
         let native_large_ret =
             self.target == Target::Native && cabi_large_value_llvm(&function.ret_ty).is_some();
-        let mut param_decls = Vec::new();
+        let mut params: Vec<Param> = Vec::new();
         if native_large_ret {
-            let ret_cabi = cabi_large_value_llvm(&function.ret_ty).unwrap();
-            param_decls.push(format!("ptr sret({ret_cabi}) align 8 %sret"));
+            let ret_cabi = Type::from(cabi_large_value_llvm(&function.ret_ty).unwrap());
+            params.push(Param::sret(ret_cabi).with_name("%sret"));
         }
         for (index, &local_id) in function.params.iter().enumerate() {
             let ty = &function.locals[local_id as usize].ty;
-            let decl = match ty {
-                Ty::Int => format!("i64 %arg{index}"),
-                Ty::Bool => format!("i1 zeroext %arg{index}"),
-                Ty::Str => format!("%T.CStr %arg{index}"),
-                Ty::List(_) => format!("%T.CList %arg{index}"),
+            let param = match ty {
+                Ty::Int => Param::named(Type::I64, format!("%arg{index}")),
+                Ty::Bool => Param::named(Type::I1, format!("%arg{index}")).zeroext(),
+                Ty::Str => Param::named(Type::named("%T.CStr"), format!("%arg{index}")),
+                Ty::List(_) => Param::named(Type::named("%T.CList"), format!("%arg{index}")),
                 Ty::Option(_)
                     if self.target == Target::Native && is_c_abi_large_option_type(ty) =>
                 {
-                    let cabi_ty = cabi_option_llvm(ty);
-                    format!("ptr byval({cabi_ty}) align 8 %arg{index}")
+                    Param::byval(Type::from(cabi_option_llvm(ty))).with_name(format!("%arg{index}"))
                 }
                 Ty::Option(_) => {
-                    format!("{} %arg{index}", cabi_option_llvm(ty))
+                    Param::named(Type::from(cabi_option_llvm(ty)), format!("%arg{index}"))
                 }
                 Ty::Result(_, _)
                     if self.target == Target::Native && is_c_abi_large_result_type(ty) =>
                 {
-                    let cabi_ty = cabi_result_llvm(ty);
-                    format!("ptr byval({cabi_ty}) align 8 %arg{index}")
+                    Param::byval(Type::from(cabi_result_llvm(ty))).with_name(format!("%arg{index}"))
                 }
-                Ty::Result(_, _) => format!("{} %arg{index}", cabi_result_llvm(ty)),
+                Ty::Result(_, _) => {
+                    Param::named(Type::from(cabi_result_llvm(ty)), format!("%arg{index}"))
+                }
                 _ => unreachable!("resolver restricts export parameter types"),
             };
-            param_decls.push(decl);
+            params.push(param);
         }
         let ret_decl = if native_large_ret {
-            "void".to_string()
+            RetType::plain(Type::Void)
         } else {
             match &function.ret_ty {
-                Ty::None => "void".to_string(),
-                Ty::Int => "i64".to_string(),
-                Ty::Bool => "zeroext i1".to_string(),
-                Ty::Str => "%T.CStr".to_string(),
-                Ty::List(_) => "%T.CList".to_string(),
-                Ty::Option(_) => cabi_option_llvm(&function.ret_ty).to_string(),
-                Ty::Result(_, _) => cabi_result_llvm(&function.ret_ty).to_string(),
+                Ty::None => RetType::plain(Type::Void),
+                Ty::Int => RetType::plain(Type::I64),
+                Ty::Bool => RetType::zeroext_i1(),
+                Ty::Str => RetType::plain(Type::named("%T.CStr")),
+                Ty::List(_) => RetType::plain(Type::named("%T.CList")),
+                Ty::Option(_) => RetType::plain(Type::from(cabi_option_llvm(&function.ret_ty))),
+                Ty::Result(_, _) => RetType::plain(Type::from(cabi_result_llvm(&function.ret_ty))),
                 _ => unreachable!("resolver restricts export return types"),
             }
         };
-        let wasm_attr = match self.target {
-            Target::Native => String::new(),
-            Target::Wasm32 => format!(" \"wasm-export-name\"=\"{}\"", function.name),
-        };
-        let _ = writeln!(
-            self.code,
-            "define {ret_decl} @{}({}){wasm_attr} {{",
-            function.name,
-            param_decls.join(", ")
-        );
+        let mut header = ir::Function::new(format!("@{}", function.name), ret_decl);
+        header.params = params;
+        if self.target == Target::Wasm32 {
+            header
+                .attrs
+                .push(ir::FunctionAttr::WasmExportName(function.name.clone()));
+        }
         self.begin_block("entry");
         let mut call_args = Vec::new();
         for (index, &local_id) in function.params.iter().enumerate() {
             let ty = &function.locals[local_id as usize].ty;
             match ty {
-                Ty::Int => call_args.push(format!("i64 %arg{index}")),
-                Ty::Bool => call_args.push(format!("i1 %arg{index}")),
+                Ty::Int => call_args.push(ir::CallArg::new(Type::I64, format!("%arg{index}"))),
+                Ty::Bool => call_args.push(ir::CallArg::new(Type::I1, format!("%arg{index}"))),
                 Ty::Str => {
                     // Borrowed view from the Rust caller: non-owned snake
                     // `Str`, so snake's drop helper does not free it.
                     let ptr = self.new_temp();
-                    self.ins(&format!("{ptr} = extractvalue %T.CStr %arg{index}, 0"));
+                    self.ins(Instruction::extract_value(
+                        ptr.clone(),
+                        Type::named("%T.CStr"),
+                        Value::from(format!("%arg{}", index)),
+                        0,
+                    ));
                     let len = self.new_temp();
-                    self.ins(&format!("{len} = extractvalue %T.CStr %arg{index}, 1"));
+                    self.ins(Instruction::extract_value(
+                        len.clone(),
+                        Type::named("%T.CStr"),
+                        Value::from(format!("%arg{}", index)),
+                        1,
+                    ));
                     let v0 = self.new_temp();
-                    self.ins(&format!("{v0} = insertvalue %T.Str undef, ptr {ptr}, 0"));
+                    self.ins(Instruction::insert_value(
+                        v0.clone(),
+                        Type::named("%T.Str"),
+                        Value::from("undef"),
+                        Type::Ptr,
+                        Value::from(ptr.clone()),
+                        0,
+                    ));
                     let v1 = self.new_temp();
-                    self.ins(&format!("{v1} = insertvalue %T.Str {v0}, i64 {len}, 1"));
+                    self.ins(Instruction::insert_value(
+                        v1.clone(),
+                        Type::named("%T.Str"),
+                        Value::from(v0.clone()),
+                        Type::I64,
+                        Value::from(len.clone()),
+                        1,
+                    ));
                     let v2 = self.new_temp();
-                    self.ins(&format!("{v2} = insertvalue %T.Str {v1}, i1 false, 2"));
-                    call_args.push(format!("%T.Str {v2}"));
+                    self.ins(Instruction::insert_value(
+                        v2.clone(),
+                        Type::named("%T.Str"),
+                        Value::from(v1.clone()),
+                        Type::I1,
+                        Value::from("false"),
+                        2,
+                    ));
+                    call_args.push(ir::CallArg::new(Type::named("%T.Str"), v2));
                 }
                 Ty::List(_) => {
                     // Ownership of the C-ABI list transfers to snake (D036):
@@ -2396,92 +3700,167 @@ impl Codegen<'_> {
                     // internal element and the C element array is released.
                     let list_ll = llvm_ty(ty);
                     let value = self.emit_snake_list_from_cabi(ty, &format!("%arg{index}"));
-                    call_args.push(format!("{list_ll} {value}"));
+                    call_args.push(ir::CallArg::new(Type::from(list_ll), value));
                 }
                 Ty::Option(_) => {
                     let option_ll = llvm_ty(ty);
                     let raw = if self.target == Target::Native && is_c_abi_large_option_type(ty) {
                         let loaded = self.new_temp();
                         let cabi_ty = cabi_option_llvm(ty);
-                        self.ins(&format!("{loaded} = load {cabi_ty}, ptr %arg{index}"));
+                        self.ins(Instruction::load(
+                            loaded.clone(),
+                            Type::from(cabi_ty),
+                            Value::from(format!("%arg{}", index)),
+                        ));
                         loaded
                     } else {
                         format!("%arg{index}")
                     };
                     let value = self.emit_snake_option_from_cabi(ty, &raw);
-                    call_args.push(format!("{option_ll} {value}"));
+                    call_args.push(ir::CallArg::new(Type::from(option_ll), value));
                 }
                 Ty::Result(_, _) => {
                     let result_ll = llvm_ty(ty);
                     let raw = if self.target == Target::Native && is_c_abi_large_result_type(ty) {
                         let loaded = self.new_temp();
                         let cabi_ty = cabi_result_llvm(ty);
-                        self.ins(&format!("{loaded} = load {cabi_ty}, ptr %arg{index}"));
+                        self.ins(Instruction::load(
+                            loaded.clone(),
+                            Type::from(cabi_ty),
+                            Value::from(format!("%arg{}", index)),
+                        ));
                         loaded
                     } else {
                         format!("%arg{index}")
                     };
                     let value = self.emit_snake_result_from_cabi(ty, &raw);
-                    call_args.push(format!("{result_ll} {value}"));
+                    call_args.push(ir::CallArg::new(Type::from(result_ll), value));
                 }
                 _ => unreachable!("resolver restricts export parameter types"),
             }
         }
-        let args_text = call_args.join(", ");
-        let inner = format!("@snake_fn_{}", function.name);
         match &function.ret_ty {
             Ty::None => {
-                self.ins(&format!("call void {inner}({args_text})"));
-                self.ins("ret void");
+                self.ins(Instruction::call(
+                    None,
+                    RetType::plain(Type::Void),
+                    Value::global(format!("@snake_fn_{}", function.name)),
+                    call_args,
+                ));
+                self.ins(Instruction::ret(Type::Void, None));
             }
             Ty::Int => {
                 let result = self.new_temp();
-                self.ins(&format!("{result} = call i64 {inner}({args_text})"));
-                self.ins(&format!("ret i64 {result}"));
+                self.ins(Instruction::call(
+                    Some(result.clone()),
+                    RetType::plain(Type::I64),
+                    Value::global(format!("@snake_fn_{}", function.name)),
+                    call_args,
+                ));
+                self.ins(Instruction::ret(
+                    Type::I64,
+                    Some(Value::from(result.clone())),
+                ));
             }
             Ty::Bool => {
                 let result = self.new_temp();
-                self.ins(&format!("{result} = call zeroext i1 {inner}({args_text})"));
-                self.ins(&format!("ret i1 {result}"));
+                self.ins(Instruction::call(
+                    Some(result.clone()),
+                    RetType::zeroext_i1(),
+                    Value::global(format!("@snake_fn_{}", function.name)),
+                    call_args,
+                ));
+                self.ins(Instruction::ret(
+                    Type::I1,
+                    Some(Value::from(result.clone())),
+                ));
             }
             Ty::Str => {
                 // Exported `Str` returns are always caller-owned and allocated
                 // through the snake runtime, so the Rust host frees them with
                 // `snake_free` uniformly (literals are cloned first).
                 let result = self.new_temp();
-                self.ins(&format!("{result} = call %T.Str {inner}({args_text})"));
+                self.ins(Instruction::call(
+                    Some(result.clone()),
+                    RetType::plain(Type::named("%T.Str")),
+                    Value::global(format!("@snake_fn_{}", function.name)),
+                    call_args,
+                ));
                 let ptr = self.new_temp();
-                self.ins(&format!("{ptr} = extractvalue %T.Str {result}, 0"));
+                self.ins(Instruction::extract_value(
+                    ptr.clone(),
+                    Type::named("%T.Str"),
+                    Value::from(result.clone()),
+                    0,
+                ));
                 let len = self.new_temp();
-                self.ins(&format!("{len} = extractvalue %T.Str {result}, 1"));
+                self.ins(Instruction::extract_value(
+                    len.clone(),
+                    Type::named("%T.Str"),
+                    Value::from(result.clone()),
+                    1,
+                ));
                 let owned = self.new_temp();
-                self.ins(&format!("{owned} = extractvalue %T.Str {result}, 2"));
+                self.ins(Instruction::extract_value(
+                    owned.clone(),
+                    Type::named("%T.Str"),
+                    Value::from(result.clone()),
+                    2,
+                ));
                 let owned_label = self.new_label("export_owned");
                 let clone_label = self.new_label("export_clone");
                 let done_label = self.new_label("export_done");
-                self.ins(&format!(
-                    "br i1 {owned}, label %{owned_label}, label %{clone_label}"
+                self.ins(Instruction::cond_br(
+                    Value::from(owned.clone()),
+                    owned_label.clone(),
+                    clone_label.clone(),
                 ));
                 self.begin_block(&owned_label);
-                self.ins(&format!("br label %{done_label}"));
+                self.ins(Instruction::br(done_label.clone()));
                 self.begin_block(&clone_label);
                 let cloned = self.new_temp();
-                self.ins(&format!(
-                    "{cloned} = call ptr @snake_str_clone(ptr {ptr}, i64 {len})"
+                self.ins(Instruction::call(
+                    Some(cloned.clone()),
+                    RetType::plain(Type::Ptr),
+                    Value::global("@snake_str_clone"),
+                    vec![
+                        ir::CallArg::new(Type::Ptr, Value::from(ptr.clone())),
+                        ir::CallArg::new(Type::I64, Value::from(len.clone())),
+                    ],
                 ));
-                self.ins(&format!("br label %{done_label}"));
+                self.ins(Instruction::br(done_label.clone()));
                 self.begin_block(&done_label);
                 let out_ptr = self.new_temp();
-                self.ins(&format!(
-                    "{out_ptr} = phi ptr [ {ptr}, %{owned_label} ], [ {cloned}, %{clone_label} ]"
+                self.ins(Instruction::phi(
+                    out_ptr.clone(),
+                    Type::Ptr,
+                    vec![
+                        (Value::from(ptr.clone()), (owned_label.clone())),
+                        (Value::from(cloned.clone()), (clone_label.clone())),
+                    ],
                 ));
                 let v0 = self.new_temp();
-                self.ins(&format!(
-                    "{v0} = insertvalue %T.CStr undef, ptr {out_ptr}, 0"
+                self.ins(Instruction::insert_value(
+                    v0.clone(),
+                    Type::named("%T.CStr"),
+                    Value::from("undef"),
+                    Type::Ptr,
+                    Value::from(out_ptr.clone()),
+                    0,
                 ));
                 let v1 = self.new_temp();
-                self.ins(&format!("{v1} = insertvalue %T.CStr {v0}, i64 {len}, 1"));
-                self.ins(&format!("ret %T.CStr {v1}"));
+                self.ins(Instruction::insert_value(
+                    v1.clone(),
+                    Type::named("%T.CStr"),
+                    Value::from(v0.clone()),
+                    Type::I64,
+                    Value::from(len.clone()),
+                    1,
+                ));
+                self.ins(Instruction::ret(
+                    Type::named("%T.CStr"),
+                    Some(Value::from(v1.clone())),
+                ));
             }
             Ty::List(_) => {
                 // Snake lists are always owning heap buffers, so an exported
@@ -2490,112 +3869,176 @@ impl Codegen<'_> {
                 // element array (D095).
                 let list_ll = llvm_ty(&function.ret_ty);
                 let result = self.new_temp();
-                self.ins(&format!("{result} = call {list_ll} {inner}({args_text})"));
+                self.ins(Instruction::call(
+                    Some(result.clone()),
+                    RetType::plain(Type::from(list_ll)),
+                    Value::global(format!("@snake_fn_{}", function.name)),
+                    call_args,
+                ));
                 let converted = self.emit_cabi_list_from_snake(&function.ret_ty, &result);
-                self.ins(&format!("ret %T.CList {converted}"));
+                self.ins(Instruction::ret(
+                    Type::named("%T.CList"),
+                    Some(Value::from(converted.clone())),
+                ));
             }
             Ty::Option(_) => {
                 let option_ll = llvm_ty(&function.ret_ty);
                 let result = self.new_temp();
-                self.ins(&format!("{result} = call {option_ll} {inner}({args_text})"));
+                self.ins(Instruction::call(
+                    Some(result.clone()),
+                    RetType::plain(Type::from(option_ll)),
+                    Value::global(format!("@snake_fn_{}", function.name)),
+                    call_args,
+                ));
                 let converted = self.emit_cabi_option_from_snake(&function.ret_ty, &result);
                 if native_large_ret {
                     let cabi_ret = cabi_option_llvm(&function.ret_ty);
-                    self.ins(&format!("store {cabi_ret} {converted}, ptr %sret"));
-                    self.ins("ret void");
+                    self.ins(Instruction::store(
+                        Type::from(cabi_ret),
+                        Value::from(converted.clone()),
+                        Value::from("%sret"),
+                    ));
+                    self.ins(Instruction::ret(Type::Void, None));
                 } else {
                     let cabi_ret = cabi_option_llvm(&function.ret_ty);
-                    self.ins(&format!("ret {cabi_ret} {converted}"));
+                    self.ins(Instruction::ret(
+                        Type::from(cabi_ret),
+                        Some(Value::from(converted.clone())),
+                    ));
                 }
             }
             Ty::Result(_, _) => {
                 let result_ll = llvm_ty(&function.ret_ty);
                 let result = self.new_temp();
-                self.ins(&format!("{result} = call {result_ll} {inner}({args_text})"));
+                self.ins(Instruction::call(
+                    Some(result.clone()),
+                    RetType::plain(Type::from(result_ll)),
+                    Value::global(format!("@snake_fn_{}", function.name)),
+                    call_args,
+                ));
                 let converted = self.emit_cabi_result_from_snake(&function.ret_ty, &result);
                 let cabi_ret = cabi_result_llvm(&function.ret_ty);
                 if native_large_ret {
-                    self.ins(&format!("store {cabi_ret} {converted}, ptr %sret"));
-                    self.ins("ret void");
+                    self.ins(Instruction::store(
+                        Type::from(cabi_ret),
+                        Value::from(converted.clone()),
+                        Value::from("%sret"),
+                    ));
+                    self.ins(Instruction::ret(Type::Void, None));
                 } else {
-                    self.ins(&format!("ret {cabi_ret} {converted}"));
+                    self.ins(Instruction::ret(
+                        Type::from(cabi_ret),
+                        Some(Value::from(converted.clone())),
+                    ));
                 }
             }
             _ => unreachable!("resolver restricts export return types"),
         }
-        self.code.push_str("}\n");
+        self.finish_function(header);
     }
     fn emit_export_wrapper_rust(&mut self, function: &mir::Function) {
-        let mut param_decls = Vec::new();
+        let mut params: Vec<Param> = Vec::new();
         for (index, &local_id) in function.params.iter().enumerate() {
             let ty = &function.locals[local_id as usize].ty;
             match ty {
-                Ty::Int => param_decls.push(format!("i64 %arg{index}")),
-                Ty::Bool => param_decls.push(format!("i1 zeroext %arg{index}")),
+                Ty::Int => params.push(Param::named(Type::I64, format!("%arg{index}"))),
+                Ty::Bool => params.push(Param::named(Type::I1, format!("%arg{index}")).zeroext()),
                 Ty::Str => {
                     // Rust `&str` lowers to two arguments (ptr, len).
-                    param_decls.push(format!("ptr %argp{index}"));
-                    param_decls.push(format!("i64 %argl{index}"));
+                    params.push(Param::named(Type::Ptr, format!("%argp{index}")));
+                    params.push(Param::named(Type::I64, format!("%argl{index}")));
                 }
                 _ => unreachable!("resolver restricts Rust ABI export parameter types"),
             }
         }
         let ret_decl = match &function.ret_ty {
-            Ty::None => "void".to_string(),
-            Ty::Int => "i64".to_string(),
-            Ty::Bool => "zeroext i1".to_string(),
+            Ty::None => RetType::plain(Type::Void),
+            Ty::Int => RetType::plain(Type::I64),
+            Ty::Bool => RetType::zeroext_i1(),
             _ => unreachable!("resolver restricts Rust ABI export return types"),
         };
-        let _ = writeln!(
-            self.code,
-            "define {ret_decl} @{}({}) {{",
-            function.name,
-            param_decls.join(", ")
-        );
+        let mut header = ir::Function::new(format!("@{}", function.name), ret_decl);
+        header.params = params;
         self.begin_block("entry");
         let mut call_args = Vec::new();
         for (index, &local_id) in function.params.iter().enumerate() {
             let ty = &function.locals[local_id as usize].ty;
             match ty {
-                Ty::Int => call_args.push(format!("i64 %arg{index}")),
-                Ty::Bool => call_args.push(format!("i1 %arg{index}")),
+                Ty::Int => call_args.push(ir::CallArg::new(Type::I64, format!("%arg{index}"))),
+                Ty::Bool => call_args.push(ir::CallArg::new(Type::I1, format!("%arg{index}"))),
                 Ty::Str => {
                     // Borrowed `&str` becomes a non-owned snake `Str`.
                     let v0 = self.new_temp();
-                    self.ins(&format!(
-                        "{v0} = insertvalue %T.Str undef, ptr %argp{index}, 0"
+                    self.ins(Instruction::insert_value(
+                        v0.clone(),
+                        Type::named("%T.Str"),
+                        Value::from("undef"),
+                        Type::Ptr,
+                        Value::from(format!("%argp{}", index)),
+                        0,
                     ));
                     let v1 = self.new_temp();
-                    self.ins(&format!(
-                        "{v1} = insertvalue %T.Str {v0}, i64 %argl{index}, 1"
+                    self.ins(Instruction::insert_value(
+                        v1.clone(),
+                        Type::named("%T.Str"),
+                        Value::from(v0.clone()),
+                        Type::I64,
+                        Value::from(format!("%argl{}", index)),
+                        1,
                     ));
                     let v2 = self.new_temp();
-                    self.ins(&format!("{v2} = insertvalue %T.Str {v1}, i1 false, 2"));
-                    call_args.push(format!("%T.Str {v2}"));
+                    self.ins(Instruction::insert_value(
+                        v2.clone(),
+                        Type::named("%T.Str"),
+                        Value::from(v1.clone()),
+                        Type::I1,
+                        Value::from("false"),
+                        2,
+                    ));
+                    call_args.push(ir::CallArg::new(Type::named("%T.Str"), v2));
                 }
                 _ => unreachable!("resolver restricts Rust ABI export parameter types"),
             }
         }
-        let args_text = call_args.join(", ");
-        let inner = format!("@snake_fn_{}", function.name);
         match &function.ret_ty {
             Ty::None => {
-                self.ins(&format!("call void {inner}({args_text})"));
-                self.ins("ret void");
+                self.ins(Instruction::call(
+                    None,
+                    RetType::plain(Type::Void),
+                    Value::global(format!("@snake_fn_{}", function.name)),
+                    call_args,
+                ));
+                self.ins(Instruction::ret(Type::Void, None));
             }
             Ty::Int => {
                 let result = self.new_temp();
-                self.ins(&format!("{result} = call i64 {inner}({args_text})"));
-                self.ins(&format!("ret i64 {result}"));
+                self.ins(Instruction::call(
+                    Some(result.clone()),
+                    RetType::plain(Type::I64),
+                    Value::global(format!("@snake_fn_{}", function.name)),
+                    call_args,
+                ));
+                self.ins(Instruction::ret(
+                    Type::I64,
+                    Some(Value::from(result.clone())),
+                ));
             }
             Ty::Bool => {
                 let result = self.new_temp();
-                self.ins(&format!("{result} = call zeroext i1 {inner}({args_text})"));
-                self.ins(&format!("ret i1 {result}"));
+                self.ins(Instruction::call(
+                    Some(result.clone()),
+                    RetType::zeroext_i1(),
+                    Value::global(format!("@snake_fn_{}", function.name)),
+                    call_args,
+                ));
+                self.ins(Instruction::ret(
+                    Type::I1,
+                    Some(Value::from(result.clone())),
+                ));
             }
             _ => unreachable!("resolver restricts Rust ABI export return types"),
         }
-        self.code.push_str("}\n");
+        self.finish_function(header);
     }
     fn emit_stmts(&mut self, stmts: &[Stmt], function: &mir::Function) -> bool {
         for stmt in stmts {
@@ -2619,11 +4062,19 @@ impl Codegen<'_> {
                 if !self.defs.is_copy(ty) {
                     let ll = llvm_ty(ty);
                     let old = self.new_temp();
-                    self.ins(&format!("{old} = load {ll}, ptr {ptr}"));
+                    self.ins(Instruction::load(
+                        old.clone(),
+                        Type::from(ll.clone()),
+                        Value::from(ptr.clone()),
+                    ));
                     self.emit_value_drop(ty, &old);
                 }
                 let ll = llvm_ty(ty);
-                self.ins(&format!("store {ll} {}, ptr {ptr}", new_val.value));
+                self.ins(Instruction::store(
+                    Type::from(ll.clone()),
+                    Value::from(new_val.value.clone()),
+                    Value::from(ptr.clone()),
+                ));
                 false
             }
             Stmt::Swap { left, right, ty } => {
@@ -2631,11 +4082,27 @@ impl Codegen<'_> {
                 let right_ptr = self.emit_place_ptr(right, function);
                 let ll = llvm_ty(ty);
                 let left_val = self.new_temp();
-                self.ins(&format!("{left_val} = load {ll}, ptr {left_ptr}"));
+                self.ins(Instruction::load(
+                    left_val.clone(),
+                    Type::from(ll.clone()),
+                    Value::from(left_ptr.clone()),
+                ));
                 let right_val = self.new_temp();
-                self.ins(&format!("{right_val} = load {ll}, ptr {right_ptr}"));
-                self.ins(&format!("store {ll} {right_val}, ptr {left_ptr}"));
-                self.ins(&format!("store {ll} {left_val}, ptr {right_ptr}"));
+                self.ins(Instruction::load(
+                    right_val.clone(),
+                    Type::from(ll.clone()),
+                    Value::from(right_ptr.clone()),
+                ));
+                self.ins(Instruction::store(
+                    Type::from(ll.clone()),
+                    Value::from(right_val.clone()),
+                    Value::from(left_ptr.clone()),
+                ));
+                self.ins(Instruction::store(
+                    Type::from(ll.clone()),
+                    Value::from(left_val.clone()),
+                    Value::from(right_ptr.clone()),
+                ));
                 false
             }
             Stmt::CompoundAssign {
@@ -2651,7 +4118,11 @@ impl Codegen<'_> {
                 let ptr = self.emit_place_ptr(place, function);
                 let ll = llvm_ty(ty);
                 let old = self.new_temp();
-                self.ins(&format!("{old} = load {ll}, ptr {ptr}"));
+                self.ins(Instruction::load(
+                    old.clone(),
+                    Type::from(ll.clone()),
+                    Value::from(ptr.clone()),
+                ));
                 let old_val = Val {
                     ty: ty.clone(),
                     value: old.clone(),
@@ -2660,7 +4131,11 @@ impl Codegen<'_> {
                 if !self.defs.is_copy(ty) {
                     self.emit_value_drop(ty, &old);
                 }
-                self.ins(&format!("store {ll} {}, ptr {ptr}", new_val.value));
+                self.ins(Instruction::store(
+                    Type::from(ll.clone()),
+                    Value::from(new_val.value.clone()),
+                    Value::from(ptr.clone()),
+                ));
                 false
             }
             Stmt::Expr(rv) => {
@@ -2675,9 +4150,12 @@ impl Codegen<'_> {
                 if let Some(operand) = value {
                     let val = self.emit_operand(operand, function);
                     let ll = llvm_ty(&function.ret_ty);
-                    self.ins(&format!("ret {ll} {}", val.value));
+                    self.ins(Instruction::ret(
+                        Type::from(ll.clone()),
+                        Some(Value::from(val.value.clone())),
+                    ));
                 } else {
-                    self.ins("ret void");
+                    self.ins(Instruction::ret(Type::Void, None));
                 }
                 true
             }
@@ -2690,19 +4168,20 @@ impl Codegen<'_> {
                 let then_label = self.new_label("if_then");
                 let else_label = self.new_label("if_else");
                 let merge_label = self.new_label("if_end");
-                self.ins(&format!(
-                    "br i1 {}, label %{then_label}, label %{else_label}",
-                    cond_val.value
+                self.ins(Instruction::cond_br(
+                    Value::from(cond_val.value.clone()),
+                    then_label.clone(),
+                    else_label.clone(),
                 ));
                 self.begin_block(&then_label);
                 let then_terminated = self.emit_stmts(then_body, function);
                 if !then_terminated {
-                    self.ins(&format!("br label %{merge_label}"));
+                    self.ins(Instruction::br(merge_label.clone()));
                 }
                 self.begin_block(&else_label);
                 let else_terminated = self.emit_stmts(else_body, function);
                 if !else_terminated {
-                    self.ins(&format!("br label %{merge_label}"));
+                    self.ins(Instruction::br(merge_label.clone()));
                 }
                 if then_terminated && else_terminated {
                     true
@@ -2714,7 +4193,7 @@ impl Codegen<'_> {
             Stmt::Loop { body } => {
                 let start_label = self.new_label("loop_start");
                 let end_label = self.new_label("loop_end");
-                self.ins(&format!("br label %{start_label}"));
+                self.ins(Instruction::br(start_label.clone()));
                 self.begin_block(&start_label);
                 let mut targets = self.loop_stack_snapshot();
                 targets.push(LoopTargets {
@@ -2725,7 +4204,7 @@ impl Codegen<'_> {
                 let terminated = self.emit_stmts(body, function);
                 self.swap_loop_stack(saved);
                 if !terminated {
-                    self.ins(&format!("br label %{start_label}"));
+                    self.ins(Instruction::br(start_label.clone()));
                 }
                 self.begin_block(&end_label);
                 false
@@ -2741,26 +4220,47 @@ impl Codegen<'_> {
                 let end_val = self.emit_operand(end, function);
                 let var_ty = function.locals[*var as usize].ty.clone();
                 let var_ll = llvm_ty(&var_ty);
-                self.ins(&format!("store {var_ll} {}, ptr %l{var}", start_val.value));
-                self.ins(&format!("store i64 {}, ptr %fl{loop_id}", start_val.value));
+                self.ins(Instruction::store(
+                    Type::from(var_ll.clone()),
+                    Value::from(start_val.value.clone()),
+                    Value::from(format!("%l{}", var)),
+                ));
+                self.ins(Instruction::store(
+                    Type::I64,
+                    Value::from(start_val.value.clone()),
+                    Value::from(format!("%fl{}", loop_id)),
+                ));
                 let cond_label = self.new_label("for_cond");
                 let body_label = self.new_label("for_body");
                 let step_label = self.new_label("for_step");
                 let end_label = self.new_label("for_end");
-                self.ins(&format!("br label %{cond_label}"));
+                self.ins(Instruction::br(cond_label.clone()));
                 self.begin_block(&cond_label);
                 let current = self.new_temp();
-                self.ins(&format!("{current} = load i64, ptr %fl{loop_id}"));
-                let keep = self.new_temp();
-                self.ins(&format!(
-                    "{keep} = icmp slt i64 {current}, {}",
-                    end_val.value
+                self.ins(Instruction::load(
+                    current.clone(),
+                    Type::I64,
+                    Value::from(format!("%fl{}", loop_id)),
                 ));
-                self.ins(&format!(
-                    "br i1 {keep}, label %{body_label}, label %{end_label}"
+                let keep = self.new_temp();
+                self.ins(Instruction::icmp(
+                    keep.clone(),
+                    CmpPred::Slt,
+                    Type::I64,
+                    Value::from(current.clone()),
+                    Value::from(end_val.value.clone()),
+                ));
+                self.ins(Instruction::cond_br(
+                    Value::from(keep.clone()),
+                    body_label.clone(),
+                    end_label.clone(),
                 ));
                 self.begin_block(&body_label);
-                self.ins(&format!("store {var_ll} {current}, ptr %l{var}"));
+                self.ins(Instruction::store(
+                    Type::from(var_ll.clone()),
+                    Value::from(current.clone()),
+                    Value::from(format!("%l{}", var)),
+                ));
                 let targets = self.loop_stack_snapshot();
                 let mut next_targets = targets;
                 next_targets.push(LoopTargets {
@@ -2771,15 +4271,29 @@ impl Codegen<'_> {
                 let terminated = self.emit_stmts(body, function);
                 self.swap_loop_stack(saved);
                 if !terminated {
-                    self.ins(&format!("br label %{step_label}"));
+                    self.ins(Instruction::br(step_label.clone()));
                 }
                 self.begin_block(&step_label);
                 let old = self.new_temp();
-                self.ins(&format!("{old} = load i64, ptr %fl{loop_id}"));
+                self.ins(Instruction::load(
+                    old.clone(),
+                    Type::I64,
+                    Value::from(format!("%fl{}", loop_id)),
+                ));
                 let next = self.new_temp();
-                self.ins(&format!("{next} = add i64 {old}, 1"));
-                self.ins(&format!("store i64 {next}, ptr %fl{loop_id}"));
-                self.ins(&format!("br label %{cond_label}"));
+                self.ins(Instruction::binary(
+                    next.clone(),
+                    BinaryOp::Add,
+                    Type::I64,
+                    Value::from(old.clone()),
+                    Value::from("1"),
+                ));
+                self.ins(Instruction::store(
+                    Type::I64,
+                    Value::from(next.clone()),
+                    Value::from(format!("%fl{}", loop_id)),
+                ));
+                self.ins(Instruction::br(cond_label.clone()));
                 self.begin_block(&end_label);
                 false
             }
@@ -2793,39 +4307,70 @@ impl Codegen<'_> {
                 let list_val = self.emit_load_local(*list, function);
                 let list_ll = llvm_ty(&list_val.ty);
                 let ptr = self.new_temp();
-                self.ins(&format!(
-                    "{ptr} = extractvalue {list_ll} {}, 0",
-                    list_val.value
+                self.ins(Instruction::extract_value(
+                    ptr.clone(),
+                    Type::from(list_ll.clone()),
+                    Value::from(list_val.value.clone()),
+                    0,
                 ));
                 let len = self.new_temp();
-                self.ins(&format!(
-                    "{len} = extractvalue {list_ll} {}, 1",
-                    list_val.value
+                self.ins(Instruction::extract_value(
+                    len.clone(),
+                    Type::from(list_ll.clone()),
+                    Value::from(list_val.value.clone()),
+                    1,
                 ));
-                self.ins(&format!("store i64 0, ptr %fl{loop_id}"));
+                self.ins(Instruction::store(
+                    Type::I64,
+                    Value::from("0"),
+                    Value::from(format!("%fl{}", loop_id)),
+                ));
                 let cond_label = self.new_label("forl_cond");
                 let body_label = self.new_label("forl_body");
                 let step_label = self.new_label("forl_step");
                 let end_label = self.new_label("forl_end");
-                self.ins(&format!("br label %{cond_label}"));
+                self.ins(Instruction::br(cond_label.clone()));
                 self.begin_block(&cond_label);
                 let current = self.new_temp();
-                self.ins(&format!("{current} = load i64, ptr %fl{loop_id}"));
+                self.ins(Instruction::load(
+                    current.clone(),
+                    Type::I64,
+                    Value::from(format!("%fl{}", loop_id)),
+                ));
                 let keep = self.new_temp();
-                self.ins(&format!("{keep} = icmp slt i64 {current}, {len}"));
-                self.ins(&format!(
-                    "br i1 {keep}, label %{body_label}, label %{end_label}"
+                self.ins(Instruction::icmp(
+                    keep.clone(),
+                    CmpPred::Slt,
+                    Type::I64,
+                    Value::from(current.clone()),
+                    Value::from(len.clone()),
+                ));
+                self.ins(Instruction::cond_br(
+                    Value::from(keep.clone()),
+                    body_label.clone(),
+                    end_label.clone(),
                 ));
                 self.begin_block(&body_label);
                 let elem_ll = llvm_ty(elem_ty);
                 let ep = self.new_temp();
-                self.ins(&format!(
-                    "{ep} = getelementptr {elem_ll}, ptr {ptr}, i64 {current}"
+                self.ins(Instruction::gep(
+                    ep.clone(),
+                    Type::from(elem_ll.clone()),
+                    Value::from(ptr.clone()),
+                    vec![(Type::I64, Value::from(current.clone()))],
                 ));
                 let elem = self.new_temp();
-                self.ins(&format!("{elem} = load {elem_ll}, ptr {ep}"));
+                self.ins(Instruction::load(
+                    elem.clone(),
+                    Type::from(elem_ll.clone()),
+                    Value::from(ep.clone()),
+                ));
                 let var_ll = llvm_ty(&function.locals[*var as usize].ty);
-                self.ins(&format!("store {var_ll} {elem}, ptr %l{var}"));
+                self.ins(Instruction::store(
+                    Type::from(var_ll.clone()),
+                    Value::from(elem.clone()),
+                    Value::from(format!("%l{}", var)),
+                ));
                 let targets = self.loop_stack_snapshot();
                 let mut next_targets = targets;
                 next_targets.push(LoopTargets {
@@ -2836,15 +4381,29 @@ impl Codegen<'_> {
                 let terminated = self.emit_stmts(body, function);
                 self.swap_loop_stack(saved);
                 if !terminated {
-                    self.ins(&format!("br label %{step_label}"));
+                    self.ins(Instruction::br(step_label.clone()));
                 }
                 self.begin_block(&step_label);
                 let old = self.new_temp();
-                self.ins(&format!("{old} = load i64, ptr %fl{loop_id}"));
+                self.ins(Instruction::load(
+                    old.clone(),
+                    Type::I64,
+                    Value::from(format!("%fl{}", loop_id)),
+                ));
                 let next = self.new_temp();
-                self.ins(&format!("{next} = add i64 {old}, 1"));
-                self.ins(&format!("store i64 {next}, ptr %fl{loop_id}"));
-                self.ins(&format!("br label %{cond_label}"));
+                self.ins(Instruction::binary(
+                    next.clone(),
+                    BinaryOp::Add,
+                    Type::I64,
+                    Value::from(old.clone()),
+                    Value::from("1"),
+                ));
+                self.ins(Instruction::store(
+                    Type::I64,
+                    Value::from(next.clone()),
+                    Value::from(format!("%fl{}", loop_id)),
+                ));
+                self.ins(Instruction::br(cond_label.clone()));
                 self.begin_block(&end_label);
                 false
             }
@@ -2859,7 +4418,7 @@ impl Codegen<'_> {
                     .loop_targets()
                     .map(|t| t.break_label.clone())
                     .expect("resolver guarantees break inside a loop");
-                self.ins(&format!("br label %{target}"));
+                self.ins(Instruction::br(target.clone()));
                 true
             }
             Stmt::Continue(_) => {
@@ -2867,16 +4426,17 @@ impl Codegen<'_> {
                     .loop_targets()
                     .map(|t| t.continue_label.clone())
                     .expect("resolver guarantees continue inside a loop");
-                self.ins(&format!("br label %{target}"));
+                self.ins(Instruction::br(target.clone()));
                 true
             }
             Stmt::Check(check) => {
                 let cond = self.emit_operand(&check.cond, function);
                 let ok_label = self.new_label("check_ok");
                 let fail_label = self.new_label("check_fail");
-                self.ins(&format!(
-                    "br i1 {}, label %{ok_label}, label %{fail_label}",
-                    cond.value
+                self.ins(Instruction::cond_br(
+                    Value::from(cond.value.clone()),
+                    ok_label.clone(),
+                    fail_label.clone(),
                 ));
                 self.begin_block(&fail_label);
                 let message = check_message(
@@ -2888,10 +4448,16 @@ impl Codegen<'_> {
                 );
                 let len = message.len();
                 let index = self.intern_trap(&message);
-                self.ins(&format!(
-                    "call void @snake_abort(ptr @.trap.{index}, i64 {len})"
+                self.ins(Instruction::call(
+                    None,
+                    RetType::plain(Type::Void),
+                    Value::global("@snake_abort"),
+                    vec![
+                        ir::CallArg::new(Type::Ptr, Value::from(format!("@.trap.{}", index))),
+                        ir::CallArg::new(Type::I64, Value::from(len.clone())),
+                    ],
                 ));
-                self.ins("unreachable");
+                self.ins(Instruction::Unreachable);
                 self.begin_block(&ok_label);
                 false
             }
@@ -2921,19 +4487,43 @@ impl Codegen<'_> {
         let ll = llvm_ty(&local.ty);
         if local.kind.is_ref() {
             let ptr = self.new_temp();
-            self.ins(&format!("{ptr} = load ptr, ptr %l{local_id}"));
+            self.ins(Instruction::load(
+                ptr.clone(),
+                Type::Ptr,
+                Value::from(format!("%l{}", local_id)),
+            ));
             if !self.defs.is_copy(&local.ty) {
                 let old = self.new_temp();
-                self.ins(&format!("{old} = load {ll}, ptr {ptr}"));
+                self.ins(Instruction::load(
+                    old.clone(),
+                    Type::from(ll.clone()),
+                    Value::from(ptr.clone()),
+                ));
                 self.emit_value_drop(&local.ty, &old);
             }
-            self.ins(&format!("store {ll} {}, ptr {ptr}", value.value));
+            self.ins(Instruction::store(
+                Type::from(ll.clone()),
+                Value::from(value.value.clone()),
+                Value::from(ptr.clone()),
+            ));
         } else if self.defs.is_copy(&local.ty) {
-            self.ins(&format!("store {ll} {}, ptr %l{local_id}", value.value));
+            self.ins(Instruction::store(
+                Type::from(ll.clone()),
+                Value::from(value.value.clone()),
+                Value::from(format!("%l{}", local_id)),
+            ));
         } else {
             self.emit_drop_slot(local_id, function);
-            self.ins(&format!("store {ll} {}, ptr %l{local_id}", value.value));
-            self.ins(&format!("store i1 true, ptr %d{local_id}"));
+            self.ins(Instruction::store(
+                Type::from(ll.clone()),
+                Value::from(value.value.clone()),
+                Value::from(format!("%l{}", local_id)),
+            ));
+            self.ins(Instruction::store(
+                Type::I1,
+                Value::from("true"),
+                Value::from(format!("%d{}", local_id)),
+            ));
         }
     }
 
@@ -2955,7 +4545,13 @@ impl Codegen<'_> {
                 match op {
                     UnaryOp::Not => {
                         let temp = self.new_temp();
-                        self.ins(&format!("{temp} = xor i1 {}, true", inner.value));
+                        self.ins(Instruction::binary(
+                            temp.clone(),
+                            BinaryOp::Xor,
+                            Type::I1,
+                            Value::from(inner.value.clone()),
+                            Value::from("true"),
+                        ));
                         Some(Val {
                             ty: Ty::Bool,
                             value: temp,
@@ -2991,18 +4587,54 @@ impl Codegen<'_> {
                 match arg_ty {
                     Ty::Str => {
                         let ptr = self.new_temp();
-                        self.ins(&format!("{ptr} = extractvalue %T.Str {}, 0", value.value));
+                        self.ins(Instruction::extract_value(
+                            ptr.clone(),
+                            Type::named("%T.Str"),
+                            Value::from(value.value.clone()),
+                            0,
+                        ));
                         let len = self.new_temp();
-                        self.ins(&format!("{len} = extractvalue %T.Str {}, 1", value.value));
-                        self.ins(&format!("call void @snake_print(ptr {ptr}, i64 {len})"));
+                        self.ins(Instruction::extract_value(
+                            len.clone(),
+                            Type::named("%T.Str"),
+                            Value::from(value.value.clone()),
+                            1,
+                        ));
+                        self.ins(Instruction::call(
+                            None,
+                            RetType::plain(Type::Void),
+                            Value::global("@snake_print"),
+                            vec![
+                                ir::CallArg::new(Type::Ptr, Value::from(ptr.clone())),
+                                ir::CallArg::new(Type::I64, Value::from(len.clone())),
+                            ],
+                        ));
                     }
                     Ty::Int => {
-                        self.ins(&format!("call void @snake_print_int(i64 {})", value.value));
+                        self.ins(Instruction::call(
+                            None,
+                            RetType::plain(Type::Void),
+                            Value::global("@snake_print_int"),
+                            vec![ir::CallArg::new(
+                                Type::I64,
+                                Value::from(value.value.clone()),
+                            )],
+                        ));
                     }
                     Ty::Bool => {
                         let byte = self.new_temp();
-                        self.ins(&format!("{byte} = zext i1 {} to i8", value.value));
-                        self.ins(&format!("call void @snake_print_bool(i8 {byte})"));
+                        self.ins(Instruction::zext(
+                            byte.clone(),
+                            Type::I1,
+                            Value::from(value.value.clone()),
+                            Type::I8,
+                        ));
+                        self.ins(Instruction::call(
+                            None,
+                            RetType::plain(Type::Void),
+                            Value::global("@snake_print_bool"),
+                            vec![ir::CallArg::new(Type::I8, Value::from(byte.clone()))],
+                        ));
                     }
                     _ => unreachable!("resolver restricts print argument types"),
                 }
@@ -3013,7 +4645,12 @@ impl Codegen<'_> {
                 let value = self.emit_operand(operand, function);
                 let ll = llvm_ty(&ty);
                 let temp = self.new_temp();
-                self.ins(&format!("{temp} = extractvalue {ll} {}, 1", value.value));
+                self.ins(Instruction::extract_value(
+                    temp.clone(),
+                    Type::from(ll.clone()),
+                    Value::from(value.value.clone()),
+                    1,
+                ));
                 Some(Val {
                     ty: Ty::Int,
                     value: temp,
@@ -3035,9 +4672,11 @@ impl Codegen<'_> {
                 let base_val = self.emit_place(base, function);
                 let ll = llvm_ty(&base_val.ty);
                 let temp = self.new_temp();
-                self.ins(&format!(
-                    "{temp} = extractvalue {ll} {}, {field}",
-                    base_val.value
+                self.ins(Instruction::extract_value(
+                    temp.clone(),
+                    Type::from(ll.clone()),
+                    Value::from(base_val.value.clone()),
+                    (*field) as u32,
                 ));
                 Some(Val {
                     ty: ty.clone(),
@@ -3098,16 +4737,19 @@ impl Codegen<'_> {
             BinOp::Eq | BinOp::Ne => self.emit_equality(op == BinOp::Ne, lhs_val, rhs_val),
             BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => {
                 let predicate = match op {
-                    BinOp::Lt => "slt",
-                    BinOp::Le => "sle",
-                    BinOp::Gt => "sgt",
-                    BinOp::Ge => "sge",
+                    BinOp::Lt => CmpPred::Slt,
+                    BinOp::Le => CmpPred::Sle,
+                    BinOp::Gt => CmpPred::Sgt,
+                    BinOp::Ge => CmpPred::Sge,
                     _ => unreachable!(),
                 };
                 let temp = self.new_temp();
-                self.ins(&format!(
-                    "{temp} = icmp {predicate} i64 {}, {}",
-                    lhs_val.value, rhs_val.value
+                self.ins(Instruction::icmp(
+                    temp.clone(),
+                    predicate,
+                    Type::I64,
+                    lhs_val.value.clone(),
+                    rhs_val.value.clone(),
                 ));
                 Val {
                     ty: Ty::Bool,
@@ -3129,69 +4771,110 @@ impl Codegen<'_> {
         let lhs_ll = llvm_ty(&lhs.ty);
         let rhs_ll = llvm_ty(&rhs.ty);
         let pair = self.new_temp();
-        self.ins(&format!(
-            "{pair} = call {{ i64, i1 }} @llvm.{intrinsic}.with.overflow.i64({lhs_ll} {}, {rhs_ll} {})",
-            lhs.value, rhs.value
+        self.ins(Instruction::call(
+            Some(pair.clone()),
+            RetType::plain(Type::Struct(vec![Type::I64, Type::I1])),
+            Value::global(format!("@llvm.{}.with.overflow.i64", intrinsic)),
+            vec![
+                ir::CallArg::new(Type::from(lhs_ll.clone()), Value::from(lhs.value.clone())),
+                ir::CallArg::new(Type::from(rhs_ll.clone()), Value::from(rhs.value.clone())),
+            ],
         ));
         let value = self.new_temp();
-        self.ins(&format!("{value} = extractvalue {{ i64, i1 }} {pair}, 0"));
+        self.ins(Instruction::extract_value(
+            value.clone(),
+            Type::Struct(vec![Type::I64, Type::I1]),
+            Value::from(pair.clone()),
+            0,
+        ));
         let overflow = self.new_temp();
-        self.ins(&format!(
-            "{overflow} = extractvalue {{ i64, i1 }} {pair}, 1"
+        self.ins(Instruction::extract_value(
+            overflow.clone(),
+            Type::Struct(vec![Type::I64, Type::I1]),
+            Value::from(pair.clone()),
+            1,
         ));
         let trap_label = self.new_label("trap");
         let ok_label = self.new_label("ok");
-        self.ins(&format!(
-            "br i1 {overflow}, label %{trap_label}, label %{ok_label}"
+        self.ins(Instruction::cond_br(
+            Value::from(overflow.clone()),
+            trap_label.clone(),
+            ok_label.clone(),
         ));
         self.begin_block(&trap_label);
         self.emit_trap(kind, span);
-        self.ins("unreachable");
+        self.ins(Instruction::Unreachable);
         self.begin_block(&ok_label);
         Val { ty: Ty::Int, value }
     }
 
     fn emit_div_mod(&mut self, is_mod: bool, lhs: &Val, rhs: &Val, span: Span) -> Val {
         let (zero_kind, overflow_kind, instruction) = if is_mod {
-            (TrapKind::RemByZero, TrapKind::OverflowRem, "srem")
+            (TrapKind::RemByZero, TrapKind::OverflowRem, BinaryOp::SRem)
         } else {
-            (TrapKind::DivByZero, TrapKind::OverflowDiv, "sdiv")
+            (TrapKind::DivByZero, TrapKind::OverflowDiv, BinaryOp::SDiv)
         };
         let is_zero = self.new_temp();
-        self.ins(&format!("{is_zero} = icmp eq i64 {}, 0", rhs.value));
+        self.ins(Instruction::icmp(
+            is_zero.clone(),
+            CmpPred::Eq,
+            Type::I64,
+            Value::from(rhs.value.clone()),
+            Value::from("0"),
+        ));
         let zero_label = self.new_label("zero");
         let check_label = self.new_label("div_check");
-        self.ins(&format!(
-            "br i1 {is_zero}, label %{zero_label}, label %{check_label}"
+        self.ins(Instruction::cond_br(
+            Value::from(is_zero.clone()),
+            zero_label.clone(),
+            check_label.clone(),
         ));
         self.begin_block(&zero_label);
         self.emit_trap(zero_kind, span);
-        self.ins("unreachable");
+        self.ins(Instruction::Unreachable);
         self.begin_block(&check_label);
         let lhs_is_min = self.new_temp();
-        self.ins(&format!(
-            "{lhs_is_min} = icmp eq i64 {}, {INT64_MIN}",
-            lhs.value
+        self.ins(Instruction::icmp(
+            lhs_is_min.clone(),
+            CmpPred::Eq,
+            Type::I64,
+            Value::from(lhs.value.clone()),
+            Value::from(INT64_MIN),
         ));
         let rhs_is_neg_one = self.new_temp();
-        self.ins(&format!("{rhs_is_neg_one} = icmp eq i64 {}, -1", rhs.value));
+        self.ins(Instruction::icmp(
+            rhs_is_neg_one.clone(),
+            CmpPred::Eq,
+            Type::I64,
+            Value::from(rhs.value.clone()),
+            Value::from("-1"),
+        ));
         let is_overflow = self.new_temp();
-        self.ins(&format!(
-            "{is_overflow} = and i1 {lhs_is_min}, {rhs_is_neg_one}"
+        self.ins(Instruction::binary(
+            is_overflow.clone(),
+            BinaryOp::And,
+            Type::I1,
+            Value::from(lhs_is_min.clone()),
+            Value::from(rhs_is_neg_one.clone()),
         ));
         let overflow_label = self.new_label("div_overflow");
         let calc_label = self.new_label("div_calc");
-        self.ins(&format!(
-            "br i1 {is_overflow}, label %{overflow_label}, label %{calc_label}"
+        self.ins(Instruction::cond_br(
+            Value::from(is_overflow.clone()),
+            overflow_label.clone(),
+            calc_label.clone(),
         ));
         self.begin_block(&overflow_label);
         self.emit_trap(overflow_kind, span);
-        self.ins("unreachable");
+        self.ins(Instruction::Unreachable);
         self.begin_block(&calc_label);
         let result = self.new_temp();
-        self.ins(&format!(
-            "{result} = {instruction} i64 {}, {}",
-            lhs.value, rhs.value
+        self.ins(Instruction::binary(
+            result.clone(),
+            instruction,
+            Type::I64,
+            lhs.value.clone(),
+            rhs.value.clone(),
         ));
         Val {
             ty: Ty::Int,
@@ -3203,10 +4886,13 @@ impl Codegen<'_> {
         match lhs.ty {
             Ty::Int => {
                 let temp = self.new_temp();
-                let predicate = if negate { "ne" } else { "eq" };
-                self.ins(&format!(
-                    "{temp} = icmp {predicate} i64 {}, {}",
-                    lhs.value, rhs.value
+                let predicate = if negate { CmpPred::Ne } else { CmpPred::Eq };
+                self.ins(Instruction::icmp(
+                    temp.clone(),
+                    predicate,
+                    Type::I64,
+                    lhs.value.clone(),
+                    rhs.value.clone(),
                 ));
                 Val {
                     ty: Ty::Bool,
@@ -3215,10 +4901,13 @@ impl Codegen<'_> {
             }
             Ty::Bool => {
                 let temp = self.new_temp();
-                let predicate = if negate { "ne" } else { "eq" };
-                self.ins(&format!(
-                    "{temp} = icmp {predicate} i1 {}, {}",
-                    lhs.value, rhs.value
+                let predicate = if negate { CmpPred::Ne } else { CmpPred::Eq };
+                self.ins(Instruction::icmp(
+                    temp.clone(),
+                    predicate,
+                    Type::I1,
+                    lhs.value.clone(),
+                    rhs.value.clone(),
                 ));
                 Val {
                     ty: Ty::Bool,
@@ -3227,20 +4916,54 @@ impl Codegen<'_> {
             }
             Ty::Str => {
                 let lptr = self.new_temp();
-                self.ins(&format!("{lptr} = extractvalue %T.Str {}, 0", lhs.value));
+                self.ins(Instruction::extract_value(
+                    lptr.clone(),
+                    Type::named("%T.Str"),
+                    Value::from(lhs.value.clone()),
+                    0,
+                ));
                 let llen = self.new_temp();
-                self.ins(&format!("{llen} = extractvalue %T.Str {}, 1", lhs.value));
+                self.ins(Instruction::extract_value(
+                    llen.clone(),
+                    Type::named("%T.Str"),
+                    Value::from(lhs.value.clone()),
+                    1,
+                ));
                 let rptr = self.new_temp();
-                self.ins(&format!("{rptr} = extractvalue %T.Str {}, 0", rhs.value));
+                self.ins(Instruction::extract_value(
+                    rptr.clone(),
+                    Type::named("%T.Str"),
+                    Value::from(rhs.value.clone()),
+                    0,
+                ));
                 let rlen = self.new_temp();
-                self.ins(&format!("{rlen} = extractvalue %T.Str {}, 1", rhs.value));
+                self.ins(Instruction::extract_value(
+                    rlen.clone(),
+                    Type::named("%T.Str"),
+                    Value::from(rhs.value.clone()),
+                    1,
+                ));
                 let eq = self.new_temp();
-                self.ins(&format!(
-                    "{eq} = call i8 @snake_str_eq(ptr {lptr}, i64 {llen}, ptr {rptr}, i64 {rlen})"
+                self.ins(Instruction::call(
+                    Some(eq.clone()),
+                    RetType::plain(Type::I8),
+                    Value::global("@snake_str_eq"),
+                    vec![
+                        ir::CallArg::new(Type::Ptr, Value::from(lptr.clone())),
+                        ir::CallArg::new(Type::I64, Value::from(llen.clone())),
+                        ir::CallArg::new(Type::Ptr, Value::from(rptr.clone())),
+                        ir::CallArg::new(Type::I64, Value::from(rlen.clone())),
+                    ],
                 ));
                 let result = self.new_temp();
-                let predicate = if negate { "eq" } else { "ne" };
-                self.ins(&format!("{result} = icmp {predicate} i8 {eq}, 0"));
+                let predicate = if negate { CmpPred::Eq } else { CmpPred::Ne };
+                self.ins(Instruction::icmp(
+                    result.clone(),
+                    predicate,
+                    Type::I8,
+                    eq,
+                    Value::int(0),
+                ));
                 Val {
                     ty: Ty::Bool,
                     value: result,
@@ -3252,25 +4975,80 @@ impl Codegen<'_> {
 
     fn emit_str_concat(&mut self, lhs: &Val, rhs: &Val) -> Val {
         let lptr = self.new_temp();
-        self.ins(&format!("{lptr} = extractvalue %T.Str {}, 0", lhs.value));
+        self.ins(Instruction::extract_value(
+            lptr.clone(),
+            Type::named("%T.Str"),
+            Value::from(lhs.value.clone()),
+            0,
+        ));
         let llen = self.new_temp();
-        self.ins(&format!("{llen} = extractvalue %T.Str {}, 1", lhs.value));
+        self.ins(Instruction::extract_value(
+            llen.clone(),
+            Type::named("%T.Str"),
+            Value::from(lhs.value.clone()),
+            1,
+        ));
         let rptr = self.new_temp();
-        self.ins(&format!("{rptr} = extractvalue %T.Str {}, 0", rhs.value));
+        self.ins(Instruction::extract_value(
+            rptr.clone(),
+            Type::named("%T.Str"),
+            Value::from(rhs.value.clone()),
+            0,
+        ));
         let rlen = self.new_temp();
-        self.ins(&format!("{rlen} = extractvalue %T.Str {}, 1", rhs.value));
+        self.ins(Instruction::extract_value(
+            rlen.clone(),
+            Type::named("%T.Str"),
+            Value::from(rhs.value.clone()),
+            1,
+        ));
         let total = self.new_temp();
-        self.ins(&format!("{total} = add i64 {llen}, {rlen}"));
+        self.ins(Instruction::binary(
+            total.clone(),
+            BinaryOp::Add,
+            Type::I64,
+            Value::from(llen.clone()),
+            Value::from(rlen.clone()),
+        ));
         let bytes = self.new_temp();
-        self.ins(&format!(
-            "{bytes} = call ptr @snake_str_concat(ptr {lptr}, i64 {llen}, ptr {rptr}, i64 {rlen})"
+        self.ins(Instruction::call(
+            Some(bytes.clone()),
+            RetType::plain(Type::Ptr),
+            Value::global("@snake_str_concat"),
+            vec![
+                ir::CallArg::new(Type::Ptr, Value::from(lptr.clone())),
+                ir::CallArg::new(Type::I64, Value::from(llen.clone())),
+                ir::CallArg::new(Type::Ptr, Value::from(rptr.clone())),
+                ir::CallArg::new(Type::I64, Value::from(rlen.clone())),
+            ],
         ));
         let s0 = self.new_temp();
-        self.ins(&format!("{s0} = insertvalue %T.Str undef, ptr {bytes}, 0"));
+        self.ins(Instruction::insert_value(
+            s0.clone(),
+            Type::named("%T.Str"),
+            Value::from("undef"),
+            Type::Ptr,
+            Value::from(bytes.clone()),
+            0,
+        ));
         let s1 = self.new_temp();
-        self.ins(&format!("{s1} = insertvalue %T.Str {s0}, i64 {total}, 1"));
+        self.ins(Instruction::insert_value(
+            s1.clone(),
+            Type::named("%T.Str"),
+            Value::from(s0.clone()),
+            Type::I64,
+            Value::from(total.clone()),
+            1,
+        ));
         let s2 = self.new_temp();
-        self.ins(&format!("{s2} = insertvalue %T.Str {s1}, i1 true, 2"));
+        self.ins(Instruction::insert_value(
+            s2.clone(),
+            Type::named("%T.Str"),
+            Value::from(s1.clone()),
+            Type::I1,
+            Value::from("true"),
+            2,
+        ));
         Val {
             ty: Ty::Str,
             value: s2,
@@ -3281,29 +5059,60 @@ impl Codegen<'_> {
         let elem_ll = llvm_ty(elem_ty);
         let len = elems.len();
         let sz_ptr = self.new_temp();
-        self.ins(&format!(
-            "{sz_ptr} = getelementptr {elem_ll}, ptr null, i64 {len}"
+        self.ins(Instruction::gep(
+            sz_ptr.clone(),
+            Type::from(elem_ll.clone()),
+            Value::from("null"),
+            vec![(Type::I64, Value::from(len.clone()))],
         ));
         let sz = self.new_temp();
-        self.ins(&format!("{sz} = ptrtoint ptr {sz_ptr} to i64"));
+        self.ins(Instruction::ptrtoint(
+            sz.clone(),
+            Value::from(sz_ptr.clone()),
+            Type::I64,
+        ));
         let base = self.new_temp();
-        self.ins(&format!("{base} = call ptr @snake_alloc(i64 {sz})"));
+        self.ins(Instruction::call(
+            Some(base.clone()),
+            RetType::plain(Type::Ptr),
+            Value::global("@snake_alloc"),
+            vec![ir::CallArg::new(Type::I64, Value::from(sz.clone()))],
+        ));
         for (index, init) in elems.iter().enumerate() {
             let value = self.emit_init(init, elem_ty, function);
             let ep = self.new_temp();
-            self.ins(&format!(
-                "{ep} = getelementptr {elem_ll}, ptr {base}, i64 {index}"
+            self.ins(Instruction::gep(
+                ep.clone(),
+                Type::from(elem_ll.clone()),
+                Value::from(base.clone()),
+                vec![(Type::I64, Value::from(index.clone()))],
             ));
-            self.ins(&format!("store {elem_ll} {}, ptr {ep}", value.value));
+            self.ins(Instruction::store(
+                Type::from(elem_ll.clone()),
+                Value::from(value.value.clone()),
+                Value::from(ep.clone()),
+            ));
         }
         let list_ty = Ty::List(Box::new(elem_ty.clone()));
         let list_ll = llvm_ty(&list_ty);
         let l0 = self.new_temp();
-        self.ins(&format!(
-            "{l0} = insertvalue {list_ll} undef, ptr {base}, 0"
+        self.ins(Instruction::insert_value(
+            l0.clone(),
+            Type::from(list_ll.clone()),
+            Value::from("undef"),
+            Type::Ptr,
+            Value::from(base.clone()),
+            0,
         ));
         let l1 = self.new_temp();
-        self.ins(&format!("{l1} = insertvalue {list_ll} {l0}, i64 {len}, 1"));
+        self.ins(Instruction::insert_value(
+            l1.clone(),
+            Type::from(list_ll.clone()),
+            Value::from(l0.clone()),
+            Type::I64,
+            Value::from(len.clone()),
+            1,
+        ));
         Val {
             ty: list_ty,
             value: l1,
@@ -3329,13 +5138,21 @@ impl Codegen<'_> {
             let field_ll = llvm_ty(field_ty);
             let next = self.new_temp();
             match &current {
-                None => self.ins(&format!(
-                    "{next} = insertvalue {ll} undef, {field_ll} {}, {index}",
-                    value.value
+                None => self.ins(Instruction::insert_value(
+                    next.clone(),
+                    Type::from(ll.clone()),
+                    Value::from("undef"),
+                    Type::from(field_ll.clone()),
+                    Value::from(value.value.clone()),
+                    (index) as u32,
                 )),
-                Some(prev) => self.ins(&format!(
-                    "{next} = insertvalue {ll} {prev}, {field_ll} {}, {index}",
-                    value.value
+                Some(prev) => self.ins(Instruction::insert_value(
+                    next.clone(),
+                    Type::from(ll.clone()),
+                    Value::from(prev.clone()),
+                    Type::from(field_ll.clone()),
+                    Value::from(value.value.clone()),
+                    (index) as u32,
                 )),
             }
             current = Some(next);
@@ -3368,24 +5185,43 @@ impl Codegen<'_> {
             let field_ll = llvm_ty(field_ty);
             let next = self.new_temp();
             match &payload_current {
-                None => self.ins(&format!(
-                    "{next} = insertvalue {payload_ll} undef, {field_ll} {}, {index}",
-                    value.value
+                None => self.ins(Instruction::insert_value(
+                    next.clone(),
+                    Type::from(payload_ll.clone()),
+                    Value::from("undef"),
+                    Type::from(field_ll.clone()),
+                    Value::from(value.value.clone()),
+                    (index) as u32,
                 )),
-                Some(prev) => self.ins(&format!(
-                    "{next} = insertvalue {payload_ll} {prev}, {field_ll} {}, {index}",
-                    value.value
+                Some(prev) => self.ins(Instruction::insert_value(
+                    next.clone(),
+                    Type::from(payload_ll.clone()),
+                    Value::from(prev.clone()),
+                    Type::from(field_ll.clone()),
+                    Value::from(value.value.clone()),
+                    (index) as u32,
                 )),
             }
             payload_current = Some(next);
         }
         let e0 = self.new_temp();
-        self.ins(&format!("{e0} = insertvalue {ll} undef, i64 {variant}, 0"));
+        self.ins(Instruction::insert_value(
+            e0.clone(),
+            Type::from(ll.clone()),
+            Value::from("undef"),
+            Type::I64,
+            Value::from(variant.clone()),
+            0,
+        ));
         let result = if let Some(payload) = payload_current {
             let e1 = self.new_temp();
-            self.ins(&format!(
-                "{e1} = insertvalue {ll} {e0}, {payload_ll} {payload}, {}",
-                variant + 1
+            self.ins(Instruction::insert_value(
+                e1.clone(),
+                Type::from(ll.clone()),
+                Value::from(e0.clone()),
+                Type::from(payload_ll.clone()),
+                Value::from(payload.clone()),
+                (variant + 1) as u32,
             ));
             e1
         } else {
@@ -3407,35 +5243,54 @@ impl Codegen<'_> {
     ) -> Val {
         let base_ll = llvm_ty(&base_val.ty);
         let ptr = self.new_temp();
-        self.ins(&format!(
-            "{ptr} = extractvalue {base_ll} {}, 0",
-            base_val.value
+        self.ins(Instruction::extract_value(
+            ptr.clone(),
+            Type::from(base_ll.clone()),
+            Value::from(base_val.value.clone()),
+            0,
         ));
         let len = self.new_temp();
-        self.ins(&format!(
-            "{len} = extractvalue {base_ll} {}, 1",
-            base_val.value
+        self.ins(Instruction::extract_value(
+            len.clone(),
+            Type::from(base_ll.clone()),
+            Value::from(base_val.value.clone()),
+            1,
         ));
         let idx_val = self.emit_operand(index, function);
         let idx = idx_val.value;
         let ok = self.new_temp();
-        self.ins(&format!("{ok} = icmp ult i64 {idx}, {len}"));
+        self.ins(Instruction::icmp(
+            ok.clone(),
+            CmpPred::Ult,
+            Type::I64,
+            Value::from(idx.clone()),
+            Value::from(len.clone()),
+        ));
         let trap_label = self.new_label("bounds_trap");
         let ok_label = self.new_label("bounds_ok");
-        self.ins(&format!(
-            "br i1 {ok}, label %{ok_label}, label %{trap_label}"
+        self.ins(Instruction::cond_br(
+            Value::from(ok.clone()),
+            ok_label.clone(),
+            trap_label.clone(),
         ));
         self.begin_block(&trap_label);
         self.emit_trap(TrapKind::IndexOutOfBounds, span);
-        self.ins("unreachable");
+        self.ins(Instruction::Unreachable);
         self.begin_block(&ok_label);
         let elem_ll = llvm_ty(elem_ty);
         let ep = self.new_temp();
-        self.ins(&format!(
-            "{ep} = getelementptr {elem_ll}, ptr {ptr}, i64 {idx}"
+        self.ins(Instruction::gep(
+            ep.clone(),
+            Type::from(elem_ll.clone()),
+            Value::from(ptr.clone()),
+            vec![(Type::I64, Value::from(idx.clone()))],
         ));
         let loaded = self.new_temp();
-        self.ins(&format!("{loaded} = load {elem_ll}, ptr {ep}"));
+        self.ins(Instruction::load(
+            loaded.clone(),
+            Type::from(elem_ll.clone()),
+            Value::from(ep.clone()),
+        ));
         Val {
             ty: elem_ty.clone(),
             value: loaded,
@@ -3453,8 +5308,14 @@ impl Codegen<'_> {
                 let base_ptr = self.emit_place_ptr(base, function);
                 let base_ll = llvm_ty(base_ty);
                 let ptr = self.new_temp();
-                self.ins(&format!(
-                    "{ptr} = getelementptr {base_ll}, ptr {base_ptr}, i32 0, i32 {field}"
+                self.ins(Instruction::gep(
+                    ptr.clone(),
+                    Type::from(base_ll),
+                    base_ptr,
+                    vec![
+                        (Type::I32, Value::int(0)),
+                        (Type::I32, Value::int(*field as i64)),
+                    ],
                 ));
                 ptr
             }
@@ -3468,28 +5329,53 @@ impl Codegen<'_> {
                 let base_ptr = self.emit_place_ptr(base, function);
                 let base_ll = llvm_ty(base_ty);
                 let list_val = self.new_temp();
-                self.ins(&format!("{list_val} = load {base_ll}, ptr {base_ptr}"));
+                self.ins(Instruction::load(
+                    list_val.clone(),
+                    Type::from(base_ll.clone()),
+                    Value::from(base_ptr.clone()),
+                ));
                 let data = self.new_temp();
-                self.ins(&format!("{data} = extractvalue {base_ll} {list_val}, 0"));
+                self.ins(Instruction::extract_value(
+                    data.clone(),
+                    Type::from(base_ll.clone()),
+                    Value::from(list_val.clone()),
+                    0,
+                ));
                 let len = self.new_temp();
-                self.ins(&format!("{len} = extractvalue {base_ll} {list_val}, 1"));
+                self.ins(Instruction::extract_value(
+                    len.clone(),
+                    Type::from(base_ll.clone()),
+                    Value::from(list_val.clone()),
+                    1,
+                ));
                 let idx_val = self.emit_operand(index, function);
                 let idx = idx_val.value;
                 let ok = self.new_temp();
-                self.ins(&format!("{ok} = icmp ult i64 {idx}, {len}"));
+                self.ins(Instruction::icmp(
+                    ok.clone(),
+                    CmpPred::Ult,
+                    Type::I64,
+                    Value::from(idx.clone()),
+                    Value::from(len.clone()),
+                ));
                 let trap_label = self.new_label("bounds_trap");
                 let ok_label = self.new_label("bounds_ok");
-                self.ins(&format!(
-                    "br i1 {ok}, label %{ok_label}, label %{trap_label}"
+                self.ins(Instruction::cond_br(
+                    Value::from(ok.clone()),
+                    ok_label.clone(),
+                    trap_label.clone(),
                 ));
                 self.begin_block(&trap_label);
                 self.emit_trap(TrapKind::IndexOutOfBounds, *span);
-                self.ins("unreachable");
+                self.ins(Instruction::Unreachable);
                 self.begin_block(&ok_label);
                 let elem_ll = llvm_ty(elem_ty);
                 let ep = self.new_temp();
-                self.ins(&format!(
-                    "{ep} = getelementptr {elem_ll}, ptr {data}, i64 {idx}"
+                self.ins(Instruction::gep(
+                    ep.clone(),
+                    Type::from(elem_ll.clone()),
+                    Value::from(data.clone()),
+                    vec![(Type::I64, Value::from(idx.clone()))],
                 ));
                 ep
             }
@@ -3516,9 +5402,11 @@ impl Codegen<'_> {
                     _ => Ty::Int,
                 };
                 let temp = self.new_temp();
-                self.ins(&format!(
-                    "{temp} = extractvalue {base_ll} {}, {field}",
-                    base_val.value
+                self.ins(Instruction::extract_value(
+                    temp.clone(),
+                    Type::from(base_ll.clone()),
+                    Value::from(base_val.value.clone()),
+                    (*field) as u32,
                 ));
                 Val {
                     ty: field_ty,
@@ -3566,12 +5454,12 @@ impl Codegen<'_> {
                         (local.ty.clone(), local.kind)
                     })
                     .collect();
-                let mut arg_texts = Vec::new();
+                let mut call_args = Vec::new();
                 for (arg, (param_ty, param_kind)) in args.iter().zip(params.iter()) {
                     if param_kind.is_ref() {
                         if let CallArg::Ref { local, .. } = arg {
                             let ptr = self.emit_ref_ptr(*local, function);
-                            arg_texts.push(format!("ptr {ptr}"));
+                            call_args.push(ir::CallArg::new(Type::Ptr, ptr));
                         }
                     } else {
                         let value = match arg {
@@ -3591,19 +5479,26 @@ impl Codegen<'_> {
                                 }
                             }
                         };
-                        let ll = llvm_ty(param_ty);
-                        arg_texts.push(format!("{ll} {}", value.value));
+                        call_args
+                            .push(ir::CallArg::new(Type::from(llvm_ty(param_ty)), value.value));
                     }
                 }
-                let args_text = arg_texts.join(", ");
+                let callee_value = Value::global(format!("@snake_fn_{callee_name}"));
                 if *ret_ty == Ty::None {
-                    self.ins(&format!("call void @snake_fn_{callee_name}({args_text})"));
+                    self.ins(Instruction::call(
+                        None,
+                        RetType::plain(Type::Void),
+                        callee_value,
+                        call_args,
+                    ));
                     None
                 } else {
-                    let ll = llvm_ty(ret_ty);
                     let temp = self.new_temp();
-                    self.ins(&format!(
-                        "{temp} = call {ll} @snake_fn_{callee_name}({args_text})"
+                    self.ins(Instruction::call(
+                        Some(temp.clone()),
+                        RetType::plain(Type::from(llvm_ty(ret_ty))),
+                        callee_value,
+                        call_args,
                     ));
                     Some(Val {
                         ty: ret_ty.clone(),
@@ -3626,9 +5521,9 @@ impl Codegen<'_> {
                 } else {
                     None
                 };
-                let mut arg_texts = Vec::new();
+                let mut call_args = Vec::new();
                 if let Some(slot) = &sret_slot {
-                    arg_texts.push(format!("ptr sret({ret_ll}) align 8 {slot}"));
+                    call_args.push(ir::CallArg::sret(Type::from(ret_ll.clone()), slot.clone()));
                 }
                 for (arg, param_ty) in args.iter().zip(param_tys.iter()) {
                     let value = match arg {
@@ -3649,26 +5544,46 @@ impl Codegen<'_> {
                         }
                     };
                     match param_ty {
-                        Ty::Int => arg_texts.push(format!("i64 {}", value.value)),
-                        Ty::Bool => arg_texts.push(format!("i1 zeroext {}", value.value)),
+                        Ty::Int => call_args.push(ir::CallArg::new(Type::I64, value.value)),
+                        Ty::Bool => call_args.push(ir::CallArg::zeroext(Type::I1, value.value)),
                         Ty::Str => {
                             let ptr = self.new_temp();
-                            self.ins(&format!("{ptr} = extractvalue %T.Str {}, 0", value.value));
+                            self.ins(Instruction::extract_value(
+                                ptr.clone(),
+                                Type::named("%T.Str"),
+                                Value::from(value.value.clone()),
+                                0,
+                            ));
                             let len = self.new_temp();
-                            self.ins(&format!("{len} = extractvalue %T.Str {}, 1", value.value));
+                            self.ins(Instruction::extract_value(
+                                len.clone(),
+                                Type::named("%T.Str"),
+                                Value::from(value.value.clone()),
+                                1,
+                            ));
                             if abi == "Rust" {
-                                arg_texts.push(format!("ptr {ptr}"));
-                                arg_texts.push(format!("i64 {len}"));
+                                call_args.push(ir::CallArg::new(Type::Ptr, ptr));
+                                call_args.push(ir::CallArg::new(Type::I64, len));
                             } else {
                                 let view0 = self.new_temp();
-                                self.ins(&format!(
-                                    "{view0} = insertvalue %T.CStr undef, ptr {ptr}, 0"
+                                self.ins(Instruction::insert_value(
+                                    view0.clone(),
+                                    Type::named("%T.CStr"),
+                                    Value::from("undef"),
+                                    Type::Ptr,
+                                    Value::from(ptr.clone()),
+                                    0,
                                 ));
                                 let view1 = self.new_temp();
-                                self.ins(&format!(
-                                    "{view1} = insertvalue %T.CStr {view0}, i64 {len}, 1"
+                                self.ins(Instruction::insert_value(
+                                    view1.clone(),
+                                    Type::named("%T.CStr"),
+                                    Value::from(view0.clone()),
+                                    Type::I64,
+                                    Value::from(len.clone()),
+                                    1,
                                 ));
-                                arg_texts.push(format!("%T.CStr {view1}"));
+                                call_args.push(ir::CallArg::new(Type::named("%T.CStr"), view1));
                             }
                         }
                         Ty::List(_) => {
@@ -3678,7 +5593,7 @@ impl Codegen<'_> {
                             // and its internal element array is released
                             // (D095).
                             let converted = self.emit_cabi_list_from_snake(param_ty, &value.value);
-                            arg_texts.push(format!("%T.CList {converted}"));
+                            call_args.push(ir::CallArg::new(Type::named("%T.CList"), converted));
                         }
                         Ty::Option(_) => {
                             let converted =
@@ -3687,11 +5602,16 @@ impl Codegen<'_> {
                             {
                                 let slot = self.next_cabi_slot();
                                 let cabi_param = cabi_option_llvm(param_ty);
-                                self.ins(&format!("store {cabi_param} {converted}, ptr {slot}"));
-                                arg_texts.push(format!("ptr byval({cabi_param}) align 8 {slot}"));
+                                self.ins(Instruction::store(
+                                    Type::from(cabi_param),
+                                    Value::from(converted.clone()),
+                                    Value::from(slot.clone()),
+                                ));
+                                call_args
+                                    .push(ir::CallArg::byval(Type::from(cabi_param), slot.clone()));
                             } else {
                                 let cabi_param = cabi_option_llvm(param_ty);
-                                arg_texts.push(format!("{cabi_param} {converted}"));
+                                call_args.push(ir::CallArg::new(Type::from(cabi_param), converted));
                             }
                         }
                         Ty::Result(_, _) => {
@@ -3701,26 +5621,39 @@ impl Codegen<'_> {
                             {
                                 let slot = self.next_cabi_slot();
                                 let cabi_param = cabi_result_llvm(param_ty);
-                                self.ins(&format!("store {cabi_param} {converted}, ptr {slot}"));
-                                arg_texts.push(format!("ptr byval({cabi_param}) align 8 {slot}"));
+                                self.ins(Instruction::store(
+                                    Type::from(cabi_param),
+                                    Value::from(converted.clone()),
+                                    Value::from(slot.clone()),
+                                ));
+                                call_args
+                                    .push(ir::CallArg::byval(Type::from(cabi_param), slot.clone()));
                             } else {
                                 let cabi_param = cabi_result_llvm(param_ty);
-                                arg_texts.push(format!("{cabi_param} {converted}"));
+                                call_args.push(ir::CallArg::new(Type::from(cabi_param), converted));
                             }
                         }
                         _ => unreachable!("resolver restricts extern parameter types"),
                     }
                 }
-                let args_text = arg_texts.join(", ");
+                let callee_value = Value::global(format!("@{extern_name}"));
                 match &ret_ty {
                     Ty::None => {
-                        self.ins(&format!("call void @{extern_name}({args_text})"));
+                        self.ins(Instruction::call(
+                            None,
+                            RetType::plain(Type::Void),
+                            callee_value,
+                            call_args,
+                        ));
                         None
                     }
                     Ty::Int | Ty::Bool => {
                         let temp = self.new_temp();
-                        self.ins(&format!(
-                            "{temp} = call {ret_ll} @{extern_name}({args_text})"
+                        self.ins(Instruction::call(
+                            Some(temp.clone()),
+                            extern_ret_type(&ret_ty),
+                            callee_value,
+                            call_args,
                         ));
                         Some(Val {
                             ty: ret_ty.clone(),
@@ -3734,22 +5667,52 @@ impl Codegen<'_> {
                         // Extern-returned strings are owned by snake. The Rust
                         // bridge must allocate them through `snake_alloc`.
                         let raw = self.new_temp();
-                        self.ins(&format!("{raw} = call %T.CStr @{extern_name}({args_text})"));
+                        self.ins(Instruction::call(
+                            Some(raw.clone()),
+                            RetType::plain(Type::named("%T.CStr")),
+                            callee_value,
+                            call_args,
+                        ));
                         let ptr = self.new_temp();
-                        self.ins(&format!("{ptr} = extractvalue %T.CStr {raw}, 0"));
+                        self.ins(Instruction::extract_value(
+                            ptr.clone(),
+                            Type::named("%T.CStr"),
+                            Value::from(raw.clone()),
+                            0,
+                        ));
                         let len = self.new_temp();
-                        self.ins(&format!("{len} = extractvalue %T.CStr {raw}, 1"));
+                        self.ins(Instruction::extract_value(
+                            len.clone(),
+                            Type::named("%T.CStr"),
+                            Value::from(raw.clone()),
+                            1,
+                        ));
                         let value0 = self.new_temp();
-                        self.ins(&format!(
-                            "{value0} = insertvalue %T.Str undef, ptr {ptr}, 0"
+                        self.ins(Instruction::insert_value(
+                            value0.clone(),
+                            Type::named("%T.Str"),
+                            Value::from("undef"),
+                            Type::Ptr,
+                            Value::from(ptr.clone()),
+                            0,
                         ));
                         let value1 = self.new_temp();
-                        self.ins(&format!(
-                            "{value1} = insertvalue %T.Str {value0}, i64 {len}, 1"
+                        self.ins(Instruction::insert_value(
+                            value1.clone(),
+                            Type::named("%T.Str"),
+                            Value::from(value0.clone()),
+                            Type::I64,
+                            Value::from(len.clone()),
+                            1,
                         ));
                         let value2 = self.new_temp();
-                        self.ins(&format!(
-                            "{value2} = insertvalue %T.Str {value1}, i1 true, 2"
+                        self.ins(Instruction::insert_value(
+                            value2.clone(),
+                            Type::named("%T.Str"),
+                            Value::from(value1.clone()),
+                            Type::I1,
+                            Value::from("true"),
+                            2,
                         ));
                         Some(Val {
                             ty: Ty::Str,
@@ -3762,22 +5725,37 @@ impl Codegen<'_> {
                         // `List[Str]` moves each CStr buffer into owned internal
                         // elements and releases the C element array (D095).
                         let raw = self.new_temp();
-                        self.ins(&format!(
-                            "{raw} = call %T.CList @{extern_name}({args_text})"
+                        self.ins(Instruction::call(
+                            Some(raw.clone()),
+                            RetType::plain(Type::named("%T.CList")),
+                            callee_value,
+                            call_args,
                         ));
                         let value = self.emit_snake_list_from_cabi(&ret_ty, &raw);
                         Some(Val { ty: ret_ty, value })
                     }
                     Ty::Option(_) => {
                         let raw = if let Some(slot) = &sret_slot {
-                            self.ins(&format!("call void @{extern_name}({args_text})"));
+                            self.ins(Instruction::call(
+                                None,
+                                RetType::plain(Type::Void),
+                                callee_value.clone(),
+                                call_args.clone(),
+                            ));
                             let loaded = self.new_temp();
-                            self.ins(&format!("{loaded} = load {ret_ll}, ptr {slot}"));
+                            self.ins(Instruction::load(
+                                loaded.clone(),
+                                Type::from(ret_ll.clone()),
+                                slot.clone(),
+                            ));
                             loaded
                         } else {
                             let raw = self.new_temp();
-                            self.ins(&format!(
-                                "{raw} = call {ret_ll} @{extern_name}({args_text})"
+                            self.ins(Instruction::call(
+                                Some(raw.clone()),
+                                extern_ret_type(&ret_ty),
+                                callee_value.clone(),
+                                call_args.clone(),
                             ));
                             raw
                         };
@@ -3786,14 +5764,26 @@ impl Codegen<'_> {
                     }
                     Ty::Result(_, _) => {
                         let raw = if let Some(slot) = &sret_slot {
-                            self.ins(&format!("call void @{extern_name}({args_text})"));
+                            self.ins(Instruction::call(
+                                None,
+                                RetType::plain(Type::Void),
+                                callee_value.clone(),
+                                call_args.clone(),
+                            ));
                             let loaded = self.new_temp();
-                            self.ins(&format!("{loaded} = load {ret_ll}, ptr {slot}"));
+                            self.ins(Instruction::load(
+                                loaded.clone(),
+                                Type::from(ret_ll.clone()),
+                                slot.clone(),
+                            ));
                             loaded
                         } else {
                             let raw = self.new_temp();
-                            self.ins(&format!(
-                                "{raw} = call {ret_ll} @{extern_name}({args_text})"
+                            self.ins(Instruction::call(
+                                Some(raw.clone()),
+                                extern_ret_type(&ret_ty),
+                                callee_value.clone(),
+                                call_args.clone(),
                             ));
                             raw
                         };
@@ -3816,9 +5806,11 @@ impl Codegen<'_> {
         let scrutinee_val = self.emit_load_local(scrutinee, function);
         let ll = llvm_ty(ty);
         let tag = self.new_temp();
-        self.ins(&format!(
-            "{tag} = extractvalue {ll} {}, 0",
-            scrutinee_val.value
+        self.ins(Instruction::extract_value(
+            tag.clone(),
+            Type::from(ll.clone()),
+            Value::from(scrutinee_val.value.clone()),
+            0,
         ));
         let variants = self.defs.variants(ty).unwrap_or_default();
         let merge_label = self.new_label("match_end");
@@ -3828,10 +5820,18 @@ impl Codegen<'_> {
             let arm_label = self.new_label("match_arm");
             if index < last {
                 let cmp = self.new_temp();
-                self.ins(&format!("{cmp} = icmp eq i64 {tag}, {}", arm.variant));
+                self.ins(Instruction::icmp(
+                    cmp.clone(),
+                    CmpPred::Eq,
+                    Type::I64,
+                    Value::from(tag.clone()),
+                    Value::from(arm.variant.clone()),
+                ));
                 let next_label = self.new_label("match_next");
-                self.ins(&format!(
-                    "br i1 {cmp}, label %{arm_label}, label %{next_label}"
+                self.ins(Instruction::cond_br(
+                    Value::from(cmp.clone()),
+                    arm_label.clone(),
+                    next_label.clone(),
                 ));
                 self.begin_block(&arm_label);
                 self.emit_arm_bindings(
@@ -3845,11 +5845,11 @@ impl Codegen<'_> {
                 let terminated = self.emit_stmts(&arm.body, function);
                 if !terminated {
                     any_fallthrough = true;
-                    self.ins(&format!("br label %{merge_label}"));
+                    self.ins(Instruction::br(merge_label.clone()));
                 }
                 self.begin_block(&next_label);
             } else {
-                self.ins(&format!("br label %{arm_label}"));
+                self.ins(Instruction::br(arm_label.clone()));
                 self.begin_block(&arm_label);
                 self.emit_arm_bindings(
                     &scrutinee_val,
@@ -3862,7 +5862,7 @@ impl Codegen<'_> {
                 let terminated = self.emit_stmts(&arm.body, function);
                 if !terminated {
                     any_fallthrough = true;
-                    self.ins(&format!("br label %{merge_label}"));
+                    self.ins(Instruction::br(merge_label.clone()));
                 }
             }
         }
@@ -3890,21 +5890,33 @@ impl Codegen<'_> {
             return;
         }
         let payload = self.new_temp();
-        self.ins(&format!(
-            "{payload} = extractvalue {ll} {}, {}",
-            scrutinee_val.value,
-            arm.variant + 1
+        self.ins(Instruction::extract_value(
+            payload.clone(),
+            Type::from(ll),
+            Value::from(scrutinee_val.value.clone()),
+            (arm.variant + 1) as u32,
         ));
         for (index, binding) in arm.bindings.iter().enumerate() {
             let field_ty = fields.get(index).cloned().unwrap_or(Ty::Int);
             let field_ll = llvm_ty(&field_ty);
             let fv = self.new_temp();
-            self.ins(&format!(
-                "{fv} = extractvalue {payload_ll} {payload}, {index}"
+            self.ins(Instruction::extract_value(
+                fv.clone(),
+                Type::from(payload_ll.clone()),
+                Value::from(payload.clone()),
+                (index) as u32,
             ));
-            self.ins(&format!("store {field_ll} {fv}, ptr %l{binding}"));
+            self.ins(Instruction::store(
+                Type::from(field_ll.clone()),
+                Value::from(fv.clone()),
+                Value::from(format!("%l{}", binding)),
+            ));
             if !self.defs.is_copy(&field_ty) {
-                self.ins(&format!("store i1 true, ptr %d{binding}"));
+                self.ins(Instruction::store(
+                    Type::I1,
+                    Value::from("true"),
+                    Value::from(format!("%d{}", binding)),
+                ));
             }
         }
         let _ = function;
@@ -3947,30 +5959,12 @@ fn collect_for_list_ids(stmts: &[Stmt], out: &mut Vec<u32>) {
     }
 }
 
-fn escape_bytes(value: &str) -> String {
-    let mut escaped = String::with_capacity(value.len());
-    for byte in value.bytes() {
-        if (0x20..=0x7e).contains(&byte) && byte != b'"' && byte != b'\\' {
-            escaped.push(byte as char);
-        } else {
-            let _ = write!(escaped, "\\{byte:02X}");
-        }
-    }
-    escaped
-}
-
 #[allow(dead_code)]
 fn _ty_marker(_: hir::Ty) {}
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn escapes_non_printable_bytes() {
-        assert_eq!(escape_bytes("a\"b\\c\n"), "a\\22b\\5Cc\\0A");
-        assert_eq!(escape_bytes("é"), "\\C3\\A9");
-    }
 
     #[test]
     fn mangles_type_keys() {

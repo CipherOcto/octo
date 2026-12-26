@@ -47,3 +47,27 @@ Observations:
 No earlier baseline was recorded before D030 (the pre-cache figures above
 under "cold" are the baseline for comparison). Future slices should append a
 new dated table rather than overwrite history.
+
+
+## 2026-12-26 — typed textual LLVM IR substrate (D108)
+
+Host: same host as the 2026-12-25 table (Ubuntu 20.04.6 x86-64, kernel 5.15,
+i9-9900K; Rust 1.96.0 debug build, clang-19 19.1.7, 9 samples, fresh cache
+directory, fixture `examples/fib.snake`). The previous 2026-12-25 table is
+the before-reference for this refactor.
+
+| case | min (ms) | median (ms) | mean (ms) |
+| --- | ---: | ---: | ---: |
+| check | 1.05 | 1.09 | 1.10 |
+| emit-ir | 1.20 | 1.25 | 1.26 |
+| build-cold (`SNAKE_CACHE=0`) | 82.02 | 85.85 | 100.83 |
+| build-warm | 17.13 | 17.61 | 17.61 |
+| run-cold (`SNAKE_CACHE=0`) | 82.81 | 84.99 | 88.59 |
+| run-warm | 17.80 | 18.58 | 18.47 |
+
+Observations:
+
+- IR emission remains sub-millisecond-to-low-millisecond scale (debug build;
+  median 1.25 ms vs 1.06 ms before); cold/warm native cases are dominated by
+  `clang-19`/process overhead and stay within run-to-run noise.
+- No performance budget is enforced; these are observations only.

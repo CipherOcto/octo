@@ -11,6 +11,7 @@
 //! separately (`prove`). The driver module invokes Clang on the IR text plus
 //! the runtime staticlib.
 
+mod abi;
 pub mod ast;
 pub mod borrow;
 pub mod diag;
@@ -20,6 +21,7 @@ pub mod hir;
 pub mod interp;
 pub mod lexer;
 pub mod llvm_ir;
+mod llvm_version;
 pub mod lower;
 pub mod mir;
 pub mod parser;

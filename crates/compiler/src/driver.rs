@@ -85,6 +85,14 @@ fn resolve_clang_info() -> Result<(String, String), String> {
     match Command::new(&command).arg("--version").output() {
         Ok(output) if output.status.success() => {
             let version = String::from_utf8_lossy(&output.stdout).into_owned();
+            let parsed = crate::llvm_version::parse_clang_version(&version).ok_or_else(|| {
+                format!(
+                    "cannot parse Clang version from `{command} --version`; \
+                     snake needs clang-19 through clang-23 (set SNAKE_CLANG)"
+                )
+            })?;
+            crate::llvm_version::check_supported(parsed)?;
+            crate::llvm_version::check_features(parsed, crate::llvm_version::REQUIRED_FEATURES)?;
             Ok((command, version))
         }
         Ok(output) => Err(format!(

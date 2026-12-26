@@ -1987,13 +1987,85 @@ elements or the native Rust ABI.
   order, public-CLI documentation checks, decisions.md error-code allowlist,
   and cross-checking test names/behaviors beyond snapshot refresh.
 
-## Future goals — generics and meta-programming (unscheduled; D106)
+## Future goals — direction and roadmap (D106, D107, D108)
 
-Current state and guardrails are recorded in `docs/decisions.md` D106 and
-`docs/handover.md`; this section is the forward-looking roadmap, not a
-commitment to implement in the next slice.
+Current state and D106 guardrails are recorded in `docs/decisions.md` D106;
+the post-M4 direction review is D107; external surveys and LLVM backend
+review are in `docs/research-notes.md` and `docs/meta-survey-*.md`. This is a
+forward-looking roadmap: nothing below is authorized for implementation
+until its own decision/slice records syntax, semantics, tests, and
+measurements.
 
-### User-defined generics and monomorphization
+### Post-M4 priority order (D107)
+
+1. **Typed textual LLVM IR substrate (completed as D108; no language
+   change).**
+   - Add an internal typed LLVM IR model/builder inside `snake-compiler`
+     covering module, type, function, block, instruction, value, linkage,
+     attributes, and constant forms, with a printer producing the existing
+     textual IR. Keep MIR-to-backend lowering separate from text printing.
+   - Add a Clang/LLVM version-and-feature gate validated across the existing
+     Clang 19/20/23 matrix; encode target-specific features (native/wasm32)
+     explicitly instead of scattering them through string emission.
+   - Consolidate type/ABI classification and naming in one path per D106;
+     remove duplicated C-ABI predicates as that path is touched.
+   - Keep the single textual backend and external Clang driver. Do not add
+     LLVM C API bindings, a JIT, or another backend.
+   - Acceptance: existing IR snapshots stay semantically equivalent (only
+     intentional formatting changes allowed with refreshed goldens); new
+     unit tests cover the IR model/printer and version gate; full CI passes
+     on clang-19/20/23; record compile-loop timing before/after; no public
+     CLI change.
+   - Status (D108): implemented in `llvm_ir/ir.rs` (model/printer),
+     `llvm_ir.rs` (typed lowering), `abi.rs` (shared C/Rust ABI classes), and
+     `llvm_version.rs` + `driver.rs` (Clang version/feature gate); goldens
+     refreshed only for canonical empty-struct `{}` spelling; clang-19 local
+     gate green and timings appended to `docs/benchmarks.md`; Clang 20/23
+     legs still require the container matrix run.
+2. **Named modules and separate compilation (next language-scale milestone;
+   new decision required).**
+   - Replace the one-translation-unit/flat-namespace import model with named
+     modules/files, explicit visibility/import rules, stable symbol identity
+     and mangling, and per-module linking/library behavior.
+   - Add module object caching keyed by module dependencies, emitted IR,
+     Clang/runtime identity, target, and flags; keep the existing executable
+     cache behavior.
+   - Settle namespace/import syntax, visibility rules, cross-module C/native
+     ABI, symbol collisions, diagnostics, and compatibility with embedded
+     prelude/imports. Do not start implementation without a recorded
+     decision covering these and stage tests.
+3. **User-defined generics and monomorphization (D106; new decision
+   required).**
+   - Use the stable declaration/module identities and typed IR builder from
+     steps 1–2 so monomorphization naming, cache keys, and cross-module
+     linkage are not ad hoc.
+   - Keep the D106 requirement list below; start with a decision and
+     stage-appropriate tests before implementation.
+4. **Gated staged meta-programming (future direction; new decision and
+   measurement gate required).**
+   - No meta syntax/evaluator is committed yet. Prerequisites: module/stable
+     declaration identities, typed AST/HIR with provenance, a deterministic
+     budgeted/capability-limited compile-time evaluator over a restricted
+     typed subset, typed syntax values with hygiene, expansion inspection,
+     and content-addressed caching.
+   - Explore in levels: pure compile-time values/types, then reflection/
+     derive over declarations, then typed quote/splice generating
+     declarations, then delimited syntax blocks (last deferred). No textual
+     macro substitution, Rust proc-macro second dialect, or hidden codegen
+     hook.
+   - Keep `snake-dev` (D105) as repository automation; language-level meta
+     features require a new explicit decision.
+5. **Agent-facing context interface (deferred, measured).**
+   - Outline/expansion inspection, machine-readable diagnostics, and
+     context/delta interfaces from the surveys are candidates only after
+     core compiler substrate work. Before adopting any token-compression,
+     delta editing/CSG, rewrite algebra, or public context UI, measure total
+     tokens (generation + context + correction), first-pass correctness, and
+     repair cost on a documented corpus; record results in
+     `docs/benchmarks.md` or a dated research note. No placeholders in
+     `--help`.
+
+### User-defined generics and monomorphization (D106)
 
 Goal: replace the hard-coded `List[T]`/`Option[T]`/`Result[T, E]` special
 cases with user-declared generic structs/enums/functions/methods and
@@ -2017,14 +2089,17 @@ Before implementation, record a new decision covering:
 - tests at each stage (resolver units, UI diagnostics, run/oracle/trace, IR
   snapshots, proof-lite, ABI rejection/acceptance).
 
-### Language-level meta-programming
+### Language-level meta-programming (gated future direction, D107)
 
-Remains a prototype non-goal: macros, `comptime`/const evaluation,
-reflection, derives, and syntax extensions require a new explicit decision.
-No hidden source rewriting or macro-like codegen hooks are added to normal
-language features. Repository automation stays in `snake-dev` (D105).
+Tracked as a gated future direction, not a permanent blanket non-goal and
+not an implemented feature: macros, `comptime`/const evaluation, reflection,
+derives, and syntax extensions still require a new explicit decision. The
+D107 level order and evaluator/hygiene/budget/capability/expansion-inspection
+prerequisites apply. No hidden source rewriting or macro-like codegen hooks
+are added to normal language features. Repository automation stays in
+`snake-dev` (D105).
 
-### Forward-engineering guardrails while doing current work (D106)
+### Forward-engineering guardrails while doing current work (D106, D107)
 
 - **Centralize type/ABI classification.** Prefer shared `Ty` helpers or one
   classification table over new scattered `match`es on `List`/`Option`/
@@ -2036,10 +2111,15 @@ language features. Repository automation stays in `snake-dev` (D105).
   generics can reuse them.
 - **Keep stage boundaries.** Generic-shaped syntax is parser/AST; semantics
   are resolver/HIR; LLVM/interpreter/proof-lite consume concrete typed forms.
+  MIR-to-backend lowering and LLVM text printing should not collapse into one
+  string-building pass as the typed IR layer is introduced.
 - **Lock diagnostics with fixtures.** Add a UI/resolver fixture for generic
   rejection and arity messages before or with the next type-system slice.
 - **Use repository tooling.** Regenerate snapshots/counts with `snake-dev` and
   keep `snake-dev audit` green; no ad hoc rewriting scripts.
+- **Measure before surface changes.** Do not adopt token compression,
+  delta-editing, rewrite rules, or new public context interfaces from the
+  surveys without measured task/token evidence and a recorded decision.
 
 ## Cross-cutting testing rules
 

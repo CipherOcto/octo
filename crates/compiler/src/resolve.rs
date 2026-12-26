@@ -18,6 +18,7 @@
 
 use std::collections::{HashMap, HashSet};
 
+use crate::abi::{is_c_abi_type, is_rust_abi_ret_type, is_rust_abi_type};
 use crate::ast::{
     self, BinOp as AstBinOp, Expr, Program, Stmt, TypeAnn, TypeAnnKind, UnaryOp as AstUnaryOp,
 };
@@ -52,56 +53,6 @@ struct FuncSig {
 struct ExternSig {
     params: Vec<ParamSig>,
     ret_ty: Ty,
-}
-
-/// Element types allowed inside C-ABI lists (D036, D095, D097): `Int`, `Bool`,
-/// `Str`, and recursively nested lists of those.
-fn is_c_abi_list_element_type(ty: &Ty) -> bool {
-    match ty {
-        Ty::Int | Ty::Bool | Ty::Str => true,
-        Ty::List(inner) => is_c_abi_list_element_type(inner),
-        _ => false,
-    }
-}
-
-/// Types with a defined snake-to-C ABI mapping (D017, D021, D036, D095, D097,
-/// D100, D101, D102, D103, D104). `None` is only valid as a return type.
-/// `List[T]` uses heap buffers over recursively supported list element types,
-/// `Option[T]` (`Option[Int]`, `Option[Bool]`, `Option[Str]`, and
-/// `Option[List[T]]` over supported list elements) uses
-/// `%T.COption`/`%T.COptionStr`/`%T.COptionList`, scalar `Result[ok, err]`
-/// over `Int`/`Bool` payloads uses `%T.CResult`, and affine
-/// `Result[Str, Str]` uses `%T.CResultStr`; other element types stay out of
-/// the C ABI (see `docs/design.md` §3.5).
-fn is_c_abi_type(ty: &Ty) -> bool {
-    match ty {
-        Ty::Int | Ty::Bool | Ty::Str => true,
-        Ty::List(inner) => is_c_abi_list_element_type(inner),
-        Ty::Option(inner) => match inner.as_ref() {
-            Ty::Int | Ty::Bool | Ty::Str => true,
-            Ty::List(elem) => is_c_abi_list_element_type(elem),
-            _ => false,
-        },
-        Ty::Result(ok, err) => {
-            (matches!(ok.as_ref(), Ty::Int | Ty::Bool)
-                && matches!(err.as_ref(), Ty::Int | Ty::Bool))
-                || (**ok == Ty::Str && **err == Ty::Str)
-        }
-        _ => false,
-    }
-}
-
-/// Types with a defined native Rust ABI mapping (D026): borrowed `Str`
-/// parameters only; `Str` returns are rejected separately via
-/// `is_rust_abi_ret_type`.
-fn is_rust_abi_type(ty: &Ty) -> bool {
-    matches!(ty, Ty::Int | Ty::Bool | Ty::Str)
-}
-
-/// Return types for the native Rust ABI mode (D026): owned `Str` returns are
-/// not mapped, because Rust `String` is allocator- and layout-bound.
-fn is_rust_abi_ret_type(ty: &Ty) -> bool {
-    matches!(ty, Ty::None | Ty::Int | Ty::Bool)
 }
 
 /// Rust keywords that cannot be used as generated crate item names.

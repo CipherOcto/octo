@@ -269,9 +269,9 @@ Python compatibility and multiple execution backends early.
 
 Inputs collected from other agents asked how to design a language with
 meta-programming and token cost in mind. These are comparative research
-inputs, not decisions; evaluate them against D106 (generics future goal,
-language-level meta-programming non-goal until a recorded decision) before
-selecting any mechanism.
+inputs, not decisions; compare them against D106 (generics future goal and
+current guardrails) and D107 (post-M4 direction and gated meta-programming
+levels) before selecting any mechanism.
 
 1. **Claude artifact — “Tern: a token-minimal metaprogramming language”**
    (`https://claude.ai/artifact/AuyGFf5W4aFznZHchiu7a6#8afd12d5-4386`),
@@ -355,6 +355,85 @@ selecting any mechanism.
      ax; note LCI vs Snake's current diagnostics/snapshots and `snake-dev`, and
      that all three surveys call for measured token/task evidence before
      expanding the language surface.
+
+## Post-M4 direction review: surveys and sibling LLVM backends (2026-12-26)
+
+Recorded outcome: `docs/decisions.md` D107. Plan roadmap: `docs/plan.md`
+“Future goals — direction and roadmap”; design references: §5/§8/§9.
+
+### Meta-programming surveys: convergence and boundaries
+
+- **Shared objective:** minimize total tokens per successful task
+  (generation + context + correction, with expansion cost), not characters on
+  disk; Tern and LNSL explicitly require real tokenizer/task measurement,
+  first-pass correctness, and repair cost before expanding syntax. None of
+  the three provides such Snake-specific measurements yet.
+- **Shared meta model:** one language/AST for compile-time and runtime;
+  compile-time evaluation over typed values/types/syntax objects; explicit
+  stages; typed quotes/reflection over declarations; hygiene; deterministic
+  and budgeted evaluation with capability limits; generated output must be
+  inspectable (outline/expand/patch) and cacheable by content/dependencies.
+  Tern’s four levels (`$`/types-as-values -> typed quotes -> delimited
+  `syntax`), ax’s staging-as-meta residual MIR, and LNSL’s CT/GEN/RT +
+  reflection/derive/rewrite algebra are variations on this model.
+- **Differences and risks:** Tern/ax favor readable familiar keywords and
+  canonical formatting; LNSL’s aggressive compression, structural deltas
+  (CSG), and transformation algebra are more invasive and open-ended. Tern
+  names no-training-data, inferred-ownership surprises, and macro dialect
+  growth as risks; ax assumes traits/coherence/GATs and Rust-style bounds;
+  LNSL adds stable semantic IDs/transactional edits and a public LCI, which
+  assumes a much larger compiler/incremental substrate than Snake currently
+  has.
+- **Fit with Snake:** adopt the shared guardrails (staged typed evaluation,
+  hygiene/provenance, deterministic budgets/capabilities, inspectable
+  expansions, measurement before surface change) as gated future direction,
+  not immediate features. Keep Snake’s readable Python-ish surface and
+  canonical formatter; reject textual macro substitution, a proc-macro
+  second dialect, and unmeasured compression/delta editing. Delay LCI and
+  CSG until modules/stable identities and measured token benefits exist.
+
+### LLVM backends: GHC, Zig, Rust (source + ontology review)
+
+- **GHC (`compiler/GHC/Llvm`, `CmmToLlvm`):** defines a typed LLVM abstract
+  syntax (`GHC.Llvm.Syntax`: module/function/block/statement/type/meta) and
+  a separate pretty-printer (`GHC.Llvm.Ppr`); `CmmToLlvm.{Base,CodeGen,
+  Data,Ppr,Regs,Config,Mangler,Version}` separates lowering, typing/ABI,
+  symbol naming, version checks, and post-link symbol fixups. Its
+  supported-version lower/upper bounds and warning path make LLVM-version
+  assumptions explicit. Directly relevant to Snake’s textual-IR choice:
+  text output does not require string-building as the IR representation.
+- **Zig (`src/codegen/llvm.zig`, `src/codegen/llvm/FuncGen.zig`,
+  `lib/std/zig/llvm/Builder.zig`, `lib.zig`):** models LLVM with a typed
+  builder (types, constants, instructions, globals/functions, attributes,
+  metadata, bitcode writer), target legalization/feature decisions in
+  `llvm.zig`, and per-function state in `FuncGen` (`func_inst_table`,
+  blocks/loops, args, return pointer). Final target-machine/emit work still
+  uses LLVM C API bindings (`lib/bindings.zig`). Relevant lessons are the
+  typed builder boundary, per-function value/block tables, target feature
+  decisions, and explicit debug-metadata state; Snake keeps external Clang
+  instead of adopting C-API bindings or bitcode generation.
+- **Rust (`compiler/rustc_codegen_ssa`, `compiler/rustc_codegen_llvm`):**
+  backend-agnostic codegen lives in `rustc_codegen_ssa` (module/codegen
+  units, MIR lowering, traits); `rustc_codegen_llvm` owns LLVM-specific
+  builder/type/ABI/declare/value/attributes/const/debuginfo/link/write
+  modules and implements the backend boundary. This separation confirms the
+  value of explicit type/ABI/builder boundaries even though Rust binds LLVM
+  through an FFI layer rather than text.
+- **Ontology measurement (local scratch, not a dependency):**
+  `ontology-anything extract --offline --merge` over
+  `rust/compiler/rustc_codegen_llvm` and `rust/compiler/rustc_codegen_ssa`
+  produced partial graphs (markdown prose skipped, exit 3) with 2,345
+  entities/3,993 relations and 2,139/3,721 respectively. Call fan-in
+  concentrated on builder/type/ABI/debug helpers (`Builder.call_intrinsic`,
+  `GenericCx.llcx`, `type_di_node`, ABI representation helpers), supporting
+  explicit module boundaries before adding generic/meta machinery. The
+  offline parser does not read `.hs` or `.zig`, so GHC/Zig findings come from
+  direct source review. No reference code is copied.
+- **Synthesis for Snake:** immediate work is a typed textual LLVM IR
+  model/builder + version/feature gate + centralized type/ABI/naming path,
+  with MIR-to-backend lowering separated from printing. This is a small
+  internal refactor that prepares for modules, monomorphization, debug info,
+  and metaprogramming without changing the one-backend/textual-IR design.
 
 ## Synthesis that produced this design
 

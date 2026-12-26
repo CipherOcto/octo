@@ -1,0 +1,11 @@
+struct Box:
+    v: Int
+
+def Box.op_add[T](self: ref Box, other: T) -> Box:
+    ensures True
+    return Box(self.v)
+
+def main():
+    b = Box(1)
+    c = b + True
+    print(c.v)

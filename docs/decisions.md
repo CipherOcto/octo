@@ -5733,3 +5733,90 @@ Solution implemented in the driver/compiler:
   `git diff --check`, `snake-dev audit`, `snake-dev counts --check`,
   `snake-dev refresh --check`, `cargo test --workspace`, and
   `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).
+
+## D127 — Generic operator methods — 2026-12-26 — accepted
+
+- **Motivation and slice scope:** D126 delivered generic user structs/enums
+  and generic methods on generic owners but kept generic operator methods
+  (`op_*`/`op_r*`/`op_i*` with method type parameters) rejected, leaving the
+  D125 generic-epic S2 operator-method direction incomplete. D127 accepts
+  generic operator methods across every existing operator family—forward
+  binary/boolean/comparison, reverse binary/boolean/comparison, unary, and
+  in-place compound—on generic owners (`struct Box[T]` with `op_add[T](self:
+  ref Box[T], ...)`) and concrete owners with method type parameters (`def
+  Acc.op_add[T](self: ref Acc, other: T) -> Int`), without changing dispatch
+  precedence, operator spelling, or downstream representations. Non-goals:
+  traits/bounds, operators on a bare unconstrained type parameter inside an
+  operator body, explicit `[...]` type-argument syntax on operator
+  expressions, new operator names or reverse in-place/unary methods, generic
+  ABI/export/extern/`main` signatures, and any `Ty::Param`/`Ty::Generic` leak
+  past monomorphization.
+- **Syntax and static semantics:** operator declarations with type parameters
+  are no longer rejected at validation; the old `generic operator method ...
+  is not supported yet` diagnostic is removed. Operator dispatch reuses the
+  D122/D123 generic-member inference helpers with an extra expected-result
+  input: forward binary operators unify the receiver pattern first and then
+  resolve the RHS operand (with the partially substituted parameter as
+  expected type); reverse operators unify the receiver with the already
+  resolved RHS and unify the operand parameter with the already resolved LHS;
+  unary operators unify the receiver with the operand; in-place operators
+  unify the variable target receiver and then the operand, requiring the
+  template to declare `self: mut ref Owner` and return `None` before
+  substitution. Comparison operator templates (`op_eq`/`op_ne`/`op_lt`/... and
+  reverse equivalents) and boolean templates (`op_and`/`op_or`/`op_rand`/
+  `op_ror`) must declare a concrete `Bool` return in the template, not a type
+  parameter. Since operator expressions have no explicit `[...]` syntax, type
+  parameters are inferred only from the receiver pattern, the other operand,
+  and the expected result type (including the compound target type passed to
+  D047/D079 fallbacks); uninferable parameters remain `E0003`. Missing `!=`
+  automatically negates an inferred generic `op_eq`/`op_req` call, reverse
+  call evaluation order (LHS before RHS receiver) is preserved, and reverse
+  generic boolean short-circuit classification uses the substituted operand
+  type (`Bool` by value/`ref`/`mut ref`, with receiver/call skipped on
+  decisive `False and`/`True or`). Generic functions whose bodies apply an
+  operator to a generic owner instantiate the operator template using the
+  enclosing function's type substitution. Without traits/bounds, applying a
+  built-in operator to a bare `T` in an operator body remains `E0004`
+  (`operator `+` cannot be applied to `T` and `T`).
+- **HIR and monomorphization:** `hir::ExprKind::ReverseCall` and
+  `ShortCircuitReverseCall` now carry `type_args: Vec<Ty>` alongside their
+  `FunctionId` callee (ordinary `Call` already did), and the resolver fills
+  concrete inferred type arguments on forward, reverse, unary, and in-place
+  operator calls. `mono.rs` factors template-call rewriting into shared
+  `rewrite_call_callee`/`rewrite_call_callee_function` helpers used by `Call`,
+  `ReverseCall`, and `ShortCircuitReverseCall`; explicit type arguments are
+  instantiated under the enclosing substitution and cleared, template
+  parameters are unified against already-translated `[receiver, operand]`/
+  `[receiver]` arguments using `unify_instantiated`, and instances reuse the
+  existing `(template, type args)` cache, names (`Box.op_add[Int]`), symbols
+  (`snake_fn_Box.op_add__I`), depth-16/256-instance budgets, and collision
+  checks. Borrow checking, lowering, proof-lite, MIR, the interpreter, and
+  LLVM see ordinary concrete `Call`/reverse-call nodes and concrete synthetic
+  types as before; pre-D127 IR snapshots remain byte-identical.
+- **Diagnostics and tests:** `E0003` reports uninferable type parameters with
+  `generic operator method` wording; `E0004` reports template arity, wrong
+  comparison/boolean return, non-`mut ref` or non-`None` in-place templates,
+  operand/receiver mismatches after substitution, and built-in operators on
+  bare type parameters; compound-target diagnostics retain the compound
+  spelling (`+=`) and underlying binary operator hint. Added resolver unit
+  test `resolves_generic_operator_methods_and_reports_diagnostics` and
+  updated pre-D127 generic method/struct tests; UI diagnostics
+  `generic_operators_bad` and exact IR snapshot `ir_generic_operators` (with
+  `generic_method_bad` refreshed to drop the obsolete rejection); native run
+  `generic_operators` covering all families, generic functions, enum owners,
+  compound fallback, and short-circuiting; two-module native/interpreter
+  oracle `generic_operators_run`; trace `generic_operators`; and proof-lite
+  `generic_operator_contract`. Derived counts are 123 compiler unit tests,
+  152 UI cases, 46 run cases, 59 oracle cases, 32 trace cases, 107 prove
+  cases, and 32 wasm C exports.
+- **Canonical docs:** `docs/design.md` records generic operator semantics in
+  §3.1/§3.2 and updates non-goals/open directions; `docs/forward-design.md`
+  updates only its current-state line; `docs/plan.md` adds the D127 milestone
+  row and roadmap notes; `docs/handover.md` updates current state, counts,
+  pitfalls, and next-slice wording; `AGENTS.md` and `README.md` update their
+  generic rules/overview and decision range; `crates/devtool` count
+  expectations follow the derived counts.
+- **Verification (measured 2026-12-26):** `cargo fmt --all -- --check`,
+  `git diff --check`, `snake-dev audit`, `snake-dev counts --check`,
+  `snake-dev refresh --check`, `cargo test --workspace`, and
+  `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).

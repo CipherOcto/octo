@@ -571,6 +571,9 @@ pub enum ExprKind {
     /// receives `[receiver, operand]` in method parameter order.
     ReverseCall {
         callee: FunctionId,
+        /// Explicit call-site type arguments in declaration order; empty for
+        /// inferred calls. Consumed by monomorphization, empty afterwards.
+        type_args: Vec<Ty>,
         receiver: Box<Expr>,
         operand: Box<Expr>,
     },
@@ -583,6 +586,9 @@ pub enum ExprKind {
     /// (by value or by reference according to the operand parameter mode).
     ShortCircuitReverseCall {
         callee: FunctionId,
+        /// Explicit call-site type arguments in declaration order; empty for
+        /// inferred calls. Consumed by monomorphization, empty afterwards.
+        type_args: Vec<Ty>,
         receiver: Box<Expr>,
         operand: Box<Expr>,
         op: BinOp,

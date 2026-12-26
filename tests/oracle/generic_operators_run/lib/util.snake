@@ -1,0 +1,23 @@
+module util
+import prelude
+
+pub struct Box[T]:
+    value: T
+
+pub def create[T](x: T) -> Box[T]:
+    return Box(x)
+
+pub def Box.get[T](self: ref Box[T]) -> T:
+    return self.value.clone()
+
+pub def Box.op_add[T](self: ref Box[T], other: ref Box[T]) -> Box[T]:
+    return Box(self.value.clone())
+
+pub def Box.op_radd[T](self: ref Box[T], left: T) -> Box[T]:
+    return Box(left.clone())
+
+pub def Box.op_eq[T](self: ref Box[T], other: ref Box[T]) -> Bool:
+    return True
+
+pub def Box.op_iadd[T](self: mut ref Box[T], other: ref Box[T]):
+    self.value = other.value.clone()

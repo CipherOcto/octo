@@ -1,0 +1,27 @@
+error[E0004]: operator `+` method `AddBad.op_add` must take 2 parameters (self and one operand), found 1
+  --> tests/ui/generic_operators_bad/input.snake:9:13
+  help: define `def AddBad.op_add(self: ..., other: ...):`
+error[E0004]: operator `==` method `EqBad.op_eq` must return `Bool`, found `Int`
+  --> tests/ui/generic_operators_bad/input.snake:19:13
+  help: comparison operator methods must return Bool
+error[E0004]: operator `and` method `BoolBad.op_and` must return `Bool`, found `Int`
+  --> tests/ui/generic_operators_bad/input.snake:29:13
+  help: boolean operator methods must return Bool
+error[E0004]: operator `+=` method `InPlaceBad.op_iadd` must take `self` as `mut ref InPlaceBad`
+  --> tests/ui/generic_operators_bad/input.snake:39:7
+  help: in-place operator methods mutate the target in place
+error[E0004]: operator `+=` method `RetBad.op_iadd` must return `None`, found `Int`
+  --> tests/ui/generic_operators_bad/input.snake:49:7
+  help: in-place operator methods mutate `self` and return None
+error[E0003]: cannot infer type parameter `T` for generic operator method `InferBad.op_not`
+  --> tests/ui/generic_operators_bad/input.snake:59:11
+  help: pass an argument whose type determines `T`, annotate the result type, or pass explicit `[...]` type arguments
+error[E0004]: argument of `ArgBad.op_add` must be `ArgBad[Int]`, found `ArgBad[Str]`
+  --> tests/ui/generic_operators_bad/input.snake:70:15
+  help: no implicit conversions
+error[E0004]: argument of `RevBad.op_radd` must be `Int`, found `Str`
+  --> tests/ui/generic_operators_bad/input.snake:80:11
+  help: no implicit conversions
+error[E0004]: operator `+` cannot be applied to `T` and `T`
+  --> tests/ui/generic_operators_bad/input.snake:86:27
+  help: `+` adds Ints or concatenates two Str values

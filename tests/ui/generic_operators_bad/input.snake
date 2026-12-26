@@ -1,0 +1,89 @@
+struct AddBad[T]:
+    v: T
+
+def AddBad.op_add[T](self: ref AddBad[T]) -> Int:
+    return 0
+
+def case_add_arity():
+    a = AddBad(1)
+    print(a + a)
+
+struct EqBad[T]:
+    v: T
+
+def EqBad.op_eq[T](self: ref EqBad[T], other: ref EqBad[T]) -> Int:
+    return 1
+
+def case_eq_return():
+    a = EqBad(1)
+    print(a == a)
+
+struct BoolBad[T]:
+    v: T
+
+def BoolBad.op_and[T](self: ref BoolBad[T], other: ref BoolBad[T]) -> Int:
+    return 1
+
+def case_bool_return():
+    a = BoolBad(1)
+    print(a and a)
+
+struct InPlaceBad[T]:
+    v: T
+
+def InPlaceBad.op_iadd[T](self: ref InPlaceBad[T], other: ref InPlaceBad[T]):
+    return
+
+def case_in_place_receiver():
+    a = InPlaceBad(1)
+    a += a
+
+struct RetBad[T]:
+    v: T
+
+def RetBad.op_iadd[T](self: mut ref RetBad[T], other: ref RetBad[T]) -> Int:
+    return 1
+
+def case_in_place_return():
+    a = RetBad(1)
+    a += a
+
+struct InferBad:
+    v: Int
+
+def InferBad.op_not[T](self: ref InferBad) -> Bool:
+    return True
+
+def case_uninferable():
+    a = InferBad(1)
+    print(not a)
+
+struct ArgBad[T]:
+    v: T
+
+def ArgBad.op_add[T](self: ref ArgBad[T], other: ref ArgBad[T]) -> ArgBad[T]:
+    return ArgBad(self.v.clone())
+
+def case_operand_mismatch():
+    a: ArgBad[Int] = ArgBad(1)
+    b: ArgBad[Str] = ArgBad("x" + "")
+    print(a + b)
+
+struct RevBad[T]:
+    v: T
+
+def RevBad.op_radd[T](self: ref RevBad[T], left: T) -> T:
+    return left.clone()
+
+def case_reverse_operand_mismatch():
+    b: RevBad[Int] = RevBad(1)
+    print("x" + b)
+
+struct Box[T]:
+    value: T
+
+def Box.op_add[T](self: ref Box[T], other: ref Box[T]) -> Box[T]:
+    return Box(self.value + other.value)
+
+def main():
+    return

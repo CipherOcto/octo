@@ -1,0 +1,22 @@
+call main() | locals: (none)
+assign a = Box$I(1) | locals: a=Box$I(1)
+assign b = Box$I(2) | locals: a=Box$I(1), b=Box$I(2)
+  call Box.op_add[Int](Box$I(1), Box$I(2)) | locals: self=Box$I(1), other=Box$I(2)
+  return Box$I(1) | locals: self=Box$I(1), other=Box$I(2)
+assign c = Box$I(1) | locals: a=Box$I(1), b=Box$I(2), c=Box$I(1)
+print 1
+  call Box.op_eq[Int](Box$I(1), Box$I(2)) | locals: self=Box$I(1), other=Box$I(2)
+  return true | locals: self=Box$I(1), other=Box$I(2)
+print true
+  call Box.op_eq[Int](Box$I(1), Box$I(2)) | locals: self=Box$I(1), other=Box$I(2)
+  return true | locals: self=Box$I(1), other=Box$I(2)
+print false
+  call Box.op_radd[Int](Box$I(1), 5) | locals: self=Box$I(1), left=5
+  return 5 | locals: self=Box$I(1), left=5
+print 5
+assign g = Gate$I(true) | locals: a=Box$I(1), b=Box$I(2), c=Box$I(1), g=Gate$I(true)
+print false
+  call Gate.op_rand[Int](Gate$I(true), true) | locals: self=Gate$I(true), left=true
+  return true | locals: self=Gate$I(true), left=true
+print true
+return | locals: a=Box$I(1), b=Box$I(2), c=Box$I(1), g=Gate$I(true)

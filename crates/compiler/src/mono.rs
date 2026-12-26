@@ -562,125 +562,9 @@ impl Mono {
                 for arg in args {
                     new_args.push(self.rewrite_expr(arg, subst, depth)?);
                 }
-                let callee = match callee {
-                    Callee::Function(id) => {
-                        if self
-                            .templates
-                            .get(id as usize)
-                            .and_then(|t| t.as_ref())
-                            .is_some()
-                        {
-                            let template = self.templates[id as usize]
-                                .as_ref()
-                                .expect("checked template")
-                                .clone();
-                            if template.params.len() != new_args.len() {
-                                return Err(Diagnostic::new(
-                                    Code::Type,
-                                    span,
-                                    format!(
-                                        "internal error: generic `{}` arity changed during monomorphization",
-                                        template.name
-                                    ),
-                                ));
-                            }
-                            let mut callee_subst: HashMap<String, Ty> = if explicit.is_empty() {
-                                let mut initial = HashMap::new();
-                                let mut expected_subst = initial.clone();
-                                if unify_instantiated(
-                                    &template.ret_ty,
-                                    &ty,
-                                    &mut expected_subst,
-                                    &self.type_names,
-                                )
-                                .is_ok()
-                                {
-                                    initial = expected_subst;
-                                }
-                                initial
-                            } else {
-                                if explicit.len() != template.type_params.len() {
-                                    return Err(Diagnostic::new(
-                                        Code::Type,
-                                        span,
-                                        format!(
-                                            "internal error: explicit type argument count changed during monomorphization of `{}`",
-                                            template.name
-                                        ),
-                                    ));
-                                }
-                                template
-                                    .type_params
-                                    .iter()
-                                    .cloned()
-                                    .zip(explicit.iter().cloned())
-                                    .collect()
-                            };
-                            for (param_id, arg) in template.params.iter().zip(&new_args) {
-                                let pattern = &template.locals[*param_id as usize].ty;
-                                if unify_instantiated(
-                                    pattern,
-                                    &arg.ty,
-                                    &mut callee_subst,
-                                    &self.type_names,
-                                )
-                                .is_err()
-                                {
-                                    let expected = pattern.substitute(&callee_subst);
-                                    return Err(Diagnostic::new(
-                                        Code::Type,
-                                        arg.span,
-                                        format!(
-                                            "argument of `{}` must be `{}`, found `{}`",
-                                            template.name,
-                                            expected.display(),
-                                            arg.ty.display()
-                                        ),
-                                    )
-                                    .with_hint("no implicit conversions"));
-                                }
-                            }
-                            let mut type_args = Vec::with_capacity(template.type_params.len());
-                            for type_param in &template.type_params {
-                                let Some(arg_ty) = callee_subst.get(type_param).cloned() else {
-                                    return Err(Diagnostic::new(
-                                        Code::Name,
-                                        span,
-                                        format!(
-                                            "cannot infer type parameter `{type_param}` for generic function `{}`",
-                                            template.name
-                                        ),
-                                    )
-                                    .with_hint(format!(
-                                        "pass an argument whose type determines `{type_param}`, annotate the result type, or pass explicit `[...]` type arguments"
-                                    )));
-                                };
-                                if arg_ty.contains_param() {
-                                    return Err(Diagnostic::new(
-                                        Code::Name,
-                                        span,
-                                        format!(
-                                            "internal error: unsubstituted type parameter `{type_param}` in instantiation of `{}`",
-                                            template.name
-                                        ),
-                                    ));
-                                }
-                                type_args.push(arg_ty);
-                            }
-                            Callee::Function(self.instantiate(id, type_args, span, depth)?)
-                        } else {
-                            let new_id = *self.old_to_new.get(&id).ok_or_else(|| {
-                                Diagnostic::new(
-                                    Code::Name,
-                                    Span::new(1, 1),
-                                    "internal error: call target was not remapped by monomorphization",
-                                )
-                            })?;
-                            Callee::Function(new_id)
-                        }
-                    }
-                    other => other,
-                };
+                let arg_refs: Vec<&hir::Expr> = new_args.iter().collect();
+                let callee =
+                    self.rewrite_call_callee(callee, explicit, &arg_refs, &ty, span, depth)?;
                 hir::ExprKind::Call {
                     callee,
                     type_args: Vec::new(),
@@ -689,36 +573,60 @@ impl Mono {
             }
             hir::ExprKind::ReverseCall {
                 callee,
+                type_args,
                 receiver,
                 operand,
-            } => hir::ExprKind::ReverseCall {
-                callee: *self.old_to_new.get(&callee).ok_or_else(|| {
-                    Diagnostic::new(
-                        Code::Name,
-                        Span::new(1, 1),
-                        "internal error: reverse call target was not remapped by monomorphization",
-                    )
-                })?,
-                receiver: Box::new(self.rewrite_expr(*receiver, subst, depth)?),
-                operand: Box::new(self.rewrite_expr(*operand, subst, depth)?),
-            },
+            } => {
+                let mut explicit: Vec<Ty> = Vec::with_capacity(type_args.len());
+                for type_arg in type_args {
+                    explicit.push(self.instantiate_ty(&type_arg, subst, span)?);
+                }
+                let receiver = Box::new(self.rewrite_expr(*receiver, subst, depth)?);
+                let operand = Box::new(self.rewrite_expr(*operand, subst, depth)?);
+                let callee = self.rewrite_call_callee_function(
+                    callee,
+                    explicit,
+                    &[receiver.as_ref(), operand.as_ref()],
+                    &ty,
+                    span,
+                    depth,
+                )?;
+                hir::ExprKind::ReverseCall {
+                    callee,
+                    type_args: Vec::new(),
+                    receiver,
+                    operand,
+                }
+            }
             hir::ExprKind::ShortCircuitReverseCall {
                 callee,
+                type_args,
                 receiver,
                 operand,
                 op,
-            } => hir::ExprKind::ShortCircuitReverseCall {
-                callee: *self.old_to_new.get(&callee).ok_or_else(|| {
-                    Diagnostic::new(
-                        Code::Name,
-                        Span::new(1, 1),
-                        "internal error: reverse call target was not remapped by monomorphization",
-                    )
-                })?,
-                receiver: Box::new(self.rewrite_expr(*receiver, subst, depth)?),
-                operand: Box::new(self.rewrite_expr(*operand, subst, depth)?),
-                op,
-            },
+            } => {
+                let mut explicit: Vec<Ty> = Vec::with_capacity(type_args.len());
+                for type_arg in type_args {
+                    explicit.push(self.instantiate_ty(&type_arg, subst, span)?);
+                }
+                let receiver = Box::new(self.rewrite_expr(*receiver, subst, depth)?);
+                let operand = Box::new(self.rewrite_expr(*operand, subst, depth)?);
+                let callee = self.rewrite_call_callee_function(
+                    callee,
+                    explicit,
+                    &[receiver.as_ref(), operand.as_ref()],
+                    &ty,
+                    span,
+                    depth,
+                )?;
+                hir::ExprKind::ShortCircuitReverseCall {
+                    callee,
+                    type_args: Vec::new(),
+                    receiver,
+                    operand,
+                    op,
+                }
+            }
             hir::ExprKind::Clone { expr } => hir::ExprKind::Clone {
                 expr: Box::new(self.rewrite_expr(*expr, subst, depth)?),
             },
@@ -774,6 +682,158 @@ impl Mono {
             }
         };
         Ok(hir::Expr { kind, ty, span })
+    }
+
+    fn rewrite_call_callee_function(
+        &mut self,
+        id: FunctionId,
+        explicit: Vec<Ty>,
+        new_args: &[&hir::Expr],
+        result_ty: &Ty,
+        span: Span,
+        depth: usize,
+    ) -> Result<FunctionId, Diagnostic> {
+        match self.rewrite_call_callee(
+            Callee::Function(id),
+            explicit,
+            new_args,
+            result_ty,
+            span,
+            depth,
+        )? {
+            Callee::Function(new_id) => Ok(new_id),
+            _ => Err(Diagnostic::new(
+                Code::Name,
+                Span::new(1, 1),
+                "internal error: reverse call target was not remapped by monomorphization",
+            )),
+        }
+    }
+
+    fn rewrite_call_callee(
+        &mut self,
+        callee: Callee,
+        explicit: Vec<Ty>,
+        new_args: &[&hir::Expr],
+        result_ty: &Ty,
+        span: Span,
+        depth: usize,
+    ) -> Result<Callee, Diagnostic> {
+        let callee = match callee {
+            Callee::Function(id) => {
+                if self
+                    .templates
+                    .get(id as usize)
+                    .and_then(|t| t.as_ref())
+                    .is_some()
+                {
+                    let template = self.templates[id as usize]
+                        .as_ref()
+                        .expect("checked template")
+                        .clone();
+                    if template.params.len() != new_args.len() {
+                        return Err(Diagnostic::new(
+                            Code::Type,
+                            span,
+                            format!(
+                                "internal error: generic `{}` arity changed during monomorphization",
+                                template.name
+                            ),
+                        ));
+                    }
+                    let mut callee_subst: HashMap<String, Ty> = if explicit.is_empty() {
+                        let mut initial = HashMap::new();
+                        let mut expected_subst = initial.clone();
+                        if unify_instantiated(
+                            &template.ret_ty,
+                            result_ty,
+                            &mut expected_subst,
+                            &self.type_names,
+                        )
+                        .is_ok()
+                        {
+                            initial = expected_subst;
+                        }
+                        initial
+                    } else {
+                        if explicit.len() != template.type_params.len() {
+                            return Err(Diagnostic::new(
+                                Code::Type,
+                                span,
+                                format!(
+                                    "internal error: explicit type argument count changed during monomorphization of `{}`",
+                                    template.name
+                                ),
+                            ));
+                        }
+                        template
+                            .type_params
+                            .iter()
+                            .cloned()
+                            .zip(explicit.iter().cloned())
+                            .collect()
+                    };
+                    for (param_id, arg) in template.params.iter().zip(new_args) {
+                        let pattern = &template.locals[*param_id as usize].ty;
+                        if unify_instantiated(pattern, &arg.ty, &mut callee_subst, &self.type_names)
+                            .is_err()
+                        {
+                            let expected = pattern.substitute(&callee_subst);
+                            return Err(Diagnostic::new(
+                                Code::Type,
+                                arg.span,
+                                format!(
+                                    "argument of `{}` must be `{}`, found `{}`",
+                                    template.name,
+                                    expected.display(),
+                                    arg.ty.display()
+                                ),
+                            )
+                            .with_hint("no implicit conversions"));
+                        }
+                    }
+                    let mut type_args = Vec::with_capacity(template.type_params.len());
+                    for type_param in &template.type_params {
+                        let Some(arg_ty) = callee_subst.get(type_param).cloned() else {
+                            return Err(Diagnostic::new(
+                                Code::Name,
+                                span,
+                                format!(
+                                    "cannot infer type parameter `{type_param}` for generic function `{}`",
+                                    template.name
+                                ),
+                            )
+                            .with_hint(format!(
+                                "pass an argument whose type determines `{type_param}`, annotate the result type, or pass explicit `[...]` type arguments"
+                            )));
+                        };
+                        if arg_ty.contains_param() {
+                            return Err(Diagnostic::new(
+                                Code::Name,
+                                span,
+                                format!(
+                                    "internal error: unsubstituted type parameter `{type_param}` in instantiation of `{}`",
+                                    template.name
+                                ),
+                            ));
+                        }
+                        type_args.push(arg_ty);
+                    }
+                    Callee::Function(self.instantiate(id, type_args, span, depth)?)
+                } else {
+                    let new_id = *self.old_to_new.get(&id).ok_or_else(|| {
+                        Diagnostic::new(
+                            Code::Name,
+                            Span::new(1, 1),
+                            "internal error: call target was not remapped by monomorphization",
+                        )
+                    })?;
+                    Callee::Function(new_id)
+                }
+            }
+            other => other,
+        };
+        Ok(callee)
     }
 
     fn instantiate_ty(

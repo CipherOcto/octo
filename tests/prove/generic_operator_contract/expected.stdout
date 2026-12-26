@@ -1,0 +1,2 @@
+Box.op_add[Bool]: ensures `true`: proved
+summary: 1 proved, 0 failed, 0 unknown

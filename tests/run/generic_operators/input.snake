@@ -1,0 +1,150 @@
+struct Box[T]:
+    value: T
+
+struct Counter[T]:
+    n: Int
+
+struct Fallback[T]:
+    n: Int
+
+struct Gate[T]:
+    flag: Bool
+
+enum Choice[T]:
+    Pick(T)
+    Skip
+
+struct Acc:
+    n: Int
+
+struct Bare[T]:
+    v: T
+
+struct RevEq[T]:
+    v: T
+
+def Box.op_add[T](self: ref Box[T], other: ref Box[T]) -> Box[T]:
+    return Box(self.value.clone())
+
+def Box.op_sub[T](self: ref Box[T], other: ref Box[T]) -> Box[T]:
+    return Box(other.value.clone())
+
+def Box.op_eq[T](self: ref Box[T], other: ref Box[T]) -> Bool:
+    return True
+
+def Box.op_neg[T](self: ref Box[T]) -> Box[T]:
+    return Box(self.value.clone())
+
+def Box.op_iadd[T](self: mut ref Box[T], other: ref Box[T]):
+    self.value = other.value.clone()
+
+def Box.op_radd[T](self: ref Box[T], left: T) -> Box[T]:
+    return Box(left.clone())
+
+def Counter.op_iadd[T](self: mut ref Counter[T], other: ref Counter[T]):
+    self.n = self.n + other.n
+
+def Counter.op_isub[T](self: mut ref Counter[T], other: ref Counter[T]):
+    self.n = self.n - other.n
+
+def Counter.op_imul[T](self: mut ref Counter[T], other: ref Counter[T]):
+    self.n = self.n * other.n
+
+def Counter.op_idiv[T](self: mut ref Counter[T], other: ref Counter[T]):
+    self.n = self.n / other.n
+
+def Counter.op_imod[T](self: mut ref Counter[T], other: ref Counter[T]):
+    self.n = self.n % other.n
+
+def Fallback.op_mul[T](self: ref Fallback[T], other: ref Fallback[T]) -> Fallback[T]:
+    return Fallback(self.n * other.n)
+
+def Gate.op_rand[T](self: ref Gate[T], left: Bool) -> Bool:
+    print("gate-rand" + "")
+    return left and self.flag
+
+def Gate.op_ror[T](self: ref Gate[T], left: Bool) -> Bool:
+    print("gate-ror" + "")
+    return left or self.flag
+
+def Gate.op_not[T](self: ref Gate[T]) -> Bool:
+    return not self.flag
+
+def Choice.op_eq[T](self: ref Choice[T], other: ref Choice[T]) -> Bool:
+    return True
+
+def Acc.op_add[T](self: ref Acc, other: T) -> Int:
+    return self.n
+
+def Acc.op_radd[T](self: ref Acc, left: T) -> T:
+    return left.clone()
+
+def Bare.op_ne[T](self: ref Bare[T], other: ref Bare[T]) -> Bool:
+    return True
+
+def RevEq.op_req[T](self: ref RevEq[T], left: Int) -> Bool:
+    return left > 0
+
+def twice[T](x: Box[T]) -> Box[T]:
+    return x + x
+
+def main():
+    a = Box(2)
+    b = Box(3)
+    c = a + b
+    print(c.value)
+    d = a - b
+    print(d.value)
+    print(a == b)
+    print(a != b)
+    n = -a
+    print(n.value)
+    a += b
+    print(a.value)
+    r = 7 + a
+    print(r.value)
+    s = Box("hi" + "")
+    t = Box("bye" + "")
+    u = s + t
+    print(u.value)
+    s += t
+    print(s.value)
+    w = twice(t)
+    print(w.value)
+    ca: Counter[Int] = Counter(10)
+    cb: Counter[Int] = Counter(3)
+    ca += cb
+    print(ca.n)
+    ca -= cb
+    print(ca.n)
+    ca *= cb
+    print(ca.n)
+    ca /= cb
+    print(ca.n)
+    ca %= cb
+    print(ca.n)
+    fa: Fallback[Bool] = Fallback(4)
+    fb: Fallback[Bool] = Fallback(5)
+    fa *= fb
+    print(fa.n)
+    g: Gate[Int] = Gate(True)
+    print(True and g)
+    print(False and g)
+    print(False or g)
+    print(True or g)
+    print(not g)
+    ch1: Choice[Int] = Choice.Pick(1)
+    ch2: Choice[Int] = Choice.Skip
+    print(ch1 == ch2)
+    print(ch1 != ch2)
+    acc = Acc(9)
+    print(acc + True)
+    print(acc + ("x" + ""))
+    print(True + acc)
+    print("z" + acc)
+    x = Bare(1)
+    y = Bare(2)
+    print(x != y)
+    re = RevEq(4)
+    print(5 == re)
+    print(5 != re)

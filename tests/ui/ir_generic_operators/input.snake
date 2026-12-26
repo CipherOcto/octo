@@ -1,0 +1,52 @@
+struct Box[T]:
+    value: T
+
+struct Gate[T]:
+    flag: Bool
+
+struct Tag:
+    n: Int
+
+def Box.op_add[T](self: ref Box[T], other: ref Box[T]) -> Box[T]:
+    return Box(self.value.clone())
+
+def Box.op_eq[T](self: ref Box[T], other: ref Box[T]) -> Bool:
+    return True
+
+def Box.op_neg[T](self: ref Box[T]) -> Box[T]:
+    return Box(self.value.clone())
+
+def Box.op_iadd[T](self: mut ref Box[T], other: ref Box[T]):
+    self.value = other.value.clone()
+
+def Box.op_radd[T](self: ref Box[T], left: T) -> T:
+    return left.clone()
+
+def Gate.op_rand[T](self: ref Gate[T], left: Bool) -> Bool:
+    return left and self.flag
+
+def Tag.op_add[T](self: ref Tag, other: T) -> Int:
+    return self.n
+
+def twice[T](x: Box[T]) -> Box[T]:
+    return x + x
+
+def main():
+    a = Box(2)
+    b = Box(3)
+    c = a + b
+    print(c.value)
+    print(a == b)
+    print(a != b)
+    n = -a
+    print(n.value)
+    a += b
+    print(a.value)
+    print(5 + a)
+    g: Gate[Int] = Gate(True)
+    print(False and g)
+    t = Tag(5)
+    print(t + True)
+    print(t + ("x" + ""))
+    d = twice(b)
+    print(d.value)

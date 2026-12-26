@@ -322,12 +322,14 @@ impl<'a> Lowerer<'a> {
                 callee,
                 receiver,
                 operand,
+                ..
             } => self.lower_reverse_call(*callee, receiver, operand, expr, out),
             ExprKind::ShortCircuitReverseCall {
                 callee,
                 receiver,
                 operand,
                 op,
+                ..
             } => self.lower_short_circuit_reverse_call(*callee, receiver, operand, *op, expr, out),
             ExprKind::Clone { expr: inner } => {
                 let place = self.lower_place(inner, out);

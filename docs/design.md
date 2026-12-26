@@ -151,8 +151,15 @@ def main():
   call-scoped reference to the variable for `ref`/`mut ref`).
   Built-in Int/Bool/Str rules take precedence, binary
   operator methods take self plus one operand, unary methods take self only,
-  and comparison plus boolean operator methods must return `Bool`. For a user
-  struct/enum target, `+=`, `-=`,
+  and comparison plus boolean operator methods must return `Bool`. Operator
+  methods may declare method type parameters on concrete or generic owners
+  (D127); type arguments are inferred by receiver-pattern and operand
+  unification plus the expected result type (operator expressions have no
+  explicit `[...]` syntax), and comparison/boolean templates must declare
+  `Bool` while in-place templates must declare `self: mut ref T` and return
+  `None` before substitution. Without traits/bounds, an operator method body
+  cannot apply built-in operators to a bare type parameter `T` (`E0004`). For
+  a user struct/enum target, `+=`, `-=`,
   `*=`, `/=`, `%=` dispatch to in-place instance methods `op_iadd`,
   `op_isub`, `op_imul`, `op_idiv`, `op_imod` taking `self: mut ref T` plus
   one operand and returning `None`; those user-type compound targets must be
@@ -247,11 +254,15 @@ def main():
   reject with `E0009` rather than widening. Direct or type-argument-
   transforming recursive generic value cycles (for example `Node[T]`
   containing `Node[List[T]]`) are rejected as infinite-size types while
-  `List[...]` indirection is allowed. Generic operator methods, traits/bounds,
-  generic exports/`main`/
-  externs, and generic ABI signatures remain deferred; current status and
-  forward-engineering guardrails are recorded in D106/D107/D126, and the
-  post-M4 order is in D107.
+  `List[...]` indirection is allowed. D127 extends the generic method pipeline
+  to generic operator methods (`op_*`, `op_r*`, `op_i*`): dispatch infers
+  method type parameters from the receiver pattern, the other operand, and the
+  expected result type, preserves reverse evaluation order and boolean
+  short-circuiting, and carries concrete type arguments on reverse-call HIR so
+  monomorphization emits ordinary concrete instances. Traits/bounds,
+  generic exports/`main`/externs, and generic ABI signatures remain deferred;
+  current status and forward-engineering guardrails are recorded in
+  D106/D107/D126/D127, and the post-M4 order is in D107.
 - Fixed-width SIMD vectors (D114): `Vector[T, N]` with element type `Int` or
   `Bool` and literal lane count `1 <= N <= 16` (invalid element types/lane
   counts are `E0004`). Vectors are `Copy` inline values, usable in locals,
@@ -1165,8 +1176,9 @@ path in trap strings) and snapshotted exactly.
   higher language-level meta-programming (macros, `comptime` beyond pure
   constants, reflection, derives, syntax extensions) is a gated future
   direction with no syntax/evaluator until a new decision (D107);
-  generic operator methods, traits/bounds, generic ABI/export signatures, and
-  generic tuples, pattern/const generics remain deferred (D106, D126); closures,
+  operator methods on unconstrained generic type parameters (traits/bounds),
+  generic ABI/export signatures, and generic tuples, pattern/const generics
+  remain deferred (D106, D126, D127); closures,
   overloadable built-in types, reverse in-place or reverse unary operator
   methods, field/list-element targets for overloaded compound operators,
   tuple/pattern destructuring, and custom indexing. Language-level floats,
@@ -1201,7 +1213,7 @@ path in trap strings) and snapshotted exactly.
 
 This document specifies current semantics, ABI, pipeline, and non-goals only.
 Features not specified here have no authorized semantics: open directions
-(traits/bounds and remaining generic-operator/ABI extensions, higher meta-programming levels,
+(traits/bounds and remaining generic ABI/export extensions, higher meta-programming levels,
 wider execution parallelism and GPU tracks, further module/object separation,
 and other deferred items) have research-backed staging and acceptance
 criteria in [docs/forward-design.md](forward-design.md) and a forward roadmap

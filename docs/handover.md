@@ -20,8 +20,9 @@ textual LLVM IR substrate with target/optimization profiles, fixed-width SIMD
 vectors with indexing/lane places/length/reductions/printing/min-max/reverse,
 structured `parallel_map` with optional context, the permanent canonical
 document-role contract and audit gate (D124), the research-backed
-forward-engineering design document and role extension (D125), and generic
-user structs/enums with concrete monomorphized instances (D126).
+forward-engineering design document and role extension (D125), generic
+user structs/enums with concrete monomorphized instances (D126), and generic
+operator methods over the forward/reverse/unary/in-place families (D127).
 
 The canonical pipeline is:
 
@@ -35,7 +36,7 @@ source(s) + imports/prelude (+ extern "C" declarations / export "C" defs)
 typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
 ```
 
-Measured on the current host (2026-12-26, current D126 suite):
+Measured on the current host (2026-12-26, current D127 suite):
 `cargo test --workspace` passes, `cargo fmt --all -- --check` is clean,
 `snake-dev audit`, `counts --check`, and `refresh --check` are clean, and the
 Clang matrix is green on Clang 19.1.7, 20.1.8, and 23.1.9 (see
@@ -55,12 +56,12 @@ the block by hand. `snake-dev audit` fails when it is stale.
 <!-- snake-dev counts begin -->
 | fact | count |
 |---|---|
-| compiler unit tests | 122 |
-| UI cases | 150 |
-| run cases | 45 |
-| oracle cases | 58 |
-| trace cases | 31 |
-| prove cases | 106 |
+| compiler unit tests | 123 |
+| UI cases | 152 |
+| run cases | 46 |
+| oracle cases | 59 |
+| trace cases | 32 |
+| prove cases | 107 |
 | wasm C exports | 32 |
 <!-- snake-dev counts end -->
 
@@ -427,11 +428,19 @@ are recorded in `docs/benchmarks.md`; matrix details are in
   indirection is allowed. The cycle checker tracks nominal owner names on its
   active stack, and `mono.rs::translate_ty` recurses through `List`/`Option`/
   `Result`/`Vector` so nested generic applications inside containers
-  instantiate instead of leaking templates. Generic operator methods,
-  traits/bounds, generic exports/`main`, externs, and ABI signatures stay
-  rejected (`E0009` for ABI
-  payloads, existing generic-export diagnostics); do not widen the C/native/
-  wasm classifier for concrete generic instances without an ABI decision.
+  instantiate instead of leaking templates. Generic operator methods (D127)
+  reuse the same receiver/operand/expected-result inference and monomorphize
+  into ordinary operator method instances; HIR `ReverseCall`/
+  `ShortCircuitReverseCall` carry concrete `type_args` for mono (operator
+  expressions have no explicit `[...]` syntax), template arity/return/receiver
+  checks run before substitution (comparison/boolean methods return `Bool`,
+  in-place methods take `mut ref` and return `None`), and dispatch precedence,
+  reverse evaluation order, and boolean short-circuiting stay unchanged.
+  Without traits/bounds, built-in operators on a bare type parameter remain
+  `E0004`. Traits/bounds, generic exports/`main`, externs, and ABI signatures
+  stay rejected (`E0009` for ABI payloads, existing generic-export
+  diagnostics); do not widen the C/native/wasm classifier for concrete
+  generic instances without an ABI decision.
 - **Measured vs target:** counts above are measured; timing results are
   measured in `docs/benchmarks.md` (no timing budgets are asserted), and
   matrix results are measured in `docs/ci-matrix.md`. Do not state unmeasured
@@ -439,15 +448,15 @@ are recorded in `docs/benchmarks.md`; matrix details are in
 
 ## Immediate next slice
 
-D126 is the latest recorded slice; no further implementation slice is active.
+D127 is the latest recorded slice; no further implementation slice is active.
 Choose the next slice from the forward roadmap in `docs/plan.md`, using the
 researched staging and acceptance criteria in `docs/forward-design.md` as
-design input (for example the remaining generic slice S2 work such as generic
-operator methods, or another gated epic), record a new decision (D127+)
-covering syntax/semantics, tests, and measurements before implementation, then
-update the affected canonical documents and run the full gate. Keep deferred
-lists and per-decision rationale in `docs/plan.md` and `docs/decisions.md`;
-do not expand this handover into a milestone archive.
+design input (for example the remaining generic traits/bounds slice or
+another gated epic), record a new decision (D128+) covering
+syntax/semantics, tests, and measurements before implementation, then update
+the affected canonical documents and run the full gate. Keep deferred lists
+and per-decision rationale in `docs/plan.md` and `docs/decisions.md`; do not
+expand this handover into a milestone archive.
 
 ## Host and environment
 

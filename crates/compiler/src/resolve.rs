@@ -930,28 +930,6 @@ pub fn resolve_modules(
             if !validate_type_params(&function.type_params, &reserved, &type_info, &mut diags) {
                 accepted_functions[index] = false;
             }
-            if let Some(owner) = &function.method_of {
-                let member = function
-                    .name
-                    .strip_prefix(&format!("{owner}."))
-                    .unwrap_or(&function.name);
-                if is_operator_method_name(member) {
-                    diags.push(
-                        Diagnostic::new(
-                            Code::Name,
-                            function.name_span,
-                            format!(
-                                "generic operator method `{}` is not supported yet",
-                                function.name
-                            ),
-                        )
-                        .with_hint(
-                            "declare a non-generic operator method or a generic named method",
-                        ),
-                    );
-                    accepted_functions[index] = false;
-                }
-            }
             if let Some(export) = &function.export {
                 diags.push(
                     Diagnostic::new(
@@ -2755,6 +2733,7 @@ impl<'a> FnCtx<'a> {
                                 target_hir.clone(),
                                 value,
                                 *op_span,
+                                Some(&target_ty),
                             )?);
                         }
                         if call.is_none() {
@@ -2803,6 +2782,7 @@ impl<'a> FnCtx<'a> {
                                     value,
                                     value_hir,
                                     *op_span,
+                                    Some(&target_ty),
                                 )?);
                             }
                         }
@@ -2859,87 +2839,16 @@ impl<'a> FnCtx<'a> {
                             span: *op_span,
                         });
                     };
-                    let (sig_name, params_len, ret_ty, receiver_mode) = {
-                        let sig = &self.sigs[id as usize];
-                        (
-                            sig.name.clone(),
-                            sig.params.len(),
-                            sig.ret_ty.clone(),
-                            sig.params[0].mode,
-                        )
-                    };
-                    if params_len != 2 {
-                        self.diags.push(
-                            Diagnostic::new(
-                                Code::Type,
-                                *op_span,
-                                format!(
-                                    "operator `{sym}` method `{sig_name}` must take 2 parameters (self and one operand), found {params_len}"
-                                ),
-                            )
-                            .with_hint(format!(
-                                "define `def {owner}.{method}(self: mut ref {owner}, other: ...):`"
-                            )),
-                        );
-                        return None;
-                    }
-                    if receiver_mode != ParamMode::MutRef {
-                        self.diags.push(
-                            Diagnostic::new(
-                                Code::Type,
-                                *op_span,
-                                format!(
-                                    "operator `{sym}` method `{sig_name}` must take `self` as `mut ref {owner}`"
-                                ),
-                            )
-                            .with_hint("in-place operator methods mutate the target in place"),
-                        );
-                        return None;
-                    }
-                    if ret_ty != Ty::None {
-                        self.diags.push(
-                            Diagnostic::new(
-                                Code::Type,
-                                *op_span,
-                                format!(
-                                    "operator `{sym}` method `{sig_name}` must return `None`, found `{}`",
-                                    ret_ty.display()
-                                ),
-                            )
-                            .with_hint("in-place operator methods mutate `self` and return None"),
-                        );
-                        return None;
-                    }
-                    if !matches!(target, Expr::Ident(..)) {
-                        let symbol = op_hir.symbol();
-                        self.diags.push(
-                            Diagnostic::new(
-                                Code::Type,
-                                target.span(),
-                                format!(
-                                    "compound assignment `{sym}` requires a variable target for `{sig_name}`"
-                                ),
-                            )
-                            .with_hint(format!(
-                                "bind the target to a variable or write `target = target {symbol} value`"
-                            )),
-                        );
-                        return None;
-                    }
-                    let receiver_param = self.sigs[id as usize].params[0].clone();
-                    let operand_param = self.sigs[id as usize].params[1].clone();
-                    let receiver_arg =
-                        self.resolve_direct_arg(target, &receiver_param, &sig_name)?;
-                    let operand_arg = self.resolve_direct_arg(value, &operand_param, &sig_name)?;
-                    return Some(hir::Stmt::Expr(hir::Expr {
-                        kind: hir::ExprKind::Call {
-                            callee: hir::Callee::Function(id),
-                            type_args: Vec::new(),
-                            args: vec![receiver_arg, operand_arg],
-                        },
-                        ty: Ty::None,
-                        span: *op_span,
-                    }));
+                    return self.resolve_in_place_operator(
+                        op_hir,
+                        &sym,
+                        &owner,
+                        id,
+                        target,
+                        &target_hir,
+                        value,
+                        *op_span,
+                    );
                 }
                 let value_hir = self.resolve_expr(value, Some(&target_ty))?;
                 if value_hir.ty == Ty::None {
@@ -2984,6 +2893,7 @@ impl<'a> FnCtx<'a> {
                         value,
                         value_hir,
                         *op_span,
+                        Some(&target_ty),
                     )?;
                     if call.ty != target_ty {
                         self.diags.push(
@@ -3812,8 +3722,9 @@ impl<'a> FnCtx<'a> {
                 if let Some(owner) = user_owner(&inner.ty) {
                     let method = unary_operator_method(op);
                     if let Some(&id) = self.methods.get(&(owner.clone(), method.to_string())) {
-                        return self
-                            .resolve_unary_operator(op, method, &owner, id, expr, inner, *op_span);
+                        return self.resolve_unary_operator(
+                            op, method, &owner, id, expr, inner, *op_span, expected,
+                        );
                     }
                     let symbol = match op {
                         UnaryOp::Neg => "-",
@@ -3908,7 +3819,7 @@ impl<'a> FnCtx<'a> {
                 {
                     if let Some(&id) = self.methods.get(&(owner.clone(), method.to_string())) {
                         return self.resolve_binary_operator(
-                            op, method, &owner, id, lhs, lhs_hir, rhs, *op_span,
+                            op, method, &owner, id, lhs, lhs_hir, rhs, *op_span, expected,
                         );
                     }
                     if op == BinOp::Ne {
@@ -3924,6 +3835,7 @@ impl<'a> FnCtx<'a> {
                                 lhs_hir,
                                 rhs,
                                 *op_span,
+                                expected,
                             )?;
                             return Some(negate_operator_call(call, *op_span));
                         }
@@ -3951,7 +3863,7 @@ impl<'a> FnCtx<'a> {
                 {
                     if let Some(&id) = self.methods.get(&(owner.clone(), method.to_string())) {
                         return self.resolve_reverse_binary_operator(
-                            op, method, &owner, id, lhs, lhs_hir, rhs, rhs_hir, *op_span,
+                            op, method, &owner, id, lhs, lhs_hir, rhs, rhs_hir, *op_span, expected,
                         );
                     }
                     if op == BinOp::Ne {
@@ -3968,6 +3880,7 @@ impl<'a> FnCtx<'a> {
                                 rhs,
                                 rhs_hir,
                                 *op_span,
+                                expected,
                             )?;
                             return Some(negate_operator_call(call, *op_span));
                         }
@@ -4810,6 +4723,135 @@ impl<'a> FnCtx<'a> {
         })
     }
 
+    #[allow(clippy::too_many_arguments)]
+    fn resolve_in_place_operator(
+        &mut self,
+        op: BinOp,
+        compound_sym: &str,
+        owner: &str,
+        id: FunctionId,
+        target_ast: &Expr,
+        target_hir: &hir::Expr,
+        value_ast: &Expr,
+        op_span: Span,
+    ) -> Option<hir::Stmt> {
+        let sig = self.sigs[id as usize].clone();
+        let sym = compound_sym;
+        if sig.params.len() != 2 {
+            self.diags.push(
+                Diagnostic::new(
+                    Code::Type,
+                    op_span,
+                    format!(
+                        "operator `{sym}` method `{}` must take 2 parameters (self and one operand), found {}",
+                        sig.name,
+                        sig.params.len()
+                    ),
+                )
+                .with_hint(format!(
+                    "define `def {owner}.{}(self: mut ref {owner}, other: ...):`",
+                    sig.name
+                        .strip_prefix(&format!("{owner}."))
+                        .unwrap_or(&sig.name)
+                )),
+            );
+            return None;
+        }
+        if sig.params[0].mode != ParamMode::MutRef {
+            self.diags.push(
+                Diagnostic::new(
+                    Code::Type,
+                    op_span,
+                    format!(
+                        "operator `{sym}` method `{}` must take `self` as `mut ref {owner}`",
+                        sig.name
+                    ),
+                )
+                .with_hint("in-place operator methods mutate the target in place"),
+            );
+            return None;
+        }
+        if sig.ret_ty != Ty::None {
+            self.diags.push(
+                Diagnostic::new(
+                    Code::Type,
+                    op_span,
+                    format!(
+                        "operator `{sym}` method `{}` must return `None`, found `{}`",
+                        sig.name,
+                        sig.ret_ty.display()
+                    ),
+                )
+                .with_hint("in-place operator methods mutate `self` and return None"),
+            );
+            return None;
+        }
+        if !matches!(target_ast, Expr::Ident(..)) {
+            self.diags.push(
+                Diagnostic::new(
+                    Code::Type,
+                    target_ast.span(),
+                    format!(
+                        "compound assignment `{sym}` requires a variable target for `{}`",
+                        sig.name
+                    ),
+                )
+                .with_hint(format!(
+                    "bind the target to a variable or write `target = target {} value`",
+                    op.symbol()
+                )),
+            );
+            return None;
+        }
+        let (receiver_arg, operand_arg, type_args) = if sig.type_params.is_empty() {
+            let receiver_param = sig.params[0].clone();
+            let operand_param = sig.params[1].clone();
+            let receiver_arg = self.resolve_direct_arg(target_ast, &receiver_param, &sig.name)?;
+            let operand_arg = self.resolve_direct_arg(value_ast, &operand_param, &sig.name)?;
+            (receiver_arg, operand_arg, Vec::new())
+        } else {
+            let mut subst = HashMap::new();
+            let receiver_param = sig.params[0].clone();
+            let receiver_arg = self.resolve_generic_operator_receiver(
+                &sig,
+                &receiver_param,
+                target_ast,
+                target_hir.clone(),
+                &mut subst,
+            )?;
+            let operand_arg =
+                self.resolve_generic_arg(value_ast, &sig.params[1], &mut subst, &sig.name)?;
+            let ret_ty =
+                self.finish_generic_call(&sig, &subst, op_span, &sig.name, "operator method")?;
+            if ret_ty != Ty::None {
+                self.diags.push(
+                    Diagnostic::new(
+                        Code::Type,
+                        op_span,
+                        format!(
+                            "operator `{sym}` method `{}` must return `None`, found `{}`",
+                            sig.name,
+                            ret_ty.display()
+                        ),
+                    )
+                    .with_hint("in-place operator methods mutate `self` and return None"),
+                );
+                return None;
+            }
+            let type_args = Self::operator_type_args(&sig, &subst);
+            (receiver_arg, operand_arg, type_args)
+        };
+        Some(hir::Stmt::Expr(hir::Expr {
+            kind: hir::ExprKind::Call {
+                callee: hir::Callee::Function(id),
+                type_args,
+                args: vec![receiver_arg, operand_arg],
+            },
+            ty: Ty::None,
+            span: op_span,
+        }))
+    }
+
     fn validate_binary_operator(
         &mut self,
         op: BinOp,
@@ -4877,6 +4919,69 @@ impl<'a> FnCtx<'a> {
         Some(())
     }
 
+    fn operator_type_args(sig: &FuncSig, subst: &HashMap<String, Ty>) -> Vec<Ty> {
+        sig.type_params
+            .iter()
+            .map(|param| subst[param].clone())
+            .collect()
+    }
+
+    fn resolve_generic_operator_receiver(
+        &mut self,
+        sig: &FuncSig,
+        receiver_param: &ParamSig,
+        receiver_ast: &Expr,
+        receiver_hir: hir::Expr,
+        subst: &mut HashMap<String, Ty>,
+    ) -> Option<hir::Expr> {
+        let mut trial = subst.clone();
+        if unify_pattern(&receiver_param.ty, &receiver_hir.ty, &mut trial).is_err() {
+            let expected_ty = receiver_param.ty.substitute(subst);
+            self.diags.push(
+                Diagnostic::new(
+                    Code::Type,
+                    receiver_hir.span,
+                    format!(
+                        "receiver of method `{}` must be `{}`, found `{}`",
+                        sig.name,
+                        expected_ty.display(),
+                        receiver_hir.ty.display()
+                    ),
+                )
+                .with_hint("no implicit conversions"),
+            );
+            return None;
+        }
+        *subst = trial;
+        let receiver_ty = receiver_param.ty.substitute(subst);
+        if receiver_param.mode == ParamMode::Value {
+            if receiver_hir.ty != receiver_ty {
+                self.diags.push(
+                    Diagnostic::new(
+                        Code::Type,
+                        receiver_hir.span,
+                        format!(
+                            "receiver of method `{}` must be `{}`, found `{}`",
+                            sig.name,
+                            receiver_ty.display(),
+                            receiver_hir.ty.display()
+                        ),
+                    )
+                    .with_hint("no implicit conversions"),
+                );
+                return None;
+            }
+            return Some(receiver_hir);
+        }
+        let substituted = ParamSig {
+            name: receiver_param.name.clone(),
+            ty: receiver_ty,
+            mode: receiver_param.mode,
+            span: receiver_param.span,
+        };
+        self.resolve_direct_arg(receiver_ast, &substituted, &sig.name)
+    }
+
     fn resolve_binary_operator(
         &mut self,
         op: BinOp,
@@ -4887,38 +4992,64 @@ impl<'a> FnCtx<'a> {
         lhs_hir: hir::Expr,
         rhs_ast: &Expr,
         op_span: Span,
+        expected: Option<&Ty>,
     ) -> Option<hir::Expr> {
         self.validate_binary_operator(op, method, owner, id, op_span)?;
-        let sig = &self.sigs[id as usize];
-        let receiver_param = &sig.params[0];
-        let receiver_arg = if receiver_param.mode == ParamMode::Value {
-            if lhs_hir.ty != receiver_param.ty {
-                self.diags.push(
-                    Diagnostic::new(
-                        Code::Type,
-                        lhs_hir.span,
-                        format!(
-                            "receiver of method `{}` must be `{}`, found `{}`",
-                            sig.name,
-                            receiver_param.ty.display(),
-                            lhs_hir.ty.display()
-                        ),
-                    )
-                    .with_hint("no implicit conversions"),
-                );
-                return None;
-            }
-            lhs_hir
-        } else {
-            self.resolve_direct_arg(lhs_ast, receiver_param, &sig.name)?
-        };
-        let operand_param = &sig.params[1];
-        let operand_arg = self.resolve_direct_arg(rhs_ast, operand_param, &sig.name)?;
-        let ret_ty = sig.ret_ty.clone();
+        let sig = self.sigs[id as usize].clone();
+        if sig.type_params.is_empty() {
+            let receiver_param = &sig.params[0];
+            let receiver_arg = if receiver_param.mode == ParamMode::Value {
+                if lhs_hir.ty != receiver_param.ty {
+                    self.diags.push(
+                        Diagnostic::new(
+                            Code::Type,
+                            lhs_hir.span,
+                            format!(
+                                "receiver of method `{}` must be `{}`, found `{}`",
+                                sig.name,
+                                receiver_param.ty.display(),
+                                lhs_hir.ty.display()
+                            ),
+                        )
+                        .with_hint("no implicit conversions"),
+                    );
+                    return None;
+                }
+                lhs_hir
+            } else {
+                self.resolve_direct_arg(lhs_ast, receiver_param, &sig.name)?
+            };
+            let operand_param = &sig.params[1];
+            let operand_arg = self.resolve_direct_arg(rhs_ast, operand_param, &sig.name)?;
+            let ret_ty = sig.ret_ty.clone();
+            return Some(hir::Expr {
+                kind: hir::ExprKind::Call {
+                    callee: Callee::Function(id),
+                    type_args: Vec::new(),
+                    args: vec![receiver_arg, operand_arg],
+                },
+                ty: ret_ty,
+                span: op_span,
+            });
+        }
+        let mut subst = Self::generic_subst(&sig, expected);
+        let receiver_param = sig.params[0].clone();
+        let receiver_arg = self.resolve_generic_operator_receiver(
+            &sig,
+            &receiver_param,
+            lhs_ast,
+            lhs_hir,
+            &mut subst,
+        )?;
+        let operand_arg =
+            self.resolve_generic_arg(rhs_ast, &sig.params[1], &mut subst, &sig.name)?;
+        let ret_ty =
+            self.finish_generic_call(&sig, &subst, op_span, &sig.name, "operator method")?;
+        let type_args = Self::operator_type_args(&sig, &subst);
         Some(hir::Expr {
             kind: hir::ExprKind::Call {
                 callee: Callee::Function(id),
-                type_args: Vec::new(),
+                type_args,
                 args: vec![receiver_arg, operand_arg],
             },
             ty: ret_ty,
@@ -4937,35 +5068,116 @@ impl<'a> FnCtx<'a> {
         rhs_ast: &Expr,
         rhs_hir: hir::Expr,
         op_span: Span,
+        expected: Option<&Ty>,
     ) -> Option<hir::Expr> {
         self.validate_binary_operator(op, method, owner, id, op_span)?;
-        let sig = &self.sigs[id as usize];
-        let receiver_param = &sig.params[0];
-        let receiver_arg = if receiver_param.mode == ParamMode::Value {
-            if rhs_hir.ty != receiver_param.ty {
-                self.diags.push(
-                    Diagnostic::new(
-                        Code::Type,
-                        rhs_hir.span,
-                        format!(
-                            "receiver of method `{}` must be `{}`, found `{}`",
-                            sig.name,
-                            receiver_param.ty.display(),
-                            rhs_hir.ty.display()
-                        ),
-                    )
-                    .with_hint("no implicit conversions"),
+        let sig = self.sigs[id as usize].clone();
+        if sig.type_params.is_empty() {
+            let receiver_param = &sig.params[0];
+            let receiver_arg = if receiver_param.mode == ParamMode::Value {
+                if rhs_hir.ty != receiver_param.ty {
+                    self.diags.push(
+                        Diagnostic::new(
+                            Code::Type,
+                            rhs_hir.span,
+                            format!(
+                                "receiver of method `{}` must be `{}`, found `{}`",
+                                sig.name,
+                                receiver_param.ty.display(),
+                                rhs_hir.ty.display()
+                            ),
+                        )
+                        .with_hint("no implicit conversions"),
+                    );
+                    return None;
+                }
+                rhs_hir
+            } else {
+                self.resolve_direct_arg(rhs_ast, receiver_param, &sig.name)?
+            };
+            let operand_param = &sig.params[1];
+            let operand_is_value = operand_param.mode == ParamMode::Value;
+            let operand_arg = if operand_is_value {
+                if lhs_hir.ty != operand_param.ty {
+                    self.diags.push(
+                        Diagnostic::new(
+                            Code::Type,
+                            lhs_hir.span,
+                            format!(
+                                "argument of `{}` must be `{}`, found `{}`",
+                                sig.name,
+                                operand_param.ty.display(),
+                                lhs_hir.ty.display()
+                            ),
+                        )
+                        .with_hint("no implicit conversions"),
+                    );
+                    return None;
+                }
+                lhs_hir
+            } else {
+                self.resolve_direct_arg(lhs_ast, operand_param, &sig.name)?
+            };
+            let ret_ty = sig.ret_ty.clone();
+            let operand_short_circuits = operand_param.ty == Ty::Bool
+                && matches!(
+                    operand_param.mode,
+                    ParamMode::Value | ParamMode::Ref | ParamMode::MutRef
                 );
-                return None;
-            }
-            rhs_hir
-        } else {
-            self.resolve_direct_arg(rhs_ast, receiver_param, &sig.name)?
-        };
-        let operand_param = &sig.params[1];
-        let operand_is_value = operand_param.mode == ParamMode::Value;
-        let operand_arg = if operand_is_value {
-            if lhs_hir.ty != operand_param.ty {
+            let kind = if matches!(op, BinOp::And | BinOp::Or) && operand_short_circuits {
+                hir::ExprKind::ShortCircuitReverseCall {
+                    callee: id,
+                    type_args: Vec::new(),
+                    receiver: Box::new(receiver_arg),
+                    operand: Box::new(operand_arg),
+                    op,
+                }
+            } else {
+                hir::ExprKind::ReverseCall {
+                    callee: id,
+                    type_args: Vec::new(),
+                    receiver: Box::new(receiver_arg),
+                    operand: Box::new(operand_arg),
+                }
+            };
+            return Some(hir::Expr {
+                kind,
+                ty: ret_ty,
+                span: op_span,
+            });
+        }
+        let mut subst = Self::generic_subst(&sig, expected);
+        let receiver_param = sig.params[0].clone();
+        let receiver_arg = self.resolve_generic_operator_receiver(
+            &sig,
+            &receiver_param,
+            rhs_ast,
+            rhs_hir,
+            &mut subst,
+        )?;
+        let operand_param = sig.params[1].clone();
+        let mut trial = subst.clone();
+        if unify_pattern(&operand_param.ty, &lhs_hir.ty, &mut trial).is_err() {
+            let expected_ty = operand_param.ty.substitute(&subst);
+            self.diags.push(
+                Diagnostic::new(
+                    Code::Type,
+                    lhs_hir.span,
+                    format!(
+                        "argument of `{}` must be `{}`, found `{}`",
+                        sig.name,
+                        expected_ty.display(),
+                        lhs_hir.ty.display()
+                    ),
+                )
+                .with_hint("no implicit conversions"),
+            );
+            return None;
+        }
+        subst = trial;
+        let operand_ty = operand_param.ty.substitute(&subst);
+        let operand_arg = if operand_param.mode == ParamMode::Value {
+            if lhs_hir.ty != operand_ty {
                 self.diags.push(
                     Diagnostic::new(
                         Code::Type,
@@ -4973,7 +5185,7 @@ impl<'a> FnCtx<'a> {
                         format!(
                             "argument of `{}` must be `{}`, found `{}`",
                             sig.name,
-                            operand_param.ty.display(),
+                            operand_ty.display(),
                             lhs_hir.ty.display()
                         ),
                     )
@@ -4983,10 +5195,18 @@ impl<'a> FnCtx<'a> {
             }
             lhs_hir
         } else {
-            self.resolve_direct_arg(lhs_ast, operand_param, &sig.name)?
+            let substituted = ParamSig {
+                name: operand_param.name.clone(),
+                ty: operand_ty.clone(),
+                mode: operand_param.mode,
+                span: operand_param.span,
+            };
+            self.resolve_direct_arg(lhs_ast, &substituted, &sig.name)?
         };
-        let ret_ty = sig.ret_ty.clone();
-        let operand_short_circuits = operand_param.ty == Ty::Bool
+        let ret_ty =
+            self.finish_generic_call(&sig, &subst, op_span, &sig.name, "operator method")?;
+        let type_args = Self::operator_type_args(&sig, &subst);
+        let operand_short_circuits = operand_ty == Ty::Bool
             && matches!(
                 operand_param.mode,
                 ParamMode::Value | ParamMode::Ref | ParamMode::MutRef
@@ -4994,6 +5214,7 @@ impl<'a> FnCtx<'a> {
         let kind = if matches!(op, BinOp::And | BinOp::Or) && operand_short_circuits {
             hir::ExprKind::ShortCircuitReverseCall {
                 callee: id,
+                type_args,
                 receiver: Box::new(receiver_arg),
                 operand: Box::new(operand_arg),
                 op,
@@ -5001,6 +5222,7 @@ impl<'a> FnCtx<'a> {
         } else {
             hir::ExprKind::ReverseCall {
                 callee: id,
+                type_args,
                 receiver: Box::new(receiver_arg),
                 operand: Box::new(operand_arg),
             }
@@ -5021,8 +5243,9 @@ impl<'a> FnCtx<'a> {
         operand_ast: &Expr,
         operand_hir: hir::Expr,
         op_span: Span,
+        expected: Option<&Ty>,
     ) -> Option<hir::Expr> {
-        let sig = &self.sigs[id as usize];
+        let sig = self.sigs[id as usize].clone();
         let sym = match op {
             UnaryOp::Neg => "-",
             UnaryOp::Not => "not",
@@ -5053,33 +5276,56 @@ impl<'a> FnCtx<'a> {
             );
             return None;
         }
-        let receiver_param = &sig.params[0];
-        let receiver_arg = if receiver_param.mode == ParamMode::Value {
-            if operand_hir.ty != receiver_param.ty {
-                self.diags.push(
-                    Diagnostic::new(
-                        Code::Type,
-                        operand_hir.span,
-                        format!(
-                            "receiver of method `{}` must be `{}`, found `{}`",
-                            sig.name,
-                            receiver_param.ty.display(),
-                            operand_hir.ty.display()
-                        ),
-                    )
-                    .with_hint("no implicit conversions"),
-                );
-                return None;
-            }
-            operand_hir
-        } else {
-            self.resolve_direct_arg(operand_ast, receiver_param, &sig.name)?
-        };
-        let ret_ty = sig.ret_ty.clone();
+        if sig.type_params.is_empty() {
+            let receiver_param = &sig.params[0];
+            let receiver_arg = if receiver_param.mode == ParamMode::Value {
+                if operand_hir.ty != receiver_param.ty {
+                    self.diags.push(
+                        Diagnostic::new(
+                            Code::Type,
+                            operand_hir.span,
+                            format!(
+                                "receiver of method `{}` must be `{}`, found `{}`",
+                                sig.name,
+                                receiver_param.ty.display(),
+                                operand_hir.ty.display()
+                            ),
+                        )
+                        .with_hint("no implicit conversions"),
+                    );
+                    return None;
+                }
+                operand_hir
+            } else {
+                self.resolve_direct_arg(operand_ast, receiver_param, &sig.name)?
+            };
+            let ret_ty = sig.ret_ty.clone();
+            return Some(hir::Expr {
+                kind: hir::ExprKind::Call {
+                    callee: Callee::Function(id),
+                    type_args: Vec::new(),
+                    args: vec![receiver_arg],
+                },
+                ty: ret_ty,
+                span: op_span,
+            });
+        }
+        let mut subst = Self::generic_subst(&sig, expected);
+        let receiver_param = sig.params[0].clone();
+        let receiver_arg = self.resolve_generic_operator_receiver(
+            &sig,
+            &receiver_param,
+            operand_ast,
+            operand_hir,
+            &mut subst,
+        )?;
+        let ret_ty =
+            self.finish_generic_call(&sig, &subst, op_span, &sig.name, "operator method")?;
+        let type_args = Self::operator_type_args(&sig, &subst);
         Some(hir::Expr {
             kind: hir::ExprKind::Call {
                 callee: Callee::Function(id),
-                type_args: Vec::new(),
+                type_args,
                 args: vec![receiver_arg],
             },
             ty: ret_ty,
@@ -7893,45 +8139,6 @@ fn builtin_binary_result(op: BinOp, l: &Ty, r: &Ty) -> Option<Ty> {
     }
 }
 
-fn is_operator_method_name(name: &str) -> bool {
-    matches!(
-        name,
-        "op_add"
-            | "op_sub"
-            | "op_mul"
-            | "op_div"
-            | "op_mod"
-            | "op_eq"
-            | "op_ne"
-            | "op_lt"
-            | "op_le"
-            | "op_gt"
-            | "op_ge"
-            | "op_and"
-            | "op_or"
-            | "op_neg"
-            | "op_not"
-            | "op_iadd"
-            | "op_isub"
-            | "op_imul"
-            | "op_idiv"
-            | "op_imod"
-            | "op_radd"
-            | "op_rsub"
-            | "op_rmul"
-            | "op_rdiv"
-            | "op_rmod"
-            | "op_req"
-            | "op_rne"
-            | "op_rlt"
-            | "op_rle"
-            | "op_rgt"
-            | "op_rge"
-            | "op_rand"
-            | "op_ror"
-    )
-}
-
 fn reverse_operator_method(op: BinOp) -> Option<&'static str> {
     match op {
         BinOp::Add => Some("op_radd"),
@@ -10441,17 +10648,6 @@ mod tests {
         }
 
         let diags = resolve_str(
-            "struct Box:\n    v: Int\n\ndef Box.op_add[T](self: ref Box, x: T) -> Box:\n    return Box(self.v)\n\ndef main():\n    print(0)\n",
-        )
-        .unwrap_err();
-        assert!(diags.iter().any(|diag| {
-            diag.code == Code::Name
-                && diag
-                    .message
-                    .contains("generic operator method `Box.op_add` is not supported yet")
-        }));
-
-        let diags = resolve_str(
             "struct Box:\n    v: Int\n\ndef Box.only[T]() -> Option[T]:\n    return None\n\ndef main():\n    x = Box.only()\n",
         )
         .unwrap_err();
@@ -10483,6 +10679,106 @@ mod tests {
                     .message
                     .contains("argument of `Box.same` must be `Int`, found `Bool`")
         }));
+    }
+
+    #[test]
+    fn resolves_generic_operator_methods_and_reports_diagnostics() {
+        let hir = resolve_str(
+            "struct Box[T]:\n    value: T\n\nstruct Gate[T]:\n    flag: Bool\n\nstruct Acc:\n    v: Int\n\ndef Box.op_add[T](self: ref Box[T], other: ref Box[T]) -> Box[T]:\n    return Box(self.value.clone())\n\ndef Box.op_eq[T](self: ref Box[T], other: ref Box[T]) -> Bool:\n    return True\n\ndef Box.op_neg[T](self: ref Box[T]) -> Box[T]:\n    return Box(self.value.clone())\n\ndef Box.op_iadd[T](self: mut ref Box[T], other: ref Box[T]):\n    self.value = other.value.clone()\n\ndef Box.op_radd[T](self: ref Box[T], left: T) -> T:\n    return left.clone()\n\ndef Gate.op_rand[T](self: ref Gate[T], left: Bool) -> Bool:\n    return left and self.flag\n\ndef Acc.op_add[T](self: ref Acc, other: T) -> Int:\n    return self.v\n\ndef twice[T](x: Box[T]) -> Box[T]:\n    return x + x\n\ndef main():\n    a = Box(2)\n    b = Box(3)\n    c = a + b\n    print(c.value)\n    print(a == b)\n    print(a != b)\n    n = -a\n    print(n.value)\n    a += b\n    print(a.value)\n    r = 5 + a\n    print(r)\n    g: Gate[Int] = Gate(True)\n    print(False and g)\n    acc = Acc(9)\n    print(acc + True)\n    print(acc + (\"x\" + \"\"))\n    s = Box(\"hi\" + \"\")\n    d = twice(s)\n    print(d.value)\n",
+        )
+        .unwrap();
+        assert!(hir.functions.iter().all(|f| f.type_params.is_empty()));
+        let names: (Vec<&str>, Vec<&str>) = hir
+            .functions
+            .iter()
+            .map(|f| (f.name.as_str(), f.symbol.as_str()))
+            .unzip();
+        for expected in [
+            "Box.op_add[Int]",
+            "Box.op_eq[Int]",
+            "Box.op_neg[Int]",
+            "Box.op_iadd[Int]",
+            "Box.op_radd[Int]",
+            "Gate.op_rand[Int]",
+            "Acc.op_add[Bool]",
+            "Acc.op_add[Str]",
+            "twice[Str]",
+        ] {
+            assert!(
+                names.0.contains(&expected),
+                "missing `{expected}` in {names:?}"
+            );
+        }
+        for expected in [
+            "snake_fn_Box.op_add__I",
+            "snake_fn_Box.op_eq__I",
+            "snake_fn_Box.op_neg__I",
+            "snake_fn_Box.op_iadd__I",
+            "snake_fn_Box.op_radd__I",
+            "snake_fn_Gate.op_rand__I",
+            "snake_fn_Acc.op_add__B",
+            "snake_fn_Acc.op_add__S",
+            "snake_fn_twice__S",
+        ] {
+            assert!(
+                names.1.contains(&expected),
+                "missing `{expected}` in {names:?}"
+            );
+        }
+        assert_eq!(hir.functions.len(), names.0.len());
+        assert!(hir.functions.iter().all(|f| f.type_params.is_empty()));
+
+        let cases: [(&str, Code, &str); 8] = [
+            (
+                "struct AddBad[T]:\n    v: T\n\ndef AddBad.op_add[T](self: ref AddBad[T]) -> Int:\n    return 0\n\ndef main():\n    a = AddBad(1)\n    print(a + a)\n",
+                Code::Type,
+                "operator `+` method `AddBad.op_add` must take 2 parameters (self and one operand), found 1",
+            ),
+            (
+                "struct EqBad[T]:\n    v: T\n\ndef EqBad.op_eq[T](self: ref EqBad[T], other: ref EqBad[T]) -> Int:\n    return 1\n\ndef main():\n    a = EqBad(1)\n    print(a == a)\n",
+                Code::Type,
+                "operator `==` method `EqBad.op_eq` must return `Bool`, found `Int`",
+            ),
+            (
+                "struct InPlaceBad[T]:\n    v: T\n\ndef InPlaceBad.op_iadd[T](self: ref InPlaceBad[T], other: ref InPlaceBad[T]):\n    return\n\ndef main():\n    a = InPlaceBad(1)\n    a += a\n",
+                Code::Type,
+                "operator `+=` method `InPlaceBad.op_iadd` must take `self` as `mut ref InPlaceBad`",
+            ),
+            (
+                "struct RetBad[T]:\n    v: T\n\ndef RetBad.op_iadd[T](self: mut ref RetBad[T], other: ref RetBad[T]) -> Int:\n    return 1\n\ndef main():\n    a = RetBad(1)\n    a += a\n",
+                Code::Type,
+                "operator `+=` method `RetBad.op_iadd` must return `None`, found `Int`",
+            ),
+            (
+                "struct InferBad:\n    v: Int\n\ndef InferBad.op_not[T](self: ref InferBad) -> Bool:\n    return True\n\ndef main():\n    a = InferBad(1)\n    print(not a)\n",
+                Code::Name,
+                "cannot infer type parameter `T` for generic operator method `InferBad.op_not`",
+            ),
+            (
+                "struct ArgBad[T]:\n    v: T\n\ndef ArgBad.op_add[T](self: ref ArgBad[T], other: ref ArgBad[T]) -> ArgBad[T]:\n    return ArgBad(self.v.clone())\n\ndef main():\n    a: ArgBad[Int] = ArgBad(1)\n    b: ArgBad[Str] = ArgBad(\"x\" + \"\")\n    print(a + b)\n",
+                Code::Type,
+                "argument of `ArgBad.op_add` must be `ArgBad[Int]`, found `ArgBad[Str]`",
+            ),
+            (
+                "struct RevBad[T]:\n    v: T\n\ndef RevBad.op_radd[T](self: ref RevBad[T], left: T) -> T:\n    return left.clone()\n\ndef main():\n    b: RevBad[Int] = RevBad(1)\n    print(\"x\" + b)\n",
+                Code::Type,
+                "argument of `RevBad.op_radd` must be `Int`, found `Str`",
+            ),
+            (
+                "struct Box[T]:\n    value: T\n\ndef Box.op_add[T](self: ref Box[T], other: ref Box[T]) -> Box[T]:\n    return Box(self.value + other.value)\n\ndef main():\n    return\n",
+                Code::Type,
+                "operator `+` cannot be applied to `T` and `T`",
+            ),
+        ];
+        for (source, code, message) in cases {
+            let diags = resolve_str(source).unwrap_err();
+            assert!(
+                diags
+                    .iter()
+                    .any(|diag| diag.code == code && diag.message.contains(message)),
+                "missing {code:?} containing `{message}` in {diags:?}"
+            );
+        }
     }
 
     #[test]
@@ -10915,9 +11211,9 @@ mod tests {
                 "receiver of method `Box.pick` must be `Box[Bool]`, found `Box[Int]`",
             ),
             (
-                "struct Box[T]:\n    value: T\n\ndef Box.op_add[T](self: ref Box[T], other: ref Box[T]) -> Box[T]:\n    return Box(self.value + other.value)\n\ndef main():\n    return\n",
-                Code::Name,
-                "generic operator method `Box.op_add` is not supported yet",
+                "struct Box[T]:\n    value: T\n\ndef Box.op_add[T](self: ref Box[T]) -> Box[T]:\n    return Box(self.value.clone())\n\ndef main():\n    a = Box(1)\n    print(a + a)\n",
+                Code::Type,
+                "operator `+` method `Box.op_add` must take 2 parameters",
             ),
             (
                 "struct Node[T]:\n    next: Node[List[T]]\n\ndef main():\n    return\n",

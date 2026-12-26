@@ -546,6 +546,7 @@ impl Checker<'_> {
                 callee,
                 receiver,
                 operand,
+                ..
             }
             | ExprKind::ShortCircuitReverseCall {
                 callee,

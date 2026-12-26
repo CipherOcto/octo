@@ -231,7 +231,7 @@ the handover counts block.
   expressions, runtime constant globals/ABI mappings, `comptime`/macro/
   reflection/derive/quote/splice syntax, or hidden source rewriting without
   a new recorded decision and tests.
-- **Generic functions, members, and data types (D111, D122, D123, D126):**
+- **Generic functions, members, and data types (D111, D122, D123, D126, D127):**
   top-level `def f[T](...)`, method/associated-function type parameters, and
   user-declared `struct Name[T, ...]`/`enum Name[T, ...]` declarations are
   validated against duplicate/built-in/user type names and resolved with
@@ -242,18 +242,25 @@ the handover counts block.
   arguments, or inferred from an expected annotation/return/argument type.
   Generic methods and associated functions on generic owners unify the
   receiver pattern; `.clone()` and move/copy/drop rules apply after concrete
-  substitution. Resolver-time monomorphization (`crates/compiler/src/mono.rs`)
+  substitution. Generic operator methods (`op_*`, `op_r*`, `op_i*`) use the
+  same receiver/operand/expected-result inference, carry concrete type
+  arguments on reverse-call HIR for monomorphization (operator expressions
+  have no explicit `[...]` syntax), and validate template arity/return/receiver
+  rules before substitution (comparison/boolean methods return `Bool`,
+  in-place methods take `mut ref` and return `None`); without traits/bounds,
+  built-in operators on a bare type parameter remain `E0004`. Resolver-time
+  monomorphization (`crates/compiler/src/mono.rs`)
   emits concrete HIR with reusable `name[Type, ...]` functions,
   `<template_symbol>__<mangle>` symbols, and concrete synthetic nominal
   structs/enums (`Name$<mangles>`) using depth 16 and 256 combined
   function/type instances per program; downstream stages never see
   `Ty::Param` or `Ty::Generic`. Direct recursive generic value cycles are
   rejected (`List[...]` indirection remains allowed), and generic ABI/export/
-  extern/`main` signatures stay rejected (`E0009`). Generic operator methods,
-  traits/bounds, generic tuple/pattern generics, const generics, and
-  type-erased/universal representations remain rejected. Do not add those,
-  generic ABI signatures, or leak template placeholders downstream without a
-  new recorded decision and tests.
+  extern/`main` signatures stay rejected (`E0009`). Traits/bounds, generic
+  tuple/pattern generics, const generics, and type-erased/universal
+  representations remain rejected. Do not add those, generic ABI signatures,
+  or leak template placeholders downstream without a new recorded decision
+  and tests.
 - **Acceleration substrate (D112):** target/CPU/optimization selection lives
   in `crates/compiler/src/target.rs` (`TargetProfile`); defaults remain native
   `-O0 -g` and wasm `-O0` (+ `-nostdlib`), and opt-in `--opt
@@ -292,12 +299,13 @@ the handover counts block.
   a C ABI (`extern "C"`), linked by Clang. Port the runtime to the new language
   only after the language stabilizes.
 - **Generics, meta-programming, and acceleration status (D106, D107, D108,
-  D109, D110, D111, D112, D113, D122, D123, D126):** built-in
+  D109, D110, D111, D112, D113, D122, D123, D126, D127):** built-in
   `List[T]`/`Option[T]`/`Result[T, E]` generics, top-level generic functions
   and methods with monomorphization (D111/D122), explicit call-site type
-  arguments (D123), and user-declared generic structs/enums with concrete
-  monomorphization (D126) exist; traits/bounds, generic operator methods, and
-  generic ABI/export signatures remain future work ordered after named
+  arguments (D123), user-declared generic structs/enums with concrete
+  monomorphization (D126), and generic operator methods (D127) exist;
+  traits/bounds and generic ABI/export signatures remain future work ordered
+  after named
   modules/separate compilation (D107; named module/visibility/stable symbols
   are implemented in D109, and separate compilation/module object caching for
   multi-module native executables in D110, generic functions in D111), the

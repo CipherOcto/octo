@@ -1,0 +1,20 @@
+struct Box:
+    v: Int
+
+def Box.op_add[T](self: ref Box, x: T) -> Box:
+    return Box(self.v)
+
+def Box.only[T]() -> Option[T]:
+    return None
+
+def Box.count[T](self: ref Box) -> Int:
+    return 1
+
+def Box.same[T](self: ref Box, a: T, b: T) -> T:
+    return a
+
+def main():
+    b = Box(1)
+    x = Box.only()
+    print(b.count())
+    print(b.same(1, True))

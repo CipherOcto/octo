@@ -1,3 +1,0 @@
-error[E0003]: generic method `Box.get` is not supported yet
-  --> tests/ui/generic_method/input.snake:4:9
-  help: declare a generic top-level function instead

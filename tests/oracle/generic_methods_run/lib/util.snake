@@ -1,0 +1,35 @@
+module util
+import prelude
+
+pub struct Box:
+    v: Int
+
+pub enum Crate:
+    Full
+    Half
+
+pub def Box.get[T](self: ref Box, x: T) -> T:
+    return x
+
+pub def Box.passthrough[T](self: ref Box, x: T) -> T:
+    return self.get(x)
+
+pub def Box.choose[T](self: ref Box, x: ref T) -> T:
+    return x.clone()
+
+pub def Box.make[T](x: T) -> Option[T]:
+    return Some(x)
+
+pub def Box.empty[T]() -> Option[T]:
+    return None
+
+pub def Box.bump(self: mut ref Box) -> Int:
+    self.v += 1
+    return self.v
+
+pub def Crate.value[T](self: ref Crate, x: T) -> T:
+    return x
+
+pub def Crate.tagged[T](self: ref Crate, label: Str, x: T) -> T:
+    y: T = x
+    return y

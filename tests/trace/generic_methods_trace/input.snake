@@ -1,0 +1,18 @@
+struct Box:
+    v: Int
+
+def Box.get[T](self: ref Box, x: T) -> T:
+    return x
+
+def Box.empty[T]() -> Option[T]:
+    return None
+
+def main():
+    b = Box(1)
+    print(b.get(7))
+    o: Option[Int] = Box.empty()
+    match o:
+        case Some(v):
+            print(v)
+        case None:
+            print(-1)

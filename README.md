@@ -339,8 +339,9 @@ prelude module. Multi-module native executables compile and cache one object
 per code-bearing module (D110). Top-level generic functions
 (`def f[T](...)`) infer type arguments from values/references and expected
 results and are monomorphized into concrete functions with stable
-`<template_symbol>__<mangle>` symbols (D111); generic structs/enums/methods
-and traits remain deferred. D112 adds an acceleration substrate: `build`/`run`
+`<template_symbol>__<mangle>` symbols (D111), and generic instance methods and
+associated functions on concrete structs/enums are implemented in D122
+(generic operator methods, generic structs/enums, and traits remain deferred). D112 adds an acceleration substrate: `build`/`run`
 accept opt-in `--opt <0|1|2|3|s|z>` and `--cpu <generic|native|x86-64-v2|v3|v4|wasm-simd128>`
 profiles (defaults stay `-O0 -g` native and `-O0` wasm, with profile flags
 isolated in cache keys), and the typed textual LLVM IR model gains vector
@@ -359,7 +360,9 @@ integer reductions `reduce_min`/`reduce_max`. D119 adds synchronized vector
 printing (`print(v)` in `[lane, ...]` form). D120 adds lane-wise vector
 `min`/`max` and the `reverse()` lane-order swizzle. D121 adds an optional
 immutable `Int` context argument to `parallel_map(worker, count, context)`
-with `(Int, Int) -> Int` workers.
+with `(Int, Int) -> Int` workers. D122 adds generic instance methods and
+associated functions on concrete user structs/enums, monomorphized through
+the D111 instance pipeline.
 D115 adds the structured `parallel_map(worker, count) -> List[Int]` builtin:
 workers are top-level `(Int) -> Int` functions with no shared mutable state,
 results are ordered by index, native execution uses bounded pthread workers
@@ -374,7 +377,7 @@ the loop sequentially. Full decisions are in
    post-M4 directions.
 3. [docs/design.md](docs/design.md) — language, pipeline, toolchain, and
    deliberate non-goals.
-4. [docs/decisions.md](docs/decisions.md) — decision audit trail (D001–D121).
+4. [docs/decisions.md](docs/decisions.md) — decision audit trail (D001–D122).
 5. [docs/plan.md](docs/plan.md) — milestones with exit criteria.
 6. [docs/research-notes.md](docs/research-notes.md) — what was learned from the
    Blood, Rattle, Ahsare, and Rust sibling exploration that shaped the design.

@@ -1,0 +1,31 @@
+module app
+import "lib/util.snake"
+
+def main():
+    c = Crate.Full()
+    print(c.value(3))
+    print(c.value("kg" + ""))
+    print(c.tagged("t", False))
+    b = Box(1)
+    print(b.get(7))
+    print(b.get(True))
+    print(b.passthrough(9))
+    print(b.passthrough("xy" + ""))
+    s = "keep" + ""
+    t = b.choose(s)
+    print(t)
+    print(s)
+    print(b.bump())
+    print(b.v)
+    o: Option[Int] = Box.empty()
+    match o:
+        case Some(v):
+            print(v)
+        case None:
+            print(-1)
+    w = Box.make("ok" + "")
+    match w:
+        case Some(v):
+            print(v)
+        case None:
+            print(0)

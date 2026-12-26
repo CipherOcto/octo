@@ -220,8 +220,10 @@ def main():
   D111); parameters are inferred from value/ref arguments and expected result
   types, and templates are monomorphized at the end of resolution into
   concrete functions (`name[Type, ...]`, symbols `<template_symbol>__<mangle>`)
-  with depth/instance budgets. Generic structs/enums/methods/associated
-  functions, explicit call-site type arguments, traits/bounds, and generic
+  with depth/instance budgets. D122 adds generic instance methods and
+  associated functions on concrete user structs/enums through the same
+  inference/monomorphization pipeline. Generic structs/enums, generic operator
+  methods, explicit call-site type arguments, traits/bounds, and generic
   exports remain deferred; current status and forward-engineering guardrails
   are recorded in D106, and the post-M4 order is in D107.
 - Fixed-width SIMD vectors (D114): `Vector[T, N]` with element type `Int` or
@@ -797,7 +799,7 @@ source(s) + imports/prelude
   → lexer (INDENT/DEDENT, reject mixed tabs/spaces, source-tagged spans)
   → AST (per-file modules + direct import edges, D109)
   → name resolution + type checking (per-module visible scopes, contracts, invariants, tests, asserts)
-  → monomorphization of generic functions (D111)
+  → monomorphization of generic functions and members (D111/D122)
   → typed HIR (concrete)
   → ownership/borrow checking
   → owner lowering (moves, temporaries, explicit drops, runtime Check stmts)
@@ -1538,8 +1540,10 @@ Resolved as post-M4 direction (rationale in `docs/decisions.md`):
   mangling are implemented in D109, separate compilation/module object
   caching for multi-module native executables is implemented in D110, and
   generic functions with resolver-time monomorphization are implemented in
-  D111 (concrete HIR feeds borrowing, drops, MIR, interpreter, proof-lite,
-  and LLVM unchanged; template contract spans/text are preserved).
+  D111 and generic instance methods/associated functions on concrete
+  structs/enums in D122 (concrete HIR feeds borrowing, drops, MIR,
+  interpreter, proof-lite, and LLVM unchanged; template contract spans/text
+  are preserved).
 - D112 records the staged acceleration direction and implements its first
   slice: central target/CPU/optimization profiles (`--opt`/`--cpu` on
   `build`/`run`, cache-isolated flags, unchanged default dev/wasm flags) and
@@ -1578,9 +1582,10 @@ Still open for later milestones:
 - Per-module object caching/separation beyond native executables (libraries,
   wasm32, generated crates, `emit`), plus qualified module paths, re-exports,
   and field visibility.
-- Generic structs/enums/methods/associated functions, explicit call-site type
+- Generic structs/enums, generic operator methods, explicit call-site type
   arguments, trait bounds, and generic exports/native ABI signatures
-  (generic functions are implemented in D111; D106 guardrails still apply).
+  (generic functions are implemented in D111 and generic methods/associated
+  functions in D122; D106 guardrails still apply).
 - Higher staged meta-programming levels (D107; level 1 pure compile-time
   constants is implemented in D113; reflection/derive, quote/splice, and
   syntax blocks need new decisions and measurement evidence).

@@ -893,16 +893,27 @@ pub fn resolve_modules(
                     accepted_functions[index] = false;
                 }
             }
-            if function.method_of.is_some() {
-                diags.push(
-                    Diagnostic::new(
-                        Code::Name,
-                        function.name_span,
-                        format!("generic method `{}` is not supported yet", function.name),
-                    )
-                    .with_hint("declare a generic top-level function instead"),
-                );
-                accepted_functions[index] = false;
+            if let Some(owner) = &function.method_of {
+                let member = function
+                    .name
+                    .strip_prefix(&format!("{owner}."))
+                    .unwrap_or(&function.name);
+                if is_operator_method_name(member) {
+                    diags.push(
+                        Diagnostic::new(
+                            Code::Name,
+                            function.name_span,
+                            format!(
+                                "generic operator method `{}` is not supported yet",
+                                function.name
+                            ),
+                        )
+                        .with_hint(
+                            "declare a non-generic operator method or a generic named method",
+                        ),
+                    );
+                    accepted_functions[index] = false;
+                }
             }
             if let Some(export) = &function.export {
                 diags.push(
@@ -4295,6 +4306,7 @@ impl<'a> FnCtx<'a> {
         method: &str,
         args: &[Expr],
         span: Span,
+        expected: Option<&Ty>,
     ) -> Option<hir::Expr> {
         let id = *self
             .associated
@@ -4322,15 +4334,31 @@ impl<'a> FnCtx<'a> {
             return None;
         }
         let mut all_args = Vec::with_capacity(expected_args);
-        for (arg_ast, param) in args.iter().zip(&sig.params) {
-            all_args.push(self.resolve_direct_arg(arg_ast, param, &sig.name)?);
+        if sig.type_params.is_empty() {
+            for (arg_ast, param) in args.iter().zip(&sig.params) {
+                all_args.push(self.resolve_direct_arg(arg_ast, param, &sig.name)?);
+            }
+            return Some(hir::Expr {
+                kind: hir::ExprKind::Call {
+                    callee: Callee::Function(id),
+                    args: all_args,
+                },
+                ty: sig.ret_ty.clone(),
+                span,
+            });
         }
+        let mut subst = Self::generic_subst(sig, expected);
+        for (arg_ast, param) in args.iter().zip(&sig.params) {
+            all_args.push(self.resolve_generic_arg(arg_ast, param, &mut subst, &sig.name)?);
+        }
+        let ret_ty =
+            self.finish_generic_call(sig, &subst, span, &sig.name, "associated function")?;
         Some(hir::Expr {
             kind: hir::ExprKind::Call {
                 callee: Callee::Function(id),
                 args: all_args,
             },
-            ty: sig.ret_ty.clone(),
+            ty: ret_ty,
             span,
         })
     }
@@ -5212,7 +5240,7 @@ impl<'a> FnCtx<'a> {
                     .associated
                     .contains_key(&(name.clone(), method.to_string()))
                 {
-                    return self.resolve_associated_call(name, method, args, span);
+                    return self.resolve_associated_call(name, method, args, span, expected);
                 }
                 if self
                     .methods
@@ -5302,7 +5330,7 @@ impl<'a> FnCtx<'a> {
                 .associated
                 .contains_key(&(name.clone(), method.to_string()))
             {
-                return self.resolve_associated_call(name, method, args, span);
+                return self.resolve_associated_call(name, method, args, span, expected);
             }
             if self
                 .methods
@@ -5514,15 +5542,30 @@ impl<'a> FnCtx<'a> {
         };
         let mut all_args = Vec::with_capacity(args.len() + 1);
         all_args.push(receiver_arg);
-        for (arg_ast, param) in args.iter().zip(&sig.params[1..]) {
-            all_args.push(self.resolve_direct_arg(arg_ast, param, &sig.name)?);
+        if sig.type_params.is_empty() {
+            for (arg_ast, param) in args.iter().zip(&sig.params[1..]) {
+                all_args.push(self.resolve_direct_arg(arg_ast, param, &sig.name)?);
+            }
+            return Some(hir::Expr {
+                kind: hir::ExprKind::Call {
+                    callee: Callee::Function(id),
+                    args: all_args,
+                },
+                ty: sig.ret_ty.clone(),
+                span,
+            });
         }
+        let mut subst = Self::generic_subst(&sig, expected);
+        for (arg_ast, param) in args.iter().zip(&sig.params[1..]) {
+            all_args.push(self.resolve_generic_arg(arg_ast, param, &mut subst, &sig.name)?);
+        }
+        let ret_ty = self.finish_generic_call(&sig, &subst, span, &sig.name, "method")?;
         Some(hir::Expr {
             kind: hir::ExprKind::Call {
                 callee: Callee::Function(id),
                 args: all_args,
             },
-            ty: sig.ret_ty.clone(),
+            ty: ret_ty,
             span,
         })
     }
@@ -6130,6 +6173,147 @@ impl<'a> FnCtx<'a> {
         })
     }
 
+    fn generic_subst(sig: &FuncSig, expected: Option<&Ty>) -> HashMap<String, Ty> {
+        let mut subst = HashMap::new();
+        if let Some(expected) = expected {
+            let mut trial = subst.clone();
+            if unify_pattern(&sig.ret_ty, expected, &mut trial).is_ok() {
+                subst = trial;
+            }
+        }
+        subst
+    }
+
+    fn finish_generic_call(
+        &mut self,
+        sig: &FuncSig,
+        subst: &HashMap<String, Ty>,
+        span: Span,
+        callee: &str,
+        kind: &str,
+    ) -> Option<Ty> {
+        for type_param in &sig.type_params {
+            if !subst.contains_key(type_param) {
+                self.diags.push(
+                    Diagnostic::new(
+                        Code::Name,
+                        span,
+                        format!(
+                            "cannot infer type parameter `{type_param}` for generic {kind} `{callee}`"
+                        ),
+                    )
+                    .with_hint(format!(
+                        "pass an argument whose type determines `{type_param}` or annotate the result type"
+                    )),
+                );
+                return None;
+            }
+        }
+        Some(sig.ret_ty.substitute(subst))
+    }
+
+    fn resolve_generic_arg(
+        &mut self,
+        arg_ast: &Expr,
+        param: &ParamSig,
+        subst: &mut HashMap<String, Ty>,
+        callee: &str,
+    ) -> Option<hir::Expr> {
+        match param.mode {
+            ParamMode::Value => {
+                let partial = param.ty.substitute(&*subst);
+                let arg_expected = if partial.contains_param() {
+                    None
+                } else {
+                    Some(&partial)
+                };
+                let expr = self.resolve_expr(arg_ast, arg_expected)?;
+                let mut trial = (*subst).clone();
+                if unify_pattern(&param.ty, &expr.ty, &mut trial).is_err() {
+                    let expected_ty = param.ty.substitute(&*subst);
+                    self.diags.push(
+                        Diagnostic::new(
+                            Code::Type,
+                            expr.span,
+                            format!(
+                                "argument of `{callee}` must be `{}`, found `{}`",
+                                expected_ty.display(),
+                                expr.ty.display()
+                            ),
+                        )
+                        .with_hint("no implicit conversions"),
+                    );
+                    return None;
+                }
+                *subst = trial;
+                Some(expr)
+            }
+            ParamMode::Ref | ParamMode::MutRef => {
+                let Expr::Ident(name, span) = arg_ast else {
+                    self.diags.push(
+                        Diagnostic::new(
+                            Code::Type,
+                            arg_ast.span(),
+                            format!(
+                                "parameter `{}` of `{callee}` is a reference; pass a variable",
+                                param.name
+                            ),
+                        )
+                        .with_hint("bind the value to a variable and pass it"),
+                    );
+                    return None;
+                };
+                let Some(local_id) = self.lookup(name) else {
+                    self.diags.push(
+                        Diagnostic::new(Code::Name, *span, format!("unknown variable `{name}`"))
+                            .with_hint("assign to it before using it as a reference"),
+                    );
+                    return None;
+                };
+                let local = &self.locals[local_id as usize];
+                let local_ty = local.ty.clone();
+                let mut trial = (*subst).clone();
+                if unify_pattern(&param.ty, &local_ty, &mut trial).is_err() {
+                    let expected_ty = param.ty.substitute(&*subst);
+                    self.diags.push(
+                        Diagnostic::new(
+                            Code::Type,
+                            *span,
+                            format!(
+                                "argument of `{callee}` must be `{}`, found `{}`",
+                                expected_ty.display(),
+                                local_ty.display()
+                            ),
+                        )
+                        .with_hint("no implicit conversions"),
+                    );
+                    return None;
+                }
+                if param.mode == ParamMode::MutRef
+                    && matches!(local.kind, LocalKind::ParamRef { mutable: false })
+                {
+                    self.diags.push(
+                        Diagnostic::new(
+                            Code::Ownership,
+                            *span,
+                            format!(
+                                "cannot pass `{name}` as `mut ref`: it is an immutable reference"
+                            ),
+                        )
+                        .with_hint("declare the parameter as `mut ref`"),
+                    );
+                    return None;
+                }
+                *subst = trial;
+                Some(hir::Expr {
+                    kind: hir::ExprKind::Local(local_id),
+                    ty: local_ty,
+                    span: *span,
+                })
+            }
+        }
+    }
+
     fn resolve_generic_call(
         &mut self,
         id: FunctionId,
@@ -6156,134 +6340,13 @@ impl<'a> FnCtx<'a> {
             );
             return None;
         }
-        let mut subst: HashMap<String, Ty> = HashMap::new();
-        if let Some(expected) = expected {
-            let mut trial = subst.clone();
-            if unify_pattern(&sig.ret_ty, expected, &mut trial).is_ok() {
-                subst = trial;
-            }
-        }
+        let mut subst = Self::generic_subst(&sig, expected);
         let mut args = Vec::with_capacity(call.args.len());
         for (arg_ast, param) in call.args.iter().zip(&sig.params) {
-            match param.mode {
-                ParamMode::Value => {
-                    let partial = param.ty.substitute(&subst);
-                    let arg_expected = if partial.contains_param() {
-                        None
-                    } else {
-                        Some(&partial)
-                    };
-                    let expr = self.resolve_expr(arg_ast, arg_expected)?;
-                    let mut trial = subst.clone();
-                    if unify_pattern(&param.ty, &expr.ty, &mut trial).is_err() {
-                        let expected_ty = param.ty.substitute(&subst);
-                        self.diags.push(
-                            Diagnostic::new(
-                                Code::Type,
-                                expr.span,
-                                format!(
-                                    "argument of `{}` must be `{}`, found `{}`",
-                                    call.callee,
-                                    expected_ty.display(),
-                                    expr.ty.display()
-                                ),
-                            )
-                            .with_hint("no implicit conversions"),
-                        );
-                        return None;
-                    }
-                    subst = trial;
-                    args.push(expr);
-                }
-                ParamMode::Ref | ParamMode::MutRef => {
-                    let Expr::Ident(name, span) = arg_ast else {
-                        self.diags.push(
-                            Diagnostic::new(
-                                Code::Type,
-                                arg_ast.span(),
-                                format!(
-                                    "parameter `{}` of `{}` is a reference; pass a variable",
-                                    param.name, call.callee
-                                ),
-                            )
-                            .with_hint("bind the value to a variable and pass it"),
-                        );
-                        return None;
-                    };
-                    let Some(local_id) = self.lookup(name) else {
-                        self.diags.push(
-                            Diagnostic::new(
-                                Code::Name,
-                                *span,
-                                format!("unknown variable `{name}`"),
-                            )
-                            .with_hint("assign to it before using it as a reference"),
-                        );
-                        return None;
-                    };
-                    let local = &self.locals[local_id as usize];
-                    let local_ty = local.ty.clone();
-                    let mut trial = subst.clone();
-                    if unify_pattern(&param.ty, &local_ty, &mut trial).is_err() {
-                        let expected_ty = param.ty.substitute(&subst);
-                        self.diags.push(
-                            Diagnostic::new(
-                                Code::Type,
-                                *span,
-                                format!(
-                                    "argument of `{}` must be `{}`, found `{}`",
-                                    call.callee,
-                                    expected_ty.display(),
-                                    local_ty.display()
-                                ),
-                            )
-                            .with_hint("no implicit conversions"),
-                        );
-                        return None;
-                    }
-                    if param.mode == ParamMode::MutRef
-                        && matches!(local.kind, LocalKind::ParamRef { mutable: false })
-                    {
-                        self.diags.push(
-                            Diagnostic::new(
-                                Code::Ownership,
-                                *span,
-                                format!(
-                                    "cannot pass `{name}` as `mut ref`: it is an immutable reference"
-                                ),
-                            )
-                            .with_hint("declare the parameter as `mut ref`"),
-                        );
-                        return None;
-                    }
-                    subst = trial;
-                    args.push(hir::Expr {
-                        kind: hir::ExprKind::Local(local_id),
-                        ty: local_ty,
-                        span: *span,
-                    });
-                }
-            }
+            args.push(self.resolve_generic_arg(arg_ast, param, &mut subst, &call.callee)?);
         }
-        for type_param in &sig.type_params {
-            if !subst.contains_key(type_param) {
-                self.diags.push(
-                    Diagnostic::new(
-                        Code::Name,
-                        call.callee_span,
-                        format!(
-                            "cannot infer type parameter `{type_param}` for generic function `{}`",
-                            call.callee
-                        ),
-                    )
-                    .with_hint(format!(
-                        "pass an argument whose type determines `{type_param}` or annotate the result type"
-                    )),
-                );
-                return None;
-            }
-        }
-        let ret_ty = sig.ret_ty.substitute(&subst);
+        let ret_ty =
+            self.finish_generic_call(&sig, &subst, call.callee_span, &call.callee, "function")?;
         Some(hir::Expr {
             kind: hir::ExprKind::Call {
                 callee: Callee::Function(id),
@@ -6995,6 +7058,45 @@ fn builtin_binary_result(op: BinOp, l: &Ty, r: &Ty) -> Option<Ty> {
             }
         }
     }
+}
+
+fn is_operator_method_name(name: &str) -> bool {
+    matches!(
+        name,
+        "op_add"
+            | "op_sub"
+            | "op_mul"
+            | "op_div"
+            | "op_mod"
+            | "op_eq"
+            | "op_ne"
+            | "op_lt"
+            | "op_le"
+            | "op_gt"
+            | "op_ge"
+            | "op_and"
+            | "op_or"
+            | "op_neg"
+            | "op_not"
+            | "op_iadd"
+            | "op_isub"
+            | "op_imul"
+            | "op_idiv"
+            | "op_imod"
+            | "op_radd"
+            | "op_rsub"
+            | "op_rmul"
+            | "op_rdiv"
+            | "op_rmod"
+            | "op_req"
+            | "op_rne"
+            | "op_rlt"
+            | "op_rle"
+            | "op_rgt"
+            | "op_rge"
+            | "op_rand"
+            | "op_ror"
+    )
 }
 
 fn reverse_operator_method(op: BinOp) -> Option<&'static str> {
@@ -9427,6 +9529,92 @@ mod tests {
             hir.main,
             names.0.iter().position(|n| *n == "main").unwrap() as u32
         );
+    }
+
+    #[test]
+    fn resolves_generic_methods_and_associated_functions_and_rejects_invalid_uses() {
+        let hir = resolve_str(
+            "struct Box:\n    v: Int\n\ndef Box.get[T](self: ref Box, x: T) -> T:\n    return x\n\ndef Box.choose[T](self: ref Box, x: ref T) -> T:\n    return x.clone()\n\ndef Box.make[T](x: T) -> Option[T]:\n    return Some(x)\n\ndef Box.empty[T]() -> Option[T]:\n    return None\n\ndef Box.passthrough[T](self: ref Box, x: T) -> T:\n    return self.get(x)\n\nenum Crate:\n    Full\n\ndef Crate.value[T](self: ref Crate, x: T) -> T:\n    return x\n\ndef main():\n    b = Box(1)\n    print(b.get(7))\n    print(b.get(True))\n    print(b.passthrough(9))\n    s = \"k\" + \"\"\n    print(b.choose(s))\n    m = Box.make(5)\n    o: Option[Int] = Box.empty()\n    c = Crate.Full()\n    print(c.value(3))\n",
+        )
+        .unwrap();
+        assert!(hir.functions.iter().all(|f| f.type_params.is_empty()));
+        let names: (Vec<&str>, Vec<&str>) = hir
+            .functions
+            .iter()
+            .map(|f| (f.name.as_str(), f.symbol.as_str()))
+            .unzip();
+        for expected in [
+            "Box.get[Int]",
+            "Box.get[Bool]",
+            "Box.choose[Str]",
+            "Box.make[Int]",
+            "Box.empty[Int]",
+            "Box.passthrough[Int]",
+            "Crate.value[Int]",
+        ] {
+            assert!(
+                names.0.contains(&expected),
+                "missing `{expected}` in {names:?}"
+            );
+        }
+        for expected in [
+            "snake_fn_Box.get__I",
+            "snake_fn_Box.get__B",
+            "snake_fn_Box.choose__S",
+            "snake_fn_Box.make__I",
+            "snake_fn_Box.empty__I",
+            "snake_fn_Box.passthrough__I",
+            "snake_fn_Crate.value__I",
+        ] {
+            assert!(
+                names.1.contains(&expected),
+                "missing `{expected}` in {names:?}"
+            );
+        }
+
+        let diags = resolve_str(
+            "struct Box:\n    v: Int\n\ndef Box.op_add[T](self: ref Box, x: T) -> Box:\n    return Box(self.v)\n\ndef main():\n    print(0)\n",
+        )
+        .unwrap_err();
+        assert!(diags.iter().any(|diag| {
+            diag.code == Code::Name
+                && diag
+                    .message
+                    .contains("generic operator method `Box.op_add` is not supported yet")
+        }));
+
+        let diags = resolve_str(
+            "struct Box:\n    v: Int\n\ndef Box.only[T]() -> Option[T]:\n    return None\n\ndef main():\n    x = Box.only()\n",
+        )
+        .unwrap_err();
+        assert!(diags.iter().any(|diag| {
+            diag.code == Code::Name
+                && diag.message.contains(
+                    "cannot infer type parameter `T` for generic associated function `Box.only`",
+                )
+        }));
+
+        let diags = resolve_str(
+            "struct Box:\n    v: Int\n\ndef Box.count[T](self: ref Box) -> Int:\n    return 1\n\ndef main():\n    b = Box(1)\n    print(b.count())\n",
+        )
+        .unwrap_err();
+        assert!(diags.iter().any(|diag| {
+            diag.code == Code::Name
+                && diag
+                    .message
+                    .contains("cannot infer type parameter `T` for generic method `Box.count`")
+        }));
+
+        let diags = resolve_str(
+            "struct Box:\n    v: Int\n\ndef Box.same[T](self: ref Box, a: T, b: T) -> T:\n    return a\n\ndef main():\n    b = Box(1)\n    print(b.same(1, True))\n",
+        )
+        .unwrap_err();
+        assert!(diags.iter().any(|diag| {
+            diag.code == Code::Type
+                && diag
+                    .message
+                    .contains("argument of `Box.same` must be `Int`, found `Bool`")
+        }));
     }
 
     #[test]

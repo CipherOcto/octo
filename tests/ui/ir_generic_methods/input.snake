@@ -1,0 +1,27 @@
+struct Box:
+    v: Int
+
+enum Crate:
+    Full
+
+def Box.get[T](self: ref Box, x: T) -> T:
+    return x
+
+def Box.make[T](x: T) -> Option[T]:
+    return Some(x)
+
+def Crate.value[T](self: ref Crate, x: T) -> T:
+    return x
+
+def main():
+    b = Box(1)
+    c = Crate.Full()
+    print(b.get(4))
+    print(b.get(True))
+    m = Box.make("x" + "")
+    match m:
+        case Some(v):
+            print(v)
+        case None:
+            print("none")
+    print(c.value(9))

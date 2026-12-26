@@ -5366,3 +5366,61 @@ Solution implemented in the driver/compiler:
   byte-identical; `ir_parallel_map_ctx` pins the conditional
   `@snake_parallel_map_ctx` declaration and call, and native/interpreter parity
   is covered by `parallel_map_ctx_run`.
+
+## D122 — Generic instance methods and associated functions — 2026-12-26 — accepted
+
+- **Motivation and surface:** extend D111 top-level generic functions to generic
+  members of concrete user structs and enums:
+  `def Type.method[T](self: Type | ref Type | mut ref Type, ...)` and
+  `def Type.name[T](...)` associated functions. Type parameters are declared on
+  the member, validated like D111 duplicates/built-in-or-user-type collisions,
+  and may appear in non-receiver parameter/return/local annotations (including
+  nested built-ins and `ref`/`mut ref`). The receiver remains the concrete
+  owner type (`Type`/`ref Type`/`mut ref Type`); generic structs/enums stay
+  unsupported, and generic operator methods (`op_*`) are rejected in this
+  slice so operator dispatch never sees unresolved template parameters.
+  Generic members are internal snake functions (methods cannot be exported
+  anyway; generic exports remain rejected). Explicit call-site type arguments
+  are still not added; type parameters are inferred from value/reference
+  arguments, the receiver (for concrete owner types this adds no substitution
+  facts), and the expected result type.
+- **Resolution and monomorphization:** D111's argument-inference loop is
+  factored into shared helpers used by top-level generic calls, generic method
+  calls, and generic associated calls (with `expected` now threaded into
+  associated-call resolution). Call sites resolve to `Callee::Function(template
+  id)` with a substituted concrete result type; the existing end-of-resolution
+  `mono.rs` pass rewrites template members, reuses instances by
+  `(template, type args)`, emits concrete HIR with no `Ty::Param`, and follows
+  the same depth-16/256-instance limits, symbol mangling
+  (`<template_symbol>__<mangle>`, e.g. `snake_fn_Box.get__I`), and collision
+  checks. Instance display names include the member name (`Box.get[Int]`).
+  Borrow checking, drops, MIR, interpreter, proof-lite, and LLVM consume
+  concrete HIR unchanged; no runtime, ABI, CLI, or wasm surface changes.
+  Pre-D122 default IR snapshots remain byte-identical.
+- **Diagnostics:** generic operator methods report `E0003`; uninferable method/
+  associated type parameters and inference conflicts report `E0003`/`E0004`
+  with the existing hints adapted to `generic method`/`generic associated
+  function`; wrong arity/receiver/argument types reuse the normal member
+  diagnostics, and `parallel_map` continues to require top-level workers.
+- **Non-goals / deferred:** generic structs/enums (including generic receiver
+  types), generic operator methods, explicit call-site type arguments, traits/
+  bounds, generic exports/ABI signatures, generic externs, and higher staged
+  meta-programming.
+- **Tests:** resolver unit tests cover generic instance methods, associated
+  functions, expected-result inference, `ref` generic arguments, reuse, and
+  rejection of generic operator methods/uninferable/conflicting calls. UI
+  `ir_generic_methods` is an exact IR snapshot and `generic_method_bad` covers
+  diagnostics.
+  Run/oracle fixtures cover generic methods/associated functions on structs
+  and enums including monomorphized ownership and cross-calls; trace and prove
+  fixtures cover concrete instance names and contract reporting; module
+  visibility remains governed by existing method/associated rules.
+- **Verification (measured 2026-12-26):** `cargo test --workspace` and
+  `./scripts/ci.sh clang-19 clang-20 clang-23` pass with `matrix: ok` and 117
+  compiler unit tests, 143 UI cases, 43 run cases, 56 oracle cases, 29 trace
+  cases, 105 prove cases, 32 wasm C exports, and all CLI/interop/wasm/devtool
+  suites; `snake-dev audit`, `counts --check`, `refresh --check`,
+  `cargo fmt --all -- --check`, and `git diff --check` are clean. Existing
+  pre-D122 default IR snapshots remain byte-identical; `ir_generic_methods`
+  pins the monomorphized member symbols, and native/interpreter parity across
+  a two-module program is covered by `generic_methods_run`.

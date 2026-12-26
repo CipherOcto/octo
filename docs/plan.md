@@ -1987,7 +1987,7 @@ elements or the native Rust ABI.
   order, public-CLI documentation checks, decisions.md error-code allowlist,
   and cross-checking test names/behaviors beyond snapshot refresh.
 
-## Future goals — direction and roadmap (D106, D107, D108, D109, D110, D111, D112, D113, D114, D115, D116, D117, D118, D119, D120, D121)
+## Future goals — direction and roadmap (D106, D107, D108, D109, D110, D111, D112, D113, D114, D115, D116, D117, D118, D119, D120, D121, D122)
 
 Current state and D106 guardrails are recorded in `docs/decisions.md` D106;
 the post-M4 direction review is D107; external surveys and LLVM backend
@@ -2049,7 +2049,7 @@ measurements.
      whole-program path. Qualified module syntax, re-exports, and field
      visibility remain deferred.
 3. **User-defined generics and monomorphization (D106; first slice
-   implemented in D111).**
+   implemented in D111; generic methods/associated functions in D122).**
    - Use the stable declaration/module identities and typed IR builder from
      steps 1–2 so monomorphization naming, cache keys, and cross-module
      linkage are not ad hoc.
@@ -2059,8 +2059,10 @@ measurements.
      argument/expected-result inference, resolver-time monomorphization into
      concrete HIR, stable `<template_symbol>__<mangle>` instance symbols,
      16-depth/256-instance budgets, and no `Ty::Param` downstream are
-     implemented. Generic structs/enums/methods/associated functions, explicit
-     call-site type arguments, and traits/bounds remain deferred.
+     implemented; D122 adds generic instance methods and associated functions
+     on concrete structs/enums with shared inference and monomorphization.
+     Generic structs/enums, generic operator methods, explicit call-site type
+     arguments, and traits/bounds remain deferred.
 4. **Gated staged meta-programming (D107; Level 1 implemented in D113).**
    - Level 1 (implemented in D113): top-level pure compile-time constants
      (`const NAME: Type = expr`, scalar `Int`/`Bool`/`Str`, checked
@@ -2156,8 +2158,9 @@ Before implementation, record a new decision covering:
   snapshots, proof-lite, ABI rejection/acceptance).
 
 First slice (D111) implements only top-level generic functions and
-monomorphization, with concrete HIR for all downstream stages; the remaining
-items above stay open for later decisions.
+monomorphization, with concrete HIR for all downstream stages; D122 adds
+generic instance methods and associated functions on concrete structs/enums.
+The remaining items above stay open for later decisions.
 
 ### Language-level meta-programming (D107 direction; Level 1 D113)
 

@@ -1,0 +1,16 @@
+struct Box:
+    v: Int
+
+def Box.pick[T](self: ref Box, x: T, y: T) -> T:
+    requires True
+    ensures True
+    return x
+
+def Box.make[T](x: T) -> T:
+    ensures True
+    return x
+
+def main():
+    b = Box(1)
+    print(b.pick(1, 2))
+    print(Box.make(3))

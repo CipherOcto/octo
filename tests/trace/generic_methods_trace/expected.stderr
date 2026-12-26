@@ -1,0 +1,10 @@
+call main() | locals: (none)
+assign b = Box(1) | locals: b=Box(1)
+  call Box.get[Int](Box(1), 7) | locals: self=Box(1), x=7
+  return 7 | locals: self=Box(1), x=7
+print 7
+  call Box.empty[Int]() | locals: (none)
+  return None | locals: (none)
+assign o = None | locals: b=Box(1), o=None
+print -1
+return | locals: b=Box(1), o=None

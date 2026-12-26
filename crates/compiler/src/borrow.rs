@@ -410,7 +410,15 @@ impl Checker<'_> {
 
     fn check_call(&mut self, callee: &Callee, args: &[Expr], state: &mut State) {
         match callee {
-            Callee::Print | Callee::Len => {
+            Callee::Print
+            | Callee::Len
+            | Callee::VectorSplat
+            | Callee::VectorLane
+            | Callee::VectorWithLane
+            | Callee::VectorSelect
+            | Callee::VectorAny
+            | Callee::VectorAll
+            | Callee::VectorReduceAdd => {
                 for arg in args {
                     self.check_expr(arg, state, false);
                 }

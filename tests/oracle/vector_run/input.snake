@@ -1,0 +1,45 @@
+struct Pair:
+    v: Vector[Int, 4]
+    ok: Bool
+
+def id[T](x: T) -> T:
+    return x
+
+def add4(a: Vector[Int, 4], b: Vector[Int, 4]) -> Vector[Int, 4]:
+    return a + b
+
+def main():
+    a: Vector[Int, 4] = [1, 2, 3, 4]
+    b: Vector[Int, 4] = Vector.splat(2)
+    c: Vector[Int, 4] = add4(a, b)
+    print(c.lane(0))
+    print(c.reduce_add())
+    d: Vector[Int, 4] = c.with_lane(1, 9)
+    print(d.lane(1))
+    print(d.reduce_add())
+    m: Vector[Bool, 4] = a < c
+    print(m.any())
+    print(m.all())
+    print(m.select(a, c).reduce_add())
+    both: Vector[Bool, 4] = m and not m
+    print(both.any())
+    eq: Vector[Bool, 4] = a == a
+    print(eq.all())
+    p = Pair(id(d), m.all())
+    print(p.v.lane(3))
+    print(p.ok)
+    xs: List[Vector[Int, 4]] = [[9, 8, 7, 6], c]
+    print(xs[0].lane(2))
+    print((c - b).reduce_add())
+    print((-c).reduce_add())
+    print((c * b).reduce_add())
+    print((c / b).reduce_add())
+    print((c % b).reduce_add())
+    bm: Vector[Bool, 4] = Vector.splat(True)
+    bm = bm.with_lane(2, False)
+    print(bm.all())
+    print(bm.select(Vector.splat(1), Vector.splat(0)).reduce_add())
+    print(bm.select(eq, m).all())
+    z: Vector[Int, 4] = a
+    z += [10, 10, 10, 10]
+    print(z.reduce_add())

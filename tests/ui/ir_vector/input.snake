@@ -1,0 +1,25 @@
+def combine(a: Vector[Int, 4], b: Vector[Int, 4]) -> Int:
+    s: Vector[Int, 4] = a + b
+    d: Vector[Int, 4] = a - b
+    m: Vector[Int, 4] = a * b
+    q: Vector[Int, 4] = a / b
+    r: Vector[Int, 4] = a % b
+    n: Vector[Int, 4] = -a
+    e: Vector[Int, 4] = a.with_lane(0, b.lane(1))
+    mask: Vector[Bool, 4] = a <= e
+    other: Vector[Bool, 4] = mask and not mask
+    picked: Vector[Int, 4] = mask.select(a, b)
+    flag: Int = 0
+    if other.any():
+        flag = 1
+    if other.all():
+        flag = 2
+    return s.reduce_add() + d.reduce_add() + m.reduce_add() + q.reduce_add() + r.reduce_add() + n.reduce_add() + picked.reduce_add() + flag + e.lane(2)
+
+def same(a: Vector[Bool, 2], b: Vector[Bool, 2]) -> Vector[Bool, 2]:
+    return a == b
+
+def main():
+    a: Vector[Int, 4] = [1, 2, 3, 4]
+    b: Vector[Int, 4] = Vector.splat(2)
+    print(combine(a, b))

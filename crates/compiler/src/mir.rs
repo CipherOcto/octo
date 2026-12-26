@@ -209,6 +209,52 @@ pub enum RValue {
         elem_ty: Ty,
         span: Span,
     },
+    /// Fixed-width vector literal (D114); elements are Copy operands.
+    VectorLit {
+        elem_ty: Ty,
+        lanes: u32,
+        elems: Vec<Operand>,
+    },
+    VectorSplat {
+        elem_ty: Ty,
+        lanes: u32,
+        value: Operand,
+    },
+    LaneExtract {
+        vector: Operand,
+        index: Operand,
+        elem_ty: Ty,
+        lanes: u32,
+        span: Span,
+    },
+    LaneInsert {
+        vector: Operand,
+        index: Operand,
+        value: Operand,
+        elem_ty: Ty,
+        lanes: u32,
+        span: Span,
+    },
+    VectorSelect {
+        mask: Operand,
+        if_true: Operand,
+        if_false: Operand,
+        elem_ty: Ty,
+        lanes: u32,
+    },
+    VectorAny {
+        mask: Operand,
+        lanes: u32,
+    },
+    VectorAll {
+        mask: Operand,
+        lanes: u32,
+    },
+    VectorReduceAdd {
+        vector: Operand,
+        lanes: u32,
+        span: Span,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

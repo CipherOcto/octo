@@ -1,0 +1,4 @@
+def main():
+    print("before")
+    v: Vector[Int, 4] = [1, 2, 3, 4]
+    print(v.lane(4))

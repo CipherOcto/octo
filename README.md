@@ -121,7 +121,7 @@ timings are recorded in [docs/benchmarks.md](docs/benchmarks.md); warm
 `build`/`run` on `examples/fib.snake` measured ~18 ms vs ~81 ms cold (9
 samples, debug binary). The Clang/LLVM matrix (`./scripts/ci.sh <clang>...`)
 was measured green with Clang 19.1.7, 20.1.8, and 23.1.9 on the Ubuntu 20.04
-host, re-measured after D113 (see
+host, re-measured after D114 (see
 [docs/ci-matrix.md](docs/ci-matrix.md)).
 
 ## Quick start
@@ -344,8 +344,12 @@ and traits remain deferred. D112 adds an acceleration substrate: `build`/`run`
 accept opt-in `--opt <0|1|2|3|s|z>` and `--cpu <generic|native|x86-64-v2|v3|v4|wasm-simd128>`
 profiles (defaults stay `-O0 -g` native and `-O0` wasm, with profile flags
 isolated in cache keys), and the typed textual LLVM IR model gains vector
-types and lane instructions as the SIMD foundation; language SIMD, execution
-parallelism, and GPU/Burn-style features remain staged behind later decisions.
+types and lane instructions as the SIMD foundation. D114 adds language-level
+fixed-width SIMD vectors (`Vector[Int|Bool, N]` with `1 <= N <= 16`,
+expected-type list literals and `Vector.splat`, `lane`/`with_lane`, masks with
+`any`/`all`/`select`, checked lane-wise operators and `reduce_add`, interpreter
+parity, proof-lite `unknown`, and rejected ABI signatures); later execution
+parallelism and GPU/Burn-style features remain staged behind later decisions.
 Full decisions are in
 [docs/decisions.md](docs/decisions.md).
 
@@ -356,7 +360,7 @@ Full decisions are in
    post-M4 directions.
 3. [docs/design.md](docs/design.md) — language, pipeline, toolchain, and
    deliberate non-goals.
-4. [docs/decisions.md](docs/decisions.md) — decision audit trail (D001–D113).
+4. [docs/decisions.md](docs/decisions.md) — decision audit trail (D001–D114).
 5. [docs/plan.md](docs/plan.md) — milestones with exit criteria.
 6. [docs/research-notes.md](docs/research-notes.md) — what was learned from the
    Blood, Rattle, Ahsare, and Rust sibling exploration that shaped the design.

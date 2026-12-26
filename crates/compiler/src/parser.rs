@@ -781,6 +781,40 @@ impl<'a> Parser<'a> {
         let (name, name_span) = self
             .expect_ident("type")
             .map_err(|d| d.with_hint("expected a type such as `Int`, `Str`, or `List[Int]`"))?;
+        if name == "Vector" && self.at(&TokenKind::LBracket) {
+            self.bump();
+            let elem = self.parse_type()?;
+            self.expect_kind(TokenKind::Comma, "`,` after the vector element type")
+                .map_err(|d| d.with_hint("write `Vector[Int, 4]`"))?;
+            let lanes = match &self.peek().kind {
+                TokenKind::Int(value) => {
+                    let value = *value;
+                    let span = self.bump().span;
+                    if value < 0 || value > i64::from(u32::MAX) {
+                        return Err(Diagnostic::new(
+                            Code::Syntax,
+                            span,
+                            "vector lane count is out of range",
+                        )
+                        .with_hint("write a positive integer lane count, e.g. `Vector[Int, 4]`"));
+                    }
+                    value as u32
+                }
+                _ => {
+                    return Err(self
+                        .unexpected("integer lane count")
+                        .with_hint("write `Vector[Int, 4]` with a literal lane count"));
+                }
+            };
+            self.expect_kind(TokenKind::RBracket, "`]` to close vector type arguments")?;
+            return Ok(TypeAnn {
+                kind: TypeAnnKind::Vector {
+                    elem: Box::new(elem),
+                    lanes,
+                },
+                span: name_span,
+            });
+        }
         if self.at(&TokenKind::LBracket) {
             self.bump();
             let mut args = Vec::new();
@@ -1537,6 +1571,44 @@ mod tests {
             &f.params[2].ty.kind,
             TypeAnnKind::Ref { mutable: true, .. }
         ));
+    }
+
+    #[test]
+    fn parses_vector_type_annotations() {
+        let program = parse_str(
+            "def f(a: Vector[Int, 4], b: Vector[Bool, 2]) -> Vector[Int, 4]:\n    return a\n\ndef main():\n    return\n",
+        )
+        .unwrap();
+        let f = &program.functions[0];
+        match &f.params[0].ty.kind {
+            TypeAnnKind::Vector { elem, lanes } => {
+                assert_eq!(*lanes, 4);
+                assert!(matches!(elem.kind, TypeAnnKind::Name(ref name) if name == "Int"));
+            }
+            other => panic!("unexpected type: {other:?}"),
+        }
+        match &f.params[1].ty.kind {
+            TypeAnnKind::Vector { elem, lanes } => {
+                assert_eq!(*lanes, 2);
+                assert!(matches!(elem.kind, TypeAnnKind::Name(ref name) if name == "Bool"));
+            }
+            other => panic!("unexpected type: {other:?}"),
+        }
+        match f.ret.as_ref().map(|ret| &ret.kind) {
+            Some(TypeAnnKind::Vector { lanes, .. }) => assert_eq!(*lanes, 4),
+            other => panic!("unexpected return type: {other:?}"),
+        }
+        for bad in [
+            "def f(a: Vector[Int]):\n    return\n",
+            "def f(a: Vector[Int, n]):\n    return\n",
+            "def f(a: Vector):\n    return\n",
+        ] {
+            if let Err(error) = parse_str(bad) {
+                assert_eq!(error.code, Code::Syntax, "{bad:?}");
+            }
+        }
+        assert!(parse_str("def f(a: Vector[Int, n]):\n    return\n").is_err());
+        assert!(parse_str("def f(a: Vector[Int]):\n    return\n").is_err());
     }
 
     #[test]

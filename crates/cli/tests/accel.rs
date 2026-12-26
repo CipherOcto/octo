@@ -279,3 +279,51 @@ fn cache_keys_include_opt_profile() {
         "different --opt profiles must not share a cache entry"
     );
 }
+
+#[test]
+fn vector_program_runs_default_and_opt_in_profiles() {
+    let dir = TempDir::new("vectors");
+    let native_src = dir.path().join("vector.snake");
+    fs::write(
+        &native_src,
+        "def main():\n    a: Vector[Int, 4] = [1, 2, 3, 4]\n    b: Vector[Int, 4] = Vector.splat(2)\n    m: Vector[Bool, 4] = a < b\n    print((a + b).reduce_add())\n    print(m.select(a, b).reduce_add())\n",
+    )
+    .expect("write vector program");
+    for args in [vec!["run"], vec!["run", "--opt", "2", "--cpu", "x86-64-v3"]] {
+        let output = snake()
+            .arg(&args[0])
+            .arg(&native_src)
+            .args(&args[1..])
+            .output()
+            .expect("snake run starts");
+        assert_success_stdout(&output, &format!("vector run {args:?}"), "18\n7\n");
+    }
+
+    let wasm_src = dir.path().join("vector_lib.snake");
+    fs::write(
+        &wasm_src,
+        "export \"C\" def vector_sum() -> Int:\n    a: Vector[Int, 4] = [1, 2, 3, 4]\n    b: Vector[Int, 4] = Vector.splat(3)\n    m: Vector[Bool, 4] = a < b\n    return m.select(a, b).reduce_add()\n",
+    )
+    .expect("write vector wasm library");
+    for (label, extra) in [
+        ("default", Vec::<&str>::new()),
+        ("simd128", vec!["--cpu", "wasm-simd128"]),
+    ] {
+        let out = dir.path().join(format!("vector-{label}.wasm"));
+        let build = snake()
+            .args(["build", "--library", "--target", "wasm32-unknown-unknown"])
+            .arg(&wasm_src)
+            .args(&extra)
+            .arg("-o")
+            .arg(&out)
+            .output()
+            .expect("snake wasm build starts");
+        assert!(
+            build.status.success() && build.stderr.is_empty(),
+            "wasm vector build {label} failed:\n{}",
+            String::from_utf8_lossy(&build.stderr)
+        );
+        let bytes = fs::read(&out).expect("read wasm module");
+        assert!(bytes.starts_with(b"\0asm"), "output is not a wasm binary");
+    }
+}

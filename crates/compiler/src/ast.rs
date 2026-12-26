@@ -168,8 +168,19 @@ pub struct TypeAnn {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum TypeAnnKind {
     Name(String),
-    Generic { name: String, args: Vec<TypeAnn> },
-    Ref { mutable: bool, inner: Box<TypeAnn> },
+    Generic {
+        name: String,
+        args: Vec<TypeAnn>,
+    },
+    /// Fixed-width SIMD vector type `Vector[T, N]` (D114).
+    Vector {
+        elem: Box<TypeAnn>,
+        lanes: u32,
+    },
+    Ref {
+        mutable: bool,
+        inner: Box<TypeAnn>,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

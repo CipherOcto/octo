@@ -1,0 +1,8 @@
+def main():
+    a: Vector[Int, 4] = [1, 2, 3, 4]
+    m: Vector[Bool, 4] = a < a
+    print(a.any())
+    print(m.reduce_add())
+    print(a.bogus())
+    print(Vector.nope(1))
+    return

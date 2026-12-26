@@ -28,8 +28,8 @@ Host/container details: workspace at this commit; Rust 1.96.0 for every leg
 | Clang | Environment | Result |
 | --- | --- | --- |
 | 19.1.7 (`clang-19`) | Ubuntu 20.04 host, apt.llvm.org focal | full workspace suite green |
-| 20.1.8 (`clang-20`) | Ubuntu 20.04 host, apt.llvm.org focal, Rust 1.96.0, Node 22.22.3 | full workspace suite green via `./scripts/ci.sh clang-20`, re-measured on the host after D113 (earlier container legs through D099) |
-| 23.1.9 (`clang-23`) | Ubuntu 20.04 host, apt.llvm.org focal, Rust 1.96.0, Node 22.22.3 | full workspace suite green via `./scripts/ci.sh clang-23`, re-measured on the host after D113 (earlier container legs through D099) |
+| 20.1.8 (`clang-20`) | Ubuntu 20.04 host, apt.llvm.org focal, Rust 1.96.0, Node 22.22.3 | full workspace suite green via `./scripts/ci.sh clang-20`, re-measured on the host after D114 (earlier container legs through D099) |
+| 23.1.9 (`clang-23`) | Ubuntu 20.04 host, apt.llvm.org focal, Rust 1.96.0, Node 22.22.3 | full workspace suite green via `./scripts/ci.sh clang-23`, re-measured on the host after D114 (earlier container legs through D099) |
 
 After D108 (typed textual LLVM IR substrate and Clang/LLVM version gate), the
 full matrix was re-measured on the Ubuntu 20.04 host after installing
@@ -74,6 +74,13 @@ reported `matrix: ok` for all three legs with 106 compiler unit tests, 124 UI
 cases, 24 run cases, oracle 37 cases, trace 20 cases, prove 97 cases, and all
 CLI/interop/wasm/devtool suites (including the new `outline` integration
 tests).
+
+After D114 (fixed-width SIMD vectors `Vector[Int|Bool, N]`), the full matrix
+was re-measured on the Ubuntu 20.04 host: `./scripts/ci.sh clang-19
+clang-20 clang-23` reported `matrix: ok` for all three legs with 109 compiler
+unit tests, 130 UI cases, 30 run cases, oracle 43 cases, trace 21 cases, prove
+98 cases, and all CLI/interop/wasm/devtool suites (including the new vector
+acceleration tests and vector fixtures).
 
 The Clang 20/23 container legs were re-measured after D068 (proof-lite tagged
 length variables): `./scripts/ci.sh clang-20` and `./scripts/ci.sh clang-23`

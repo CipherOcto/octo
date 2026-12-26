@@ -1,0 +1,4 @@
+def main():
+    print("before")
+    v: Vector[Int, 2] = [9223372036854775807, 1]
+    print(v.reduce_add())

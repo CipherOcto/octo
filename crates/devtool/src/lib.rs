@@ -269,6 +269,9 @@ fn outline_type(ty: &TypeAnn) -> String {
             let args: Vec<String> = args.iter().map(outline_type).collect();
             format!("{name}[{}]", args.join(", "))
         }
+        TypeAnnKind::Vector { elem, lanes } => {
+            format!("Vector[{}, {lanes}]", outline_type(elem))
+        }
         TypeAnnKind::Ref { mutable, inner } => {
             if *mutable {
                 format!("mut ref {}", outline_type(inner))

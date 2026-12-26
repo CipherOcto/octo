@@ -119,6 +119,7 @@ fn emit_mode(program: &mir::Program, mode: Mode, target: Target, scope: Option<&
         label_counter: 0,
         temp_counter: 0,
         cabi_slot_next: 0,
+        vector_ovf_intrinsics: Vec::new(),
         loops: std::cell::RefCell::new(Vec::new()),
     };
     for function in &program.functions {
@@ -270,6 +271,11 @@ fn emit_mode(program: &mir::Program, mode: Mode, target: Target, scope: Option<&
     }
     emit_type_defs(&registry, defs, &mut module.types);
     module.runtime_declarations = runtime_declarations();
+    for (intrinsic, lanes) in &codegen.vector_ovf_intrinsics {
+        module
+            .runtime_declarations
+            .push(vector_ovf_declaration(intrinsic, *lanes));
+    }
     module.extern_declarations = extern_declarations(&program.externs, target);
     if let Some(module_name) = scope {
         module.snake_declarations = program
@@ -474,6 +480,16 @@ fn runtime_declarations() -> Vec<ir::Declaration> {
     declarations
 }
 
+fn vector_ovf_declaration(intrinsic: &str, lanes: u32) -> ir::Declaration {
+    let vector_ty = Type::vector(lanes, Type::I64);
+    let mask_ty = Type::vector(lanes, Type::I1);
+    ir::Declaration::new(
+        format!("@llvm.{intrinsic}.with.overflow.v{lanes}i64"),
+        RetType::plain(Type::Struct(vec![vector_ty.clone(), mask_ty])),
+        vec![Param::unnamed(vector_ty.clone()), Param::unnamed(vector_ty)],
+    )
+}
+
 fn cabi_option_llvm(ty: &Ty) -> &'static str {
     if is_c_abi_str_option_type(ty) {
         "%T.COptionStr"
@@ -626,7 +642,7 @@ fn collect_registry(program: &mir::Program, defs: TypeDefs<'_>) -> Registry {
 
 fn collect_ty(ty: &Ty, defs: TypeDefs<'_>, set: &mut HashSet<Ty>) {
     match ty {
-        Ty::Int | Ty::Bool | Ty::None => return,
+        Ty::Int | Ty::Bool | Ty::None | Ty::Vector(_, _) => return,
         _ => {}
     }
     if !set.insert(ty.clone()) {
@@ -655,7 +671,7 @@ fn collect_ty(ty: &Ty, defs: TypeDefs<'_>, set: &mut HashSet<Ty>) {
                 }
             }
         }
-        Ty::Int | Ty::Bool | Ty::Str | Ty::None => {}
+        Ty::Int | Ty::Bool | Ty::Str | Ty::None | Ty::Vector(_, _) => {}
         Ty::Param(name) => unreachable!("type parameter `{name}` escaped monomorphization"),
     }
 }
@@ -678,7 +694,7 @@ fn order_type(
         return;
     }
     let deps: Vec<Ty> = match ty {
-        Ty::Int | Ty::Bool | Ty::None | Ty::List(_) | Ty::Str => Vec::new(),
+        Ty::Int | Ty::Bool | Ty::None | Ty::List(_) | Ty::Str | Ty::Vector(_, _) => Vec::new(),
         Ty::Param(name) => unreachable!("type parameter `{name}` escaped monomorphization"),
         Ty::Option(inner) => vec![(**inner).clone()],
         Ty::Result(ok, err) => vec![(**ok).clone(), (**err).clone()],
@@ -786,7 +802,7 @@ fn emit_type_defs(registry: &Registry, defs: TypeDefs<'_>, out: &mut Vec<NamedTy
                 debug_assert!(!name.is_empty());
                 out.push(NamedType::new(llvm_ty_name(ty), Type::Struct(fields)));
             }
-            Ty::Int | Ty::Bool | Ty::Str | Ty::None => {}
+            Ty::Int | Ty::Bool | Ty::Str | Ty::None | Ty::Vector(_, _) => {}
             Ty::Param(name) => unreachable!("type parameter `{name}` escaped monomorphization"),
         }
     }
@@ -838,7 +854,29 @@ impl HelperBuilder {
 }
 
 fn snake_type(ty: &Ty) -> ir::Type {
-    ir::Type::from(llvm_ty_name(ty))
+    match ty {
+        Ty::Vector(inner, lanes) => {
+            let elem = match inner.as_ref() {
+                Ty::Int => ir::Type::I64,
+                Ty::Bool => ir::Type::I1,
+                _ => unreachable!("resolver restricts vector element types"),
+            };
+            ir::Type::vector(*lanes, elem)
+        }
+        _ => ir::Type::from(llvm_ty_name(ty)),
+    }
+}
+
+fn vector_elem_ir_type(elem: &Ty) -> ir::Type {
+    match elem {
+        Ty::Int => ir::Type::I64,
+        Ty::Bool => ir::Type::I1,
+        _ => unreachable!("resolver restricts vector element types"),
+    }
+}
+
+fn vector_ir_type(elem: &Ty, lanes: u32) -> ir::Type {
+    ir::Type::vector(lanes, vector_elem_ir_type(elem))
 }
 
 fn emit_drop_helper(ty: &Ty, defs: TypeDefs<'_>, internal: bool) -> ir::Function {
@@ -1026,7 +1064,7 @@ fn emit_drop_helper(ty: &Ty, defs: TypeDefs<'_>, internal: bool) -> ir::Function
             b.begin(&done);
             b.ins(ir::Instruction::ret(ir::Type::Void, None));
         }
-        Ty::Int | Ty::Bool | Ty::None => {
+        Ty::Int | Ty::Bool | Ty::None | Ty::Vector(_, _) => {
             b.ins(ir::Instruction::ret(ir::Type::Void, None));
         }
         Ty::Param(name) => unreachable!("type parameter `{name}` escaped monomorphization"),
@@ -1345,7 +1383,7 @@ fn emit_clone_helper(ty: &Ty, defs: TypeDefs<'_>, internal: bool) -> ir::Functio
                 Some(Value::from(result)),
             ));
         }
-        Ty::Int | Ty::Bool | Ty::None => {
+        Ty::Int | Ty::Bool | Ty::None | Ty::Vector(_, _) => {
             b.ins(ir::Instruction::ret(
                 ty_ll.clone(),
                 Some(Value::local("%v")),
@@ -1452,6 +1490,7 @@ fn ty_key(ty: &Ty) -> String {
         Ty::List(inner) => format!("L_{}", ty_key(inner)),
         Ty::Option(inner) => format!("O_{}", ty_key(inner)),
         Ty::Result(ok, err) => format!("R_{}_{}", ty_key(ok), ty_key(err)),
+        Ty::Vector(inner, lanes) => format!("V{lanes}_{}", ty_key(inner)),
         Ty::Struct(name) => format!("S_{name}"),
         Ty::Enum(name) => format!("E_{name}"),
         Ty::Param(name) => unreachable!("type parameter `{name}` escaped monomorphization"),
@@ -1475,6 +1514,14 @@ fn llvm_ty_name(ty: &Ty) -> String {
         Ty::Result(_, _) => {
             let key = ty_key(ty);
             format!("%T.R_{}", key.strip_prefix("R_").unwrap_or(&key))
+        }
+        Ty::Vector(inner, lanes) => {
+            let elem = match inner.as_ref() {
+                Ty::Int => "i64",
+                Ty::Bool => "i1",
+                _ => unreachable!("resolver restricts vector element types"),
+            };
+            format!("<{lanes} x {elem}>")
         }
         Ty::Struct(name) => format!("%T.S_{name}"),
         Ty::Enum(name) => format!("%T.E_{name}"),
@@ -1510,6 +1557,9 @@ struct Codegen<'a> {
     label_counter: u64,
     temp_counter: u64,
     cabi_slot_next: usize,
+    /// Vector with-overflow intrinsics used in this module (D114); declared
+    /// only when used so default IR snapshots stay unchanged.
+    vector_ovf_intrinsics: Vec<(String, u32)>,
     loops: std::cell::RefCell<Vec<LoopTargets>>,
 }
 
@@ -4616,6 +4666,434 @@ impl Codegen<'_> {
         }
     }
 
+    fn intern_vector_ovf(&mut self, intrinsic: &str, lanes: u32) {
+        if !self
+            .vector_ovf_intrinsics
+            .iter()
+            .any(|(name, n)| name == intrinsic && *n == lanes)
+        {
+            self.vector_ovf_intrinsics
+                .push((intrinsic.to_string(), lanes));
+        }
+    }
+
+    fn emit_vector_splat_scalar(&mut self, elem: &Ty, lanes: u32, scalar: Value) -> String {
+        let elem_ll = vector_elem_ir_type(elem);
+        let vec_ty = vector_ir_type(elem, lanes);
+        let mut current = Value::Undef;
+        for lane in 0..lanes {
+            let next = self.new_temp();
+            self.ins(Instruction::insert_element(
+                next.clone(),
+                vec_ty.clone(),
+                current,
+                elem_ll.clone(),
+                scalar.clone(),
+                lane,
+            ));
+            current = Value::from(next);
+        }
+        current.to_string()
+    }
+
+    fn emit_vector_literal(
+        &mut self,
+        elem: &Ty,
+        lanes: u32,
+        elems: &[Operand],
+        function: &mir::Function,
+    ) -> Val {
+        let elem_ll = vector_elem_ir_type(elem);
+        let vec_ty = vector_ir_type(elem, lanes);
+        let mut current = Value::Undef;
+        for (lane, elem_operand) in elems.iter().enumerate() {
+            let lane_val = self.emit_operand(elem_operand, function);
+            let next = self.new_temp();
+            self.ins(Instruction::insert_element(
+                next.clone(),
+                vec_ty.clone(),
+                current,
+                elem_ll.clone(),
+                Value::from(lane_val.value),
+                lane as u32,
+            ));
+            current = Value::from(next);
+        }
+        Val {
+            ty: Ty::Vector(Box::new(elem.clone()), lanes),
+            value: current.to_string(),
+        }
+    }
+
+    fn emit_vector_bounds_check(&mut self, index: &str, lanes: u32, span: Span) {
+        let ok = self.new_temp();
+        self.ins(Instruction::icmp(
+            ok.clone(),
+            CmpPred::Ult,
+            Type::I64,
+            Value::from(index.to_string()),
+            Value::from(format!("{lanes}")),
+        ));
+        let trap_label = self.new_label("lane_trap");
+        let ok_label = self.new_label("lane_ok");
+        self.ins(Instruction::cond_br(
+            Value::from(ok),
+            ok_label.clone(),
+            trap_label.clone(),
+        ));
+        self.begin_block(&trap_label);
+        self.emit_trap(TrapKind::LaneOutOfBounds, span);
+        self.ins(Instruction::Unreachable);
+        self.begin_block(&ok_label);
+    }
+
+    fn emit_vector_binary_vals(
+        &mut self,
+        op: BinOp,
+        lhs_val: &Val,
+        rhs_val: &Val,
+        span: Span,
+        elem: &Ty,
+        lanes: u32,
+    ) -> Val {
+        let vec_ty = vector_ir_type(elem, lanes);
+        match elem {
+            Ty::Int => match op {
+                BinOp::Add | BinOp::Sub | BinOp::Mul => {
+                    let (intrinsic, kind) = match op {
+                        BinOp::Add => ("sadd", TrapKind::OverflowAdd),
+                        BinOp::Sub => ("ssub", TrapKind::OverflowSub),
+                        BinOp::Mul => ("smul", TrapKind::OverflowMul),
+                        _ => unreachable!(),
+                    };
+                    self.intern_vector_ovf(intrinsic, lanes);
+                    let mask_ty = Type::vector(lanes, Type::I1);
+                    let pair_ty = Type::Struct(vec![vec_ty.clone(), mask_ty.clone()]);
+                    let pair = self.new_temp();
+                    self.ins(Instruction::call(
+                        Some(pair.clone()),
+                        RetType::plain(pair_ty.clone()),
+                        Value::global(format!("@llvm.{intrinsic}.with.overflow.v{lanes}i64")),
+                        vec![
+                            ir::CallArg::new(vec_ty.clone(), Value::from(lhs_val.value.clone())),
+                            ir::CallArg::new(vec_ty.clone(), Value::from(rhs_val.value.clone())),
+                        ],
+                    ));
+                    let result = self.new_temp();
+                    self.ins(Instruction::extract_value(
+                        result.clone(),
+                        pair_ty.clone(),
+                        Value::from(pair.clone()),
+                        0,
+                    ));
+                    let mask = self.new_temp();
+                    self.ins(Instruction::extract_value(
+                        mask.clone(),
+                        pair_ty.clone(),
+                        Value::from(pair.clone()),
+                        1,
+                    ));
+                    let mut acc = self.new_temp();
+                    self.ins(Instruction::extract_element(
+                        acc.clone(),
+                        mask_ty.clone(),
+                        Value::from(mask.clone()),
+                        0,
+                    ));
+                    for lane in 1..lanes {
+                        let bit = self.new_temp();
+                        self.ins(Instruction::extract_element(
+                            bit.clone(),
+                            mask_ty.clone(),
+                            Value::from(mask.clone()),
+                            lane,
+                        ));
+                        let next = self.new_temp();
+                        self.ins(Instruction::binary(
+                            next.clone(),
+                            BinaryOp::Or,
+                            Type::I1,
+                            Value::from(acc.clone()),
+                            Value::from(bit),
+                        ));
+                        acc = next;
+                    }
+                    let trap_label = self.new_label("vec_ovf");
+                    let ok_label = self.new_label("vec_ok");
+                    self.ins(Instruction::cond_br(
+                        Value::from(acc),
+                        trap_label.clone(),
+                        ok_label.clone(),
+                    ));
+                    self.begin_block(&trap_label);
+                    self.emit_trap(kind, span);
+                    self.ins(Instruction::Unreachable);
+                    self.begin_block(&ok_label);
+                    Val {
+                        ty: Ty::Vector(Box::new(Ty::Int), lanes),
+                        value: result,
+                    }
+                }
+                BinOp::Div | BinOp::Mod => {
+                    let is_mod = op == BinOp::Mod;
+                    let (zero_kind, overflow_kind, instruction) = if is_mod {
+                        (TrapKind::RemByZero, TrapKind::OverflowRem, BinaryOp::SRem)
+                    } else {
+                        (TrapKind::DivByZero, TrapKind::OverflowDiv, BinaryOp::SDiv)
+                    };
+                    let mut current = Value::Undef;
+                    for lane in 0..lanes {
+                        let a = self.new_temp();
+                        self.ins(Instruction::extract_element(
+                            a.clone(),
+                            vec_ty.clone(),
+                            Value::from(lhs_val.value.clone()),
+                            lane,
+                        ));
+                        let b = self.new_temp();
+                        self.ins(Instruction::extract_element(
+                            b.clone(),
+                            vec_ty.clone(),
+                            Value::from(rhs_val.value.clone()),
+                            lane,
+                        ));
+                        let is_zero = self.new_temp();
+                        self.ins(Instruction::icmp(
+                            is_zero.clone(),
+                            CmpPred::Eq,
+                            Type::I64,
+                            Value::from(b.clone()),
+                            Value::from("0"),
+                        ));
+                        let zero_label = self.new_label("lane_zero");
+                        let check_label = self.new_label("lane_check");
+                        self.ins(Instruction::cond_br(
+                            Value::from(is_zero),
+                            zero_label.clone(),
+                            check_label.clone(),
+                        ));
+                        self.begin_block(&zero_label);
+                        self.emit_trap(zero_kind, span);
+                        self.ins(Instruction::Unreachable);
+                        self.begin_block(&check_label);
+                        let lhs_is_min = self.new_temp();
+                        self.ins(Instruction::icmp(
+                            lhs_is_min.clone(),
+                            CmpPred::Eq,
+                            Type::I64,
+                            Value::from(a.clone()),
+                            Value::from(INT64_MIN),
+                        ));
+                        let rhs_is_neg_one = self.new_temp();
+                        self.ins(Instruction::icmp(
+                            rhs_is_neg_one.clone(),
+                            CmpPred::Eq,
+                            Type::I64,
+                            Value::from(b.clone()),
+                            Value::from("-1"),
+                        ));
+                        let is_overflow = self.new_temp();
+                        self.ins(Instruction::binary(
+                            is_overflow.clone(),
+                            BinaryOp::And,
+                            Type::I1,
+                            Value::from(lhs_is_min),
+                            Value::from(rhs_is_neg_one),
+                        ));
+                        let overflow_label = self.new_label("lane_overflow");
+                        let calc_label = self.new_label("lane_calc");
+                        self.ins(Instruction::cond_br(
+                            Value::from(is_overflow),
+                            overflow_label.clone(),
+                            calc_label.clone(),
+                        ));
+                        self.begin_block(&overflow_label);
+                        self.emit_trap(overflow_kind, span);
+                        self.ins(Instruction::Unreachable);
+                        self.begin_block(&calc_label);
+                        let quotient = self.new_temp();
+                        self.ins(Instruction::binary(
+                            quotient.clone(),
+                            instruction,
+                            Type::I64,
+                            Value::from(a),
+                            Value::from(b),
+                        ));
+                        let next = self.new_temp();
+                        self.ins(Instruction::insert_element(
+                            next.clone(),
+                            vec_ty.clone(),
+                            current,
+                            Type::I64,
+                            Value::from(quotient),
+                            lane,
+                        ));
+                        current = Value::from(next);
+                    }
+                    Val {
+                        ty: Ty::Vector(Box::new(Ty::Int), lanes),
+                        value: current.to_string(),
+                    }
+                }
+                BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => {
+                    let predicate = match op {
+                        BinOp::Lt => CmpPred::Slt,
+                        BinOp::Le => CmpPred::Sle,
+                        BinOp::Gt => CmpPred::Sgt,
+                        BinOp::Ge => CmpPred::Sge,
+                        _ => unreachable!(),
+                    };
+                    let temp = self.new_temp();
+                    self.ins(Instruction::icmp(
+                        temp.clone(),
+                        predicate,
+                        vec_ty,
+                        Value::from(lhs_val.value.clone()),
+                        Value::from(rhs_val.value.clone()),
+                    ));
+                    Val {
+                        ty: Ty::Vector(Box::new(Ty::Bool), lanes),
+                        value: temp,
+                    }
+                }
+                BinOp::Eq | BinOp::Ne => {
+                    let predicate = if op == BinOp::Eq {
+                        CmpPred::Eq
+                    } else {
+                        CmpPred::Ne
+                    };
+                    let temp = self.new_temp();
+                    self.ins(Instruction::icmp(
+                        temp.clone(),
+                        predicate,
+                        vec_ty,
+                        Value::from(lhs_val.value.clone()),
+                        Value::from(rhs_val.value.clone()),
+                    ));
+                    Val {
+                        ty: Ty::Vector(Box::new(Ty::Bool), lanes),
+                        value: temp,
+                    }
+                }
+                BinOp::And | BinOp::Or => unreachable!("bool ops dispatch on bool vectors"),
+            },
+            Ty::Bool => match op {
+                BinOp::And | BinOp::Or => {
+                    let binary_op = if op == BinOp::And {
+                        BinaryOp::And
+                    } else {
+                        BinaryOp::Or
+                    };
+                    let temp = self.new_temp();
+                    self.ins(Instruction::binary(
+                        temp.clone(),
+                        binary_op,
+                        vec_ty,
+                        Value::from(lhs_val.value.clone()),
+                        Value::from(rhs_val.value.clone()),
+                    ));
+                    Val {
+                        ty: Ty::Vector(Box::new(Ty::Bool), lanes),
+                        value: temp,
+                    }
+                }
+                BinOp::Eq | BinOp::Ne => {
+                    let predicate = if op == BinOp::Eq {
+                        CmpPred::Eq
+                    } else {
+                        CmpPred::Ne
+                    };
+                    let temp = self.new_temp();
+                    self.ins(Instruction::icmp(
+                        temp.clone(),
+                        predicate,
+                        vec_ty,
+                        Value::from(lhs_val.value.clone()),
+                        Value::from(rhs_val.value.clone()),
+                    ));
+                    Val {
+                        ty: Ty::Vector(Box::new(Ty::Bool), lanes),
+                        value: temp,
+                    }
+                }
+                _ => unreachable!("resolver restricts Bool vector operators"),
+            },
+            _ => unreachable!("resolver restricts vector element types"),
+        }
+    }
+
+    fn emit_vector_any_all(&mut self, mask: &str, lanes: u32, is_any: bool) -> Val {
+        let mask_ty = Type::vector(lanes, Type::I1);
+        let mut acc = self.new_temp();
+        self.ins(Instruction::extract_element(
+            acc.clone(),
+            mask_ty.clone(),
+            Value::from(mask.to_string()),
+            0,
+        ));
+        let op = if is_any { BinaryOp::Or } else { BinaryOp::And };
+        for lane in 1..lanes {
+            let bit = self.new_temp();
+            self.ins(Instruction::extract_element(
+                bit.clone(),
+                mask_ty.clone(),
+                Value::from(mask.to_string()),
+                lane,
+            ));
+            let next = self.new_temp();
+            self.ins(Instruction::binary(
+                next.clone(),
+                op,
+                Type::I1,
+                Value::from(acc.clone()),
+                Value::from(bit),
+            ));
+            acc = next;
+        }
+        Val {
+            ty: Ty::Bool,
+            value: acc,
+        }
+    }
+
+    fn emit_vector_reduce_add(&mut self, vector: &str, lanes: u32, span: Span) -> Val {
+        let vec_ty = Type::vector(lanes, Type::I64);
+        let mut total = self.new_temp();
+        self.ins(Instruction::extract_element(
+            total.clone(),
+            vec_ty.clone(),
+            Value::from(vector.to_string()),
+            0,
+        ));
+        for lane in 1..lanes {
+            let lane_val = self.new_temp();
+            self.ins(Instruction::extract_element(
+                lane_val.clone(),
+                vec_ty.clone(),
+                Value::from(vector.to_string()),
+                lane,
+            ));
+            let sum = self.emit_checked_arith(
+                "sadd",
+                &Val {
+                    ty: Ty::Int,
+                    value: total,
+                },
+                &Val {
+                    ty: Ty::Int,
+                    value: lane_val,
+                },
+                TrapKind::OverflowAdd,
+                span,
+            );
+            total = sum.value;
+        }
+        Val {
+            ty: Ty::Int,
+            value: total,
+        }
+    }
+
     fn emit_rvalue(&mut self, rv: &RValue, function: &mir::Function) -> Option<Val> {
         match rv {
             RValue::Copy(operand) => Some(self.emit_operand(operand, function)),
@@ -4631,6 +5109,67 @@ impl Codegen<'_> {
             }
             RValue::Unary { op, operand, span } => {
                 let inner = self.emit_operand(operand, function);
+                if let Ty::Vector(elem, lanes) = inner.ty.clone() {
+                    match (op, elem.as_ref()) {
+                        (UnaryOp::Not, Ty::Bool) => {
+                            let true_vec =
+                                self.emit_vector_splat_scalar(&Ty::Bool, lanes, Value::Bool(true));
+                            let temp = self.new_temp();
+                            self.ins(Instruction::binary(
+                                temp.clone(),
+                                BinaryOp::Xor,
+                                vector_ir_type(&Ty::Bool, lanes),
+                                Value::from(inner.value.clone()),
+                                Value::from(true_vec),
+                            ));
+                            return Some(Val {
+                                ty: Ty::Vector(Box::new(Ty::Bool), lanes),
+                                value: temp,
+                            });
+                        }
+                        (UnaryOp::Neg, Ty::Int) => {
+                            let vec_ty = vector_ir_type(&Ty::Int, lanes);
+                            let mut current = Value::Undef;
+                            for lane in 0..lanes {
+                                let lane_val = self.new_temp();
+                                self.ins(Instruction::extract_element(
+                                    lane_val.clone(),
+                                    vec_ty.clone(),
+                                    Value::from(inner.value.clone()),
+                                    lane,
+                                ));
+                                let negated = self.emit_checked_arith(
+                                    "ssub",
+                                    &Val {
+                                        ty: Ty::Int,
+                                        value: "0".to_string(),
+                                    },
+                                    &Val {
+                                        ty: Ty::Int,
+                                        value: lane_val,
+                                    },
+                                    TrapKind::OverflowNeg,
+                                    *span,
+                                );
+                                let next = self.new_temp();
+                                self.ins(Instruction::insert_element(
+                                    next.clone(),
+                                    vec_ty.clone(),
+                                    current,
+                                    Type::I64,
+                                    Value::from(negated.value),
+                                    lane,
+                                ));
+                                current = Value::from(next);
+                            }
+                            return Some(Val {
+                                ty: Ty::Vector(Box::new(Ty::Int), lanes),
+                                value: current.to_string(),
+                            });
+                        }
+                        _ => unreachable!("resolver restricts vector unary operators"),
+                    }
+                }
                 match op {
                     UnaryOp::Not => {
                         let temp = self.new_temp();
@@ -4665,6 +5204,126 @@ impl Codegen<'_> {
                 span,
                 ty,
             } => Some(self.emit_binary(*op, lhs, rhs, *span, ty, function)),
+            RValue::VectorLit {
+                elem_ty,
+                lanes,
+                elems,
+            } => Some(self.emit_vector_literal(elem_ty, *lanes, elems, function)),
+            RValue::VectorSplat {
+                elem_ty,
+                lanes,
+                value,
+            } => {
+                let scalar = self.emit_operand(value, function);
+                let result =
+                    self.emit_vector_splat_scalar(elem_ty, *lanes, Value::from(scalar.value));
+                Some(Val {
+                    ty: Ty::Vector(Box::new(elem_ty.clone()), *lanes),
+                    value: result,
+                })
+            }
+            RValue::LaneExtract {
+                vector,
+                index,
+                elem_ty,
+                lanes,
+                span,
+            } => {
+                let vector_val = self.emit_operand(vector, function);
+                let index_val = self.emit_operand(index, function);
+                self.emit_vector_bounds_check(&index_val.value, *lanes, *span);
+                let index_32 = self.new_temp();
+                self.ins(Instruction::trunc(
+                    index_32.clone(),
+                    Type::I64,
+                    Value::from(index_val.value.clone()),
+                    Type::I32,
+                ));
+                let lane = self.new_temp();
+                self.ins(Instruction::extract_element_dynamic(
+                    lane.clone(),
+                    vector_ir_type(elem_ty, *lanes),
+                    Value::from(vector_val.value.clone()),
+                    Value::from(index_32),
+                ));
+                Some(Val {
+                    ty: elem_ty.clone(),
+                    value: lane,
+                })
+            }
+            RValue::LaneInsert {
+                vector,
+                index,
+                value,
+                elem_ty,
+                lanes,
+                span,
+            } => {
+                let vector_val = self.emit_operand(vector, function);
+                let index_val = self.emit_operand(index, function);
+                let value_val = self.emit_operand(value, function);
+                self.emit_vector_bounds_check(&index_val.value, *lanes, *span);
+                let index_32 = self.new_temp();
+                self.ins(Instruction::trunc(
+                    index_32.clone(),
+                    Type::I64,
+                    Value::from(index_val.value.clone()),
+                    Type::I32,
+                ));
+                let result = self.new_temp();
+                self.ins(Instruction::insert_element_dynamic(
+                    result.clone(),
+                    vector_ir_type(elem_ty, *lanes),
+                    Value::from(vector_val.value.clone()),
+                    vector_elem_ir_type(elem_ty),
+                    Value::from(value_val.value.clone()),
+                    Value::from(index_32),
+                ));
+                Some(Val {
+                    ty: Ty::Vector(Box::new(elem_ty.clone()), *lanes),
+                    value: result,
+                })
+            }
+            RValue::VectorSelect {
+                mask,
+                if_true,
+                if_false,
+                elem_ty,
+                lanes,
+            } => {
+                let mask_val = self.emit_operand(mask, function);
+                let true_val = self.emit_operand(if_true, function);
+                let false_val = self.emit_operand(if_false, function);
+                let result = self.new_temp();
+                self.ins(Instruction::select_typed(
+                    result.clone(),
+                    Type::vector(*lanes, Type::I1),
+                    Value::from(mask_val.value.clone()),
+                    vector_ir_type(elem_ty, *lanes),
+                    Value::from(true_val.value.clone()),
+                    Value::from(false_val.value.clone()),
+                ));
+                Some(Val {
+                    ty: Ty::Vector(Box::new(elem_ty.clone()), *lanes),
+                    value: result,
+                })
+            }
+            RValue::VectorAny { mask, lanes } => {
+                let mask_val = self.emit_operand(mask, function);
+                Some(self.emit_vector_any_all(&mask_val.value, *lanes, true))
+            }
+            RValue::VectorAll { mask, lanes } => {
+                let mask_val = self.emit_operand(mask, function);
+                Some(self.emit_vector_any_all(&mask_val.value, *lanes, false))
+            }
+            RValue::VectorReduceAdd {
+                vector,
+                lanes,
+                span,
+            } => {
+                let vector_val = self.emit_operand(vector, function);
+                Some(self.emit_vector_reduce_add(&vector_val.value, *lanes, *span))
+            }
             RValue::Call {
                 callee,
                 args,
@@ -4806,6 +5465,9 @@ impl Codegen<'_> {
         span: Span,
         ty: &Ty,
     ) -> Val {
+        if let Ty::Vector(elem, lanes) = &lhs_val.ty {
+            return self.emit_vector_binary_vals(op, lhs_val, rhs_val, span, elem, *lanes);
+        }
         match op {
             BinOp::Add => {
                 if *ty == Ty::Str {
@@ -5525,6 +6187,15 @@ impl Codegen<'_> {
         function: &mir::Function,
     ) -> Option<Val> {
         match callee {
+            Callee::VectorSplat
+            | Callee::VectorLane
+            | Callee::VectorWithLane
+            | Callee::VectorSelect
+            | Callee::VectorAny
+            | Callee::VectorAll
+            | Callee::VectorReduceAdd => {
+                unreachable!("vector builtins lower to dedicated MIR rvalues")
+            }
             Callee::Print | Callee::Len => {
                 // These are lowered to RValue::Print/Len directly; keep a
                 // defensive fallback.

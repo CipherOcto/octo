@@ -285,7 +285,7 @@ impl<'a> Lowerer<'a> {
                 self.lowered_from_temp(temp, &ty)
             }
             ExprKind::Binary { op, lhs, rhs } => {
-                if matches!(op, BinOp::And | BinOp::Or) {
+                if matches!(op, BinOp::And | BinOp::Or) && expr.ty == Ty::Bool {
                     return self.lower_short_circuit(*op, lhs, rhs, expr, out);
                 }
                 let lhs_lowered = self.lower_expr(lhs, out);
@@ -375,6 +375,24 @@ impl<'a> Lowerer<'a> {
                 self.lowered_from_temp(temp, &ty)
             }
             ExprKind::ListLit(items) => {
+                if let Ty::Vector(elem_ty, lanes) = &expr.ty {
+                    let mut elems = Vec::with_capacity(items.len());
+                    for item in items {
+                        let lowered = self.lower_expr(item, out);
+                        elems.push(self.into_copy(lowered));
+                    }
+                    let ty = expr.ty.clone();
+                    let temp = self.scoped_temp(ty.clone(), span);
+                    out.push(Stmt::Assign {
+                        local: temp,
+                        value: RValue::VectorLit {
+                            elem_ty: (**elem_ty).clone(),
+                            lanes: *lanes,
+                            elems,
+                        },
+                    });
+                    return self.lowered_from_temp(temp, &ty);
+                }
                 let elem_ty = match &expr.ty {
                     Ty::List(inner) => (**inner).clone(),
                     _ => Ty::Int,
@@ -522,6 +540,125 @@ impl<'a> Lowerer<'a> {
                     value: RValue::Len { operand },
                 });
                 Lowered::Copy(Operand::Local(temp))
+            }
+            Callee::VectorSplat => {
+                let lowered = self.lower_expr(&args[0], out);
+                let value = self.as_operand(lowered);
+                let Ty::Vector(elem_ty, lanes) = expr.ty.clone() else {
+                    unreachable!("resolver types Vector.splat")
+                };
+                let temp = self.scoped_temp(expr.ty.clone(), expr.span);
+                out.push(Stmt::Assign {
+                    local: temp,
+                    value: RValue::VectorSplat {
+                        elem_ty: (*elem_ty).clone(),
+                        lanes,
+                        value,
+                    },
+                });
+                self.lowered_from_temp(temp, &expr.ty)
+            }
+            Callee::VectorLane => {
+                let receiver = self.lower_expr(&args[0], out);
+                let vector = self.as_operand(receiver);
+                let index_lowered = self.lower_expr(&args[1], out);
+                let index = self.as_operand(index_lowered);
+                let Ty::Vector(elem_ty, lanes) = args[0].ty.clone() else {
+                    unreachable!("resolver types vector methods")
+                };
+                let temp = self.scoped_temp(expr.ty.clone(), expr.span);
+                out.push(Stmt::Assign {
+                    local: temp,
+                    value: RValue::LaneExtract {
+                        vector,
+                        index,
+                        elem_ty: (*elem_ty).clone(),
+                        lanes,
+                        span: expr.span,
+                    },
+                });
+                self.lowered_from_temp(temp, &expr.ty)
+            }
+            Callee::VectorWithLane => {
+                let receiver = self.lower_expr(&args[0], out);
+                let vector = self.as_operand(receiver);
+                let index_lowered = self.lower_expr(&args[1], out);
+                let index = self.as_operand(index_lowered);
+                let value_lowered = self.lower_expr(&args[2], out);
+                let value = self.as_operand(value_lowered);
+                let Ty::Vector(elem_ty, lanes) = args[0].ty.clone() else {
+                    unreachable!("resolver types vector methods")
+                };
+                let temp = self.scoped_temp(expr.ty.clone(), expr.span);
+                out.push(Stmt::Assign {
+                    local: temp,
+                    value: RValue::LaneInsert {
+                        vector,
+                        index,
+                        value,
+                        elem_ty: (*elem_ty).clone(),
+                        lanes,
+                        span: expr.span,
+                    },
+                });
+                self.lowered_from_temp(temp, &expr.ty)
+            }
+            Callee::VectorSelect => {
+                let mask_lowered = self.lower_expr(&args[0], out);
+                let mask = self.as_operand(mask_lowered);
+                let true_lowered = self.lower_expr(&args[1], out);
+                let if_true = self.as_operand(true_lowered);
+                let false_lowered = self.lower_expr(&args[2], out);
+                let if_false = self.as_operand(false_lowered);
+                let Ty::Vector(elem_ty, lanes) = expr.ty.clone() else {
+                    unreachable!("resolver types vector select")
+                };
+                let temp = self.scoped_temp(expr.ty.clone(), expr.span);
+                out.push(Stmt::Assign {
+                    local: temp,
+                    value: RValue::VectorSelect {
+                        mask,
+                        if_true,
+                        if_false,
+                        elem_ty: (*elem_ty).clone(),
+                        lanes,
+                    },
+                });
+                self.lowered_from_temp(temp, &expr.ty)
+            }
+            Callee::VectorAny | Callee::VectorAll => {
+                let mask_lowered = self.lower_expr(&args[0], out);
+                let mask = self.as_operand(mask_lowered);
+                let Ty::Vector(_, lanes) = args[0].ty.clone() else {
+                    unreachable!("resolver types vector mask methods")
+                };
+                let temp = self.scoped_temp(expr.ty.clone(), expr.span);
+                out.push(Stmt::Assign {
+                    local: temp,
+                    value: if matches!(callee, Callee::VectorAny) {
+                        RValue::VectorAny { mask, lanes }
+                    } else {
+                        RValue::VectorAll { mask, lanes }
+                    },
+                });
+                self.lowered_from_temp(temp, &expr.ty)
+            }
+            Callee::VectorReduceAdd => {
+                let vector_lowered = self.lower_expr(&args[0], out);
+                let vector = self.as_operand(vector_lowered);
+                let Ty::Vector(_, lanes) = args[0].ty.clone() else {
+                    unreachable!("resolver types reduce_add")
+                };
+                let temp = self.scoped_temp(expr.ty.clone(), expr.span);
+                out.push(Stmt::Assign {
+                    local: temp,
+                    value: RValue::VectorReduceAdd {
+                        vector,
+                        lanes,
+                        span: expr.span,
+                    },
+                });
+                self.lowered_from_temp(temp, &expr.ty)
             }
             Callee::Extern(extern_id) => {
                 let extern_fn = &self.program.externs[*extern_id as usize];

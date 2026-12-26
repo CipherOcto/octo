@@ -1,0 +1,8 @@
+def main():
+    a: Vector[Int, 4] = [1, 2, 3, 4]
+    b: Vector[Int, 2] = [1, 2]
+    c: Vector[Int, 4] = a + b
+    m: Vector[Bool, 4] = a < a
+    e: Vector[Bool, 4] = m + m
+    f: Bool = a < 1
+    return

@@ -166,7 +166,9 @@ fn exposed_private_type(ty: &Ty, type_info: &HashMap<String, TypeInfo>) -> Optio
             .get(name)
             .filter(|info| !info.public)
             .map(|_| name.clone()),
-        Ty::List(inner) | Ty::Option(inner) => exposed_private_type(inner, type_info),
+        Ty::List(inner) | Ty::Option(inner) | Ty::Vector(inner, _) => {
+            exposed_private_type(inner, type_info)
+        }
         Ty::Result(ok, err) => {
             exposed_private_type(ok, type_info).or_else(|| exposed_private_type(err, type_info))
         }
@@ -676,7 +678,7 @@ pub fn resolve_modules(
 
     let reserved: HashSet<&str> = [
         "print", "len", "Some", "None", "Ok", "Err", "Int", "Bool", "Str", "List", "Option",
-        "Result",
+        "Result", "Vector",
     ]
     .into_iter()
     .collect();
@@ -2848,7 +2850,7 @@ impl<'a> FnCtx<'a> {
                         span: *op_span,
                     }));
                 }
-                let value_hir = self.resolve_expr(value, None)?;
+                let value_hir = self.resolve_expr(value, Some(&target_ty))?;
                 if value_hir.ty == Ty::None {
                     self.diags.push(
                         Diagnostic::new(
@@ -3642,6 +3644,14 @@ impl<'a> FnCtx<'a> {
                             .with_hint(format!("call it with `{name}(...)`")),
                     );
                     None
+                } else if name == "Vector" {
+                    self.diags.push(
+                        Diagnostic::new(Code::Type, *span, "type `Vector` is not a value")
+                            .with_hint(
+                                "write `Vector[T, N]` as a type or `Vector.splat(x)` to build one",
+                            ),
+                    );
+                    None
                 } else if self.by_name.contains_key(name) || self.extern_by_name.contains_key(name)
                 {
                     self.diags.push(
@@ -3724,6 +3734,42 @@ impl<'a> FnCtx<'a> {
                     );
                     return None;
                 }
+                if let Ty::Vector(elem, _) = &inner.ty {
+                    let supported = matches!(
+                        (op, elem.as_ref()),
+                        (UnaryOp::Neg, Ty::Int) | (UnaryOp::Not, Ty::Bool)
+                    );
+                    let symbol = match op {
+                        UnaryOp::Neg => "-",
+                        UnaryOp::Not => "not",
+                    };
+                    if !supported {
+                        self.diags.push(
+                            Diagnostic::new(
+                                Code::Type,
+                                *op_span,
+                                format!(
+                                    "unary `{symbol}` is not defined for `{}`",
+                                    inner.ty.display()
+                                ),
+                            )
+                            .with_hint(match op {
+                                UnaryOp::Neg => "unary `-` requires `Vector[Int, N]`",
+                                UnaryOp::Not => "`not` requires `Vector[Bool, N]`",
+                            }),
+                        );
+                        return None;
+                    }
+                    let ty = inner.ty.clone();
+                    return Some(hir::Expr {
+                        kind: hir::ExprKind::Unary {
+                            op,
+                            expr: Box::new(inner),
+                        },
+                        ty,
+                        span: *op_span,
+                    });
+                }
                 if inner.ty != expected_inner {
                     let symbol = match op {
                         UnaryOp::Neg => "-",
@@ -3786,7 +3832,12 @@ impl<'a> FnCtx<'a> {
                         }
                     }
                 }
-                let rhs_hir = self.resolve_expr(rhs, None)?;
+                let rhs_expected = if matches!(lhs_hir.ty, Ty::Vector(_, _)) {
+                    Some(&lhs_hir.ty)
+                } else {
+                    None
+                };
+                let rhs_hir = self.resolve_expr(rhs, rhs_expected)?;
                 if let Some(result_ty) = builtin_binary_result(op, &lhs_hir.ty, &rhs_hir.ty) {
                     return Some(hir::Expr {
                         kind: hir::ExprKind::Binary {
@@ -3927,12 +3978,72 @@ impl<'a> FnCtx<'a> {
         }
     }
 
+    fn resolve_vector_lit(
+        &mut self,
+        items: &[Expr],
+        elem_ty: Ty,
+        lanes: u32,
+        span: Span,
+    ) -> Option<hir::Expr> {
+        let vector_ty = Ty::Vector(Box::new(elem_ty.clone()), lanes);
+        let mut lowered = Vec::with_capacity(items.len());
+        let mut ok = items.len() == lanes as usize;
+        if !ok {
+            self.diags.push(
+                Diagnostic::new(
+                    Code::Type,
+                    span,
+                    format!(
+                        "vector literal for `{}` requires {lanes} element(s), found {}",
+                        vector_ty.display(),
+                        items.len()
+                    ),
+                )
+                .with_hint("provide exactly one element per lane"),
+            );
+        }
+        for item in items {
+            let Some(expr) = self.resolve_expr(item, Some(&elem_ty)) else {
+                ok = false;
+                continue;
+            };
+            if expr.ty != elem_ty {
+                self.diags.push(
+                    Diagnostic::new(
+                        Code::Type,
+                        expr.span,
+                        format!(
+                            "vector element has type `{}`, expected `{}`",
+                            expr.ty.display(),
+                            elem_ty.display()
+                        ),
+                    )
+                    .with_hint("all vector lanes must have the same element type"),
+                );
+                ok = false;
+                continue;
+            }
+            lowered.push(expr);
+        }
+        if !ok {
+            return None;
+        }
+        Some(hir::Expr {
+            kind: hir::ExprKind::ListLit(lowered),
+            ty: vector_ty,
+            span,
+        })
+    }
+
     fn resolve_list_lit(
         &mut self,
         items: &[Expr],
         span: Span,
         expected: Option<&Ty>,
     ) -> Option<hir::Expr> {
+        if let Some(Ty::Vector(elem, lanes)) = expected {
+            return self.resolve_vector_lit(items, (**elem).clone(), *lanes, span);
+        }
         let expected_elem = match expected {
             Some(Ty::List(inner)) => Some((**inner).clone()),
             _ => None,
@@ -4520,6 +4631,408 @@ impl<'a> FnCtx<'a> {
         })
     }
 
+    fn resolve_vector_select_arg(&mut self, expr: &Expr, lanes: u32) -> Option<hir::Expr> {
+        match expr {
+            Expr::ListLit { items, span } => {
+                if items.is_empty() {
+                    self.diags.push(
+                        Diagnostic::new(
+                            Code::Type,
+                            *span,
+                            format!("vector literal requires {lanes} element(s), found 0"),
+                        )
+                        .with_hint("provide exactly one element per lane"),
+                    );
+                    return None;
+                }
+                let first = self.resolve_expr(&items[0], None)?;
+                let elem = first.ty.clone();
+                if !matches!(elem, Ty::Int | Ty::Bool) {
+                    self.diags.push(
+                        Diagnostic::new(
+                            Code::Type,
+                            first.span,
+                            format!(
+                                "vector element type must be Int or Bool, found `{}`",
+                                elem.display()
+                            ),
+                        )
+                        .with_hint("write `Vector[Int, 4]` or `Vector[Bool, 4]`"),
+                    );
+                    return None;
+                }
+                let mut ok = items.len() == lanes as usize;
+                if !ok {
+                    self.diags.push(
+                        Diagnostic::new(
+                            Code::Type,
+                            *span,
+                            format!(
+                                "vector literal for `Vector[{}, {}]` requires {lanes} element(s), found {}",
+                                elem.display(),
+                                lanes,
+                                items.len()
+                            ),
+                        )
+                        .with_hint("provide exactly one element per lane"),
+                    );
+                }
+                let mut lowered = vec![first];
+                for item in &items[1..] {
+                    let item_hir = self.resolve_expr(item, Some(&elem))?;
+                    if item_hir.ty != elem {
+                        self.diags.push(
+                            Diagnostic::new(
+                                Code::Type,
+                                item_hir.span,
+                                format!(
+                                    "vector element has type `{}`, expected `{}`",
+                                    item_hir.ty.display(),
+                                    elem.display()
+                                ),
+                            )
+                            .with_hint("all vector lanes must have the same element type"),
+                        );
+                        ok = false;
+                        continue;
+                    }
+                    lowered.push(item_hir);
+                }
+                if !ok {
+                    return None;
+                }
+                Some(hir::Expr {
+                    kind: hir::ExprKind::ListLit(lowered),
+                    ty: Ty::Vector(Box::new(elem), lanes),
+                    span: *span,
+                })
+            }
+            Expr::MethodCall {
+                receiver,
+                method,
+                args,
+                span,
+                ..
+            } if method == "splat"
+                && args.len() == 1
+                && matches!(receiver.as_ref(), Expr::Ident(name, _) if name == "Vector" && self.lookup(name).is_none()) =>
+            {
+                let arg = self.resolve_expr(&args[0], None)?;
+                let elem = arg.ty.clone();
+                if !matches!(elem, Ty::Int | Ty::Bool) {
+                    self.diags.push(
+                        Diagnostic::new(
+                            Code::Type,
+                            arg.span,
+                            format!(
+                                "vector element type must be Int or Bool, found `{}`",
+                                elem.display()
+                            ),
+                        )
+                        .with_hint("write `Vector[Int, 4]` or `Vector[Bool, 4]`"),
+                    );
+                    return None;
+                }
+                Some(hir::Expr {
+                    kind: hir::ExprKind::Call {
+                        callee: Callee::VectorSplat,
+                        args: vec![arg],
+                    },
+                    ty: Ty::Vector(Box::new(elem), lanes),
+                    span: *span,
+                })
+            }
+            _ => {
+                let hir = self.resolve_expr(expr, None)?;
+                let Ty::Vector(_, arg_lanes) = hir.ty else {
+                    self.diags.push(
+                        Diagnostic::new(
+                            Code::Type,
+                            hir.span,
+                            format!(
+                                "`select` arguments must be vectors, found `{}`",
+                                hir.ty.display()
+                            ),
+                        )
+                        .with_hint("pass two vectors with the same element type and lane count"),
+                    );
+                    return None;
+                };
+                if arg_lanes != lanes {
+                    self.diags.push(
+                        Diagnostic::new(
+                            Code::Type,
+                            hir.span,
+                            format!("`select` argument has {arg_lanes} lane(s), expected {lanes}"),
+                        )
+                        .with_hint("match the mask lane count"),
+                    );
+                    return None;
+                }
+                Some(hir)
+            }
+        }
+    }
+
+    fn resolve_vector_method(
+        &mut self,
+        receiver_hir: hir::Expr,
+        method: &str,
+        method_span: Span,
+        args: &[Expr],
+        span: Span,
+    ) -> Option<hir::Expr> {
+        let vector_ty = receiver_hir.ty.clone();
+        let Ty::Vector(elem, lanes) = vector_ty.clone() else {
+            unreachable!("caller checks vector receiver");
+        };
+        match method {
+            "lane" => {
+                if args.len() != 1 {
+                    for arg in args {
+                        let _ = self.resolve_expr(arg, None);
+                    }
+                    self.diags.push(
+                        Diagnostic::new(
+                            Code::Type,
+                            span,
+                            format!("method `lane` expects 1 argument, found {}", args.len()),
+                        )
+                        .with_hint("write `v.lane(i)`"),
+                    );
+                    return None;
+                }
+                let index = self.resolve_expr(&args[0], Some(&Ty::Int))?;
+                if index.ty != Ty::Int {
+                    self.diags.push(
+                        Diagnostic::new(
+                            Code::Type,
+                            index.span,
+                            format!("lane index must be Int, found `{}`", index.ty.display()),
+                        )
+                        .with_hint("use an Int lane index"),
+                    );
+                    return None;
+                }
+                Some(hir::Expr {
+                    kind: hir::ExprKind::Call {
+                        callee: Callee::VectorLane,
+                        args: vec![receiver_hir, index],
+                    },
+                    ty: (*elem).clone(),
+                    span,
+                })
+            }
+            "with_lane" => {
+                if args.len() != 2 {
+                    for arg in args {
+                        let _ = self.resolve_expr(arg, None);
+                    }
+                    self.diags.push(
+                        Diagnostic::new(
+                            Code::Type,
+                            span,
+                            format!(
+                                "method `with_lane` expects 2 arguments, found {}",
+                                args.len()
+                            ),
+                        )
+                        .with_hint("write `v.with_lane(i, x)`"),
+                    );
+                    return None;
+                }
+                let index = self.resolve_expr(&args[0], Some(&Ty::Int))?;
+                if index.ty != Ty::Int {
+                    self.diags.push(
+                        Diagnostic::new(
+                            Code::Type,
+                            index.span,
+                            format!("lane index must be Int, found `{}`", index.ty.display()),
+                        )
+                        .with_hint("use an Int lane index"),
+                    );
+                    return None;
+                }
+                let value = self.resolve_expr(&args[1], Some(elem.as_ref()))?;
+                if value.ty != *elem {
+                    self.diags.push(
+                        Diagnostic::new(
+                            Code::Type,
+                            value.span,
+                            format!(
+                                "lane value has type `{}`, expected `{}`",
+                                value.ty.display(),
+                                elem.display()
+                            ),
+                        )
+                        .with_hint("no implicit conversions"),
+                    );
+                    return None;
+                }
+                Some(hir::Expr {
+                    kind: hir::ExprKind::Call {
+                        callee: Callee::VectorWithLane,
+                        args: vec![receiver_hir, index, value],
+                    },
+                    ty: vector_ty,
+                    span,
+                })
+            }
+            "any" | "all" => {
+                if !args.is_empty() {
+                    for arg in args {
+                        let _ = self.resolve_expr(arg, None);
+                    }
+                    self.diags.push(
+                        Diagnostic::new(
+                            Code::Type,
+                            span,
+                            format!("method `{method}` takes no arguments, found {}", args.len()),
+                        )
+                        .with_hint(format!("write `v.{method}()`")),
+                    );
+                    return None;
+                }
+                if *elem != Ty::Bool {
+                    self.diags.push(
+                        Diagnostic::new(
+                            Code::Type,
+                            receiver_hir.span,
+                            format!(
+                                "method `{method}` requires `Vector[Bool, N]`, found `{}`",
+                                vector_ty.display()
+                            ),
+                        )
+                        .with_hint("call `any`/`all` on a Bool vector mask"),
+                    );
+                    return None;
+                }
+                Some(hir::Expr {
+                    kind: hir::ExprKind::Call {
+                        callee: if method == "any" {
+                            Callee::VectorAny
+                        } else {
+                            Callee::VectorAll
+                        },
+                        args: vec![receiver_hir],
+                    },
+                    ty: Ty::Bool,
+                    span,
+                })
+            }
+            "reduce_add" => {
+                if !args.is_empty() {
+                    for arg in args {
+                        let _ = self.resolve_expr(arg, None);
+                    }
+                    self.diags.push(
+                        Diagnostic::new(
+                            Code::Type,
+                            span,
+                            format!(
+                                "method `reduce_add` takes no arguments, found {}",
+                                args.len()
+                            ),
+                        )
+                        .with_hint("write `v.reduce_add()`"),
+                    );
+                    return None;
+                }
+                if *elem != Ty::Int {
+                    self.diags.push(
+                        Diagnostic::new(
+                            Code::Type,
+                            receiver_hir.span,
+                            format!(
+                                "method `reduce_add` requires `Vector[Int, N]`, found `{}`",
+                                vector_ty.display()
+                            ),
+                        )
+                        .with_hint("call `reduce_add` on an Int vector"),
+                    );
+                    return None;
+                }
+                Some(hir::Expr {
+                    kind: hir::ExprKind::Call {
+                        callee: Callee::VectorReduceAdd,
+                        args: vec![receiver_hir],
+                    },
+                    ty: Ty::Int,
+                    span,
+                })
+            }
+            "select" => {
+                if args.len() != 2 {
+                    for arg in args {
+                        let _ = self.resolve_expr(arg, None);
+                    }
+                    self.diags.push(
+                        Diagnostic::new(
+                            Code::Type,
+                            span,
+                            format!("method `select` expects 2 arguments, found {}", args.len()),
+                        )
+                        .with_hint("write `mask.select(a, b)`"),
+                    );
+                    return None;
+                }
+                if *elem != Ty::Bool {
+                    self.diags.push(
+                        Diagnostic::new(
+                            Code::Type,
+                            receiver_hir.span,
+                            format!(
+                                "method `select` requires a `Vector[Bool, N]` mask, found `{}`",
+                                vector_ty.display()
+                            ),
+                        )
+                        .with_hint("call `select` on a comparison mask"),
+                    );
+                    return None;
+                }
+                let a = self.resolve_vector_select_arg(&args[0], lanes)?;
+                let a_ty = a.ty.clone();
+                let b = self.resolve_expr(&args[1], Some(&a_ty))?;
+                if b.ty != a_ty {
+                    self.diags.push(
+                        Diagnostic::new(
+                            Code::Type,
+                            b.span,
+                            format!(
+                                "`select` argument has type `{}`, expected `{}`",
+                                b.ty.display(),
+                                a_ty.display()
+                            ),
+                        )
+                        .with_hint("both value vectors must have the same type"),
+                    );
+                    return None;
+                }
+                Some(hir::Expr {
+                    kind: hir::ExprKind::Call {
+                        callee: Callee::VectorSelect,
+                        args: vec![receiver_hir, a, b],
+                    },
+                    ty: a_ty,
+                    span,
+                })
+            }
+            _ => {
+                self.diags.push(
+                    Diagnostic::new(
+                        Code::Name,
+                        method_span,
+                        format!("type `{}` has no method `{method}`", vector_ty.display()),
+                    )
+                    .with_hint(
+                        "vector methods are `lane`, `with_lane`, `select`, `any`, `all`, and `reduce_add`",
+                    ),
+                );
+                None
+            }
+        }
+    }
+
     fn resolve_method_call(
         &mut self,
         receiver: &Expr,
@@ -4527,7 +5040,7 @@ impl<'a> FnCtx<'a> {
         method_span: Span,
         args: &[Expr],
         span: Span,
-        _expected: Option<&Ty>,
+        expected: Option<&Ty>,
     ) -> Option<hir::Expr> {
         // Qualified enum variant construction: `Enum.Variant(args)`.
         if let Expr::Ident(name, _) = receiver
@@ -4659,6 +5172,73 @@ impl<'a> FnCtx<'a> {
             return None;
         }
 
+        if let Expr::Ident(name, _) = receiver
+            && self.lookup(name).is_none()
+            && name == "Vector"
+        {
+            if method != "splat" {
+                self.diags.push(
+                    Diagnostic::new(
+                        Code::Name,
+                        method_span,
+                        format!("type `Vector` has no associated function `{method}`"),
+                    )
+                    .with_hint("write `Vector.splat(x)` to build a vector from a scalar"),
+                );
+                return None;
+            }
+            if args.len() != 1 {
+                for arg in args {
+                    let _ = self.resolve_expr(arg, None);
+                }
+                self.diags.push(
+                    Diagnostic::new(
+                        Code::Type,
+                        span,
+                        format!("`Vector.splat` expects 1 argument, found {}", args.len()),
+                    )
+                    .with_hint("write `Vector.splat(x)`"),
+                );
+                return None;
+            }
+            let Some(Ty::Vector(elem, lanes)) = expected.cloned() else {
+                let _ = self.resolve_expr(&args[0], None);
+                self.diags.push(
+                    Diagnostic::new(
+                        Code::Type,
+                        span,
+                        "cannot infer the element type and lane count of `Vector.splat`",
+                    )
+                    .with_hint("annotate the binding, e.g. `v: Vector[Int, 4] = Vector.splat(0)`"),
+                );
+                return None;
+            };
+            let arg = self.resolve_expr(&args[0], Some(elem.as_ref()))?;
+            if arg.ty != *elem {
+                self.diags.push(
+                    Diagnostic::new(
+                        Code::Type,
+                        arg.span,
+                        format!(
+                            "`Vector.splat` argument has type `{}`, expected `{}`",
+                            arg.ty.display(),
+                            elem.display()
+                        ),
+                    )
+                    .with_hint("no implicit conversions"),
+                );
+                return None;
+            }
+            return Some(hir::Expr {
+                kind: hir::ExprKind::Call {
+                    callee: Callee::VectorSplat,
+                    args: vec![arg],
+                },
+                ty: Ty::Vector(elem, lanes),
+                span,
+            });
+        }
+
         if method == "clone" {
             if !args.is_empty() {
                 self.diags.push(
@@ -4697,6 +5277,9 @@ impl<'a> FnCtx<'a> {
         }
 
         let receiver_hir = self.resolve_expr(receiver, None)?;
+        if matches!(receiver_hir.ty, Ty::Vector(_, _)) {
+            return self.resolve_vector_method(receiver_hir, method, method_span, args, span);
+        }
         let (owner, owner_kind) = match &receiver_hir.ty {
             Ty::Struct(name) => (name.clone(), "struct"),
             Ty::Enum(name) => (name.clone(), "enum"),
@@ -5334,6 +5917,53 @@ impl<'a> FnCtx<'a> {
         sym: &str,
     ) -> Option<Ty> {
         let (l, r) = (&lhs.ty, &rhs.ty);
+        if let Some(result_ty) = builtin_binary_result(op, l, r) {
+            return Some(result_ty);
+        }
+        if matches!(l, Ty::Vector(_, _)) || matches!(r, Ty::Vector(_, _)) {
+            let (message, hint) = match (l, r) {
+                (Ty::Vector(le, ll), Ty::Vector(re, rl)) if le == re && ll == rl => {
+                    let elem = le.as_ref();
+                    let message = format!(
+                        "operator `{sym}` is not defined for `{}` and `{}`",
+                        l.display(),
+                        r.display()
+                    );
+                    let hint = match op {
+                        BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Mod => {
+                            "arithmetic on vectors requires `Vector[Int, N]`".to_string()
+                        }
+                        BinOp::And | BinOp::Or => {
+                            "boolean `and`/`or` on vectors requires `Vector[Bool, N]`".to_string()
+                        }
+                        BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => {
+                            "ordering comparisons on vectors require `Vector[Int, N]`; use `all(a == b)` for whole-vector equality"
+                                .to_string()
+                        }
+                        BinOp::Eq | BinOp::Ne => {
+                            if *elem == Ty::Int || *elem == Ty::Bool {
+                                format!("vector `{sym}` requires matching Vector operands")
+                            } else {
+                                "no implicit conversions".to_string()
+                            }
+                        }
+                    };
+                    (message, hint)
+                }
+                _ => (
+                    format!(
+                        "operator `{sym}` requires matching Vector operand types, found `{}` and `{}`",
+                        l.display(),
+                        r.display()
+                    ),
+                    "both operands must be `Vector[T, N]` with the same element type and lane count; no implicit conversions between vectors and scalars"
+                        .to_string(),
+                ),
+            };
+            self.diags
+                .push(Diagnostic::new(Code::Type, op_span, message).with_hint(hint));
+            return None;
+        }
         match op {
             BinOp::And | BinOp::Or => {
                 if *l == Ty::Bool && *r == Ty::Bool {
@@ -5529,6 +6159,17 @@ fn resolve_type_ann(
                 );
                 Ty::Result(Box::new(Ty::Int), Box::new(Ty::Str))
             }
+            "Vector" => {
+                diags.push(
+                    Diagnostic::new(
+                        Code::Type,
+                        ann.span,
+                        "type `Vector` expects an element type and a lane count",
+                    )
+                    .with_hint("write `Vector[Int, 4]`"),
+                );
+                Ty::Vector(Box::new(Ty::Int), 4)
+            }
             "ref" | "mut" => {
                 diags.push(
                     Diagnostic::new(
@@ -5665,6 +6306,38 @@ fn resolve_type_ann(
                 }
             }
         }
+        TypeAnnKind::Vector { elem, lanes } => {
+            let elem_ty =
+                resolve_type_ann(elem, false, struct_names, enum_names, type_params, diags);
+            let valid_elem = matches!(elem_ty, Ty::Int | Ty::Bool);
+            if !valid_elem {
+                diags.push(
+                    Diagnostic::new(
+                        Code::Type,
+                        elem.span,
+                        format!(
+                            "vector element type must be Int or Bool, found `{}`",
+                            elem_ty.display()
+                        ),
+                    )
+                    .with_hint("write `Vector[Int, 4]` or `Vector[Bool, 4]`"),
+                );
+            }
+            let valid_lanes = (1..=16).contains(lanes);
+            if !valid_lanes {
+                diags.push(
+                    Diagnostic::new(
+                        Code::Type,
+                        ann.span,
+                        format!("vector lane count must be between 1 and 16, found {lanes}"),
+                    )
+                    .with_hint("use `Vector[Int, 4]` with 1 to 16 lanes"),
+                );
+            }
+            let elem_ty = if valid_elem { elem_ty } else { Ty::Int };
+            let lanes = if valid_lanes { *lanes } else { 4 };
+            Ty::Vector(Box::new(elem_ty), lanes)
+        }
         TypeAnnKind::Ref { mutable, inner } => {
             if allow_ref {
                 let inner_ty =
@@ -5705,7 +6378,7 @@ fn check_type_cycles(
         diags: &mut Vec<Diagnostic>,
     ) {
         match ty {
-            Ty::List(_) => {}
+            Ty::List(_) | Ty::Vector(_, _) => {}
             Ty::Option(inner) => visit_ty(
                 inner,
                 state,
@@ -5879,6 +6552,12 @@ fn builtin_binary_result(op: BinOp, l: &Ty, r: &Ty) -> Option<Ty> {
         BinOp::And | BinOp::Or => {
             if *l == Ty::Bool && *r == Ty::Bool {
                 Some(Ty::Bool)
+            } else if let (Ty::Vector(le, ll), Ty::Vector(re, rl)) = (l, r)
+                && le == re
+                && ll == rl
+                && **le == Ty::Bool
+            {
+                Some(Ty::Vector(le.clone(), *ll))
             } else {
                 None
             }
@@ -5886,11 +6565,20 @@ fn builtin_binary_result(op: BinOp, l: &Ty, r: &Ty) -> Option<Ty> {
         BinOp::Add => match (l, r) {
             (Ty::Int, Ty::Int) => Some(Ty::Int),
             (Ty::Str, Ty::Str) => Some(Ty::Str),
+            (Ty::Vector(le, ll), Ty::Vector(re, rl)) if le == re && ll == rl && **le == Ty::Int => {
+                Some(Ty::Vector(le.clone(), *ll))
+            }
             _ => None,
         },
         BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Mod => {
             if *l == Ty::Int && *r == Ty::Int {
                 Some(Ty::Int)
+            } else if let (Ty::Vector(le, ll), Ty::Vector(re, rl)) = (l, r)
+                && le == re
+                && ll == rl
+                && **le == Ty::Int
+            {
+                Some(Ty::Vector(le.clone(), *ll))
             } else {
                 None
             }
@@ -5898,6 +6586,11 @@ fn builtin_binary_result(op: BinOp, l: &Ty, r: &Ty) -> Option<Ty> {
         BinOp::Eq | BinOp::Ne => {
             if l == r && matches!(l, Ty::Int | Ty::Bool | Ty::Str) {
                 Some(Ty::Bool)
+            } else if let (Ty::Vector(le, ll), Ty::Vector(re, rl)) = (l, r)
+                && le == re
+                && ll == rl
+            {
+                Some(Ty::Vector(Box::new(Ty::Bool), *ll))
             } else {
                 None
             }
@@ -5905,6 +6598,12 @@ fn builtin_binary_result(op: BinOp, l: &Ty, r: &Ty) -> Option<Ty> {
         BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => {
             if *l == Ty::Int && *r == Ty::Int {
                 Some(Ty::Bool)
+            } else if let (Ty::Vector(le, ll), Ty::Vector(re, rl)) = (l, r)
+                && le == re
+                && ll == rl
+                && **le == Ty::Int
+            {
+                Some(Ty::Vector(Box::new(Ty::Bool), *ll))
             } else {
                 None
             }
@@ -6167,6 +6866,25 @@ mod tests {
             resolve_str("def f(s: Str) -> Int:\n    return\n\ndef main():\n    print(f(\"x\"))\n")
                 .unwrap_err();
         assert!(!diags.is_empty());
+    }
+
+    #[test]
+    fn resolves_vectors_and_generic_vector_instances() {
+        let hir = resolve_str(
+            "def id[T](x: T) -> T:\n    return x\n\ndef main():\n    v: Vector[Int, 4] = [1, 2, 3, 4]\n    w: Vector[Int, 4] = id(v)\n    print(w.lane(0))\n",
+        )
+        .unwrap();
+        let vector_ty = Ty::Vector(Box::new(Ty::Int), 4);
+        let main = &hir.functions[hir.main as usize];
+        assert_eq!(main.locals[0].ty, vector_ty);
+        let instance = hir
+            .functions
+            .iter()
+            .find(|function| function.name.starts_with("id["))
+            .expect("monomorphized generic function");
+        assert_eq!(instance.ret_ty, vector_ty);
+        assert_eq!(instance.type_params.len(), 0);
+        assert!(hir.defs().is_copy(&Ty::Vector(Box::new(Ty::Bool), 4)));
     }
 
     #[test]

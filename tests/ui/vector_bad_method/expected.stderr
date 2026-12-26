@@ -1,0 +1,12 @@
+error[E0004]: method `any` requires `Vector[Bool, N]`, found `Vector[Int, 4]`
+  --> tests/ui/vector_bad_method/input.snake:4:11
+  help: call `any`/`all` on a Bool vector mask
+error[E0004]: method `reduce_add` requires `Vector[Int, N]`, found `Vector[Bool, 4]`
+  --> tests/ui/vector_bad_method/input.snake:5:11
+  help: call `reduce_add` on an Int vector
+error[E0003]: type `Vector[Int, 4]` has no method `bogus`
+  --> tests/ui/vector_bad_method/input.snake:6:13
+  help: vector methods are `lane`, `with_lane`, `select`, `any`, `all`, and `reduce_add`
+error[E0003]: type `Vector` has no associated function `nope`
+  --> tests/ui/vector_bad_method/input.snake:7:18
+  help: write `Vector.splat(x)` to build a vector from a scalar

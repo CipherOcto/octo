@@ -1,0 +1,11 @@
+def main():
+    a: Vector[Int, 4] = [1, 2, 3, 4]
+    b: Vector[Int, 4] = Vector.splat(2)
+    c: Vector[Int, 4] = a + b
+    m: Vector[Bool, 4] = a < c
+    print(c.lane(1))
+    print(m.select(a, c).reduce_add())
+    d: Vector[Int, 4] = c.with_lane(0, 0)
+    print(d.reduce_add())
+    print(m.any())
+    print(m.all())

@@ -40,6 +40,11 @@ pub(crate) fn unify_pattern(
             unify_pattern(pattern_ok, actual_ok, subst)?;
             unify_pattern(pattern_err, actual_err, subst)
         }
+        (Ty::Vector(pattern_elem, pattern_lanes), Ty::Vector(actual_elem, actual_lanes))
+            if pattern_lanes == actual_lanes =>
+        {
+            unify_pattern(pattern_elem, actual_elem, subst)
+        }
         (pattern, actual) if pattern == actual => Ok(()),
         _ => Err(()),
     }

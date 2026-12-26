@@ -1,0 +1,11 @@
+extern "C":
+    def ext_v(v: Vector[Int, 4]) -> Int
+
+export "C" def exp_v(v: Vector[Int, 4]) -> Int:
+    return v.lane(0)
+
+export "C" def exp_ret() -> Vector[Int, 4]:
+    return [1, 2, 3, 4]
+
+def main():
+    return

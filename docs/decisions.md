@@ -4853,3 +4853,113 @@ Solution implemented in the driver/compiler:
   (106 compiler unit tests, 124 UI cases, 24 run cases, 37 oracle cases, 20
   trace cases, 97 prove cases, 32 wasm C exports, and all CLI/interop/wasm/
   devtool suites).
+
+## D114 — Fixed-width SIMD vectors (`Vector[T, N]`) on the D112 IR primitives — 2026-12-26 — accepted
+
+- **Motivation:** add the first language-level SIMD surface on top of the D112
+  typed textual IR model (`<N x T>`, vector binary ops, lane
+  extract/insert), keeping vectors as ordinary inline values so every
+  pipeline stage proves out the same semantics before structured parallelism
+  or GPU work.
+- **Type syntax and validation:** `Vector[Int, N]` and `Vector[Bool, N]` are
+  built-in fixed-width vector types; `Vector` joins the reserved top-level
+  type names. `TypeAnnKind::Vector { elem, lanes }` parses the element type
+  followed by an integer literal lane count (a missing/non-literal lane
+  argument is a syntax error). The resolver accepts only element types
+  `Int` and `Bool` and lane counts `1..=16`; invalid element types and
+  out-of-range counts are `E0004` (`Code::Type`) with a
+  `Vector[Int, 4]`-style hint. Vector types are distinct from `List[T]`,
+  `Option[T]`, and `Result[T, E]`.
+- **Values and ownership:** vector values are inline `Copy` values. A struct
+  copies iff all fields copy, including vector fields; `List[Vector[T, N]]`
+  is allowed with the normal affine list rules; `.clone()` remains available
+  on places and is a no-op copy for vectors. No heap allocation, drop
+  helper, or reference storage is introduced for vectors; references remain
+  function-parameter-only.
+- **Construction and operations:**
+  - A list literal `[e0, ..., eN-1]` is a vector literal when its expected
+    type is `Vector[T, N]`: it must have exactly `N` elements, each of type
+    `T`. Without a vector expected type, list literals remain `List` literals.
+  - `Vector.splat(x)` requires expected type `Vector[T, N]` and `x: T`; it
+    returns all lanes equal to `x` (without an expected vector type the
+    element type/lane count cannot be inferred and is `E0004`).
+  - `v.lane(i)` takes an `Int` index and returns lane `i`; `v.with_lane(i, x)`
+    returns a new vector with lane `i` set to `x`. Both bounds-check
+    `0 <= i < N` at runtime and trap with the new `TrapKind::LaneOutOfBounds`
+    (`vector lane index out of bounds`) at the method-call span.
+  - `mask.any()` and `mask.all()` accept `Vector[Bool, N]` and reduce the
+    mask lanes to `Bool`; `mask.select(a, b)` accepts `Vector[Bool, N]` and
+    two vectors of the same element type and lane count, returning a
+    lane-wise selection; `v.reduce_add()` accepts `Vector[Int, N]` and sums
+    lanes left-to-right with checked 64-bit signed addition, trapping with
+    the scalar `+` overflow description at the call span.
+- **Operators:** vector operators are built-in and dispatch before user
+  operator methods (vectors are not user types). For two vectors of the same
+  `Vector[Int, N]` type, `+ - * / %` and unary `-` operate lane-wise with the
+  ordinary checked `Int` overflow/division/remainder traps at the operator
+  span; `== != < <= > >=` compare lane-wise and produce `Vector[Bool, N]`
+  masks (so whole-vector equality is `all(a == b)`). For two vectors of the
+  same `Vector[Bool, N]` type, `and`/`or` combine lanes non-short-circuit,
+  unary `not` inverts lanes, and `==`/`!=` produce lane masks. Mismatched
+  lane counts/element types, scalar-vector mixing, unsupported element
+  operations, and ordering on bool vectors are `E0004` with matching-type
+  hints; no implicit conversions exist. Non-vector `and`/`or` keep their
+  existing scalar short-circuit lowering.
+- **Lowering and IR:** HIR gains `Ty::Vector(Box<Ty>, u32)` (with
+  `contains_param`/`substitute`/`mangle_key`/`display` and generic
+  `unify_pattern` recursion). New HIR `Callee` forms lower to distinct MIR
+  `RValue` forms for vector literals, splats, lane extract/insert, select,
+  `any`/`all`, and `reduce_add`; vector binary/unary operations reuse
+  `RValue::Binary`/`RValue::Unary` with the vector result type. LLVM lowers
+  `Vector[Int, N]` to `<N x i64>` and `Vector[Bool, N]` to `<N x i1>`,
+  using D112 `Instruction::Binary`/`Icmp`/`ExtractElement`/`InsertElement`
+  plus small model extensions (dynamic i32 lane index, vector-condition
+  `select`, and `trunc`) rather than a second backend path. Checked vector
+  `+ - *` call `@llvm.{sadd,ssub,smul}.with.overflow.vNi64`, inspect the
+  overflow mask lane-by-lane, and trap on any overflow; `/ %` and unary `-`
+  check each lane in left-to-right order before the scalar operation; vector
+  comparisons use `icmp` directly on the vector type. Vector intrinsics are
+  declared only in modules that use them, so all existing default IR
+  snapshots remain byte-identical.
+- **Interpreter and trace:** the interpreter represents vectors as
+  `Value::Vector { elem, values }`, implements the same lane-wise checked
+  operations, bounds/overflow traps, and evaluation order as native code,
+  and renders trace values as `Vector[Int, 4](1, 2, 3, 4)` (or
+  `Vector[Bool, 4](True, ...)`-style `true`/`false` lane text as produced by
+  `display_trace`). Vector values are not printable via `print`.
+- **Proof-lite:** vectors are outside the bounded linear-integer/boolean
+  fragment. Vector parameters/locals are not given scalar symbolic
+  representations, vector expressions/literals and vector builtins evaluate
+  to unknown, and contracts whose conditions involve vector values (for
+  example `all(v == w)`) report `unknown` rather than `proved` or `failed`;
+  proof-lite never fabricates a vector proof.
+- **Target/feature behavior and ABI:** vector values are target-independent
+  inline IR and must compile correctly on every supported target; hardware
+  SIMD remains opt-in through the existing D112 `--cpu` profile
+  (`x86-64-v2/v3/v4`, `native`, `wasm-simd128`). Default native `-O0 -g` and
+  wasm `-O0` paths legalize vector IR without a CPU profile; no new flag,
+  target attribute, automatic CPU requirement, or unmeasured speed claim is
+  added. No C-ABI (`extern "C"`/`export "C"`) or native Rust ABI mapping is
+  added: `Ty::Vector` (and lists/options/results containing vectors) stays
+  `Unsupported` in `abi.rs`, so resolver ABI checks reject vector signatures
+  with the existing `E0009` diagnostics.
+- **Non-goals / deferred:** no floats, tensors, dynamic vector widths/const
+  generics, vector indexing syntax, vector `print`/`len`, load/store or
+  slice intrinsics, swizzles/reductions beyond `any`/`all`/`reduce_add`,
+  saturating/wrapping opt-in modes, automatic loop vectorization guarantees,
+  threads/parallel runtime APIs, GPU/Burn integration, or ABI mappings for
+  vectors. `docs/plan.md` stage 2 is implemented by this slice; stages 3–4
+  stay gated behind later decisions.
+- **Tests:** parser/resolver/ABI/IR-model unit tests cover vector type
+  parsing, typing diagnostics, copy classification, generic monomorphization
+  unification, ABI rejection, and dynamic lane/vector-select printing. New
+  UI fixtures cover an exact `ir_vector` IR snapshot plus invalid element
+  type, lane range, operand mismatch, unknown vector method, and rejected
+  vector ABI signatures. New run/oracle fixtures cover literals, splat,
+  lane/with_lane, checked arithmetic/div/mod, comparisons/masks, boolean
+  lane ops, select/any/all/reduce_add, generic functions with vector type
+  arguments, bounds/overflow traps, and native-vs-interpreter parity. New
+  trace and prove fixtures cover vector display and unknown proof reporting;
+  CLI acceleration tests cover default and `--cpu` builds/runs of a vector
+  program, including wasm default vs `wasm-simd128`.
+- **Verification (measured after implementation):** `cargo fmt --all -- --check`, `git diff --check`, `snake-dev audit`, `snake-dev refresh --check`, and `snake-dev counts --check` are clean; `./scripts/ci.sh clang-19 clang-20 clang-23` reported `matrix: ok` for all three legs with 109 compiler unit tests, 130 UI cases, 30 run cases, 43 oracle cases, 21 trace cases, and 98 prove cases. Native `run`/`trace` and interpreter-oracle parity pass for the vector fixtures on `clang-19`, and the CLI acceleration tests cover default/`--cpu` native execution plus default/`--cpu wasm-simd128` wasm builds. Existing default IR snapshots remain byte-identical; `snake prove` reports the vector contracts in `vector_unknown` as `unknown`.

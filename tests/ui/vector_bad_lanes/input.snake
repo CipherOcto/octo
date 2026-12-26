@@ -1,0 +1,8 @@
+def f(a: Vector[Int, 0]):
+    return
+
+def g(b: Vector[Int, 17]):
+    return
+
+def main():
+    return

@@ -188,6 +188,9 @@ mod tests {
             result(list(Ty::Int), list(Ty::Int)),
             Ty::Struct("User".to_string()),
             Ty::Enum("Choice".to_string()),
+            Ty::Vector(Box::new(Ty::Int), 4),
+            Ty::Vector(Box::new(Ty::Bool), 4),
+            list(Ty::Vector(Box::new(Ty::Int), 4)),
         ];
         for ty in unsupported {
             assert_eq!(c_abi_class(&ty), CAbiClass::Unsupported, "{ty:?}");

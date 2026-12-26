@@ -1,0 +1,5 @@
+def main():
+    print("before")
+    a: Vector[Int, 4] = [1, 2, 3, 4]
+    b: Vector[Int, 4] = [1, 0, 1, 1]
+    print((a / b).lane(0))

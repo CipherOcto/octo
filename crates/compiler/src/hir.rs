@@ -153,7 +153,7 @@ impl<'a> TypeDefs<'a> {
     /// True when values of `ty` copy on assignment instead of moving.
     pub fn is_copy(&self, ty: &Ty) -> bool {
         match ty {
-            Ty::Int | Ty::Bool | Ty::None => true,
+            Ty::Int | Ty::Bool | Ty::None | Ty::Vector(_, _) => true,
             Ty::Str | Ty::List(_) => false,
             Ty::Option(inner) => self.is_copy(inner),
             Ty::Result(ok, err) => self.is_copy(ok) && self.is_copy(err),
@@ -262,6 +262,8 @@ pub enum Ty {
     List(Box<Ty>),
     Option(Box<Ty>),
     Result(Box<Ty>, Box<Ty>),
+    /// Fixed-width SIMD vector `Vector[elem, lanes]` (D114).
+    Vector(Box<Ty>, u32),
     Struct(String),
     Enum(String),
     /// Generic type parameter placeholder, valid only in resolver-stage
@@ -274,7 +276,7 @@ impl Ty {
     pub fn contains_param(&self) -> bool {
         match self {
             Ty::Param(_) => true,
-            Ty::List(inner) | Ty::Option(inner) => inner.contains_param(),
+            Ty::List(inner) | Ty::Option(inner) | Ty::Vector(inner, _) => inner.contains_param(),
             Ty::Result(ok, err) => ok.contains_param() || err.contains_param(),
             Ty::Int | Ty::Bool | Ty::Str | Ty::None | Ty::Struct(_) | Ty::Enum(_) => false,
         }
@@ -290,6 +292,7 @@ impl Ty {
                 Box::new(ok.substitute(subst)),
                 Box::new(err.substitute(subst)),
             ),
+            Ty::Vector(inner, lanes) => Ty::Vector(Box::new(inner.substitute(subst)), *lanes),
             Ty::Int | Ty::Bool | Ty::Str | Ty::None | Ty::Struct(_) | Ty::Enum(_) => self.clone(),
         }
     }
@@ -308,6 +311,7 @@ impl Ty {
             Ty::Result(ok, err) => {
                 format!("R{}_{}", ok.mangle_key(), err.mangle_key())
             }
+            Ty::Vector(inner, lanes) => format!("V{}_{}", lanes, inner.mangle_key()),
             Ty::Struct(name) => format!("S{}_{name}", name.len()),
             Ty::Enum(name) => format!("E{}_{name}", name.len()),
             Ty::Param(name) => format!("P{}_{name}", name.len()),
@@ -323,6 +327,7 @@ impl Ty {
             Ty::List(inner) => format!("List[{}]", inner.display()),
             Ty::Option(inner) => format!("Option[{}]", inner.display()),
             Ty::Result(ok, err) => format!("Result[{}, {}]", ok.display(), err.display()),
+            Ty::Vector(inner, lanes) => format!("Vector[{}, {}]", inner.display(), lanes),
             Ty::Struct(name) | Ty::Enum(name) | Ty::Param(name) => name.clone(),
         }
     }
@@ -567,6 +572,15 @@ impl BinOp {
 pub enum Callee {
     Print,
     Len,
+    /// Fixed-width vector builtins (D114); operand types come from the
+    /// lowered HIR argument/result types.
+    VectorSplat,
+    VectorLane,
+    VectorWithLane,
+    VectorSelect,
+    VectorAny,
+    VectorAll,
+    VectorReduceAdd,
     Function(FunctionId),
     Extern(ExternId),
 }

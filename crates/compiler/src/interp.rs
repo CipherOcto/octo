@@ -33,6 +33,11 @@ pub enum Value {
         variant: u32,
         fields: Vec<Value>,
     },
+    /// Fixed-width vector value (D114).
+    Vector {
+        elem: Ty,
+        values: Vec<Value>,
+    },
     None,
 }
 
@@ -82,6 +87,15 @@ impl Value {
                         }
                     }
                 }
+            }
+            Value::Vector { elem, values } => {
+                let parts: Vec<String> = values.iter().map(|v| v.display_trace(defs)).collect();
+                format!(
+                    "Vector[{}, {}]({})",
+                    elem.display(),
+                    values.len(),
+                    parts.join(", ")
+                )
             }
             Value::None => "None".to_string(),
         }
@@ -504,7 +518,12 @@ impl<'a> Interpreter<'a> {
             } => {
                 let rhs = self.eval_rvalue(value, function, env, depth)?;
                 let old = self.eval_place(place, env)?;
-                let result = self.eval_binary(*op, old, rhs, *span)?;
+                let result =
+                    if matches!(old, Value::Vector { .. }) || matches!(rhs, Value::Vector { .. }) {
+                        self.eval_vector_binary(*op, old, rhs, *span)?
+                    } else {
+                        self.eval_binary(*op, old, rhs, *span)?
+                    };
                 let value_text = result.display_trace(self.defs);
                 self.assign_place(place, result, env)?;
                 if self.trace.is_some() {
@@ -743,6 +762,36 @@ impl<'a> Interpreter<'a> {
                         .checked_neg()
                         .map(Value::Int)
                         .ok_or_else(|| Trap::new(TrapKind::OverflowNeg, *span)),
+                    (UnaryOp::Not, Value::Vector { elem, values }) if elem == Ty::Bool => {
+                        let mut out = Vec::with_capacity(values.len());
+                        for lane in values {
+                            let Value::Bool(flag) = lane else {
+                                return Ok(Value::None);
+                            };
+                            out.push(Value::Bool(!flag));
+                        }
+                        Ok(Value::Vector {
+                            elem: Ty::Bool,
+                            values: out,
+                        })
+                    }
+                    (UnaryOp::Neg, Value::Vector { elem, values }) if elem == Ty::Int => {
+                        let mut out = Vec::with_capacity(values.len());
+                        for lane in values {
+                            let Value::Int(number) = lane else {
+                                return Ok(Value::None);
+                            };
+                            out.push(Value::Int(
+                                number
+                                    .checked_neg()
+                                    .ok_or_else(|| Trap::new(TrapKind::OverflowNeg, *span))?,
+                            ));
+                        }
+                        Ok(Value::Vector {
+                            elem: Ty::Int,
+                            values: out,
+                        })
+                    }
                     _ => Ok(Value::None),
                 }
             }
@@ -751,7 +800,183 @@ impl<'a> Interpreter<'a> {
             } => {
                 let left = self.eval_operand(lhs, env)?;
                 let right = self.eval_operand(rhs, env)?;
-                self.eval_binary(*op, left, right, *span)
+                if matches!(left, Value::Vector { .. }) || matches!(right, Value::Vector { .. }) {
+                    self.eval_vector_binary(*op, left, right, *span)
+                } else {
+                    self.eval_binary(*op, left, right, *span)
+                }
+            }
+            RValue::VectorLit {
+                elem_ty,
+                lanes,
+                elems,
+            } => {
+                let mut values = Vec::with_capacity(elems.len());
+                for elem in elems {
+                    values.push(self.eval_operand(elem, env)?);
+                }
+                if values.len() != *lanes as usize {
+                    return Ok(Value::None);
+                }
+                Ok(Value::Vector {
+                    elem: elem_ty.clone(),
+                    values,
+                })
+            }
+            RValue::VectorSplat {
+                elem_ty,
+                lanes,
+                value,
+            } => {
+                let scalar = self.eval_operand(value, env)?;
+                Ok(Value::Vector {
+                    elem: elem_ty.clone(),
+                    values: vec![scalar; *lanes as usize],
+                })
+            }
+            RValue::LaneExtract {
+                vector,
+                index,
+                lanes,
+                span,
+                ..
+            } => {
+                let vector_value = self.eval_operand(vector, env)?;
+                let index_value = self.eval_operand(index, env)?;
+                let Value::Int(index) = index_value else {
+                    return Err(Trap::new(TrapKind::LaneOutOfBounds, *span));
+                };
+                let Value::Vector { values, .. } = vector_value else {
+                    return Err(Trap::new(TrapKind::LaneOutOfBounds, *span));
+                };
+                if index < 0 || index >= i64::from(*lanes) || index as usize >= values.len() {
+                    return Err(Trap::new(TrapKind::LaneOutOfBounds, *span));
+                }
+                Ok(values[index as usize].clone())
+            }
+            RValue::LaneInsert {
+                vector,
+                index,
+                value,
+                elem_ty,
+                lanes,
+                span,
+            } => {
+                let vector_value = self.eval_operand(vector, env)?;
+                let index_value = self.eval_operand(index, env)?;
+                let new_value = self.eval_operand(value, env)?;
+                let Value::Int(index) = index_value else {
+                    return Err(Trap::new(TrapKind::LaneOutOfBounds, *span));
+                };
+                let Value::Vector { values, .. } = vector_value else {
+                    return Err(Trap::new(TrapKind::LaneOutOfBounds, *span));
+                };
+                if index < 0 || index >= i64::from(*lanes) || index as usize >= values.len() {
+                    return Err(Trap::new(TrapKind::LaneOutOfBounds, *span));
+                }
+                let mut values = values;
+                values[index as usize] = new_value;
+                Ok(Value::Vector {
+                    elem: elem_ty.clone(),
+                    values,
+                })
+            }
+            RValue::VectorSelect {
+                mask,
+                if_true,
+                if_false,
+                elem_ty,
+                lanes,
+            } => {
+                let mask_value = self.eval_operand(mask, env)?;
+                let true_value = self.eval_operand(if_true, env)?;
+                let false_value = self.eval_operand(if_false, env)?;
+                let (
+                    Value::Vector {
+                        values: mask_lanes, ..
+                    },
+                    Value::Vector {
+                        values: true_lanes, ..
+                    },
+                    Value::Vector {
+                        values: false_lanes,
+                        ..
+                    },
+                ) = (mask_value, true_value, false_value)
+                else {
+                    return Ok(Value::None);
+                };
+                if mask_lanes.len() != *lanes as usize
+                    || true_lanes.len() != *lanes as usize
+                    || false_lanes.len() != *lanes as usize
+                {
+                    return Ok(Value::None);
+                }
+                let mut values = Vec::with_capacity(*lanes as usize);
+                for ((flag, t), f) in mask_lanes
+                    .iter()
+                    .zip(true_lanes.iter())
+                    .zip(false_lanes.iter())
+                {
+                    let Value::Bool(flag) = flag else {
+                        return Ok(Value::None);
+                    };
+                    values.push(if *flag { t.clone() } else { f.clone() });
+                }
+                Ok(Value::Vector {
+                    elem: elem_ty.clone(),
+                    values,
+                })
+            }
+            RValue::VectorAny { mask, .. } => {
+                let mask_value = self.eval_operand(mask, env)?;
+                let Value::Vector { values, .. } = mask_value else {
+                    return Ok(Value::None);
+                };
+                for lane in &values {
+                    let Value::Bool(flag) = lane else {
+                        return Ok(Value::None);
+                    };
+                    if *flag {
+                        return Ok(Value::Bool(true));
+                    }
+                }
+                Ok(Value::Bool(false))
+            }
+            RValue::VectorAll { mask, .. } => {
+                let mask_value = self.eval_operand(mask, env)?;
+                let Value::Vector { values, .. } = mask_value else {
+                    return Ok(Value::None);
+                };
+                for lane in &values {
+                    let Value::Bool(flag) = lane else {
+                        return Ok(Value::None);
+                    };
+                    if !*flag {
+                        return Ok(Value::Bool(false));
+                    }
+                }
+                Ok(Value::Bool(true))
+            }
+            RValue::VectorReduceAdd { vector, span, .. } => {
+                let vector_value = self.eval_operand(vector, env)?;
+                let Value::Vector { values, .. } = vector_value else {
+                    return Ok(Value::None);
+                };
+                let mut total: i64 = 0;
+                for (index, lane) in values.iter().enumerate() {
+                    let Value::Int(number) = lane else {
+                        return Ok(Value::None);
+                    };
+                    if index == 0 {
+                        total = *number;
+                    } else {
+                        total = total
+                            .checked_add(*number)
+                            .ok_or_else(|| Trap::new(TrapKind::OverflowAdd, *span))?;
+                    }
+                }
+                Ok(Value::Int(total))
             }
             RValue::Call { callee, args, .. } => self.eval_call(callee, args, function, env, depth),
             RValue::Print { arg } => {
@@ -934,6 +1159,130 @@ impl<'a> Interpreter<'a> {
                     _ => Ok(Value::Int(0)),
                 }
             }
+            Callee::VectorSplat
+            | Callee::VectorLane
+            | Callee::VectorWithLane
+            | Callee::VectorSelect
+            | Callee::VectorAny
+            | Callee::VectorAll
+            | Callee::VectorReduceAdd => {
+                unreachable!("vector builtins lower to dedicated MIR rvalues")
+            }
+        }
+    }
+
+    fn eval_vector_binary(
+        &mut self,
+        op: BinOp,
+        left: Value,
+        right: Value,
+        span: crate::diag::Span,
+    ) -> Result<Value, Trap> {
+        let (
+            Value::Vector {
+                elem: left_elem,
+                values: left_values,
+            },
+            Value::Vector {
+                elem: right_elem,
+                values: right_values,
+            },
+        ) = (left, right)
+        else {
+            return Ok(Value::None);
+        };
+        if left_elem != right_elem || left_values.len() != right_values.len() {
+            return Ok(Value::None);
+        }
+        let lanes = left_values.len();
+        match op {
+            BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Mod
+                if left_elem == Ty::Int =>
+            {
+                let mut out = Vec::with_capacity(lanes);
+                for (left_lane, right_lane) in left_values.iter().zip(right_values.iter()) {
+                    let (Value::Int(a), Value::Int(b)) = (left_lane, right_lane) else {
+                        return Ok(Value::None);
+                    };
+                    let result = match op {
+                        BinOp::Add => a
+                            .checked_add(*b)
+                            .ok_or_else(|| Trap::new(TrapKind::OverflowAdd, span))?,
+                        BinOp::Sub => a
+                            .checked_sub(*b)
+                            .ok_or_else(|| Trap::new(TrapKind::OverflowSub, span))?,
+                        BinOp::Mul => a
+                            .checked_mul(*b)
+                            .ok_or_else(|| Trap::new(TrapKind::OverflowMul, span))?,
+                        BinOp::Div => {
+                            if *b == 0 {
+                                return Err(Trap::new(TrapKind::DivByZero, span));
+                            }
+                            a.checked_div(*b)
+                                .ok_or_else(|| Trap::new(TrapKind::OverflowDiv, span))?
+                        }
+                        BinOp::Mod => {
+                            if *b == 0 {
+                                return Err(Trap::new(TrapKind::RemByZero, span));
+                            }
+                            a.checked_rem(*b)
+                                .ok_or_else(|| Trap::new(TrapKind::OverflowRem, span))?
+                        }
+                        _ => unreachable!(),
+                    };
+                    out.push(Value::Int(result));
+                }
+                Ok(Value::Vector {
+                    elem: Ty::Int,
+                    values: out,
+                })
+            }
+            BinOp::And | BinOp::Or if left_elem == Ty::Bool => {
+                let mut out = Vec::with_capacity(lanes);
+                for (left_lane, right_lane) in left_values.iter().zip(right_values.iter()) {
+                    let (Value::Bool(a), Value::Bool(b)) = (left_lane, right_lane) else {
+                        return Ok(Value::None);
+                    };
+                    let result = match op {
+                        BinOp::And => *a && *b,
+                        BinOp::Or => *a || *b,
+                        _ => unreachable!(),
+                    };
+                    out.push(Value::Bool(result));
+                }
+                Ok(Value::Vector {
+                    elem: Ty::Bool,
+                    values: out,
+                })
+            }
+            BinOp::Eq | BinOp::Ne | BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => {
+                let mut out = Vec::with_capacity(lanes);
+                for (left_lane, right_lane) in left_values.iter().zip(right_values.iter()) {
+                    let result = match (&left_elem, left_lane, right_lane) {
+                        (Ty::Int, Value::Int(a), Value::Int(b)) => match op {
+                            BinOp::Eq => a == b,
+                            BinOp::Ne => a != b,
+                            BinOp::Lt => a < b,
+                            BinOp::Le => a <= b,
+                            BinOp::Gt => a > b,
+                            BinOp::Ge => a >= b,
+                            _ => return Ok(Value::None),
+                        },
+                        (Ty::Bool, Value::Bool(a), Value::Bool(b)) => match op {
+                            BinOp::Eq => a == b,
+                            BinOp::Ne => a != b,
+                            _ => return Ok(Value::None),
+                        },
+                        _ => return Ok(Value::None),
+                    };
+                    out.push(Value::Bool(result));
+                }
+                Ok(Value::Vector {
+                    elem: Ty::Bool,
+                    values: out,
+                })
+            }
+            _ => Ok(Value::None),
         }
     }
 

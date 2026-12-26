@@ -224,10 +224,30 @@ def main():
   functions, explicit call-site type arguments, traits/bounds, and generic
   exports remain deferred; current status and forward-engineering guardrails
   are recorded in D106, and the post-M4 order is in D107.
-- D112 adds no language-level float, SIMD vector, tensor, or device types.
-  Acceleration currently consists of opt-in target/CPU/optimization profiles
-  plus typed LLVM vector/lane primitives; language SIMD, execution
-  parallelism, and GPU/Burn-style features are staged behind later decisions.
+- Fixed-width SIMD vectors (D114): `Vector[T, N]` with element type `Int` or
+  `Bool` and literal lane count `1 <= N <= 16` (invalid element types/lane
+  counts are `E0004`). Vectors are `Copy` inline values, usable in locals,
+  parameters, structs/enums, lists, and generic function monomorphization,
+  with no implicit scalar/vector conversion. Construction uses an expected
+  type: `[e0, ..., eN-1]` must have exactly `N` elements, and
+  `Vector.splat(x)` requires a vector expected type. Methods:
+  `v.lane(i)`/`v.with_lane(i, x)` are runtime bounds-checked with
+  `LaneOutOfBounds` (`vector lane index out of bounds`); `mask.any()`,
+  `mask.all()`, `mask.select(a, b)`, and `v.reduce_add()` (checked
+  left-to-right `Int` sum) work on matching masks/vectors. Built-in vector
+  operators dispatch before user operator methods: same-type `Vector[Int, N]`
+  supports checked lane-wise `+ - * / %` and unary `-`; `Vector[Bool, N]`
+  supports non-short-circuit `and`/`or` and unary `not`; both support
+  lane-wise `== !=` (with ordering for `Int`) producing `Vector[Bool, N]`.
+  Mismatched lanes/elements, scalar-vector mixing, and unsupported lane
+  operations are `E0004`. Vectors are not printable with `print`, are outside
+  proof-lite (contracts involving vectors report `unknown`), and have no C or
+  native Rust ABI mapping (`E0009` on ABI signatures). LLVM lowers them to
+  `<N x i64>`/`<N x i1>` through the D112 typed IR primitives (with checked
+  vector overflow intrinsics only when used). No floats, tensors, dynamic
+  widths, indexing syntax, swizzles, or automatic vectorization guarantees
+  are added; execution parallelism and GPU/Burn-style features remain staged
+  behind later decisions.
 - Pure compile-time constants (D113): `const NAME: Type = expr` and
   `pub const NAME: Type = expr` are top-level declarations with scalar
   `Int`, `Bool`, or `Str` annotations. Their pure expressions support
@@ -253,7 +273,8 @@ def main():
 
 ### 3.3 Memory model
 
-- Scalars (`Int`, `Bool`, `None`) are `Copy`. `Str` and `List[T]` are always
+- Scalars (`Int`, `Bool`, `None`) and fixed-width vectors
+  (`Vector[T, N]`, D114) are `Copy`. `Str` and `List[T]` are always
   affine. A `struct` copies iff all fields copy; `enum`, `Option[T]`, and
   `Result[T, E]` copy iff all variant payload fields copy.
 - Affine values move by default on assignment, passing by value, return,
@@ -903,8 +924,12 @@ source(s) + imports/prelude
   in the driver. No LLVM C API binding, JIT, or second backend is added.
   D112 extends the typed IR model with vector types (`<N x T>`), additional
   integer/vector binary ops, and `extractelement`/`insertelement` lane
-  instructions as the SIMD foundation; default IR text is unchanged until a
-  language SIMD slice uses them.
+  instructions as the SIMD foundation; D114 lowers the language
+  `Vector[Int|Bool, N]` surface to `<N x i64>`/`<N x i1>` through those
+  primitives (dynamic i32 lane indices, vector-condition `select`, and
+  `trunc` are small model extensions), uses checked
+  `@llvm.{sadd,ssub,smul}.with.overflow` intrinsics declared only when a
+  module uses them, and leaves all pre-D114 default IR snapshots unchanged.
 - Module symbol identity (D109): modules are separate scopes for `pub`
   top-level names, while user type names remain program-global. HIR/MIR
   `Function` carries `module` and `symbol`; entry-module functions keep
@@ -1053,11 +1078,12 @@ path in trap strings) and snapshotted exactly.
   overloadable built-in types, reverse in-place or reverse unary operator
   methods, field/list-element targets for overloaded compound operators,
   tuple/pattern destructuring, and custom indexing. Language-level floats,
-  SIMD vectors, tensors, threads/parallel runtime APIs, and GPU/AI features
-  remain out of scope for the prototype; D112 establishes a staged
-  acceleration direction with opt-in target/optimization profiles and typed
-  SIMD IR primitives, while later SIMD surface, execution-parallelism, and
-  GPU/Burn-style tracks require their own decisions. WASI,
+  tensors, threads/parallel runtime APIs, and GPU/AI features remain out of
+  scope for the prototype; D112 establishes a staged acceleration direction
+  with opt-in target/optimization profiles and typed SIMD IR primitives,
+  D114 implements fixed-width `Vector[Int|Bool, N]` SIMD vectors, and later
+  execution-parallelism and GPU/Burn-style tracks require their own
+  decisions. WASI,
   standalone
   wasm executables/`@main`/stdout, host
   imports or wasm-bindgen-style JS glue, multi-value/LTO/size tuning, language
@@ -1448,8 +1474,11 @@ Resolved as post-M4 direction (rationale in `docs/decisions.md`):
 - D112 records the staged acceleration direction and implements its first
   slice: central target/CPU/optimization profiles (`--opt`/`--cpu` on
   `build`/`run`, cache-isolated flags, unchanged default dev/wasm flags) and
-  typed textual IR vector/lane primitives; language SIMD, execution
-  parallelism, and GPU/Burn-style tracks remain gated by later decisions.
+  typed textual IR vector/lane primitives; D114 implements stage 2 with
+  first-class fixed-width `Vector[Int|Bool, N]` values, lane operations,
+  checked vector operators, interpreter/trace parity, proof-lite `unknown`
+  behavior, and ABI rejection; execution parallelism and GPU/Burn-style
+  tracks remain gated by later decisions.
 - D113 implements the first D107 meta level: pure top-level `const`
   declarations over scalar `Int`/`Bool`/`Str` values (resolver-time checked
   evaluation, direct-import `pub` visibility, literal inlining into HIR),
@@ -1475,6 +1504,10 @@ Still open for later milestones:
 - Higher staged meta-programming levels (D107; level 1 pure compile-time
   constants is implemented in D113; reflection/derive, quote/splice, and
   syntax blocks need new decisions and measurement evidence).
+- Remaining acceleration stages (D112/D114): execution parallelism with an
+  explicit shared-memory/ownership and synchronization model, GPU/Burn-style
+  acceleration, vector floats/tensors/ABI mappings, and any automatic
+  vectorization work beyond the current opt-in `--opt`/`--cpu` profiles.
 - Traits, dynamic dispatch, overloading built-in types, reverse in-place or
   reverse unary operator methods, field/list-element targets for overloaded
   compound operators, tuple/pattern destructuring, and custom indexing.

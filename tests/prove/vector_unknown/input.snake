@@ -1,0 +1,10 @@
+def sum(v: Vector[Int, 4]) -> Int:
+    ensures result == 10
+    return v.reduce_add()
+
+def same(v: Vector[Int, 4], w: Vector[Int, 4]) -> Bool:
+    ensures (v == w).all()
+    return (v == w).all()
+
+def main():
+    print(sum([1, 2, 3, 4]))

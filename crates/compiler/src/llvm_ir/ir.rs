@@ -78,6 +78,12 @@ impl From<String> for Type {
 
 impl From<&str> for Type {
     fn from(value: &str) -> Self {
+        if let Some(inner) = value.strip_prefix('<').and_then(|v| v.strip_suffix('>'))
+            && let Some((lanes, elem)) = inner.split_once(" x ")
+            && let Ok(lanes) = lanes.parse::<u32>()
+        {
+            return Type::vector(lanes, Type::from(elem));
+        }
         match value {
             "void" => Type::Void,
             "i1" => Type::I1,
@@ -754,6 +760,7 @@ pub enum Instruction {
     },
     Select {
         result: String,
+        cond_ty: Type,
         cond: Value,
         ty: Type,
         true_value: Value,
@@ -776,7 +783,7 @@ pub enum Instruction {
         result: String,
         vector_ty: Type,
         vector: Value,
-        index: u32,
+        index: Value,
     },
     /// `insertelement <N x T> %vec, T %value, i32 <index>` (D112).
     #[allow(dead_code)]
@@ -786,7 +793,15 @@ pub enum Instruction {
         vector: Value,
         element_ty: Type,
         element: Value,
-        index: u32,
+        index: Value,
+    },
+    /// `trunc <from> %value to <to>` (D114).
+    #[allow(dead_code)]
+    Trunc {
+        result: String,
+        from: Type,
+        value: Value,
+        to: Type,
     },
     Unreachable,
 }
@@ -988,7 +1003,22 @@ impl Instruction {
             result: result.into(),
             vector_ty: vector_ty.into(),
             vector: vector.into(),
-            index,
+            index: Value::Int(i64::from(index)),
+        }
+    }
+
+    #[allow(dead_code)]
+    pub fn extract_element_dynamic(
+        result: impl Into<String>,
+        vector_ty: impl Into<Type>,
+        vector: impl Into<Value>,
+        index: impl Into<Value>,
+    ) -> Self {
+        Instruction::ExtractElement {
+            result: result.into(),
+            vector_ty: vector_ty.into(),
+            vector: vector.into(),
+            index: index.into(),
         }
     }
 
@@ -1007,7 +1037,41 @@ impl Instruction {
             vector: vector.into(),
             element_ty: element_ty.into(),
             element: element.into(),
-            index,
+            index: Value::Int(i64::from(index)),
+        }
+    }
+
+    #[allow(dead_code)]
+    pub fn insert_element_dynamic(
+        result: impl Into<String>,
+        vector_ty: impl Into<Type>,
+        vector: impl Into<Value>,
+        element_ty: impl Into<Type>,
+        element: impl Into<Value>,
+        index: impl Into<Value>,
+    ) -> Self {
+        Instruction::InsertElement {
+            result: result.into(),
+            vector_ty: vector_ty.into(),
+            vector: vector.into(),
+            element_ty: element_ty.into(),
+            element: element.into(),
+            index: index.into(),
+        }
+    }
+
+    #[allow(dead_code)]
+    pub fn trunc(
+        result: impl Into<String>,
+        from: impl Into<Type>,
+        value: impl Into<Value>,
+        to: impl Into<Type>,
+    ) -> Self {
+        Instruction::Trunc {
+            result: result.into(),
+            from: from.into(),
+            value: value.into(),
+            to: to.into(),
         }
     }
 
@@ -1020,6 +1084,26 @@ impl Instruction {
     ) -> Self {
         Instruction::Select {
             result: result.into(),
+            cond_ty: Type::I1,
+            cond: cond.into(),
+            ty: ty.into(),
+            true_value: true_value.into(),
+            false_value: false_value.into(),
+        }
+    }
+
+    #[allow(dead_code)]
+    pub fn select_typed(
+        result: impl Into<String>,
+        cond_ty: impl Into<Type>,
+        cond: impl Into<Value>,
+        ty: impl Into<Type>,
+        true_value: impl Into<Value>,
+        false_value: impl Into<Value>,
+    ) -> Self {
+        Instruction::Select {
+            result: result.into(),
+            cond_ty: cond_ty.into(),
             cond: cond.into(),
             ty: ty.into(),
             true_value: true_value.into(),
@@ -1149,13 +1233,14 @@ impl fmt::Display for Instruction {
             }
             Instruction::Select {
                 result,
+                cond_ty,
                 cond,
                 ty,
                 true_value,
                 false_value,
             } => write!(
                 f,
-                "{result} = select i1 {cond}, {ty} {true_value}, {ty} {false_value}"
+                "{result} = select {cond_ty} {cond}, {ty} {true_value}, {ty} {false_value}"
             )?,
             Instruction::Zext {
                 result,
@@ -1186,6 +1271,12 @@ impl fmt::Display for Instruction {
                 f,
                 "{result} = insertelement {vector_ty} {vector}, {element_ty} {element}, i32 {index}"
             )?,
+            Instruction::Trunc {
+                result,
+                from,
+                value,
+                to,
+            } => write!(f, "{result} = trunc {from} {value} to {to}")?,
             Instruction::Unreachable => f.write_str("unreachable")?,
         }
         Ok(())
@@ -1459,6 +1550,50 @@ mod tests {
         assert_eq!(BinaryOp::Shl.to_string(), "shl");
         assert_eq!(BinaryOp::LShr.to_string(), "lshr");
         assert_eq!(BinaryOp::AShr.to_string(), "ashr");
+    }
+
+    #[test]
+    fn prints_dynamic_lanes_vector_select_and_trunc() {
+        let vec_ty = Type::vector(4, Type::I64);
+        assert_eq!(Type::from("<4 x i64>"), vec_ty);
+        assert_eq!(Type::from("<4 x i1>"), Type::vector(4, Type::I1));
+        let mask_ty = Type::vector(4, Type::I1);
+        let mut function = Function::new("@sel", RetType::plain(vec_ty.clone()));
+        let mut entry = Block::new("entry");
+        entry
+            .instructions
+            .push(Instruction::extract_element_dynamic(
+                "%lane",
+                vec_ty.clone(),
+                "%v",
+                "%idx",
+            ));
+        entry.instructions.push(Instruction::insert_element_dynamic(
+            "%upd",
+            vec_ty.clone(),
+            "%v",
+            Type::I64,
+            "%lane",
+            "%idx",
+        ));
+        entry.instructions.push(Instruction::select_typed(
+            "%picked",
+            mask_ty.clone(),
+            "%mask",
+            vec_ty.clone(),
+            "%a",
+            "%b",
+        ));
+        entry
+            .instructions
+            .push(Instruction::trunc("%i32", Type::I64, "%idx", Type::I32));
+        entry.instructions.push(Instruction::ret(
+            vec_ty.clone(),
+            Some(Value::local("%picked")),
+        ));
+        function.blocks.push(entry);
+        let expected = "define <4 x i64> @sel() {\nentry:\n  %lane = extractelement <4 x i64> %v, i32 %idx\n  %upd = insertelement <4 x i64> %v, i64 %lane, i32 %idx\n  %picked = select <4 x i1> %mask, <4 x i64> %a, <4 x i64> %b\n  %i32 = trunc i64 %idx to i32\n  ret <4 x i64> %picked\n}\n";
+        assert_eq!(function.to_string(), expected);
     }
 
     #[test]

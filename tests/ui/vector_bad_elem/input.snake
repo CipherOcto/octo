@@ -1,0 +1,5 @@
+def f(a: Vector[Str, 4]):
+    return
+
+def main():
+    return

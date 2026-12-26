@@ -18,8 +18,9 @@ native executables, generic functions/members and explicit call-site type
 arguments, pure compile-time constants and prelude-as-source, the typed
 textual LLVM IR substrate with target/optimization profiles, fixed-width SIMD
 vectors with indexing/lane places/length/reductions/printing/min-max/reverse,
-structured `parallel_map` with optional context, and the permanent canonical
-document-role contract and audit gate (D124).
+structured `parallel_map` with optional context, the permanent canonical
+document-role contract and audit gate (D124), and the research-backed
+forward-engineering design document and role extension (D125).
 
 The canonical pipeline is:
 
@@ -33,7 +34,7 @@ source(s) + imports/prelude (+ extern "C" declarations / export "C" defs)
 typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
 ```
 
-Measured on the current host (2026-12-26, current D124 suite):
+Measured on the current host (2026-12-26, current D125 suite):
 `cargo test --workspace` passes, `cargo fmt --all -- --check` is clean,
 `snake-dev audit`, `counts --check`, and `refresh --check` are clean, and the
 Clang matrix is green on Clang 19.1.7, 20.1.8, and 23.1.9 (see
@@ -405,6 +406,10 @@ are recorded in `docs/benchmarks.md`; matrix details are in
   `clang-23` 23.1.9 from apt.llvm.org focal (`docs/ci-matrix.md`). The workflow
   was validated with `actionlint 1.7.7` but has not run on GitHub (no
   remote); do not claim hosted-CI results.
+- **Forward-design role (D125):** `docs/forward-design.md` is design-only
+  research/staging for gated epics; it authorizes no syntax or implementation
+  and must not accumulate status history, milestone archives, or measured
+  totals. Each slice still records its own decision before implementation.
 - **Measured vs target:** counts above are measured; timing results are
   measured in `docs/benchmarks.md` (no timing budgets are asserted), and
   matrix results are measured in `docs/ci-matrix.md`. Do not state unmeasured
@@ -412,12 +417,14 @@ are recorded in `docs/benchmarks.md`; matrix details are in
 
 ## Immediate next slice
 
-No implementation slice is active beyond D124. Choose the next slice from the
-forward roadmap in `docs/plan.md`, record a new decision (D125+) covering
-syntax/semantics, tests, and measurements before implementation, then update
-the affected canonical documents and run the full gate. Keep deferred lists and
-per-decision rationale in `docs/plan.md` and `docs/decisions.md`; do not expand
-this handover into a milestone archive.
+No implementation slice is active beyond D125 (the forward-engineering design
+document is design-only and authorizes no feature). Choose the next slice from
+the forward roadmap in `docs/plan.md`, using the researched staging and
+acceptance criteria in `docs/forward-design.md` as design input, record a new
+decision (D126+) covering syntax/semantics, tests, and measurements before
+implementation, then update the affected canonical documents and run the full
+gate. Keep deferred lists and per-decision rationale in `docs/plan.md` and
+`docs/decisions.md`; do not expand this handover into a milestone archive.
 
 ## Host and environment
 

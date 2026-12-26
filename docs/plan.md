@@ -228,15 +228,19 @@ here.
 | Post-M4 | Structured `parallel_map` and context argument | D115, D121 |
 | Post-M4 | Generic members and explicit call-site type arguments | D122, D123 |
 | Post-M4 | Permanent canonical document roles and audit gate | D124 |
+| Post-M4 | Research-backed forward-engineering design document and role | D125 |
 
-## Future goals — direction and roadmap (D106–D124)
+## Future goals — direction and roadmap (D106–D125)
 
 Current state and D106 guardrails are recorded in `docs/decisions.md` D106;
 the post-M4 direction review is D107; external surveys and LLVM backend
-review are in `docs/research-notes.md` and `docs/meta-survey-*.md`. This is a
-forward-looking roadmap: nothing below is authorized for implementation
-until its own decision/slice records syntax, semantics, tests, and
-measurements.
+review are in `docs/research-notes.md` and `docs/meta-survey-*.md`;
+research-backed staging, extension points, rejected alternatives, and
+acceptance criteria for the deferred epics are in
+[docs/forward-design.md](forward-design.md) (design-only; this file remains
+the scheduling authority). This is a forward-looking roadmap: nothing below
+is authorized for implementation until its own decision/slice records syntax,
+semantics, tests, and measurements.
 
 ### Post-M4 priority order (D107)
 

@@ -1,0 +1,1021 @@
+# Forward engineering design
+
+> **Canonical role:** research-backed forward-engineering directions, staging, and acceptance criteria for gated epics (design-only; no authorized semantics or implementation).
+
+This document turns the open epics listed in `docs/plan.md` into concrete,
+research-informed engineering directions. It is deliberately a distinct
+canonical role from `docs/design.md`:
+
+- `docs/design.md` is the authority for **current** language semantics, ABI,
+  pipeline, and non-goals.
+- `docs/decisions.md` is the authority for **recorded decisions** and their
+  rationale.
+- `docs/plan.md` remains the authority for **milestone history and scheduling**.
+- This document is **design input only**. Nothing here authorizes syntax,
+  semantics, ABI, CLI surface, or implementation. A direction becomes binding
+  only after a new decision in `docs/decisions.md` records the exact slice,
+  and an implemented slice updates `docs/design.md` in the same change.
+
+Where this document names a compiler file or helper, it describes an anchor or
+extension point, not a promise that the current representation is sufficient.
+Broader reset points that would invalidate the canonical pipeline are called out
+and rejected.
+
+## 1. Decision protocol
+
+Every future slice that uses a direction here must record a decision with:
+
+1. **Slice scope and non-goals:** the exact surface added, plus the adjacent
+   cases explicitly left rejected.
+2. **Syntax and static semantics:** spelling, typing, ownership/move/copy/drop,
+   borrow and place rules, operator/method dispatch precedence, visibility.
+3. **Diagnostics:** new or reused codes in `crates/compiler/src/diag.rs` with
+   source-located spans and stable messages.
+4. **Stage effects:** lexer/parser/AST, resolver/HIR, borrow/owner lowering,
+   structured MIR, LLVM IR/ABI/linker, interpreter, proof-lite, formatter,
+   `snake-dev outline`/`audit`, caches, and docs.
+5. **Budgets and determinism:** recursion/instance/node/step/cap limits,
+   canonical ordering, cache keys, and whether interpreter and native behavior
+   stay observationally equivalent.
+6. **Tests at the changed stage:** parser/checker diagnostics, IR snapshots,
+   native run goldens, interpreter/native differential oracles, trace events,
+   and proof-lite verdicts where applicable.
+7. **Measurements before budgets:** no performance or token claim is written
+   as a target without a measured baseline.
+8. **Canonical document updates:** `docs/decisions.md` records rationale;
+   `docs/design.md` records authorized semantics; `docs/handover.md` records
+   current state and pitfalls; `docs/plan.md` records milestone outcome only;
+   this document is revised when a direction is superseded.
+
+### Direction status vocabulary
+
+- **proposed direction** — the preferred engineering path in this document.
+- **rejected alternative** — considered and intentionally not taken; listed so
+  future slices do not rediscover it as a shortcut.
+- **gated** — cannot start without a new decision and the stated prerequisites.
+- **slice S1/S2/...** — suggested decomposition, not a schedule; `plan.md`
+  owns priority and ordering.
+
+### Invariants that every direction preserves
+
+- One canonical pipeline: tokens → AST → resolve/types → typed HIR → borrow →
+  owner lowering → structured MIR with contract checks → typed textual LLVM IR
+  → `clang-19` (or `SNAKE_CLANG`) → executable. Wasm reuses the same textual
+  path and `#![no_std]` runtime.
+- Downstream stages consume concrete typed forms; `Ty::Param` is a
+  resolver-stage template artifact, not a representation for borrow, MIR,
+  interpreter, ABI, or codegen.
+- Ownership stays explicit: scalars copy, heap owners move, `.clone()` is
+  explicit, references are parameter-only, drops are deterministic at scope
+  exit. No GC, exceptions, unwinding, or dynamic typing.
+- One backend and one interpreter: no second backend, JIT, LLVM FFI bindings,
+  or alternate interpreter semantics.
+- No third-party workspace dependencies without an explicit decision; the
+  runtime remains `#![no_std]` with a narrow C ABI.
+- Default native `-O0 -g` / wasm `-O0` IR snapshots and the development loop
+  remain stable unless a decision intentionally changes them.
+- Proof-lite reports only `proved`, `unknown`, or `failed`; stripping stays
+  explicit and never removes unproved or failed checks.
+- No unimplemented CLI flags in `--help`; no hidden source rewriting.
+- Canonical document roles and `snake-dev audit` remain enforced.
+
+## 2. Architecture invariants and extension points
+
+The current implementation already isolates most future extension surfaces.
+Future slices should extend these anchors rather than adding parallel machinery.
+
+| Stage | Current anchor | Extension point | Constraint |
+| --- | --- | --- | --- |
+| Lexer/parser/AST | `lexer.rs`, `parser.rs`, `ast.rs` | New declaration/expression nodes and type-annotation forms | Parse-only; no type-dependent semantics; formatter and outline updated with syntax |
+| Resolver/types | `resolve.rs`, `hir.rs` | Name resolution, visibility, type substitution, trait/interface tables, capability checks | All semantics settle here or in HIR; diagnostics carry stable codes/spans |
+| Monomorphization | `mono.rs`, `hir.rs::Ty::substitute`, `contains_param` | Instance collection, canonical mangling, depth/instance budgets | Emits concrete HIR; no template placeholder reaches later stages |
+| Borrow/ownership | `borrow.rs`, `hir.rs` | Copy/affine/drop predicates, place/borrow rules, shareability hooks | Helpers must stay centralized so recursive/generic types get one rule |
+| Owner lowering / MIR | `lower.rs`, `mir.rs` | Structured statements, places, calls, checks, new control-flow forms | Structured MIR remains interpretable and snapshot-testable; any CFG view is derived or explicitly decided |
+| Typed LLVM IR | `llvm_ir/ir.rs` | Types, instructions, attributes, linkage, atomics, aggregate calls | Emit through the typed model/printer; no ad-hoc IR text concatenation |
+| ABI classification | `abi.rs` | C/native/wasm type mapping and wrapper ownership rules | One classification path; unsupported types reject, never widen silently |
+| Target/toolchain | `target.rs`, `llvm_version.rs`, `driver.rs` | CPU features, optimization flags, target-specific validation and cache keys | Keep flags centralized; defaults and cache isolation preserved |
+| Interpreter | `interp.rs` | Same typed HIR/MIR semantics, trace events, deterministic parallel model | Native remains source of truth; no second semantics |
+| Proof-lite | `prove.rs` | Fragment rules, summaries, budgets, verdict provenance | Honest `unknown`; never claim an unproven fact |
+| Driver/cache | `driver.rs`, `rust_crate.rs`, `manifest.rs` | Module interfaces, object/library/wasm/crate cache keys, link steps | Cache keys include everything semantic; bypass rules stay explicit |
+| Repository gate | `crates/devtool` | Counts, snapshots, outline, audit roles/history/decision checks | New canonical docs or directions need explicit gate coverage and tests |
+
+### Type and ownership centralization prerequisite
+
+Before generic ADTs, traits, closures, or concurrency add new type forms,
+extract and reuse:
+
+- one type traversal/substitution/occurrence helper over `Ty` (including a
+  guard for recursive nominal types);
+- one copy/affine/drop classification helper driven by type and owner metadata,
+  not scattered matches on `List`/`Option`/`Result`;
+- one function-type/closure classification helper if closures or function
+  values are introduced;
+- one "shareable/portable" classification helper before threaded execution;
+- one canonical type-spelling helper shared by mangling, diagnostics, outline,
+  and cache keys.
+
+This is a reuse requirement, not new semantics: the first slice that needs a
+new type form pays for the shared helper instead of duplicating predicates.
+
+## 3. Research inputs
+
+Research was read-only across the sibling repositories and existing surveys.
+No source code was copied; findings are architectural ideas only, and any
+future direct reuse requires a license check first.
+
+| Source | Findings that inform Snake | Adopt as direction | Reject or guard against |
+| --- | --- | --- | --- |
+| Blood (`docs/guide/language.md`, `docs/guide/ownership.md`, `docs/guide/concurrency.md`, `docs/guide/effects.md`, `compiler/comptime/`, `compiler/check/traits_tests.blood`, `compiler/own/thread_crossing_tests.blood`, `compiler/derive/`) | Generic functions and traits with operator traits; affine `Discard`-style bounds; second-class closures; `@derive` as sole AST extension; nominal origin tracking without surface lifetimes; capability-mediated effects; scoped tasks with `par_map`/`par_for` and disjoint chunk mutation; `Atomic`/`Mutex`/`Shared`/`Channel`; `Shareable`/`Portable`; deterministic engine; pure budgeted compile-time VM with cached keys and sealed derives; thread-crossing/capture evidence | Staged nominal generics and traits; second-class closures first; structured parallel regions with checked disjointness; capability-checked runtime services; pure budgeted meta evaluator; derive expansions as ordinary declarations | Do not copy the whole trait/effect system at once; no unsafe or unchecked thread crossings; no implicit task escape; no unbounded compile-time execution |
+| Ahsare (`docs/DESIGN_V15.md`, `docs/SPECIFICATION.md`, `ROADMAP.md`) | Path-sensitive proof over a symbolic interpreter; modular call summaries; loop invariants; bounded solver/budgeting/caching; four explicit safe-stripping rules; declared-type trust boundary; false-proved bug and fuzz methodology; no cross-file proof yet | Bounded modular proof with explicit assumptions and provenance; deterministic budgets; soundness regressions for every new rule; conservative cross-module summaries | No unbounded solver, no proof from timeout, no implied trust in unproved callee contracts, no silent stripping |
+| Rust (`src/doc/rustc-dev-guide/src/backend/monomorph.md`, `coherence.md`, `closure.md`, `borrow-check/`, `queries/incremental-compilation.md`, `compiler/rustc_monomorphize`, `rustc_trait_selection`, `rustc_resolve`, `rustc_privacy`, `rustc_borrowck`, `rustc_metadata`) | Monomorphization collection before lowering/codegen; coherence and orphan rules; trait-solver complexity and parameter environments; closure capture/borrow analysis; query/incremental dependency boundaries; metadata/privacy filtering | Collect generic instances deterministically before concrete HIR; simple coherence rules; privacy checked at module boundaries; explicit dependency keys | Do not import full trait solver, higher-ranked lifetimes, unsafe interior mutability, or query-engine machinery without measured need |
+| GHC (`compiler/GHC/Llvm`, `compiler/GHC/Iface/Recomp.hs`, `compiler/GHC/Tc/{Solver,Instance,TyCl,Types,Utils,Deriv}`, `compiler/GHC/Rename/{Module,Expr,Pat,Splice}`, `compiler/GHC/Driver/Backpack`) | Typed LLVM syntax/printer; per-export/free-variable fingerprints and interface recompilation avoidance; renaming/typechecking/derivation separation; module/package units | Typed IR builder; canonical interface fingerprints for module/object caching; rename/resolve separated from expansion and typecheck | No Backpack-style module language or typeclass dictionary machinery in the prototype |
+| Zig (`doc/langref.html.in`, `lib/std/atomic.zig`, `lib/std/Thread.zig`) | Comptime generics and destructuring; explicit atomic value wrappers with ordering; platform thread primitives | Explicit atomic orderings and ownership wrappers; staged compile-time evaluation without hidden host code | No runtime `eval`, no implicit comptime reflection leaking into runtime, no platform-thread API shape copied blindly |
+| MLIR surveys (`docs/research-notes.md`) | Structured parallel regions (`scf.forall`/`scf.parallel`), reductions/shared outputs, inspectable mapping/schedule, legality separated from lowering, GPU as separate device pipeline | Structured regions with implicit joins; explicit mapping later; legality analysis separate from lowering; GPU behind its own decision | Do not adopt MLIR dialects/binaries or automatic vectorization/parallelization promises |
+| Meta surveys (`docs/meta-survey-tern.md`, `docs/meta-survey-ax.md`, `docs/meta-survey-lnsl.md`) | One language staged early; typed syntax values; derives over declaration reflection; hygiene/provenance; canonical formatting; token measurement concerns | Typed quote/splice and derive in one source language; inspectable expansions; measured token/correctness gates | No second macro dialect, no textual token substitution, no agent-specific compression scheme before measurement |
+
+### Research conclusions that shape all epics
+
+1. **Keep extensions inside the pipeline.** The sibling designs that scale
+   separate front-end types from lowering, analyses, and codegen; Snake's typed
+   IR, centralized ABI table, and concrete-HIR boundary are the right seams.
+2. **Make budgets and determinism explicit early.** Monomorphization limits,
+   meta fuel, proof budgets, and parallel scheduling all need fixed semantics
+   before surface syntax grows around them.
+3. **Prefer structured constructs over raw escapes.** Structured parallel
+   regions, typed syntax values, and ordinary declaration expansions avoid the
+   "second semantics" problem that closures/macros/threads can create.
+4. **Prove less, honestly.** A bounded analysis with provenance and negative
+   tests is more useful than a wider analyzer that can over-claim.
+
+## 4. Epic — Generic data types and traits
+
+Current state: built-in `List[T]`, `Option[T]`, `Result[T, E]`, `Vector[T, N]`;
+top-level generic functions (D111), generic instance/associated functions
+(D122), explicit call-site type arguments (D123). User structs/enums are
+non-generic; generic operator methods, traits/bounds, generic exports/main,
+and generic ABI signatures are rejected or absent.
+
+### Goals
+
+- User-declared generic structs and enums with concrete monomorphized use.
+- Predictable inference from annotations, constructor context, methods, and
+  explicit type arguments, without exposing templates downstream.
+- Coherent nominal type identity, ownership/drop, and error messages.
+- A small trait/bound layer only after generic ADTs and monomorphization
+  naming/interface rules are stable.
+
+### Non-goals
+
+- Higher-kinded types, associated type families, GATs, const generics,
+  existential/`dyn` trait objects, specialization, negative impls, variadics,
+  arbitrary recursion without indirection, or type-dependent layout hashing.
+- Universal boxed/type-erased generic representations in the first slices.
+- Generic C/native/wasm ABI signatures, generic `export`, or generic `main`
+  before a dedicated ABI decision.
+
+### Proposed direction
+
+**Representation and identity.** Add generic type applications in the AST and
+resolver-stage HIR templates only. A nominal user type's identity is
+`(module owner, type name, canonical ordered type arguments)`; arguments are
+canonicalized deterministically (no HashMap iteration in mangling). The
+existing function template mechanism in `mono.rs` is generalized to collect
+type instances from annotations and expression contexts into a worklist,
+deduplicating by canonical identity. Instances are elaborated to ordinary
+concrete HIR where `Ty::Param` no longer occurs; borrow/lower/MIR/interpreter/
+LLVM/ABI/proof only see concrete types.
+
+**Recursion and size.** Self-referential generic or non-generic values must
+pass through an indirection (at minimum the existing `List`/`Option`/`Result`
+containers, or a pointer-like built-in only if a decision adds one). Direct
+by-value cycles are rejected with a source-located infinite-size diagnostic.
+Monomorphization rejects expansion beyond the existing depth/instance budgets
+and reports the instantiation chain. The exact depth/instance limits may be
+revisited only with measurements.
+
+**Ownership and dispatch.** Copy/affine, drop order (field declaration order),
+borrow rules, operator methods, and method dispatch are computed after
+substitution through the centralized type helpers. Inherent methods are looked
+up on the substituted nominal owner; duplicate names, method/variant
+collisions, and wrong receiver modes keep existing diagnostics. `.clone()`
+remains reserved and requires concrete `Copy`/clone behavior to be defined
+before a generic type can be cloned implicitly; explicit user-defined clone
+methods remain ordinary methods.
+
+**ABI boundary.** Concrete monomorphized structs/enums follow the same ABI
+classifier as non-generic user types. Until a decision extends ABI mappings,
+only already-supported concrete shapes are accepted at C/native/wasm
+boundaries; unsupported payloads reject with `E0009`, never erase or widen.
+Generic `export`/`extern` declarations stay rejected until an ABI decision
+specifies symbol ownership and instantiation transport.
+
+**Traits and bounds (later stage).** Introduce nominal traits with method
+signatures and explicit `impl Trait for Type` blocks, resolved statically at
+monomorphization. Coherence rules start simple and checkable:
+
+- an implementation must be in the trait's module or the type's module
+  (or a module allowed by a recorded orphan policy);
+- at most one implementation per `(trait, type)` pair; overlap and duplicate
+  impls are rejected;
+- public trait/impl signatures cannot expose private types;
+- inherent methods take precedence over trait methods; ambiguity between
+  multiple in-scope trait methods is a diagnostic, not a silent pick;
+- blanket and conditional impls stay out until the first coherence slice and
+  its tests are stable;
+- bounds are checked from explicit and inferred type arguments; no dictionaries
+  or runtime dispatch in the first slice.
+
+Operator methods remain the existing `op_*`/`op_r*`/`op_i*` surface; a future
+decision may let a trait satisfy operator dispatch, but must specify precedence
+and diagnostics rather than changing current rules implicitly.
+
+**Interpreter, proof-lite, and module interaction.** Since monomorphization
+produces concrete HIR, the interpreter and proof-lite initially see ordinary
+concrete structs/enums and functions. They must not special-case template
+parameters. Interfaces for generic declarations (Epic 5) must agree with the
+mangling/instantiation policy before parallel compilation is attempted.
+
+### Rejected alternatives
+
+- Keeping `Ty::Param` in MIR/codegen and resolving at use sites: leaks
+  unresolved semantics into every stage and defeats snapshots/proofs.
+- Type-erased/boxed instances: changes ownership, ABI, and performance with no
+  evidence and hides concrete drop behavior.
+- Zig-style comptime-only generics: makes static errors weaker and entangles
+  this epic with the gated meta evaluator.
+- Full trait solver/dictionary passing/dynamic dispatch in the first trait
+  decision: disproportionate compiler complexity before static dispatch is
+  exercised.
+- Macros as a substitute for generic declarations: duplicates Epic 2 and
+  encourages source rewriting.
+
+### Staged slices and exit criteria
+
+- **S1 — generic structs/enums + concrete monomorphization.** Syntax, type
+  identity, substitution, field/variant layout, drop/copy classification,
+  inference from annotations and constructors, recursion rejection, budgets.
+  Exit: resolver unit tests; parser/checker diagnostics; run, oracle, and trace fixtures
+  for generic products/sums and moves/drops; exact IR snapshots; ABI rejection
+  fixtures; all existing snapshots unchanged.
+- **S2 — generic methods, associated functions, and operator methods.** Method
+  lookup after substitution, explicit/inferred combinations, operator
+  precedence and arity/return checks. Exit: fixtures per operator family,
+  diagnostics for ambiguous/missing/wrong-receiver methods, native/interpreter
+  parity, monomorphization determinism test.
+- **S3 — nominal traits and bounds.** Declaration/impl syntax, static bound
+  checking, coherence/orphan rules, visibility, method resolution, no
+  dynamic dispatch. Exit: positive/negative coherence fixtures, cross-module
+  visibility diagnostics, interpreter/native parity, proof-lite behavior for
+  trait methods documented, module interface digest coverage.
+- **S4 — ABI/export decision (gated separately).** Decide whether generic
+  concrete instantiations may cross C/Rust/native/wasm boundaries and how
+  symbols/ownership transfer; do not start without measured demand.
+
+### Open questions requiring a decision
+
+- Are type parameters inferred in struct literal syntax or only from
+  annotations/expected type in the first slice?
+- Exact recursive-type rule and whether indirection is only prelude containers
+  or also a future pointer type.
+- Trait method call syntax and whether operator traits are spelled as traits or
+  map onto existing `op_*` conventions.
+- Cross-module monomorphization ownership and linkage (shared with Epic 5).
+
+## 5. Epic — Higher meta-programming (levels 2–4)
+
+Current state: D113 implements Level 1 pure scalar constants in the resolver,
+prelude-as-source, and repository-only `snake-dev outline`. Higher levels are
+gated by D107 prerequisites: typed syntax values with hygiene/provenance,
+deterministic budgets/capabilities, inspectable expansions, caching, and a
+measurement gate.
+
+### Goals
+
+- Declarative reflection/derive over declarations whose output is ordinary
+  Snake declarations, never hidden codegen hooks.
+- Typed quote/splice in the same language, with hygienic binding and explicit
+  provenance, evaluated by a pure deterministic compile-time evaluator.
+- Delimited syntax forms parsed into typed syntax values without turning the
+  parser into an arbitrary grammar-rewriting host.
+- Inspectable expansions and content-addressed caching that never affect
+  correctness.
+
+### Non-goals
+
+- Textual token substitution, arbitrary `eval` at runtime, host FFI/plugin
+  execution during compilation, a Rust proc-macro dialect, third-party derive
+  crates, or implicit formatting rewrites.
+- Compile-time I/O, network, environment reads, or wall-clock-dependent
+  evaluation.
+- Reflection into private function bodies or private declarations outside the
+  explicit visibility/meta capability grant.
+- Adding public `snake` CLI flags before a dedicated UX decision; repository
+  tools stay under `snake-dev`.
+
+### Proposed direction
+
+**Typed syntax values.** Extend the compiler with a dedicated `syntax` (or
+equivalent) type domain representing typed declaration/expression fragments as
+structured nodes with stable node identity, source spans, and provenance
+tags. A syntax value distinguishes definition-site and call-site binders.
+Quote constructs create syntax values; splice constructs insert typed syntax
+values only at explicitly permitted positions (initially declaration positions
+and selected expression positions in a later slice). The evaluator operates on
+this typed domain and ordinary pure language values; it cannot fabricate raw
+text.
+
+**Hygiene and provenance.** Every expanded declaration carries provenance from
+the generating item and call site. Bound names introduced by a quote are
+hygienic by default; capturing an existing name requires an explicit,
+diagnosable mechanism rather than accidental textual capture. Generated
+declarations participate in normal resolution/type checking; errors report both
+the expansion call site and the quoted origin. Expansion output is stable and
+independent of hash-map iteration or ambient time.
+
+**Evaluator and capabilities.** Define a pure compile-time evaluator subset
+(expressions, functions, matches, recursion, and the `syntax` operations
+needed by the slice) with explicit capabilities for reading declaration
+metadata. No host functions, filesystem, network, or unsafe operations. The
+evaluator uses deterministic step/memory/output-node budgets and a recursion
+limit; exceeding a budget is a diagnostic, not a hang or silent truncation.
+Integers in the evaluator follow checked 64-bit rules consistent with Level 1
+constants unless a decision defines wider meta arithmetic.
+
+**Levels.** Keep D107's level split and make each level independently useful:
+
+- **Level 2 — reflection and derive.** A closed, versioned declaration schema
+  exposes fields, variants, method signatures, and explicit attributes to
+  pure meta functions. Derive expansion runs before ordinary type checking and
+  emits ordinary declarations that are typechecked normally. Derive output is
+  sealed into the program (no further unconstrained derive recursion without a
+  depth/node budget); a derive cannot mutate existing declarations.
+- **Level 3 — typed quote/splice and declaration generation.** Add explicit
+  quote/splice syntax and pure functions over syntax values, initially for
+  declaration generation. Expansion is deterministic and inspectable; splice
+  sites are typechecked. Expression-level splicing and compile-time
+  specialization are separate decisions with their own budgets and proof/
+  interpreter effects.
+- **Level 4 — delimited syntax blocks.** Parse an explicitly delimited token
+  tree into syntax values and pass it to a typed meta function that returns
+  declarations/expressions. The parser recognizes only the delimiter and
+  bounded token-tree syntax; it does not mutate operator precedence or accept
+  arbitrary new grammar rules. Expansions are fully typechecked and reported
+  with provenance.
+
+**Inspection and caching.** Provide a repository-side expansion view through
+`snake-dev` (name/flags to be decided only when the slice is recorded) and
+emit a deterministic expansion manifest usable in tests. Cache compiled meta
+evaluations keyed by source/compiler/ABI/prelude/evaluator version and
+capability configuration; cache entries are never required for correctness and
+cannot hide diagnostics. Cache writes must be atomic and respect existing cache
+enable/disable controls.
+
+**Measurement gate.** Before expanding the surface past derives, measure total
+tokens (source + context + generated expansion + correction), first-pass
+correctness, and repair cost on a documented corpus as required by D107;
+record the method and results in `docs/benchmarks.md` or a dated research note.
+Do not claim token savings without that measurement.
+
+### Rejected alternatives
+
+- **Textual macros:** break spans, hygiene, formatter stability, and type
+  checking, and create a second language.
+- **Proc-macro/external compiler plugins:** require unsafe/trusted native code,
+  third-party dependency policy, and ABI decoupling that the prototype avoids.
+- **Full Zig-style comptime execution of arbitrary runtime code:** conflates
+  runtime calls/I/O with compilation; a restricted pure evaluator keeps
+  determinism and budgets checkable.
+- **Derive as direct compiler codegen hooks:** bypasses HIR snapshots,
+  ownership checks, and module privacy.
+- **Arbitrary grammar-rewriting syntax blocks:** destabilize parsing/tooling
+  and formatter guarantees; delimited syntax values give most value first.
+
+### Staged slices and exit criteria
+
+- **S1 — reflection schema + derive level.** Closed declaration schema,
+  attributes, sealed derive expansion, budgets, provenance. Exit: meta unit
+  tests, UI diagnostics for bad attributes/expansion/recursion, run/oracle
+  cases where derived declarations use normal semantics, formatter/outline
+  stability, no existing IR snapshot changes.
+- **S2 — pure meta evaluator + quote/splice declarations.** Typed syntax values,
+  hygiene tests (shadowing/capture), step/memory/node budget tests, deterministic
+  repeat tests, cache key-hit/miss equivalence tests, expansion inspection test.
+  Exit: interpreter-level meta unit tests, diagnostics with dual spans,
+  differential tests proving cached vs uncached output identical.
+- **S3 — delimited syntax blocks + measurement.** Token-tree parsing, explicit
+  splice positions, expansion manifest, measured corpus report before broader
+  claims. Exit: parser diagnostics for malformed/non-value syntax, hygiene and
+  provenance fixtures, formatter/outline behavior, CI gate and docs updated.
+- **S4 — expression splicing/specialization (gated separately).** Only after
+  S2/S3 budgets and measurement are stable; decide interactions with
+  proof-lite (generated contracts), interpreter traces, and caching.
+
+### Open questions requiring a decision
+
+- Attribute syntax and which declarations/fields may opt into reflection.
+- Whether derive expansions run before or after module visibility resolution
+  and how generated `pub` items interact with imports.
+- Expansion inspection interface naming and whether it stays repository-only
+  until a public CLI UX decision.
+- Exact capability vocabulary and whether user-authored meta functions can
+  request extra declaration access.
+
+## 6. Epic — Structured concurrency and acceleration
+
+Current state: `parallel_map` with top-level `(Int) -> Int` and optional
+immutable `Int` context (D115/D121), synchronized runtime printing/allocation,
+bounded native pthreads, deterministic interpreter/wasm execution; typed SIMD
+vectors and target profiles (D112/D114–D120). No language threads, atomics,
+mutexes, channels, cancellation, wasm threads, floats/tensors, or GPU surfaces.
+
+### Goals
+
+- Structured parallel regions with lexical scope and implicit join, extending
+  the existing `parallel_map` idea rather than exposing raw detached threads.
+- Ownership/borrow-checked sharing rules that make data races static errors
+  wherever possible, with explicit synchronization only where chosen.
+- Deterministic reference behavior in interpreter and single-threaded wasm;
+  native execution remains source of truth for race-free observable results.
+- A typed IR and target profile path for atomic/synchronization operations.
+
+### Non-goals
+
+- Unsynchronized global mutable state, unsafe blocks, implicit parallelization,
+  or automatic vectorization promises.
+- Full Rust `Send`/`Sync`/lifetime machinery or async/await in the first
+  decisions.
+- Wasm threads before a dedicated host/shared-memory decision; GPU/Burn-style
+  acceleration before float/tensor/device semantics and an external runtime/
+  backend decision.
+- Adding a third-party threading or GPU dependency to the compiler workspace.
+
+### Proposed direction
+
+**Structured regions first.** Generalize data-parallel workers into structured
+regions with an explicit index space, private-by-default local state, explicit
+shared read-only captures, and explicit reductions/outputs. Every region has a
+single join point and cannot leak a task handle or borrowed reference outside
+its lexical scope. `parallel_map` remains a specialized, compatible form; new
+constructs such as a structured for/forEach form require their own decision
+covering syntax, result ownership, nesting, traps, and trace naming.
+
+**Shareability and capture rules.** Introduce centralized type predicates for
+values that are safe to share immutably across workers, safely moved into a
+worker, and safe for a worker to return. Copies/immutable scalars and
+immutable strings may share; affine owners move unless explicitly cloned;
+`ref`/`mut ref` parameters cannot escape into tasks; mutable access in a
+parallel region is permitted only through disjoint indexed chunks whose
+disjointness is checkable from the iteration space and place formation.
+Worker closures eventually reuse the second-class closure rules from Epic 8;
+until closures exist, worker tops stay top-level functions with explicit
+arguments, as in D115/D121. Failure/trap policy is defined before spawning:
+a trap aborts deterministically and does not leave detached workers running.
+
+**Shared state and synchronization.** Keep shared mutation out of the first
+structured-region slice. Add runtime-backed library types only behind a new
+decision:
+
+- `Atomic[T]` over supported scalar/vector lanes with explicit load/store/RMW/
+  compare-exchange orderings. Start with the ordering subset expressible in
+  the typed IR and runtime without unsafe user code; invalid ordering/type
+  pairs are diagnosed.
+- `Mutex[T]` guarding an owned value with a lexical/call-scoped guard that
+  cannot escape; guard drop releases the lock. Ownership of the guarded value
+  follows ordinary move/drop rules.
+- `Shared[T]`/reference-counted immutable or mutex-protected sharing with
+  deterministic drop when the last handle releases; no cycle collector.
+- `Channel[T]` carrying owned values between structured tasks, with explicit
+  bounded/unbounded policy and close/error semantics; send/receive ownership
+  checks are static where possible.
+- Cancellation, if added, must be structured (region-scoped) and specify
+  whether a cancelled worker observes partial effects; no detached future
+  objects in the first decision.
+
+**Capabilities and runtime services.** Parallel workers may call only
+operations whose runtime support is thread-safe. Keep synchronized allocation
+and printing already present for `parallel_map`; extend runtime support only
+as needed. If capability annotations (`needs`/`provide`-style) are introduced,
+they are checked from effect summaries at resolved call boundaries rather than
+passed as unchecked strings. Effects of runtime calls (allocation, printing,
+traps, locking) are explicit in the metadata used by both the resolver and
+proof-lite.
+
+**Interpreter, wasm, and native.** Define one deterministic scheduling model
+for the interpreter (for example, deterministic task order with explicit
+synchronization observations) so trace/oracle tests are stable; programs that
+depend on unsynchronized interleavings are rejected by ownership rules or
+explicitly nondeterministic and excluded from deterministic oracle guarantees.
+Freestanding wasm stays single-threaded until a decision adds shared memory,
+atomics, and host requirements; reject threaded constructs on wasm before
+that. Native uses the existing bounded worker pool/runtime pattern; extend it
+to nested regions and new runtime primitives only with deterministic
+join/trap behavior and bounded worker counts. Measure before choosing thread
+counts or claiming speedups.
+
+**Typed IR and target profile.** Add atomic/fence/thread-local primitives to
+the typed LLVM IR model with explicit ordering enums and target validation;
+lower through the typed printer. Extend `target.rs` with validated thread/
+atomics features and include them in cache keys for objects/executables. Keep
+wasm validation target-specific and explicit.
+
+**Floats, tensors, and GPU (separate track).** Floating-point/tensor work is
+not a prerequisite for CPU structured concurrency and should be a separate
+decision: define IEEE/edge-case semantics, interpreter behavior, printing,
+ABI mapping, and proof-lite treatment before adding language float/tensor
+types. GPU/Burn-style acceleration requires an explicit external runtime/FFI
+or backend decision, device memory/transfer semantics, and a separate target
+path; do not route GPU through the native thread model or adopt MLIR/device
+libraries implicitly. Auto-vectorization/parallelization remains a later
+legality-analysis and measurement track after explicit vector/parallel
+semantics are stable.
+
+### Rejected alternatives
+
+- **Raw `spawn` + join handles with shared `&mut` access:** exposes data races
+  before a shareability model exists.
+- **Thread-per-call runtime API with implicit globals:** makes reasoning and
+  trap behavior nondeterministic and hard to test.
+- **Borrowing mutable data into workers without disjointness proof:** violates
+  the borrow model; disjoint chunks must be expressible and checkable.
+- **Wasm threads before toolchain/host decision:** shared memory/atomics
+  requirements cross compiler, runtime, and host contracts.
+- **Treating `parallel_map` as permission for arbitrary threads or GPU:** each
+  surface needs its own ownership/ABI/runtime rules.
+- **Importing an effect system wholesale:** capability checking should start
+  from concrete runtime operations and summaries, not a general type effect
+  calculus.
+
+### Staged slices and exit criteria
+
+- **S1 — structured parallel region with disjoint chunk mutation.** Extend the
+  region model and ownership checks; top-level workers still allowed; no shared
+  mutable state outside disjoint chunks. Exit: checker diagnostics for
+  escaped/conflicting captures, disjointness and trap tests, deterministic
+  trace/oracle fixtures, native bounded-worker tests, unchanged default IR.
+- **S2 — atomics and fences.** Typed IR ops, target validation, runtime support,
+  explicit ordering subset, type/ordering diagnostics. Exit: typed IR unit
+  tests, run/oracle tests for synchronization patterns, wasm target rejection
+  or single-thread behavior specified, cache-key tests for target features.
+- **S3 — `Mutex`/`Shared`/`Channel` with ownership and drop.** Guard/capture
+  escape rejection, last-handle drop, affine send/receive, bounded channel
+  behavior. Exit: borrow/checker tests, run, oracle, and trace fixtures, leak/drop
+  checks, no detached escape paths.
+- **S4 — cancellation/nested regions/wasm threads/GPU gated separately.** Each
+  needs its own decision and measurements; no implied authorization from S1–S3.
+
+### Open questions requiring a decision
+
+- Exact syntax and result ownership for structured regions beyond
+  `parallel_map`.
+- Which orderings and atomic widths are in the first surface, and how atomic
+  operations are exposed (methods vs built-ins).
+- Whether capability annotations are user-visible now or effect metadata stays
+  internal until a concrete service boundary exists.
+- Interpreter nondeterminism policy for synchronized programs.
+
+## 7. Epic — Module interfaces and separate compilation
+
+Current state: named modules, non-transitive `pub` imports, stable symbols,
+per-module object emission and caching for multi-module native executables
+(D109/D110). Single-module programs, libraries, wasm32, generated Rust crates,
+and `emit` use the whole-program path. Qualified module syntax, re-exports/
+globs/aliases, and field-level visibility remain deferred.
+
+### Goals
+
+- A canonical module interface artifact and fingerprint mechanism so separate
+  compilation is sound for more targets, not just native executables.
+- Cache keys and invalidation driven by semantic interfaces rather than
+  incidental source timestamps.
+- Incremental language additions for qualified access/aliases/re-exports and
+  field visibility that compose with existing privacy rules.
+
+### Non-goals
+
+- A package manager, build system, artifact registry, or manifest-driven Cargo
+  automation.
+- Arbitrary binary serialization formats or unstable on-disk formats that are
+  not covered by versioned tests.
+- Implicit upward manifest discovery or dependency resolution beyond current
+  `snake.toml`.
+- Splitting the compiler into a query engine or full incremental compiler
+  without a measured need.
+
+### Proposed direction
+
+**Typed module interface.** For each module, derive a deterministic interface
+from resolved HIR, not source text:
+
+- module identity/name and compiler/semantics format version;
+- public constants, functions, types (fields/variants and layout-relevant
+  visibility), methods/associated functions, exported symbols, and their
+  resolved signatures/types;
+- public contract signatures if proof summaries cross modules (Epic 9);
+- import requirements needed by consumers, with non-transitive exports not
+  silently re-exported;
+- generic/template declarations with a digest of the typed template body when
+  consumer-side monomorphization needs it;
+- no private items/bodies and no absolute build paths unless the interface
+  itself contains path-sensitive diagnostics data.
+
+The interface is canonicalized (deterministic ordering, canonical type
+spelling) and fingerprinted with a versioned hash covering compiler ABI/semantic
+version, target-independent interface content where possible, and any
+target-specific layout/ABI facts required by object consumers. Fingerprints are
+stable across filesystem order and do not depend on wall-clock time.
+
+**Invalidation and caches.** Separate semantic invalidation from build outputs:
+source digest and imported interface fingerprints determine a module's
+interface/output freshness; object cache keys include module IR digest, runtime
+digest, Clang/LLVM identity, target/CPU/opt profile, flags, and dependency
+interface fingerprints. Executable/library/wasm/crate cache keys include every
+linked object/artifact key and toolchain identity. Any path embedded in
+generated IR remains part of the relevant key so two source paths cannot
+collide with different trap/check strings. Cache bypass rules (`--link`,
+libraries, wasm, crates today) are revisited one target at a time with tests
+proving hit/miss equivalence.
+
+**Generic instantiations across modules.** Before cross-module generic
+separate compilation, decide the ownership/linkage rule. Proposed direction:
+providers export typed templates in interfaces; consumers emit concrete
+instances using a canonical symbol/mangle that is identical across modules,
+with linkage that permits safe deduplication at link time (or a recorded
+provider-side instantiation protocol if link deduplication is unavailable on a
+target). Until that rule is decided and tested, generic declarations across
+separate object modules keep the whole-program fallback or reject; never emit
+duplicate strong symbols that depend on link order. Rust's monomorphization
+collection approach and GHC's interface fingerprints are the reference ideas;
+the concrete linkage choice must be validated for native and wasm toolchains.
+
+**Separate-compilation expansion stages.**
+
+- **S1 — interface/fingerprint foundation.** Build canonical interfaces for all
+  modules in the current pipeline without changing CLI/link behavior; use them
+  to validate symbol/interface consistency and expose unit tests. Exit:
+  interface determinism tests, privacy/type checks, no snapshot changes.
+- **S2 — libraries and wasm/crate caching.** Extend object/module caching to
+  static-library and wasm32 builds and generated Rust crates only where
+  deterministic linking and toolchain identity are testable; keep whole-program
+  fallback when disabled or unsupported. Exit: cache-hit/miss oracle tests with
+  isolated `SNAKE_CACHE_DIR`, byte-identical behavior, `--link`/manifest rules
+  preserved, path-sensitive IR key tests.
+- **S3 — qualified module access and aliases.** Add explicit module aliases and
+  qualified resolution for module-scoped values/constants/functions/constructors
+  while keeping program-global user type names unless a later decision changes
+  type identity. Resolve against interfaces/scope data consistently; reject
+  aliases that collide with imports/private names using existing visibility
+  diagnostics. Exit: resolver tests, cross-module run and oracle fixtures, ambiguity
+  diagnostics, formatter/outline support.
+- **S4 — re-exports and field-level visibility.** Define `pub use`-style
+  re-export syntax and transitive visibility closure only with explicit rules
+  for fingerprinting and privacy; define field visibility (`pub field` or
+  equivalent) with construction/pattern-matching/ABI implications. Globs are
+  last or rejected if they make deterministic resolution/fingerprints
+  ambiguous. Exit: interface digest changes covered by tests, privacy
+  diagnostics for construction/matching/access, module interface compatibility
+  tests.
+
+### Rejected alternatives
+
+- **Header/source-text hashing as the interface:** misses type substitutions,
+  visibility normalization, and semantic equivalence; source hashes also
+  invalidate on comments/formatting.
+- **Whole-program AST recompilation presented as separate compilation:** defeats
+  the target cache goal and hides dependency invalidation bugs.
+- **Timestamp-based cache freshness:** non-deterministic and prone to stale
+  artifacts; use content digests and version tags.
+- **Qualified syntax that renames all types at once:** changes crate-wide type
+  identity, mangling, and ABI compatibility in one step; stage value/module
+  paths before type identity changes.
+- **Globs/re-exports in the first visibility slice:** ambiguity and interface
+  closure complexity need the base interface tests first.
+
+### Open questions requiring a decision
+
+- On-disk interface serialization format and whether interfaces are persisted
+  artifacts or in-memory/cache-only initially.
+- Whether cross-module generic instances use link-time deduplication or a
+  provider-side instantiation strategy per target.
+- Exact syntax for aliases/qualified names and whether user type names ever
+  become module-qualified.
+- Field visibility implications for matching privacy and generated Rust crates.
+
+## 8. Epic — Closures, patterns, custom indexing, and CFG view
+
+Current state: no closures, tuples, or general destructuring; patterns are
+match/let forms for existing types (enum matching rules in D037/D109);
+custom indexing is rejected; no overloaded compound targets for field/list
+elements; forward user `and`/`or` do not short-circuit; reverse in-place/unary
+operators are absent; MIR is structured, with no separate CFG form.
+
+### Goals
+
+- Add high-value semantics with clear ownership/drop rules and no second
+  execution model.
+- Keep parsing and existing assignment/swap/parallel-assignment surfaces
+  unambiguous.
+- Derive analysis views (CFG) without rewriting the working structured MIR
+  until justified by measurements and tests.
+
+### Non-goals
+
+- Closures with GC/heap environments, dynamic dispatch, or escaping borrowed
+  captures.
+- Tuple/pattern destructuring with partial affine moves, or-patterns,
+  guards, custom pattern syntax, or exhaustiveness over arbitrary user
+  predicates in the first slice.
+- Custom indexing that returns escaping references or projects inside place
+  chains.
+- Replacing structured MIR/interpreter with a CFG interpreter immediately.
+
+### Proposed direction
+
+**Operator surface completion.** Add reverse in-place methods
+(`op_iradd`-style) only with the same variable-target/place restrictions and
+fallback precedence as D045/D046/D079, reusing the existing dispatch tables;
+field/list-element overloaded compound targets follow the place rules in
+D038/D039 with right-before-index evaluation and one-time index evaluation.
+Forward short-circuit user `and`/`or` requires a control-flow desugaring:
+evaluate the left operand once, call the user method only on the decisive
+branch, and return a `Bool`; it must not lower to an eager ordinary call. That
+may introduce an HIR conditional-call/MIR branch form, so interpreter, native,
+trace events, and proof-lite must agree; proof-lite models the result as
+`Bool`/unknown where path conditions exceed the fragment. Reverse unary
+operators are likely unnecessary (a unary operand is already the receiver, and
+forward `op_neg`/`op_not` dispatch on a user type); require a concrete use case
+in a decision before adding them. Built-in operator overloading stays rejected
+unless a decision defines coherence/identity for primitive types.
+
+**Tuples and destructuring.** Introduce structural tuple types with
+left-to-right field order, `Copy` iff all fields are `Copy`, and left-to-right
+drop order. To avoid grammar conflicts with D043's parallel assignment
+`p1, p2 = e1, e2` and D042 swaps, require parenthesized tuple syntax/patterns
+in the first slice and preserve existing unparenthesized forms byte-for-byte.
+Start with irrefutable destructuring in `let`/function parameters and tuple
+construction/returns; affine elements are moved as a whole initially (partial
+moves rejected with a clear diagnostic) so drop-state tracking stays simple.
+Then extend `match` patterns with tuples, wildcard, literals, and existing
+struct/enum variant patterns; define exhaustiveness and reachability over the
+finite pattern matrix, with matrix-level diagnostics before lowering.
+Reference patterns/`ref` bindings are deferred unless borrow-check semantics
+and non-escaping behavior are specified.
+
+**Custom indexing.** Model indexing as explicit desugaring through ordinary
+methods, not a new place form first. For reads, `x[i]` may desugar to a
+call returning the element by value (copy/move/clone rules explicit). For
+writes, a separate setter/call protocol evaluates receiver/index/value in a
+fixed order and applies ordinary assignment drop semantics; projection through
+a custom index result (`x[i].field`) is rejected until a place protocol that
+does not escape references is decided. Built-in list/vector/string indexing
+keeps its existing precedence and traps; user types opt in only when no
+built-in rule applies. Custom indexing methods must preserve bounds/trap
+location conventions and may not silently bypass overflow/borrow checks.
+
+**Closures (second-class first).** Start with non-escaping function values
+that have a concrete signature and explicit captures, usable for immediate
+calls and as arguments to functions/structured parallel workers. Captures are
+limited to values the surrounding borrow/ownership rules allow; mutable
+capture requires an explicit borrow mode and cannot outlive the call scope;
+affine captures move into the closure value or are cloned explicitly. The
+representation can be a stack pair of environment/code pointer with no heap
+allocation; returning/storing escaping closures is deferred until a closure
+type/trait and ownership rule is recorded. Function item calls remain ordinary
+monomorphized calls; no dynamic dispatch, `dyn Fn`, or callbacks across C/wasm
+boundaries until an ABI decision.
+
+**CFG MIR as a derived analysis view.** Define a typed CFG view with basic
+blocks, terminators, places/operands reused from `mir.rs`, and explicit edges
+for branches/joins/traps/checks. The structured MIR stays the executable form
+initially; construct the CFG view from it, validate block/edge invariants, and
+use it for analyses (liveness, move/drop state, dominance, proof-lite path
+refinement) with differential tests against the structured interpreter/native
+paths. Only if a future decision moves codegen/interpreter to CFG form should
+structured MIR be retired; that decision needs byte-level snapshot migration,
+interpreter parity, and proof updates.
+
+### Rejected alternatives
+
+- **Eager lowering for short-circuiting `and`/`or`:** violates short-circuit
+  semantics and makes side effects observable differently between engines.
+- **Partial moves inside tuples/patterns immediately:** expands drop-state and
+  borrow complexity before basic destructuring is proven.
+- **Returning references from custom indexing:** violates the parameter-only
+  borrow model and invites escaping references.
+- **Heap-allocated closures with GC/refcounting first:** adds runtime/ABI/drop
+  machinery before non-escaping closures prove the design.
+- **Replacing structured MIR with CFG before parity:** high rewrite risk with
+  no demonstrated need; derive the CFG view first.
+- **Forward short-circuit user `and`/`or` by changing call evaluation order:**
+  would change unrelated call semantics; use a dedicated control-flow form.
+
+### Staged slices and exit criteria
+
+- **S1 — mechanical operator completion.** Reverse in-place/fallback and
+  field/list-element compound targets. Exit: resolver/checker diagnostics,
+  precedence fixtures, run/oracle/trace parity, proof-lite `unknown` behavior
+  documented, no snapshot drift beyond new cases.
+- **S2 — short-circuit `and`/`or`.** Dedicated HIR/MIR control-flow form,
+  receiver evaluated once, return-Bool validation, interpreter/native/trace
+  parity. Exit: side-effect ordering tests, branch/trace fixtures, proof-lite
+  cases showing honest `unknown` where not modeled.
+- **S3 — tuples and destructuring.** Tuple types, parenthesized patterns,
+  whole-value affine moves, match exhaustiveness/reachability. Exit: parser
+  disambiguation fixtures covering D042/D043 forms, move/drop tests,
+  UI diagnostics, run, oracle, and trace fixtures, formatter/outline support.
+- **S4 — custom indexing read/write.** Explicit method protocol, evaluation
+  order, place-write desugaring, rejection of projections. Exit: bounds/trap
+  span tests, evaluation-order side-effect tests, borrow/move diagnostics,
+  interpreter/native parity, proof-lite reporting.
+- **S5 — second-class closures.** Capture modes, call-scoped lifetimes,
+  structured-worker integration plan, no escaping heap closure. Exit: borrow/
+  capture diagnostics, move/drop tests, run, oracle, and trace fixtures, formatter/
+  outline support.
+- **S6 — CFG analysis view.** Typed CFG builder/validator, analysis adoption,
+  differential tests. Exit: CFG unit tests, agreement tests across
+  branch/loop/check/trap fixtures, no change to default IR/interpreter output.
+
+### Open questions requiring a decision
+
+- Whether tuples use parenthesized syntax everywhere or only in patterns/type
+  annotations to avoid ambiguity.
+- Exact custom-indexing method names/signatures and whether setter desugaring
+  returns `None`.
+- Closure capture syntax and whether closures can capture `ref` parameters
+  (likely no in the first slice).
+- Which analyses migrate to the CFG view first and what structured-MIR
+  invariants remain guaranteed.
+
+## 9. Epic — Proof-lite generalization
+
+Current state: bounded proof-lite over typed HIR for a linear-integer/boolean
+fragment, DNF/DPLL handling, string-origin boundary conflicts, contract checks,
+runtime-check stripping only via explicit `--strip-checks` modes (D032/D096/
+D098/D099 and earlier proof decisions). Recorded gaps include symbolic-index/
+deeper paths, variable/zero divisors, user-call effects, some enum
+equality/discriminant reasoning, and other explicit out-of-fragment cases.
+
+### Goals
+
+- Extend the proved fragment incrementally while keeping every unsupported
+  case honestly `unknown`.
+- Add bounded modular reasoning (call summaries, loop invariants) with explicit
+  trust/provenance rules.
+- Make budgets deterministic and results reproducible across runs.
+
+### Non-goals
+
+- Adding an SMT solver or third-party proof dependency to the workspace.
+- Proving floating-point, concurrency interleavings, or arbitrary user
+  predicates without their semantics.
+- Treating timeouts, solver caps, or unproved callee contracts as proof.
+- Changing stripping safety rules or removing checks marked `unknown`/`failed`.
+
+### Proposed direction
+
+**Fragment registry and provenance.** Organize proof-lite rules as named
+fragments with explicit preconditions and conservative fallback. Every clause
+verdict should be explainable (which rule/fragment produced `proved`, failed,
+or `unknown`, and why). Preserve the existing user-facing `prove` report format
+until a dedicated output/CLI change is decided; internal provenance can feed
+diagnostics/tests first.
+
+**Path and place precision.** Extend symbolic evaluation for field paths and
+list/vector elements where index/length facts are in the linear fragment;
+otherwise havoc the affected root and report `unknown`. Model assignment/swap/
+parallel assignment consistently with MIR/ownership (including drop/move
+effects where they affect values). Symbolic indices need bounded interval/
+length reasoning; avoid inferring facts from comments or declared-only
+invariants that the type system did not enforce.
+
+**Divisors and arithmetic.** Add interval/divisibility facts so nonzero divisor
+conditions can close some branches, but only when the checker proves the
+condition; zero-by-constant and out-of-range cases keep existing trap behavior.
+Checked arithmetic overflow reasoning follows the same fragment rules and
+reports `unknown` outside them.
+
+**Enum discriminants and equality.** Refine match paths with tag/discriminant
+facts when the enum layout is concrete; model equality on user enums only
+through the same concrete rules as runtime (no assumed injectivity beyond the
+representation). Add negative tests where an encoder might wrongly prove.
+
+**Call summaries and effects.** For top-level functions with recorded
+contracts, compute bounded summaries (pre/post conditions plus observable
+effects such as trap/print/allocation where relevant) from typed HIR. A caller
+may use a callee summary as an assumption only with explicit provenance:
+
+- prefer summaries that are themselves `proved` in the current compilation
+  unit or an imported interface;
+- reject/avoid cyclic summary dependencies by falling back to a conservative
+  unknown/havoc model;
+- never treat an unproved callee `ensures` as a fact merely because it was
+  declared; if a declared-type/trusted-boundary mode is ever wanted, it must
+  be an explicit recorded decision and visibly distinguished in reports;
+- summaries for unknown calls/effects fall back to havoc/unknown.
+
+Cross-module summaries depend on Epic 5 interface artifacts; until then keep
+summaries intra-module or whole-program as appropriate and document the
+boundary.
+
+**Loop invariants.** Do not prove loop bodies without explicit invariants.
+When invariants exist, check base/entry and preservation/step obligations with
+the bounded fragment; a missing or out-of-fragment invariant yields `unknown`,
+never unchecked substitution. Bounded unrolling must be explicit and budgeted
+if ever added, and must not claim a general loop property.
+
+**Budgets, caching, and soundness discipline.** Use deterministic step/node/
+clause/cube budgets so a run yields the same verdict; hitting a cap is
+`unknown` with a reason. Memoize summaries/clauses keyed by canonical HIR/
+options digest only if correctness under changed metadata is tested; caching
+is optional and cannot hide diagnostics. Every new fragment rule needs:
+
+- positive proofs pinned in `tests/prove/`;
+- negative/edge cases that must stay `unknown` or `failed` (soundness
+  regressions);
+- a fuzz/differential harness over small formulas or a recorded false-proved
+  bug test whenever an unsound rule is fixed;
+- confirmation that runtime contract checks remain in place unless explicitly
+  stripped with D032 semantics.
+
+### Rejected alternatives
+
+- **Unbounded SMT/Omega dependency:** violates dependency and deterministic
+  budget constraints; a bounded internal fragment is the prototype direction.
+- **Assuming all callee `ensures`:** circular/unsound across modules and calls.
+- **Proving from a non-`unknown` timeout/cap:** no verdict without a rule.
+- **Loop proving without invariants:** unsound/unbounded; require invariants.
+- **Changing strip rules while widening proof:** stripping stays an explicit
+  separate mode with the same safety conditions.
+
+### Staged slices and exit criteria
+
+- **S1 — provenance + deterministic budgets/unknown causes.** Internal rule/
+  fragment attribution, cap reasons, stable repeat outputs. Exit: prove report
+  snapshots unchanged unless intentionally decided; budget/repeat unit tests.
+- **S2 — path/place/index and divisor precision.** Symbolic index/length
+  constraints, deeper places, nonzero divisor proofs with branch fallback.
+  Exit: new positive/negative prove fixtures, interpreter/native trap parity,
+  no regressions in existing verdicts.
+- **S3 — enum/discriminant/equality refinement.** Conservative tag modeling and
+  equality implications with negatives. Exit: prove fixtures plus differential
+  runtime cases; unknown cases stay unknown.
+- **S4 — modular call summaries and loop invariants.** Intra-module first,
+  then interface-backed summaries once Epic 5 interfaces exist; explicit
+  provenance/cycle handling. Exit: summary assumption fixtures, cyclic/unknown
+  fallbacks, invariant base/step fixtures, docs updated, stripping tests
+  confirm only proved checks can be removed.
+- **S5 — cross-module strings/effects/other recorded gaps (each decision).**
+  Only with interface integration and budget tests.
+
+### Open questions requiring a decision
+
+- Whether internal provenance is ever surfaced in the user report or only
+  used for diagnostics/tests.
+- Exact summary format for interfaces and how contract clauses with source
+  spans are compared across modules.
+- Which arithmetic theory extensions remain bounded without becoming an SMT
+  substitute.
+- Whether trusted/declared assumptions are ever allowed and how they appear in
+  reports.
+
+## 10. Cross-epic sequencing and measurement gates
+
+`docs/plan.md` owns scheduling, but the directions have real dependencies that
+future decisions must respect:
+
+| Dependency | Why it matters |
+| --- | --- |
+| Shared type/ownership/substitution helpers before generic ADTs, closures, or concurrency type forms | Prevents scattered matches and divergent copy/drop/shareability rules |
+| Generic ADTs + concrete monomorphization before traits and generic interfaces | Trait resolution and cross-module instances need canonical nominal type identity |
+| Module interface fingerprints before cross-module proof summaries, expanded object caching, or cross-module generic instantiation | Interfaces are the semantic invalidation and privacy boundary |
+| Second-class closures/capture rules before worker closures or richer structured regions | Capture/borrow/shareability checks reuse closure and ownership analysis |
+| Typed IR atomics/target profile before any thread-runtime primitive beyond existing `parallel_map` | Keeps codegen typed and cache keys correct |
+| Pure meta evaluator/hygiene/budgets before Level 3/4 syntax or expression splicing | Prevents untrusted/unbounded compilation and preserves inspectability |
+| CFG analysis view before new dataflow-dependent checks if structured traversal becomes unwieldy | Provide analysis precision without an early MIR rewrite |
+
+### Measurement and acceptance discipline
+
+- Record development-loop timings with the existing baseline harness when a
+  compiler-stage change could affect the loop; append dated results to
+  `docs/benchmarks.md`. No budgets are enforced without measured baselines.
+- For meta levels, record token/correctness/repair measurements before broader
+  surface claims.
+- For concurrency/acceleration, record target/Clang matrix results and
+  interpreter/native parity; never state speedups from unmeasured runs.
+- Every slice updates `docs/design.md` for authorized semantics,
+  `docs/decisions.md` for rationale/verification, `docs/handover.md` for
+  current state/pitfalls, and `docs/plan.md` for milestone outcome; this
+  document is updated when a proposed direction changes.
+- `snake-dev audit`, `counts --check`, `refresh --check`, `cargo fmt --all --
+  --check`, and the Clang 19/20/23 workspace matrix are the exit gate for
+  implementation slices.
+
+### Traceability summary
+
+| Epic | Primary anchors | First decision should settle |
+| --- | --- | --- |
+| Generic ADTs/traits | `ast.rs`, `resolve.rs`, `hir.rs`, `mono.rs`, `borrow.rs`, `abi.rs` | Generic declaration syntax, identity/mangling, recursion limit, inference |
+| Higher meta | `resolve.rs`, new meta module, `crates/devtool` | Reflection schema, derive sealing, evaluator purity/budgets/hygiene |
+| Concurrency/accel | `hir.rs`, `borrow.rs`, `mir.rs`, `llvm_ir/ir.rs`, `target.rs`, runtime | Structured region semantics, shareability/capture rules, atomics subset |
+| Module interfaces | `hir.rs`, `driver.rs`, `rust_crate.rs`, cache/interface module | Interface content, fingerprints, cache invalidation and linkage |
+| Closures/patterns/CFG | `parser.rs`, `ast.rs`, `hir.rs`, `borrow.rs`, `lower.rs`, `mir.rs`, `interp.rs` | Tuple/pattern syntax, capture modes, custom-index protocol, CFG view scope |
+| Proof-lite | `prove.rs`, `hir.rs`, contracts in resolver/lower | Fragment/budget provenance, summary assumptions, invariant obligations |

@@ -38,6 +38,10 @@ pub const CANONICAL_DOC_ROLES: &[(&str, &str)] = &[
         "> **Canonical role:** current language semantics, ABI, pipeline, and non-goals (no implementation-status history or measured totals).",
     ),
     (
+        "docs/forward-design.md",
+        "> **Canonical role:** research-backed forward-engineering directions, staging, and acceptance criteria for gated epics (design-only; no authorized semantics or implementation).",
+    ),
+    (
         "docs/plan.md",
         "> **Canonical role:** milestone history, exit criteria, and forward roadmap (no per-decision rationale, test inventories, or measured totals).",
     ),
@@ -846,6 +850,7 @@ fn check_doc_role_text(file: &str, text: &str, findings: &mut Vec<String>) {
                     "AGENTS.md",
                     "docs/handover.md",
                     "docs/design.md",
+                    "docs/forward-design.md",
                     "docs/plan.md",
                     "docs/decisions.md",
                     "docs/ci-matrix.md",
@@ -909,6 +914,27 @@ fn check_doc_role_text(file: &str, text: &str, findings: &mut Vec<String>) {
             );
             check_no_suite_totals(file, text, findings);
         }
+        "docs/forward-design.md" => {
+            check_required_text(
+                file,
+                text,
+                &[
+                    "## 1. Decision protocol",
+                    "## 2. Architecture invariants and extension points",
+                    "## 3. Research inputs",
+                    "## 4. Epic — Generic data types and traits",
+                    "## 5. Epic — Higher meta-programming",
+                    "## 6. Epic — Structured concurrency and acceleration",
+                    "## 7. Epic — Module interfaces and separate compilation",
+                    "## 8. Epic — Closures, patterns, custom indexing, and CFG view",
+                    "## 9. Epic — Proof-lite generalization",
+                    "## 10. Cross-epic sequencing and measurement gates",
+                ],
+                findings,
+            );
+            check_forbidden_text(file, text, &["Resolved during", "Status (D"], findings);
+            check_no_suite_totals(file, text, findings);
+        }
         "docs/plan.md" => {
             check_forbidden_text(
                 file,
@@ -955,6 +981,7 @@ fn check_doc_role_text(file: &str, text: &str, findings: &mut Vec<String>) {
                     "README.md",
                     "docs/handover.md",
                     "docs/design.md",
+                    "docs/forward-design.md",
                     "docs/plan.md",
                     "docs/decisions.md",
                     "docs/ci-matrix.md",
@@ -1078,6 +1105,7 @@ pub fn audit(root: &Path) -> Vec<String> {
                 "README.md",
                 "docs/decisions.md",
                 "docs/design.md",
+                "docs/forward-design.md",
                 "docs/handover.md",
                 "docs/plan.md",
                 "docs/ci-matrix.md",
@@ -1089,6 +1117,7 @@ pub fn audit(root: &Path) -> Vec<String> {
                 "AGENTS.md",
                 "README.md",
                 "docs/design.md",
+                "docs/forward-design.md",
                 "docs/handover.md",
                 "docs/plan.md",
                 "docs/ci-matrix.md",
@@ -1263,6 +1292,50 @@ mod tests {
                 .iter()
                 .any(|f| f.contains("duplicates measured totals"))
         );
+    }
+
+    #[test]
+    fn forward_design_role_gate_requires_sections_and_forbids_status_history() {
+        let mut findings = Vec::new();
+        check_doc_role_text(
+            "docs/forward-design.md",
+            "Status (D125): implemented\nResolved during M5\n119 compiler unit tests\n",
+            &mut findings,
+        );
+        assert!(
+            findings
+                .iter()
+                .any(|f| f.contains("missing required role content"))
+        );
+        assert!(findings.iter().any(|f| f.contains("Status (D")));
+        assert!(findings.iter().any(|f| f.contains("Resolved during")));
+        assert!(
+            findings
+                .iter()
+                .any(|f| f.contains("duplicates measured totals"))
+        );
+
+        let mut findings = Vec::new();
+        let text = format!(
+            "{}\n## 1. Decision protocol\n## 2. Architecture invariants and extension points\n## 3. Research inputs\n## 4. Epic — Generic data types and traits\n## 5. Epic — Higher meta-programming\n## 6. Epic — Structured concurrency and acceleration\n## 7. Epic — Module interfaces and separate compilation\n## 8. Epic — Closures, patterns, custom indexing, and CFG view\n## 9. Epic — Proof-lite generalization\n## 10. Cross-epic sequencing and measurement gates\n",
+            CANONICAL_DOC_ROLES
+                .iter()
+                .find(|(file, _)| *file == "docs/forward-design.md")
+                .expect("forward-design role registered")
+                .1
+        );
+        check_role_banner(
+            "docs/forward-design.md",
+            &text,
+            CANONICAL_DOC_ROLES
+                .iter()
+                .find(|(file, _)| *file == "docs/forward-design.md")
+                .expect("forward-design role registered")
+                .1,
+            &mut findings,
+        );
+        check_doc_role_text("docs/forward-design.md", &text, &mut findings);
+        assert!(findings.is_empty(), "{findings:?}");
     }
 
     #[test]

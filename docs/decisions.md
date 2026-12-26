@@ -5546,8 +5546,8 @@ Solution implemented in the driver/compiler:
   - All non-decision role documents reject `re-measured after D...` residual
     history wording.
   - Existing decision-ID/range/`current DNNN suite`, diagnostic-code, fixture,
-    snapshot, and counts-freshness audits remain in force; adding D124 updates
-    the latest-ID markers to `D001–D124` / `current D124 suite`.
+    snapshot, and counts-freshness audits remain in force; adding D124 updated
+    the latest-ID range and suite markers to name that then-current decision.
 - **Cleanup:** remove the archived slice narrative from `handover.md` while
   retaining the measured current-state summary, counts block, all unique
   pitfalls, and host environment; compress `plan.md` post-M3 slice sections
@@ -5572,3 +5572,64 @@ Solution implemented in the driver/compiler:
   `./scripts/ci.sh clang-19 clang-20 clang-23` matrix pass after cleanup; the
   counts remain 119 compiler unit tests, 145 UI cases, 44 run cases, 57 oracle
   cases, 30 trace cases, 106 prove cases, and 32 wasm C exports.
+
+
+## D125 — Research-backed forward-engineering design document and canonical role — 2026-12-26 — accepted
+
+- **Motivation:** the remaining epics were tracked as one-line gated notes in
+  `docs/plan.md` and `docs/design.md` §9. Without explicit extension points,
+  researched alternatives, staged slices, exit criteria, and cross-epic
+  dependencies, each future slice would have to redo architecture research or
+  improvise against the current pipeline, increasing rewrite risk. The
+  repository needed a canonical home for forward-engineering design that is
+  clearly separate from current semantics, recorded decisions, and scheduling.
+- **New canonical role:** add `docs/forward-design.md` with the exact banner
+  `> **Canonical role:** research-backed forward-engineering directions,
+  staging, and acceptance criteria for gated epics (design-only; no authorized
+  semantics or implementation).` It is design input only: a direction becomes
+  binding only through a new decision in `docs/decisions.md`, and implemented
+  slices update `docs/design.md`. `docs/plan.md` remains the scheduling
+  authority.
+- **Content contract:** the document defines a decision protocol and
+  invariants, an architecture extension-point map tied to real compiler
+  anchors (`ast.rs`, `resolve.rs`, `hir.rs`, `mono.rs`, `borrow.rs`,
+  `lower.rs`, `mir.rs`, `llvm_ir/ir.rs`, `abi.rs`, `target.rs`, `prove.rs`,
+  `driver.rs`, `crates/devtool`), a research-input map across the read-only
+  sibling repositories (Blood, Ahsare, Rust, GHC, Zig) and existing meta/MLIR
+  surveys, and one section per gated epic:
+  - generic data types, monomorphization, and traits/bounds;
+  - higher meta-programming levels 2–4 (reflection/derive, typed quote/splice,
+    delimited syntax blocks, pure evaluator/hygiene/budgets/caching);
+  - structured concurrency, shareability/captures, atomics/synchronization,
+    wasm/GPU boundaries, and acceleration targets;
+  - module interfaces/fingerprints, invalidation/caches, generic
+    instantiation linkage, and qualified/re-export/field visibility stages;
+  - closures, operator completion, tuples/patterns, custom indexing, and a
+    derived CFG analysis view;
+  - proof-lite fragment/provenance, path/divisor/enum precision, call
+    summaries, loop invariants, budgets, and soundness discipline.
+  Each epic records goals, non-goals, a proposed direction, rejected
+  alternatives, staged slices with exit criteria, and open questions for a
+  future decision, plus cross-epic sequencing and measurement gates.
+- **Research method:** sibling repositories are read-only references; only
+  architectural ideas are borrowed, with no source copied and direct reuse
+  requiring a license check. Existing exploration notes in
+  `docs/research-notes.md` and `docs/meta-survey-*.md` remain the dated survey
+  home; this document provides the synthesis and directed design.
+- **Gate and document updates:** add `docs/forward-design.md` to
+  `CANONICAL_DOC_ROLES`; require its ten section anchors, reject status-history
+  markers/suite totals there, scan it for decision references and diagnostic
+  codes, require README/AGENTS references, and add a `snake-dev` unit test for
+  the role checks. Update `AGENTS.md` read order/role table/rules, `README.md`
+  document map, `docs/design.md` §9 pointer, `docs/plan.md` milestone table and
+  forward-goal header, `docs/handover.md` current state/pitfalls/next slice and
+  latest-suite marker, and the then-current marker wording in D124 so the
+  decision-range audit remains truthful with D125 as the latest decision.
+- **Non-goals:** no language syntax/semantics, ABI, runtime, CLI flag, cache
+  behavior, or implementation change; no new diagnostic codes; no third-party
+  dependencies; no new public `snake` command; no rewrite of historical
+  decision rationale; no acceptance criteria treated as authorization.
+- **Verification (measured 2026-12-26):** `cargo fmt --all -- --check`,
+  `git diff --check`, `snake-dev audit`, `counts --check`, `refresh --check`,
+  `cargo test --workspace`, and `./scripts/ci.sh clang-19 clang-20 clang-23`
+  pass after the change; derived counts and IR snapshots are unchanged.

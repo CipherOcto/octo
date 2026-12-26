@@ -1177,7 +1177,9 @@ This document specifies current semantics, ABI, pipeline, and non-goals only.
 Features not specified here have no authorized semantics: open directions
 (user-defined generic structs/enums and traits, higher meta-programming levels,
 wider execution parallelism and GPU tracks, further module/object separation,
-and other deferred items) are maintained as the forward roadmap in
-[docs/plan.md](plan.md) and become design semantics only when a new decision
-is recorded in [docs/decisions.md](decisions.md). This section intentionally
-does not duplicate the roadmap or decision history.
+and other deferred items) have research-backed staging and acceptance
+criteria in [docs/forward-design.md](forward-design.md) and a forward roadmap
+in [docs/plan.md](plan.md); they become design semantics only when a new
+decision is recorded in [docs/decisions.md](decisions.md). This section
+intentionally does not duplicate the directions, roadmap, or decision
+history.

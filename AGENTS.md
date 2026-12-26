@@ -7,16 +7,19 @@ Read in this order before changing anything:
 1. `docs/handover.md`
 2. `docs/design.md`
 3. `docs/plan.md`
-4. `AGENTS.md` (this file)
+4. `docs/forward-design.md` (when starting a gated epic)
+5. `AGENTS.md` (this file)
 
-`docs/design.md` is the current design authority. If code and docs disagree,
-fix the docs in the same change or raise the conflict explicitly; do not
-silently drift.
+`docs/design.md` is the current design authority. `docs/forward-design.md` is
+design-only research input for gated epics; no direction there is authorized
+semantics until a decision records it. If code and docs disagree, fix the docs
+in the same change or raise the conflict explicitly; do not silently drift.
 
 ## Canonical document roles
 
 Each canonical document carries the matching `> **Canonical role:** ...`
-banner, and `snake-dev audit` enforces these roles (D124). Keep each fact in
+banner, and `snake-dev audit` enforces these roles (D124), extended with the
+forward-engineering design role in D125. Keep each fact in
 its canonical home and link or summarize elsewhere; do not bypass the gate by
 adding archive/status chains or duplicate measured totals.
 
@@ -25,6 +28,7 @@ adding archive/status chains or duplicate measured totals.
 | `README.md` | Overview, quick start, and repository map; no decision changelog or measured totals. |
 | `docs/handover.md` | Current state, generated counts block, pitfalls, immediate next slice, and host environment; no milestone archive, roadmap duplication, or repeated totals. |
 | `docs/design.md` | Current language semantics, ABI, pipeline, and non-goals; no implementation-status history or measured totals. |
+| `docs/forward-design.md` | Research-backed forward-engineering directions, staging, and acceptance criteria for gated epics; design-only, no authorized semantics or implementation, and no status history or measured totals. |
 | `docs/plan.md` | Milestone history, exit criteria, and forward roadmap; no per-decision rationale, test inventories, or measured totals. |
 | `docs/decisions.md` | Decision rationale and decision history; the only home for per-decision details and historical verification. |
 | `docs/ci-matrix.md` | Clang/LLVM gate command, supported environments, and current measured matrix; no per-slice diary or repeated totals. |
@@ -32,8 +36,9 @@ adding archive/status chains or duplicate measured totals.
 
 `snake-dev audit` rejects missing/wrong role banners, missing README document
 links, archived handover headings/subsections, design/plan status-history
-markers, `After DNNN` matrix diary entries, and duplicated suite-total labels
-outside the handover counts block.
+markers, missing forward-design required sections or status-history markers,
+`After DNNN` matrix diary entries, and duplicated suite-total labels outside
+the handover counts block.
 
 ## Repository rules
 
@@ -361,6 +366,15 @@ outside the handover counts block.
   formatting) is silent. `<file>` omitted resolves manifest `entry`. Keep the
   fixture sweep in `crates/cli/tests/fmt.rs` green; do not add reflow/wrapping,
   import traversal, or config without a new decision.
+- **Forward-engineering design (`docs/forward-design.md`, D125):** the
+  canonical research-backed, design-only staging document for gated epics
+  (generics/traits, higher meta levels, structured concurrency/acceleration,
+  module interfaces/separate compilation, closures/patterns/custom indexing/
+  CFG view, proof-lite generalization). It records proposed directions,
+  rejected alternatives, compiler extension points, staged slices, exit
+  criteria, open questions, and cross-epic dependencies, but authorizes
+  nothing by itself; each implementation slice still needs its own decision.
+  Do not add status/milestone history or measured totals there.
 - **Repository development tool (`snake-dev`, D105):** std-only workspace
   member `crates/devtool` built from `std` + `snake-compiler`; no third-party
   dependencies and no public `snake` CLI flags. `refresh [--check]` regenerates
@@ -373,7 +387,7 @@ outside the handover counts block.
   `docs/handover.md` fresh; `audit` checks decision headings/unique contiguous
   ids/references, `D001–DNNN` and `current DNNN suite` markers, diagnostic
   codes, fixture layout, snapshot presence, counts freshness, and the
-  canonical document roles/duplication guard (D124). Regenerate snapshots
+  canonical document roles/duplication guard (D124/D125). Regenerate snapshots
   with `snake-dev refresh` and the counts block with `snake-dev counts
   --write`; `snake-dev audit` must pass. Decision file order is not enforced
   because backfilled decisions (D051/D052 after D053) may be out of order.

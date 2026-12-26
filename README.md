@@ -49,9 +49,11 @@ The prototype covers the M0–M4 language and toolchain slices:
 
 Current state, measured counts, pitfalls, and the immediate next slice live in
 [docs/handover.md](docs/handover.md); language semantics are in
-[docs/design.md](docs/design.md); milestone history and forward directions are
-in [docs/plan.md](docs/plan.md); rationale and per-decision verification are in
-[docs/decisions.md](docs/decisions.md). Do not duplicate those facts here.
+[docs/design.md](docs/design.md); milestone history and the forward roadmap are
+in [docs/plan.md](docs/plan.md); research-backed staging for gated epics is in
+[docs/forward-design.md](docs/forward-design.md); rationale and per-decision
+verification are in [docs/decisions.md](docs/decisions.md). Do not duplicate
+those facts here.
 
 ## Quick start
 
@@ -160,14 +162,17 @@ measurements are in [docs/handover.md](docs/handover.md),
 3. [docs/design.md](docs/design.md) — language, pipeline, ABI, toolchain, and
    deliberate non-goals.
 4. [docs/decisions.md](docs/decisions.md) — decision rationale and audit trail
-   (D001–D124).
+   (D001–D125).
 5. [docs/plan.md](docs/plan.md) — milestone history, exit criteria, and
    forward roadmap.
-6. [docs/ci-matrix.md](docs/ci-matrix.md) — Clang/LLVM gate command, CI
+6. [docs/forward-design.md](docs/forward-design.md) — research-backed
+   forward-engineering directions, staging, and acceptance criteria for gated
+   epics (design-only).
+7. [docs/ci-matrix.md](docs/ci-matrix.md) — Clang/LLVM gate command, CI
    environment, and current measured matrix.
-7. [docs/benchmarks.md](docs/benchmarks.md) — recorded development-loop timings
+8. [docs/benchmarks.md](docs/benchmarks.md) — recorded development-loop timings
    with host, date, and reproduce command.
-8. [docs/research-notes.md](docs/research-notes.md) — what was learned from the
+9. [docs/research-notes.md](docs/research-notes.md) — what was learned from the
    Blood, Rattle, Ahsare, and Rust sibling exploration that shaped the design.
 
 ## Repository layout
@@ -195,7 +200,7 @@ measurements are in [docs/handover.md](docs/handover.md),
   `rust_native.rs`, `wasm.rs`, `oracle.rs`, `trace.rs`, `prove.rs`,
   `runner.rs`). `src/manifest.rs` is the dependency-free `snake.toml` parser.
 - `crates/devtool` — std-only `snake-dev` repository tool (`refresh`,
-  `counts`, `audit`, `outline`; D105/D113/D124).
+  `counts`, `audit`, `outline`; D105/D113/D124/D125).
 - `examples/` — hello/fib, C-ABI interop bridges and hosts, native Rust ABI
   bridges/generated crates/hosts, and freestanding wasm library hosts.
 - `tests/` — `ui/`, `run/`, `oracle/`, `trace/`, `prove/`, `test/`,
@@ -206,7 +211,8 @@ measurements are in [docs/handover.md](docs/handover.md),
   `clang-19`); `.github/workflows/ci.yml` runs the same gate in a Clang
   19/20/23 Ubuntu 24.04 matrix (all test helpers honor `SNAKE_CLANG`).
 - `docs/` — canonical roles: current state and pitfalls (`handover.md`),
-  semantics (`design.md`), milestone history/roadmap (`plan.md`), decision
+  semantics (`design.md`), research-backed gated directions
+  (`forward-design.md`), milestone history/roadmap (`plan.md`), decision
   rationale (`decisions.md`), matrix evidence (`ci-matrix.md`), timings
   (`benchmarks.md`), and exploration notes (`research-notes.md`).
 

@@ -3883,3 +3883,58 @@ Solution implemented in the driver/compiler:
   variable/zero or non-linear arithmetic, struct/enum/`Option`/`Result`
   C-ABI mappings, owned `Str` returns on the native Rust ABI, and the
   existing language/ABI/CI/WASM deferrals.
+
+## D100 — Scalar C-ABI `Option[Int]`/`Option[Bool]` mapping — 2026-12-26 — accepted, measured
+
+- **Motivation:** `Option[Int]` and `Option[Bool]` are common return/parameter
+  shapes for fallible bridges (`None` for absence), but the C ABI rejected all
+  `Option` values. Scalar options are copy values with a fixed two-word layout,
+  so they can cross the stable C boundary without allocation or ownership
+  changes and without widening to other aggregates.
+- **Surface and type validation:** `is_c_abi_type` accepts
+  `Ty::Option(inner)` exactly when `inner` is `Int` or `Bool`. List element
+  validation is factored into `is_c_abi_list_element_type` (`Int`/`Bool`/`Str`
+  and nested lists only), so `List[Option[Int]]` remains rejected.
+  `Option[Str]`, `Option[List[...]]`, `Option[Option[...]]`, other aggregates,
+  references, and all `Option` values on the native Rust ABI remain `E0009`.
+  The four `E0009` help strings now read ``supported C ABI types are `Int`,
+  `Bool`, `Str`, `Option[Int]`, `Option[Bool]`, and nested `List[T]` of the
+  scalar/string types``.
+- **Representation:** `%T.COption = type { i64, i64 }` is emitted only when a
+  C-ABI declaration/wrapper uses a scalar option. Tag `0` is `Some` and tag `1`
+  is `None`; the payload slot is `i64` for `Option[Int]`, the zero-extended
+  `0`/`1` `Bool` for `Option[Bool]`, and `0` for `None`. Conversion helpers
+  (`emit_cabi_option_from_snake`, `emit_snake_option_from_cabi`) map between
+  the internal `{i64, %T.P_key_0, %T.P_key_1}` option aggregate and
+  `%T.COption`, normalizing non-zero incoming tags to `None` and normalizing
+  outgoing payloads to `0` for `None`. Scalar options are copy values, so no
+  drop/clone or ownership changes are needed. Extern argument/return lowering
+  and C export wrappers (native and wasm32) use the conversions; wasm32 passes
+  the two `i64` fields flattened and returns through a 16-byte sret slot.
+- **Implementation:** `crates/compiler/src/resolve.rs` adds the scalar option
+  check and list-element predicate helper, updates help text, and adds
+  `resolves_c_abi_scalar_options`; `crates/compiler/src/llvm_ir.rs` emits
+  `%T.COption` when used, collects scalar option extern types into the type
+  registry, extends C-ABI declarations/wrappers/extern calls with option
+  entries, and adds the two conversion helpers. `%T.CList`/`%T.CStr` and
+  native Rust ABI behavior are unchanged.
+- **Tests (measured 2026-12-26):** resolver unit test
+  `resolves_c_abi_scalar_options` (positive both payloads plus
+  `Option[Str]`/`List[Option[Int]]`/`Option[List[Int]]`/native Rust ABI
+  rejections); updated UI `extern_types`/`export_types` help text;
+  `tests/interop/input.snake` + `examples/rust_bridge/src/lib.rs` cover
+  snake->Rust `Option[Int]`/`Option[Bool]` `Some`/`None` roundtrips through
+  `rs_opt_inc`/`rs_opt_not`; `tests/rust_to_snake/{a.snake,b.snake,host.rs,
+  expected.ll}` cover Rust->snake option conversion in both directions and
+  cross-library `lib_b_opt_is_some`; `tests/wasm/{library.snake,host.mjs,
+  expected.ll,expected.stdout}` cover wasm32 `wasm_opt_inc`/`wasm_opt_not`
+  `Some`/`None` with 19 exports and regenerated snapshots. Full gate
+  `./scripts/ci.sh clang-19` and `cargo fmt --all -- --check` pass (host
+  `clang-19` 19.1.7: 78 compiler unit tests, 97 UI cases, 20 run cases, 35
+  oracle cases, 19 trace cases, 96 prove cases, plus all CLI/interop/wasm
+  suites); Clang 20/23 container legs were last re-measured after D099 (see
+  `docs/ci-matrix.md`).
+- **Deferred:** `Option[Str]`, `Option[List[...]]`, `Result` and
+  struct/enum C-ABI mappings, owned `Str` returns on the native Rust ABI,
+  callbacks/threads, fallible error conventions, and the existing
+  language/CI/WASM deferrals.

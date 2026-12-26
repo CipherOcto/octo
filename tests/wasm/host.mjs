@@ -110,6 +110,14 @@ function readStrList(out) {
   return { ...list, entries };
 }
 
+function readCOption(out) {
+  const view = new DataView(e.memory.buffer);
+  return {
+    tag: Number(view.getBigInt64(out, true)),
+    payload: Number(view.getBigInt64(out + 8, true)),
+  };
+}
+
 function freeStrList(list) {
   for (const entry of list.entries) {
     e.snake_free(entry.ptr);
@@ -367,6 +375,34 @@ check(nestedJoined.text === "xyz", `nested str join ${nestedJoined.text}`);
 console.log(`wasm_nested_str_join=${nestedJoined.text}`);
 e.snake_free(nestedJoined.ptr);
 e.snake_free(nestedJoinOut);
+
+const optIncOut = e.snake_alloc(16n);
+e.wasm_opt_inc(optIncOut, 0n, 41n);
+const optInc = readCOption(optIncOut);
+check(optInc.tag === 0 && optInc.payload === 42, `opt inc ${optInc.tag}/${optInc.payload}`);
+console.log(`wasm_opt_inc=${optInc.payload}`);
+e.snake_free(optIncOut);
+
+const optNoneOut = e.snake_alloc(16n);
+e.wasm_opt_inc(optNoneOut, 1n, 0n);
+const optNone = readCOption(optNoneOut);
+check(optNone.tag === 1 && optNone.payload === 0, `opt none ${optNone.tag}/${optNone.payload}`);
+console.log(`wasm_opt_none=${optNone.tag === 1}`);
+e.snake_free(optNoneOut);
+
+const optNotOut = e.snake_alloc(16n);
+e.wasm_opt_not(optNotOut, 0n, 1n);
+const optNot = readCOption(optNotOut);
+check(optNot.tag === 0 && optNot.payload === 0, `opt not ${optNot.tag}/${optNot.payload}`);
+console.log(`wasm_opt_not=${optNot.payload !== 0}`);
+e.snake_free(optNotOut);
+
+const optNotNoneOut = e.snake_alloc(16n);
+e.wasm_opt_not(optNotNoneOut, 1n, 0n);
+const optNotNone = readCOption(optNotNoneOut);
+check(optNotNone.tag === 1, `opt not none ${optNotNone.tag}`);
+console.log(`wasm_opt_not_none=${optNotNone.tag === 1}`);
+e.snake_free(optNotNoneOut);
 
 e.snake_runtime_finish();
 console.log("wasm_finish=ok");

@@ -14,6 +14,8 @@ extern "C":
     def rs_nested_double(xs: List[List[Int]]) -> List[List[Int]]
     def rs_nested_str_join(xs: List[List[Str]]) -> Str
     def rs_nested_str_wrap(xs: List[List[Str]]) -> List[List[Str]]
+    def rs_opt_inc(x: Option[Int]) -> Option[Int]
+    def rs_opt_not(x: Option[Bool]) -> Option[Bool]
 
 def main():
     n = rs_add(20, 22)
@@ -54,3 +56,31 @@ def main():
     print(rs_nested_str_join([["a", "b"], ["c"]]))
     print(rs_nested_str_join([]))
     print(rs_nested_str_join(rs_nested_str_wrap([["x", "y"], ["z"]])))
+    input_opt: Option[Int] = Some(41)
+    o = rs_opt_inc(input_opt)
+    match o:
+        case Some(v):
+            print(v)
+        case None:
+            print("none")
+    no_int: Option[Int] = None
+    opt_none_val = rs_opt_inc(no_int)
+    match opt_none_val:
+        case Some(v):
+            print(v)
+        case None:
+            print("none")
+    flag_input: Option[Bool] = Some(True)
+    flag_opt = rs_opt_not(flag_input)
+    match flag_opt:
+        case Some(v):
+            print(v)
+        case None:
+            print("bad")
+    no_flag: Option[Bool] = None
+    opt_none_flag = rs_opt_not(no_flag)
+    match opt_none_flag:
+        case Some(v):
+            print("bad")
+        case None:
+            print("none")

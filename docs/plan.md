@@ -133,8 +133,9 @@ M3.41/D069, and proof-lite field-list elements in M3.42/D070, and the proof-lite
 `List[Str]` ownership transfer in M3.67/D095, and proof-lite DNF
 linear-feasibility pruning in M3.68/D096, and recursive C-ABI nested list
 ownership transfer in M3.69/D097, and proof-lite string-origin boundary conflict
-contradictions in M3.70/D098, and proof-lite bounded DPLL fallback on the cube
-cap in M3.71/D099; closures
+contradictions in M3.70/D098, proof-lite bounded DPLL fallback on the cube
+cap in M3.71/D099, and scalar C-ABI `Option[Int]`/`Option[Bool]` mapping in
+M3.72/D100; closures
 remain deferred), as do user generics.
 
 ## M3 — Contracts and proof-lite (complete, 2026-12-24)
@@ -1670,6 +1671,27 @@ cap without changing soundness or existing verdicts.
   non-chronological backtracking, budget tuning, general string word
   equations, variable/zero or non-linear arithmetic, and the existing
   proof-lite/language/ABI/CI deferrals.
+
+## M3.72 — Scalar C-ABI `Option[Int]`/`Option[Bool]` mapping (D100) — complete
+
+Goal: let scalar optional values cross the stable C ABI as copy values while
+keeping list elements, non-scalar options, and the native Rust ABI unchanged.
+
+- `is_c_abi_type` accepts `Option[Int]`/`Option[Bool]` (list element validation
+  remains `Int`/`Bool`/`Str` and nested lists, so `List[Option[Int]]` is
+  rejected). `%T.COption = { i64, i64 }` (tag 0 `Some`, 1 `None`; payload
+  `i64` or zero-extended `Bool`, `0` for `None`) is emitted only when used;
+  conversion helpers normalize tags/payloads and are wired into extern calls,
+  C exports, and wasm32 wrappers (flattened two `i64` params, 16-byte sret).
+- Exit (measured 2026-12-26): resolver unit test
+  `resolves_c_abi_scalar_options`; updated UI help text; snake->Rust,
+  Rust->snake, and wasm32 `Option[Int]`/`Option[Bool]` `Some`/`None`
+  roundtrips with regenerated snapshots (wasm now 19 exports); host
+  `clang-19`: 78 compiler unit tests, 97 UI cases, 20 run cases, 35 oracle
+  cases, 19 trace cases, 96 prove cases, plus all CLI suites.
+- Canonical details/tests: `docs/decisions.md` D100. Deferred: `Option[Str]`,
+  `Option[List[...]]`, `Result`/struct/enum ABI mappings, owned `Str` returns
+  on the native Rust ABI, and the existing ABI/CI/WASM deferrals.
 
 ## M4 — Packaging and polish
 

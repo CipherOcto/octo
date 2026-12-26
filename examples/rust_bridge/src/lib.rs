@@ -43,6 +43,17 @@ pub struct SnakeBoolList {
 /// C ABI string list (D095). Ownership of the element array and of every
 /// string buffer transfers with the list; the bridge releases both with
 /// `snake_free` after copying out what it needs.
+/// Scalar C-ABI option view (D100). `tag == 0` is `Some` with the payload in
+/// `payload` (`i64` for `Option[Int]`, `0`/`1` for `Option[Bool]`); any
+/// non-zero tag is `None`, where the bridge ignores the payload slot and
+/// returns `0`.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct SnakeOption {
+    pub tag: i64,
+    pub payload: i64,
+}
+
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct SnakeStrList {
@@ -368,4 +379,28 @@ pub extern "C" fn rs_nested_str_wrap(xs: SnakeStrListList) -> SnakeStrListList {
         })
         .collect();
     owned_nested_strs(&wrapped)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_opt_inc(x: SnakeOption) -> SnakeOption {
+    if x.tag == 0 {
+        SnakeOption {
+            tag: 0,
+            payload: x.payload.wrapping_add(1),
+        }
+    } else {
+        SnakeOption { tag: 1, payload: 0 }
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn rs_opt_not(x: SnakeOption) -> SnakeOption {
+    if x.tag == 0 {
+        SnakeOption {
+            tag: 0,
+            payload: i64::from(x.payload == 0),
+        }
+    } else {
+        SnakeOption { tag: 1, payload: 0 }
+    }
 }

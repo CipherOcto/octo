@@ -25,3 +25,10 @@ export "C" def lib_b_swap_strs(xs: List[Str]) -> List[Str]:
 
 export "C" def lib_b_nested_len(xs: List[List[Int]]) -> Int:
     return len(xs)
+
+export "C" def lib_b_opt_is_some(x: Option[Int]) -> Bool:
+    match x:
+        case Some(v):
+            return True
+        case None:
+            return False

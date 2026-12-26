@@ -490,7 +490,7 @@ def main():
   as are reference parameters and non-ABI types; native Rust export names that
   are Rust keywords are also rejected. Export-only files receive a synthetic
   empty `main` for checking/executable mode; library artifacts omit `@main`.
-- **Value mapping (D017, D021, D036, D095, D097):** `Int` <-> `int64_t` / LLVM `i64`,
+- **Value mapping (D017, D021, D036, D095, D097, D100):** `Int` <-> `int64_t` / LLVM `i64`,
   `Bool` <-> C `bool` with `zeroext i1`, `None` return <-> `void`.
   - `Str` parameter in either direction is a borrowed `{ptr, len}` view
     (`%T.CStr`); the caller keeps ownership and the view is valid only for the
@@ -545,9 +545,20 @@ def main():
     every string buffer is owned by the callee on transfer—so hosts release
     each nested array and string buffer with `snake_free`. Conversion loops
     use SSA `phi` indices and never allocate stack per call.
-  Structs, enums, `Option`, `Result`, and `ref`/`mut ref` parameters are not
-  ABI-mapped in either ABI mode; the native Rust ABI still maps only `Int`,
-  `Bool`, and borrowed `Str` parameters.
+  - Scalar `Option[Int]` and `Option[Bool]` (D100, C ABI only) map to
+    `%T.COption = type { i64, i64 }`, emitted only when used. Tag `0` is `Some`
+    and tag `1` is `None`; the payload slot is `i64` (`Option[Int]`) or
+    zero-extended `0`/`1` (`Option[Bool]`), and `0` for `None`. Scalar
+    options are copy values, so both directions convert by extracting/inserting
+    the internal option tag and payload without allocation or ownership
+    transfer; non-zero incoming tags normalize to `None`. List elements do not
+    include options, so `List[Option[...]]` remains rejected. The same
+    wrappers apply to wasm32 C exports (two flattened `i64` parameters,
+    16-byte sret return).
+  Structs, enums, `Result`, non-scalar `Option` (`Option[Str]`,
+  `Option[List[...]]`, nested options), and `ref`/`mut ref` parameters are
+  not ABI-mapped in either ABI mode; the native Rust ABI still maps only
+  `Int`, `Bool`, and borrowed `Str` parameters.
 - **Native Rust ABI mapping (D026):** `Int` <-> Rust `i64`; `Bool` <-> Rust
   `bool` (`zeroext i1`); a borrowed `Str` parameter <-> Rust `&str`, lowered as
   two LLVM arguments `(ptr, i64)` in declarations, calls, and export wrappers
@@ -608,8 +619,9 @@ def main():
   Cargo `cdylib` example with a small `SnakeStr` ABI shim;
   `examples/rust_interop.snake` calls it via `--link`.
   `examples/rust_library.snake` exports C-ABI functions (including
-  `List[Int]`/`List[Bool]`/`List[Str]`/nested-list transfers, D036/D095/D097)
-  and `examples/rust_host.rs` is a standalone Rust `std` host using
+  `List[Int]`/`List[Bool]`/`List[Str]`/nested-list transfers plus scalar
+  `Option` transfers, D036/D095/D097/D100) and `examples/rust_host.rs` is a
+  standalone Rust `std` host using
   `snake_alloc`/`snake_free`/`snake_runtime_finish`.
   Native Rust ABI examples:
   `examples/rust_native_bridge/` + `examples/rust_native_interop.snake`, and
@@ -898,9 +910,10 @@ path in trap strings) and snapshotted exactly.
   and the native Rust ABI on wasm are deferred beyond the freestanding wasm32
   library slice (D029). Manifest-driven Cargo automation, a first-party ABI
   crate, callbacks/threads, fallible error conventions, and richer ABI types
-  (beyond C-ABI lists of `Int`/`Bool`/`Str` and recursively nested lists from
-  D036/D095/D097, aggregates, or owned `Str` returns on the native Rust ABI)
-  are deferred (D020, D024, D026–D028, D036, D095, D097).
+  (beyond C-ABI lists of `Int`/`Bool`/`Str`, recursively nested lists, and
+  scalar `Option[Int]`/`Option[Bool]` from D036/D095/D097/D100, aggregates,
+  non-scalar options, or owned `Str` returns on the native Rust ABI) are
+  deferred (D020, D024, D026–D028, D036, D095, D097, D100).
 
 ## 9. Open decisions
 
@@ -1057,6 +1070,10 @@ Resolved during the post-M4 C-ABI list slice (rationale in
   `%T.CList` with `%T.CList` elements, converting and transferring ownership
   of every level's arrays and string buffers; other element types remain
   unmapped and the same wrappers apply to wasm32 C exports (D097).
+- Scalar `Option[Int]`/`Option[Bool]` map to `%T.COption { i64, i64 }` (tag 0
+  `Some`, tag 1 `None`, payload `i64` or normalized `Bool`) as copy values
+  with the same wasm32 wrappers; non-scalar options, `Result`, aggregates,
+  and list elements of option type remain unmapped (D100).
 
 Resolved during the post-M4 struct method slice (rationale in
 `docs/decisions.md`):

@@ -12,6 +12,10 @@ pub struct SnakeBoolList { pub ptr: *mut u8, pub len: i64 }
 
 #[repr(C)]
 #[derive(Clone, Copy)]
+pub struct SnakeOption { pub tag: i64, pub payload: i64 }
+
+#[repr(C)]
+#[derive(Clone, Copy)]
 pub struct SnakeStrList { pub ptr: *mut SnakeStr, pub len: i64 }
 
 #[repr(C)]
@@ -43,6 +47,9 @@ unsafe extern "C" {
     fn lib_a_nested_str_make() -> SnakeStrListList;
     fn lib_a_nested_str_join(xs: SnakeStrListList) -> SnakeStr;
     fn lib_b_nested_len(xs: SnakeIntListList) -> i64;
+    fn lib_a_opt_inc(x: SnakeOption) -> SnakeOption;
+    fn lib_a_opt_not(x: SnakeOption) -> SnakeOption;
+    fn lib_b_opt_is_some(x: SnakeOption) -> bool;
     fn snake_alloc(size: i64) -> *mut u8;
     fn snake_free(ptr: *mut u8);
     fn snake_runtime_finish();
@@ -233,6 +240,18 @@ fn main() {
         take_owned(unsafe { lib_a_nested_str_join(alloc_nested_strs(&[])) }),
         ""
     );
+    let opt_inc = unsafe { lib_a_opt_inc(SnakeOption { tag: 0, payload: 41 }) };
+    assert_eq!((opt_inc.tag, opt_inc.payload), (0, 42));
+    let opt_inc_none = unsafe { lib_a_opt_inc(SnakeOption { tag: 1, payload: 0 }) };
+    assert_eq!(opt_inc_none.tag, 1);
+    let opt_not = unsafe { lib_a_opt_not(SnakeOption { tag: 0, payload: 1 }) };
+    assert_eq!((opt_not.tag, opt_not.payload), (0, 0));
+    let opt_not_false = unsafe { lib_a_opt_not(SnakeOption { tag: 0, payload: 0 }) };
+    assert_eq!((opt_not_false.tag, opt_not_false.payload), (0, 1));
+    let opt_not_none = unsafe { lib_a_opt_not(SnakeOption { tag: 1, payload: 0 }) };
+    assert_eq!(opt_not_none.tag, 1);
+    assert!(unsafe { lib_b_opt_is_some(SnakeOption { tag: 0, payload: 7 }) });
+    assert!(!unsafe { lib_b_opt_is_some(SnakeOption { tag: 1, payload: 0 }) });
     unsafe { snake_runtime_finish() };
     println!("rust-to-snake-ok");
 }

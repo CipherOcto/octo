@@ -59,7 +59,7 @@ cancellation (D091), M3.64 proof-lite concatenation congruence and
 targeted concat transitivity (D092), M3.65 proof-lite transitivity
 through tracked concatenation origins (D093), M3.66 proof-lite boolean unit
 propagation before DNF (D094), M3.67 C-ABI `List[Str]` ownership transfer
-(D095), and M3.68 proof-lite DNF linear-feasibility pruning (D096), and M3.69 recursive C-ABI nested list ownership transfer (D097), and M3.70 proof-lite string-origin boundary conflicts (D098), and M3.71 proof-lite bounded DPLL fallback on the cube cap (D099).**
+(D095), and M3.68 proof-lite DNF linear-feasibility pruning (D096), and M3.69 recursive C-ABI nested list ownership transfer (D097), and M3.70 proof-lite string-origin boundary conflicts (D098), and M3.71 proof-lite bounded DPLL fallback on the cube cap (D099), and M3.72 scalar C-ABI `Option[Int]`/`Option[Bool]` mapping (D100).**
 The Clang 20/23 Debian container legs were re-measured green after D099 with
 the same full workspace suite (`./scripts/ci.sh clang-20 clang-23`); see
 `docs/ci-matrix.md`.
@@ -83,7 +83,7 @@ host-compatible runtime archive, and native Rust ABI interop through
 from the same textual IR (`--library --target wasm32-unknown-unknown`). It
 compiles natively via textual LLVM IR and also runs on a MIR trace/oracle
 interpreter. See `docs/decisions.md` for the decision audit trail
-(D001–D099).
+(D001–D100).
 
 ## Where we left off
 
@@ -1139,6 +1139,18 @@ typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
   25-variable variant stays `unknown` at the limit; all prior verdicts are
   unchanged. Canonical details/tests: `docs/decisions.md` D099.
 
+### Scalar C-ABI `Option` slice (D100)
+
+- `is_c_abi_type` accepts scalar `Option[Int]`/`Option[Bool]`; list elements
+  remain scalar/string types and nested lists (`List[Option[Int]]` rejected),
+  and non-scalar/`Option` on native Rust ABI remain `E0009`. Layout is
+  `%T.COption = { i64, i64 }` (tag 0 `Some`, tag 1 `None`; payload `i64` or
+  zero-extended `Bool`, `0` for `None`), emitted only when used. Conversion
+  helpers normalize tags/payloads and apply to extern calls, C exports, and
+  wasm32 (flattened two `i64` params, 16-byte sret). Option values are copy
+  values, so no ownership/drop changes apply. Canonical details/tests:
+  `docs/decisions.md` D100.
+
 ### M3 additions
 
 - **Front end** (`diag.rs`, `lexer.rs`, `ast.rs`, `parser.rs`):
@@ -1252,7 +1264,7 @@ rustc --edition=2024 examples/rust_host.rs \
 /tmp/snake_example/host    # prints "rust host: ok"
 ```
 
-Measured (2026-12-26, current D099 suite): `cargo test --workspace` passes 77
+Measured (2026-12-26, current D100 suite): `cargo test --workspace` passes 78
 compiler unit tests, 5 `interop.rs` tests, 2 `rust_to_snake.rs` tests, 3
 `rust_native.rs` tests, 3 `wasm.rs` tests, 5 `cache.rs` tests, 6 `strip.rs`
 tests, 5 `manifest.rs` tests, 7 `fmt.rs` tests, 7 CLI `m0.rs` tests, 1 oracle
@@ -1265,9 +1277,9 @@ Fixtures: 97 UI cases, 20 run cases, native snake->Rust interop goldens
 host/IR fixtures under `tests/rust_to_snake/` (including
 `List[Int]`/`List[Bool]`/`List[Str]` and nested-list both directions), native Rust ABI
 fixtures/snapshots under `tests/rust_native/`, and freestanding wasm
-fixtures/host/snapshot under `tests/wasm/` (17 C exports including six
-core scalar/String functions, four D036, three D095, and four D097 list
-functions). The node host checks run with
+fixtures/host/snapshot under `tests/wasm/` (19 C exports including six
+core scalar/String functions, four D036, three D095, four D097 list
+functions, and two D100 option functions). The node host checks run with
 Node 22.22.3 and assert zero wasm imports; `examples/wasm_library.snake` +
 `examples/wasm_host.mjs` print `add=42`, `flip=01`, and `sum=42`. The standalone Cargo bridge example builds as a
 `cdylib` and links/runs via `--link`; the Rust->snake example builds and runs
@@ -1277,7 +1289,7 @@ assertions); recorded timings (2026-12-25, debug binary, 9 samples on
 `examples/fib.snake`): check ~0.99 ms median, emit-ir ~1.06 ms, cold
 build/run ~81/83 ms, warm build/run ~18 ms (see `docs/benchmarks.md`). No
 performance budgets are enforced. The Clang/LLVM matrix measured green on
-host `clang-19` 19.1.7 (current D099 suite) and in a Debian bookworm
+host `clang-19` 19.1.7 (current D100 suite) and in a Debian bookworm
 container with `clang-20` 20.1.8 and `clang-23` 23.1.9 (container legs last
 re-measured after D068 and again after D099 — see `docs/ci-matrix.md`);
 `.github/workflows/ci.yml` was linted with `actionlint 1.7.7`
@@ -1639,17 +1651,17 @@ proof-lite parameter-list element reads (D061), proof-lite string literal
 contents/equality (D062), proof-lite parameter-list element writes (D063),
 proof-lite enum-like parameter-list elements (D064), proof-lite struct
 parameter-list elements (D065), and proof-lite solver/pruning, string-origin, and boolean-search slices through
-D099, and recursive C-ABI nested lists (D097). Re-run
+D099, recursive C-ABI nested lists (D097), and scalar C-ABI options (D100). Re-run
 `./scripts/ci.sh` after changes;
 keep module object caching
 deferred until real module boundaries exist. The freestanding wasm32 exporter
 is done (D029): keep it library mode/zero-import unless a new decision extends
 it. Measure before setting budgets; keep checks non-silent and honest proof
-reporting intact. Rust interop is at M3.5–M3.8 (D016–D028, D036, D095, D097); do not
+reporting intact. Rust interop is at M3.5–M3.8 (D016–D028, D036, D095, D097, D100); do not
 silently widen its ABI or automate Cargo without a new recorded decision and
 tests. The native Rust ABI stays pinned to the measured rustc profile until a
 new decision says otherwise. Pick the next slice from the deferred list
-below, record a new decision (D100+) with tests, and update
+below, record a new decision (D101+) with tests, and update
 design/plan/handover in the same change.
 
 ## Deferred items
@@ -1674,7 +1686,7 @@ design/plan/handover in the same change.
   caching/baseline (D030), filtered/listed tests (D031), explicit check
   stripping (D032), the entry manifest (D033), the canonical formatter
   (D034), the Clang/LLVM CI matrix (D035), C-ABI lists (D036 integer/bool,
-  D095 string, D097 nested lists),
+  D095 string, D097 nested lists, D100 scalar options),
   struct methods (D037), place assignment (D038), compound assignment (D039),
   enum methods (D040), associated functions (D041), swap statements (D042),
   parallel assignment (D043), operator overloading (D044), reverse operator
@@ -1717,18 +1729,19 @@ design/plan/handover in the same change.
   congruence and targeted concat transitivity (D092), and proof-lite
   transitivity through tracked concatenation origins (D093), and proof-lite
   boolean unit propagation before DNF (D094), C-ABI `List[Str]` ownership
-  transfer (D095), proof-lite DNF linear-feasibility pruning (D096), and
+  transfer (D095), proof-lite DNF linear-feasibility pruning (D096),
   recursive C-ABI nested list ownership transfer (D097), proof-lite
-  string-origin boundary conflicts (D098), and proof-lite bounded DPLL fallback
-  on the cube cap (D099) are done.
+  string-origin boundary conflicts (D098), proof-lite bounded DPLL fallback
+  on the cube cap (D099), and scalar C-ABI `Option[Int]`/`Option[Bool]`
+  mapping (D100) are done.
 - CI follow-ups: Windows/macOS runners, sanitizers, coverage, Cargo/apt
   caching, aarch64, and running the workflow on a hosted remote (no remote
   exists here).
 - Rust interop follow-ups: manifest-driven Cargo discovery, a first-party ABI
-  helper crate, struct/enum/`Option`/`Result` ABI mappings (including the
-  pinned native Rust ABI aggregates), owned `Str` returns on the native ABI,
-  fallible result/status conventions, callbacks, and threads
-  (D020/D024/D026–D028, D036, D095, D097).
+  helper crate, struct/enum/`Result` and non-scalar `Option` ABI mappings
+  (including the pinned native Rust ABI aggregates), owned `Str` returns on
+  the native ABI, fallible result/status conventions, callbacks, and threads
+  (D020/D024/D026–D028, D036, D095, D097, D100).
 - WASM follow-ups: WASI, standalone wasm executables/`@main`/stdout, wasm host
   imports or JS glue, multi-value returns, SIMD/LTO/size optimization, native
   Rust ABI on wasm, and non-scalar exports (D029).

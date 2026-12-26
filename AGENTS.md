@@ -198,9 +198,12 @@ silently drift.
     string buffers also transfer ownership with non-owned snake elements
     cloned via `snake_str_clone`, and nested-list elements are `%T.CList`
     converted recursively with every level's array ownership transferring;
-    `%T.CList` is emitted only when used). Other element types/aggregates,
-    references, and all lists on the native Rust ABI stay rejected (`E0009`).
-    The same wrappers apply to freestanding wasm32 C exports.
+    `%T.CList` is emitted only when used). Scalar `Option[Int]`/`Option[Bool]`
+    map to `%T.COption { i64, i64 }` (tag 0 `Some`, 1 `None`, `i64` payload;
+    copy values, D100); list elements never include options. Other element
+    types/aggregates, non-scalar options, references, and all lists/options on
+    the native Rust ABI stay rejected (`E0009`). The same wrappers apply to
+    freestanding wasm32 C exports.
   - pinned native Rust ABI: `extern "Rust":` / `export "Rust"` and
     `build --rust-crate` generated Rust crates (D026–D028), pinned to the
     measured `rust-1.96.0-x86_64-unknown-linux-gnu` profile (no aggregates or

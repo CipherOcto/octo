@@ -121,6 +121,21 @@ fn emit_mode(program: &mir::Program, mode: Mode, target: Target) -> String {
     if has_clist {
         out.push_str("%T.CList = type { ptr, i64 }\n");
     }
+    let has_coption = program.externs.iter().any(|function| {
+        function.abi == "C"
+            && (function.params.iter().any(is_c_abi_option_type)
+                || is_c_abi_option_type(&function.ret_ty))
+    }) || program.functions.iter().any(|function| {
+        function.export_abi.as_deref() == Some("C")
+            && (function
+                .params
+                .iter()
+                .any(|id| is_c_abi_option_type(&function.locals[*id as usize].ty))
+                || is_c_abi_option_type(&function.ret_ty))
+    });
+    if has_coption {
+        out.push_str("%T.COption = type { i64, i64 }\n");
+    }
     emit_type_defs(&registry, defs, &mut out);
     out.push('\n');
     emit_declarations(&mut out);
@@ -214,12 +229,19 @@ fn emit_declarations(out: &mut String) {
     out.push_str("declare { i64, i1 } @llvm.smul.with.overflow.i64(i64, i64)\n");
 }
 
+/// True for scalar `Option[Int]`/`Option[Bool]` values with a C ABI mapping
+/// (D100).
+fn is_c_abi_option_type(ty: &Ty) -> bool {
+    matches!(ty, Ty::Option(inner) if matches!(**inner, Ty::Int | Ty::Bool))
+}
+
 fn extern_ret_llvm(ty: &Ty) -> String {
     match ty {
         Ty::Int => "i64".to_string(),
         Ty::Bool => "zeroext i1".to_string(),
         Ty::Str => "%T.CStr".to_string(),
         Ty::List(_) => "%T.CList".to_string(),
+        Ty::Option(_) => "%T.COption".to_string(),
         Ty::None => "void".to_string(),
         _ => unreachable!("resolver restricts extern return types"),
     }
@@ -231,6 +253,7 @@ fn extern_param_llvm(ty: &Ty) -> String {
         Ty::Bool => "i1 zeroext".to_string(),
         Ty::Str => "%T.CStr".to_string(),
         Ty::List(_) => "%T.CList".to_string(),
+        Ty::Option(_) => "%T.COption".to_string(),
         _ => unreachable!("resolver restricts extern parameter types"),
     }
 }
@@ -294,6 +317,18 @@ fn collect_registry(program: &mir::Program, defs: TypeDefs<'_>) -> Registry {
     }
     for def in &program.enums {
         collect_ty(&Ty::Enum(def.name.clone()), defs, &mut types);
+    }
+    for function in &program.externs {
+        if function.abi == "C" {
+            if is_c_abi_option_type(&function.ret_ty) {
+                collect_ty(&function.ret_ty, defs, &mut types);
+            }
+            for ty in &function.params {
+                if is_c_abi_option_type(ty) {
+                    collect_ty(ty, defs, &mut types);
+                }
+            }
+        }
     }
     let mut sorted: Vec<Ty> = types.iter().cloned().collect();
     sorted.sort_by_key(ty_key);
@@ -1397,6 +1432,98 @@ impl Codegen<'_> {
         v1
     }
 
+    /// Convert an internal scalar snake `Option[T]` to the C-ABI
+    /// `%T.COption { i64, i64 }` value (D100). Tag 0 is `Some` and tag 1 is
+    /// `None`; the payload slot is zero for `None` and the payload (`i64` or
+    /// zero-extended `Bool`) for `Some`.
+    fn emit_cabi_option_from_snake(&mut self, ty: &Ty, value: &str) -> String {
+        let Ty::Option(inner) = ty else {
+            unreachable!("C ABI option conversion requires an option type");
+        };
+        let inner_ty = inner.as_ref();
+        let ll = llvm_ty(ty);
+        let key = ty_key(ty);
+        let tag = self.new_temp();
+        self.ins(&format!("{tag} = extractvalue {ll} {value}, 0"));
+        let payload = self.new_temp();
+        self.ins(&format!("{payload} = extractvalue {ll} {value}, 1"));
+        let field = self.new_temp();
+        self.ins(&format!("{field} = extractvalue %T.P_{key}_0 {payload}, 0"));
+        let payload_c = match inner_ty {
+            Ty::Int => field,
+            Ty::Bool => {
+                let extended = self.new_temp();
+                self.ins(&format!("{extended} = zext i1 {field} to i64"));
+                extended
+            }
+            _ => unreachable!("resolver restricts C ABI option payloads"),
+        };
+        let is_some = self.new_temp();
+        self.ins(&format!("{is_some} = icmp eq i64 {tag}, 0"));
+        let norm_tag = self.new_temp();
+        self.ins(&format!("{norm_tag} = select i1 {is_some}, i64 0, i64 1"));
+        let norm_payload = self.new_temp();
+        self.ins(&format!(
+            "{norm_payload} = select i1 {is_some}, i64 {payload_c}, i64 0"
+        ));
+        let c0 = self.new_temp();
+        self.ins(&format!(
+            "{c0} = insertvalue %T.COption undef, i64 {norm_tag}, 0"
+        ));
+        let c1 = self.new_temp();
+        self.ins(&format!(
+            "{c1} = insertvalue %T.COption {c0}, i64 {norm_payload}, 1"
+        ));
+        c1
+    }
+
+    /// Convert a C-ABI `%T.COption { i64, i64 }` value to an internal scalar
+    /// snake `Option[T]` (D100). Non-zero tags become `None`; the payload is
+    /// `i64` for `Option[Int]` and normalized to `i1` for `Option[Bool]`.
+    fn emit_snake_option_from_cabi(&mut self, ty: &Ty, value: &str) -> String {
+        let Ty::Option(inner) = ty else {
+            unreachable!("C ABI option conversion requires an option type");
+        };
+        let inner_ty = inner.as_ref();
+        let ll = llvm_ty(ty);
+        let key = ty_key(ty);
+        let raw_tag = self.new_temp();
+        self.ins(&format!("{raw_tag} = extractvalue %T.COption {value}, 0"));
+        let raw_payload = self.new_temp();
+        self.ins(&format!(
+            "{raw_payload} = extractvalue %T.COption {value}, 1"
+        ));
+        let is_some = self.new_temp();
+        self.ins(&format!("{is_some} = icmp eq i64 {raw_tag}, 0"));
+        let norm_tag = self.new_temp();
+        self.ins(&format!("{norm_tag} = select i1 {is_some}, i64 0, i64 1"));
+        let selected = self.new_temp();
+        self.ins(&format!(
+            "{selected} = select i1 {is_some}, i64 {raw_payload}, i64 0"
+        ));
+        let field_ll = llvm_ty(inner_ty);
+        let inner_value = match inner_ty {
+            Ty::Int => selected,
+            Ty::Bool => {
+                let flag = self.new_temp();
+                self.ins(&format!("{flag} = icmp ne i64 {selected}, 0"));
+                flag
+            }
+            _ => unreachable!("resolver restricts C ABI option payloads"),
+        };
+        let payload0 = self.new_temp();
+        self.ins(&format!(
+            "{payload0} = insertvalue %T.P_{key}_0 undef, {field_ll} {inner_value}, 0"
+        ));
+        let r0 = self.new_temp();
+        self.ins(&format!("{r0} = insertvalue {ll} undef, i64 {norm_tag}, 0"));
+        let r1 = self.new_temp();
+        self.ins(&format!(
+            "{r1} = insertvalue {ll} {r0}, %T.P_{key}_0 {payload0}, 1"
+        ));
+        r1
+    }
+
     fn emit_export_wrapper_c(&mut self, function: &mir::Function) {
         let mut param_decls = Vec::new();
         for (index, &local_id) in function.params.iter().enumerate() {
@@ -1406,6 +1533,7 @@ impl Codegen<'_> {
                 Ty::Bool => format!("i1 zeroext %arg{index}"),
                 Ty::Str => format!("%T.CStr %arg{index}"),
                 Ty::List(_) => format!("%T.CList %arg{index}"),
+                Ty::Option(_) => format!("%T.COption %arg{index}"),
                 _ => unreachable!("resolver restricts export parameter types"),
             };
             param_decls.push(decl);
@@ -1416,6 +1544,7 @@ impl Codegen<'_> {
             Ty::Bool => "zeroext i1".to_string(),
             Ty::Str => "%T.CStr".to_string(),
             Ty::List(_) => "%T.CList".to_string(),
+            Ty::Option(_) => "%T.COption".to_string(),
             _ => unreachable!("resolver restricts export return types"),
         };
         let wasm_attr = match self.target {
@@ -1459,6 +1588,11 @@ impl Codegen<'_> {
                     let list_ll = llvm_ty(ty);
                     let value = self.emit_snake_list_from_cabi(ty, &format!("%arg{index}"));
                     call_args.push(format!("{list_ll} {value}"));
+                }
+                Ty::Option(_) => {
+                    let option_ll = llvm_ty(ty);
+                    let value = self.emit_snake_option_from_cabi(ty, &format!("%arg{index}"));
+                    call_args.push(format!("{option_ll} {value}"));
                 }
                 _ => unreachable!("resolver restricts export parameter types"),
             }
@@ -1529,6 +1663,13 @@ impl Codegen<'_> {
                 self.ins(&format!("{result} = call {list_ll} {inner}({args_text})"));
                 let converted = self.emit_cabi_list_from_snake(&function.ret_ty, &result);
                 self.ins(&format!("ret %T.CList {converted}"));
+            }
+            Ty::Option(_) => {
+                let option_ll = llvm_ty(&function.ret_ty);
+                let result = self.new_temp();
+                self.ins(&format!("{result} = call {option_ll} {inner}({args_text})"));
+                let converted = self.emit_cabi_option_from_snake(&function.ret_ty, &result);
+                self.ins(&format!("ret %T.COption {converted}"));
             }
             _ => unreachable!("resolver restricts export return types"),
         }
@@ -2678,6 +2819,11 @@ impl Codegen<'_> {
                             let converted = self.emit_cabi_list_from_snake(param_ty, &value.value);
                             arg_texts.push(format!("%T.CList {converted}"));
                         }
+                        Ty::Option(_) => {
+                            let converted =
+                                self.emit_cabi_option_from_snake(param_ty, &value.value);
+                            arg_texts.push(format!("%T.COption {converted}"));
+                        }
                         _ => unreachable!("resolver restricts extern parameter types"),
                     }
                 }
@@ -2736,6 +2882,14 @@ impl Codegen<'_> {
                             "{raw} = call %T.CList @{extern_name}({args_text})"
                         ));
                         let value = self.emit_snake_list_from_cabi(&ret_ty, &raw);
+                        Some(Val { ty: ret_ty, value })
+                    }
+                    Ty::Option(_) => {
+                        let raw = self.new_temp();
+                        self.ins(&format!(
+                            "{raw} = call %T.COption @{extern_name}({args_text})"
+                        ));
+                        let value = self.emit_snake_option_from_cabi(&ret_ty, &raw);
                         Some(Val { ty: ret_ty, value })
                     }
                     _ => unreachable!("resolver restricts extern return types"),

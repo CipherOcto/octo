@@ -3788,3 +3788,54 @@ Solution implemented in the driver/compiler:
 - **Deferred:** struct/enum/`Option`/`Result` and reference C-ABI mappings,
   callbacks/threads, fallible error conventions, owned `Str` returns and all
   list types on the native Rust ABI, and the existing ABI/CI/WASM deferrals.
+
+## D098 — Proof-lite string-origin boundary conflicts — 2026-12-26 — accepted, measured
+
+- **Motivation:** concatenation origins were canceled for matching literal
+  prefix/suffix characters and matching non-literal pieces (D088/D090), but
+  when the remaining origins still had fixed literal first or last characters
+  that disagreed (`s + "!" == "abc?"`, `"!" + s == "?abc"`,
+  `s + "a" == t + "b"`), the equality fell back to an opaque content
+  predicate. The contradiction was missed, so `requires` clauses that can
+  never hold did not make the path unsatisfiable and their contracts reported
+  `unknown` instead of vacuously `proved`.
+- **Semantics and soundness:** `str_equality_predicate` first canonicalizes
+  the origin pair with `str_cancel_pair` (D088/D090). It then compares the
+  first and last characters fixed by a non-empty leading/trailing literal
+  segment, using the flattened origin pieces so adjacent literals are merged
+  and empty literals are ignored. If both sides fix a first character and
+  they differ, or both fix a last character and they differ, equality is
+  impossible and the predicate becomes `BF::Const(false)`. If either side's
+  boundary is unknown (an atom or concatenation starting/ending in an atom),
+  no conflict is claimed. The rule is sound because equal byte strings have
+  equal first and last characters whenever both sides have a fixed non-empty
+  literal boundary; cancellation of shared literal/atom boundaries preserves
+  equality in the free monoid and is unchanged. Everything else—opaque
+  predicates, congruence/transitivity axioms, length conjunctions, the empty
+  literal rule, `CUBE_CAP`, unit propagation, and linear-cube pruning—is
+  unchanged. `failed` counterexample honesty (opaque predicates downgrade to
+  `unknown`) is unaffected because a conflict produces a concrete `false`.
+- **Precision changes:** in `str_eq_unknown`, `assumed_suffix_mismatch_eq`
+  (`requires s + "!" == "abc?"`) and `assumed_concat_no_boundary_eq`
+  (`requires s + "!" == t + "?"`) now report `proved`; all other unknown
+  verdicts remain unchanged. `str_eq_proved` adds the two moved cases plus
+  `assumed_prefix_mismatch_eq`, `assumed_both_boundary_mismatch_eq`, and
+  `assumed_multichar_suffix_mismatch_eq` (84 proved total);
+  `str_eq_unknown` has 12 unknown; `str_eq_failed` stays 11 failed.
+- **Implementation:** `crates/compiler/src/prove.rs` adds
+  `str_origin_first_char`, `str_origin_last_char`, and
+  `str_origins_conflict`, and calls the conflict check at the start of
+  `str_equality_predicate` after cancellation; module docs updated. No
+  HIR/MIR/LLVM/interpreter/CLI changes.
+- **Tests (measured 2026-12-26):** updated `tests/prove/str_eq_proved` and
+  `tests/prove/str_eq_unknown` fixtures with regenerated `expected.stdout`/
+  `expected.exit` (stderr empty); full gate `./scripts/ci.sh clang-19` and
+  `cargo fmt --all -- --check` pass (host `clang-19` 19.1.7: 77 compiler unit
+  tests, 97 UI cases, 20 run cases, 35 oracle cases, 19 trace cases, 94 prove
+  cases, plus all CLI suites); Clang 20/23 container legs were last
+  re-measured after D068.
+- **Deferred:** splitting fixed literals across unknown pieces or general
+  string word-equation reasoning, variable/zero or non-linear arithmetic,
+  full DPLL-style boolean search, struct/enum/`Option`/`Result` C-ABI
+  mappings, owned `Str` returns on the native Rust ABI, and the existing
+  language/ABI/CI/WASM deferrals.

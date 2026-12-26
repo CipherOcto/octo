@@ -77,4 +77,9 @@ concat_congruence_two_pairs_eq: ensures `result == true`: proved
 concat_congruence_two_pairs_suffix_eq: ensures `result == true`: proved
 concat_congruence_three_pairs_eq: ensures `result == true`: proved
 concat_congruence_three_pairs_suffix_eq: ensures `result == true`: proved
-summary: 79 proved, 0 failed, 0 unknown
+assumed_suffix_mismatch_eq: ensures `result == true`: proved
+assumed_concat_no_boundary_eq: ensures `result == true`: proved
+assumed_prefix_mismatch_eq: ensures `result == true`: proved
+assumed_both_boundary_mismatch_eq: ensures `result == true`: proved
+assumed_multichar_suffix_mismatch_eq: ensures `result == true`: proved
+summary: 84 proved, 0 failed, 0 unknown

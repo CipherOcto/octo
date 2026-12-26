@@ -7,9 +7,7 @@ assumed_unrelated_param_eq: ensures `result == true`: unknown
 assumed_literal_other_eq: ensures `result == true`: unknown
 field_eq: ensures `result == true`: unknown
 assumed_unrelated_third_eq: ensures `result == true`: unknown
-assumed_suffix_mismatch_eq: ensures `result == true`: unknown
-assumed_concat_no_boundary_eq: ensures `result == true`: unknown
 nonempty_same_len_eq: ensures `result == true`: unknown
 assumed_origin_mismatch_eq: ensures `result == true`: unknown
 concat_congruence_partial_eq: ensures `result == true`: unknown
-summary: 0 proved, 0 failed, 14 unknown
+summary: 0 proved, 0 failed, 12 unknown

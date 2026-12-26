@@ -415,9 +415,12 @@ def main():
   exactly to
   length equality because the empty string is the unique length-zero string
   (D089), cancellation that exposes an empty core also reduces to length
-  equality (D091), and missing origins/out-of-fragment comparisons stay out
+  equality (D091), and after cancellation origins with fixed leading or
+  trailing literal characters that disagree are contradictory (`Const(false)`),
+  so impossible concatenation equalities make the path unsatisfiable (D098);
+  missing origins/out-of-fragment comparisons stay out
   of fragment
-  (D062/D080/D081/D082/D083/D085/D086/D088/D089/D090/D091/D092/D093/D094). Loops
+  (D062/D080/D081/D082/D083/D085/D086/D088/D089/D090/D091/D092/D093/D094/D098). Loops
   without invariants, calls, non-linear multiplication, variable or zero
   `/`/`%` divisors (D066/D077), unknown-content string equality beyond
   D082/D086/D088/D089/D090/D091/D092/D093/D094
@@ -1196,6 +1199,15 @@ Resolved during the post-M4 proof-lite `for ... in list` slice (rationale in
   explicit invariants using an arbitrary fresh `Int`/`Bool` element each
   iteration; element values, indexing, and loops without invariants remain
   `unknown` (D052).
+
+Resolved during the post-M4 proof-lite string-conflict slice (rationale in
+`docs/decisions.md`):
+
+- After origin-pair cancellation, string equality origins whose fixed leading
+  or trailing literal characters disagree are modeled as `false`, making
+  impossible concatenation equalities contradictory so the enclosing path is
+  unsatisfiable; non-conflicting fixed boundaries and unknown-content
+  boundaries keep the existing opaque-predicate behavior (D098).
 
 Resolved during the post-M4 reverse-boolean slice (rationale in
 `docs/decisions.md`):

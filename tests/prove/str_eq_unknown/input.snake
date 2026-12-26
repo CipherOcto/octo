@@ -41,16 +41,6 @@ def assumed_unrelated_third_eq(s: Str, t: Str, u: Str) -> Bool:
     ensures result == True
     return s == u
 
-def assumed_suffix_mismatch_eq(s: Str) -> Bool:
-    requires s + "!" == "abc?"
-    ensures result == True
-    return s == "abc"
-
-def assumed_concat_no_boundary_eq(s: Str, t: Str) -> Bool:
-    requires s + "!" == t + "?"
-    ensures result == True
-    return s == t
-
 def nonempty_same_len_eq(s: Str) -> Bool:
     requires len(s) == 1
     ensures result == True
@@ -76,8 +66,6 @@ def main():
     print(assumed_literal_other_eq("abc"))
     print(field_eq(Named("abc")))
     print(assumed_unrelated_third_eq("abc", "abc", "def"))
-    print(assumed_suffix_mismatch_eq("abc"))
-    print(assumed_concat_no_boundary_eq("abc", "abc"))
     print(nonempty_same_len_eq("a"))
     print(assumed_origin_mismatch_eq("a", "b", "c", "d"))
     print(concat_congruence_partial_eq("a", "a", "b", "c"))

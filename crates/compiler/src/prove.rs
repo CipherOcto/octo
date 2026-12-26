@@ -48,7 +48,9 @@
 //!   comparisons involving the empty literal, including a canonical
 //!   core that becomes empty after cancellation, reduce to length equality
 //!   because the empty string is uniquely determined by length zero
-//!   (D089/D091).
+//!   (D089/D091); after cancellation, origins with fixed literal first or
+//!   last characters that disagree are contradictory (`Const(false)`), so
+//!   impossible concatenation equalities make the path unsatisfiable (D098).
 //!   Constant-index reads of parameter lists produce deterministic
 //!   arbitrary element symbols for modeled scalar element types (D061),
 //!   `Option`/`Result`/enum elements use deterministic variant
@@ -757,6 +759,40 @@ fn str_cancel_pair(left: &StrOrigin, right: &StrOrigin) -> (StrOrigin, StrOrigin
     )
 }
 
+/// First character fixed by an origin's leading literal segment, if any.
+fn str_origin_first_char(origin: &StrOrigin) -> Option<char> {
+    let pieces = str_origin_pieces(origin);
+    match pieces.first()? {
+        StrOrigin::Lit(text) => text.chars().next(),
+        _ => None,
+    }
+}
+
+/// Last character fixed by an origin's trailing literal segment, if any.
+fn str_origin_last_char(origin: &StrOrigin) -> Option<char> {
+    let pieces = str_origin_pieces(origin);
+    match pieces.last()? {
+        StrOrigin::Lit(text) => text.chars().next_back(),
+        _ => None,
+    }
+}
+
+/// True when two normalized origins can never denote equal byte contents
+/// because their fixed leading or trailing literal characters disagree.
+fn str_origins_conflict(left: &StrOrigin, right: &StrOrigin) -> bool {
+    let first_conflict = match (str_origin_first_char(left), str_origin_first_char(right)) {
+        (Some(a), Some(b)) => a != b,
+        _ => false,
+    };
+    if first_conflict {
+        return true;
+    }
+    match (str_origin_last_char(left), str_origin_last_char(right)) {
+        (Some(a), Some(b)) => a != b,
+        _ => false,
+    }
+}
+
 fn combine_str_origins(a: StrVal, b: StrVal) -> Option<StrOrigin> {
     let left = str_origin(&a)?;
     let right = str_origin(&b)?;
@@ -1018,9 +1054,14 @@ impl Fresh {
     /// cancellation leaves the empty literal on one side, the remaining
     /// content equality is determined by length equality (D089/D091), so no
     /// opaque predicate or axiom is emitted and the caller's length conjunct
-    /// decides the comparison.
+    /// decides the comparison. Origins whose fixed leading or trailing
+    /// literal characters still disagree after cancellation are contradictory
+    /// (D098).
     fn str_equality_predicate(&mut self, left: &StrOrigin, right: &StrOrigin) -> BF {
         let (left, right) = str_cancel_pair(left, right);
+        if str_origins_conflict(&left, &right) {
+            return BF::Const(false);
+        }
         if matches!(&left, StrOrigin::Lit(text) if text.is_empty())
             || matches!(&right, StrOrigin::Lit(text) if text.is_empty())
         {

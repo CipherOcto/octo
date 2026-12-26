@@ -407,6 +407,31 @@ def concat_congruence_three_pairs_suffix_eq(s: Str, t: Str, u: Str, v: Str, w: S
     ensures result == True
     return (s + u + w) + "!" == (t + v + x) + "!"
 
+def assumed_suffix_mismatch_eq(s: Str) -> Bool:
+    requires s + "!" == "abc?"
+    ensures result == True
+    return s == "abc"
+
+def assumed_concat_no_boundary_eq(s: Str, t: Str) -> Bool:
+    requires s + "!" == t + "?"
+    ensures result == True
+    return s == t
+
+def assumed_prefix_mismatch_eq(s: Str) -> Bool:
+    requires "!" + s == "?abc"
+    ensures result == True
+    return s == "abc"
+
+def assumed_both_boundary_mismatch_eq(s: Str, t: Str) -> Bool:
+    requires s + "a" == t + "b"
+    ensures result == True
+    return s == t
+
+def assumed_multichar_suffix_mismatch_eq(s: Str, t: Str) -> Bool:
+    requires s + "end" == t + "xyz"
+    ensures result == True
+    return s == t
+
 def main():
     print(literal_eq())
     print(literal_ne())
@@ -487,3 +512,8 @@ def main():
     print(concat_congruence_two_pairs_suffix_eq("a", "a", "b", "b"))
     print(concat_congruence_three_pairs_eq("a", "a", "b", "b", "c", "c"))
     print(concat_congruence_three_pairs_suffix_eq("a", "a", "b", "b", "c", "c"))
+    print(assumed_suffix_mismatch_eq("abc"))
+    print(assumed_concat_no_boundary_eq("abc", "abc"))
+    print(assumed_prefix_mismatch_eq("abc"))
+    print(assumed_both_boundary_mismatch_eq("a", "a"))
+    print(assumed_multichar_suffix_mismatch_eq("a", "a"))

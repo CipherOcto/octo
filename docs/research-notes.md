@@ -273,21 +273,32 @@ inputs, not decisions; evaluate them against D106 (generics future goal,
 language-level meta-programming non-goal until a recorded decision) before
 selecting any mechanism.
 
-1. **Claude artifact (first input, pending review):**
-   `https://claude.ai/artifact/AuyGFf5W4aFznZHchiu7a6#8afd12d5-4386`
-   - Retrieval attempted 2026-12-26: direct HTTP fetch returned only the
-     artifact shell; the frame API and the in-app browser were stopped by a
-     Cloudflare challenge (HTTP 403 / “Just a moment...”), and the user Chrome
-     extension was not installed. A fresh isolated `site-login` profile using
-     its cloakbrowser driver got past Cloudflare, but the page then showed
-     “Sign in – Claude”; no Claude site-login profile exists and sign-in was
-     not attempted. Content has not been read; do not summarize or rely on it
-     until the text/export is available or the user signs in to an isolated
-     profile.
-   - Review when accessible: compare its proposals for meta-programming
-     surface, compile-time evaluation/macros/reflection, token/context cost,
-     implementation and debugging cost, and fit with Snake's single pipeline
-     and D106 guardrails.
+1. **Claude artifact — “Tern: a token-minimal metaprogramming language”**
+   (`https://claude.ai/artifact/AuyGFf5W4aFznZHchiu7a6#8afd12d5-4386`),
+   captured 2026-12-26 via an isolated logged-in `site-login`/cloakbrowser
+   profile. Full captured proposal: [meta-survey-tern.md](meta-survey-tern.md).
+   - Core thesis: minimize total tokens to a correct program (reads + writes +
+     repair), not characters per file; canonical spelling, local inference,
+     familiar tokens, features must pay rent on a measured corpus.
+   - Meta-programming model: one language at every stage with four escalating
+     levels — compile-time `$` values/blocks, `$for`/`$if` with types as
+     values, typed `gen` quotes/splices for declarations, and delimited
+     `syntax` blocks for DSLs; pure deterministic compile-time evaluation with
+     declared capabilities, content-hash caching, and step budgets.
+   - Token-saving mechanisms beyond N:1 generation: derives (`+json`, `+eq`),
+     local inference/effects/error sets, implicit-argument lambdas, pipelines,
+     `with` context, update syntax, tables, `check`/`ex` specs, and tooling
+     (`outline`, `expand`, named-node `patch`, canonical `fmt`, structured
+     diagnostics with only-when-valid `fix:` lines).
+   - Compiler/roadmap: Rust bootstrap + LLVM, lossless parser tree, demand
+     queries, bytecode VM compile-time interpreter, Tern IR ownership/
+     specialization, and a Phase 0 token-measurement harness before language
+     choices; risks include no training data, inferred ownership, review cost
+     of inference, and macro dialect growth.
+   - Review against Snake D106: compare typed quotes/evaluation levels,
+     purity/sandboxing, derive and syntax-block boundaries, compile-time
+     budget/capability rules, and the measure-first gate; note Snake's current
+     non-goal for language meta-programming and no traits/macros decision.
 
 ## Synthesis that produced this design
 

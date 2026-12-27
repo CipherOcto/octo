@@ -82,8 +82,9 @@ context propagation (D198), variable-divisor sign bounds (D199), nonlinear
 multiplication sign bounds (D200), small-dividend division/remainder
 identities (D201), nonzero-divisor remainder bounds (D202), zero-dividend
 division/remainder identities (D203), structural tuple types/literals with numeric field places
-(D204), and the Octo 🐙 rebrand (`octo` CLI/tooling, `.octo` sources,
-`octo_*` runtime/IR symbols, and `octo.toml` manifests, D205).
+(D204), the Octo 🐙 rebrand (`octo` CLI/tooling, `.octo` sources,
+`octo_*` runtime/IR symbols, and `octo.toml` manifests, D205), and
+parenthesized tuple destructuring statements (D206).
 
 The canonical pipeline is:
 
@@ -97,7 +98,7 @@ source(s) + imports/prelude (+ extern "C" declarations / export "C" defs)
 typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
 ```
 
-Measured on the current host (2026-12-27, current D205 suite):
+Measured on the current host (2026-12-27, current D206 suite):
 `cargo test --workspace` passes, `cargo fmt --all -- --check` is clean,
 `octo-dev audit`, `counts --check`, and `refresh --check` are clean, and the
 Clang matrix is green on Clang 19.1.7, 20.1.8, and 23.1.9 (see
@@ -117,12 +118,12 @@ the block by hand. `octo-dev audit` fails when it is stale.
 <!-- octo-dev counts begin -->
 | fact | count |
 |---|---|
-| compiler unit tests | 206 |
-| UI cases | 169 |
-| run cases | 53 |
-| oracle cases | 67 |
-| trace cases | 39 |
-| prove cases | 198 |
+| compiler unit tests | 208 |
+| UI cases | 173 |
+| run cases | 54 |
+| oracle cases | 68 |
+| trace cases | 40 |
+| prove cases | 199 |
 | wasm C exports | 32 |
 <!-- octo-dev counts end -->
 
@@ -156,9 +157,19 @@ are recorded in `docs/benchmarks.md`; matrix details are in
   LLVM drop/clone helpers process elements left-to-right. Numeric fields
   (`tuple.0`) are places and reuse D038/D039/D042/D043 place lowering; tuple
   patterns/destructuring, tuple equality/ordering, `print`/`len`, tuple `ref`
-  elements, and tuple const/ABI/extern/export forms remain rejected. Tuple
-  literals evaluate item side effects in proof-lite and then report `unknown`;
-  keep tuple IR keys/helpers deterministic if extending the slice.
+  elements, and tuple const/ABI/extern/export forms remain rejected.
+  Parenthesized destructuring statements `(p1, p2, ...) = expr` (D206) declare
+  fresh locals (rejecting duplicate/already-declared names), flatten nested
+  patterns and `_` wildcards into HIR/MIR `Destructure` targets, evaluate the
+  RHS once, consume affine RHS tuples as a whole, and drop wildcard affine
+  leaves; the LLVM path uses `extractvalue` chains and sets destination drop
+  flags, and RHS traps are recorded in the CFG view. Keep
+  D042/D043 unparenthesized forms unchanged. Tuple match
+  patterns/exhaustiveness, partial moves out of place chains, tuple
+  equality/ordering, `print`/`len`, tuple `ref` elements, and tuple
+  const/ABI/extern/export forms remain rejected. Tuple literals and
+  destructuring evaluate RHS side effects in proof-lite and then report
+  `unknown`; keep tuple IR keys/helpers deterministic if extending the slice.
 - **Runtime embedding:** both runtime archives are compiled by
   `crates/compiler/build.rs` and embedded with `include_bytes!`; do not turn
   `octo-runtime` into a normal Cargo dependency (test builds unwind and use
@@ -993,13 +1004,13 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
 
 ## Immediate next slice
 
-D205 is the latest recorded slice (the Octo 🐙 rebrand); no further
-implementation slice is active. Choose the next slice from the forward
-roadmap in `docs/plan.md`, using the researched staging and acceptance
-criteria in `docs/forward-design.md` as design input (for example remaining
-tuple destructuring/pattern slices in Epic 8 S3, remaining proof-lite
+D206 is the latest recorded slice (parenthesized tuple destructuring
+statements); no further implementation slice is active. Choose the next slice
+from the forward roadmap in `docs/plan.md`, using the researched staging and
+acceptance criteria in `docs/forward-design.md` as design input (for example
+tuple match patterns and exhaustiveness in Epic 8 S3, remaining proof-lite
 enum/discriminant, loop-invariant, symbolic-list-write, or interface-backed
-summaries, or another gated epic), record a new decision (D206+) covering
+summaries, or another gated epic), record a new decision (D207+) covering
 syntax/semantics, tests, and measurements before implementation, then update
 the affected canonical documents and run the full gate. Keep deferred
 lists and per-decision rationale in `docs/plan.md` and `docs/decisions.md`; do

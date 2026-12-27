@@ -309,8 +309,9 @@ here.
 | Post-M4 | Proof-lite zero-dividend division and remainder identities | D203 |
 | Post-M4 | Structural tuples and numeric field access | D204 |
 | Post-M4 | Rebrand language and tooling as Octo 🐙 | D205 |
+| Post-M4 | Parenthesized tuple destructuring statements | D206 |
 
-## Future goals — direction and roadmap (D106–D205)
+## Future goals — direction and roadmap (D106–D206)
 
 Current state and D106 guardrails are recorded in `docs/decisions.md` D106;
 the post-M4 direction review is D107; external surveys and LLVM backend

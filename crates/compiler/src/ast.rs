@@ -235,6 +235,14 @@ pub enum Stmt {
         values: Vec<Expr>,
         span: Span,
     },
+    /// Parenthesized tuple destructuring statement `(p1, p2, ...) = expr`
+    /// (D206). The parser requires a tuple pattern (at least two elements)
+    /// and preserves D042/D043 unparenthesized forms.
+    Destructure {
+        pattern: DestructurePattern,
+        value: Expr,
+        span: Span,
+    },
     /// Expression statement. The parser admits only calls.
     Expr(Expr),
     Return {
@@ -301,6 +309,32 @@ pub struct Pattern {
 pub struct Binding {
     pub name: String,
     pub span: Span,
+}
+
+/// An irrefutable parenthesized tuple destructuring pattern element (D206).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum DestructurePattern {
+    Bind {
+        name: String,
+        span: Span,
+    },
+    Wildcard {
+        span: Span,
+    },
+    Tuple {
+        elems: Vec<DestructurePattern>,
+        span: Span,
+    },
+}
+
+impl DestructurePattern {
+    pub fn span(&self) -> Span {
+        match self {
+            DestructurePattern::Bind { span, .. }
+            | DestructurePattern::Wildcard { span }
+            | DestructurePattern::Tuple { span, .. } => *span,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

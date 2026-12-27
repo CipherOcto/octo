@@ -346,6 +346,14 @@ pub enum Stmt {
         right: Place,
         ty: Ty,
     },
+    /// Evaluate the tuple RHS once and extract flattened leaves into their
+    /// destination locals left-to-right (D206). Wildcard leaves have no local
+    /// and are dropped when affine.
+    Destructure {
+        value: RValue,
+        ty: Ty,
+        targets: Vec<hir::DestructureTarget>,
+    },
     Expr(RValue),
     Drop(LocalId),
     Return {

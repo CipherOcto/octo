@@ -1,0 +1,7 @@
+def tally(x: Int, y: Int) -> Int:
+    ensures result == x + y
+    (a, b) = (x, y)
+    return a + b
+
+def main():
+    print(tally(1, 2))

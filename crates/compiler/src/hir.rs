@@ -522,6 +522,13 @@ pub enum Stmt {
         values: Vec<Expr>,
         span: Span,
     },
+    /// Parenthesized tuple destructuring statement (D206). Evaluates `value`
+    /// once and binds its elements into the listed locals left-to-right;
+    /// wildcard leaves have no local and are dropped when affine.
+    Destructure {
+        value: Expr,
+        targets: Vec<DestructureTarget>,
+    },
     /// Expression statement (a call whose result is discarded).
     Expr(Expr),
     Return {
@@ -568,6 +575,15 @@ pub enum Stmt {
         text: String,
         span: Span,
     },
+}
+
+/// One flattened leaf of a tuple destructuring pattern (D206): the tuple
+/// field index path from the root and the local bound to that leaf, or
+/// `None` for a wildcard `_` that still needs affine drop handling.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DestructureTarget {
+    pub path: Vec<usize>,
+    pub local: Option<LocalId>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

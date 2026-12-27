@@ -570,6 +570,21 @@ impl<'a> Interpreter<'a> {
                 }
                 Ok(Flow::Normal)
             }
+            Stmt::Destructure { value, targets, .. } => {
+                let result = self.eval_rvalue(value, function, env, depth)?;
+                for target in targets {
+                    let leaf = tuple_leaf(&result, &target.path)
+                        .cloned()
+                        .unwrap_or(Value::None);
+                    if let Some(local) = target.local {
+                        *env[local as usize].borrow_mut() = Some(leaf);
+                        if self.trace.is_some() {
+                            self.log_assign(function, env, local, depth);
+                        }
+                    }
+                }
+                Ok(Flow::Normal)
+            }
             Stmt::CompoundAssign {
                 place,
                 op,
@@ -1638,6 +1653,17 @@ impl<'a> Interpreter<'a> {
 
 #[allow(dead_code)]
 fn _ty_marker(_: Ty, _: LocalKind) {}
+
+fn tuple_leaf<'a>(value: &'a Value, path: &[usize]) -> Option<&'a Value> {
+    let mut current = value;
+    for &index in path {
+        let Value::Tuple(items) = current else {
+            return None;
+        };
+        current = items.get(index)?;
+    }
+    Some(current)
+}
 
 #[cfg(test)]
 mod tests {

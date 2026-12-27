@@ -1716,6 +1716,7 @@ impl Codegen<'_> {
                 Stmt::Assign { value, .. }
                 | Stmt::AssignPlace { value, .. }
                 | Stmt::CompoundAssign { value, .. }
+                | Stmt::Destructure { value, .. }
                 | Stmt::Expr(value) => self.rvalue_cabi_slots(value, slots),
                 Stmt::If {
                     then_body,
@@ -4332,6 +4333,10 @@ impl Codegen<'_> {
                 ));
                 false
             }
+            Stmt::Destructure { value, ty, targets } => {
+                self.emit_destructure(value, ty, targets, function);
+                false
+            }
             Stmt::Swap { left, right, ty } => {
                 if matches!(left, Place::Lane { .. }) || matches!(right, Place::Lane { .. }) {
                     let left_val = self.emit_place(left, function);
@@ -4773,6 +4778,60 @@ impl Codegen<'_> {
     }
     fn loop_targets(&self) -> Option<LoopTargets> {
         self.loops.borrow().last().cloned()
+    }
+
+    fn emit_destructure(
+        &mut self,
+        value: &RValue,
+        ty: &Ty,
+        targets: &[hir::DestructureTarget],
+        function: &mir::Function,
+    ) {
+        let root = self
+            .emit_rvalue(value, function)
+            .expect("destructure RHS produces a value");
+        for target in targets {
+            let mut current_ty = ty.clone();
+            let mut current_val = root.value.clone();
+            for &index in &target.path {
+                let Ty::Tuple(elems) = &current_ty else {
+                    unreachable!("resolver validates tuple destructure paths");
+                };
+                let elem_ty = elems
+                    .get(index)
+                    .cloned()
+                    .expect("resolver validates tuple destructure indices");
+                let ll = llvm_ty(&current_ty);
+                let next = self.new_temp();
+                self.ins(Instruction::extract_value(
+                    next.clone(),
+                    Type::from(ll),
+                    Value::from(current_val),
+                    index as u32,
+                ));
+                current_val = next;
+                current_ty = elem_ty;
+            }
+            match target.local {
+                Some(local_id) => {
+                    let local = function.locals[local_id as usize].clone();
+                    let ll = llvm_ty(&local.ty);
+                    self.ins(Instruction::store(
+                        Type::from(ll),
+                        Value::from(current_val),
+                        Value::from(format!("%l{local_id}")),
+                    ));
+                    if !self.defs.is_copy(&local.ty) {
+                        self.ins(Instruction::store(
+                            Type::I1,
+                            Value::from("true"),
+                            Value::from(format!("%d{local_id}")),
+                        ));
+                    }
+                }
+                None => self.emit_value_drop(&current_ty, &current_val),
+            }
+        }
     }
 
     fn emit_assign(&mut self, local_id: LocalId, rv: &RValue, function: &mir::Function) {

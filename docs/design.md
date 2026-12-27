@@ -267,9 +267,17 @@ def main():
   assignment (D043) accepts `p1, p2, ... = e1, e2, ...` on existing locals and
   place chains; all RHS expressions are evaluated first into hidden temps,
   then target indices are evaluated left-to-right, then stores run
-  left-to-right with ordinary drop/move semantics. Structural tuple values and
-  numeric field places exist (D204), while tuple/pattern destructuring,
-  closures, traits, and dynamic dispatch are deferred beyond M3.
+  left-to-right with ordinary drop/move semantics. Parenthesized tuple
+  destructuring statements `(p1, p2, ...) = expr` (D206) require a
+  parenthesized tuple pattern with at least two entries (identifiers, `_`, or
+  nested tuple patterns), evaluate `expr` once, and bind fresh locals
+  left-to-right; duplicate or already-declared names are rejected, wildcard
+  leaves are dropped, and affine RHS tuples are consumed as a whole (moving
+  elements into bound locals and rejecting partial moves out of place chains).
+  Unparenthesized D042/D043 forms are unchanged. Structural tuple values and
+  numeric field places exist (D204), while tuple match patterns,
+  exhaustiveness, closures, traits, and dynamic dispatch are deferred beyond
+  M3.
 - Custom indexing (D128): for user struct/enum values with no built-in
   List/Vector rule, `value[index]` desugars to the ordinary instance method
   call `value.op_index_get(index)` (2 parameters, non-`None` return, receiver
@@ -357,9 +365,10 @@ def main():
   root) and participates in D038/D039/D042/D043 place targets; non-numeric or
   out-of-range fields are `E0003`, numeric fields are not callable, and
   single-expression parentheses remain grouping while one-element tuples are
-  syntax errors. `.clone()` clones affine elements; tuple destructuring and
-  patterns, equality/ordering, `print`/`len`, tuple `ref` elements, and
-  tuple const/ABI/extern/export forms remain deferred.
+  syntax errors. `.clone()` clones affine elements; parenthesized tuple
+  destructuring statements are D206. Tuple match patterns/exhaustiveness,
+  equality/ordering, `print`/`len`, tuple `ref` elements, and tuple
+  const/ABI/extern/export forms remain deferred.
 - Fixed-width SIMD vectors (D114): `Vector[T, N]` with element type `Int` or
   `Bool` and literal lane count `1 <= N <= 16` (invalid element types/lane
   counts are `E0004`). Vectors are `Copy` inline values, usable in locals,
@@ -1587,9 +1596,10 @@ path in trap strings) and snapshotted exactly.
   remain deferred (D106, D126, D127); closures,
   overloadable built-in types, reverse unary operator methods,
   vector-lane targets for overloaded compound operators,
-  tuple/pattern destructuring, and custom-index projections or
+  tuple match patterns/exhaustiveness, and custom-index projections or
   compound/swap/parallel targets (D204 implements bounded structural tuples
-  and numeric field access without destructuring). Language-level floats,
+  and numeric field access, and D206 adds parenthesized tuple destructuring
+  statements). Language-level floats,
   tensors, threads/parallel runtime APIs beyond D115's structured
   `parallel_map`, shared mutable state/atomics, and GPU/AI features remain out
   of scope for the prototype; D112 establishes a staged acceleration direction

@@ -759,6 +759,12 @@ impl Checker<'_> {
                 self.check_parallel_assign(targets, values, &mut state);
                 Outcome::normal(state)
             }
+            Stmt::Destructure { value, targets: _ } => {
+                let mut state = state;
+                let moving = !self.defs.is_copy(&value.ty);
+                self.check_expr(value, &mut state, moving);
+                Outcome::normal(state)
+            }
             Stmt::Expr(expr) => {
                 let mut state = state;
                 self.check_expr(expr, &mut state, false);

@@ -602,6 +602,7 @@ fn statement_traps(stmt: &Stmt) -> Vec<Trap> {
             collect_place_traps(left, &mut traps);
             collect_place_traps(right, &mut traps);
         }
+        Stmt::Destructure { value, .. } => collect_rvalue_traps(value, &mut traps),
         Stmt::Expr(value) => collect_rvalue_traps(value, &mut traps),
         Stmt::Drop(_) => {}
         Stmt::Return { .. }

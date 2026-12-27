@@ -6104,6 +6104,35 @@ impl<'a> ExecCtx<'a> {
                     ..Flow::default()
                 }
             }
+            Stmt::Destructure { value, targets } => {
+                let mut normal = Vec::new();
+                for mut state in states {
+                    if !state.ok {
+                        normal.push(state);
+                        continue;
+                    }
+                    let mut bounds = Vec::new();
+                    let context =
+                        bf_and(vec![self.requires_assumptions.clone(), state.path.clone()]);
+                    let _ = eval_expr(
+                        value,
+                        &mut state.env,
+                        &mut bounds,
+                        &mut self.fresh,
+                        Some(&context),
+                    );
+                    for target in targets {
+                        if let Some(local) = target.local {
+                            state.env.remove(&(local as u32));
+                        }
+                    }
+                    normal.push(state.unknown());
+                }
+                Flow {
+                    normal,
+                    ..Flow::default()
+                }
+            }
             Stmt::Expr(expr) => {
                 let mut normal = Vec::new();
                 for mut state in states {
@@ -7123,6 +7152,14 @@ fn collect_modified_stmts(
                 for value in values {
                     collect_mutated_expr(value, sites, out);
                 }
+            }
+            Stmt::Destructure { value, targets } => {
+                for target in targets {
+                    if let Some(local) = target.local {
+                        out.insert(local as u32);
+                    }
+                }
+                collect_mutated_expr(value, sites, out);
             }
             Stmt::Expr(expr) => collect_mutated_expr(expr, sites, out),
             Stmt::Return { value, .. } => {

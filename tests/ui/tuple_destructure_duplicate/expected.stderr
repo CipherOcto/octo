@@ -1,0 +1,3 @@
+error[E0003]: duplicate tuple pattern binding `a`
+  --> tests/ui/tuple_destructure_duplicate/input.octo:2:9
+  help: use distinct binding names or `_`

@@ -1,0 +1,30 @@
+def make(a: Int, b: Str) -> (Int, Str):
+    return (a, b)
+
+def swap_pair[A, B](a: A, b: B) -> (B, A):
+    return (b, a)
+
+def main():
+    p = make(1, "hi" + "")
+    (a, b) = p
+    print(a)
+    print(b)
+    (c, (d, e)) = (2, (True, "yo" + ""))
+    print(c)
+    print(d)
+    print(e)
+    (_, _, kept) = (10, "gone" + "", 3)
+    print(kept)
+    (f, (_, g)) = (4, ("drop" + "", "keep" + ""))
+    print(f)
+    print(g)
+    pair: (Int, Bool) = (5, False)
+    (x, y) = pair
+    print(x)
+    print(y)
+    print(pair.0)
+    a = 6
+    print(a)
+    (h, i) = swap_pair(7, "z" + "")
+    print(h)
+    print(i)

@@ -1216,6 +1216,29 @@ impl<'a> Lowerer<'a> {
         }
     }
 
+    fn lower_destructure(
+        &mut self,
+        value: &Expr,
+        targets: &[hir::DestructureTarget],
+        out: &mut Vec<Stmt>,
+    ) {
+        let ty = value.ty.clone();
+        let lowered = self.lower_expr(value, out);
+        let value = if self.is_copy(&ty) {
+            RValue::Copy(self.into_copy(lowered))
+        } else {
+            match self.into_owned(lowered) {
+                OwnedVal::Local(id) => RValue::MoveLocal(id),
+                OwnedVal::StrLit(value) => RValue::StrLit(value),
+            }
+        };
+        out.push(Stmt::Destructure {
+            value,
+            ty,
+            targets: targets.to_vec(),
+        });
+    }
+
     fn lower_compound_assign(
         &mut self,
         target: &Expr,
@@ -1628,6 +1651,7 @@ impl<'a> Lowerer<'a> {
             HirStmt::ParallelAssign {
                 targets, values, ..
             } => self.lower_parallel_assign(targets, values, out),
+            HirStmt::Destructure { value, targets } => self.lower_destructure(value, targets, out),
             HirStmt::Expr(expr) => {
                 let _ = self.lower_expr(expr, out);
             }

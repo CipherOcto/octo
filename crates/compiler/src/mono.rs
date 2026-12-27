@@ -494,6 +494,10 @@ impl Mono {
                     .collect::<Result<Vec<_>, _>>()?,
                 span,
             },
+            hir::Stmt::Destructure { value, targets } => hir::Stmt::Destructure {
+                value: self.rewrite_expr(value, subst, depth)?,
+                targets,
+            },
             hir::Stmt::Expr(expr) => hir::Stmt::Expr(self.rewrite_expr(expr, subst, depth)?),
             hir::Stmt::Return { value, span } => hir::Stmt::Return {
                 value: value

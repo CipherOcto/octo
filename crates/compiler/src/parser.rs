@@ -41,10 +41,10 @@
 //! The parser stops at the first syntax error (`E0001`).
 
 use crate::ast::{
-    BinOp, Binding, Call, Clause, ConstDecl, EnumDecl, ExportSpec, Expr, ExternBlock,
-    ExternFunction, FieldDecl, Function, ImportDecl, ImportTarget, MatchArm, ModuleDecl, Param,
-    Pattern, Program, Stmt, StructDecl, TestDecl, TypeAnn, TypeAnnKind, TypeParam, UnaryOp,
-    VariantDecl,
+    BinOp, Binding, Call, Clause, ConstDecl, DestructurePattern, EnumDecl, ExportSpec, Expr,
+    ExternBlock, ExternFunction, FieldDecl, Function, ImportDecl, ImportTarget, MatchArm,
+    ModuleDecl, Param, Pattern, Program, Stmt, StructDecl, TestDecl, TypeAnn, TypeAnnKind,
+    TypeParam, UnaryOp, VariantDecl,
 };
 use crate::diag::{Code, Diagnostic, Span};
 use crate::lexer::{Token, TokenKind};
@@ -1047,6 +1047,22 @@ impl<'a> Parser<'a> {
                 self.bump();
                 Ok(Stmt::Assert { cond, span })
             }
+            TokenKind::LParen if self.at_destructure_pattern() => {
+                let pattern = self.parse_destructure_pattern()?;
+                let span = pattern.span();
+                self.expect_kind(TokenKind::Assign, "`=` in tuple destructuring")
+                    .map_err(|d| d.with_hint("write `(a, b) = expr`"))?;
+                let value = self.parse_expr()?;
+                if !self.at(&TokenKind::Newline) {
+                    return Err(self.unexpected("newline after tuple destructuring"));
+                }
+                self.bump();
+                Ok(Stmt::Destructure {
+                    pattern,
+                    value,
+                    span,
+                })
+            }
             TokenKind::Ident(_)
                 if matches!(self.peek_n(1).kind, TokenKind::Assign | TokenKind::Colon) =>
             {
@@ -1204,6 +1220,97 @@ impl<'a> Parser<'a> {
                 Ok(Stmt::Expr(expr))
             }
         }
+    }
+
+    /// Lookahead for a parenthesized tuple destructuring statement: a
+    /// top-level comma inside the parenthesized pattern followed by `=`.
+    /// Keeps existing parenthesized grouping assignments and tuple literals
+    /// untouched.
+    fn at_destructure_pattern(&self) -> bool {
+        if !self.at(&TokenKind::LParen) {
+            return false;
+        }
+        let mut depth = 0usize;
+        let mut top_comma = false;
+        let mut index = self.pos;
+        while index < self.tokens.len() {
+            match &self.tokens[index].kind {
+                TokenKind::LParen => depth += 1,
+                TokenKind::RParen => {
+                    depth -= 1;
+                    if depth == 0 {
+                        return top_comma
+                            && self
+                                .tokens
+                                .get(index + 1)
+                                .is_some_and(|token| matches!(&token.kind, TokenKind::Assign));
+                    }
+                }
+                TokenKind::Comma if depth == 1 => top_comma = true,
+                TokenKind::Newline | TokenKind::Eof => return false,
+                _ => {}
+            }
+            index += 1;
+        }
+        false
+    }
+
+    fn parse_destructure_pattern(&mut self) -> Result<DestructurePattern, Diagnostic> {
+        self.parse_destructure_tuple()
+    }
+
+    fn parse_destructure_elem(&mut self) -> Result<DestructurePattern, Diagnostic> {
+        match &self.peek().kind {
+            TokenKind::LParen => self.parse_destructure_tuple(),
+            TokenKind::Ident(_) => {
+                let (name, span) = self.expect_ident("tuple pattern element")?;
+                if name == "_" {
+                    Ok(DestructurePattern::Wildcard { span })
+                } else {
+                    Ok(DestructurePattern::Bind { name, span })
+                }
+            }
+            _ => Err(self
+                .unexpected("tuple pattern element")
+                .with_hint("use identifiers, `_`, or nested `(...)` patterns")),
+        }
+    }
+
+    fn parse_destructure_tuple(&mut self) -> Result<DestructurePattern, Diagnostic> {
+        let span = self
+            .expect_kind(TokenKind::LParen, "`(` to start tuple pattern")
+            .map_err(|d| d.with_hint("write `(a, b) = expr`"))?;
+        if self.at(&TokenKind::RParen) {
+            return Err(Diagnostic::new(
+                Code::Syntax,
+                span,
+                "tuple pattern requires at least two elements",
+            )
+            .with_hint("write `(a, b) = expr`"));
+        }
+        let mut elems = Vec::new();
+        loop {
+            elems.push(self.parse_destructure_elem()?);
+            if self.at(&TokenKind::Comma) {
+                self.bump();
+                if self.at(&TokenKind::RParen) {
+                    break;
+                }
+                continue;
+            }
+            break;
+        }
+        self.expect_kind(TokenKind::RParen, "`)` to close tuple pattern")
+            .map_err(|d| d.with_hint("separate tuple pattern elements with `,`"))?;
+        if elems.len() < 2 {
+            return Err(Diagnostic::new(
+                Code::Syntax,
+                span,
+                "tuple pattern requires at least two elements",
+            )
+            .with_hint("write `(a, b) = expr`"));
+        }
+        Ok(DestructurePattern::Tuple { elems, span })
     }
 
     fn parse_if(&mut self) -> Result<Stmt, Diagnostic> {
@@ -2069,6 +2176,61 @@ mod tests {
             Stmt::ParallelAssign { targets, values, .. }
                 if targets.len() == 3 && values.len() == 3
         ));
+    }
+
+    #[test]
+    fn parses_tuple_destructuring_statements() {
+        let program = parse_str(
+            "def main():\n    p = (1, True)\n    (a, b) = p\n    (c, (d, _)) = (2, (3, 4))\n    (e) = 5\n",
+        )
+        .unwrap();
+        let body = &program.functions[0].body;
+        assert!(matches!(
+            &body[1],
+            Stmt::Destructure {
+                pattern: DestructurePattern::Tuple { elems, .. },
+                value: Expr::Ident(name, _),
+                ..
+            } if name == "p" && elems.len() == 2
+        ));
+        assert!(matches!(
+            &body[2],
+            Stmt::Destructure {
+                pattern: DestructurePattern::Tuple { elems, .. },
+                value: Expr::TupleLit { items, .. },
+                ..
+            } if elems.len() == 2 && items.len() == 2
+        ));
+        let pattern = match &body[2] {
+            Stmt::Destructure { pattern, .. } => pattern,
+            other => panic!("unexpected statement: {other:?}"),
+        };
+        let DestructurePattern::Tuple { elems, .. } = pattern else {
+            panic!("expected tuple pattern");
+        };
+        assert!(matches!(
+            &elems[1],
+            DestructurePattern::Tuple { elems, .. } if matches!(&elems[1], DestructurePattern::Wildcard { .. })
+        ));
+        // Parenthesized single-identifier grouping assignment stays an assign.
+        assert!(matches!(
+            &body[3],
+            Stmt::Assign { name, .. } if name == "e"
+        ));
+
+        let err = parse_str("def main():\n    (a,) = (1, 2)\n").unwrap_err();
+        assert_eq!(err.code, Code::Syntax);
+        assert!(
+            err.message
+                .contains("tuple pattern requires at least two elements")
+        );
+
+        let err = parse_str("def main():\n    (a, 1) = (1, 2)\n").unwrap_err();
+        assert_eq!(err.code, Code::Syntax);
+        assert!(err.message.contains("expected tuple pattern element"));
+
+        let program = parse_str("def main():\n    a = 1\n    b = 2\n    a, b = b, a\n").unwrap();
+        assert!(matches!(&program.functions[0].body[2], Stmt::Swap { .. }));
     }
 
     #[test]

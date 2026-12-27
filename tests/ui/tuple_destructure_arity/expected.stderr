@@ -1,0 +1,3 @@
+error[E0004]: tuple pattern expects 3 element(s), found 2
+  --> tests/ui/tuple_destructure_arity/input.octo:2:5
+  help: match the 3-element tuple shape of the value

@@ -1,0 +1,9 @@
+call main() | locals: (none)
+assign p = (1, "x") | locals: p=(1, "x")
+assign a = 2 | locals: p=(1, "x"), a=2
+assign b = true | locals: p=(1, "x"), a=2, b=true
+assign c = 1 | locals: a=2, b=true, c=1
+print 2
+print true
+print 1
+return | locals: a=2, b=true, c=1

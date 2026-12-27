@@ -716,10 +716,11 @@ the concrete linkage choice must be validated for native and wasm toolchains.
 
 ## 8. Epic — Closures, patterns, custom indexing, and CFG view
 
-Current state: no closures or general destructuring; patterns are
-match/let forms for existing types (enum matching rules in D037/D109), while
-structural tuple types, parenthesized tuple literals, and numeric tuple field
-access (`tuple.0`, D204) exist;
+Current state: no closures or general pattern matrix; patterns are existing
+match forms for enum/Option/Result types (D037/D109), while structural tuple
+types, parenthesized tuple literals, numeric tuple field access (`tuple.0`,
+D204), and parenthesized irrefutable tuple destructuring statements
+(`(p1, p2, ...) = expr`, D206) exist;
 custom indexing read and simple variable-target assignment methods
 (`op_index_get`/`op_index_set`) exist (D128), while custom-index projections,
 `.clone()`, and compound/swap/parallel targets remain rejected;
@@ -782,14 +783,15 @@ in the first slice and preserve existing unparenthesized forms byte-for-byte.
 D204 implements that bounded first slice for tuple types/literals, numeric
 field reads and places, whole-value copy/move/clone/drop, interpreter/native
 parity, and diagnostics; tuple values remain whole-value affine (no partial
-moves). Irrefutable destructuring in `let`/function parameters and tuple
-patterns remain the next S3 slice: affine elements are moved as a whole
-initially (partial moves rejected with a clear diagnostic) so drop-state
-tracking stays simple. Then extend `match` patterns with tuples, wildcard,
-literals, and existing struct/enum variant patterns; define exhaustiveness
-and reachability over the finite pattern matrix, with matrix-level
-diagnostics before lowering. Reference patterns/`ref` bindings are deferred
-unless borrow-check semantics and non-escaping behavior are specified.
+moves). D206 adds irrefutable parenthesized tuple destructuring statements
+with nested patterns and `_` wildcards that declare fresh locals, consume
+whole affine RHS tuples, and drop wildcard affine leaves; partial moves out of
+place chains stay rejected. Tuple match patterns, wildcard/literal patterns in
+`match`, and exhaustiveness/reachability over the finite pattern matrix remain
+the next S3 slice, with matrix-level diagnostics before lowering. Tuple
+function parameter patterns/`let` syntax and reference patterns/`ref` bindings
+remain deferred unless their scoping, borrow-check, and non-escaping semantics
+are specified.
 
 **Custom indexing.** Model indexing as explicit desugaring through ordinary
 methods, not a new place form first. For reads, `x[i]` may desugar to a
@@ -854,10 +856,13 @@ interpreter parity, and proof updates.
 - **S3 — tuples and destructuring.** D204 delivers the bounded tuple base
   (structural tuple types/literals, numeric field places, whole-value
   copy/move/clone/drop, parser disambiguation, UI/run/oracle/trace fixtures,
-  and outline support). Remaining work: parenthesized destructuring patterns,
-  tuple match patterns, and match exhaustiveness/reachability. Exit: parser
-  disambiguation fixtures covering D042/D043 forms, move/drop tests,
-  UI diagnostics, run, oracle, and trace fixtures, formatter/outline support.
+  and outline support). D206 adds parenthesized irrefutable destructuring
+  statements with nested patterns, `_` wildcards, fresh local bindings,
+  whole-tuple affine consumption, wildcard affine drops, diagnostics, and
+  run/oracle/trace/IR/proof fixtures. Remaining work: tuple match patterns and
+  match exhaustiveness/reachability. Exit: parser disambiguation fixtures
+  covering D042/D043 forms, move/drop tests, UI diagnostics, run, oracle, and
+  trace fixtures, formatter/outline support.
 - **S4 — custom indexing read/write.** Explicit method protocol, evaluation
   order, place-write desugaring, rejection of projections. Exit: bounds/trap
   span tests, evaluation-order side-effect tests, borrow/move diagnostics,

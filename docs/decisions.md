@@ -9664,3 +9664,63 @@ Solution implemented in the driver/compiler:
   `git diff --check`, `octo-dev audit`, `octo-dev counts --check`,
   `octo-dev refresh --check`, `cargo test --workspace`, and
   `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).
+
+## D206 — Parenthesized tuple destructuring statements — 2026-12-27 — accepted
+
+- **Slice scope:** Epic 8 S3 second slice. Adds irrefutable parenthesized tuple
+  destructuring statements `(p1, p2, ...) = expr` with at least two pattern
+  entries, identifiers, `_` wildcards, and nested parenthesized tuple
+  patterns. The RHS is a single expression; D042/D043 unparenthesized swap and
+  parallel-assignment forms are unchanged. Destructuring declares fresh
+  locals only (duplicate or already-declared names are rejected), consumes
+  whole affine RHS tuples, and drops wildcard affine leaves. Tuple match
+  patterns, exhaustiveness/reachability, tuple/function parameter patterns,
+  partial moves out of place chains, annotations on patterns, and
+  tuple/pattern destructuring targets in swaps/parallel assignment remain
+  deferred.
+- **Semantics and ownership:** the parser disambiguates a statement-start
+  `(...)` with a top-level comma followed immediately by `=` as a tuple
+  pattern; `(x) = expr` grouping assignment and tuple literals stay unchanged.
+  The resolver checks the RHS is a tuple (or reports `E0004`), matches nested
+  tuple arities and shapes, flattens leaves left-to-right into
+  `hir::DestructureTarget { path, local }` entries (including wildcard leaves
+  for affine drop handling), rejects duplicate bindings (`E0003`) and
+  already-declared names (`E0004`), and declares new locals of the element
+  types. Affine RHS tuples are moved as a whole (clearing the source drop
+  flag); Copy tuples copy. Borrow checking moves the RHS when affine and
+  keeps existing field/index partial-move errors. Lowering emits one MIR
+  `Stmt::Destructure { value, ty, targets }`; the interpreter evaluates the
+  RHS once and logs each bound local assignment left-to-right (hidden duplicate
+  bindings stay hidden), the LLVM backend uses `extractvalue` chains, stores
+  destination locals with drop flags, and drops wildcard affine leaves, and the
+  CFG builder records RHS traps. Proof-lite evaluates RHS side effects and
+  reports `unknown` for destructuring while removing bound locals from modeled
+  environments; modified-local collection includes new bindings and RHS
+  effects.
+- **Implementation:** `ast.rs` adds `Stmt::Destructure` and
+  `DestructurePattern`; `parser.rs` adds lookahead disambiguation and nested
+  pattern parsing; `hir.rs`/`mono.rs` add/carry `Destructure` and
+  `DestructureTarget`; `resolve.rs` flattens patterns, declares locals, and
+  emits diagnostics; `borrow.rs` checks RHS moves; `lower.rs`/`mir.rs` emit
+  the new MIR statement; `interp.rs`, `llvm_ir.rs`, `cfg.rs`, and `prove.rs`
+  implement conservative/parity handling.
+- **Tests:** parser unit test `parses_tuple_destructuring_statements`;
+  resolver unit test `resolves_tuple_destructuring_and_rejects_invalid_patterns`;
+  fixtures `tests/run/tuple_destructure`, `tests/oracle/tuple_destructure`,
+  `tests/trace/tuple_destructure`, `tests/ui/tuple_destructure_non_tuple`,
+  `tests/ui/tuple_destructure_arity`,
+  `tests/ui/tuple_destructure_duplicate`, `tests/ui/ir_tuple_destructure`, and
+  `tests/prove/tuple_destructure_unknown`. Derived counts: 208 compiler unit
+  tests, 173 UI cases, 54 run cases, 68 oracle cases, 40 trace cases, 199
+  prove cases, 32 wasm C exports.
+- **Canonical docs:** `docs/design.md` records tuple destructuring semantics
+  and remaining non-goals; `docs/forward-design.md` updates Epic 8 current
+  state and S3 staging; `docs/plan.md` adds the D206 milestone row and range;
+  `docs/handover.md` updates current state, suite version, pitfalls, and
+  next-slice wording; `AGENTS.md` records the invariant/status; `README.md`
+  updates the decision range; `crates/devtool/tests/devtool.rs` updates count
+  expectations.
+- **Verification (measured 2026-12-27):** `cargo fmt --all -- --check`,
+  `git diff --check`, `octo-dev audit`, `octo-dev counts --check`,
+  `octo-dev refresh --check`, `cargo test --workspace`, and
+  `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).

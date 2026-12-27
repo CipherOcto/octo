@@ -3378,6 +3378,11 @@ impl<'a> FnCtx<'a> {
                     span: *span,
                 })
             }
+            Stmt::Destructure {
+                pattern,
+                value,
+                span: _,
+            } => self.resolve_destructure(pattern, value),
             Stmt::Expr(expr) => Some(hir::Stmt::Expr(self.resolve_expr(expr, None)?)),
             Stmt::Return { value, span } => match self.ret_ty.clone() {
                 Ty::None => {
@@ -3669,6 +3674,161 @@ impl<'a> FnCtx<'a> {
                     })
             }
         }
+    }
+
+    fn collect_destructure_pattern(
+        &mut self,
+        pattern: &ast::DestructurePattern,
+        expected: &Ty,
+        path: &mut Vec<usize>,
+        entries: &mut Vec<(Vec<usize>, Option<(String, Span)>, Ty)>,
+    ) -> bool {
+        match pattern {
+            ast::DestructurePattern::Bind { name, span } => {
+                let binding = if name == "_" {
+                    None
+                } else {
+                    Some((name.clone(), *span))
+                };
+                entries.push((path.clone(), binding, expected.clone()));
+                true
+            }
+            ast::DestructurePattern::Wildcard { .. } => {
+                entries.push((path.clone(), None, expected.clone()));
+                true
+            }
+            ast::DestructurePattern::Tuple { elems, span } => {
+                let Ty::Tuple(elem_tys) = expected else {
+                    self.diags.push(
+                        Diagnostic::new(
+                            Code::Type,
+                            *span,
+                            format!(
+                                "tuple pattern expects a tuple value, found `{}`",
+                                expected.display()
+                            ),
+                        )
+                        .with_hint("match the tuple shape of the value"),
+                    );
+                    return false;
+                };
+                if elems.len() != elem_tys.len() {
+                    self.diags.push(
+                        Diagnostic::new(
+                            Code::Type,
+                            *span,
+                            format!(
+                                "tuple pattern expects {} element(s), found {}",
+                                elem_tys.len(),
+                                elems.len()
+                            ),
+                        )
+                        .with_hint(format!(
+                            "match the {}-element tuple shape of the value",
+                            elem_tys.len()
+                        )),
+                    );
+                    return false;
+                }
+                let mut ok = true;
+                for (index, (elem, elem_ty)) in elems.iter().zip(elem_tys.iter()).enumerate() {
+                    path.push(index);
+                    ok = self.collect_destructure_pattern(elem, elem_ty, path, entries) && ok;
+                    path.pop();
+                }
+                ok
+            }
+        }
+    }
+
+    fn resolve_destructure(
+        &mut self,
+        pattern: &ast::DestructurePattern,
+        value: &Expr,
+    ) -> Option<hir::Stmt> {
+        let value_hir = self.resolve_expr(value, None)?;
+        if value_hir.ty == Ty::None {
+            self.diags.push(
+                Diagnostic::new(
+                    Code::Type,
+                    value_hir.span,
+                    "cannot assign a value of type None",
+                )
+                .with_hint("call statements returning None cannot be used as values"),
+            );
+            return None;
+        }
+        if !matches!(value_hir.ty, Ty::Tuple(_)) {
+            self.diags.push(
+                Diagnostic::new(
+                    Code::Type,
+                    value_hir.span,
+                    format!(
+                        "tuple destructuring requires a tuple value, found `{}`",
+                        value_hir.ty.display()
+                    ),
+                )
+                .with_hint("write `(a, b) = (e1, e2)` or assign the value to one local"),
+            );
+            return None;
+        }
+        let mut entries: Vec<(Vec<usize>, Option<(String, Span)>, Ty)> = Vec::new();
+        let mut path = Vec::new();
+        if !self.collect_destructure_pattern(pattern, &value_hir.ty, &mut path, &mut entries) {
+            return None;
+        }
+        let mut seen: HashSet<String> = HashSet::new();
+        let mut duplicates: Vec<bool> = Vec::with_capacity(entries.len());
+        for (_, binding, _) in &entries {
+            let duplicate = match binding {
+                Some((name, span)) => {
+                    if seen.insert(name.clone()) {
+                        false
+                    } else {
+                        self.diags.push(
+                            Diagnostic::new(
+                                Code::Name,
+                                *span,
+                                format!("duplicate tuple pattern binding `{name}`"),
+                            )
+                            .with_hint("use distinct binding names or `_`"),
+                        );
+                        true
+                    }
+                }
+                None => false,
+            };
+            duplicates.push(duplicate);
+        }
+        let mut targets = Vec::with_capacity(entries.len());
+        for ((path, binding, ty), duplicate) in entries.into_iter().zip(duplicates) {
+            let local = match binding {
+                None => None,
+                Some((name, span)) => {
+                    let existing = self.lookup(&name);
+                    if duplicate {
+                        Some(self.declare(&name, ty, span, LocalKind::Local, true))
+                    } else if existing.is_some() {
+                        self.diags.push(
+                            Diagnostic::new(
+                                Code::Type,
+                                span,
+                                format!("variable `{name}` is already declared"),
+                            )
+                            .with_hint("use a distinct binding name or `_`"),
+                        );
+                        Some(self.declare(&name, ty, span, LocalKind::Local, true))
+                    } else {
+                        Some(self.declare(&name, ty, span, LocalKind::Local, false))
+                    }
+                }
+            };
+            targets.push(hir::DestructureTarget { path, local });
+        }
+        Some(hir::Stmt::Destructure {
+            value: value_hir,
+            targets,
+        })
     }
 
     fn resolve_match(
@@ -12459,6 +12619,85 @@ def secret() -> Int:
         assert!(diags.iter().any(|d| {
             d.code == Code::Type && d.message.contains("must take `self` as `mut ref BadPoint`")
         }));
+    }
+
+    #[test]
+    fn resolves_tuple_destructuring_and_rejects_invalid_patterns() {
+        let hir = resolve_str(
+            "def main():\n    (a, (b, _)) = (1, (True, \"x\" + \"\"))\n    print(a)\n    print(b)\n",
+        )
+        .unwrap();
+        let main = hir.functions.iter().find(|f| f.name == "main").unwrap();
+        let body = match main.body.as_slice() {
+            [hir::Stmt::Block { body, .. }] => body.as_slice(),
+            _ => main.body.as_slice(),
+        };
+        let hir::Stmt::Destructure { value, targets } = &body[0] else {
+            panic!("expected destructure statement: {:?}", body[0]);
+        };
+        assert_eq!(
+            value.ty,
+            Ty::Tuple(vec![Ty::Int, Ty::Tuple(vec![Ty::Bool, Ty::Str])])
+        );
+        assert_eq!(targets.len(), 3);
+        assert_eq!(targets[0].path, vec![0]);
+        assert_eq!(targets[1].path, vec![1, 0]);
+        assert_eq!(targets[2].path, vec![1, 1]);
+        assert!(targets[2].local.is_none());
+        let names: Vec<String> = targets
+            .iter()
+            .filter_map(|target| target.local)
+            .map(|id| main.locals[id as usize].name.clone())
+            .collect();
+        assert_eq!(names, vec!["a", "b"]);
+        let types: Vec<Ty> = targets
+            .iter()
+            .filter_map(|target| target.local)
+            .map(|id| main.locals[id as usize].ty.clone())
+            .collect();
+        assert_eq!(types, vec![Ty::Int, Ty::Bool]);
+
+        let cases: [(&str, Code, &str); 6] = [
+            (
+                "def main():\n    (a, b) = 1\n",
+                Code::Type,
+                "tuple destructuring requires a tuple value, found `Int`",
+            ),
+            (
+                "def main():\n    (a, b) = (1, 2, 3)\n",
+                Code::Type,
+                "tuple pattern expects 3 element(s), found 2",
+            ),
+            (
+                "def main():\n    (a, (b, c)) = (1, 2)\n",
+                Code::Type,
+                "tuple pattern expects a tuple value, found `Int`",
+            ),
+            (
+                "def main():\n    (a, a) = (1, 2)\n",
+                Code::Name,
+                "duplicate tuple pattern binding `a`",
+            ),
+            (
+                "def main():\n    a = 1\n    (a, b) = (2, 3)\n",
+                Code::Type,
+                "variable `a` is already declared",
+            ),
+            (
+                "def f() -> Int:\n    return 1\n\ndef main():\n    (a, b) = f()\n",
+                Code::Type,
+                "tuple destructuring requires a tuple value, found `Int`",
+            ),
+        ];
+        for (source, code, message) in cases {
+            let diags = resolve_str(source).unwrap_err();
+            assert!(
+                diags
+                    .iter()
+                    .any(|diag| diag.code == code && diag.message.contains(message)),
+                "missing {code:?} containing `{message}` in {diags:?}"
+            );
+        }
     }
 
     #[test]

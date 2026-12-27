@@ -1,0 +1,7 @@
+def main():
+    p = (1, "hi" + "")
+    (a, b) = p
+    (c, _) = (2, "bye" + "")
+    print(a)
+    print(c)
+    print(b)

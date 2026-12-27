@@ -7,7 +7,7 @@
 //! and traps reuse the canonical [`crate::trap::Trap`] descriptions. The view
 //! is analysis-only and changes no IR, interpreter, or proof output.
 
-use std::collections::{BTreeSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use crate::diag::Span;
 use crate::hir::{BinOp, LocalId, Ty};
@@ -23,6 +23,10 @@ pub struct Cfg {
     pub symbol: String,
     pub entry: BlockId,
     pub blocks: Vec<BasicBlock>,
+    /// Number of MIR locals in the function (D214).
+    pub local_count: usize,
+    /// Parameter locals initialized as holding ownership at entry (D214).
+    pub params: Vec<LocalId>,
 }
 
 /// Block-boundary liveness sets over MIR locals (D210).
@@ -30,6 +34,25 @@ pub struct Cfg {
 pub struct Liveness {
     pub live_in: Vec<BTreeSet<LocalId>>,
     pub live_out: Vec<BTreeSet<LocalId>>,
+}
+
+/// Availability of an owned local value in the move/drop-state analysis
+/// (D214). `Empty` means definitely moved or dropped, `Full` means definitely
+/// present, and `Maybe` is the conservative join of differing paths.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LocalAvailability {
+    Empty,
+    Full,
+    Maybe,
+}
+
+/// Block-boundary move/drop states over MIR locals (D214). Missing entries in
+/// a block map mean `LocalAvailability::Empty`; unreachable blocks have
+/// `None` entries in both vectors.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MoveStates {
+    pub state_in: Vec<Option<BTreeMap<LocalId, LocalAvailability>>>,
+    pub state_out: Vec<Option<BTreeMap<LocalId, LocalAvailability>>>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -412,6 +435,142 @@ impl Cfg {
         Liveness { live_in, live_out }
     }
 
+    /// Block-boundary move/drop-state dataflow analysis over MIR locals
+    /// (D214). Parameters start `Full`, other locals `Empty`; explicit
+    /// `MoveLocal`/owned call/list/tuple/struct/enum arguments/destructure
+    /// moves clear sources, assignments/destructure targets/match-arm bindings
+    /// fill destinations, `Drop` clears a local, and branch/loop joins produce
+    /// `Maybe` when incoming states differ. Analysis-only; deterministic
+    /// worklist fixed point over reachable blocks.
+    pub fn move_states(&self) -> MoveStates {
+        let n = self.blocks.len();
+        let mut state_in: Vec<Option<Vec<LocalAvailability>>> = vec![None; n];
+        let mut state_out: Vec<Option<Vec<LocalAvailability>>> = vec![None; n];
+        if n == 0 || self.entry >= n {
+            return MoveStates {
+                state_in: vec![None; n],
+                state_out: vec![None; n],
+            };
+        }
+        let mut entry_state = vec![LocalAvailability::Empty; self.local_count];
+        for &param in &self.params {
+            if let Some(slot) = entry_state.get_mut(param as usize) {
+                *slot = LocalAvailability::Full;
+            }
+        }
+        state_in[self.entry] = Some(entry_state);
+        let mut queue = VecDeque::from([self.entry]);
+        let mut queued = vec![false; n];
+        queued[self.entry] = true;
+        while let Some(id) = queue.pop_front() {
+            queued[id] = false;
+            let Some(input) = state_in[id].clone() else {
+                continue;
+            };
+            let mut out = input.clone();
+            for stmt in &self.blocks[id].stmts {
+                transfer_move_stmt(stmt, &mut out);
+            }
+            let changed_out = state_out[id].as_deref() != Some(out.as_slice());
+            state_out[id] = Some(out.clone());
+            if !changed_out {
+                continue;
+            }
+            let terminator = &self.blocks[id].terminator;
+            let mut edges: Vec<(BlockId, Vec<LocalAvailability>)> = Vec::new();
+            match terminator {
+                Terminator::Match { arms, .. } => {
+                    for arm in arms {
+                        let mut arm_state = out.clone();
+                        for &binding in &arm.bindings {
+                            if let Some(slot) = arm_state.get_mut(binding as usize) {
+                                *slot = LocalAvailability::Full;
+                            }
+                        }
+                        edges.push((arm.target, arm_state));
+                    }
+                }
+                Terminator::ForRange {
+                    var, body, exit, ..
+                }
+                | Terminator::ForList {
+                    var, body, exit, ..
+                } => {
+                    let mut body_state = out.clone();
+                    if let Some(slot) = body_state.get_mut(*var as usize) {
+                        *slot = LocalAvailability::Full;
+                    }
+                    edges.push((*body, body_state));
+                    edges.push((*exit, out.clone()));
+                }
+                _ => {
+                    for target in terminator.successors() {
+                        edges.push((target, out.clone()));
+                    }
+                }
+            }
+            for (target, incoming) in edges {
+                if target >= n {
+                    continue;
+                }
+                let merged = match &state_in[target] {
+                    None => Some(incoming),
+                    Some(old) => {
+                        let mut next = old.clone();
+                        let mut any = false;
+                        for (slot, value) in next.iter_mut().zip(incoming.iter()) {
+                            let joined = match (*slot, *value) {
+                                (LocalAvailability::Empty, LocalAvailability::Empty) => {
+                                    LocalAvailability::Empty
+                                }
+                                (LocalAvailability::Full, LocalAvailability::Full) => {
+                                    LocalAvailability::Full
+                                }
+                                (LocalAvailability::Maybe, LocalAvailability::Empty)
+                                | (LocalAvailability::Empty, LocalAvailability::Maybe)
+                                | (LocalAvailability::Maybe, LocalAvailability::Full)
+                                | (LocalAvailability::Full, LocalAvailability::Maybe) => {
+                                    LocalAvailability::Maybe
+                                }
+                                _ => LocalAvailability::Maybe,
+                            };
+                            if joined != *slot {
+                                *slot = joined;
+                                any = true;
+                            }
+                        }
+                        if any { Some(next) } else { None }
+                    }
+                };
+                if let Some(merged) = merged {
+                    state_in[target] = Some(merged);
+                    if !queued[target] {
+                        queued[target] = true;
+                        queue.push_back(target);
+                    }
+                }
+            }
+        }
+        let convert = |states: Vec<Option<Vec<LocalAvailability>>>| {
+            states
+                .into_iter()
+                .map(|state| {
+                    state.map(|values| {
+                        values
+                            .into_iter()
+                            .enumerate()
+                            .map(|(id, value)| (id as LocalId, value))
+                            .collect::<BTreeMap<_, _>>()
+                    })
+                })
+                .collect()
+        };
+        MoveStates {
+            state_in: convert(state_in),
+            state_out: convert(state_out),
+        }
+    }
+
     /// All trap sites recorded in trap exit blocks, in block order.
     pub fn trap_sites(&self) -> Vec<&Trap> {
         let mut out = Vec::new();
@@ -528,6 +687,8 @@ pub fn build_function_cfg(function: &mir::Function) -> Cfg {
         symbol: function.symbol.clone(),
         entry,
         blocks,
+        local_count: function.locals.len(),
+        params: function.params.clone(),
     }
 }
 
@@ -1083,6 +1244,97 @@ impl LivenessEffects {
                 self.read_operand(rhs);
             }
         }
+    }
+}
+
+fn transfer_move_rvalue(value: &RValue, state: &mut [LocalAvailability]) {
+    let clear = |state: &mut [LocalAvailability], local: LocalId| {
+        if let Some(slot) = state.get_mut(local as usize) {
+            *slot = LocalAvailability::Empty;
+        }
+    };
+    match value {
+        RValue::MoveLocal(local) => clear(state, *local),
+        RValue::Call { args, .. } => {
+            for arg in args {
+                if let CallArg::Owned(OwnedVal::Local(local)) = arg {
+                    clear(state, *local);
+                }
+            }
+        }
+        RValue::ListLit { elems, .. }
+        | RValue::TupleLit { elems, .. }
+        | RValue::StructLit { fields: elems, .. }
+        | RValue::EnumLit { fields: elems, .. } => {
+            for init in elems {
+                if let Init::Owned(OwnedVal::Local(local)) = init {
+                    clear(state, *local);
+                }
+            }
+        }
+        RValue::Copy(_)
+        | RValue::StrLit(_)
+        | RValue::Clone { .. }
+        | RValue::Unary { .. }
+        | RValue::Binary { .. }
+        | RValue::Print { .. }
+        | RValue::Len { .. }
+        | RValue::ParallelMap { .. }
+        | RValue::Field { .. }
+        | RValue::Index { .. }
+        | RValue::VectorLit { .. }
+        | RValue::VectorSplat { .. }
+        | RValue::LaneExtract { .. }
+        | RValue::LaneInsert { .. }
+        | RValue::VectorSelect { .. }
+        | RValue::VectorAny { .. }
+        | RValue::VectorAll { .. }
+        | RValue::VectorReduceAdd { .. }
+        | RValue::VectorReduceMin { .. }
+        | RValue::VectorReduceMax { .. }
+        | RValue::VectorMin { .. }
+        | RValue::VectorMax { .. }
+        | RValue::VectorReverse { .. } => {}
+    }
+}
+
+fn transfer_move_stmt(stmt: &Stmt, state: &mut [LocalAvailability]) {
+    let fill = |state: &mut [LocalAvailability], local: LocalId| {
+        if let Some(slot) = state.get_mut(local as usize) {
+            *slot = LocalAvailability::Full;
+        }
+    };
+    match stmt {
+        Stmt::Assign { local, value } => {
+            transfer_move_rvalue(value, state);
+            fill(state, *local);
+        }
+        Stmt::AssignPlace { value, .. } => transfer_move_rvalue(value, state),
+        Stmt::CompoundAssign { value, .. } => transfer_move_rvalue(value, state),
+        Stmt::Swap { .. } => {}
+        Stmt::Destructure { value, targets, .. } => {
+            transfer_move_rvalue(value, state);
+            for target in targets {
+                if let Some(local) = target.local {
+                    fill(state, local);
+                }
+            }
+        }
+        Stmt::Expr(value) => transfer_move_rvalue(value, state),
+        Stmt::Drop(local) => {
+            if let Some(slot) = state.get_mut(*local as usize) {
+                *slot = LocalAvailability::Empty;
+            }
+        }
+        Stmt::Return { .. }
+        | Stmt::If { .. }
+        | Stmt::Loop { .. }
+        | Stmt::ForRange { .. }
+        | Stmt::ForList { .. }
+        | Stmt::Match { .. }
+        | Stmt::Break(_)
+        | Stmt::Continue(_)
+        | Stmt::Check(_) => {}
     }
 }
 
@@ -1705,5 +1957,136 @@ def main():
                 && pick_live.live_out.iter().all(|set| !set.contains(&v)),
             "match arm binding v is defined at arm entry, not live before it"
         );
+    }
+
+    #[test]
+    fn computes_move_drop_states_across_branches_matches_and_loops() {
+        let source = r#"def branchy(x: Int, flag: Bool) -> Int:
+    y = 0
+    if flag:
+        y = x + 1
+    s = "a" + "b"
+    t = s
+    return x + y
+
+def branch_move(flag: Bool) -> Int:
+    s = "a" + "b"
+    if flag:
+        t = s
+    return 1
+
+def matched(o: Option[Str]) -> Int:
+    match o:
+        case Some(s):
+            print(s)
+            return 1
+        case None:
+            return 0
+
+def looped(n: Int) -> Int:
+    total = 0
+    i = 0
+    while i < n:
+        total = total + i
+        i = i + 1
+    return total
+
+def main():
+    print(branchy(1, True))
+    print(branch_move(True))
+    print(matched(Some("ok" + "")))
+    print(looped(3))
+"#;
+        let (branchy, branchy_locals) = cfg_locals_for(source, "branchy");
+        branchy.validate().expect("branchy CFG validates");
+        let states = branchy.move_states();
+        let x = branchy_locals["x"];
+        let flag = branchy_locals["flag"];
+        let y = branchy_locals["y"];
+        let s = branchy_locals["s"];
+        let t = branchy_locals["t"];
+        let entry = states.state_in[branchy.entry].as_ref().unwrap();
+        assert_eq!(entry[&x], LocalAvailability::Full);
+        assert_eq!(entry[&flag], LocalAvailability::Full);
+        assert_eq!(entry[&y], LocalAvailability::Empty);
+        assert!(
+            states
+                .state_in
+                .iter()
+                .flatten()
+                .any(|state| state[&s] == LocalAvailability::Empty
+                    && state[&t] == LocalAvailability::Full),
+            "moving s into t clears s and fills t"
+        );
+        assert!(
+            states
+                .state_in
+                .iter()
+                .flatten()
+                .any(|state| state[&s] == LocalAvailability::Empty
+                    && state[&t] == LocalAvailability::Empty),
+            "scope drops clear affine locals"
+        );
+        for (id, block) in branchy.blocks.iter().enumerate() {
+            let reachable: BTreeSet<BlockId> = branchy.reachable().into_iter().collect();
+            assert_eq!(
+                states.state_in[id].is_some(),
+                reachable.contains(&id),
+                "block {id} reachable state presence"
+            );
+            let _ = block;
+        }
+
+        let (branch_move, branch_move_locals) = cfg_locals_for(source, "branch_move");
+        let branch_move_states = branch_move.move_states();
+        let moved_s = branch_move_locals["s"];
+        assert!(
+            branch_move_states
+                .state_in
+                .iter()
+                .flatten()
+                .any(|state| state[&moved_s] == LocalAvailability::Maybe),
+            "conditional move joins to Maybe"
+        );
+        let (matched, matched_locals) = cfg_locals_for(source, "matched");
+        let matched_states = matched.move_states();
+        let o = matched_locals["o"];
+        let match_block = matched
+            .blocks
+            .iter()
+            .position(|block| matches!(block.terminator, Terminator::Match { .. }))
+            .expect("matched has a Match terminator");
+        let Terminator::Match { arms, .. } = &matched.blocks[match_block].terminator else {
+            unreachable!();
+        };
+        assert_eq!(
+            matched_states.state_out[match_block].as_ref().unwrap()[&o],
+            LocalAvailability::Empty,
+            "affine match scrutinee is moved into the match temporary"
+        );
+        let mut bound_any = false;
+        for arm in arms {
+            let arm_state = matched_states.state_in[arm.target].as_ref().unwrap();
+            for &binding in &arm.bindings {
+                assert_eq!(arm_state[&binding], LocalAvailability::Full);
+                bound_any = true;
+            }
+        }
+        assert!(bound_any, "Some arm binds a payload local at arm entry");
+
+        let (looped, looped_locals) = cfg_locals_for(source, "looped");
+        let looped_states = looped.move_states();
+        let total = looped_locals["total"];
+        let i = looped_locals["i"];
+        let backs = looped.back_edges();
+        assert!(!backs.is_empty());
+        let header = backs[0].1;
+        let header_state = looped_states.state_in[header].as_ref().unwrap();
+        assert_eq!(header_state[&total], LocalAvailability::Full);
+        assert_eq!(header_state[&i], LocalAvailability::Full);
+        for id in 0..looped.blocks.len() {
+            assert!(looped_states.state_in[id].is_some());
+            assert!(looped_states.state_out[id].is_some());
+        }
     }
 }

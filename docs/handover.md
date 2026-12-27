@@ -89,7 +89,8 @@ parenthesized tuple destructuring statements (D206), tuple match patterns
 with pattern-matrix reachability/exhaustiveness (D207), proof-lite structural
 tuple modeling (D208), structural tuple equality/inequality (D211),
 lexicographic tuple ordering (D212), tuple patterns in enum variant fields
-(D213), and CFG block liveness analysis (D210).
+(D213), CFG block liveness analysis (D210), and CFG move/drop-state analysis
+(D214).
 
 The canonical pipeline is:
 
@@ -103,7 +104,7 @@ source(s) + imports/prelude (+ extern "C" declarations / export "C" defs)
 typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
 ```
 
-Measured on the current host (2026-12-27, current D213 suite):
+Measured on the current host (2026-12-27, current D214 suite):
 `cargo test --workspace` passes, `cargo fmt --all -- --check` is clean,
 `octo-dev audit`, `counts --check`, and `refresh --check` are clean, and the
 Clang matrix is green on Clang 19.1.7, 20.1.8, and 23.1.9 (see
@@ -123,7 +124,7 @@ the block by hand. `octo-dev audit` fails when it is stale.
 <!-- octo-dev counts begin -->
 | fact | count |
 |---|---|
-| compiler unit tests | 218 |
+| compiler unit tests | 219 |
 | UI cases | 181 |
 | run cases | 58 |
 | oracle cases | 72 |
@@ -331,7 +332,9 @@ are recorded in `docs/benchmarks.md`; matrix details are in
   `dominance_frontier`, and `back_edges` over reachable blocks (unreachable
   blocks have empty dominator sets) with differential simple-path tests; D210
   adds `liveness()` returning per-block `live_in`/`live_out` local sets with
-  match-arm bindings and loop variables treated as entry definitions.
+  match-arm bindings and loop variables treated as entry definitions; D214
+  adds `move_states()` returning per-block `Empty`/`Full`/`Maybe` local
+  availability with explicit move/drop/match-binding and loop-join transfer.
   Structured MIR remains executable; the CFG view is analysis-only, calls are
   opaque for interprocedural traps, unreachable MIR continuations may form
   disconnected blocks, and no dataflow consumer or codegen/interpreter path
@@ -1030,8 +1033,8 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
 
 ## Immediate next slice
 
-D213 is the latest recorded slice (tuple patterns in enum variant fields); no
-further implementation slice is active. Choose the
+D214 is the latest recorded slice (CFG move/drop-state analysis); no further
+implementation slice is active. Choose the
 next slice from the forward roadmap in `docs/plan.md`, using the researched
 staging and acceptance criteria in `docs/forward-design.md` as design input
 (for example remaining proof-lite enum/discriminant or interface-backed

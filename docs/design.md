@@ -1278,9 +1278,11 @@ source(s) + imports/prelude
   the CFG has no codegen/interpreter consumer yet. D209 adds deterministic
   predecessor, dominator, immediate-dominator, dominance-frontier, and
   back-edge queries over reachable blocks (unreachable blocks have empty
-  dominator sets), and D210 adds block-boundary liveness (`live_in`/`live_out`
+  dominator sets), D210 adds block-boundary liveness (`live_in`/`live_out`
   per block) with match-arm bindings and loop variables as entry definitions,
-  without changing execution. Proof-lite consumes typed HIR
+  and D214 adds a move/drop-state dataflow analysis (`Empty`/`Full`/`Maybe`
+  availability per local and block, with explicit move/drop/match-binding
+  transitions), without changing execution. Proof-lite consumes typed HIR
   through a separate `prove` stage; it does not alter MIR.
 - Package manifest (D033): `octo.toml` in the current directory supplies
   `[package] name = "<name>"` and `entry = "<path>"`. When `<file>` is omitted,

@@ -10030,3 +10030,44 @@ Solution implemented in the driver/compiler:
   `git diff --check`, `octo-dev audit`, `octo-dev counts --check`,
   `octo-dev refresh --check`, `cargo test --workspace`, and
   `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).
+
+
+## D214 — CFG move/drop-state analysis — 2026-12-27 — accepted
+
+- **Slice scope:** Epic 8 S6 analysis-consumer slice on the derived CFG view.
+  Adds deterministic block-boundary move/drop-state availability for MIR
+  locals (`Empty`, `Full`, `Maybe`) as `Cfg::move_states()`. Analysis-only:
+  no codegen, interpreter, MIR, IR, proof, or default-output change, and no
+  existing borrow/codegen consumer is migrated yet.
+- **Semantics:** parameters start `Full` and other locals `Empty`; explicit
+  `RValue::MoveLocal`, owned call arguments (`CallArg::Owned`), owned
+  list/tuple/struct/enum literal elements, and `Destructure` move values clear
+  sources; assignments, `Destructure` target locals, match-arm binding locals,
+  and range/list loop body variables become `Full`; `Drop` clears the local;
+  branch/loop joins produce `Maybe` when incoming states differ. Match edges
+  inject arm-binding definitions and range/list loop terminators inject loop
+  variables on the body edge, mirroring D210 liveness entry definitions.
+  Unreachable blocks keep `None` state entries; the worklist fixed point is
+  deterministic over block ids.
+- **Implementation:** `crates/compiler/src/cfg.rs` adds `LocalAvailability`,
+  `MoveStates`, `Cfg::move_states()`, `Cfg::{local_count, params}` metadata
+  populated by `build_function_cfg`, and move-state statement/rvalue transfer
+  helpers over explicit MIR ownership operations.
+- **Tests:** cfg.rs unit test
+  `computes_move_drop_states_across_branches_matches_and_loops` checks entry
+  parameter initialization, unconditional move/drop clearing, conditional
+  move joins to `Maybe`, match-scrutinee move and arm-binding definitions,
+  loop-header states, and reachable/unreachable block state presence.
+  Derived counts: 219 compiler unit tests, 181 UI cases, 58 run cases, 72
+  oracle cases, 41 trace cases, 204 prove cases, 32 wasm C exports.
+- **Canonical docs:** `docs/design.md` records the CFG move/drop-state
+  analysis; `docs/forward-design.md` updates Epic 8 current state and S6
+  staging; `docs/plan.md` adds the D214 milestone row and range;
+  `docs/handover.md` updates current state, suite version, pitfalls, and
+  next-slice wording; `AGENTS.md` records the CFG invariant and decision list;
+  `README.md` updates the decision range; `crates/devtool/tests/devtool.rs`
+  updates count expectations.
+- **Verification (measured 2026-12-27):** `cargo fmt --all -- --check`,
+  `git diff --check`, `octo-dev audit`, `octo-dev counts --check`,
+  `octo-dev refresh --check`, `cargo test --workspace`, and
+  `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).

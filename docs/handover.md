@@ -53,7 +53,8 @@ string effect templates (D155), container string effect templates (D156), and
 list value-replacement effects (D157), nested element effects (D158), and
 nested string effects (D159), struct-parameter field path symbols (D160),
 derived struct-field path substitution (D161), literal-backed caller paths
-(D162), and value-parameter struct fields (D163).
+(D162), value-parameter struct fields (D163), and literal value-list arguments
+(D164).
 
 The canonical pipeline is:
 
@@ -67,7 +68,7 @@ source(s) + imports/prelude (+ extern "C" declarations / export "C" defs)
 typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
 ```
 
-Measured on the current host (2026-12-27, current D163 suite):
+Measured on the current host (2026-12-27, current D164 suite):
 `cargo test --workspace` passes, `cargo fmt --all -- --check` is clean,
 `snake-dev audit`, `counts --check`, and `refresh --check` are clean, and the
 Clang matrix is green on Clang 19.1.7, 20.1.8, and 23.1.9 (see
@@ -87,12 +88,12 @@ the block by hand. `snake-dev audit` fails when it is stale.
 <!-- snake-dev counts begin -->
 | fact | count |
 |---|---|
-| compiler unit tests | 166 |
+| compiler unit tests | 167 |
 | UI cases | 166 |
 | run cases | 52 |
 | oracle cases | 66 |
 | trace cases | 38 |
-| prove cases | 153 |
+| prove cases | 155 |
 | wasm C exports | 32 |
 <!-- snake-dev counts end -->
 
@@ -465,7 +466,9 @@ keeping literal symbolic-index writes and out-of-range literal element paths
 `unknown`; D163 resolves value/immutable-`ref`-parameter struct fields, nested fields, and
 modeled list fields/elements against symbolic or literal caller argument
 structs while value enum parameters and literal value-list element references
-remain `unknown`. Do not guess inconsistent
+remain `unknown`; D164 resolves literal value-list parameter elements/fields
+and container copies through modeled literal items while out-of-range literal
+value-list indices stay `unknown`. Do not guess inconsistent
 effects, drop taint conservatism, or bypass initial-field
 pairing/static-literal checks for unsupported aggregates.
 - **Imports:** per-file modules with direct `pub` imports (D109; no module
@@ -705,13 +708,13 @@ pairing/static-literal checks for unsupported aggregates.
 
 ## Immediate next slice
 
-D163 is the latest recorded slice; no further implementation slice is active.
+D164 is the latest recorded slice; no further implementation slice is active.
 Choose the next slice from the forward roadmap in `docs/plan.md`, using the
 researched staging and acceptance criteria in `docs/forward-design.md` as
 design input (for example remaining proof-lite enum/discriminant, effectful
 expression-call, loop-invariant, or interface-backed summaries,
 tuples/destructuring in Epic 8 S3, or another gated epic), record a new
-decision (D164+) covering syntax/semantics,
+decision (D165+) covering syntax/semantics,
 tests, and measurements before implementation, then update the affected
 canonical documents and run the full gate. Keep deferred
 lists and per-decision rationale in `docs/plan.md` and `docs/decisions.md`; do

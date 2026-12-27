@@ -1,0 +1,12 @@
+def out_of_range(xs: mut ref List[Int], ys: List[Int]):
+    xs[0] = ys[5]
+
+def after_literal_out_of_range() -> Int:
+    ensures result == 0
+    xs = [0]
+    ys = [1, 2]
+    out_of_range(xs, ys)
+    return xs[0]
+
+def main():
+    return

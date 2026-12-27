@@ -1,0 +1,56 @@
+struct Point:
+    x: Int
+    y: Int
+
+def copy_first(xs: mut ref List[Int], ys: List[Int]):
+    xs[0] = ys[1]
+
+def after_literal_value_arg() -> Int:
+    ensures result == 2
+    xs = [9, 8]
+    ys = [1, 2]
+    copy_first(xs, ys)
+    return xs[0]
+
+def replace(xs: mut ref List[Int], ys: List[Int]):
+    xs = ys
+
+def after_literal_replace() -> Bool:
+    ensures result == True
+    xs = [9]
+    ys = [1, 2]
+    replace(xs, ys)
+    return len(xs) == 2 and xs[1] == 2
+
+def copy_point_x(xs: mut ref List[Int], ps: List[Point]):
+    xs[0] = ps[1].x
+
+def after_literal_point_list() -> Int:
+    ensures result == 3
+    xs = [0]
+    ps = [Point(1, 2), Point(3, 4)]
+    copy_point_x(xs, ps)
+    return xs[0]
+
+def copy_texts(xs: mut ref List[Str], ys: List[Str]):
+    xs[0] = ys[1].clone()
+
+def after_literal_text_list() -> Bool:
+    ensures result == True
+    xs = ["x"]
+    ys = ["a", "b"]
+    copy_texts(xs, ys)
+    return xs[0] == "b"
+
+def copy_nested(xs: mut ref List[Int], ys: List[List[Int]]):
+    xs[0] = ys[0][1]
+
+def after_literal_nested_list() -> Int:
+    ensures result == 6
+    xs = [0]
+    ys = [[5, 6], [7, 8]]
+    copy_nested(xs, ys)
+    return xs[0]
+
+def main():
+    return

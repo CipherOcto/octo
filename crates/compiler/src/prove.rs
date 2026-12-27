@@ -1703,6 +1703,29 @@ fn instantiate_template(
             value: sym.clone(),
         });
     }
+    // D164: literal list value parameters expose both element-block path
+    // resolution and their container identity (for list value copies).
+    let mut sym_sub = BTreeMap::new();
+    for (&id, sym) in param_syms {
+        let Sym::List(list) = sym else {
+            continue;
+        };
+        if list.items.is_none() || list.symbolic_havoc || id >= LIST_PARAM_MAX {
+            continue;
+        }
+        let Some(base) = (id as u32).checked_mul(LIST_INDEX_MAX) else {
+            continue;
+        };
+        literal_bases.push(LiteralListBase {
+            kind: LiteralBaseKind::ParamBlock { base },
+            value: sym.clone(),
+        });
+        insert_sym_sub(
+            &mut sym_sub,
+            LIST_LEN_BASE as LinVar + id as LinVar,
+            sym.clone(),
+        )?;
+    }
     add_template_path_maps(
         template,
         &list_bases,
@@ -1711,7 +1734,6 @@ fn instantiate_template(
         &mut str_sub,
     )?;
     add_derived_path_maps(template, &mut int_sub, &mut bool_sub, &mut str_sub)?;
-    let mut sym_sub = BTreeMap::new();
     add_literal_path_maps(
         template,
         &literal_bases,
@@ -2526,9 +2548,6 @@ fn literal_list_base<'a>(
         return Ok(None);
     }
     let raw = var & !LENGTH_VAR_TAG;
-    if raw & PATH_VAR_TAG == 0 {
-        return Ok(None);
-    }
     let Some(Sym::List(base)) = sym_sub.get(&raw) else {
         return Ok(None);
     };
@@ -6917,6 +6936,32 @@ mod tests {
                 "{function} should prove"
             );
         }
+    }
+
+    #[test]
+    fn substitutes_literal_value_list_arguments() {
+        let report = report_for(
+            "struct Point:\n    x: Int\n    y: Int\n\ndef copy_first(xs: mut ref List[Int], ys: List[Int]):\n    xs[0] = ys[1]\n\ndef after_literal_value_arg() -> Int:\n    ensures result == 2\n    xs = [9, 8]\n    ys = [1, 2]\n    copy_first(xs, ys)\n    return xs[0]\n\ndef replace(xs: mut ref List[Int], ys: List[Int]):\n    xs = ys\n\ndef after_literal_replace() -> Bool:\n    ensures result == True\n    xs = [9]\n    ys = [1, 2]\n    replace(xs, ys)\n    return len(xs) == 2 and xs[1] == 2\n\ndef copy_point_x(xs: mut ref List[Int], ps: List[Point]):\n    xs[0] = ps[1].x\n\ndef after_literal_point_list() -> Int:\n    ensures result == 3\n    xs = [0]\n    ps = [Point(1, 2), Point(3, 4)]\n    copy_point_x(xs, ps)\n    return xs[0]\n\ndef copy_texts(xs: mut ref List[Str], ys: List[Str]):\n    xs[0] = ys[1].clone()\n\ndef after_literal_text_list() -> Bool:\n    ensures result == True\n    xs = [\"x\"]\n    ys = [\"a\", \"b\"]\n    copy_texts(xs, ys)\n    return xs[0] == \"b\"\n\ndef copy_nested(xs: mut ref List[Int], ys: List[List[Int]]):\n    xs[0] = ys[0][1]\n\ndef after_literal_nested_list() -> Int:\n    ensures result == 6\n    xs = [0]\n    ys = [[5, 6], [7, 8]]\n    copy_nested(xs, ys)\n    return xs[0]\n\ndef out_of_range(xs: mut ref List[Int], ys: List[Int]):\n    xs[0] = ys[5]\n\ndef after_literal_out_of_range() -> Int:\n    ensures result == 0\n    xs = [0]\n    ys = [1, 2]\n    out_of_range(xs, ys)\n    return xs[0]\n\ndef main():\n    return\n",
+        );
+        for function in [
+            "after_literal_value_arg",
+            "after_literal_replace",
+            "after_literal_point_list",
+            "after_literal_text_list",
+            "after_literal_nested_list",
+        ] {
+            assert_eq!(
+                clause(&report, function).verdict,
+                Verdict::Proved,
+                "{function} should prove"
+            );
+        }
+        let clause = clause(&report, "after_literal_out_of_range");
+        assert_eq!(clause.verdict, Verdict::Unknown);
+        assert_eq!(
+            clause.provenance.unknown_causes,
+            vec![UnknownCause::OutOfFragment]
+        );
     }
 
     #[test]

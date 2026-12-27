@@ -1,0 +1,6 @@
+after_literal_value_arg: ensures `result == 2`: proved
+after_literal_replace: ensures `result == true`: proved
+after_literal_point_list: ensures `result == 3`: proved
+after_literal_text_list: ensures `result == true`: proved
+after_literal_nested_list: ensures `result == 6`: proved
+summary: 5 proved, 0 failed, 0 unknown

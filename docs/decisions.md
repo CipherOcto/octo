@@ -7791,3 +7791,40 @@ Solution implemented in the driver/compiler:
   `git diff --check`, `snake-dev audit`, `snake-dev counts --check`,
   `snake-dev refresh --check`, `cargo test --workspace`, and
   `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).
+
+## D164 — Proof-lite literal value-list arguments — 2026-12-27 — accepted
+
+- **Slice scope:** Epic 9 S2/S4 continuation exposing literal list value
+  arguments to summary-template instantiation. Element/field references into a
+  literal value-list parameter (`ys[1]`, `ps[1].x`, `ys[0][1]`), list value
+  copies (`xs = ys`), and string/list/struct literal elements now substitute
+  into mut-ref effects; literal out-of-range value-list indices stay `unknown`.
+  No CLI, report-format, language, runtime, or codegen change.
+- **Substitution and soundness:** literal value-list parameters register both
+  an element-block path base (reusing the parameter list block encoding) and a
+  container identity in `sym_sub` keyed by the parameter length variable, so
+  `literal_list_base`/`instantiate_literal_list` preserve modeled literal
+  items and reject symbolic writes or out-of-range indices. Non-literal value
+  lists keep using existing path/length substitution. Conflicting mappings and
+  unmapped variables still fail closed.
+- **Implementation:** `crates/compiler/src/prove.rs` registers literal list
+  parameter bases and `sym_sub` identities in `instantiate_template`, relaxes
+  `literal_list_base` to accept parameter length identities, adds unit test
+  `substitutes_literal_value_list_arguments`, and adds prove fixtures
+  `call_summary_mut_ref_value_list_args_proved` (literal element read, list
+  replacement, struct/string/nested-list literal value elements) and
+  `call_summary_mut_ref_value_list_args_unknown` (out-of-range literal
+  value-list index). Derived counts: 167 compiler unit tests, 166 UI cases, 52
+  run cases, 66 oracle cases, 38 trace cases, 155 prove cases, 32 wasm C
+  exports.
+- **Canonical docs:** `docs/design.md` records literal value-list argument
+  substitution and fallbacks; `docs/forward-design.md` updates Epic 9 current
+  state, gaps, and S2/S4 staging; `docs/plan.md` adds the D164 milestone row
+  and range; `docs/handover.md` updates current state, suite version,
+  proof-lite pitfalls, next-slice wording, and counts block; `AGENTS.md`
+  records the invariant/status; `README.md` updates the decision range;
+  `crates/devtool/tests/devtool.rs` updates count expectations.
+- **Verification (measured 2026-12-27):** `cargo fmt --all -- --check`,
+  `git diff --check`, `snake-dev audit`, `snake-dev counts --check`,
+  `snake-dev refresh --check`, `cargo test --workspace`, and
+  `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).

@@ -11,5 +11,11 @@ def after_fresh_item(xs: List[Str], x: Int) -> Bool:
     set_item_fresh(xs, x)
     return len(xs[0]) == len(xs[0])
 
+def after_fresh_item_dep(xs: List[Str], x: Int) -> Bool:
+    ensures result == True
+    t = xs[0].clone()
+    set_item_fresh(xs, x)
+    return len(xs[0]) == len(t) + 1
+
 def main():
     return

@@ -8002,3 +8002,49 @@ Solution implemented in the driver/compiler:
   `git diff --check`, `snake-dev audit`, `snake-dev counts --check`,
   `snake-dev refresh --check`, `cargo test --workspace`, and
   `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).
+
+## D169 — Proof-lite path-backed havoc lists and tainted element reads — 2026-12-27 — accepted
+
+- **Slice scope:** Epic 9 S2/S4 continuation for havocked list identities.
+  Havocked lists (loop-modified list locals/fields and D168 unknown-effect
+  caller arguments) now receive deterministic path bases from a finite pool
+  after the struct-parameter path range, so constant-index element reads and
+  writes survive havoc instead of dropping the state as out of fragment.
+  Element reads under a list base tainted by an abstraction or unknown call
+  effect taint the deterministic element and derived summary values/args,
+  preserving the D168 dependent-counterexample boundary. No CLI, report-format,
+  language, runtime, or codegen change.
+- **Semantics and soundness:** `Fresh::fresh_like` allocates the next path
+  base offset in the reserved havoc range (`HAVOC_LIST_BASE`..+256) when
+  available and falls back to the prior fresh raw length variable after
+  exhaustion; the struct-parameter range shrinks to 256 offsets so the path
+  namespace stays disjoint and bounded. Tainted symbols record list base
+  offsets recursively; constant-index element reads under those offsets add
+  the element's deterministic path variables to the tainted set. Summary call
+  arguments that are tainted taint instantiated effects and exact return
+  results conservatively. Loop-modified parameter lists and struct-field lists
+  now preserve constant-index writes and invariants across loop havoc, while
+  clauses that depend on an unknown call's havocked element remain `unknown`.
+- **Implementation:** `crates/compiler/src/prove.rs` reserves the havoc path
+  range, adds `havoc_list_next`, `tainted_list_offsets`, `havoc_list_len`,
+  `read_list_element`, `sym_tainted`, `list_base_offset`, and
+  `collect_list_offsets`; switches constant-index element reads/writes to the
+  taint-aware reader; taints summary effects/results for tainted arguments;
+  updates unit test `summarizes_mut_ref_container_string_effects` (tautology
+  proves, new dependent case stays unknown); updates prove fixture
+  `call_summary_mut_ref_string_container_unknown` with an explicit dependent
+  case; and adds `loop_havoc_list_proved` (parameter-list length/invariant,
+  element-invariant, and struct-field-list cases). Derived counts: 170
+  compiler unit tests, 166 UI cases, 52 run cases, 66 oracle cases, 38 trace
+  cases, 163 prove cases, 32 wasm C exports.
+- **Canonical docs:** `docs/design.md` records path-backed havoc lists and
+  tainted element/argument propagation; `docs/forward-design.md` updates Epic
+  9 current state and S2/S4 staging; `docs/plan.md` adds the D169 milestone row
+  and range; `docs/handover.md` updates current state, suite version,
+  proof-lite pitfalls, next-slice wording, and counts block; `AGENTS.md`
+  records the invariant/status; `README.md` updates the decision range;
+  `crates/devtool/tests/devtool.rs` updates count expectations.
+- **Verification (measured 2026-12-27):** `cargo fmt --all -- --check`,
+  `git diff --check`, `snake-dev audit`, `snake-dev counts --check`,
+  `snake-dev refresh --check`, `cargo test --workspace`, and
+  `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).

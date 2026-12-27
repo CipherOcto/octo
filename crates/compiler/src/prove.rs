@@ -678,7 +678,12 @@ const LIST_INDEX_MAX: u32 = 4096;
 /// deterministic struct field paths never collide with list element paths
 /// (D160).
 const STRUCT_PARAM_BASE: u32 = 512;
-const STRUCT_PARAM_MAX: u32 = 512;
+const STRUCT_PARAM_MAX: u32 = 256;
+/// Havocked lists use deterministic path bases after the struct-parameter
+/// range so constant-index element reads/writes survive loop and call-effect
+/// havoc while sharing the finite D075 path offset namespace (D169).
+const HAVOC_LIST_BASE: u32 = STRUCT_PARAM_BASE + STRUCT_PARAM_MAX;
+const HAVOC_LIST_MAX: u32 = 256;
 
 #[derive(Clone, Debug, PartialEq)]
 enum FieldShape {
@@ -1177,6 +1182,12 @@ struct Fresh {
     /// keyed by `(discriminant, variant, field index)` so repeated matches on
     /// the same enum value reuse payload symbols (D145).
     enum_payloads: BTreeMap<(Lin, u32, usize), Option<Sym>>,
+    /// Next unused path base for havocked lists (D169).
+    havoc_list_next: u32,
+    /// Path-base offsets of lists whose contents are tainted by an
+    /// abstraction or unknown call effect; element reads under these bases
+    /// taint their deterministic symbols (D168/D169).
+    tainted_list_offsets: BTreeSet<u32>,
 }
 
 impl Fresh {
@@ -1195,6 +1206,8 @@ impl Fresh {
             symbolic_vars: BTreeSet::new(),
             summaries: BTreeMap::new(),
             enum_payloads: BTreeMap::new(),
+            havoc_list_next: 0,
+            tainted_list_offsets: BTreeSet::new(),
         }
     }
 
@@ -1241,6 +1254,42 @@ impl Fresh {
 
     fn taint_sym(&mut self, sym: &Sym) {
         collect_sym_vars(sym, &mut self.symbolic_vars);
+        collect_list_offsets(sym, &mut self.tainted_list_offsets);
+    }
+
+    fn havoc_list_len(&mut self) -> Lin {
+        if self.havoc_list_next < HAVOC_LIST_MAX {
+            let base = HAVOC_LIST_BASE + self.havoc_list_next;
+            self.havoc_list_next += 1;
+            if let Some(offset) = base.checked_mul(LIST_INDEX_MAX)
+                && let Some(path) = path_id(offset, &[])
+            {
+                return Lin::length_var(path);
+            }
+        }
+        Lin::length_var(self.next_id())
+    }
+
+    fn sym_tainted(&self, sym: &Sym) -> bool {
+        let mut vars = BTreeSet::new();
+        collect_sym_vars(sym, &mut vars);
+        if !vars.is_disjoint(&self.symbolic_vars) {
+            return true;
+        }
+        let mut offsets = BTreeSet::new();
+        collect_list_offsets(sym, &mut offsets);
+        !offsets.is_disjoint(&self.tainted_list_offsets)
+    }
+
+    fn read_list_element(&mut self, list: &ListVal, index: usize) -> Option<Sym> {
+        let var = list_param_elem_var(&list.len, index)?;
+        let sym = list_param_elem_value(list, var)?;
+        if list_base_offset(&list.len)
+            .is_some_and(|offset| self.tainted_list_offsets.contains(&offset))
+        {
+            self.taint_sym(&sym);
+        }
+        Some(sym)
     }
 
     fn fresh_like(&mut self, sym: &Sym) -> Sym {
@@ -1248,7 +1297,7 @@ impl Fresh {
             Sym::Int(_) => Sym::Int(Lin::var(self.next_id())),
             Sym::Bool(_) => Sym::Bool(BF::Var(self.next_id() as LinVar)),
             Sym::List(list) => Sym::List(ListVal {
-                len: Lin::length_var(self.next_id()),
+                len: self.havoc_list_len(),
                 items: None,
                 elem_shape: list.elem_shape.clone(),
                 writes: BTreeMap::new(),
@@ -1667,8 +1716,7 @@ fn eval_expr(
                 list_index_bound(&list, index, bounds)?;
                 return Some(value.clone());
             }
-            let var = list_param_elem_var(&list.len, index)?;
-            let sym = list_param_elem_value(&list, var)?;
+            let sym = fresh.read_list_element(&list, index)?;
             list_index_bound(&list, index, bounds)?;
             Some(sym)
         }
@@ -3018,6 +3066,7 @@ fn prepare_summary_call(
     for arg in args {
         arg_syms.push(eval_expr(arg, env, bounds, fresh)?);
     }
+    let args_tainted = arg_syms.iter().any(|sym| fresh.sym_tainted(sym));
     let mut pre_callee: BTreeMap<u32, Sym> = summary
         .params
         .iter()
@@ -3059,6 +3108,9 @@ fn prepare_summary_call(
                 value
             }
         };
+        if args_tainted {
+            fresh.taint_sym(&value);
+        }
         post_callee.insert(*param, value.clone());
         updates.push((local, value));
     }
@@ -3082,6 +3134,9 @@ fn prepare_summary_call(
                 result
             }
         };
+        if args_tainted {
+            fresh.taint_sym(&result);
+        }
         if let Some(result_local) = summary.result_local {
             post_callee.insert(result_local, result.clone());
         }
@@ -3305,6 +3360,47 @@ fn list_param_elem_var(len: &Lin, index: usize) -> Option<LinVar> {
     }
     let offset = param.checked_mul(LIST_INDEX_MAX)?.checked_add(index)?;
     path_id(offset, &[])
+}
+
+fn list_base_offset(len: &Lin) -> Option<u32> {
+    let var = single_lin_var(len)?;
+    if var & LENGTH_VAR_TAG == 0 {
+        return None;
+    }
+    let raw = var & !LENGTH_VAR_TAG;
+    decode_path(raw).map(|(offset, _)| offset)
+}
+
+fn collect_list_offsets(sym: &Sym, out: &mut BTreeSet<u32>) {
+    match sym {
+        Sym::List(list) => {
+            if let Some(offset) = list_base_offset(&list.len) {
+                out.insert(offset);
+            }
+            if let Some(items) = &list.items {
+                for item in items.iter().flatten() {
+                    collect_list_offsets(item, out);
+                }
+            }
+            for value in list.writes.values() {
+                collect_list_offsets(value, out);
+            }
+            for value in list.symbolic_writes.values() {
+                collect_list_offsets(value, out);
+            }
+        }
+        Sym::Struct(container) => {
+            for field in container.fields.iter().flatten() {
+                collect_list_offsets(field, out);
+            }
+        }
+        Sym::Enum(value) => {
+            for field in value.fields.iter().flatten() {
+                collect_list_offsets(field, out);
+            }
+        }
+        Sym::Int(_) | Sym::Bool(_) | Sym::Str(_) => {}
+    }
 }
 
 /// Stable identity for a parameter/nested/deterministic parameter-backed list
@@ -3677,8 +3773,7 @@ fn read_place_path(
                 list_index_bound(list, *index, bounds)?;
                 return read_place_path(value, rest, bounds, fresh);
             }
-            let var = list_param_elem_var(&list.len, *index)?;
-            let element = list_param_elem_value(list, var)?;
+            let element = fresh.read_list_element(list, *index)?;
             list_index_bound(list, *index, bounds)?;
             read_place_path(&element, rest, bounds, fresh)
         }
@@ -3733,10 +3828,7 @@ fn write_place_path(
             if !list.symbolic_writes.is_empty() || list.symbolic_havoc {
                 return false;
             }
-            let Some(var) = list_param_elem_var(&list.len, *index) else {
-                return false;
-            };
-            if list_param_elem_value(list, var).is_none() {
+            if fresh.read_list_element(list, *index).is_none() {
                 return false;
             }
             if list_index_bound(list, *index, bounds).is_none() {
@@ -3748,7 +3840,7 @@ fn write_place_path(
             }
             let current = match list.writes.get(index) {
                 Some(existing) => Some(existing.clone()),
-                None => list_param_elem_value(list, var),
+                None => fresh.read_list_element(list, *index),
             };
             let Some(mut element) = current else {
                 return false;
@@ -7078,13 +7170,14 @@ mod tests {
     #[test]
     fn summarizes_mut_ref_container_string_effects() {
         let report = report_for(
-            "enum TextBox:\n    Text(Str)\n    Empty\n\ndef set_item(xs: mut ref List[Str], s: Str):\n    xs[0] = s\n\ndef after_set_item(xs: List[Str], s: Str) -> Bool:\n    ensures result == True\n    t = s.clone()\n    set_item(xs, s)\n    return xs[0] == t\n\ndef append_item(xs: mut ref List[Str], s: Str):\n    xs[0] = s + \"!\"\n\ndef after_append_item(xs: List[Str], s: Str) -> Bool:\n    ensures result == True\n    t = s.clone() + \"!\"\n    append_item(xs, s)\n    return xs[0] == t\n\ndef reset_items(xs: mut ref List[Str], s: Str):\n    xs = [s]\n\ndef after_reset_items(s: Str) -> Bool:\n    ensures result == True\n    xs = [\"x\"]\n    reset_items(xs, s.clone())\n    return xs[0] == s\n\ndef reset_box(b: mut ref TextBox, s: Str):\n    b = TextBox.Text(s)\n\ndef after_box(b: TextBox, s: Str) -> Bool:\n    ensures result == True\n    t = s.clone()\n    reset_box(b, s)\n    match b:\n        case TextBox.Text(x):\n            return x == t\n        case TextBox.Empty:\n            return False\n\ndef fresh_str(c: Bool) -> Str:\n    if c:\n        return \"?\"\n    return \"!\"\n\ndef set_item_fresh(xs: mut ref List[Str], c: Bool):\n    xs[0] = fresh_str(c)\n\ndef after_fresh_item(xs: List[Str]) -> Bool:\n    ensures result == True\n    set_item_fresh(xs, True)\n    return len(xs[0]) == len(xs[0])\n\ndef main():\n    return\n",
+            "enum TextBox:\n    Text(Str)\n    Empty\n\ndef set_item(xs: mut ref List[Str], s: Str):\n    xs[0] = s\n\ndef after_set_item(xs: List[Str], s: Str) -> Bool:\n    ensures result == True\n    t = s.clone()\n    set_item(xs, s)\n    return xs[0] == t\n\ndef append_item(xs: mut ref List[Str], s: Str):\n    xs[0] = s + \"!\"\n\ndef after_append_item(xs: List[Str], s: Str) -> Bool:\n    ensures result == True\n    t = s.clone() + \"!\"\n    append_item(xs, s)\n    return xs[0] == t\n\ndef reset_items(xs: mut ref List[Str], s: Str):\n    xs = [s]\n\ndef after_reset_items(s: Str) -> Bool:\n    ensures result == True\n    xs = [\"x\"]\n    reset_items(xs, s.clone())\n    return xs[0] == s\n\ndef reset_box(b: mut ref TextBox, s: Str):\n    b = TextBox.Text(s)\n\ndef after_box(b: TextBox, s: Str) -> Bool:\n    ensures result == True\n    t = s.clone()\n    reset_box(b, s)\n    match b:\n        case TextBox.Text(x):\n            return x == t\n        case TextBox.Empty:\n            return False\n\ndef fresh_str(c: Bool) -> Str:\n    if c:\n        return \"?\"\n    return \"!\"\n\ndef set_item_fresh(xs: mut ref List[Str], c: Bool):\n    xs[0] = fresh_str(c)\n\ndef after_fresh_item(xs: List[Str]) -> Bool:\n    ensures result == True\n    set_item_fresh(xs, True)\n    return len(xs[0]) == len(xs[0])\n\ndef after_fresh_item_dep(xs: List[Str], c: Bool) -> Bool:\n    ensures result == True\n    t = xs[0].clone()\n    set_item_fresh(xs, c)\n    return len(xs[0]) == len(t) + 1\n\ndef main():\n    return\n",
         );
         for function in [
             "after_set_item",
             "after_append_item",
             "after_reset_items",
             "after_box",
+            "after_fresh_item",
         ] {
             assert_eq!(
                 clause(&report, function).verdict,
@@ -7092,7 +7185,7 @@ mod tests {
                 "{function} should prove"
             );
         }
-        let clause = clause(&report, "after_fresh_item");
+        let clause = clause(&report, "after_fresh_item_dep");
         assert_eq!(clause.verdict, Verdict::Unknown);
         assert_eq!(
             clause.provenance.unknown_causes,

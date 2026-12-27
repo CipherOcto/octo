@@ -1,0 +1,4 @@
+loop_list: ensures `result == len(xs)`: proved
+loop_list_elem: ensures `result >= 0`: proved
+loop_struct_list: ensures `result == len(b.items)`: proved
+summary: 3 proved, 0 failed, 0 unknown

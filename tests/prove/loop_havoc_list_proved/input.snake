@@ -1,0 +1,35 @@
+struct Bag:
+    items: List[Int]
+
+def loop_list(xs: List[Int], n: Int) -> Int:
+    requires n >= 0
+    ensures result == len(xs)
+    i = 0
+    while i < n:
+        invariant i >= 0 and len(xs) >= 0
+        xs[0] = i
+        i = i + 1
+    return len(xs)
+
+def loop_list_elem(xs: List[Int], n: Int) -> Int:
+    requires n >= 0 and len(xs) >= 1 and xs[0] >= 0
+    ensures result >= 0
+    i = 0
+    while i < n:
+        invariant i >= 0 and xs[0] >= 0
+        xs[0] = 0
+        i = i + 1
+    return xs[0]
+
+def loop_struct_list(b: Bag, n: Int) -> Int:
+    requires n >= 0
+    ensures result == len(b.items)
+    i = 0
+    while i < n:
+        invariant i >= 0 and len(b.items) >= 0
+        b.items[0] = i
+        i = i + 1
+    return len(b.items)
+
+def main():
+    return

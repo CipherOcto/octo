@@ -69,7 +69,7 @@ fn counts_prints_derived_facts() {
         "run cases: 52",
         "oracle cases: 66",
         "trace cases: 38",
-        "prove cases: 162",
+        "prove cases: 163",
         "wasm C exports: 32",
     ] {
         assert!(

@@ -56,8 +56,9 @@ derived struct-field path substitution (D161), literal-backed caller paths
 (D162), value-parameter struct fields (D163), literal value-list arguments
 (D164), constant-instantiated symbolic-index writes (D165), enum
 parameter/field value transfer (D166), pure return-expression templates
-(D167), and conservative tainted-havoc fallback for unknown/uninstantiable
-`mut ref` effects (D168).
+(D167), conservative tainted-havoc fallback for unknown/uninstantiable
+`mut ref` effects (D168), and path-backed havoc lists with tainted element
+reads (D169).
 
 The canonical pipeline is:
 
@@ -71,7 +72,7 @@ source(s) + imports/prelude (+ extern "C" declarations / export "C" defs)
 typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
 ```
 
-Measured on the current host (2026-12-27, current D168 suite):
+Measured on the current host (2026-12-27, current D169 suite):
 `cargo test --workspace` passes, `cargo fmt --all -- --check` is clean,
 `snake-dev audit`, `counts --check`, and `refresh --check` are clean, and the
 Clang matrix is green on Clang 19.1.7, 20.1.8, and 23.1.9 (see
@@ -96,7 +97,7 @@ the block by hand. `snake-dev audit` fails when it is stale.
 | run cases | 52 |
 | oracle cases | 66 |
 | trace cases | 38 |
-| prove cases | 162 |
+| prove cases | 163 |
 | wasm C exports | 32 |
 <!-- snake-dev counts end -->
 
@@ -408,7 +409,12 @@ recursive/cyclic summary dependencies, and calls with unmodeled arguments stay
 effect, the affected caller argument is conservatively havocked to a fresh
 tainted value, call-site `requires` are still assumed, post-call `ensures`
 assumptions are skipped, and clauses independent of the mutated value may
-prove while dependent counterexamples stay `unknown` (D168). A counterexample
+prove while dependent counterexamples stay `unknown` (D168). Havocked lists
+get deterministic path bases from a bounded range after struct-parameter
+offsets, so constant-index element reads/writes survive loop and call-effect
+havoc; element reads under a tainted havoc base and summary effects/results
+derived from tainted arguments are tainted so dependent counterexamples stay
+`unknown` (D169). A counterexample
 depending on an arbitrary summary result or havoc is `unknown`, not `failed`;
 only validated exact return templates are untainted. Do not use unproved
 callee `ensures` as assumptions or bypass taint. D145 reuses
@@ -496,7 +502,10 @@ uniform explicit return expressions as exact call-result templates
 branching/fallthrough/unmodeled returns as tainted arbitrary results; D168
 havocs caller arguments with tainted fresh values when a summarized `mut ref`
 effect is unknown or uninstantiable, skipping post-call `ensures` assumptions
-while proving tautologies and unaffected-local facts. Do not
+while proving tautologies and unaffected-local facts; D169 gives havocked
+lists deterministic path bases so constant-index element reads/writes survive
+loop and call havoc, tainting reads under tainted bases and summary values
+derived from tainted arguments. Do not
 guess inconsistent effects, drop taint conservatism for arbitrary results, or
 bypass initial-field pairing/static-literal checks for unsupported aggregates.
 - **Imports:** per-file modules with direct `pub` imports (D109; no module
@@ -736,13 +745,13 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
 
 ## Immediate next slice
 
-D168 is the latest recorded slice; no further implementation slice is active.
+D169 is the latest recorded slice; no further implementation slice is active.
 Choose the next slice from the forward roadmap in `docs/plan.md`, using the
 researched staging and acceptance criteria in `docs/forward-design.md` as
 design input (for example remaining proof-lite enum/discriminant,
 loop-invariant, symbolic-list-write, or interface-backed summaries,
 tuples/destructuring in Epic 8 S3, or another gated epic), record a new
-decision (D168+) covering syntax/semantics,
+decision (D169+) covering syntax/semantics,
 tests, and measurements before implementation, then update the affected
 canonical documents and run the full gate. Keep deferred
 lists and per-decision rationale in `docs/plan.md` and `docs/decisions.md`; do

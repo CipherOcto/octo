@@ -1,2 +1,3 @@
-after_fresh_item: ensures `result == true`: unknown
-summary: 0 proved, 0 failed, 1 unknown
+after_fresh_item: ensures `result == true`: proved
+after_fresh_item_dep: ensures `result == true`: unknown
+summary: 1 proved, 0 failed, 1 unknown

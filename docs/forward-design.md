@@ -966,7 +966,8 @@ ragged literal-backed nested lists including nested enum elements, direct
 symbolic-index writes into literal-backed lists, and nested symbolic-index
 writes into literal-backed nested lists with DNF cube normalization and
 subsumption keeping repeated conditional writes within the deterministic cap
-(D226/D227/D228/D229/D230/D231/D232/D241/D242/D243/D245), unknown-sign
+(D226/D227/D228/D229/D230/D231/D232/D241/D242/D243/D245),
+shape-changing nested literal-list symbolic writes (D248), unknown-sign
 nonzero-divisor shared identity and conditional remainder bounds (D246),
 refreshed deferred plain-local nested place-chain index steps (D247),
 branching pure return-expression case
@@ -1085,9 +1086,9 @@ include conflicting aliasable symbolic list keys, further symbolic-write
 composition, deeper paths, zero or nonzero-unproven
 divisors with unknown sign and general nonlinear quotient/remainder/product identities, unmapped
 string-origin effects/complex symbolic list
-writes/shape-incompatible nested literal-list symbolic writes, repeated nested
-symbolic writes beyond the subsumption cube representation, conflicting or shape-incompatible nested
-literal-list shapes, ragged shape-changing writes, and opaque cross-literal
+writes/incompatible nested literal-list symbolic writes, repeated nested
+symbolic writes beyond the subsumption cube representation, conflicting nested
+literal-list shapes, out-of-bounds ragged writes, and opaque cross-literal
 string content/effectful or interface-backed
 separate-compilation summaries, loop
 invariants, remaining
@@ -1247,7 +1248,9 @@ is optional and cannot hide diagnostics. Every new fragment rule needs:
   unknown; D247 refreshes deferred plain-local nested place-chain index steps
   from the post-evaluation environment after later index expression side
   effects, so a later index expression mutating an earlier plain-local index
-  targets the refreshed place instead of staying out of fragment; D226
+  targets the refreshed place instead of staying out of fragment; D248
+  represents shape-changing nested literal-list symbolic writes with ragged
+  union slots sharing conditional old/new length and leaf equalities; D226
   selects scalar `Int`/`Bool` literal-list elements for symbolic
   indices through conditional equality equations and non-trapping bounds, and
   D227 extends exact recursive conditional selection to tuple/struct elements
@@ -1260,7 +1263,7 @@ is optional and cannot hide diagnostics. Every new fragment rule needs:
   literal-backed nested lists whose list/struct/enum payload shapes are
   mutually compatible (fresh fixed-slot list results with conditional element
   equations for constant and symbolic inner indices), while conflicting
-  literal-list shapes, shape-changing ragged writes, nested-list enum writes,
+  literal-list shapes, out-of-bounds ragged writes, nested-list enum writes,
   larger literals, and opaque cross-literal string content stay out of
   fragment; D241 extends nested literal selection to nested enum elements
   through conditional discriminant and cached payload transfer, D242 allows
@@ -1275,13 +1278,17 @@ is optional and cannot hide diagnostics. Every new fragment rule needs:
   writes to nested literal-list paths by updating a clone of every slot along
   the nested path and conditionally selecting the updated slot, covering
   constant/symbolic inner indices, struct-field list paths, and repeated writes
-  at constant inner indices while shape-changing nested writes stay out of
+  at constant inner indices; D248 extends those writes to shape-changing
+  replacements by validating ragged-compatible old/updated shapes and building
+  changed slots with ragged union symbols shared by conditional old/new
+  length and leaf equalities, so longer, shorter, outer, and struct-field
+  shape changes model exactly while out-of-bounds write targets stay out of
   fragment; D245 normalizes DNF cubes and prunes stronger cubes subsumed by
   weaker ones so repeated conditional facts from chained nested symbolic-index
   writes stay within the deterministic cube cap, enabling repeated two-level
   writes, depth-3 writes, and context-disjoint inner write keys while
   conflicting overwrites and possible aliases remain genuine failed
-  counterexamples and shape-changing writes stay out of fragment; D208
+  counterexamples; D208
   models structural tuples
   (parameters, literals, fields, nested shapes, destructuring bindings, and
   tuple matches) through the shared symbolic field/path machinery while
@@ -1297,15 +1304,16 @@ is optional and cannot hide diagnostics. Every new fragment rule needs:
   leaf-field equalities for scalar, string, tuple/struct, and known-variant
   enum shapes and recursively uniform or ragged nested literal-list shapes
   including nested enum elements and payload-free opaque variants (D241/D242/
-  D243), while conflicting list shapes, ragged shape-changing writes,
+  D243), while conflicting list shapes, out-of-bounds ragged writes,
   nested-list enum writes, larger lists, and opaque cross-literal string
   content stay out of fragment
   (D226/D227/D228/D229/D230/D241/D242/D243), and D231 models direct symbolic-index writes into
   literal-backed lists through conditional old/new slot equations, so constant
   and symbolic reads observe updated values and multiple writes compose under
   context disjointness; D232 extends that to nested literal-list paths by
-  updating each conditional slot clone through the nested write path, keeping
-  shape-changing and DNF-budget-exhausted repeated nested writes unknown.
+  updating each conditional slot clone through the nested write path, D248
+  adds shape-changing nested replacements through ragged union slots, and
+  DNF-budget-exhausted repeated nested writes stay unknown.
   D233 extends pure return-expression summaries to branching explicit returns
   when every return state is modeled and each path condition and return
   template is strictly parameter-derived, adding `condition_i => result ==
@@ -1349,14 +1357,17 @@ is optional and cannot hide diagnostics. Every new fragment rule needs:
   unknown-sign product tainted. D242 adds ragged nested
   literal-list symbolic-index reads through widest-alternative union results
   with conditional length and slot equations while conflicting shapes and
-  shape-changing ragged writes stay `unknown`. D243 allows opaque-enum
+  out-of-bounds ragged writes stay `unknown`; D248 extends conditional
+  union slots to shape-changing nested literal-list symbolic writes. D243
+  allows opaque-enum
   conditional equality without cached payload entries so discriminant facts
   still transfer while payload access stays conservative, enabling
   payload-free nested selections and strengthening D233/D234 summary case
   instantiation over opaque enum fields. D245 adds DNF cube normalization and
   subsumption pruning for repeated conditional nested symbolic-index writes,
   keeping the cube cap a measure of distinct minimal disjuncts while
-  shape-changing writes and unsupported shapes stay unknown. D247 refreshes
+  unsupported shapes stay unknown. D248 models shape-changing nested
+  literal-list symbolic writes with ragged union slots. D247 refreshes
   deferred plain-local nested place-chain index steps from the
   post-evaluation environment, matching lowering when a later index
   expression mutates an earlier plain-local index.
@@ -1531,7 +1542,9 @@ is optional and cannot hide diagnostics. Every new fragment rule needs:
   tainted so dependent counterexamples stay unknown. D247 refreshes every
   deferred plain-local nested place-chain index step from the post-evaluation
   environment, matching lowering's final-address evaluation after later index
-  expressions may mutate earlier plain-local indices.
+  expressions may mutate earlier plain-local indices. D248 uses ragged union
+  slots for shape-changing nested literal-list symbolic writes while keeping
+  out-of-bounds ragged write targets conservative.
   Loop-invariant and
   interface-backed/effectful summaries remain open. Exit: summary assumption fixtures,
   cyclic/unknown fallbacks, invariant base/step fixtures, docs updated,

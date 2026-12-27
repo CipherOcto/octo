@@ -351,8 +351,9 @@ here.
 | Post-M4 | Proof-lite DNF cube subsumption for repeated nested writes | D245 |
 | Post-M4 | Proof-lite unknown-sign divisor identity and remainder bounds | D246 |
 | Post-M4 | Proof-lite deferred nested place-chain index-step refresh | D247 |
+| Post-M4 | Proof-lite shape-changing nested literal-list symbolic writes | D248 |
 
-## Future goals — direction and roadmap (D106–D247)
+## Future goals — direction and roadmap (D106–D248)
 
 Current state and D106 guardrails are recorded in `docs/decisions.md` D106;
 the post-M4 direction review is D107; external surveys and LLVM backend
@@ -445,7 +446,8 @@ semantics, tests, and measurements.
      conditional dividend/divisor-sign remainder bounds while keeping the
      unknown-sign product tainted; D247 refreshes deferred plain-local nested
      place-chain index steps from the post-evaluation environment after later
-     index expression side effects; D226 models symbolic-index
+     index expression side effects; D248 models shape-changing nested
+     literal-list symbolic writes through ragged union slots; D226 models symbolic-index
      reads on small scalar literal-backed lists through conditional element
      equalities and non-trapping bounds; D227 extends exact symbolic selection
      recursively to tuple/struct literal elements; D228 extends it to
@@ -462,8 +464,9 @@ semantics, tests, and measurements.
      D231 models direct symbolic-index writes into literal-backed lists through
      conditional old/new slot equations; D232 extends those symbolic-index
      writes to nested literal-list paths through slot-clone updates and
-     conditional selection, leaving shape-changing writes and DNF-budget
-     repeated nested writes unknown; D233 adds branching pure return-expression
+     conditional selection, leaving DNF-budget repeated nested writes unknown;
+     D248 extends those writes to shape-changing nested replacements through
+     ragged union slots; D233 adds branching pure return-expression
      case summaries with parameter-only path conditions and conditional
      `path_i => result == value_i` facts, keeping opaque conditions and
      internal/tainted return values as tainted fallbacks; D234 adds branching
@@ -496,6 +499,8 @@ semantics, tests, and measurements.
      tainted;
      D247 refreshes deferred plain-local nested place-chain index steps from
      the post-evaluation environment after later index expression side effects;
+     D248 models shape-changing nested literal-list symbolic writes with
+     ragged union slots;
      interface-driven cross-module linking and
      globs remain
      deferred.

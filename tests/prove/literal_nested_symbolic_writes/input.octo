@@ -106,5 +106,33 @@ def nested_write_shape_change(i: Int) -> Int:
     xs[i][0] = [3, 4]
     return xs[i][0][1]
 
+def nested_write_shape_change_wrong(i: Int) -> Int:
+    requires i >= 0 and i < 2
+    ensures result == 5
+    xs = [[[1]], [[2]]]
+    xs[i][0] = [3, 4]
+    return xs[i][0][1]
+
+def nested_write_shape_shorter(i: Int) -> Int:
+    requires i >= 0 and i < 2
+    ensures result == 5
+    xs = [[[1, 2]], [[3, 4]]]
+    xs[i][0] = [5]
+    return xs[i][0][0]
+
+def nested_write_shape_outer(i: Int) -> Int:
+    requires i >= 0 and i < 2
+    ensures result == 4
+    xs = [[1], [2]]
+    xs[i] = [3, 4]
+    return xs[i][1]
+
+def nested_write_shape_struct(i: Int) -> Int:
+    requires i >= 0 and i < 2
+    ensures result == 4
+    xs = [Bag([1]), Bag([2])]
+    xs[i] = Bag([3, 4])
+    return xs[i].items[1]
+
 def main():
     return

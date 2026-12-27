@@ -86,7 +86,8 @@ nonzero-divisor quotient magnitude bounds (D244), DNF cube
 normalization/subsumption for repeated nested symbolic writes (D245),
 unknown-sign nonzero-divisor shared identity and conditional remainder bounds
 (D246), deferred plain-local refresh for nested place-chain index steps
-(D247), zero-dividend
+(D247), shape-changing nested literal-list symbolic writes (D248),
+zero-dividend
 division/remainder identities (D203), structural tuple types/literals with numeric field places
 (D204), the Octo 🐙 rebrand (`octo` CLI/tooling, `.octo` sources,
 `octo_*` runtime/IR symbols, and `octo.toml` manifests, D205), and
@@ -121,8 +122,9 @@ literal-list symbolic selection (D241), and ragged nested literal-list
 symbolic selection (D242), and payload-free opaque enum conditional
 discriminant relation (D243), and DNF cube normalization/subsumption for
 repeated conditional nested symbolic writes (D245), and unknown-sign
-nonzero-divisor shared identity and conditional remainder bounds (D246), and
-deferred plain-local nested place-chain index-step refresh (D247).
+nonzero-divisor shared identity and conditional remainder bounds (D246),
+deferred plain-local nested place-chain index-step refresh (D247), and
+shape-changing nested literal-list symbolic writes (D248).
 
 The canonical pipeline is:
 
@@ -136,7 +138,7 @@ source(s) + imports/prelude (+ extern "C" declarations / export "C" defs)
 typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
 ```
 
-Measured on the current host (2026-12-27, current D247 suite):
+Measured on the current host (2026-12-27, current D248 suite):
 `cargo test --workspace` passes, `cargo fmt --all -- --check` is clean,
 `octo-dev audit`, `counts --check`, and `refresh --check` are clean, and the
 Clang matrix is green on Clang 19.1.7, 20.1.8, and 23.1.9 (see
@@ -586,14 +588,17 @@ are recorded in `docs/benchmarks.md`; matrix details are in
   D232 extends symbolic-index writes along nested literal-list paths (including
   struct-field list paths) by updating a clone of every candidate slot through
   the nested write path and conditionally selecting the updated slot; constant
-  and symbolic inner indices and repeated constant-inner writes prove, while
-  shape-changing nested writes stay out of fragment. D245 normalizes DNF
+  and symbolic inner indices and repeated constant-inner writes prove. D248
+  extends those writes to ragged-compatible shape-changing replacements
+  (longer/shorter nested lists, outer replacements, struct-field list changes)
+  through ragged union slots sharing conditional old/new length and leaf
+  equalities while incompatible shapes and out-of-bounds write targets stay
+  out of fragment. D245 normalizes DNF
   cubes and prunes stronger cubes subsumed by weaker ones so repeated
   conditional facts from chained nested symbolic-index writes stay within the
   deterministic cube cap; repeated two-level writes, depth-3 writes, and
   context-disjoint inner write keys prove while conflicting overwrites and
-  possible aliases remain genuine failed counterexamples and shape-changing
-  writes stay `unknown`.
+  possible aliases remain genuine failed counterexamples.
   D233 extends clause-free pure call summaries to branching explicit returns:
   when every return path is modeled and both its path condition and return
   template are strictly parameter-derived, the call result carries
@@ -642,8 +647,9 @@ are recorded in `docs/benchmarks.md`; matrix details are in
   nested-list enum writes stay `unknown`. D242 supports ragged nested literals
   by building widest-alternative union list results with a fresh length
   variable and conditional length/slot equations; conflicting shapes,
-  shape-changing ragged writes, nested-list enum writes, and ragged
-  out-of-bounds writes stay `unknown`. D244 adds quotient magnitude bounds for
+  nested-list enum writes, and ragged out-of-bounds writes stay `unknown`;
+  D248 extends union slots to shape-changing nested literal-list symbolic
+  writes. D244 adds quotient magnitude bounds for
   context-proven nonzero variable divisors with unknown sign. D246 shares
   quotient/remainder symbols with the exact `q * d + r == x` identity and adds
   conditional dividend/divisor-sign remainder bounds for context-proven
@@ -657,7 +663,8 @@ are recorded in `docs/benchmarks.md`; matrix details are in
   conditional facts from chained nested symbolic-index writes stay within the
   deterministic cube cap (repeated two-level/depth-3 writes and
   context-disjoint inner keys prove; conflicting overwrites and possible
-  aliases stay failed; shape-changing writes stay unknown).
+  aliases stay failed; shape-changing nested literal-list writes are modeled
+  with ragged union slots by D248).
   Do not claim a failure from the parameter-list abstraction. D142 models symbolic list-element writes only on a pristine
   parameter-backed list (no constant/other symbolic writes) or as updates to
   the same already-tracked symbolic key, adding the same non-trapping bounds;
@@ -1238,14 +1245,14 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
 
 ## Immediate next slice
 
-D247 is the latest recorded slice (proof-lite deferred plain-local refresh
-for nested place-chain index steps); no further implementation slice is
-active. Choose
+D248 is the latest recorded slice (proof-lite shape-changing nested
+literal-list symbolic writes); no further implementation slice is active.
+Choose
 the next slice from the forward roadmap in `docs/plan.md`, using the
 researched staging and acceptance criteria in `docs/forward-design.md` as
 design input (for example remaining proof-lite enum/discriminant or
 interface-backed summaries, CFG dataflow-consumer migration or closures in
-Epic 8, or another gated epic), record a new decision (D248+) covering
+Epic 8, or another gated epic), record a new decision (D249+) covering
 syntax/semantics, tests,
 and measurements before implementation, then update the affected canonical
 documents and run the full gate. Keep deferred

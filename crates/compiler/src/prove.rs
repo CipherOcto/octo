@@ -5311,52 +5311,6 @@ fn merge_literal_shape_ragged(into: &mut LiteralShape, next: &LiteralShape) -> O
     }
 }
 
-/// Merge one alternative's fixed shape into an accumulated shape. List and
-/// struct arities and nested list lengths must match; enum alternatives may
-/// use different variants, but repeated variants must agree field-by-field.
-fn merge_literal_shape(into: &mut LiteralShape, next: &LiteralShape) -> Option<()> {
-    match (into, next) {
-        (LiteralShape::Leaf, LiteralShape::Leaf) => Some(()),
-        (LiteralShape::List(into_items), LiteralShape::List(next_items)) => {
-            if into_items.len() != next_items.len() {
-                return None;
-            }
-            for (existing, incoming) in into_items.iter_mut().zip(next_items) {
-                merge_literal_shape(existing, incoming)?;
-            }
-            Some(())
-        }
-        (LiteralShape::Struct(into_fields), LiteralShape::Struct(next_fields)) => {
-            if into_fields.len() != next_fields.len() {
-                return None;
-            }
-            for (existing, incoming) in into_fields.iter_mut().zip(next_fields) {
-                merge_literal_shape(existing, incoming)?;
-            }
-            Some(())
-        }
-        (LiteralShape::Enum(into_variants), LiteralShape::Enum(next_variants)) => {
-            for (variant, next_fields) in next_variants {
-                match into_variants.get_mut(variant) {
-                    Some(existing_fields) => {
-                        if existing_fields.len() != next_fields.len() {
-                            return None;
-                        }
-                        for (existing, incoming) in existing_fields.iter_mut().zip(next_fields) {
-                            merge_literal_shape(existing, incoming)?;
-                        }
-                    }
-                    None => {
-                        into_variants.insert(*variant, next_fields.clone());
-                    }
-                }
-            }
-            Some(())
-        }
-        _ => None,
-    }
-}
-
 /// If every literal item is a string with the same known literal content,
 /// return that shared content so selection can model it exactly (D229).
 fn homogeneous_literal_string(items: &[Option<Sym>]) -> Option<String> {
@@ -5640,9 +5594,9 @@ fn symbolic_literal_list_store(
             return false;
         };
         let updated = if rest.is_empty() {
-            let mut merged = old_shape;
-            if merge_literal_shape(&mut merged, value_shape.as_ref().expect("value shape"))
-                .is_none()
+            let value_shape = value_shape.as_ref().expect("value shape");
+            if old_shape != *value_shape
+                && merge_literal_shape_ragged(&mut old_shape.clone(), value_shape).is_none()
             {
                 return false;
             }
@@ -5662,10 +5616,12 @@ fn symbolic_literal_list_store(
             if !literal_selectable(&updated) {
                 return false;
             }
-            let Some(mut updated_shape) = literal_shape(&updated) else {
+            let Some(updated_shape) = literal_shape(&updated) else {
                 return false;
             };
-            if merge_literal_shape(&mut updated_shape, &old_shape).is_none() {
+            if old_shape != updated_shape
+                && merge_literal_shape_ragged(&mut updated_shape.clone(), &old_shape).is_none()
+            {
                 return false;
             }
             updated
@@ -5673,11 +5629,23 @@ fn symbolic_literal_list_store(
         let Some(condition) = lin_equality_bf(&index, &Lin::constant(position as i128)) else {
             return false;
         };
-        checked.push((item.clone(), updated, condition));
+        let Some(updated_shape) = literal_shape(&updated) else {
+            return false;
+        };
+        let shape_changed = old_shape != updated_shape;
+        checked.push((item.clone(), updated, condition, shape_changed));
     }
     let mut new_items = Vec::with_capacity(checked.len());
-    for (old, updated, condition) in checked {
-        let Some(slot) = fresh.fresh_literal_like(&old) else {
+    for (old, updated, condition, shape_changed) in checked {
+        // D248: a shape-changing write (for example replacing a nested list
+        // with a longer one) keeps each slot exact by building a ragged union
+        // shape shared by the old and updated alternatives; equal-shape slots
+        // keep the D231 fresh-literal representation.
+        let Some(slot) = (if shape_changed {
+            fresh.fresh_literal_union(&[&old, &updated])
+        } else {
+            fresh.fresh_literal_like(&old)
+        }) else {
             return false;
         };
         if conditional_symbol_equal(&slot, &updated, &condition, &mut new_bounds, fresh).is_none() {
@@ -11109,7 +11077,7 @@ mod tests {
     #[test]
     fn models_nested_symbolic_index_writes_into_literal_lists() {
         let report = report_for(
-            "struct Bag:\n    items: List[Int]\n\ndef nested_write(i: Int) -> Int:\n    requires i >= 0 and i < 2\n    ensures result == 5\n    xs = [[1], [2]]\n    xs[i][0] = 5\n    return xs[i][0]\n\ndef nested_write_symbolic(i: Int, j: Int) -> Int:\n    requires i >= 0 and i < 2 and j >= 0 and j < 2\n    ensures result == 5\n    xs = [[1, 2], [3, 4]]\n    xs[i][j] = 5\n    return xs[i][j]\n\ndef nested_write_constant(i: Int, j: Int) -> Int:\n    requires i == 0 and j == 1\n    ensures result == 5\n    xs = [[1, 2], [3, 4]]\n    xs[i][j] = 5\n    return xs[0][1]\n\ndef nested_write_read_other(i: Int) -> Int:\n    requires i >= 0 and i < 2\n    ensures result == 1\n    xs = [[1, 2], [3, 4]]\n    xs[i][1] = 9\n    return xs[0][0]\n\ndef nested_write_struct(i: Int) -> Int:\n    requires i >= 0 and i < 2\n    ensures result == 5\n    xs = [Bag([1, 2]), Bag([3, 4])]\n    xs[i].items[1] = 5\n    return xs[i].items[1]\n\ndef nested_write_two_const(i: Int) -> Int:\n    requires i >= 0 and i < 2\n    ensures result == 7\n    xs = [[1, 2], [3, 4]]\n    xs[i][0] = 5\n    xs[i][0] = 7\n    return xs[i][0]\n\ndef nested_write_two(i: Int, j: Int) -> Int:\n    requires i >= 0 and i < 2 and j >= 0 and j < 2\n    ensures result == 7\n    xs = [[1, 2], [3, 4]]\n    xs[i][j] = 5\n    xs[i][j] = 7\n    return xs[i][j]\n\ndef nested_write_three(i: Int, j: Int) -> Int:\n    requires i >= 0 and i < 2 and j >= 0 and j < 2\n    ensures result == 9\n    xs = [[1, 2], [3, 4]]\n    xs[i][j] = 5\n    xs[i][j] = 7\n    xs[i][j] = 9\n    return xs[i][j]\n\ndef nested_write_two_wrong(i: Int, j: Int) -> Int:\n    requires i >= 0 and i < 2 and j >= 0 and j < 2\n    ensures result == 5\n    xs = [[1, 2], [3, 4]]\n    xs[i][j] = 5\n    xs[i][j] = 7\n    return xs[i][j]\n\ndef nested_write_distinct_inner(i: Int, j: Int, k: Int) -> Int:\n    requires i >= 0 and i < 2 and j >= 0 and j < 2 and k >= 0 and k < 2 and j != k\n    ensures result == 5\n    xs = [[1, 2], [3, 4]]\n    xs[i][j] = 5\n    xs[i][k] = 7\n    return xs[i][j]\n\ndef nested_write_may_alias_inner(i: Int, j: Int, k: Int) -> Int:\n    requires i >= 0 and i < 2 and j >= 0 and j < 2 and k >= 0 and k < 2\n    ensures result == 5\n    xs = [[1, 2], [3, 4]]\n    xs[i][j] = 5\n    xs[i][k] = 7\n    return xs[i][j]\n\ndef nested_write_depth3(i: Int, j: Int, k: Int) -> Int:\n    requires i >= 0 and i < 2 and j >= 0 and j < 2 and k >= 0 and k < 2\n    ensures result == 7\n    xs = [[[1, 2], [3, 4]], [[5, 6], [7, 8]]]\n    xs[i][j][k] = 7\n    return xs[i][j][k]\n\ndef nested_write_wrong(i: Int) -> Int:\n    requires i >= 0 and i < 2\n    ensures result == 5\n    xs = [[1, 2], [3, 4]]\n    xs[i][0] = 5\n    return xs[1][0]\n\ndef nested_write_shape_change(i: Int) -> Int:\n    requires i >= 0 and i < 2\n    ensures result == 4\n    xs = [[[1]], [[2]]]\n    xs[i][0] = [3, 4]\n    return xs[i][0][1]\n\ndef main():\n    return\n",
+            "struct Bag:\n    items: List[Int]\n\ndef nested_write(i: Int) -> Int:\n    requires i >= 0 and i < 2\n    ensures result == 5\n    xs = [[1], [2]]\n    xs[i][0] = 5\n    return xs[i][0]\n\ndef nested_write_symbolic(i: Int, j: Int) -> Int:\n    requires i >= 0 and i < 2 and j >= 0 and j < 2\n    ensures result == 5\n    xs = [[1, 2], [3, 4]]\n    xs[i][j] = 5\n    return xs[i][j]\n\ndef nested_write_constant(i: Int, j: Int) -> Int:\n    requires i == 0 and j == 1\n    ensures result == 5\n    xs = [[1, 2], [3, 4]]\n    xs[i][j] = 5\n    return xs[0][1]\n\ndef nested_write_read_other(i: Int) -> Int:\n    requires i >= 0 and i < 2\n    ensures result == 1\n    xs = [[1, 2], [3, 4]]\n    xs[i][1] = 9\n    return xs[0][0]\n\ndef nested_write_struct(i: Int) -> Int:\n    requires i >= 0 and i < 2\n    ensures result == 5\n    xs = [Bag([1, 2]), Bag([3, 4])]\n    xs[i].items[1] = 5\n    return xs[i].items[1]\n\ndef nested_write_two_const(i: Int) -> Int:\n    requires i >= 0 and i < 2\n    ensures result == 7\n    xs = [[1, 2], [3, 4]]\n    xs[i][0] = 5\n    xs[i][0] = 7\n    return xs[i][0]\n\ndef nested_write_two(i: Int, j: Int) -> Int:\n    requires i >= 0 and i < 2 and j >= 0 and j < 2\n    ensures result == 7\n    xs = [[1, 2], [3, 4]]\n    xs[i][j] = 5\n    xs[i][j] = 7\n    return xs[i][j]\n\ndef nested_write_three(i: Int, j: Int) -> Int:\n    requires i >= 0 and i < 2 and j >= 0 and j < 2\n    ensures result == 9\n    xs = [[1, 2], [3, 4]]\n    xs[i][j] = 5\n    xs[i][j] = 7\n    xs[i][j] = 9\n    return xs[i][j]\n\ndef nested_write_two_wrong(i: Int, j: Int) -> Int:\n    requires i >= 0 and i < 2 and j >= 0 and j < 2\n    ensures result == 5\n    xs = [[1, 2], [3, 4]]\n    xs[i][j] = 5\n    xs[i][j] = 7\n    return xs[i][j]\n\ndef nested_write_distinct_inner(i: Int, j: Int, k: Int) -> Int:\n    requires i >= 0 and i < 2 and j >= 0 and j < 2 and k >= 0 and k < 2 and j != k\n    ensures result == 5\n    xs = [[1, 2], [3, 4]]\n    xs[i][j] = 5\n    xs[i][k] = 7\n    return xs[i][j]\n\ndef nested_write_may_alias_inner(i: Int, j: Int, k: Int) -> Int:\n    requires i >= 0 and i < 2 and j >= 0 and j < 2 and k >= 0 and k < 2\n    ensures result == 5\n    xs = [[1, 2], [3, 4]]\n    xs[i][j] = 5\n    xs[i][k] = 7\n    return xs[i][j]\n\ndef nested_write_depth3(i: Int, j: Int, k: Int) -> Int:\n    requires i >= 0 and i < 2 and j >= 0 and j < 2 and k >= 0 and k < 2\n    ensures result == 7\n    xs = [[[1, 2], [3, 4]], [[5, 6], [7, 8]]]\n    xs[i][j][k] = 7\n    return xs[i][j][k]\n\ndef nested_write_wrong(i: Int) -> Int:\n    requires i >= 0 and i < 2\n    ensures result == 5\n    xs = [[1, 2], [3, 4]]\n    xs[i][0] = 5\n    return xs[1][0]\n\ndef nested_write_shape_change(i: Int) -> Int:\n    requires i >= 0 and i < 2\n    ensures result == 4\n    xs = [[[1]], [[2]]]\n    xs[i][0] = [3, 4]\n    return xs[i][0][1]\n\ndef nested_write_shape_change_wrong(i: Int) -> Int:\n    requires i >= 0 and i < 2\n    ensures result == 5\n    xs = [[[1]], [[2]]]\n    xs[i][0] = [3, 4]\n    return xs[i][0][1]\n\ndef nested_write_shape_shorter(i: Int) -> Int:\n    requires i >= 0 and i < 2\n    ensures result == 5\n    xs = [[[1, 2]], [[3, 4]]]\n    xs[i][0] = [5]\n    return xs[i][0][0]\n\ndef nested_write_shape_outer(i: Int) -> Int:\n    requires i >= 0 and i < 2\n    ensures result == 4\n    xs = [[1], [2]]\n    xs[i] = [3, 4]\n    return xs[i][1]\n\ndef nested_write_shape_struct(i: Int) -> Int:\n    requires i >= 0 and i < 2\n    ensures result == 4\n    xs = [Bag([1]), Bag([2])]\n    xs[i] = Bag([3, 4])\n    return xs[i].items[1]\n\ndef main():\n    return\n",
         );
         for function in [
             "nested_write",
@@ -11122,6 +11090,10 @@ mod tests {
             "nested_write_three",
             "nested_write_distinct_inner",
             "nested_write_depth3",
+            "nested_write_shape_change",
+            "nested_write_shape_shorter",
+            "nested_write_shape_outer",
+            "nested_write_shape_struct",
         ] {
             assert_eq!(
                 clause(&report, function).verdict,
@@ -11133,19 +11105,12 @@ mod tests {
             "nested_write_two_wrong",
             "nested_write_may_alias_inner",
             "nested_write_wrong",
+            "nested_write_shape_change_wrong",
         ] {
             assert_eq!(
                 clause(&report, function).verdict,
                 Verdict::Failed,
                 "{function} should have a counterexample"
-            );
-        }
-        for function in ["nested_write_shape_change"] {
-            let unknown = clause(&report, function);
-            assert_eq!(unknown.verdict, Verdict::Unknown);
-            assert_eq!(
-                unknown.provenance.unknown_causes,
-                vec![UnknownCause::OutOfFragment]
             );
         }
     }

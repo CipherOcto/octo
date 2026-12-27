@@ -11,5 +11,9 @@ nested_write_distinct_inner: ensures `result == 5`: proved
 nested_write_may_alias_inner: ensures `result == 5`: failed
 nested_write_depth3: ensures `result == 7`: proved
 nested_write_wrong: ensures `result == 5`: failed
-nested_write_shape_change: ensures `result == 4`: unknown
-summary: 10 proved, 3 failed, 1 unknown
+nested_write_shape_change: ensures `result == 4`: proved
+nested_write_shape_change_wrong: ensures `result == 5`: failed
+nested_write_shape_shorter: ensures `result == 5`: proved
+nested_write_shape_outer: ensures `result == 4`: proved
+nested_write_shape_struct: ensures `result == 4`: proved
+summary: 14 proved, 4 failed, 0 unknown

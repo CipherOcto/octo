@@ -11550,3 +11550,48 @@ Solution implemented in the driver/compiler:
   `git diff --check`, `octo-dev audit`, `octo-dev counts --check`,
   `octo-dev refresh --check`, `cargo test --workspace`, and
   `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).
+
+## D248 — Proof-lite shape-changing nested literal-list symbolic writes — 2026-12-27 — accepted
+
+- **Slice scope:** Epic 9 S2 continuation following D247. Symbolic-index
+  writes into literal-backed nested lists now accept shape-changing
+  replacements (for example replacing a nested list with a longer or shorter
+  list, replacing an outer element with a different-length list, or replacing
+  a struct element whose list field changes length) when old and updated slot
+  shapes are ragged-compatible. Equal-shape slots keep the D231 fresh-literal
+  representation; differing shapes build each slot with `fresh_literal_union`
+  under the same conditional old/new equalities. No CLI, report-format,
+  language, runtime, or codegen change.
+- **Semantics and soundness:** the ragged union shape (D242) represents both
+  alternatives with a shared widest shape: the write condition constrains the
+  slot to the updated value while its negation constrains it to the old value,
+  including conditional lengths and element leaves. Because the conditions
+  partition the symbolic index and ragged compatibility is checked before
+  committing facts, each slot is exact for the selected branch and shorter
+  branches only constrain their common prefix through the conditional length
+  equality. Incompatible kinds, non-selectable updated values, and trapping
+  out-of-bounds write targets still stay out of fragment.
+- **Implementation:** `crates/compiler/src/prove.rs` changes
+  `symbolic_literal_list_store` to validate differing shapes with
+  `merge_literal_shape_ragged`, build changed slots through
+  `fresh_literal_union(&[old, updated])`, and removes the unused strict
+  `merge_literal_shape` helper.
+- **Tests:** extended prove fixture `literal_nested_symbolic_writes` where
+  `nested_write_shape_change` now proves and added
+  `nested_write_shape_change_wrong` (failed), `nested_write_shape_shorter`,
+  `nested_write_shape_outer`, and `nested_write_shape_struct` (proved):
+  14 proved, 4 failed, 0 unknown, exit 1. Updated unit test
+  `models_nested_symbolic_index_writes_into_literal_lists`. Derived counts are
+  unchanged: 251 compiler unit tests, 183 UI cases, 59 run cases, 73 oracle
+  cases, 41 trace cases, 229 prove cases, 32 wasm C exports.
+- **Canonical docs:** `docs/design.md` records shape-changing nested
+  literal-list symbolic writes (D248); `docs/forward-design.md` updates Epic 9
+  current state, S2 staging, and recorded gaps; `docs/plan.md` adds the D248
+  milestone row and range; `docs/handover.md` updates current state, suite
+  version, proof-lite pitfalls, next-slice wording, and counts block;
+  `AGENTS.md` records the invariant/status; `README.md` updates the decision
+  range; counts in `crates/devtool/tests/devtool.rs` stay unchanged.
+- **Verification (measured 2026-12-27):** `cargo fmt --all -- --check`,
+  `git diff --check`, `octo-dev audit`, `octo-dev counts --check`,
+  `octo-dev refresh --check`, `cargo test --workspace`, and
+  `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).

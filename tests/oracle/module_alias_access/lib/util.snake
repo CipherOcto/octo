@@ -1,0 +1,27 @@
+module util
+import prelude
+
+pub const OFFSET: Int = 5
+
+pub struct Point:
+    x: Int
+    y: Int
+
+pub enum Color:
+    Red
+    Rgb(Int, Int, Int)
+
+pub def Point.origin() -> Point:
+    return Point(0, 0)
+
+pub def Point.shift(self: ref Point, dx: Int) -> Point:
+    return Point(self.x + dx, self.y)
+
+pub def add(a: Int, b: Int) -> Int:
+    return a + b
+
+pub def identity[T](x: T) -> T:
+    return x
+
+def private_value() -> Int:
+    return 99

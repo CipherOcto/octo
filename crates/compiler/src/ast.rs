@@ -56,6 +56,8 @@ pub struct ExternFunction {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ImportDecl {
     pub target: ImportTarget,
+    /// Optional module qualifier binding from `import ... as alias` (D131).
+    pub alias: Option<String>,
     pub span: Span,
 }
 

@@ -64,11 +64,11 @@ fn counts_prints_derived_facts() {
     assert!(output.stderr.is_empty());
     let stdout = String::from_utf8_lossy(&output.stdout);
     for line in [
-        "compiler unit tests: 131",
-        "UI cases: 154",
-        "run cases: 47",
-        "oracle cases: 60",
-        "trace cases: 33",
+        "compiler unit tests: 134",
+        "UI cases: 157",
+        "run cases: 48",
+        "oracle cases: 61",
+        "trace cases: 34",
         "prove cases: 108",
         "wasm C exports: 32",
     ] {
@@ -132,6 +132,21 @@ functions:
   def Box.get[T](self: ref Box[T]) -> T
   def make_pair[T](x: T, y: T) -> Pair[T, T]
   def keep[T](m: Maybe[T], fallback: T) -> T
+  def main()
+";
+    assert_eq!(String::from_utf8_lossy(&output.stdout), expected);
+
+    let output = dev()
+        .args(["outline", "tests/run/module_alias_access/input.snake"])
+        .output()
+        .expect("outline starts");
+    assert_success_no_stderr(&output, "outline");
+    let expected = "\
+file: tests/run/module_alias_access/input.snake
+module: app
+imports:
+  \"lib/util.snake\" as util
+functions:
   def main()
 ";
     assert_eq!(String::from_utf8_lossy(&output.stdout), expected);

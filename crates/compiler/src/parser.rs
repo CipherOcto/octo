@@ -228,8 +228,30 @@ impl<'a> Parser<'a> {
                     .with_hint("write `import \"relative/path.snake\"` or `import prelude`"));
             }
         };
+        let alias = match &self.peek().kind {
+            TokenKind::Ident(name) if name == "as" => {
+                self.bump();
+                let (alias, alias_span) = self
+                    .expect_ident("module alias after `as`")
+                    .map_err(|d| d.with_hint("write `import \"relative/path.snake\" as alias`"))?;
+                if alias == "as" {
+                    return Err(Diagnostic::new(
+                        crate::diag::Code::Syntax,
+                        alias_span,
+                        "module alias cannot be `as`",
+                    )
+                    .with_hint("choose a distinct module qualifier name"));
+                }
+                Some(alias)
+            }
+            _ => None,
+        };
         self.expect_kind(TokenKind::Newline, "newline after import")?;
-        Ok(ImportDecl { target, span })
+        Ok(ImportDecl {
+            target,
+            alias,
+            span,
+        })
     }
 
     fn parse_const(&mut self) -> Result<ConstDecl, Diagnostic> {
@@ -1978,6 +2000,27 @@ mod tests {
         }
         assert_eq!(program.tests.len(), 1);
         assert_eq!(program.tests[0].name, "works");
+    }
+
+    #[test]
+    fn parses_import_aliases_and_rejects_malformed_alias() {
+        let program = parse_str(
+            "import \"lib/math.snake\" as math\nimport prelude as p\n\ndef main():\n    return\n",
+        )
+        .unwrap();
+        assert_eq!(program.imports.len(), 2);
+        assert_eq!(program.imports[0].alias.as_deref(), Some("math"));
+        assert_eq!(program.imports[1].alias.as_deref(), Some("p"));
+
+        let err =
+            parse_str("import \"lib/math.snake\" as\n\ndef main():\n    return\n").unwrap_err();
+        assert_eq!(err.code, Code::Syntax);
+        assert!(err.message.contains("expected module alias after `as`"));
+
+        let err =
+            parse_str("import \"lib/math.snake\" as as\n\ndef main():\n    return\n").unwrap_err();
+        assert_eq!(err.code, Code::Syntax);
+        assert!(err.message.contains("module alias cannot be `as`"));
     }
 
     #[test]

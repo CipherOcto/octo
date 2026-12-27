@@ -466,15 +466,17 @@ impl Loader {
                 }
             };
             let target_name = self.modules[target_index].name.clone();
+            let alias = import.alias.clone();
             if !self.modules[module_index]
                 .imports
                 .iter()
-                .any(|edge| edge.module == target_name)
+                .any(|edge| edge.module == target_name && edge.alias == alias)
             {
                 self.modules[module_index]
                     .imports
                     .push(resolve::ModuleImport {
                         module: target_name,
+                        alias,
                         span: import.span,
                     });
             }

@@ -122,7 +122,22 @@ def main():
   extern declarations, plus sorted direct imports) with a versioned
   deterministic fingerprint; interfaces exclude private declarations, tests,
   and synthetic monomorphized items and are not yet consumed by linking or
-  caches (D129). Missing
+  caches (D129). Imports may bind a qualifier alias with
+  `import "relative/path.snake" as alias` or `import prelude as alias` (D131):
+  the alias occupies the importing module's top-level namespace while the
+  import keeps its existing unqualified public-name behavior (so user type
+  names in annotations and match patterns remain unqualified/program-global).
+  Qualified access resolves only public members of the aliased module:
+  `alias.func(...)` (including generic/type arguments), `alias.CONST`,
+  `alias.Struct(...)`, `alias.Struct.assoc(...)`, `alias.Enum.Variant(...)`,
+  `alias.Enum.Unit`, and `alias.Enum.assoc(...)`, lowering to ordinary HIR
+  calls/variants/literals; local variables and parameters shadow aliases,
+  aliases used as values are `E0003`, missing or private qualified members are
+  `E0003`, malformed aliases are `E0001`, and alias collisions with
+  declarations/imports/other aliases/reserved or user type names are `E0008`.
+  Alias-only imports, qualified type annotations, qualified `parallel_map`
+  worker names, qualified `module.name` syntax, re-exports/globs, and
+  field-level visibility are not part of D131. Missing
   files, cycles, empty/absolute paths, duplicate/reserved module names, and
   other import errors are `E0008` (D014, D109).
 - No exceptions. `return`, `break`, and `continue` are the only non-local

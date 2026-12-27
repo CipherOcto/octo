@@ -912,6 +912,7 @@ mod tests {
                 .iter()
                 .map(|module| ModuleImport {
                     module: (*module).to_string(),
+                    alias: None,
                     span: crate::diag::Span::with_source(source_id, 1, 1),
                 })
                 .collect(),

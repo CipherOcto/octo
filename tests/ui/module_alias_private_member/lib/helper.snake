@@ -1,0 +1,4 @@
+module helper
+
+def secret() -> Int:
+    return 1

@@ -1,0 +1,6 @@
+module app
+import "lib/helper.snake" as helper
+
+def main():
+    value = helper
+    print(value)

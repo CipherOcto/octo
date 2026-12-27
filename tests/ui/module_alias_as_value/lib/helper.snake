@@ -1,0 +1,3 @@
+module helper
+
+pub const VALUE: Int = 1

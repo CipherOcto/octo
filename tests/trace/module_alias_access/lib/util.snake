@@ -1,0 +1,7 @@
+module util
+import prelude
+
+pub const OFFSET: Int = 5
+
+pub def add(a: Int, b: Int) -> Int:
+    return a + b

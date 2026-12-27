@@ -6024,3 +6024,72 @@ Solution implemented in the driver/compiler:
   `git diff --check`, `snake-dev audit`, `snake-dev counts --check`,
   `snake-dev refresh --check`, `cargo test --workspace`, and
   `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).
+
+
+## D131 — Qualified module access with import aliases — 2026-12-26 — accepted
+
+- **Slice scope:** implement Epic 7 S3: add explicit module qualifier aliases
+  via `import "relative/path.snake" as alias` and `import prelude as alias`,
+  and resolve qualified access to public members of the aliased module without
+  changing program-global user type identity, import transitivity, or the
+  downstream pipeline. Syntax is parsed into `ImportDecl::alias` /
+  `ModuleImport::alias`; the alias is a resolver-only qualifier and lowers to
+  ordinary HIR calls, literals, constructors, variants, and associated calls,
+  so borrow, owner lowering, MIR, LLVM, interpreter, proof-lite, and snapshots
+  do not gain new paths.
+- **Resolution and semantics:** an aliased import keeps the existing
+  unqualified public-name import in addition to binding the qualifier, so
+  public type names remain usable unqualified in annotations and match
+  patterns. The alias shares the importing module's top-level namespace and
+  collides (`E0008`, `Code::Import`) with local/extern declarations, imported
+  names, other aliases, reserved names, `prelude`, and user type names.
+  Malformed or missing aliases are `E0001` (`Code::Syntax`); local variables
+  and parameters shadow aliases; using an alias as a value is `E0003`
+  (`Code::Name`). Qualified resolution consults per-module public export
+  tables for top-level functions, constants, and types plus existing
+  module-scoped associated-function/variant tables: `alias.func(...)`
+  (including generic and explicit type arguments), `alias.CONST`,
+  `alias.Struct(...)`, `alias.Struct.assoc(...)`, `alias.Enum.Variant(...)`,
+  `alias.Enum.Unit`, and `alias.Enum.assoc(...)`. Missing qualified members
+  and private declarations are `E0003` with distinct diagnostics; alias
+  qualifiers on types validate membership/publicness before delegating to the
+  existing constructor or variant resolution. Deferred without a new decision
+  and tests: alias-only imports, qualified type annotations, qualified
+  `parallel_map` worker names, `module.name` syntax, re-exports/globs,
+  field-level visibility, and aliased type identity.
+- **Implementation:** `crates/compiler/src/ast.rs` adds `ImportDecl::alias`;
+  `parser.rs` parses the contextual `as` alias and rejects malformed/`as`
+  aliases; `lib.rs` propagates aliases on import edges; `resolve.rs` adds
+  `ModuleImport::alias`, alias namespace/collision checks, per-module
+  `ModuleExports` public tables, alias-qualified field/method/call resolution,
+  shadowing, and diagnostics; `interface.rs` test helper records `alias:
+  None`; `devtool` outline renders `path as alias`/`prelude as alias`.
+- **Tests (measured 2026-12-26):** parser unit test
+  `parses_import_aliases_and_rejects_malformed_alias` (alias parsing plus
+  malformed/`as` rejection); resolver unit tests
+  `resolves_qualified_module_alias_members` (const, function, generic call,
+  struct constructor/method/associated function, enum variant/unit variant,
+  unqualified public import compatibility, local shadowing) and
+  `diagnoses_invalid_qualified_module_alias_access` (private member, missing
+  member, alias-as-value, enum constructor error, alias collision); `snake-dev`
+  outline test covers alias import rendering; formatter fixture sweep covers
+  the new alias fixtures. Added run fixture `tests/run/module_alias_access`,
+  oracle fixture `tests/oracle/module_alias_access`, trace fixture
+  `tests/trace/module_alias_access`, and UI fixtures
+  `tests/ui/module_alias_private_member`,
+  `tests/ui/module_alias_missing_member`, and
+  `tests/ui/module_alias_as_value`. Derived counts are 134 compiler unit
+  tests, 157 UI cases, 48 run cases, 61 oracle cases, 34 trace cases, 108
+  prove cases, and 32 wasm C exports. No IR snapshot changes.
+- **Canonical docs:** `docs/design.md` records alias syntax, qualified access,
+  diagnostics, and explicit deferrals under module semantics;
+  `docs/forward-design.md` updates only the Epic 7 current-state line;
+  `docs/plan.md` adds the D131 milestone row, updates the range, and updates
+  roadmap step 2; `docs/handover.md` updates current state, counts block,
+  pitfalls, and next-slice wording; `AGENTS.md` records the alias invariant
+  and status list; `README.md` mentions module qualifier aliases and updates
+  the decision range.
+- **Verification (measured 2026-12-26):** `cargo fmt --all -- --check`,
+  `git diff --check`, `snake-dev audit`, `snake-dev counts --check`,
+  `snake-dev refresh --check`, `cargo test --workspace`, and
+  `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).

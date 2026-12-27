@@ -24,8 +24,9 @@ forward-engineering design document and role extension (D125), generic
 user structs/enums with concrete monomorphized instances (D126), and generic
 operator methods over the forward/reverse/unary/in-place families (D127),
 and custom indexing read/simple-assignment methods (D128), and the canonical
-in-memory module interface/fingerprint foundation (D129), and the derived
-typed CFG analysis view over structured MIR (D130).
+in-memory module interface/fingerprint foundation (D129), the derived
+typed CFG analysis view over structured MIR (D130), and qualified module
+access with import aliases (D131).
 
 The canonical pipeline is:
 
@@ -39,7 +40,7 @@ source(s) + imports/prelude (+ extern "C" declarations / export "C" defs)
 typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
 ```
 
-Measured on the current host (2026-12-26, current D130 suite):
+Measured on the current host (2026-12-26, current D131 suite):
 `cargo test --workspace` passes, `cargo fmt --all -- --check` is clean,
 `snake-dev audit`, `counts --check`, and `refresh --check` are clean, and the
 Clang matrix is green on Clang 19.1.7, 20.1.8, and 23.1.9 (see
@@ -59,11 +60,11 @@ the block by hand. `snake-dev audit` fails when it is stale.
 <!-- snake-dev counts begin -->
 | fact | count |
 |---|---|
-| compiler unit tests | 131 |
-| UI cases | 154 |
-| run cases | 47 |
-| oracle cases | 60 |
-| trace cases | 33 |
+| compiler unit tests | 134 |
+| UI cases | 157 |
+| run cases | 48 |
+| oracle cases | 61 |
+| trace cases | 34 |
 | prove cases | 108 |
 | wasm C exports | 32 |
 <!-- snake-dev counts end -->
@@ -157,6 +158,19 @@ are recorded in `docs/benchmarks.md`; matrix details are in
   are rejected. Keep protocol diagnostics (`E0004`) and the resolver tests/
   fixtures in sync; do not add custom-index place chains or custom indexing on
   built-in types without a new decision/tests.
+- **Module import aliases (D131):** `import "path" as alias` and
+  `import prelude as alias` bind a module qualifier in the importing module's
+  top-level namespace while preserving the existing unqualified public-name
+  imports (user type names stay program-global and unqualified in annotations/
+  patterns). Aliases collide with declarations/imports/other aliases/reserved
+  or user type names (`E0008`); malformed aliases are `E0001`; locals shadow
+  aliases; alias-as-value, missing members, and private members are `E0003`.
+  Qualified lookup covers public top-level functions (including generic calls),
+  constants, struct constructors, enum variants/unit variants, and associated
+  functions, lowering to ordinary HIR calls/variants/literals with no new
+  resolver/HIR/MIR/codegen path. Keep alias-only imports, qualified type
+  annotations, qualified `parallel_map` workers, `module.name` syntax,
+  re-exports/globs, and field visibility deferred without a new decision.
 - **Module interfaces (D129):** resolution builds a canonical `ModuleInterface`
   per source module before monomorphization and attaches them to
   `Program::interfaces`; `crates/compiler/src/interface.rs` owns item ordering
@@ -487,11 +501,11 @@ are recorded in `docs/benchmarks.md`; matrix details are in
 
 ## Immediate next slice
 
-D130 is the latest recorded slice; no further implementation slice is active.
+D131 is the latest recorded slice; no further implementation slice is active.
 Choose the next slice from the forward roadmap in `docs/plan.md`, using the
 researched staging and acceptance criteria in `docs/forward-design.md` as
 design input (for example the remaining generic traits/bounds slice or
-another gated epic), record a new decision (D131+) covering
+another gated epic), record a new decision (D132+) covering
 syntax/semantics, tests, and measurements before implementation, then update
 the affected canonical documents and run the full gate. Keep deferred lists
 and per-decision rationale in `docs/plan.md` and `docs/decisions.md`; do not

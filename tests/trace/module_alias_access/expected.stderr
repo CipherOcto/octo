@@ -1,0 +1,5 @@
+call main() | locals: (none)
+  call add(5, 7) | locals: a=5, b=7
+  return 12 | locals: a=5, b=7
+print 12
+return | locals: (none)

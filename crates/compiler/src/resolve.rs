@@ -109,6 +109,8 @@ fn is_rust_keyword(name: &str) -> bool {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ModuleImport {
     pub module: String,
+    /// Optional qualifier alias from `import ... as alias` (D131).
+    pub alias: Option<String>,
     pub span: Span,
 }
 
@@ -692,6 +694,15 @@ struct TypeInfo {
     public: bool,
 }
 
+/// Public top-level exports of one module for qualified `alias.member` access (D131).
+#[derive(Default)]
+struct ModuleExports {
+    functions: HashMap<String, FunctionId>,
+    constants: HashMap<String, hir::ConstValue>,
+    types: HashMap<String, TypeKind>,
+    private: HashSet<String>,
+}
+
 #[derive(Clone, Copy)]
 enum VisKind {
     Struct,
@@ -699,6 +710,7 @@ enum VisKind {
     Function(FunctionId),
     Const(usize),
     Extern,
+    Module,
 }
 
 /// Resolve names and check types across one or more modules, returning a
@@ -1272,6 +1284,7 @@ pub fn resolve_modules(
             }
         }
     }
+    let mut module_aliases: Vec<HashMap<String, usize>> = vec![HashMap::new(); module_count];
     for module_idx in 0..module_count {
         let mut imported_modules: HashSet<usize> = HashSet::new();
         for edge in &modules[module_idx].imports {
@@ -1286,6 +1299,26 @@ pub fn resolve_modules(
                 );
                 continue;
             };
+            if let Some(alias) = &edge.alias {
+                let conflicts = reserved.contains(alias.as_str())
+                    || alias == "prelude"
+                    || type_info.contains_key(alias)
+                    || visible_names[module_idx].contains_key(alias)
+                    || module_aliases[module_idx].contains_key(alias);
+                if conflicts {
+                    diags.push(
+                        Diagnostic::new(
+                            Code::Import,
+                            edge.span,
+                            format!("module alias `{alias}` conflicts with another declaration"),
+                        )
+                        .with_hint("rename the module alias to a distinct identifier"),
+                    );
+                } else {
+                    module_aliases[module_idx].insert(alias.clone(), target_idx);
+                    visible_names[module_idx].insert(alias.clone(), VisKind::Module);
+                }
+            }
             if !imported_modules.insert(target_idx) {
                 continue;
             }
@@ -1376,6 +1409,7 @@ pub fn resolve_modules(
                     scope.constants.insert(name.clone(), *index);
                 }
                 VisKind::Extern => {}
+                VisKind::Module => {}
             }
         }
         scopes.push(scope);
@@ -1961,6 +1995,47 @@ pub fn resolve_modules(
         }
     }
 
+    let mut module_exports: Vec<ModuleExports> = (0..module_count)
+        .map(|_| ModuleExports::default())
+        .collect();
+    for (name, info) in &type_info {
+        if info.public {
+            module_exports[info.module]
+                .types
+                .insert(name.clone(), info.kind);
+        } else {
+            module_exports[info.module].private.insert(name.clone());
+        }
+    }
+    for (index, &(decl, module_idx)) in all_consts.iter().enumerate() {
+        if !accepted_consts[index] {
+            continue;
+        }
+        if decl.visible {
+            if let Some(value) = &evaluated_consts[index] {
+                module_exports[module_idx]
+                    .constants
+                    .insert(decl.name.clone(), value.clone());
+            }
+        } else {
+            module_exports[module_idx].private.insert(decl.name.clone());
+        }
+    }
+    for (index, &(function, module_idx)) in all_functions.iter().enumerate() {
+        if !accepted_functions[index] || function.method_of.is_some() {
+            continue;
+        }
+        if function.visible {
+            module_exports[module_idx]
+                .functions
+                .insert(function.name.clone(), index as FunctionId);
+        } else {
+            module_exports[module_idx]
+                .private
+                .insert(function.name.clone());
+        }
+    }
+
     for (module_idx, module) in modules.iter().enumerate() {
         if module_idx == entry_module {
             continue;
@@ -2066,6 +2141,8 @@ pub fn resolve_modules(
             enum_names: &scope.enum_names,
             type_arities: &type_arities,
             constants: &resolved_constants[module_idx],
+            module_aliases: &module_aliases[module_idx],
+            module_exports: &module_exports,
             type_params: type_params_map,
             in_ensures: false,
             has_result: false,
@@ -2249,6 +2326,8 @@ pub fn resolve_modules(
             enum_names: &entry_scope.enum_names,
             type_arities: &type_arities,
             constants: &resolved_constants[entry_module],
+            module_aliases: &module_aliases[entry_module],
+            module_exports: &module_exports,
             type_params: HashMap::new(),
             in_ensures: false,
             has_result: false,
@@ -2395,6 +2474,8 @@ struct FnCtx<'a> {
     enum_names: &'a HashSet<String>,
     type_arities: &'a HashMap<String, usize>,
     constants: &'a HashMap<String, hir::ConstValue>,
+    module_aliases: &'a HashMap<String, usize>,
+    module_exports: &'a [ModuleExports],
     type_params: HashMap<String, Ty>,
     in_ensures: bool,
     has_result: bool,
@@ -2437,6 +2518,43 @@ impl<'a> FnCtx<'a> {
             }
         }
         None
+    }
+
+    /// Resolve a module alias qualifier, respecting local-variable shadowing (D131).
+    fn alias_target(&self, expr: &Expr) -> Option<(String, usize)> {
+        if let Expr::Ident(name, _) = expr
+            && self.lookup(name).is_none()
+            && let Some(&target) = self.module_aliases.get(name)
+        {
+            return Some((name.clone(), target));
+        }
+        None
+    }
+
+    fn emit_alias_member_diag(&mut self, alias: &str, member: &str, target: usize, span: Span) {
+        let message = if self.module_exports[target].private.contains(member) {
+            format!(
+                "member `{member}` is private and cannot be accessed through module alias `{alias}`"
+            )
+        } else {
+            format!("module alias `{alias}` has no member `{member}`")
+        };
+        let hint = if self.module_exports[target].private.contains(member) {
+            "mark the declaration `pub` in the imported module or move the use into that module"
+        } else {
+            "only public functions, constants, and types of the imported module are accessible as `alias.name`"
+        };
+        self.diags
+            .push(Diagnostic::new(Code::Name, span, message).with_hint(hint));
+    }
+
+    fn const_literal(value: &hir::ConstValue, span: Span) -> hir::Expr {
+        let (kind, ty) = match value {
+            hir::ConstValue::Int(value) => (hir::ExprKind::Int(*value), Ty::Int),
+            hir::ConstValue::Bool(value) => (hir::ExprKind::Bool(*value), Ty::Bool),
+            hir::ConstValue::Str(value) => (hir::ExprKind::Str(value.clone()), Ty::Str),
+        };
+        hir::Expr { kind, ty, span }
     }
 
     fn declare(
@@ -3604,16 +3722,19 @@ impl<'a> FnCtx<'a> {
                         span: *span,
                     })
                 } else if let Some(value) = self.constants.get(name) {
-                    let (kind, ty) = match value {
-                        hir::ConstValue::Int(value) => (hir::ExprKind::Int(*value), Ty::Int),
-                        hir::ConstValue::Bool(value) => (hir::ExprKind::Bool(*value), Ty::Bool),
-                        hir::ConstValue::Str(value) => (hir::ExprKind::Str(value.clone()), Ty::Str),
-                    };
-                    Some(hir::Expr {
-                        kind,
-                        ty,
-                        span: *span,
-                    })
+                    Some(Self::const_literal(value, *span))
+                } else if self.module_aliases.contains_key(name) {
+                    self.diags.push(
+                        Diagnostic::new(
+                            Code::Name,
+                            *span,
+                            format!("module alias `{name}` is not a value"),
+                        )
+                        .with_hint(format!(
+                            "access a public member as `{name}.name` or `{name}.Type(...)`"
+                        )),
+                    );
+                    None
                 } else if name == "None" {
                     match expected {
                         Some(Ty::Option(inner)) => Some(hir::Expr {
@@ -4129,6 +4250,66 @@ impl<'a> FnCtx<'a> {
         span: Span,
         expected: Option<&Ty>,
     ) -> Option<hir::Expr> {
+        // Qualified member access through a module alias (D131).
+        if let Expr::Field {
+            base: inner_base,
+            field: type_name,
+            span: type_span,
+            ..
+        } = base
+            && let Some((alias, target)) = self.alias_target(inner_base)
+        {
+            if let Some(kind) = self.module_exports[target].types.get(type_name).copied() {
+                if kind == TypeKind::Enum {
+                    let receiver = Expr::Ident(type_name.clone(), *type_span);
+                    return self.resolve_field(&receiver, field, field_span, span, expected);
+                }
+                self.diags.push(
+                    Diagnostic::new(
+                        Code::Type,
+                        field_span,
+                        format!(
+                            "cannot access member `{field}` on type `{type_name}` through module alias `{alias}`"
+                        ),
+                    )
+                    .with_hint(format!(
+                        "construct a `{type_name}` value first; associated functions are called as `{alias}.{type_name}.name(...)`"
+                    )),
+                );
+                return None;
+            }
+            self.emit_alias_member_diag(&alias, type_name, target, *type_span);
+            return None;
+        }
+        if let Some((alias, target)) = self.alias_target(base) {
+            if let Some(value) = self.module_exports[target].constants.get(field) {
+                return Some(Self::const_literal(value, span));
+            }
+            if self.module_exports[target].types.contains_key(field) {
+                self.diags.push(
+                    Diagnostic::new(
+                        Code::Type,
+                        field_span,
+                        format!("`{alias}.{field}` is a type, not a value"),
+                    )
+                    .with_hint(format!("construct it with `{alias}.{field}(...)`")),
+                );
+                return None;
+            }
+            if self.module_exports[target].functions.contains_key(field) {
+                self.diags.push(
+                    Diagnostic::new(
+                        Code::Name,
+                        field_span,
+                        format!("`{alias}.{field}` is a function, not a value"),
+                    )
+                    .with_hint(format!("call it with `{alias}.{field}(...)`")),
+                );
+                return None;
+            }
+            self.emit_alias_member_diag(&alias, field, target, field_span);
+            return None;
+        }
         // Unit enum variant construction: `Enum.Variant`.
         if let Expr::Ident(name, _) = base
             && self.lookup(name).is_none()
@@ -6251,6 +6432,82 @@ impl<'a> FnCtx<'a> {
         span: Span,
         expected: Option<&Ty>,
     ) -> Option<hir::Expr> {
+        // Qualified call or constructor through a module alias (D131).
+        if let Expr::Field {
+            base: inner_base,
+            field: type_name,
+            span: type_span,
+            ..
+        } = receiver
+            && let Some((alias, target)) = self.alias_target(inner_base)
+        {
+            if self.module_exports[target].types.contains_key(type_name) {
+                let type_receiver = Expr::Ident(type_name.clone(), *type_span);
+                return self.resolve_method_call(
+                    &type_receiver,
+                    method,
+                    method_span,
+                    type_args,
+                    args,
+                    span,
+                    expected,
+                );
+            }
+            self.emit_alias_member_diag(&alias, type_name, target, *type_span);
+            return None;
+        }
+        if let Some((alias, target)) = self.alias_target(receiver) {
+            if self.module_exports[target].functions.contains_key(method) {
+                let call = ast::Call {
+                    callee: method.to_string(),
+                    callee_span: method_span,
+                    type_args: type_args.to_vec(),
+                    args: args.to_vec(),
+                    span,
+                };
+                return self.resolve_call(&call, expected);
+            }
+            if let Some(kind) = self.module_exports[target].types.get(method).copied() {
+                match kind {
+                    TypeKind::Struct => {
+                        let call = ast::Call {
+                            callee: method.to_string(),
+                            callee_span: method_span,
+                            type_args: type_args.to_vec(),
+                            args: args.to_vec(),
+                            span,
+                        };
+                        return self.resolve_call(&call, expected);
+                    }
+                    TypeKind::Enum => {
+                        self.diags.push(
+                            Diagnostic::new(
+                                Code::Type,
+                                method_span,
+                                format!(
+                                    "enum `{method}` must be constructed through a variant, e.g. `{alias}.{method}.Variant(...)`"
+                                ),
+                            )
+                            .with_hint("construct a value with `alias.Enum.Variant(...)`"),
+                        );
+                        return None;
+                    }
+                }
+            }
+            if self.module_exports[target].constants.contains_key(method) {
+                self.diags.push(
+                    Diagnostic::new(
+                        Code::Type,
+                        method_span,
+                        format!("`{alias}.{method}` is a constant, not a function"),
+                    )
+                    .with_hint("write the constant name without parentheses"),
+                );
+                return None;
+            }
+            self.emit_alias_member_diag(&alias, method, target, method_span);
+            return None;
+        }
         // Qualified enum variant construction: `Enum.Variant(args)`.
         if let Expr::Ident(name, _) = receiver
             && self.lookup(name).is_none()
@@ -8720,6 +8977,148 @@ mod tests {
         let tokens = lexer::lex(source).unwrap_or_else(|e| panic!("lex failed: {e:?}"));
         let program = parser::parse(&tokens).unwrap_or_else(|e| panic!("parse failed: {e:?}"));
         resolve(&program, &["<test>".to_string()])
+    }
+
+    fn resolve_alias_modules(
+        app: &str,
+        util: &str,
+        alias: &str,
+    ) -> Result<hir::Program, Vec<Diagnostic>> {
+        let parse_source = |source: &str, source_id: u32| {
+            let tokens = lexer::lex_with_source(source, source_id)
+                .unwrap_or_else(|e| panic!("lex failed: {e:?}"));
+            parser::parse(&tokens).unwrap_or_else(|e| panic!("parse failed: {e:?}"))
+        };
+        let modules = vec![
+            ModuleInput {
+                name: "app".to_string(),
+                source: 0,
+                is_entry: true,
+                program: parse_source(app, 0),
+                imports: vec![ModuleImport {
+                    module: "util".to_string(),
+                    alias: Some(alias.to_string()),
+                    span: Span::with_source(0, 1, 1),
+                }],
+            },
+            ModuleInput {
+                name: "util".to_string(),
+                source: 1,
+                is_entry: false,
+                program: parse_source(util, 1),
+                imports: Vec::new(),
+            },
+        ];
+        resolve_modules(
+            &modules,
+            &["app.snake".to_string(), "util.snake".to_string()],
+        )
+    }
+
+    #[test]
+    fn resolves_qualified_module_alias_members() {
+        let util = r#"module util
+pub const BASE: Int = 7
+
+pub struct Pair:
+    a: Int
+    b: Int
+
+pub enum Color:
+    Red
+    Rgb(Int, Int, Int)
+
+pub def Pair.make(a: Int) -> Pair:
+    return Pair(a, a)
+
+pub def Pair.total(self: Pair) -> Int:
+    return self.a + self.b
+
+pub def add(a: Int, b: Int) -> Int:
+    return a + b
+
+pub def id[T](x: T) -> T:
+    return x
+
+def secret() -> Int:
+    return 1
+"#;
+        let app = r#"module app
+import "util.snake" as u
+
+def main():
+    p = u.Pair(1, 2)
+    q = u.Pair.make(3)
+    print(u.BASE + u.add(p.total(), q.total()))
+    print(u.id[Int](9))
+    c = u.Color.Rgb(1, 2, 3)
+    match c:
+        case Color.Red:
+            print(0)
+        case Color.Rgb(r, g, b):
+            print(r + g + b)
+    d = u.Color.Red
+    match d:
+        case Color.Red:
+            print(5)
+        case Color.Rgb(r, g, b):
+            print(r + g + b)
+"#;
+        let hir = resolve_alias_modules(app, util, "u").expect("alias module compiles");
+        assert!(hir.functions.iter().any(|f| f.name == "add"));
+        assert!(hir.functions.iter().any(|f| f.name == "Pair.make"));
+
+        let shadow =
+            "module app\nimport \"util.snake\" as u\n\ndef main():\n    u = 3\n    print(u)\n";
+        resolve_alias_modules(shadow, util, "u").expect("local shadows module alias");
+    }
+
+    #[test]
+    fn diagnoses_invalid_qualified_module_alias_access() {
+        let util = r#"module util
+pub const BASE: Int = 7
+
+pub struct Box:
+    n: Int
+
+pub enum Color:
+    Red
+
+pub def make(n: Int) -> Box:
+    return Box(n)
+
+def secret() -> Int:
+    return 1
+"#;
+        let cases = [
+            (
+                "module app\nimport \"util.snake\" as u\n\ndef main():\n    print(u.secret())\n",
+                "private",
+            ),
+            (
+                "module app\nimport \"util.snake\" as u\n\ndef main():\n    print(u.nope)\n",
+                "has no member",
+            ),
+            (
+                "module app\nimport \"util.snake\" as u\n\ndef main():\n    x = u\n    print(x)\n",
+                "is not a value",
+            ),
+            (
+                "module app\nimport \"util.snake\" as u\n\ndef main():\n    print(u.Color(1))\n",
+                "must be constructed through a variant",
+            ),
+            (
+                "module app\nimport \"util.snake\" as u\nconst u: Int = 1\n\ndef main():\n    print(u.BASE)\n",
+                "conflicts with another declaration",
+            ),
+        ];
+        for (app, message) in cases {
+            let diags = resolve_alias_modules(app, util, "u").unwrap_err();
+            assert!(
+                diags.iter().any(|diag| diag.message.contains(message)),
+                "missing diagnostic containing `{message}` in {diags:?}"
+            );
+        }
     }
 
     #[test]

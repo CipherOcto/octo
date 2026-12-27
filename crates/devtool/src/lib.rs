@@ -466,10 +466,16 @@ fn render_outline(target: &str, program: &ast::Program) -> String {
     if !program.imports.is_empty() {
         out.push_str("imports:\n");
         for import in &program.imports {
+            let alias = match &import.alias {
+                Some(alias) => format!(" as {alias}"),
+                None => String::new(),
+            };
             match &import.target {
-                ast::ImportTarget::Prelude => out.push_str("  prelude\n"),
+                ast::ImportTarget::Prelude => {
+                    out.push_str(&format!("  prelude{alias}\n"));
+                }
                 ast::ImportTarget::File(path) => {
-                    out.push_str(&format!("  {}\n", quote_outline_string(path)));
+                    out.push_str(&format!("  {}{alias}\n", quote_outline_string(path)));
                 }
             }
         }

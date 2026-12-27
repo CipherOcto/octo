@@ -294,8 +294,9 @@ here.
 | Post-M4 | Proof-lite nested fresh-shape list summary transfer | D188 |
 | Post-M4 | Proof-lite nested fresh-shape leaf summary transfer | D189 |
 | Post-M4 | Proof-lite shared synthetic template identity | D190 |
+| Post-M4 | Proof-lite compatible aliasable symbolic writes | D191 |
 
-## Future goals — direction and roadmap (D106–D190)
+## Future goals — direction and roadmap (D106–D191)
 
 Current state and D106 guardrails are recorded in `docs/decisions.md` D106;
 the post-M4 direction review is D107; external surveys and LLVM backend

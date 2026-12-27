@@ -682,7 +682,10 @@ def main():
   while preserving their exact constant/symbolic writes, so nested writes such
   as `xs[i][0] = 5`, multi-key outer writes, and deeper nested writes transfer
   through summaries while mismatched, aliasable, or copy-valued nested
-  postconditions stay `unknown` (D188). Unmapped callee-internal leaf values
+  postconditions stay `unknown` (D188). Compatible aliasable symbolic writes
+  that store the same value (possibly aliasing keys agree) are tracked
+  exactly, while conflicting values or later conflicting updates stay
+  `unknown` (D191). Unmapped callee-internal leaf values
   in nested struct/list summary templates (such as unmodified sibling fields)
   materialize as fresh tainted caller symbols, so exact assigned struct fields
   transfer while dependent sibling facts and copy-valued field writes stay
@@ -694,8 +697,9 @@ def main():
   parameter-backed caller lists when instantiated keys are distinct and
   disjoint by nonzero constants (or all constant) and onto literal caller
   lists when all instantiate to distinct in-range non-negative constants;
-  mixed constant/symbolic keys, duplicate keys, aliasable keys, and
-  non-pristine callers stay out of fragment (D184). Symbolic
+  mixed constant/symbolic keys, duplicate keys, incompatible aliasable keys,
+  and non-pristine callers stay out of fragment (D184); compatible
+  equal-value aliasable keys are tracked (D191). Symbolic
   indices, paths deeper than four steps, per-step indices `>= 256`, base
   indices `>= 4096`, out-of-range literal reads, and recursive/over-budget
   shapes stay out of fragment. `match` on modeled
@@ -770,9 +774,13 @@ def main():
   back exactly for the same `(list, index)` key; a new symbolic key is also
   tracked when its linear index differs from every already-tracked key by a
   nonzero constant, so disjoint constant-offset writes such as `xs[i]` and
-  `xs[i + 1]` compose exactly (D173); encountering an aliasable distinct
-  symbolic write, a constant write after a symbolic write, or a constant read
-  while symbolic writes exist leaves the modeled state (`unknown`), and
+  `xs[i + 1]` compose exactly (D173); a possibly aliasing new key is also
+  tracked when every possibly aliasing existing key stores the same value,
+  and an exact-key overwrite is allowed unless another possibly aliasing key
+  stores a conflicting value (D191); encountering an incompatible aliasable
+  distinct symbolic write, a constant write after a symbolic write, or a
+  constant read while symbolic writes exist leaves the modeled state
+  (`unknown`), and
   symbolic reads at unrelated keys use fresh arbitrary tainted elements whose
   counterexamples stay `unknown` (D142). For a call to a same-program function
   whose parameters are value, immutable `ref`, or `mut ref` parameters and
@@ -869,7 +877,7 @@ def main():
   element paths, unmapped string-origin effects, branching/unknown effects
   beyond the D168 tainted-havoc fallback, and unmodeled return shapes or call
   arguments stay out of fragment
-  (D148/D149/D150/D151/D152/D153/D154/D155/D156/D157/D158/D159/D160/D161/D162/D163/D164/D165/D166/D167/D168/D169/D170/D171/D172/D173/D174/D175/D176/D177/D178/D179/D180/D181/D182/D183/D184/D185/D186/D187/D188/D189/D190). Functions with unmodeled return shapes, unmodeled call arguments,
+  (D148/D149/D150/D151/D152/D153/D154/D155/D156/D157/D158/D159/D160/D161/D162/D163/D164/D165/D166/D167/D168/D169/D170/D171/D172/D173/D174/D175/D176/D177/D178/D179/D180/D181/D182/D183/D184/D185/D186/D187/D188/D189/D190/D191). Functions with unmodeled return shapes, unmodeled call arguments,
   recursive/cyclic summary dependencies, and out-of-fragment calls stay out of
   fragment. Loops without invariants, unmodeled calls,
   non-linear multiplication, other variable or zero `/`/`%` divisors

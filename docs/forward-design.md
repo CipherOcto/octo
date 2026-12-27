@@ -945,10 +945,11 @@ substitution (D185/D186), deterministic arbitrary element reads for
 unwritten elements of freshly modeled nested lists (D187), and nested
 fresh-shape list-template materialization in `mut ref` symbolic summaries
 (D188), nested fresh-shape leaf-template materialization for multi-field
-struct elements (D189), and shared synthetic identity for repeated internal
-leaf variables in one summary template (D190).
+struct elements (D189), shared synthetic identity for repeated internal leaf
+variables in one summary template (D190), and compatible aliasable symbolic
+writes with equal stored values (D191).
 Recorded gaps
-include aliasable/conflicting symbolic list keys, further symbolic-write
+include conflicting aliasable symbolic list keys, further symbolic-write
 composition, deeper paths, other variable/zero
 divisors, unmapped string-origin effects/complex symbolic list
 writes/effectful or interface-backed separate-compilation summaries, loop
@@ -1068,13 +1069,16 @@ is optional and cannot hide diagnostics. Every new fragment rule needs:
   materializes unmapped internal leaf values as fresh tainted caller symbols
   so exact assigned struct fields transfer while sibling facts stay unknown;
   D190 shares one synthetic caller symbol per internal leaf variable within a
-  template so copied/expression-derived field equalities prove;
+  template so copied/expression-derived field equalities prove; D191 tracks
+  possibly aliasing symbolic write keys when their stored values agree and
+  keeps conflicting values/updates unknown;
   D141 adds bounded
   symbolic list-index reads with non-trapping bounds, alias keys, and
   tainted-counterexample fallback; D142 adds exact symbolic list-element
   writes for pristine/same-key cases with alias-havoc fallback; D173 tracks
   multiple symbolic keys when each new key differs from every existing key by
-  a nonzero constant, keeping aliasable/conflicting keys unknown. Remaining
+  a nonzero constant, and D191 allows possibly aliasing keys when stored
+  values agree, keeping conflicting keys unknown. Remaining
   deeper-place/write precision stays open. Exit: new positive/negative prove
   fixtures, interpreter/native trap parity, no regressions in existing
   verdicts.
@@ -1195,7 +1199,9 @@ is optional and cannot hide diagnostics. Every new fragment rule needs:
   symbols, preserving exact assigned struct fields while sibling and
   copy-valued field facts stay unknown; D190 shares synthetic caller symbols
   for repeated internal leaf variables in one template, proving copied and
-  expression-derived field equalities while cross-element copies stay unknown.
+  expression-derived field equalities while cross-element copies stay unknown;
+  D191 tracks compatible aliasable symbolic writes with equal values while
+  conflicting alias writes/updates stay unknown.
   Loop-invariant and
   interface-backed/effectful summaries remain open. Exit: summary assumption fixtures,
   cyclic/unknown fallbacks, invariant base/step fixtures, docs updated,

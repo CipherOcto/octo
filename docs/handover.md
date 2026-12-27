@@ -71,9 +71,9 @@ index-read side effects (D181), nested fresh-list constant-index writes
 symbolic-list summary transfer (D184), linear equality path refinement
 (D185), scaled-coefficient linear equality refinement (D186),
 deterministic fresh nested-list element reads (D187), nested fresh-shape
-list-template materialization in `mut ref` symbolic summaries (D188), and
-nested fresh-shape leaf-template materialization (D189), and shared synthetic
-template identity (D190).
+list-template materialization in `mut ref` symbolic summaries (D188),
+nested fresh-shape leaf-template materialization (D189), shared synthetic
+template identity (D190), and compatible aliasable symbolic writes (D191).
 
 The canonical pipeline is:
 
@@ -87,7 +87,7 @@ source(s) + imports/prelude (+ extern "C" declarations / export "C" defs)
 typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
 ```
 
-Measured on the current host (2026-12-27, current D190 suite):
+Measured on the current host (2026-12-27, current D191 suite):
 `cargo test --workspace` passes, `cargo fmt --all -- --check` is clean,
 `snake-dev audit`, `counts --check`, and `refresh --check` are clean, and the
 Clang matrix is green on Clang 19.1.7, 20.1.8, and 23.1.9 (see
@@ -107,12 +107,12 @@ the block by hand. `snake-dev audit` fails when it is stale.
 <!-- snake-dev counts begin -->
 | fact | count |
 |---|---|
-| compiler unit tests | 191 |
+| compiler unit tests | 192 |
 | UI cases | 166 |
 | run cases | 52 |
 | oracle cases | 66 |
 | trace cases | 38 |
-| prove cases | 185 |
+| prove cases | 186 |
 | wasm C exports | 32 |
 <!-- snake-dev counts end -->
 
@@ -473,8 +473,8 @@ threads the caller fresh allocator through `mut ref` template instantiation so
 nested fresh-shape list templates materialize as fresh tainted caller list
 identities while preserving their exact inner constant/symbolic writes;
 nested writes such as `xs[i][0] = 5`, multi-key outer writes, and deeper nested
-writes transfer through summaries, while mismatched, aliasable, and
-copy-valued nested postconditions stay unknown. D189 materializes unmapped
+writes transfer through summaries, while mismatched, incompatible aliasable,
+and copy-valued nested postconditions stay unknown. D189 materializes unmapped
 callee-internal leaf values inside nested summary templates as fresh tainted
 caller symbols, so exact assigned struct fields (including multi-key outer
 writes and mixed Bool/Str sibling shapes) transfer while dependent sibling
@@ -482,7 +482,9 @@ facts and copy-valued field writes stay unknown. D190 shares one synthetic
 caller symbol per unmapped internal leaf variable within a single template
 instantiation, so copied fields and expression-derived fields preserve their
 equalities while copies across distinct outer elements or keys stay unknown.
-D143/D144 compute call summaries for same-program functions with value,
+D191 tracks possibly aliasing symbolic writes when every possibly aliasing key
+stores the same value and keeps conflicting alias values and later conflicting
+overwrites unknown. D143/D144 compute call summaries for same-program functions with value,
 immutable `ref`, or `mut ref` parameters whose `ensures` clauses are proved in
 a monotone fixpoint; at value call sites the result is a fresh tainted
 arbitrary symbol and proved callee `ensures` clauses are assumed with
@@ -638,8 +640,9 @@ paths, and parameter-backed path depth/index guards remain unknown; D183
 synthesizes tainted fresh-shape intermediate elements so deeper constant-index
 writes and field/list updates stay exact; D184 transfers multiple
 symbolic-index writes from `mut ref` list summaries under distinct/disjoint
-key rules, keeping aliases, duplicates, mixed keys, and non-pristine callers
-unknown; D185 generalizes path refinement to multi-variable linear
+key rules, keeping incompatible aliases, duplicates, mixed keys, and
+non-pristine callers unknown; D191 tracks compatible equal-value aliasable
+symbolic writes while conflicting alias values/updates stay unknown; D185 generalizes path refinement to multi-variable linear
 equalities with a `±1` variable coefficient and composes chained
 substitutions and exact coefficient division (D185/D186); D187 keys fresh
 nested-list element reads deterministically with taint conservatism; D188
@@ -650,7 +653,9 @@ materializes unmapped internal leaf values as fresh tainted caller symbols so
 assigned struct fields transfer while sibling/copy-valued field facts stay
 unknown; D190 shares synthetic caller symbols for repeated internal leaf
 variables in one template, proving copied/expression-derived field equalities
-while cross-element copies stay unknown. Do not
+while cross-element copies stay unknown; D191 tracks compatible equal-value
+aliasable symbolic writes while conflicting alias values/updates stay unknown.
+Do not
 guess inconsistent effects, drop taint conservatism for arbitrary results, or
 bypass initial-field pairing/static-literal checks for unsupported aggregates.
 - **Imports:** per-file modules with direct `pub` imports (D109; no module
@@ -890,13 +895,13 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
 
 ## Immediate next slice
 
-D190 is the latest recorded slice; no further implementation slice is active.
+D191 is the latest recorded slice; no further implementation slice is active.
 Choose the next slice from the forward roadmap in `docs/plan.md`, using the
 researched staging and acceptance criteria in `docs/forward-design.md` as
 design input (for example remaining proof-lite enum/discriminant,
 loop-invariant, symbolic-list-write, or interface-backed summaries,
 tuples/destructuring in Epic 8 S3, or another gated epic), record a new
-decision (D191+) covering syntax/semantics,
+decision (D192+) covering syntax/semantics,
 tests, and measurements before implementation, then update the affected
 canonical documents and run the full gate. Keep deferred
 lists and per-decision rationale in `docs/plan.md` and `docs/decisions.md`; do

@@ -1,0 +1,8 @@
+direct_alias: ensures `xs[i] == 5 and xs[j] == 5`: proved
+direct_wrong: ensures `result == 6`: failed
+direct_conflict: ensures `result == 6`: unknown
+after_both_same: ensures `xs[i] == 5 and xs[j] == 5`: proved
+after_two_calls_same: ensures `xs[i] == 5 and xs[j] == 5`: proved
+after_two_calls_diff: ensures `xs[i] == 5`: unknown
+after_both_diff: ensures `xs[i] == 5`: unknown
+summary: 3 proved, 1 failed, 3 unknown

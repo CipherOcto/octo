@@ -8987,3 +8987,49 @@ Solution implemented in the driver/compiler:
   `git diff --check`, `snake-dev audit`, `snake-dev counts --check`,
   `snake-dev refresh --check`, `cargo test --workspace`, and
   `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).
+
+## D191 — Proof-lite compatible aliasable symbolic writes — 2026-12-27 — accepted
+
+- **Slice scope:** Epic 9 S2 symbolic-list-write continuation. Symbolic
+  list-element writes to distinct keys were tracked only when their linear
+  indices differed by a nonzero constant, so possibly aliasing keys such as
+  `xs[i] = 5; xs[j] = 5` were rejected and stayed `unknown`. A new
+  `symbolic_key_compatible` check tracks a new or overwritten key whenever
+  every existing possibly aliasing key stores the same value; conflicting
+  values and later conflicting overwrites remain `unknown`. Direct writes and
+  `mut ref` summary transfers both use the rule; single-write summary
+  transfer can now add or update compatible entries on caller lists with
+  existing symbolic writes. No CLI, report-format, language, runtime, or
+  codegen change.
+- **Semantics and soundness:** two symbolic keys whose indices are not
+  disjoint by a nonzero constant may alias; storing the same value for both
+  is sound either way because an aliased location receives that value and
+  non-aliased locations do too. An exact-key overwrite is allowed only when
+  no other possibly aliasing key stores a conflicting value, preventing a
+  later update from desynchronizing aliased keys; disjoint keys and exact
+  overwrites with no aliasing conflict retain prior behavior. All
+  symbolic-write taint and bound rules stay intact, and incompatible
+  conflicts stay out of fragment. The D184
+  `multi_key_summary_transfer` fixture and unit test now prove `alias_keys`
+  (6 proved, 3 failed, 0 unknown); new fixture
+  `aliasable_symbolic_writes` covers direct and summary same-value proof, a
+  wrong-value failure, and conflicting alias writes staying unknown.
+- **Implementation:** `crates/compiler/src/prove.rs` adds
+  `symbolic_key_compatible` and applies it in `symbolic_list_store` and both
+  symbolic summary-transfer branches; adds unit test
+  `supports_compatible_aliasable_symbolic_writes`, updates
+  `transfers_multi_key_symbolic_list_summaries`, and adds prove fixture
+  `aliasable_symbolic_writes` (3 proved, 1 failed, 3 unknown). Derived counts:
+  192 compiler unit tests, 166 UI cases, 52 run cases, 66 oracle cases, 38
+  trace cases, 186 prove cases, 32 wasm C exports.
+- **Canonical docs:** `docs/design.md` records compatible aliasable symbolic
+  writes and summary rules; `docs/forward-design.md` updates Epic 9 current
+  state, recorded gaps, and S2/S4 staging; `docs/plan.md` adds the D191
+  milestone row and range; `docs/handover.md` updates current state, suite
+  version, proof-lite pitfalls, next-slice wording, and counts block;
+  `AGENTS.md` records the invariant/status; `README.md` updates the decision
+  range; `crates/devtool/tests/devtool.rs` updates count expectations.
+- **Verification (measured 2026-12-27):** `cargo fmt --all -- --check`,
+  `git diff --check`, `snake-dev audit`, `snake-dev counts --check`,
+  `snake-dev refresh --check`, `cargo test --workspace`, and
+  `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).

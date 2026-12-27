@@ -3168,13 +3168,11 @@ fn instantiate_list_template(
                 return None;
             }
             let mut out = clist.clone();
-            if out.symbolic_writes.is_empty()
-                || (out.symbolic_writes.len() == 1 && out.symbolic_writes.contains_key(&index))
-            {
-                out.symbolic_writes.insert(index, value);
-                return Some(Sym::List(out));
+            if !symbolic_key_compatible(&out, &index, &value) {
+                return None;
             }
-            return None;
+            out.symbolic_writes.insert(index, value);
+            return Some(Sym::List(out));
         }
         if clist.items.is_some() || !clist.writes.is_empty() || clist.symbolic_havoc {
             return None;
@@ -3216,12 +3214,7 @@ fn instantiate_list_template(
         }
         let mut out = clist.clone();
         for (index, value) in instantiated {
-            if !out.symbolic_writes.contains_key(&index)
-                && !out
-                    .symbolic_writes
-                    .keys()
-                    .all(|existing| symbolic_keys_disjoint(existing, &index))
-            {
+            if !symbolic_key_compatible(&out, &index, &value) {
                 return None;
             }
             out.symbolic_writes.insert(index, value);
@@ -4040,12 +4033,7 @@ fn symbolic_list_store(list: &mut ListVal, index: Lin, value: Sym, bounds: &mut 
     if list_symbolic_index_bounds(list, &index, bounds).is_none() {
         return false;
     }
-    if list.symbolic_writes.contains_key(&index)
-        || list
-            .symbolic_writes
-            .keys()
-            .all(|existing| symbolic_keys_disjoint(existing, &index))
-    {
+    if symbolic_key_compatible(list, &index, &value) {
         list.symbolic_writes.insert(index, value);
         return true;
     }
@@ -4056,6 +4044,18 @@ fn symbolic_keys_disjoint(left: &Lin, right: &Lin) -> bool {
     left.sub(right)
         .and_then(|diff| diff.constant_value())
         .is_some_and(|value| value != 0)
+}
+
+/// A symbolic write entry is safe to add or overwrite when every existing key
+/// that could alias it stores the same value (D191). Exact-key overwrites are
+/// allowed unless another still-aliasable key stores a conflicting value.
+fn symbolic_key_compatible(list: &ListVal, index: &Lin, value: &Sym) -> bool {
+    list.symbolic_writes
+        .iter()
+        .filter(|(existing, _)| *existing != index)
+        .all(|(existing, existing_value)| {
+            symbolic_keys_disjoint(existing, index) || existing_value == value
+        })
 }
 
 /// If `dividend` is an exact constant multiple of a non-constant `divisor`
@@ -7979,6 +7979,7 @@ mod tests {
             "overlapping_calls",
             "param_const_caller",
             "caller_literal",
+            "alias_keys",
         ] {
             assert_eq!(
                 clause(&report, function).verdict,
@@ -7990,12 +7991,119 @@ mod tests {
             clause(&report, "param_const_wrong").verdict,
             Verdict::Failed
         );
-        let unknown = clause(&report, "alias_keys");
-        assert_eq!(unknown.verdict, Verdict::Unknown);
-        assert_eq!(
-            unknown.provenance.unknown_causes,
-            vec![UnknownCause::OutOfFragment]
+    }
+
+    #[test]
+    fn supports_compatible_aliasable_symbolic_writes() {
+        let report = report_for(
+            "def direct_alias(xs: List[Int], i: Int, j: Int) -> Bool:
+    requires i >= 0 and i < len(xs)
+    requires j >= 0 and j < len(xs)
+    ensures xs[i] == 5 and xs[j] == 5
+    xs[i] = 5
+    xs[j] = 5
+    return True
+
+def direct_wrong(xs: List[Int], i: Int, j: Int) -> Int:
+    requires i >= 0 and i < len(xs)
+    requires j >= 0 and j < len(xs)
+    ensures result == 6
+    xs[i] = 5
+    xs[j] = 5
+    return xs[i]
+
+def direct_conflict(xs: List[Int], i: Int, j: Int) -> Int:
+    requires i >= 0 and i < len(xs)
+    requires j >= 0 and j < len(xs)
+    ensures result == 6
+    xs[i] = 5
+    xs[j] = 5
+    xs[i] = 6
+    return xs[i]
+
+def set_both_same(xs: mut ref List[Int], i: Int, j: Int) -> Int:
+    requires i >= 0 and i < len(xs)
+    requires j >= 0 and j < len(xs)
+    xs[i] = 5
+    xs[j] = 5
+    return 0
+
+def after_both_same(xs: List[Int], i: Int, j: Int) -> Int:
+    requires i >= 0 and i < len(xs)
+    requires j >= 0 and j < len(xs)
+    ensures xs[i] == 5 and xs[j] == 5
+    set_both_same(xs, i, j)
+    return 0
+
+def set_one(xs: mut ref List[Int], i: Int) -> Int:
+    requires i >= 0 and i < len(xs)
+    xs[i] = 5
+    return 0
+
+def set_other_same(xs: mut ref List[Int], j: Int) -> Int:
+    requires j >= 0 and j < len(xs)
+    xs[j] = 5
+    return 0
+
+def after_two_calls_same(xs: List[Int], i: Int, j: Int) -> Int:
+    requires i >= 0 and i < len(xs)
+    requires j >= 0 and j < len(xs)
+    ensures xs[i] == 5 and xs[j] == 5
+    set_one(xs, i)
+    set_other_same(xs, j)
+    return 0
+
+def set_other_diff(xs: mut ref List[Int], j: Int) -> Int:
+    requires j >= 0 and j < len(xs)
+    xs[j] = 6
+    return 0
+
+def after_two_calls_diff(xs: List[Int], i: Int, j: Int) -> Int:
+    requires i >= 0 and i < len(xs)
+    requires j >= 0 and j < len(xs)
+    ensures xs[i] == 5
+    set_one(xs, i)
+    set_other_diff(xs, j)
+    return 0
+
+def set_both_diff(xs: mut ref List[Int], i: Int, j: Int) -> Int:
+    requires i >= 0 and i < len(xs)
+    requires j >= 0 and j < len(xs)
+    xs[i] = 5
+    xs[j] = 6
+    return 0
+
+def after_both_diff(xs: List[Int], i: Int, j: Int) -> Int:
+    requires i >= 0 and i < len(xs)
+    requires j >= 0 and j < len(xs)
+    ensures xs[i] == 5
+    set_both_diff(xs, i, j)
+    return 0
+
+def main():
+    return
+",
         );
+        for function in ["direct_alias", "after_both_same", "after_two_calls_same"] {
+            assert_eq!(
+                clause(&report, function).verdict,
+                Verdict::Proved,
+                "{function} should prove"
+            );
+        }
+        assert_eq!(clause(&report, "direct_wrong").verdict, Verdict::Failed);
+        for function in ["direct_conflict", "after_two_calls_diff", "after_both_diff"] {
+            let clause = clause(&report, function);
+            assert_eq!(
+                clause.verdict,
+                Verdict::Unknown,
+                "{function} should stay unknown"
+            );
+            assert_eq!(
+                clause.provenance.unknown_causes,
+                vec![UnknownCause::OutOfFragment]
+            );
+        }
     }
 
     #[test]

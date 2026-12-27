@@ -6,5 +6,5 @@ caller_literal: ensures `result == 6`: proved
 param_const_wrong: ensures `xs[1] == 5`: failed
 caller_literal_wrong: ensures `result == 5`: failed
 wrong_value: ensures `xs[i] == 9`: failed
-alias_keys: ensures `xs[i] == 5`: unknown
-summary: 5 proved, 3 failed, 1 unknown
+alias_keys: ensures `xs[i] == 5`: proved
+summary: 6 proved, 3 failed, 0 unknown

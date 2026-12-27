@@ -1,0 +1,86 @@
+def direct_alias(xs: List[Int], i: Int, j: Int) -> Bool:
+    requires i >= 0 and i < len(xs)
+    requires j >= 0 and j < len(xs)
+    ensures xs[i] == 5 and xs[j] == 5
+    xs[i] = 5
+    xs[j] = 5
+    return True
+
+def direct_wrong(xs: List[Int], i: Int, j: Int) -> Int:
+    requires i >= 0 and i < len(xs)
+    requires j >= 0 and j < len(xs)
+    ensures result == 6
+    xs[i] = 5
+    xs[j] = 5
+    return xs[i]
+
+def direct_conflict(xs: List[Int], i: Int, j: Int) -> Int:
+    requires i >= 0 and i < len(xs)
+    requires j >= 0 and j < len(xs)
+    ensures result == 6
+    xs[i] = 5
+    xs[j] = 5
+    xs[i] = 6
+    return xs[i]
+
+def set_both_same(xs: mut ref List[Int], i: Int, j: Int) -> Int:
+    requires i >= 0 and i < len(xs)
+    requires j >= 0 and j < len(xs)
+    xs[i] = 5
+    xs[j] = 5
+    return 0
+
+def after_both_same(xs: List[Int], i: Int, j: Int) -> Int:
+    requires i >= 0 and i < len(xs)
+    requires j >= 0 and j < len(xs)
+    ensures xs[i] == 5 and xs[j] == 5
+    set_both_same(xs, i, j)
+    return 0
+
+def set_one(xs: mut ref List[Int], i: Int) -> Int:
+    requires i >= 0 and i < len(xs)
+    xs[i] = 5
+    return 0
+
+def set_other_same(xs: mut ref List[Int], j: Int) -> Int:
+    requires j >= 0 and j < len(xs)
+    xs[j] = 5
+    return 0
+
+def after_two_calls_same(xs: List[Int], i: Int, j: Int) -> Int:
+    requires i >= 0 and i < len(xs)
+    requires j >= 0 and j < len(xs)
+    ensures xs[i] == 5 and xs[j] == 5
+    set_one(xs, i)
+    set_other_same(xs, j)
+    return 0
+
+def set_other_diff(xs: mut ref List[Int], j: Int) -> Int:
+    requires j >= 0 and j < len(xs)
+    xs[j] = 6
+    return 0
+
+def after_two_calls_diff(xs: List[Int], i: Int, j: Int) -> Int:
+    requires i >= 0 and i < len(xs)
+    requires j >= 0 and j < len(xs)
+    ensures xs[i] == 5
+    set_one(xs, i)
+    set_other_diff(xs, j)
+    return 0
+
+def set_both_diff(xs: mut ref List[Int], i: Int, j: Int) -> Int:
+    requires i >= 0 and i < len(xs)
+    requires j >= 0 and j < len(xs)
+    xs[i] = 5
+    xs[j] = 6
+    return 0
+
+def after_both_diff(xs: List[Int], i: Int, j: Int) -> Int:
+    requires i >= 0 and i < len(xs)
+    requires j >= 0 and j < len(xs)
+    ensures xs[i] == 5
+    set_both_diff(xs, i, j)
+    return 0
+
+def main():
+    return

@@ -592,7 +592,10 @@ executable cache keys now include each module's interface fingerprint plus
 direct-import fingerprints (D135). Interface-driven cross-module linking and
 globs remain deferred; struct field visibility (`pub` fields with
 module-private unmarked fields) is implemented in D133; ordinary imports stay
-non-transitive and type names stay program-global.
+non-transitive and type names stay program-global; public contract signatures
+(`requires`/`ensures` clause texts rendered canonically in functions, methods,
+and associated functions) are included in interfaces and fingerprints with
+format/prefix v4 (D215).
 
 ### Goals
 
@@ -624,6 +627,8 @@ from resolved HIR, not source text:
   visibility), methods/associated functions, exported symbols, and their
   resolved signatures/types;
 - public contract signatures if proof summaries cross modules (Epic 9);
+  D215 includes canonical `requires`/`ensures` clause texts in interfaces and
+  fingerprints, while cross-module proof-summary consumption stays deferred;
 - import requirements needed by consumers, with non-transitive exports not
   silently re-exported;
 - generic/template declarations with a digest of the typed template body when

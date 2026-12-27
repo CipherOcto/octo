@@ -89,8 +89,8 @@ parenthesized tuple destructuring statements (D206), tuple match patterns
 with pattern-matrix reachability/exhaustiveness (D207), proof-lite structural
 tuple modeling (D208), structural tuple equality/inequality (D211),
 lexicographic tuple ordering (D212), tuple patterns in enum variant fields
-(D213), CFG block liveness analysis (D210), and CFG move/drop-state analysis
-(D214).
+(D213), CFG block liveness analysis (D210), CFG move/drop-state analysis
+(D214), and public contract signatures in canonical module interfaces (D215).
 
 The canonical pipeline is:
 
@@ -104,7 +104,7 @@ source(s) + imports/prelude (+ extern "C" declarations / export "C" defs)
 typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
 ```
 
-Measured on the current host (2026-12-27, current D214 suite):
+Measured on the current host (2026-12-27, current D215 suite):
 `cargo test --workspace` passes, `cargo fmt --all -- --check` is clean,
 `octo-dev audit`, `counts --check`, and `refresh --check` are clean, and the
 Clang matrix is green on Clang 19.1.7, 20.1.8, and 23.1.9 (see
@@ -124,7 +124,7 @@ the block by hand. `octo-dev audit` fails when it is stale.
 <!-- octo-dev counts begin -->
 | fact | count |
 |---|---|
-| compiler unit tests | 219 |
+| compiler unit tests | 220 |
 | UI cases | 181 |
 | run cases | 58 |
 | oracle cases | 72 |
@@ -297,18 +297,22 @@ are recorded in `docs/benchmarks.md`; matrix details are in
   Ordinary imports stay non-transitive and aliases stay module-local;
   re-exported names use normal import visibility/collision checks (`E0008`).
   Interfaces carry canonical `re_exports` (`source` + `InterfaceItem`) and use
-  format/prefix v3 (`octo-module-interface-v3`/`octo-iface-v3:`) so source
-  public signature/name changes invalidate re-exporting module fingerprints;
-  keep validation and tests in sync, and add globs only with a new
-  decision/tests.
-- **Module interfaces (D129, D132, D133, D135):** resolution builds a canonical
-  `ModuleInterface` per source module before monomorphization and attaches
-  them to `Program::interfaces`; `crates/compiler/src/interface.rs` owns item
-  ordering (`kind:name`), sorted unique imports, sorted unique re-export
-  records, canonical render, and the versioned 128-bit FNV-1a fingerprint
-  (`octo-module-interface-v3`/`octo-iface-v3:`). Only public declarations,
-  exported ABI functions (even if private), and externs are included; private
-  declarations, tests, and synthetic monomorphized items are excluded.
+  format/prefix v4 (`octo-module-interface-v4`/`octo-iface-v4:`, D215) so
+  source public signature/name/contract-clause changes invalidate re-exporting
+  module fingerprints; keep validation and tests in sync, and add globs only
+  with a new decision/tests.
+- **Module interfaces (D129, D132, D133, D135, D215):** resolution builds a
+  canonical `ModuleInterface` per source module before monomorphization and
+  attaches them to `Program::interfaces`; `crates/compiler/src/interface.rs`
+  owns item ordering (`kind:name`), sorted unique imports, sorted unique
+  re-export records, canonical render, and the versioned 128-bit FNV-1a
+  fingerprint (`octo-module-interface-v4`/`octo-iface-v4:`). Only public
+  declarations, exported ABI functions (even if private), and externs are
+  included; private declarations, tests, and synthetic monomorphized items are
+  excluded. Public functions/methods/associated functions carry canonical
+  `requires`/`ensures` clause texts in render/fingerprint (D215); contract
+  clauses on private functions do not affect interfaces, and bodies/comments
+  remain excluded.
   Re-export records contain only public items from source modules (no
   export-only/private/extern items). Struct fields render with a `pub ` marker
   when visible and carry visibility in the fingerprint. Bodies/comments/source
@@ -1033,13 +1037,13 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
 
 ## Immediate next slice
 
-D214 is the latest recorded slice (CFG move/drop-state analysis); no further
-implementation slice is active. Choose the
+D215 is the latest recorded slice (public contract signatures in module
+interfaces); no further implementation slice is active. Choose the
 next slice from the forward roadmap in `docs/plan.md`, using the researched
 staging and acceptance criteria in `docs/forward-design.md` as design input
 (for example remaining proof-lite enum/discriminant or interface-backed
 summaries, CFG dataflow-consumer migration or closures in Epic 8, or another
-gated epic), record a new decision (D210+) covering syntax/semantics, tests,
+gated epic), record a new decision (D216+) covering syntax/semantics, tests,
 and measurements before implementation, then update the affected canonical
 documents and run the full gate. Keep deferred
 lists and per-decision rationale in `docs/plan.md` and `docs/decisions.md`; do

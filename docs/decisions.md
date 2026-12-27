@@ -10071,3 +10071,44 @@ Solution implemented in the driver/compiler:
   `git diff --check`, `octo-dev audit`, `octo-dev counts --check`,
   `octo-dev refresh --check`, `cargo test --workspace`, and
   `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).
+
+## D215 — Public contract signatures in module interfaces — 2026-12-27 — accepted
+
+- **Slice scope:** Epic 7 interface-content slice following D129/D132/D133.
+  Canonical module interfaces now include the normalized clause texts of
+  public `requires`/`ensures` contracts on top-level functions, instance
+  methods, and associated functions, with the interface format bumped to
+  `octo-module-interface-v4` and fingerprint prefix to `octo-iface-v4:`.
+  Interfaces remain in-memory/cache-only: no CLI, ABI, linking, proof-summary,
+  or cross-module proof behavior changes.
+- **Semantics:** interface function/method/associated-function items record
+  ordered clause texts from resolved HIR (`format_clause` normalization), and
+  canonical rendering appends ` requires("...") ensures("...")` (with omitted
+  empty groups) before hashing. Clause text/order changes alter the item
+  render and fingerprint, so direct importers' semantic cache identities change
+  through D135; private declarations' contracts remain excluded, and
+  bodies/comments/source paths remain fingerprint-independent.
+- **Implementation:** `crates/compiler/src/interface.rs` adds `requires`/
+  `ensures` fields to `InterfaceItem::{Function, Method, AssociatedFunction}`,
+  `clause_texts`/`render_contracts` helpers, contract rendering in all three
+  item arms, and the v4 format/prefix constants; `crates/compiler/src/llvm_ir.rs`
+  and interface/LLVM tests expect the v4 fingerprint prefix.
+- **Tests:** interface unit test
+  `tracks_public_contract_signatures_in_render_and_fingerprint` covers public
+  function/method/associated-function contract rendering, private-contract
+  exclusion, validation, body/comment independence, and fingerprint changes on
+  clause edits; `cache_identity_tracks_own_and_dependency_interfaces` adds a
+  contract-only public edit changing both library and importing-app cache
+  identities. Derived counts: 220 compiler unit tests, 181 UI cases, 58 run
+  cases, 72 oracle cases, 41 trace cases, 204 prove cases, 32 wasm C exports.
+- **Canonical docs:** `docs/design.md` records v4 interfaces with public
+  contract signatures; `docs/forward-design.md` updates Epic 7 current
+  state/direction; `docs/plan.md` adds the D215 milestone row and range;
+  `docs/handover.md` updates current state, suite version, pitfalls, and
+  next-slice wording; `AGENTS.md` records the interface invariant and decision
+  list; `README.md` updates the decision range;
+  `crates/devtool/tests/devtool.rs` updates count expectations.
+- **Verification (measured 2026-12-27):** `cargo fmt --all -- --check`,
+  `git diff --check`, `octo-dev audit`, `octo-dev counts --check`,
+  `octo-dev refresh --check`, `cargo test --workspace`, and
+  `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).

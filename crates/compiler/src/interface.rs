@@ -2,20 +2,22 @@
 //!
 //! The interface is a target-independent summary of a source module's public
 //! declarations (plus exported ABI entry points and extern declarations),
-//! captured before monomorphization. It is a foundation only in this slice:
-//! the CLI, separate compilation, and caches keep their existing behavior.
-//! Canonical ordering and explicit version prefixes keep fingerprints stable
-//! across filesystem/load order, comments, and private body edits.
+//! captured before monomorphization. Public contract signatures (`requires`/
+//! `ensures` clause texts) participate in rendering and fingerprints (D215);
+//! the CLI, separate compilation, and caches otherwise keep their existing
+//! behavior. Canonical ordering and explicit version prefixes keep
+//! fingerprints stable across filesystem/load order, comments, and private
+//! body edits.
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::hir::{self, LocalKind};
 
 /// Canonical interface format version (D129). Part of every fingerprint.
-pub const INTERFACE_FORMAT: &str = "octo-module-interface-v3";
+pub const INTERFACE_FORMAT: &str = "octo-module-interface-v4";
 
 /// Prefix used for deterministic 128-bit interface fingerprints.
-pub const FINGERPRINT_PREFIX: &str = "octo-iface-v3:";
+pub const FINGERPRINT_PREFIX: &str = "octo-iface-v4:";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum InterfaceParamMode {
@@ -75,6 +77,8 @@ pub enum InterfaceItem {
         type_params: Vec<String>,
         params: Vec<InterfaceParam>,
         ret_ty: String,
+        requires: Vec<String>,
+        ensures: Vec<String>,
     },
     Method {
         owner: String,
@@ -84,6 +88,8 @@ pub enum InterfaceItem {
         type_params: Vec<String>,
         params: Vec<InterfaceParam>,
         ret_ty: String,
+        requires: Vec<String>,
+        ensures: Vec<String>,
     },
     AssociatedFunction {
         owner: String,
@@ -93,6 +99,8 @@ pub enum InterfaceItem {
         type_params: Vec<String>,
         params: Vec<InterfaceParam>,
         ret_ty: String,
+        requires: Vec<String>,
+        ensures: Vec<String>,
     },
     Constant {
         name: String,
@@ -173,13 +181,16 @@ impl InterfaceItem {
                 type_params,
                 params,
                 ret_ty,
+                requires,
+                ensures,
             } => {
                 let visibility = if *visible { "pub " } else { "" };
                 format!(
-                    "{visibility}def {name}{}({}) -> {ret_ty} symbol {symbol}{}",
+                    "{visibility}def {name}{}({}) -> {ret_ty} symbol {symbol}{}{}",
                     render_type_params(type_params),
                     render_params(params),
-                    render_export(export_abi)
+                    render_export(export_abi),
+                    render_contracts(requires, ensures)
                 )
             }
             InterfaceItem::Method {
@@ -190,11 +201,14 @@ impl InterfaceItem {
                 type_params,
                 params,
                 ret_ty,
+                requires,
+                ensures,
             } => format!(
-                "pub def {owner}.{name}{}({}) -> {ret_ty} symbol {symbol}{}",
+                "pub def {owner}.{name}{}({}) -> {ret_ty} symbol {symbol}{}{}",
                 render_type_params(type_params),
                 render_params(params),
-                render_export(export_abi)
+                render_export(export_abi),
+                render_contracts(requires, ensures)
             ),
             InterfaceItem::AssociatedFunction {
                 owner,
@@ -204,11 +218,14 @@ impl InterfaceItem {
                 type_params,
                 params,
                 ret_ty,
+                requires,
+                ensures,
             } => format!(
-                "pub def {owner}.{name}{}({}) -> {ret_ty} symbol {symbol}{}",
+                "pub def {owner}.{name}{}({}) -> {ret_ty} symbol {symbol}{}{}",
                 render_type_params(type_params),
                 render_params(params),
-                render_export(export_abi)
+                render_export(export_abi),
+                render_contracts(requires, ensures)
             ),
             InterfaceItem::Constant { name, ty, value } => {
                 format!("pub const {name}: {ty} = {value}")
@@ -689,6 +706,27 @@ pub(crate) fn build(
     Ok(interfaces)
 }
 
+fn render_contracts(requires: &[String], ensures: &[String]) -> String {
+    if requires.is_empty() && ensures.is_empty() {
+        return String::new();
+    }
+    let requires = requires
+        .iter()
+        .map(|clause| format!("{clause:?}"))
+        .collect::<Vec<_>>()
+        .join(",");
+    let ensures = ensures
+        .iter()
+        .map(|clause| format!("{clause:?}"))
+        .collect::<Vec<_>>()
+        .join(",");
+    format!(" requires({requires}) ensures({ensures})")
+}
+
+fn clause_texts(clauses: &[hir::Clause]) -> Vec<String> {
+    clauses.iter().map(|clause| clause.text.clone()).collect()
+}
+
 fn render_const_value(value: &hir::ConstValue) -> String {
     match value {
         hir::ConstValue::Int(value) => value.to_string(),
@@ -736,6 +774,8 @@ fn function_item(function: &hir::Function) -> Result<InterfaceItem, String> {
     let params = function_params(function)?;
     let ret_ty = function.ret_ty.display();
     let type_params = function.type_params.clone();
+    let requires = clause_texts(&function.requires);
+    let ensures = clause_texts(&function.ensures);
     if let Some((owner, name)) = function.name.split_once('.') {
         if is_method_receiver(function) {
             Ok(InterfaceItem::Method {
@@ -746,6 +786,8 @@ fn function_item(function: &hir::Function) -> Result<InterfaceItem, String> {
                 type_params,
                 params,
                 ret_ty,
+                requires,
+                ensures,
             })
         } else {
             Ok(InterfaceItem::AssociatedFunction {
@@ -756,6 +798,8 @@ fn function_item(function: &hir::Function) -> Result<InterfaceItem, String> {
                 type_params,
                 params,
                 ret_ty,
+                requires,
+                ensures,
             })
         }
     } else {
@@ -767,6 +811,8 @@ fn function_item(function: &hir::Function) -> Result<InterfaceItem, String> {
             type_params,
             params,
             ret_ty,
+            requires,
+            ensures,
         })
     }
 }
@@ -1329,6 +1375,66 @@ def main():
     }
 
     #[test]
+    fn tracks_public_contract_signatures_in_render_and_fingerprint() {
+        let source = r#"module app
+pub struct Point:
+    pub x: Int
+
+pub def clamp(x: Int, lo: Int, hi: Int) -> Int:
+    requires lo <= hi
+    ensures lo <= result and result <= hi
+    if x < lo:
+        return lo
+    elif x > hi:
+        return hi
+    else:
+        return x
+
+pub def Point.checked(self: ref Point) -> Int:
+    requires self.x >= 0
+    ensures result >= 0
+    return self.x
+
+pub def Point.zero() -> Int:
+    requires True
+    ensures result == 0
+    return 0
+
+def hidden(x: Int) -> Int:
+    requires x >= 0
+    ensures result >= 0
+    return x
+
+def main():
+    print(clamp(3, 0, 10))
+"#;
+        let interface = &interfaces_for(source)[0];
+        let rendered = interface.render();
+        assert!(rendered.contains(
+            "pub def clamp(x: value Int, lo: value Int, hi: value Int) -> Int symbol octo_fn_clamp requires(\"lo <= hi\") ensures(\"lo <= result and result <= hi\")\n"
+        ));
+        assert!(rendered.contains(
+            "pub def Point.checked(self: ref Point) -> Int symbol octo_fn_Point.checked requires(\"self.x >= 0\") ensures(\"result >= 0\")\n"
+        ));
+        assert!(rendered.contains(
+            "pub def Point.zero() -> Int symbol octo_fn_Point.zero requires(\"true\") ensures(\"result == 0\")\n"
+        ));
+        assert!(!rendered.contains("hidden"));
+        interface.validate().expect("contract interface validates");
+
+        let changed_body = source.replace("return lo", "return lo # body comment");
+        assert_eq!(interfaces_for(&changed_body)[0], *interface);
+
+        let changed_requires = source.replace("requires lo <= hi", "requires lo < hi");
+        let changed = interfaces_for(&changed_requires);
+        assert_ne!(changed[0].fingerprint, interface.fingerprint);
+        assert_ne!(changed[0].render(), interface.render());
+        changed[0]
+            .validate()
+            .expect("changed contract interface validates");
+    }
+
+    #[test]
     fn tracks_module_imports_and_public_visibility() {
         let lib = r#"module lib
 pub struct Bag:
@@ -1514,11 +1620,12 @@ def main():
         let lib_body = "module lib\npub def f() -> Int:\n    return 2\n";
         let lib_new_public =
             "module lib\npub def f() -> Int:\n    return 1\npub def g() -> Int:\n    return 3\n";
+        let lib_new_contract = "module lib\npub def f() -> Int:\n    requires True\n    return 1\n";
 
         let (base_app, base_lib) = identities(app, lib);
-        assert!(base_app.contains("iface octo-iface-v3:"));
-        assert!(base_app.contains("import lib octo-iface-v3:"));
-        assert!(base_lib.contains("iface octo-iface-v3:"));
+        assert!(base_app.contains("iface octo-iface-v4:"));
+        assert!(base_app.contains("import lib octo-iface-v4:"));
+        assert!(base_lib.contains("iface octo-iface-v4:"));
 
         // Changing a public body changes neither fingerprint, so neither
         // cache identity changes.
@@ -1532,5 +1639,14 @@ def main():
         assert_ne!(new_lib, base_lib);
         assert_ne!(new_app, base_app);
         assert!(new_app.contains(&new_lib["iface ".len()..new_lib.find('\n').unwrap()]));
+
+        // Changing only a public contract clause changes the lib interface
+        // fingerprint and therefore the importing app cache identity too.
+        let (contract_app, contract_lib) = identities(app, lib_new_contract);
+        assert_ne!(contract_lib, base_lib);
+        assert_ne!(contract_app, base_app);
+        assert!(
+            contract_app.contains(&contract_lib["iface ".len()..contract_lib.find('\n').unwrap()])
+        );
     }
 }

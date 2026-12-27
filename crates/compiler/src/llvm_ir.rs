@@ -7515,9 +7515,9 @@ mod tests {
         let modules = emit_modules(&program);
         let app = &modules[0].1;
         let prelude = &modules[1].1;
-        assert!(modules[0].2.contains("iface octo-iface-v3:"));
-        assert!(modules[0].2.contains("import prelude octo-iface-v3:"));
-        assert!(modules[1].2.contains("iface octo-iface-v3:"));
+        assert!(modules[0].2.contains("iface octo-iface-v4:"));
+        assert!(modules[0].2.contains("import prelude octo-iface-v4:"));
+        assert!(modules[1].2.contains("iface octo-iface-v4:"));
         assert!(app.contains("define i32 @main() {"));
         assert!(!prelude.contains("define i32 @main()"));
         assert!(app.contains("declare i64 @octo_fn_m7_prelude_max("));

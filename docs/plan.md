@@ -318,8 +318,9 @@ here.
 | Post-M4 | Lexicographic tuple ordering | D212 |
 | Post-M4 | Tuple patterns in enum variant fields | D213 |
 | Post-M4 | CFG move/drop-state analysis | D214 |
+| Post-M4 | Public contract signatures in module interfaces | D215 |
 
-## Future goals — direction and roadmap (D106–D214)
+## Future goals — direction and roadmap (D106–D215)
 
 Current state and D106 guardrails are recorded in `docs/decisions.md` D106;
 the post-M4 direction review is D107; external surveys and LLVM backend
@@ -383,7 +384,9 @@ semantics, tests, and measurements.
      flags, and linked runtime identity while keeping `--link` native builds
      uncached; D135 carries interfaces into MIR and derives module semantic
      cache identities (own interface fingerprint plus direct-import
-     fingerprints) used by module object and executable cache keys;
+     fingerprints) used by module object and executable cache keys; D215
+     carries public `requires`/`ensures` contract clause texts in interfaces
+     with the v4 format/fingerprint prefix;
      interface-driven cross-module linking and globs remain deferred.
 3. **User-defined generics and monomorphization (D106; first slice
    implemented in D111; generic methods/associated functions in D122;

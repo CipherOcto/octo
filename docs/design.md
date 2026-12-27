@@ -127,9 +127,12 @@ def main():
   public functions/methods/associated functions, public constants, exported
   ABI functions, extern declarations, sorted direct imports, and canonical
   re-export records for `pub import` edges) with a versioned deterministic
-  fingerprint (`octo-module-interface-v3`/`octo-iface-v3:` since D133);
-  interfaces exclude private declarations, tests, synthetic monomorphized
-  items, and export-only private functions from re-exports; interfaces feed
+  fingerprint (`octo-module-interface-v3`/`octo-iface-v3:` since D133,
+  now `octo-module-interface-v4`/`octo-iface-v4:` with public contract
+  signatures since D215); interfaces include public `requires`/`ensures`
+  clause texts for functions/methods/associated functions while excluding
+  private declarations, tests, synthetic monomorphized items, and export-only
+  private functions from re-exports; interfaces feed
   separate-compilation module/executable cache keys through own and direct
   import fingerprints (D135) and are not yet consumed by linking (D129, D132,
   D133, D135). Imports may bind a qualifier alias with
@@ -160,8 +163,10 @@ def main():
   names, and other import errors are `E0008` (D014, D109). Struct field
   visibility (`pub field`, D133) applies through re-exported types with the
   declaring module's visibility, is preserved by monomorphization, and appears
-  in canonical interfaces as a `pub ` field marker (hence the v3 format bump);
-  globs remain deferred.
+  in canonical interfaces as a `pub ` field marker (v3 format bump); public
+  contract clause texts (`requires`/`ensures`, D215) render canonically in
+  interfaces and participate in fingerprints (v4 format bump); globs remain
+  deferred.
 - No exceptions. `return`, `break`, and `continue` are the only non-local
   control flow in the first slice; `break`/`continue` outside a loop is
   diagnosed (`E0005`).

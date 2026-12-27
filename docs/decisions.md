@@ -6566,3 +6566,60 @@ Solution implemented in the driver/compiler:
   `git diff --check`, `snake-dev audit`, `snake-dev counts --check`,
   `snake-dev refresh --check`, `cargo test --workspace`, and
   `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).
+
+## D139 — Proof-lite provenance and deterministic unknown/budget causes — 2026-12-26 — accepted
+
+- **Slice scope:** complete Epic 9 S1 by adding internal clause provenance and
+  deterministic unknown/budget causes to proof-lite, preserving the existing
+  user-facing `prove` report format and all existing prove fixtures, and fixing
+  a latent solver soundness bug in unknown/infeasible branch combination. No
+  CLI surface, report text, contract semantics, stripping behavior, or new
+  modeled fragment is added.
+- **Provenance and causes:** `prove.rs` publicly exposes `ProofRule`
+  (`LinearIntBoolSolver`, `OpaqueStringContent`, `OutOfFragment`,
+  `BudgetExhausted`, `NoReturnStates`) and `UnknownCause` (`OutOfFragment`,
+  `StepBudget`, `StateBudget`, `DnfBudget`, `DpllBudget`, `IntegerSolverLimit`,
+  `IntegerSolverOverflow`, `StringOriginBudget`, `OpaqueStringContent`,
+  `NoReturnStates`, `LoopInvariant`). `ClauseReport` gains a public
+  `provenance: ClauseProvenance` field carrying ordered rule and unknown-cause
+  lists; `Report::render` is unchanged. Clause analysis records rules on proved
+  or failed outcomes and explicit causes on unknown outcomes, so diagnostics and
+  tests can inspect why a verdict was reached without changing user output.
+- **HIR evaluation and loops:** symbolic `State` tracks unknown causes across
+  expression evaluation, branch/match merging, loop entry/body/break analysis,
+  and exit states; missing loop invariants record `LoopInvariant`, step/state
+  cap hits record `StepBudget`/`StateBudget`, no-return states record
+  `NoReturnStates`, and ordinary out-of-fragment expressions or calls record
+  `OutOfFragment`. String-origin tracking records `StringOriginBudget` when
+  origin or concatenation caps are hit.
+- **Solver causes and soundness:** `check_valid` distinguishes `Proved`,
+  `Failed`, and `Unknown(UnknownCause)`; opaque string-content counterexamples
+  report `OpaqueStringContent` rather than `failed`. `SatResult` carries an
+  explicit cause; DNF cube-cap exhaustion followed by bounded DPLL fallback
+  reports `DnfBudget` or `DpllBudget` at depth/node limits, and integer
+  Fourier–Motzkin/branch-and-bound limits and checked-arithmetic overflows
+  report `IntegerSolverLimit`/`IntegerSolverOverflow`. Added
+  `combine_int_branches` so an `Unknown(cause)` branch combined with an
+  infeasible sibling remains `Unknown(cause)` instead of being misclassified as
+  infeasible, keeping integer feasibility sound under budget exhaustion.
+- **Implementation:** `crates/compiler/src/prove.rs` adds the provenance/cause
+  types and fields, deterministic cause tracking through evaluation, loop,
+  string-origin, DNF/DPLL, and integer-solver paths, the branch-combination fix,
+  and four unit tests (`attributes_provenance_rules_and_unknown_causes`,
+  `budget_caps_report_deterministic_unknown_causes`,
+  `solver_budget_causes_and_branch_combination`,
+  `step_budget_marks_unknown_cause`). Derived counts: 146 compiler unit tests,
+  166 UI cases, 52 run cases, 65 oracle cases, 38 trace cases, 111 prove cases,
+  32 wasm C exports; existing prove fixtures remain unchanged.
+- **Canonical docs:** `docs/design.md` records the internal provenance,
+  deterministic budget/unknown behavior, and unchanged report format;
+  `docs/forward-design.md` updates Epic 9 current state and S1 staging;
+  `docs/plan.md` adds the D139 milestone row and range; `docs/handover.md`
+  updates current state, suite version, proof-lite pitfalls, next-slice
+  wording, and counts block; `AGENTS.md` records the invariant/status;
+  `README.md` updates the decision range;
+  `crates/devtool/tests/devtool.rs` updates count expectations.
+- **Verification (measured 2026-12-26):** `cargo fmt --all -- --check`,
+  `git diff --check`, `snake-dev audit`, `snake-dev counts --check`,
+  `snake-dev refresh --check`, `cargo test --workspace`, and
+  `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).

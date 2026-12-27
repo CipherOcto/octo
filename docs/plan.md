@@ -242,8 +242,9 @@ here.
 | Post-M4 | Reverse in-place compound operator methods | D136 |
 | Post-M4 | Field/list-element overloaded compound targets | D137 |
 | Post-M4 | Forward short-circuit boolean operator calls | D138 |
+| Post-M4 | Proof-lite provenance and deterministic unknown/budget causes | D139 |
 
-## Future goals — direction and roadmap (D106–D138)
+## Future goals — direction and roadmap (D106–D139)
 
 Current state and D106 guardrails are recorded in `docs/decisions.md` D106;
 the post-M4 direction review is D107; external surveys and LLVM backend

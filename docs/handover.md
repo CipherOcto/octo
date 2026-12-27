@@ -33,7 +33,8 @@ wasm library modules, and generated Rust crate archives (D134), semantic
 module interface identities in separate-compilation module object/executable
 cache keys (D135), reverse in-place compound operator methods (D136),
 field/list-element overloaded compound targets (D137), and forward
-short-circuit boolean operator calls (D138).
+short-circuit boolean operator calls (D138), and proof-lite internal clause
+provenance with deterministic unknown/budget causes (D139).
 
 The canonical pipeline is:
 
@@ -47,7 +48,7 @@ source(s) + imports/prelude (+ extern "C" declarations / export "C" defs)
 typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
 ```
 
-Measured on the current host (2026-12-26, current D138 suite):
+Measured on the current host (2026-12-26, current D139 suite):
 `cargo test --workspace` passes, `cargo fmt --all -- --check` is clean,
 `snake-dev audit`, `counts --check`, and `refresh --check` are clean, and the
 Clang matrix is green on Clang 19.1.7, 20.1.8, and 23.1.9 (see
@@ -67,7 +68,7 @@ the block by hand. `snake-dev audit` fails when it is stale.
 <!-- snake-dev counts begin -->
 | fact | count |
 |---|---|
-| compiler unit tests | 142 |
+| compiler unit tests | 146 |
 | UI cases | 166 |
 | run cases | 52 |
 | oracle cases | 65 |
@@ -336,7 +337,13 @@ are recorded in `docs/benchmarks.md`; matrix details are in
   mathematical-integer evaluation on non-trapping paths; `failed` reports a
   solver counterexample model. Range-`for` loops and `for ... in list` loops
   with invariants are modeled by D051/D052; list element values/indexing and
-  `match` remain out-of-fragment even with invariants.
+  `match` remain out-of-fragment even with invariants. D139 records per-clause
+  provenance (`ProofRule` and deterministic `UnknownCause` values for
+  out-of-fragment, step/state/DNF/DPLL/integer-solver/string-origin budgets,
+  opaque string content, and missing loop invariants) inside `ClauseReport`;
+  the user-facing report format is unchanged. Solver caps and infeasible/
+  unknown branch combinations must preserve `unknown` rather than claiming a
+  proof; keep provenance and cause ordering deterministic.
 - **Imports:** per-file modules with direct `pub` imports (D109; no module
   qualifier syntax yet); deterministic DFS load order; repeated normalized
   paths load once; missing/absolute/empty/cycle/duplicate-module-name paths
@@ -574,13 +581,14 @@ are recorded in `docs/benchmarks.md`; matrix details are in
 
 ## Immediate next slice
 
-D138 is the latest recorded slice; no further implementation slice is active.
+D139 is the latest recorded slice; no further implementation slice is active.
 Choose the next slice from the forward roadmap in `docs/plan.md`, using the
 researched staging and acceptance criteria in `docs/forward-design.md` as
-design input (for example tuples/destructuring in Epic 8 S3, generic
-traits/bounds, or another gated epic), record a new decision (D139+)
-covering syntax/semantics, tests, and measurements before implementation, then
-update the affected canonical documents and run the full gate. Keep deferred
+design input (for example proof-lite path/place/index and divisor precision
+in Epic 9 S2, tuples/destructuring in Epic 8 S3, or another gated epic),
+record a new decision (D140+) covering syntax/semantics, tests, and
+measurements before implementation, then update the affected canonical
+documents and run the full gate. Keep deferred
 lists and per-decision rationale in `docs/plan.md` and `docs/decisions.md`; do
 not expand this handover into a milestone archive.
 

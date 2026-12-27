@@ -697,7 +697,12 @@ def main():
   solution set while pruning the rational relaxation, and identical
   coefficient rows keep only the tightest right-hand side (D078). The solver
   eliminates variables in deterministic ascending id order and reconstructs
-  a rational model by back-substitution.
+  a rational model by back-substitution. Every clause report carries internal
+  provenance (the contributing proof rules and deterministic unknown/budget
+  causes) for diagnostics and tests, while the user-facing report format is
+  unchanged (D139). Budgets and solver caps are deterministic; an exhausted
+  cap or an unknown/infeasible solver branch combination stays `unknown`
+  rather than being reported as a proof.
 - `Int` arithmetic is modeled as mathematical integers. `proved` means the
   clause cannot evaluate to false on any non-trapping execution in the
   fragment; overflow traps remain separately enforced. `failed` means the

@@ -878,7 +878,9 @@ interpreter parity, and proof updates.
 Current state: bounded proof-lite over typed HIR for a linear-integer/boolean
 fragment, DNF/DPLL handling, string-origin boundary conflicts, contract checks,
 runtime-check stripping only via explicit `--strip-checks` modes (D032/D096/
-D098/D099 and earlier proof decisions). Recorded gaps include symbolic-index/
+D098/D099 and earlier proof decisions), and internal clause provenance with
+deterministic budget/unknown causes while the user-facing report format stays
+unchanged (D139). Recorded gaps include symbolic-index/
 deeper paths, variable/zero divisors, user-call effects, some enum
 equality/discriminant reasoning, and other explicit out-of-fragment cases.
 
@@ -976,9 +978,10 @@ is optional and cannot hide diagnostics. Every new fragment rule needs:
 
 ### Staged slices and exit criteria
 
-- **S1 — provenance + deterministic budgets/unknown causes.** Internal rule/
-  fragment attribution, cap reasons, stable repeat outputs. Exit: prove report
-  snapshots unchanged unless intentionally decided; budget/repeat unit tests.
+- **S1 — provenance + deterministic budgets/unknown causes (D139).** Internal
+  rule/fragment attribution, cap reasons, stable repeat outputs. Exit: prove
+  report snapshots unchanged unless intentionally decided; budget/repeat unit
+  tests.
 - **S2 — path/place/index and divisor precision.** Symbolic index/length
   constraints, deeper places, nonzero divisor proofs with branch fallback.
   Exit: new positive/negative prove fixtures, interpreter/native trap parity,

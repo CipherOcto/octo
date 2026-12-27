@@ -382,7 +382,10 @@ the handover counts block.
   `note: --strip-checks=<mode> removed <N> runtime check(s)` to stderr even
   when `N` is 0, `proved` may remove only proof-lite-proved `ensures` checks,
   `all` removes contract/invariant/assert `Check`s, and overflow/bounds/leak
-  traps and interpreter paths always stay checked.
+  traps and interpreter paths always stay checked. Clause reports keep
+  internal rule/unknown-cause provenance with deterministic budget caps while
+  the user report format stays unchanged (D139); never turn a solver cap or
+  unknown branch into `proved`.
 - **No exceptions or unwinding.** Bugs, bounds failures, and failed contracts
   abort with a source-located message. No proof assistant, no dependent types,
   no verified backend, no self-hosting in the prototype.
@@ -392,14 +395,15 @@ the handover counts block.
   only after the language stabilizes.
 - **Generics, meta-programming, and acceleration status (D106, D107, D108,
   D109, D110, D111, D112, D113, D122, D123, D126, D127, D128, D129, D130,
-  D131, D132, D133, D134, D135, D136, D137, D138):** built-in
+  D131, D132, D133, D134, D135, D136, D137, D138, D139):** built-in
   `List[T]`/`Option[T]`/`Result[T, E]` generics, top-level generic functions
   and methods with monomorphization (D111/D122), explicit call-site type
   arguments (D123), user-declared generic structs/enums with concrete
   monomorphization (D126), generic operator methods (D127), reverse
   in-place compound operator methods (D136), field/list-element overloaded
-  compound operator targets (D137), and forward short-circuit boolean
-  operator calls (D138) exist;
+  compound operator targets (D137), forward short-circuit boolean
+  operator calls (D138), and proof-lite internal provenance with deterministic
+  unknown/budget causes (D139) exist;
   traits/bounds and generic ABI/export signatures remain future work ordered
   after named
   modules/separate compilation (D107; named module/visibility/stable symbols

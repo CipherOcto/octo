@@ -158,12 +158,112 @@ impl ClauseKind {
     }
 }
 
+/// Internal rule/fragment attribution for one proof-lite verdict (D139).
+/// Provenance is exposed on `ClauseReport` for diagnostics and tests; the
+/// user-facing `Report::render` format is unchanged.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum ProofRule {
+    /// The bounded integer/boolean linear solver decided proved/failed.
+    LinearIntBoolSolver,
+    /// An opaque string-content counterexample prevented a failure verdict.
+    OpaqueStringContent,
+    /// Execution or clause evaluation left the modeled fragment.
+    OutOfFragment,
+    /// A deterministic analysis or solver budget was exhausted.
+    BudgetExhausted,
+    /// No reachable return state existed to check the clause.
+    NoReturnStates,
+}
+
+/// Deterministic reason a proof-lite obligation stayed `unknown` (D139).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum UnknownCause {
+    /// An evaluated expression, place, statement, or loop invariant left the
+    /// modeled fragment.
+    OutOfFragment,
+    /// The deterministic statement-step budget (`MAX_STEPS`) was exhausted.
+    StepBudget,
+    /// The path-state cap (`MAX_STATES`) was exceeded at a branch.
+    StateBudget,
+    /// DNF cube expansion exceeded the cube cap with no boolean branch left.
+    DnfBudget,
+    /// DPLL fallback exceeded its depth or node cap.
+    DpllBudget,
+    /// Integer feasibility search exceeded its depth or node cap.
+    IntegerSolverLimit,
+    /// Integer solver arithmetic/row-cap fallback could not decide.
+    IntegerSolverOverflow,
+    /// String-origin/concatenation-origin interning cap dropped axioms.
+    StringOriginBudget,
+    /// A counterexample depended on an opaque string-content predicate.
+    OpaqueStringContent,
+    /// The function had no reachable return state for the ensures clause.
+    NoReturnStates,
+    /// A loop was analyzed without invariants or an invariant was not proved.
+    LoopInvariant,
+}
+
+impl UnknownCause {
+    fn rule(self) -> ProofRule {
+        match self {
+            UnknownCause::OutOfFragment | UnknownCause::LoopInvariant => ProofRule::OutOfFragment,
+            UnknownCause::OpaqueStringContent => ProofRule::OpaqueStringContent,
+            UnknownCause::NoReturnStates => ProofRule::NoReturnStates,
+            UnknownCause::StepBudget
+            | UnknownCause::StateBudget
+            | UnknownCause::DnfBudget
+            | UnknownCause::DpllBudget
+            | UnknownCause::IntegerSolverLimit
+            | UnknownCause::IntegerSolverOverflow
+            | UnknownCause::StringOriginBudget => ProofRule::BudgetExhausted,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ClauseProvenance {
+    /// Rules/fragments that produced this verdict, sorted and deduplicated.
+    pub rules: Vec<ProofRule>,
+    /// Unknown causes for an `unknown` verdict, sorted and deduplicated.
+    pub unknown_causes: Vec<UnknownCause>,
+}
+
+impl ClauseProvenance {
+    fn for_verdict(verdict: Verdict, causes: &BTreeSet<UnknownCause>) -> Self {
+        let unknown_causes: Vec<UnknownCause> = causes.iter().copied().collect();
+        let mut rules = match verdict {
+            Verdict::Proved | Verdict::Failed => vec![ProofRule::LinearIntBoolSolver],
+            Verdict::Unknown => {
+                let mut rules: Vec<ProofRule> =
+                    unknown_causes.iter().map(|cause| cause.rule()).collect();
+                rules.sort();
+                rules.dedup();
+                if rules.is_empty() {
+                    rules.push(ProofRule::OutOfFragment);
+                }
+                rules
+            }
+        };
+        rules.sort();
+        rules.dedup();
+        ClauseProvenance {
+            rules,
+            unknown_causes: if verdict == Verdict::Unknown {
+                unknown_causes
+            } else {
+                Vec::new()
+            },
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ClauseReport {
     pub function: String,
     pub kind: ClauseKind,
     pub text: String,
     pub verdict: Verdict,
+    pub provenance: ClauseProvenance,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -270,6 +370,7 @@ pub fn prove(program: &Program) -> Report {
                 kind: ClauseKind::Ensures,
                 text: clause.text.clone(),
                 verdict: analysis.ensures[index],
+                provenance: analysis.provenance[index].clone(),
             });
         }
     }
@@ -278,6 +379,7 @@ pub fn prove(program: &Program) -> Report {
 
 struct FunctionAnalysis {
     ensures: Vec<Verdict>,
+    provenance: Vec<ClauseProvenance>,
 }
 
 /// Variable ids in `Lin` are 64-bit so modeled length symbols can live in a
@@ -863,6 +965,8 @@ struct Fresh {
     congruence: BTreeSet<(StrOrigin, StrOrigin)>,
     concat_transitivity: BTreeSet<(StrOrigin, StrOrigin, StrOrigin)>,
     axioms: Vec<BF>,
+    origin_cap_hit: bool,
+    concat_cap_hit: bool,
 }
 
 impl Fresh {
@@ -875,6 +979,16 @@ impl Fresh {
             congruence: BTreeSet::new(),
             concat_transitivity: BTreeSet::new(),
             axioms: Vec::new(),
+            origin_cap_hit: false,
+            concat_cap_hit: false,
+        }
+    }
+
+    fn unknown_causes(&self) -> Vec<UnknownCause> {
+        if self.origin_cap_hit || self.concat_cap_hit {
+            vec![UnknownCause::StringOriginBudget]
+        } else {
+            Vec::new()
         }
     }
 
@@ -919,6 +1033,7 @@ impl Fresh {
             return false;
         }
         if self.origins.len() >= MAX_STR_ORIGINS {
+            self.origin_cap_hit = true;
             return false;
         }
         self.origins.push(origin.clone());
@@ -937,6 +1052,7 @@ impl Fresh {
             return false;
         }
         if self.concat_origins.len() >= MAX_CONCAT_ORIGINS {
+            self.concat_cap_hit = true;
             return false;
         }
         self.concat_origins.push(origin.clone());
@@ -1674,12 +1790,46 @@ struct State {
     env: BTreeMap<u32, Sym>,
     path: BF,
     ok: bool,
+    unknown_causes: Vec<UnknownCause>,
 }
 
 impl State {
     fn unknown(mut self) -> Self {
-        self.ok = false;
+        if self.ok {
+            self.ok = false;
+            self.unknown_causes = vec![UnknownCause::OutOfFragment];
+        }
         self
+    }
+
+    fn budget(mut self, cause: UnknownCause) -> Self {
+        if self.ok {
+            self.ok = false;
+            self.unknown_causes = vec![cause];
+        }
+        self
+    }
+
+    fn with_unknown_causes(mut self, causes: impl IntoIterator<Item = UnknownCause>) -> Self {
+        let mut collected: Vec<UnknownCause> = causes.into_iter().collect();
+        collected.sort();
+        collected.dedup();
+        if collected.is_empty() {
+            collected.push(UnknownCause::OutOfFragment);
+        }
+        if self.ok {
+            self.ok = false;
+            self.unknown_causes = collected;
+        }
+        self
+    }
+
+    fn causes(&self) -> Vec<UnknownCause> {
+        if self.unknown_causes.is_empty() {
+            vec![UnknownCause::OutOfFragment]
+        } else {
+            self.unknown_causes.clone()
+        }
     }
 }
 
@@ -1959,7 +2109,10 @@ impl<'a> ExecCtx<'a> {
         self.steps += 1;
         if self.steps > MAX_STEPS {
             return Flow {
-                normal: states.into_iter().map(State::unknown).collect(),
+                normal: states
+                    .into_iter()
+                    .map(|state| state.budget(UnknownCause::StepBudget))
+                    .collect(),
                 breaks: Vec::new(),
                 continues: Vec::new(),
             };
@@ -2338,7 +2491,7 @@ impl<'a> ExecCtx<'a> {
                                     if let Some(result_local) = self.function.result_local {
                                         state.env.remove(&(result_local as u32));
                                     }
-                                    state.ok = false;
+                                    state = state.unknown();
                                 }
                             }
                         } else if let Some(result_local) = self.function.result_local {
@@ -2356,7 +2509,10 @@ impl<'a> ExecCtx<'a> {
             } => {
                 if states.len() >= MAX_STATES {
                     return Flow {
-                        normal: states.into_iter().map(State::unknown).collect(),
+                        normal: states
+                            .into_iter()
+                            .map(|state| state.budget(UnknownCause::StateBudget))
+                            .collect(),
                         ..Flow::default()
                     };
                 }
@@ -2414,7 +2570,10 @@ impl<'a> ExecCtx<'a> {
             } => {
                 if invariants.is_empty() {
                     return Flow {
-                        normal: states.into_iter().map(State::unknown).collect(),
+                        normal: states
+                            .into_iter()
+                            .map(|state| state.budget(UnknownCause::LoopInvariant))
+                            .collect(),
                         ..Flow::default()
                     };
                 }
@@ -2438,7 +2597,10 @@ impl<'a> ExecCtx<'a> {
             } => {
                 if invariants.is_empty() {
                     return Flow {
-                        normal: states.into_iter().map(State::unknown).collect(),
+                        normal: states
+                            .into_iter()
+                            .map(|state| state.budget(UnknownCause::LoopInvariant))
+                            .collect(),
                         ..Flow::default()
                     };
                 }
@@ -2478,7 +2640,10 @@ impl<'a> ExecCtx<'a> {
             } => {
                 if invariants.is_empty() {
                     return Flow {
-                        normal: states.into_iter().map(State::unknown).collect(),
+                        normal: states
+                            .into_iter()
+                            .map(|state| state.budget(UnknownCause::LoopInvariant))
+                            .collect(),
                         ..Flow::default()
                     };
                 }
@@ -2521,7 +2686,10 @@ impl<'a> ExecCtx<'a> {
             } => {
                 if states.len() >= MAX_STATES {
                     return Flow {
-                        normal: states.into_iter().map(State::unknown).collect(),
+                        normal: states
+                            .into_iter()
+                            .map(|state| state.budget(UnknownCause::StateBudget))
+                            .collect(),
                         ..Flow::default()
                     };
                 }
@@ -2571,6 +2739,7 @@ impl<'a> ExecCtx<'a> {
             return vec![state];
         }
         let mut entry_ok = true;
+        let mut entry_causes = BTreeSet::new();
         let mut entry_invariants = Vec::new();
         let mut entry_bounds = Vec::new();
         for invariant in invariants {
@@ -2582,6 +2751,7 @@ impl<'a> ExecCtx<'a> {
             ) {
                 Some(Sym::Bool(bf)) => entry_invariants.push(bf),
                 _ => {
+                    entry_causes.insert(UnknownCause::OutOfFragment);
                     entry_ok = false;
                     break;
                 }
@@ -2591,14 +2761,23 @@ impl<'a> ExecCtx<'a> {
             let assumptions = with_assumption_bounds(&self.requires_assumptions, &entry_bounds);
             let axioms = self.fresh.axioms_bf();
             for bf in &entry_invariants {
-                if check_valid(&assumptions, &state.path, bf, &axioms) != Verdict::Proved {
-                    entry_ok = false;
-                    break;
+                match check_valid(&assumptions, &state.path, bf, &axioms) {
+                    CheckResult::Proved => {}
+                    CheckResult::Failed => {
+                        entry_causes.insert(UnknownCause::LoopInvariant);
+                        entry_ok = false;
+                        break;
+                    }
+                    CheckResult::Unknown(cause) => {
+                        entry_causes.insert(cause);
+                        entry_ok = false;
+                        break;
+                    }
                 }
             }
         }
         if !entry_ok {
-            return vec![state.unknown()];
+            return vec![state.with_unknown_causes(entry_causes)];
         }
 
         let mut modified = BTreeSet::new();
@@ -2661,14 +2840,19 @@ impl<'a> ExecCtx<'a> {
             env: havoc_env.clone(),
             path: bf_and(assumptions_path),
             ok: true,
+            unknown_causes: Vec::new(),
         };
         let body_flow = self.exec_stmts(body, vec![body_start]);
         let mut loop_ok = true;
+        let mut loop_causes = BTreeSet::new();
         let mut end_states = body_flow.normal;
         end_states.extend(body_flow.continues);
         for mut end_state in end_states {
             if !end_state.ok {
                 loop_ok = false;
+                for cause in end_state.causes() {
+                    loop_causes.insert(cause);
+                }
                 continue;
             }
             if let Some((var, ref counter)) = for_counter {
@@ -2678,6 +2862,7 @@ impl<'a> ExecCtx<'a> {
                     }
                     None => {
                         loop_ok = false;
+                        loop_causes.insert(UnknownCause::OutOfFragment);
                         continue;
                     }
                 }
@@ -2690,6 +2875,7 @@ impl<'a> ExecCtx<'a> {
                     }
                     None => {
                         loop_ok = false;
+                        loop_causes.insert(UnknownCause::OutOfFragment);
                         continue;
                     }
                 }
@@ -2706,49 +2892,68 @@ impl<'a> ExecCtx<'a> {
                         let assumptions =
                             with_assumption_bounds(&self.requires_assumptions, &invariant_bounds);
                         let axioms = self.fresh.axioms_bf();
-                        if check_valid(&assumptions, &end_state.path, &bf, &axioms)
-                            != Verdict::Proved
-                        {
-                            loop_ok = false;
+                        match check_valid(&assumptions, &end_state.path, &bf, &axioms) {
+                            CheckResult::Proved => {}
+                            CheckResult::Failed => {
+                                loop_ok = false;
+                                loop_causes.insert(UnknownCause::LoopInvariant);
+                            }
+                            CheckResult::Unknown(cause) => {
+                                loop_ok = false;
+                                loop_causes.insert(cause);
+                            }
                         }
                     }
-                    _ => loop_ok = false,
+                    _ => {
+                        loop_ok = false;
+                        loop_causes.insert(UnknownCause::OutOfFragment);
+                    }
                 }
             }
         }
 
         let mut exits = Vec::new();
         for break_state in body_flow.breaks {
-            let mut break_ok = break_state.ok;
-            if break_ok {
-                let mut invariant_bounds = Vec::new();
-                for invariant in invariants {
-                    match eval_expr(
-                        &invariant.expr,
-                        &break_state.env,
-                        &mut invariant_bounds,
-                        &mut self.fresh,
-                    ) {
-                        Some(Sym::Bool(bf)) => {
-                            let assumptions = with_assumption_bounds(
-                                &self.requires_assumptions,
-                                &invariant_bounds,
-                            );
-                            let axioms = self.fresh.axioms_bf();
-                            if check_valid(&assumptions, &break_state.path, &bf, &axioms)
-                                != Verdict::Proved
-                            {
+            if !break_state.ok {
+                exits.push(break_state);
+                continue;
+            }
+            let mut break_ok = true;
+            let mut break_causes = BTreeSet::new();
+            let mut invariant_bounds = Vec::new();
+            for invariant in invariants {
+                match eval_expr(
+                    &invariant.expr,
+                    &break_state.env,
+                    &mut invariant_bounds,
+                    &mut self.fresh,
+                ) {
+                    Some(Sym::Bool(bf)) => {
+                        let assumptions =
+                            with_assumption_bounds(&self.requires_assumptions, &invariant_bounds);
+                        let axioms = self.fresh.axioms_bf();
+                        match check_valid(&assumptions, &break_state.path, &bf, &axioms) {
+                            CheckResult::Proved => {}
+                            CheckResult::Failed => {
                                 break_ok = false;
+                                break_causes.insert(UnknownCause::LoopInvariant);
+                            }
+                            CheckResult::Unknown(cause) => {
+                                break_ok = false;
+                                break_causes.insert(cause);
                             }
                         }
-                        _ => break_ok = false,
+                    }
+                    _ => {
+                        break_ok = false;
+                        break_causes.insert(UnknownCause::OutOfFragment);
                     }
                 }
             }
             if break_ok {
                 exits.push(break_state);
             } else {
-                exits.push(break_state.unknown());
+                exits.push(break_state.with_unknown_causes(break_causes));
             }
         }
         let mut exit_path = vec![state.path.clone()];
@@ -2763,10 +2968,14 @@ impl<'a> ExecCtx<'a> {
         let mut exit_state = State {
             env: havoc_env,
             path: bf_and(exit_path),
-            ok: state.ok && entry_ok && loop_ok,
+            ok: true,
+            unknown_causes: Vec::new(),
         };
         if !loop_ok {
-            exit_state.ok = false;
+            if loop_causes.is_empty() {
+                loop_causes.insert(UnknownCause::OutOfFragment);
+            }
+            exit_state = exit_state.with_unknown_causes(loop_causes);
         }
         exits.push(exit_state);
         exits
@@ -2948,6 +3157,7 @@ fn analyze_function<'a>(function: &'a Function, defs: TypeDefs<'a>) -> FunctionA
         env: initial_env,
         path: BF::Const(true),
         ok: true,
+        unknown_causes: Vec::new(),
     });
     let flow = ctx.exec_stmts(&function.body, initial_states);
     // A `None` function may fall through; treat fall-through as an implicit
@@ -2956,14 +3166,17 @@ fn analyze_function<'a>(function: &'a Function, defs: TypeDefs<'a>) -> FunctionA
     return_states.extend(flow.normal);
 
     let mut ensures_verdicts = Vec::new();
+    let mut ensures_provenance = Vec::new();
     for clause in &function.ensures {
         let mut failed = false;
-        let mut unknown = false;
         let mut saw_state = false;
+        let mut unknown_causes = BTreeSet::new();
         for state in &return_states {
             saw_state = true;
             if !state.ok {
-                unknown = true;
+                for cause in state.causes() {
+                    unknown_causes.insert(cause);
+                }
                 continue;
             }
             let mut bounds = Vec::new();
@@ -2972,26 +3185,40 @@ fn analyze_function<'a>(function: &'a Function, defs: TypeDefs<'a>) -> FunctionA
                     let assumptions = with_assumption_bounds(&ctx.requires_assumptions, &bounds);
                     let axioms = ctx.fresh.axioms_bf();
                     match check_valid(&assumptions, &state.path, &bf, &axioms) {
-                        Verdict::Proved => {}
-                        Verdict::Failed => failed = true,
-                        Verdict::Unknown => unknown = true,
+                        CheckResult::Proved => {}
+                        CheckResult::Failed => failed = true,
+                        CheckResult::Unknown(cause) => {
+                            unknown_causes.insert(cause);
+                        }
                     }
                 }
-                _ => unknown = true,
+                _ => {
+                    unknown_causes.insert(UnknownCause::OutOfFragment);
+                }
             }
+        }
+        if !saw_state {
+            unknown_causes.insert(UnknownCause::NoReturnStates);
         }
         let verdict = if failed {
             Verdict::Failed
-        } else if unknown || !saw_state {
+        } else if !unknown_causes.is_empty() {
             Verdict::Unknown
         } else {
             Verdict::Proved
         };
+        if verdict == Verdict::Unknown {
+            for cause in ctx.fresh.unknown_causes() {
+                unknown_causes.insert(cause);
+            }
+        }
         ensures_verdicts.push(verdict);
+        ensures_provenance.push(ClauseProvenance::for_verdict(verdict, &unknown_causes));
     }
 
     FunctionAnalysis {
         ensures: ensures_verdicts,
+        provenance: ensures_provenance,
     }
 }
 
@@ -3004,7 +3231,14 @@ fn bf_has_opaque(bf: &BF) -> bool {
     }
 }
 
-fn check_valid(assumptions: &BF, path: &BF, goal: &BF, axioms: &BF) -> Verdict {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum CheckResult {
+    Proved,
+    Failed,
+    Unknown(UnknownCause),
+}
+
+fn check_valid(assumptions: &BF, path: &BF, goal: &BF, axioms: &BF) -> CheckResult {
     let input = bf_and(vec![
         assumptions.clone(),
         path.clone(),
@@ -3012,21 +3246,23 @@ fn check_valid(assumptions: &BF, path: &BF, goal: &BF, axioms: &BF) -> Verdict {
     ]);
     let counterexample = bf_and(vec![input.clone(), axioms.clone()]);
     match sat_bf(&counterexample) {
-        SatResult::Unsat => Verdict::Proved,
+        SatResult::Unsat => CheckResult::Proved,
         // An opaque content predicate is an over-approximation of the actual
         // string equality; a counterexample that still depends on it is not a
         // proven failure and must be reported unknown (D082).
-        SatResult::Sat if bf_has_opaque(&input) => Verdict::Unknown,
-        SatResult::Sat => Verdict::Failed,
-        SatResult::Unknown => Verdict::Unknown,
+        SatResult::Sat if bf_has_opaque(&input) => {
+            CheckResult::Unknown(UnknownCause::OpaqueStringContent)
+        }
+        SatResult::Sat => CheckResult::Failed,
+        SatResult::Unknown(cause) => CheckResult::Unknown(cause),
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum SatResult {
     Sat,
     Unsat,
-    Unknown,
+    Unknown(UnknownCause),
 }
 
 // ---------------------------------------------------------------------------
@@ -3271,20 +3507,24 @@ fn collect_bool_vars(bf: &BF, vars: &mut BTreeSet<LinVar>) {
 }
 
 fn sat_cubes(cubes: Vec<Cube>) -> SatResult {
-    let mut any_unknown = false;
+    let mut unknown: Option<UnknownCause> = None;
     for cube in cubes {
         let constraints = linear_constraints(&cube);
         let mut nodes = 0usize;
         match integer_feasible(&constraints, 0, &mut nodes) {
             IntResult::Feasible => return SatResult::Sat,
             IntResult::Infeasible => {}
-            IntResult::Unknown => any_unknown = true,
+            IntResult::Unknown(cause) => {
+                unknown = Some(match unknown {
+                    Some(existing) => existing.min(cause),
+                    None => cause,
+                });
+            }
         }
     }
-    if any_unknown {
-        SatResult::Unknown
-    } else {
-        SatResult::Unsat
+    match unknown {
+        Some(cause) => SatResult::Unknown(cause),
+        None => SatResult::Unsat,
     }
 }
 
@@ -3295,7 +3535,7 @@ fn sat_cubes(cubes: Vec<Cube>) -> SatResult {
 fn sat_bf_limited(bf: &BF, depth: u32, nodes: &mut u32) -> SatResult {
     *nodes += 1;
     if depth > DPLL_DEPTH_LIMIT || *nodes > DPLL_NODE_LIMIT {
-        return SatResult::Unknown;
+        return SatResult::Unknown(UnknownCause::DpllBudget);
     }
     let Some(bf) = propagate_boolean_units(bf) else {
         return SatResult::Unsat;
@@ -3307,7 +3547,7 @@ fn sat_bf_limited(bf: &BF, depth: u32, nodes: &mut u32) -> SatResult {
     let mut vars = BTreeSet::new();
     collect_bool_vars(&bf, &mut vars);
     let Some(&var) = vars.iter().next() else {
-        return SatResult::Unknown;
+        return SatResult::Unknown(UnknownCause::DnfBudget);
     };
     let when_true = bf_and(vec![bf.clone(), BF::Var(var)]);
     let first = sat_bf_limited(&when_true, depth + 1, nodes);
@@ -3319,7 +3559,10 @@ fn sat_bf_limited(bf: &BF, depth: u32, nodes: &mut u32) -> SatResult {
     match (first, second) {
         (SatResult::Sat, _) | (_, SatResult::Sat) => SatResult::Sat,
         (SatResult::Unsat, SatResult::Unsat) => SatResult::Unsat,
-        _ => SatResult::Unknown,
+        (SatResult::Unknown(a), SatResult::Unknown(b)) => SatResult::Unknown(a.min(b)),
+        (SatResult::Unknown(cause), _) | (_, SatResult::Unknown(cause)) => {
+            SatResult::Unknown(cause)
+        }
     }
 }
 
@@ -3741,20 +3984,32 @@ fn fm_model(constraints: &[Lin]) -> FmResult {
     )
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum IntResult {
     Feasible,
     Infeasible,
-    Unknown,
+    Unknown(UnknownCause),
+}
+
+fn combine_int_branches(le: IntResult, ge: IntResult) -> IntResult {
+    match (le, ge) {
+        (IntResult::Feasible, _) | (_, IntResult::Feasible) => IntResult::Feasible,
+        (IntResult::Infeasible, IntResult::Infeasible) => IntResult::Infeasible,
+        (IntResult::Unknown(a), IntResult::Unknown(b)) => IntResult::Unknown(a.min(b)),
+        (IntResult::Unknown(cause), _) | (_, IntResult::Unknown(cause)) => {
+            IntResult::Unknown(cause)
+        }
+    }
 }
 
 fn integer_feasible(constraints: &[Lin], depth: usize, nodes: &mut usize) -> IntResult {
     *nodes += 1;
     if depth > 24 || *nodes > 256 {
-        return IntResult::Unknown;
+        return IntResult::Unknown(UnknownCause::IntegerSolverLimit);
     }
     match fm_model(constraints) {
         FmResult::Infeasible => IntResult::Infeasible,
-        FmResult::Unknown => IntResult::Unknown,
+        FmResult::Unknown => IntResult::Unknown(UnknownCause::IntegerSolverOverflow),
         FmResult::Model(values) => {
             let mut var_ids = BTreeSet::new();
             for lin in constraints {
@@ -3775,11 +4030,11 @@ fn integer_feasible(constraints: &[Lin], depth: usize, nodes: &mut usize) -> Int
             };
             let var = var_ids[idx];
             let Some(floor) = value.floor() else {
-                return IntResult::Unknown;
+                return IntResult::Unknown(UnknownCause::IntegerSolverOverflow);
             };
             let ceil = match floor.checked_add(1) {
                 Some(v) => v,
-                None => return IntResult::Unknown,
+                None => return IntResult::Unknown(UnknownCause::IntegerSolverOverflow),
             };
             // Branch x <= floor.
             let mut le_coeffs = BTreeMap::new();
@@ -3790,12 +4045,9 @@ fn integer_feasible(constraints: &[Lin], depth: usize, nodes: &mut usize) -> Int
             };
             let mut le_constraints = constraints.to_vec();
             le_constraints.push(le);
-            match integer_feasible(&le_constraints, depth + 1, nodes) {
-                IntResult::Feasible => return IntResult::Feasible,
-                IntResult::Unknown => {
-                    // Still try the other branch but remember unknown.
-                }
-                IntResult::Infeasible => {}
+            let le_result = integer_feasible(&le_constraints, depth + 1, nodes);
+            if le_result == IntResult::Feasible {
+                return IntResult::Feasible;
             }
             let mut ge_coeffs = BTreeMap::new();
             ge_coeffs.insert(var, -1);
@@ -3805,11 +4057,234 @@ fn integer_feasible(constraints: &[Lin], depth: usize, nodes: &mut usize) -> Int
             };
             let mut ge_constraints = constraints.to_vec();
             ge_constraints.push(ge);
-            match integer_feasible(&ge_constraints, depth + 1, nodes) {
-                IntResult::Feasible => IntResult::Feasible,
-                IntResult::Infeasible => IntResult::Infeasible,
-                IntResult::Unknown => IntResult::Unknown,
-            }
+            let ge_result = integer_feasible(&ge_constraints, depth + 1, nodes);
+            combine_int_branches(le_result, ge_result)
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn report_for(source: &str) -> Report {
+        let hir = crate::compile_to_hir(source, "prove_test.snake").expect("source compiles");
+        prove(&hir)
+    }
+
+    fn clause<'a>(report: &'a Report, function: &str) -> &'a ClauseReport {
+        report
+            .clauses
+            .iter()
+            .find(|clause| clause.function == function)
+            .unwrap_or_else(|| panic!("missing clause for `{function}`"))
+    }
+
+    #[test]
+    fn attributes_provenance_rules_and_unknown_causes() {
+        let source = "def proved_fn(x: Int) -> Int:\n    ensures result == x\n    return x\n\ndef failed_fn() -> Bool:\n    ensures result == False\n    return True\n\ndef helper(x: Int) -> Int:\n    return x\n\ndef out_fn(x: Int) -> Int:\n    ensures result == x\n    return helper(x)\n\ndef opaque_fn(s: Str) -> Bool:\n    ensures result == True\n    return s == \"abc\"\n\ndef loop_fn(n: Int) -> Int:\n    requires n >= 0\n    ensures result >= 0\n    total = 0\n    i = 0\n    while i < n:\n        total = total + i\n        i = i + 1\n    return total\n\ndef main():\n    print(proved_fn(1))\n    print(failed_fn())\n    print(out_fn(2))\n    print(opaque_fn(\"abc\"))\n    print(loop_fn(3))\n";
+        let report = report_for(source);
+        let proved = clause(&report, "proved_fn");
+        assert_eq!(proved.verdict, Verdict::Proved);
+        assert_eq!(
+            proved.provenance.rules,
+            vec![ProofRule::LinearIntBoolSolver]
+        );
+        assert!(proved.provenance.unknown_causes.is_empty());
+
+        let failed = clause(&report, "failed_fn");
+        assert_eq!(failed.verdict, Verdict::Failed);
+        assert_eq!(
+            failed.provenance.rules,
+            vec![ProofRule::LinearIntBoolSolver]
+        );
+        assert!(failed.provenance.unknown_causes.is_empty());
+
+        let out = clause(&report, "out_fn");
+        assert_eq!(out.verdict, Verdict::Unknown);
+        assert_eq!(out.provenance.rules, vec![ProofRule::OutOfFragment]);
+        assert_eq!(
+            out.provenance.unknown_causes,
+            vec![UnknownCause::OutOfFragment]
+        );
+
+        let opaque = clause(&report, "opaque_fn");
+        assert_eq!(opaque.verdict, Verdict::Unknown);
+        assert_eq!(
+            opaque.provenance.rules,
+            vec![ProofRule::OpaqueStringContent]
+        );
+        assert_eq!(
+            opaque.provenance.unknown_causes,
+            vec![UnknownCause::OpaqueStringContent]
+        );
+
+        let looped = clause(&report, "loop_fn");
+        assert_eq!(looped.verdict, Verdict::Unknown);
+        assert_eq!(looped.provenance.rules, vec![ProofRule::OutOfFragment]);
+        assert_eq!(
+            looped.provenance.unknown_causes,
+            vec![UnknownCause::LoopInvariant]
+        );
+
+        assert_eq!(
+            report.render(),
+            "proved_fn: ensures `result == x`: proved\nfailed_fn: ensures `result == false`: failed\nout_fn: ensures `result == x`: unknown\nopaque_fn: ensures `result == true`: unknown\nloop_fn: ensures `result >= 0`: unknown\nsummary: 1 proved, 1 failed, 3 unknown\n"
+        );
+    }
+
+    #[test]
+    fn budget_caps_report_deterministic_unknown_causes() {
+        let mut state_source = String::from("def many(x: Int) -> Int:\n    ensures result == x\n");
+        for _ in 0..7 {
+            state_source.push_str("    if x > 0:\n        x = x\n");
+        }
+        state_source.push_str("    return x\n\ndef main():\n    print(many(1))\n");
+        let state_report = report_for(&state_source);
+        let many = clause(&state_report, "many");
+        assert_eq!(many.verdict, Verdict::Unknown);
+        assert_eq!(many.provenance.rules, vec![ProofRule::BudgetExhausted]);
+        assert_eq!(
+            many.provenance.unknown_causes,
+            vec![UnknownCause::StateBudget]
+        );
+
+        let params = (0..25)
+            .map(|index| format!("v{index}: Bool"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let terms = (0..25)
+            .map(|index| format!("(v{index} or not v{index})"))
+            .collect::<Vec<_>>()
+            .join(" and ");
+        let args = (0..25).map(|_| "True").collect::<Vec<_>>().join(", ");
+        let dpll_source = format!(
+            "def big_limit({params}) -> Bool:\n    ensures result == False\n    return {terms}\n\ndef main():\n    print(big_limit({args}))\n"
+        );
+        let hir = crate::compile_to_hir(&dpll_source, "prove_test.snake").expect("source compiles");
+        let first = prove(&hir);
+        let second = prove(&hir);
+        assert_eq!(first, second);
+        assert_eq!(first.render(), second.render());
+        let limit = clause(&first, "big_limit");
+        assert_eq!(limit.verdict, Verdict::Unknown);
+        assert_eq!(limit.provenance.rules, vec![ProofRule::BudgetExhausted]);
+        assert_eq!(
+            limit.provenance.unknown_causes,
+            vec![UnknownCause::DpllBudget]
+        );
+    }
+
+    #[test]
+    fn solver_budget_causes_and_branch_combination() {
+        assert_eq!(
+            combine_int_branches(
+                IntResult::Unknown(UnknownCause::IntegerSolverLimit),
+                IntResult::Infeasible
+            ),
+            IntResult::Unknown(UnknownCause::IntegerSolverLimit)
+        );
+        assert_eq!(
+            combine_int_branches(
+                IntResult::Infeasible,
+                IntResult::Unknown(UnknownCause::IntegerSolverOverflow)
+            ),
+            IntResult::Unknown(UnknownCause::IntegerSolverOverflow)
+        );
+        assert_eq!(
+            combine_int_branches(
+                IntResult::Unknown(UnknownCause::IntegerSolverOverflow),
+                IntResult::Unknown(UnknownCause::IntegerSolverLimit)
+            ),
+            IntResult::Unknown(UnknownCause::IntegerSolverLimit)
+        );
+        assert_eq!(
+            combine_int_branches(
+                IntResult::Unknown(UnknownCause::IntegerSolverLimit),
+                IntResult::Feasible
+            ),
+            IntResult::Feasible
+        );
+        assert_eq!(
+            combine_int_branches(IntResult::Infeasible, IntResult::Infeasible),
+            IntResult::Infeasible
+        );
+
+        let mut constraints = Vec::new();
+        for index in 0..30i128 {
+            let mut upper = BTreeMap::new();
+            upper.insert(1u64, 1);
+            upper.insert(2u64, 1000 * index + 1);
+            constraints.push(Lin {
+                coeffs: upper,
+                constant: -index,
+            });
+            let mut lower = BTreeMap::new();
+            lower.insert(1u64, -1);
+            lower.insert(3u64, 1000 * index + 1);
+            constraints.push(Lin {
+                coeffs: lower,
+                constant: -index,
+            });
+        }
+        let mut nodes = 0usize;
+        assert_eq!(
+            integer_feasible(&constraints, 0, &mut nodes),
+            IntResult::Unknown(UnknownCause::IntegerSolverOverflow)
+        );
+
+        let mut big = BF::Const(true);
+        for index in 0..25u64 {
+            let var = BF::Var(10_000 + index);
+            big = bf_and(vec![big, bf_or(vec![var.clone(), bf_not(var)])]);
+        }
+        assert_eq!(sat_bf(&big), SatResult::Unknown(UnknownCause::DpllBudget));
+        assert_eq!(sat_bf(&big), sat_bf(&big));
+
+        let mut fresh = Fresh::new(0);
+        for index in 0..MAX_STR_ORIGINS {
+            assert!(fresh.register_origin(&StrOrigin::Atom(index as u64)));
+        }
+        assert!(!fresh.register_origin(&StrOrigin::Atom(99)));
+        assert_eq!(
+            fresh.unknown_causes(),
+            vec![UnknownCause::StringOriginBudget]
+        );
+    }
+
+    #[test]
+    fn step_budget_marks_unknown_cause() {
+        let hir = crate::compile_to_hir(
+            "def f(x: Int) -> Int:\n    return x\n\ndef main():\n    return\n",
+            "prove_test.snake",
+        )
+        .expect("source compiles");
+        let function = hir
+            .functions
+            .iter()
+            .find(|function| function.name == "f")
+            .expect("f exists");
+        let defs = hir.defs();
+        let mut ctx = ExecCtx {
+            function,
+            defs,
+            requires_assumptions: BF::Const(true),
+            returns: Vec::new(),
+            fresh: Fresh::new(0x4000_0000),
+            steps: MAX_STEPS,
+        };
+        let state = State {
+            env: BTreeMap::new(),
+            path: BF::Const(true),
+            ok: true,
+            unknown_causes: Vec::new(),
+        };
+        let flow = ctx.exec_stmt(&function.body[0], vec![state]);
+        assert_eq!(flow.normal.len(), 1);
+        assert!(!flow.normal[0].ok);
+        assert_eq!(
+            flow.normal[0].unknown_causes,
+            vec![UnknownCause::StepBudget]
+        );
     }
 }

@@ -24,7 +24,8 @@ forward-engineering design document and role extension (D125), generic
 user structs/enums with concrete monomorphized instances (D126), and generic
 operator methods over the forward/reverse/unary/in-place families (D127),
 and custom indexing read/simple-assignment methods (D128), and the canonical
-in-memory module interface/fingerprint foundation (D129).
+in-memory module interface/fingerprint foundation (D129), and the derived
+typed CFG analysis view over structured MIR (D130).
 
 The canonical pipeline is:
 
@@ -38,7 +39,7 @@ source(s) + imports/prelude (+ extern "C" declarations / export "C" defs)
 typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
 ```
 
-Measured on the current host (2026-12-26, current D129 suite):
+Measured on the current host (2026-12-26, current D130 suite):
 `cargo test --workspace` passes, `cargo fmt --all -- --check` is clean,
 `snake-dev audit`, `counts --check`, and `refresh --check` are clean, and the
 Clang matrix is green on Clang 19.1.7, 20.1.8, and 23.1.9 (see
@@ -58,7 +59,7 @@ the block by hand. `snake-dev audit` fails when it is stale.
 <!-- snake-dev counts begin -->
 | fact | count |
 |---|---|
-| compiler unit tests | 128 |
+| compiler unit tests | 131 |
 | UI cases | 154 |
 | run cases | 47 |
 | oracle cases | 60 |
@@ -167,6 +168,18 @@ are recorded in `docs/benchmarks.md`; matrix details are in
   do. HIR carries declaring module/visibility metadata for this grouping.
   Nothing consumes interfaces for linking/caching yet; keep validation and
   tests in sync and add interface-driven behavior only with a new decision/tests.
+- **CFG analysis view (D130):** `crates/compiler/src/cfg.rs` derives blocks and
+  explicit terminators/edges from structured MIR for `If`, `Loop`,
+  `ForRange`/`ForList`, `Match`, `Return`, `Break`/`Continue`, `Check`
+  pass/trap splits, and statements with canonical trap sites (`Fallible`
+  normal/trap edges; trap descriptions reuse `trap::Trap`). `Cfg::validate`
+  checks block ids, edge targets, match-arm uniqueness, and trap-block shape;
+  `successors`/`reachable`/`trap_sites` expose queries. Structured MIR remains
+  executable; the CFG view is analysis-only, calls are opaque for interprocedural
+  traps, unreachable MIR continuations may form disconnected blocks, and no
+  dataflow consumer or codegen/interpreter path uses it yet. Keep it derived
+  from MIR and update tests when MIR control flow changes; do not replace
+  structured MIR with it without a new decision.
 - **Swap statements (D042):** `place1, place2 = place2, place1` parses to
   `Stmt::Swap` only in the exact reversed two-place form; other multi-target
   forms parse to D043 `ParallelAssign`. Both places are evaluated once (left
@@ -474,11 +487,11 @@ are recorded in `docs/benchmarks.md`; matrix details are in
 
 ## Immediate next slice
 
-D129 is the latest recorded slice; no further implementation slice is active.
+D130 is the latest recorded slice; no further implementation slice is active.
 Choose the next slice from the forward roadmap in `docs/plan.md`, using the
 researched staging and acceptance criteria in `docs/forward-design.md` as
 design input (for example the remaining generic traits/bounds slice or
-another gated epic), record a new decision (D130+) covering
+another gated epic), record a new decision (D131+) covering
 syntax/semantics, tests, and measurements before implementation, then update
 the affected canonical documents and run the full gate. Keep deferred lists
 and per-decision rationale in `docs/plan.md` and `docs/decisions.md`; do not

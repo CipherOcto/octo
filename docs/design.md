@@ -870,8 +870,12 @@ source(s) + imports/prelude
 - M3 keeps the structured MIR from M2 and lowers contracts, loop invariants,
   and assertions into explicit `Check` statements consumed by both LLVM
   emission and the interpreter (D015). A separate CFG MIR was deferred past
-  M3 as unnecessary for the prototype (D015). Proof-lite consumes typed HIR
-  through a separate `prove` stage; it does not alter MIR.
+  M3 as unnecessary for the prototype (D015); D130 adds a derived typed CFG
+  analysis view over structured MIR (blocks and explicit edges for branches,
+  joins, loops, matches, returns, break/continue, runtime checks, and trap
+  sites) with validation, while structured MIR remains the executable form and
+  the CFG has no codegen/interpreter consumer yet. Proof-lite consumes typed
+  HIR through a separate `prove` stage; it does not alter MIR.
 - Package manifest (D033): `snake.toml` in the current directory supplies
   `[package] name = "<name>"` and `entry = "<path>"`. When `<file>` is omitted,
   `check`/`build`/`run`/`trace`/`test`/`prove`/`emit` (and `fmt`, D034) use

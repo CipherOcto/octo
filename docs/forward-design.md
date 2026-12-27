@@ -712,8 +712,10 @@ custom indexing read and simple variable-target assignment methods
 (`op_index_get`/`op_index_set`) exist (D128), while custom-index projections,
 `.clone()`, and compound/swap/parallel targets remain rejected; no overloaded
 compound targets for field/list elements; forward user `and`/`or` do not
-short-circuit; reverse in-place/unary operators are absent; MIR is structured,
-with no separate CFG form.
+short-circuit; reverse in-place/unary operators are absent; structured MIR
+remains the executable form, with a derived validated CFG analysis view over
+control flow, checks, and trap sites (D130) and no analysis consumer migrated
+yet.
 
 ### Goals
 

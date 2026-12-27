@@ -233,8 +233,9 @@ here.
 | Post-M4 | Generic operator methods | D127 |
 | Post-M4 | Custom indexing methods | D128 |
 | Post-M4 | Canonical module interface and fingerprint foundation | D129 |
+| Post-M4 | Derived typed CFG analysis view over MIR | D130 |
 
-## Future goals — direction and roadmap (D106–D129)
+## Future goals — direction and roadmap (D106–D130)
 
 Current state and D106 guardrails are recorded in `docs/decisions.md` D106;
 the post-M4 direction review is D107; external surveys and LLVM backend

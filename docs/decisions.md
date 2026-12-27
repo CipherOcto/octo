@@ -5965,3 +5965,62 @@ Solution implemented in the driver/compiler:
   `git diff --check`, `snake-dev audit`, `snake-dev counts --check`,
   `snake-dev refresh --check`, `cargo test --workspace`, and
   `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).
+
+
+## D130 — Derived typed CFG analysis view over structured MIR — 2026-12-26 — accepted
+
+- **Slice scope:** add an internal, analysis-only control-flow graph view
+  derived from structured MIR (`crates/compiler/src/cfg.rs`), covering
+  branches, joins, loops, `match`, returns, `break`/`continue`, runtime checks,
+  and potentially trapping statements. Structured MIR remains the executable
+  and interpreter form; no pipeline stage, LLVM IR, interpreter, proof-lite,
+  CLI, or existing snapshot changes. This is the first Epic 8 S6 slice: the
+  graph API and validation foundation are in place, with no dataflow consumer
+  migrated yet.
+- **Graph model:** `Cfg { name, symbol, entry, blocks }` holds ordered
+  `BasicBlock`s with `id`, non-control `stmts`, and one `Terminator`:
+  `Goto`, `Branch { cond, then_block, else_block }`, `Match { scrutinee, ty,
+  arms, span }`, `Fallible { next, trap }`, `Check { check, pass, fail }`,
+  `ForRange`/`ForList` loop-header branches, `Return`, `Break`/`Continue` with
+  resolved loop targets, and `Trap { traps }`. Places/operands/types/checks are
+  reused from MIR, and trap descriptions reuse `trap::Trap`/`TrapKind`.
+  `successors`, deterministic BFS `reachable`, and `trap_sites` expose graph
+  queries.
+- **Construction semantics:** `If` creates branch/then/else/join blocks;
+  `Loop` creates a header with break exit and back edges; `ForRange`/`ForList`
+  headers branch to body/exit with back edges; `Match` arms branch to a join;
+  `Return`/`Break`/`Continue` terminate paths; unreachable MIR after a
+  terminator is retained in disconnected blocks; an implicit function-end
+  return terminates the final reachable block. `Check` statements split into
+  pass and trap-failure blocks with `Trap::check` details. Non-control
+  statements with trap sites split into a statement block plus a `Fallible`
+  normal/trap edge; trap collection covers checked arithmetic (`+`, `-`, `*`,
+  unary `-`, `/`, `%` including div/rem-by-zero and overflow), list/vector
+  index and lane bounds, `parallel_map` count range, vector `reduce_add`
+  overflow, and check failures, sorted/deduplicated by span and kind. Calls
+  remain opaque (no interprocedural trap edges in this slice).
+- **Validation:** `Cfg::validate` checks non-empty graphs, contiguous block
+  ids, valid entry/edges, unique match-arm variants per match edge, non-empty
+  trap blocks, and that `Fallible`/`Check` trap edges target `Trap` blocks;
+  unreachable blocks are permitted because MIR may contain statements after a
+  terminator.
+- **Tests (measured 2026-12-26):** new compiler unit tests in `cfg::tests`:
+  `builds_branch_loop_match_cfg_and_validates` (If/for-range/while
+  break/continue/match/if-else blocks, successors, reachability, validation),
+  `models_checks_and_trap_sites_explicitly` (requires/assert check pass/trap
+  edges plus index/division/negation/overflow trap sites), and
+  `keeps_unreachable_continuations_and_rejects_bad_graphs` (dead continuation
+  preservation, bad edge/id/trap-target/empty-trap validation). No UI/run/
+  oracle/trace/prove fixtures or snapshots change. Derived counts are 131
+  compiler unit tests, 154 UI cases, 47 run cases, 60 oracle cases, 33 trace
+  cases, 108 prove cases, and 32 wasm C exports.
+- **Canonical docs:** `docs/design.md` records the derived CFG view under the
+  pipeline notes; `docs/forward-design.md` updates the Epic 8 current-state
+  line; `docs/plan.md` adds the D130 milestone row and range;
+  `docs/handover.md` updates current state, counts block, pitfalls, and
+  next-slice wording; `AGENTS.md` records the CFG invariant; `README.md`
+  mentions the CFG analysis view and decision range.
+- **Verification (measured 2026-12-26):** `cargo fmt --all -- --check`,
+  `git diff --check`, `snake-dev audit`, `snake-dev counts --check`,
+  `snake-dev refresh --check`, `cargo test --workspace`, and
+  `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).

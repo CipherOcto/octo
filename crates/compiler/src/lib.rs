@@ -14,6 +14,7 @@
 mod abi;
 pub mod ast;
 pub mod borrow;
+pub mod cfg;
 pub mod diag;
 pub mod driver;
 pub mod formatter;

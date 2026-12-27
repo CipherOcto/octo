@@ -723,8 +723,8 @@ D204), parenthesized irrefutable tuple destructuring statements
 (`(p1, p2, ...) = expr`, D206), tuple `match` patterns with wildcard,
 literal, binding, and nested tuple patterns plus matrix
 reachability/exhaustiveness diagnostics (D207), and structural tuple
-equality/inequality over recursively equality-comparable elements (D211)
-exist;
+equality/inequality over recursively equality-comparable elements (D211),
+and lexicographic tuple ordering over tuples of `Int` (D212) exist;
 custom indexing read and simple variable-target assignment methods
 (`op_index_get`/`op_index_set`) exist (D128), while custom-index projections,
 `.clone()`, and compound/swap/parallel targets remain rejected;
@@ -800,7 +800,9 @@ and running matrix-level reachability/exhaustiveness diagnostics before
 lowering while keeping enum/Option/Result matches variant-based. D211 adds
 structural tuple `==`/`!=` for tuples whose elements are recursively `Int`,
 `Bool`, `Str`, or tuples, lowering to existing field reads and scalar
-comparisons with both tuple operands evaluated once. Tuple ordering, tuple
+comparisons with both tuple operands evaluated once. D212 adds lexicographic
+`<`/`<=`/`>`/`>=` for tuples whose elements are recursively `Int` or tuples
+of `Int`, using the same single-evaluation field/comparison lowering. Tuple
 function parameter patterns/`let` syntax, mixed enum/tuple nested patterns,
 or-patterns, guards, and reference patterns/`ref` bindings remain deferred
 unless their scoping, borrow-check, and non-escaping semantics are specified.
@@ -875,11 +877,12 @@ interpreter parity, and proof updates.
   slice with tuple `match` patterns, wildcard/literal/binding/nested tuple
   patterns, and matrix reachability/exhaustiveness diagnostics lowered
   through existing control-flow/destructuring forms; D211 adds structural
-  tuple `==`/`!=` over recursively equality-comparable elements. Exit: parser
+  tuple `==`/`!=` over recursively equality-comparable elements, and D212 adds
+  lexicographic tuple ordering over integer tuples. Exit: parser
   disambiguation fixtures covering D042/D043 forms, move/drop tests, UI
   diagnostics, run, oracle, and trace fixtures, formatter/outline support;
-  tuple ordering, parameter/`let` patterns, or-patterns, guards, mixed
-  enum/tuple nested patterns, and reference patterns remain deferred.
+  parameter/`let` patterns, or-patterns, guards, mixed enum/tuple nested
+  patterns, and reference patterns remain deferred.
 - **S4 — custom indexing read/write.** Explicit method protocol, evaluation
   order, place-write desugaring, rejection of projections. Exit: bounds/trap
   span tests, evaluation-order side-effect tests, borrow/move diagnostics,
@@ -999,7 +1002,8 @@ division/remainder identities (D201), nonzero-divisor remainder bounds with
 context-proven nonzero divisors (D202), context-proven zero-dividend
 exact identities (D203), and structural tuple parameter/literal/field/nested
 modeling with destructuring bindings, tuple return summaries, D207 tuple
-match guards, and D211 structural tuple equality/inequality (D208/D211).
+match guards, D211 structural tuple equality/inequality, and D212 tuple
+ordering (D208/D211/D212).
 Recorded gaps
 include conflicting aliasable symbolic list keys, further symbolic-write
 composition, deeper paths, unknown-sign or zero

@@ -1,0 +1,5 @@
+less: ensures `result == true`: proved
+less_equal: ensures `result == true`: proved
+greater: ensures `result == true`: proved
+greater_equal: ensures `result == true`: proved
+summary: 4 proved, 0 failed, 0 unknown

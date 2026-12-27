@@ -87,8 +87,8 @@ division/remainder identities (D203), structural tuple types/literals with numer
 `octo_*` runtime/IR symbols, and `octo.toml` manifests, D205), and
 parenthesized tuple destructuring statements (D206), tuple match patterns
 with pattern-matrix reachability/exhaustiveness (D207), proof-lite structural
-tuple modeling (D208), structural tuple equality/inequality (D211), and CFG
-block liveness analysis (D210).
+tuple modeling (D208), structural tuple equality/inequality (D211),
+lexicographic tuple ordering (D212), and CFG block liveness analysis (D210).
 
 The canonical pipeline is:
 
@@ -102,7 +102,7 @@ source(s) + imports/prelude (+ extern "C" declarations / export "C" defs)
 typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
 ```
 
-Measured on the current host (2026-12-27, current D211 suite):
+Measured on the current host (2026-12-27, current D212 suite):
 `cargo test --workspace` passes, `cargo fmt --all -- --check` is clean,
 `octo-dev audit`, `counts --check`, and `refresh --check` are clean, and the
 Clang matrix is green on Clang 19.1.7, 20.1.8, and 23.1.9 (see
@@ -122,12 +122,12 @@ the block by hand. `octo-dev audit` fails when it is stale.
 <!-- octo-dev counts begin -->
 | fact | count |
 |---|---|
-| compiler unit tests | 215 |
-| UI cases | 179 |
-| run cases | 56 |
-| oracle cases | 70 |
+| compiler unit tests | 216 |
+| UI cases | 180 |
+| run cases | 57 |
+| oracle cases | 71 |
 | trace cases | 41 |
-| prove cases | 202 |
+| prove cases | 203 |
 | wasm C exports | 32 |
 <!-- octo-dev counts end -->
 
@@ -160,10 +160,11 @@ are recorded in `docs/benchmarks.md`; matrix details are in
   left-to-right fields; `Copy` iff all elements are `Copy`, and generated
   LLVM drop/clone helpers process elements left-to-right. Numeric fields
   (`tuple.0`) are places and reuse D038/D039/D042/D043 place lowering; tuple
-  patterns/destructuring, tuple ordering, `print`/`len`, tuple `ref`
-  elements, and tuple const/ABI/extern/export forms remain rejected; D211 adds
-  structural tuple `==`/`!=` for recursively equality-comparable elements
-  (`Int`/`Bool`/`Str`/tuples).
+  patterns/destructuring, `print`/`len`, tuple `ref` elements, and tuple
+  const/ABI/extern/export forms remain rejected; D211 adds structural tuple
+  `==`/`!=` for recursively equality-comparable elements
+  (`Int`/`Bool`/`Str`/tuples), and D212 adds lexicographic `<`/`<=`/`>`/`>=`
+  for recursively `Int`/tuple-of-`Int` elements.
   Parenthesized destructuring statements `(p1, p2, ...) = expr` (D206) declare
   fresh locals (rejecting duplicate/already-declared names), flatten nested
   patterns and `_` wildcards into HIR/MIR `Destructure` targets, evaluate the
@@ -176,14 +177,15 @@ are recorded in `docs/benchmarks.md`; matrix details are in
   and lower to hidden-local `Block`/`Assign`/`If`/`Destructure` statements so
   existing borrow/MIR/interpreter/LLVM/CFG/proof paths stay in parity; enum
   matches remain variant-based and reject wildcard/literal/tuple patterns.
-  Partial moves out of place chains, tuple ordering, `print`/`len`,
+  Partial moves out of place chains, `print`/`len`,
   tuple `ref` elements, tuple/pattern parameter or `let` syntax, or-patterns,
   guards, reference patterns, mixed enum/tuple nested patterns, and tuple
   const/ABI/extern/export forms remain rejected. Proof-lite (D208) models
   structural tuples through the shared symbolic field/path machinery
   (parameters, literals, numeric fields, nested tuple/struct/list shapes,
   destructuring bindings, tuple return summaries, D207 tuple match guards,
-  and D211 tuple equality/inequality), while tuple elements outside the
+  D211 tuple equality/inequality, and D212 tuple ordering), while tuple
+  elements outside the
   fragment (vectors) stay `unknown`; keep tuple IR keys/helpers deterministic
   if extending the slice.
 - **Runtime embedding:** both runtime archives are compiled by
@@ -1025,8 +1027,8 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
 
 ## Immediate next slice
 
-D211 is the latest recorded slice (structural tuple equality and
-inequality); no further implementation slice is active. Choose the
+D212 is the latest recorded slice (lexicographic tuple ordering); no further
+implementation slice is active. Choose the
 next slice from the forward roadmap in `docs/plan.md`, using the researched
 staging and acceptance criteria in `docs/forward-design.md` as design input
 (for example remaining proof-lite enum/discriminant or interface-backed

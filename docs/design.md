@@ -287,8 +287,10 @@ def main():
   and mixed enum/tuple nested patterns remain deferred. Structural tuple
   values and numeric field places exist (D204), and D211 adds structural
   tuple equality (`==`/`!=`) for tuples whose elements are recursively
-  `Int`/`Bool`/`Str` or tuples, while tuple ordering, closures, traits, and
-  dynamic dispatch are deferred beyond M3.
+  `Int`/`Bool`/`Str` or tuples, and D212 adds lexicographic tuple ordering
+  (`<`/`<=`/`>`/`>=`) for tuples whose elements are recursively `Int` or
+  nested tuples of `Int`, while closures, traits, and dynamic dispatch are
+  deferred beyond M3.
 - Custom indexing (D128): for user struct/enum values with no built-in
   List/Vector rule, `value[index]` desugars to the ordinary instance method
   call `value.op_index_get(index)` (2 parameters, non-`None` return, receiver
@@ -382,7 +384,9 @@ def main():
   `==`/`!=` over tuples whose elements are recursively `Int`, `Bool`, `Str`,
   or tuples (evaluating both tuple operands once, reading fields and comparing
   elements left-to-right; mismatched or unsupported element types are
-  `E0004`). Tuple ordering, `print`/`len`, tuple `ref` elements, and tuple
+  `E0004`), and D212 adds lexicographic `<`/`<=`/`>`/`>=` over tuples whose
+  elements are recursively `Int` or tuples of `Int` (other element types are
+  `E0004`). `print`/`len`, tuple `ref` elements, and tuple
   const/ABI/extern/export forms remain deferred.
 - Fixed-width SIMD vectors (D114): `Vector[T, N]` with element type `Int` or
   `Bool` and literal lane count `1 <= N <= 16` (invalid element types/lane
@@ -665,9 +669,9 @@ def main():
   Structural tuples (D208) use the same symbolic field/path representation for
   tuple parameters, literals, numeric fields, nested tuple/struct/list shapes,
   destructuring bindings, tuple return summaries, D207 tuple match guards, and
-  D211 structural tuple equality/inequality, while tuple elements outside the
-  modeled fragment (such as vectors) keep dependent clauses honestly
-  `unknown`.
+  D211 structural tuple equality/inequality and D212 tuple ordering, while
+  tuple elements outside the modeled fragment (such as vectors) keep dependent
+  clauses honestly `unknown`.
   Modeled list/string lengths live in a tagged variable namespace with
   `len >= 0` enforced by the solver for parameter, fresh/havoc, and
   deterministic element/field lengths (D067/D068). On non-trapping
@@ -1625,10 +1629,10 @@ path in trap strings) and snapshotted exactly.
   and custom-index projections or compound/swap/parallel targets (D204
   implements bounded structural tuples and numeric field access, D206 adds
   parenthesized tuple destructuring statements, D207 adds tuple match
-  patterns with matrix reachability/exhaustiveness, and D211 adds structural
-  tuple equality/inequality). Tuple ordering, tuple `ref` elements,
-  or-patterns, guards, reference patterns, and mixed enum/tuple nested
-  patterns remain deferred.
+  patterns with matrix reachability/exhaustiveness, D211 adds structural
+  tuple equality/inequality, and D212 adds integer-tuple ordering). Tuple
+  `ref` elements, or-patterns, guards, reference patterns, and mixed
+  enum/tuple nested patterns remain deferred.
   Language-level floats,
   tensors, threads/parallel runtime APIs beyond D115's structured
   `parallel_map`, shared mutable state/atomics, and GPU/AI features remain out

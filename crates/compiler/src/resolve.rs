@@ -9766,6 +9766,19 @@ impl<'a> FnCtx<'a> {
             BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => {
                 if *l == Ty::Int && *r == Ty::Int {
                     Some(Ty::Bool)
+                } else if l == r && matches!(l, Ty::Tuple(_)) {
+                    self.diags.push(
+                        Diagnostic::new(
+                            Code::Type,
+                            op_span,
+                            format!(
+                                "operator `{sym}` is not supported for type `{}`",
+                                l.display()
+                            ),
+                        )
+                        .with_hint("tuple ordering requires Int or nested tuple-of-Int elements"),
+                    );
+                    None
                 } else {
                     self.diags.push(
                         Diagnostic::new(
@@ -10490,6 +10503,14 @@ fn equality_supported(ty: &Ty) -> bool {
     }
 }
 
+fn ordering_supported(ty: &Ty) -> bool {
+    match ty {
+        Ty::Int => true,
+        Ty::Tuple(elems) => elems.iter().all(ordering_supported),
+        _ => false,
+    }
+}
+
 fn builtin_binary_result(op: BinOp, l: &Ty, r: &Ty) -> Option<Ty> {
     match op {
         BinOp::And | BinOp::Or => {
@@ -10540,6 +10561,8 @@ fn builtin_binary_result(op: BinOp, l: &Ty, r: &Ty) -> Option<Ty> {
         }
         BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => {
             if *l == Ty::Int && *r == Ty::Int {
+                Some(Ty::Bool)
+            } else if l == r && ordering_supported(l) {
                 Some(Ty::Bool)
             } else if let (Ty::Vector(le, ll), Ty::Vector(re, rl)) = (l, r)
                 && le == re
@@ -14944,7 +14967,43 @@ def secret() -> Int:
             (
                 "def main():\n    print((1, True) < (2, False))\n",
                 Code::Type,
-                "operator `<` requires Int operands",
+                "operator `<` is not supported for type `(Int, Bool)`",
+            ),
+        ];
+        for (source, code, message) in cases {
+            let diags = resolve_str(source).unwrap_err();
+            assert!(
+                diags
+                    .iter()
+                    .any(|diag| diag.code == code && diag.message.contains(message)),
+                "missing {code:?} containing `{message}` in {diags:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn resolves_tuple_ordering_and_rejects_unsupported_elements() {
+        let hir = resolve_str(
+            "def before(a: (Int, (Int, Int)), b: (Int, (Int, Int))) -> Bool:\n    return a < b or a <= b or a > b or a >= b\n\ndef main():\n    print(before((1, (2, 3)), (1, (2, 4))))\n",
+        )
+        .unwrap();
+        let before = hir.functions.iter().find(|f| f.name == "before").unwrap();
+        assert_eq!(before.ret_ty, Ty::Bool);
+        assert!(
+            format!("{:?}", before.body).contains("op: Lt"),
+            "tuple ordering should stay Binary in HIR"
+        );
+
+        let cases: [(&str, Code, &str); 2] = [
+            (
+                "def main():\n    print((1, \"x\" + \"\") < (1, \"y\" + \"\"))\n",
+                Code::Type,
+                "operator `<` is not supported for type `(Int, Str)`",
+            ),
+            (
+                "def main():\n    print((1, [1]) <= (1, [1]))\n",
+                Code::Type,
+                "operator `<=` is not supported for type `(Int, List[Int])`",
             ),
         ];
         for (source, code, message) in cases {

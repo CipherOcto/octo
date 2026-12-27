@@ -9951,3 +9951,42 @@ Solution implemented in the driver/compiler:
   `git diff --check`, `octo-dev audit`, `octo-dev counts --check`,
   `octo-dev refresh --check`, `cargo test --workspace`, and
   `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).
+
+
+## D212 — Lexicographic tuple ordering — 2026-12-27 — accepted
+
+- **Slice scope:** follows D211. Structural tuples support `<`, `<=`, `>`,
+  and `>=` when both operands have the same tuple type whose elements are
+  recursively `Int` or tuples of `Int` (lexicographic order, first unequal
+  element decides, equal tuples are `<=` and `>=`). Ordering for tuples with
+  `Bool`, `Str`, list, struct, enum, or other element types stays rejected
+  with `E0004`; tuple equality rules from D211 are unchanged.
+- **Implementation:** resolver `ordering_supported` recursively accepts Int
+  and tuples of supported elements, with tuple-aware ordering diagnostics in
+  `check_binary`. Owner lowering evaluates both tuple operands once (places/
+  locals reused, other expressions lowered once), reads fields left-to-right,
+  computes scalar `Lt`/`Eq` booleans with existing MIR binary ops, folds the
+  first-unequal comparison through MIR `If` assignments (no short-circuit MIR
+  `And`/`Or`), and derives `<=`/`>`/`>=` by local boolean selection/negation;
+  no new MIR opcode, interpreter path, or LLVM helper is added. Proof-lite
+  recursively evaluates modeled `Sym::Struct` tuple fields with existing
+  scalar `Lt`/`Eq` rules and folds lexicographic BFs for all four operators.
+- **Tests:** resolver unit test
+  `resolves_tuple_ordering_and_rejects_unsupported_elements`; fixtures
+  `tests/run/tuple_ordering` and `tests/oracle/tuple_ordering` (all four
+  operators, equal prefixes, nested tuples, single-evaluation call operands),
+  `tests/ui/tuple_ordering_unsupported` (String-element tuple diagnostic), and
+  `tests/prove/tuple_ordering_proved` (literal/nested ordering clauses).
+  Derived counts: 216 compiler unit tests, 180 UI cases, 57 run cases, 71
+  oracle cases, 41 trace cases, 203 prove cases, 32 wasm C exports.
+- **Canonical docs:** `docs/design.md` records tuple ordering and proof-lite
+  modeling; `docs/forward-design.md` updates Epic 8 current state/S3 staging
+  and Epic 9 current state; `docs/plan.md` adds the D212 milestone row and
+  range; `docs/handover.md` updates current state, suite version, pitfalls,
+  and next-slice wording; `AGENTS.md` records the tuple invariant and decision
+  list; `README.md` updates the decision range;
+  `crates/devtool/tests/devtool.rs` updates count expectations.
+- **Verification (measured 2026-12-27):** `cargo fmt --all -- --check`,
+  `git diff --check`, `octo-dev audit`, `octo-dev counts --check`,
+  `octo-dev refresh --check`, `cargo test --workspace`, and
+  `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).

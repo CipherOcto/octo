@@ -1,0 +1,26 @@
+def less() -> Bool:
+    ensures result == True
+    a = (1, (2, 3))
+    b = (1, (2, 4))
+    return a < b
+
+def less_equal() -> Bool:
+    ensures result == True
+    a = (1, 0)
+    b = (1, 0)
+    return a <= b
+
+def greater() -> Bool:
+    ensures result == True
+    a = (2, 0)
+    b = (1, 9)
+    return a > b
+
+def greater_equal() -> Bool:
+    ensures result == True
+    a = (1, 1)
+    b = (1, 0)
+    return a >= b
+
+def main():
+    return

@@ -303,6 +303,11 @@ impl<'a> Lowerer<'a> {
                 if matches!(op, BinOp::Eq | BinOp::Ne) && matches!(lhs.ty, Ty::Tuple(_)) {
                     return self.lower_tuple_equality(*op, lhs, rhs, span, out);
                 }
+                if matches!(op, BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge)
+                    && matches!(lhs.ty, Ty::Tuple(_))
+                {
+                    return self.lower_tuple_ordering(*op, lhs, rhs, span, out);
+                }
                 let lhs_lowered = self.lower_expr(lhs, out);
                 let lhs_op = self.as_operand(lhs_lowered);
                 let rhs_lowered = self.lower_expr(rhs, out);
@@ -691,6 +696,171 @@ impl<'a> Lowerer<'a> {
             });
         }
         Operand::Local(result)
+    }
+
+    fn lower_tuple_ordering(
+        &mut self,
+        op: BinOp,
+        lhs: &Expr,
+        rhs: &Expr,
+        span: Span,
+        out: &mut Vec<Stmt>,
+    ) -> Lowered {
+        let ty = lhs.ty.clone();
+        let lhs_place = self.tuple_operand_place(lhs, out);
+        let rhs_place = self.tuple_operand_place(rhs, out);
+        let (lt, eq) = self.emit_tuple_order(&lhs_place, &rhs_place, &ty, span, out);
+        let result = match op {
+            BinOp::Lt => lt,
+            BinOp::Ge => self.negate_bool(lt, span, out),
+            BinOp::Le => {
+                let temp = self.scoped_temp(Ty::Bool, span);
+                out.push(Stmt::Assign {
+                    local: temp,
+                    value: RValue::Copy(lt),
+                });
+                out.push(Stmt::If {
+                    cond: Operand::Local(temp),
+                    then_body: Vec::new(),
+                    else_body: vec![Stmt::Assign {
+                        local: temp,
+                        value: RValue::Copy(eq),
+                    }],
+                });
+                Operand::Local(temp)
+            }
+            BinOp::Gt => {
+                let temp = self.scoped_temp(Ty::Bool, span);
+                out.push(Stmt::Assign {
+                    local: temp,
+                    value: RValue::Copy(lt),
+                });
+                out.push(Stmt::If {
+                    cond: Operand::Local(temp),
+                    then_body: Vec::new(),
+                    else_body: vec![Stmt::Assign {
+                        local: temp,
+                        value: RValue::Copy(eq),
+                    }],
+                });
+                self.negate_bool(Operand::Local(temp), span, out)
+            }
+            _ => unreachable!("tuple ordering operator"),
+        };
+        Lowered::Copy(result)
+    }
+
+    fn negate_bool(&mut self, operand: Operand, span: Span, out: &mut Vec<Stmt>) -> Operand {
+        let temp = self.scoped_temp(Ty::Bool, span);
+        out.push(Stmt::Assign {
+            local: temp,
+            value: RValue::Unary {
+                op: UnaryOp::Not,
+                operand,
+                span,
+            },
+        });
+        Operand::Local(temp)
+    }
+
+    fn emit_tuple_order(
+        &mut self,
+        lhs: &Place,
+        rhs: &Place,
+        ty: &Ty,
+        span: Span,
+        out: &mut Vec<Stmt>,
+    ) -> (Operand, Operand) {
+        let Ty::Tuple(elems) = ty else {
+            unreachable!("tuple ordering requires a tuple type");
+        };
+        let mut comparisons = Vec::with_capacity(elems.len());
+        for (index, elem_ty) in elems.iter().enumerate() {
+            if matches!(elem_ty, Ty::Tuple(_)) {
+                let lhs_field = Place::Field {
+                    base: Box::new(lhs.clone()),
+                    base_ty: ty.clone(),
+                    field: index,
+                };
+                let rhs_field = Place::Field {
+                    base: Box::new(rhs.clone()),
+                    base_ty: ty.clone(),
+                    field: index,
+                };
+                comparisons.push(self.emit_tuple_order(&lhs_field, &rhs_field, elem_ty, span, out));
+                continue;
+            }
+            let lhs_temp = self.scoped_temp(Ty::Int, span);
+            out.push(Stmt::Assign {
+                local: lhs_temp,
+                value: RValue::Field {
+                    base: lhs.clone(),
+                    field: index,
+                    ty: Ty::Int,
+                },
+            });
+            let rhs_temp = self.scoped_temp(Ty::Int, span);
+            out.push(Stmt::Assign {
+                local: rhs_temp,
+                value: RValue::Field {
+                    base: rhs.clone(),
+                    field: index,
+                    ty: Ty::Int,
+                },
+            });
+            let lt_temp = self.scoped_temp(Ty::Bool, span);
+            out.push(Stmt::Assign {
+                local: lt_temp,
+                value: RValue::Binary {
+                    op: BinOp::Lt,
+                    lhs: Operand::Local(lhs_temp),
+                    rhs: Operand::Local(rhs_temp),
+                    span,
+                    ty: Ty::Bool,
+                },
+            });
+            let eq_temp = self.scoped_temp(Ty::Bool, span);
+            out.push(Stmt::Assign {
+                local: eq_temp,
+                value: RValue::Binary {
+                    op: BinOp::Eq,
+                    lhs: Operand::Local(lhs_temp),
+                    rhs: Operand::Local(rhs_temp),
+                    span,
+                    ty: Ty::Bool,
+                },
+            });
+            comparisons.push((Operand::Local(lt_temp), Operand::Local(eq_temp)));
+        }
+        let mut iter = comparisons.into_iter();
+        let (first_lt, first_eq) = iter.next().expect("tuples have at least two elements");
+        let lt_result = self.scoped_temp(Ty::Bool, span);
+        let eq_result = self.scoped_temp(Ty::Bool, span);
+        out.push(Stmt::Assign {
+            local: lt_result,
+            value: RValue::Copy(first_lt),
+        });
+        out.push(Stmt::Assign {
+            local: eq_result,
+            value: RValue::Copy(first_eq),
+        });
+        for (next_lt, next_eq) in iter {
+            out.push(Stmt::If {
+                cond: Operand::Local(eq_result),
+                then_body: vec![
+                    Stmt::Assign {
+                        local: lt_result,
+                        value: RValue::Copy(next_lt),
+                    },
+                    Stmt::Assign {
+                        local: eq_result,
+                        value: RValue::Copy(next_eq),
+                    },
+                ],
+                else_body: Vec::new(),
+            });
+        }
+        (Operand::Local(lt_result), Operand::Local(eq_result))
     }
 
     fn lower_call(

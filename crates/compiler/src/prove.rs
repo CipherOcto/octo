@@ -1784,22 +1784,48 @@ fn eval_expr(
                 let rhs_mutated = mutated_locals(rhs, &fresh.mut_ref_sites);
                 let right = eval_expr(rhs, env, bounds, fresh, context)?;
                 let left = refresh_deferred_local(lhs, &rhs_mutated, env, left)?;
-                if matches!(op, BinOp::Eq | BinOp::Ne) && matches!(lhs.ty, Ty::Tuple(_)) {
+                if matches!(
+                    op,
+                    BinOp::Eq | BinOp::Ne | BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge
+                ) && matches!(lhs.ty, Ty::Tuple(_))
+                {
                     let (Sym::Struct(left_val), Sym::Struct(right_val)) = (&left, &right) else {
                         return None;
                     };
-                    let eq = eval_tuple_equality(
-                        &left_val.fields,
-                        &right_val.fields,
-                        &lhs.ty,
-                        bounds,
-                        fresh,
-                        context,
-                    )?;
-                    let bf = if matches!(op, BinOp::Ne) {
-                        bf_not(eq)
-                    } else {
-                        eq
+                    let bf = match op {
+                        BinOp::Eq | BinOp::Ne => {
+                            let eq = eval_tuple_equality(
+                                &left_val.fields,
+                                &right_val.fields,
+                                &lhs.ty,
+                                bounds,
+                                fresh,
+                                context,
+                            )?;
+                            if matches!(op, BinOp::Ne) {
+                                bf_not(eq)
+                            } else {
+                                eq
+                            }
+                        }
+                        BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => {
+                            let (lt, eq) = eval_tuple_order(
+                                &left_val.fields,
+                                &right_val.fields,
+                                &lhs.ty,
+                                bounds,
+                                fresh,
+                                context,
+                            )?;
+                            match op {
+                                BinOp::Lt => lt,
+                                BinOp::Le => bf_or(vec![lt.clone(), eq]),
+                                BinOp::Gt => bf_not(bf_or(vec![lt, eq])),
+                                BinOp::Ge => bf_not(lt),
+                                _ => unreachable!(),
+                            }
+                        }
+                        _ => unreachable!(),
                     };
                     return Some(Sym::Bool(bf));
                 }
@@ -4728,6 +4754,53 @@ fn eval_variable_divmod(
         }
         Some(r)
     }
+}
+
+fn eval_tuple_order(
+    left: &[Option<Sym>],
+    right: &[Option<Sym>],
+    ty: &Ty,
+    bounds: &mut Vec<BF>,
+    fresh: &mut Fresh,
+    context: Option<&BF>,
+) -> Option<(BF, BF)> {
+    let Ty::Tuple(elems) = ty else {
+        return None;
+    };
+    if left.len() != elems.len() || right.len() != elems.len() {
+        return None;
+    }
+    let mut parts = Vec::with_capacity(elems.len());
+    for (index, elem_ty) in elems.iter().enumerate() {
+        let l = left[index].as_ref()?;
+        let r = right[index].as_ref()?;
+        let (lt, eq) = if matches!(elem_ty, Ty::Tuple(_)) {
+            let (Sym::Struct(a), Sym::Struct(b)) = (l, r) else {
+                return None;
+            };
+            eval_tuple_order(&a.fields, &b.fields, elem_ty, bounds, fresh, context)?
+        } else {
+            let Sym::Bool(lt) =
+                eval_binary(BinOp::Lt, l.clone(), r.clone(), bounds, fresh, context)?
+            else {
+                return None;
+            };
+            let Sym::Bool(eq) =
+                eval_binary(BinOp::Eq, l.clone(), r.clone(), bounds, fresh, context)?
+            else {
+                return None;
+            };
+            (lt, eq)
+        };
+        parts.push((lt, eq));
+    }
+    let mut iter = parts.into_iter();
+    let (mut lt, mut eq) = iter.next()?;
+    for (next_lt, next_eq) in iter {
+        lt = bf_or(vec![lt, bf_and(vec![eq.clone(), next_lt])]);
+        eq = bf_and(vec![eq, next_eq]);
+    }
+    Some((lt, eq))
 }
 
 fn eval_tuple_equality(

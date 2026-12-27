@@ -1,0 +1,3 @@
+error[E0004]: operator `<` is not supported for type `(Int, Str)`
+  --> tests/ui/tuple_ordering_unsupported/input.octo:2:25
+  help: tuple ordering requires Int or nested tuple-of-Int elements

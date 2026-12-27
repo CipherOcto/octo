@@ -10821,3 +10821,55 @@ Solution implemented in the driver/compiler:
   `git diff --check`, `octo-dev audit`, `octo-dev counts --check`,
   `octo-dev refresh --check`, `cargo test --workspace`, and
   `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).
+
+## D233 — Proof-lite branching pure return-expression summaries — 2026-12-27 — accepted
+
+- **Slice scope:** Epic 9 S4 continuation following D232. Clause-free
+  functions with multiple explicit returns now summarize branching outcomes as
+  conditional return cases (`path_i => result == value_i`) when every return
+  path is modeled and both path conditions and return expressions are strictly
+  parameter-derived; calls to prelude `min`/`max`/`abs` and similar branching
+  pure helpers prove exact postconditions, and impossible postconditions now
+  report `failed`. No CLI, report-format, language, runtime, or codegen change.
+- **Semantics and soundness:** `FunctionAnalysis`/`FunctionSummary` carry
+  `ReturnCase` entries capturing each explicit return's symbolic path condition
+  and value template only when there is no uniform D167 result template, no
+  fallthrough, and every return state is modeled and aligned with its return
+  value. `instantiate_bf_strict` substitutes only mapped parameter Int/Bool
+  variables and rejects unmapped internal or opaque variables; return templates
+  that instantiate to tainted/internal symbols are rejected. At call sites,
+  `instantiate_return_cases` allocates a fresh result shape symbol and adds
+  `condition_i => result == value_i` facts through `conditional_symbol_equal`;
+  any unmarshallable condition or template falls back to the existing tainted
+  arbitrary result, so counterexamples depending on opaque conditions stay
+  `unknown`.
+- **Implementation:** `crates/compiler/src/prove.rs` adds `ReturnCase`,
+  `FunctionAnalysis.return_cases`, `FunctionSummary.ret_cases`,
+  `instantiate_bf_strict`, `instantiate_return_cases`, return-case capture in
+  `analyze_function`, summary propagation in `compute_function_summaries`, and
+  the `ret_template` → return cases → tainted fallback result selection order
+  in `prepare_summary_call_with_args`.
+- **Tests:** new compiler unit test
+  `models_branching_return_summaries`; new prove fixture
+  `branch_return_summaries` (5 proved, 1 failed, 1 unknown). Updated stronger
+  verdicts in unit tests `attributes_provenance_rules_and_unknown_causes`,
+  `instantiates_pure_return_templates`,
+  `uses_proved_call_summaries_with_tainted_result_fallback`, and
+  `summarizes_clause_free_functions_conservatively` (adding opaque string
+  branch cases to preserve tainted-fallback coverage), and in prove fixtures
+  `call_summary_clause_free_unknown`, `call_summary_result_template_unknown`,
+  `out_of_fragment_unknown` (`ident` now `failed`), and `reverse_unknown`
+  (`add_reverse` now `proved`). Derived counts: 237 compiler unit tests, 183 UI
+  cases, 59 run cases, 73 oracle cases, 41 trace cases, 217 prove cases, 32
+  wasm C exports.
+- **Canonical docs:** `docs/design.md` records conditional branching return
+  cases and tainted-fallback boundaries; `docs/forward-design.md` updates Epic
+  9 current state and S4 summary staging; `docs/plan.md` adds the D233
+  milestone row and range; `docs/handover.md` updates current state, suite
+  version, proof-lite pitfalls, next-slice wording, and counts block;
+  `AGENTS.md` records the invariant/status; `README.md` updates the decision
+  range; `crates/devtool/tests/devtool.rs` updates count expectations.
+- **Verification (measured 2026-12-27):** `cargo fmt --all -- --check`,
+  `git diff --check`, `octo-dev audit`, `octo-dev counts --check`,
+  `octo-dev refresh --check`, `cargo test --workspace`, and
+  `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).

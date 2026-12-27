@@ -964,7 +964,8 @@ selection for symbolic indices on literal-backed scalar, structural, and
 known-variant enum lists, known-origin string lists, recursively uniform
 literal-backed nested lists, direct symbolic-index writes into literal-backed
 lists, and nested symbolic-index writes into literal-backed nested lists
-(D226/D227/D228/D229/D230/D231/D232), intra-program proved value-call
+(D226/D227/D228/D229/D230/D231/D232), branching pure return-expression case
+summaries (D233), intra-program proved value-call
 summaries (D143), immutable-ref/return-`None`/statement-call summaries
 (D144), deterministic repeated-match enum payload reuse keyed by
 discriminant/variant/field (D145), call-site `requires` assumptions with
@@ -994,7 +995,10 @@ elements/fields and container copies (D164), constant-instantiated
 symbolic-index list write transfer (D165), and enum parameter/field/list-element
 value transfer preserving caller discriminant and payload identity (D166), and
 pure return-expression templates for uniform explicit returns including nested
-calls and identity/list-alias values (D167), and a conservative tainted-havoc
+calls and identity/list-alias values (D167), and branching pure return cases
+with parameter-only path conditions and conditional `path_i => result ==
+value_i` facts, keeping opaque conditions and internal/tainted values on the
+tainted arbitrary fallback (D233), and a conservative tainted-havoc
 fallback for unknown or uninstantiable `mut ref` effects that proves clauses
 independent of the mutated value while dependent clauses stay `unknown`
 (D168), and path-backed havocked list identities preserving constant-index
@@ -1253,6 +1257,12 @@ is optional and cannot hide diagnostics. Every new fragment rule needs:
   context disjointness; D232 extends that to nested literal-list paths by
   updating each conditional slot clone through the nested write path, keeping
   shape-changing and DNF-budget-exhausted repeated nested writes unknown.
+  D233 extends pure return-expression summaries to branching explicit returns
+  when every return state is modeled and each path condition and return
+  template is strictly parameter-derived, adding `condition_i => result ==
+  value_i` facts at call sites (covering prelude `min`/`max`/`abs`); branching
+  returns with opaque/non-marshallable conditions or internal/tainted values
+  keep the tainted arbitrary fallback.
   Remaining
   deeper-place/write precision stays open. Exit: new positive/negative prove
   fixtures, interpreter/native trap parity, no regressions in existing

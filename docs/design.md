@@ -919,8 +919,13 @@ def main():
   return template is instantiated against the caller arguments (including
   nested calls, identity scalars/structs/enums/lists, and literal/list-alias
   results) as an exact untainted value, so genuine failures report `failed`
-  while branching or unmodeled returns keep the fresh tainted arbitrary result
-  (D167). When a summarized call's `mut ref` effect is unknown or cannot be
+  (D167). When explicit returns disagree, D233 captures branching return cases
+  only if every return state is modeled and each path condition and return
+  expression is strictly parameter-derived, adding `path_i => result ==
+  value_i` facts at call sites (covering branching pure helpers such as
+  prelude `min`/`max`/`abs`); branching returns with opaque/non-marshallable
+  conditions or internal/tainted values keep the fresh tainted arbitrary result
+  and dependent counterexamples stay `unknown`. When a summarized call's `mut ref` effect is unknown or cannot be
   instantiated (branching mutation, fresh-result assignment, or an
   uninstantiable template), the affected caller argument is conservatively
   havoced to a fresh tainted value instead of discarding the statement: callee

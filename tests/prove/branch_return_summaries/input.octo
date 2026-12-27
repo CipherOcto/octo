@@ -1,0 +1,48 @@
+import prelude
+
+def sign(x: Int) -> Int:
+    if x > 0:
+        return 1
+    if x < 0:
+        return 0 - 1
+    return 0
+
+def pick_str(s: Str) -> Int:
+    if s == "a":
+        return 1
+    return 2
+
+def sign_pos(x: Int) -> Int:
+    requires x > 0
+    ensures result == 1
+    return sign(x)
+
+def sign_neg(x: Int) -> Int:
+    requires x < 0
+    ensures result == 0 - 1
+    return sign(x)
+
+def min_le_left(a: Int, b: Int) -> Int:
+    ensures result <= a
+    return min(a, b)
+
+def max_ge_right(a: Int, b: Int) -> Int:
+    ensures result >= b
+    return max(a, b)
+
+def abs_nonneg(x: Int) -> Int:
+    ensures result >= 0
+    return abs(x)
+
+def sign_pos_wrong(x: Int) -> Int:
+    requires x > 0
+    ensures result == 0
+    return sign(x)
+
+def pick_str_unknown(s: Str) -> Int:
+    ensures result == 1
+    return pick_str(s)
+
+def main():
+    print(sign_pos(1))
+    print(sign_pos_wrong(1))

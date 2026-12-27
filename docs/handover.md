@@ -103,7 +103,8 @@ extensions (D224), and conditional remainder bounds for unknown-sign dividends
 symbolic list reads (D227), and enum literal symbolic list reads (D228), and
 string literal symbolic list reads (D229), and nested literal list symbolic
 reads (D230), literal-backed symbolic list index writes (D231), and nested
-literal-backed symbolic list index writes (D232).
+literal-backed symbolic list index writes (D232), and branching pure
+return-expression summaries (D233).
 
 The canonical pipeline is:
 
@@ -117,7 +118,7 @@ source(s) + imports/prelude (+ extern "C" declarations / export "C" defs)
 typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
 ```
 
-Measured on the current host (2026-12-27, current D232 suite):
+Measured on the current host (2026-12-27, current D233 suite):
 `cargo test --workspace` passes, `cargo fmt --all -- --check` is clean,
 `octo-dev audit`, `counts --check`, and `refresh --check` are clean, and the
 Clang matrix is green on Clang 19.1.7, 20.1.8, and 23.1.9 (see
@@ -137,12 +138,12 @@ the block by hand. `octo-dev audit` fails when it is stale.
 <!-- octo-dev counts begin -->
 | fact | count |
 |---|---|
-| compiler unit tests | 236 |
+| compiler unit tests | 237 |
 | UI cases | 183 |
 | run cases | 59 |
 | oracle cases | 73 |
 | trace cases | 41 |
-| prove cases | 216 |
+| prove cases | 217 |
 | wasm C exports | 32 |
 <!-- octo-dev counts end -->
 
@@ -559,6 +560,13 @@ are recorded in `docs/benchmarks.md`; matrix details are in
   and symbolic inner indices and repeated constant-inner writes prove, while
   shape-changing nested writes stay out of fragment and repeated writes with
   both indices symbolic can exhaust the deterministic DNF budget (`unknown`).
+  D233 extends clause-free pure call summaries to branching explicit returns:
+  when every return path is modeled and both its path condition and return
+  template are strictly parameter-derived, the call result carries
+  `condition_i => result == value_i` facts (so prelude `min`/`max`/`abs` and
+  similar helpers prove, and impossible postconditions report `failed`);
+  non-marshallable opaque conditions or internal/tainted return values fall
+  back to the tainted arbitrary result and stay `unknown`.
   Do not claim a failure from the parameter-list abstraction. D142 models symbolic list-element writes only on a pristine
   parameter-backed list (no constant/other symbolic writes) or as updates to
   the same already-tracked symbolic key, adding the same non-trapping bounds;
@@ -1130,13 +1138,13 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
 
 ## Immediate next slice
 
-D232 is the latest recorded slice (proof-lite literal-backed nested symbolic
-list index writes); no further implementation slice is active. Choose the
+D233 is the latest recorded slice (proof-lite branching pure return-expression
+summaries); no further implementation slice is active. Choose the
 next slice from the forward roadmap in `docs/plan.md`, using the researched
 staging and acceptance criteria in `docs/forward-design.md` as design input
 (for example remaining proof-lite enum/discriminant or interface-backed
 summaries, CFG dataflow-consumer migration or closures in Epic 8, or another
-gated epic), record a new decision (D233+) covering syntax/semantics, tests,
+gated epic), record a new decision (D234+) covering syntax/semantics, tests,
 and measurements before implementation, then update the affected canonical
 documents and run the full gate. Keep deferred
 lists and per-decision rationale in `docs/plan.md` and `docs/decisions.md`; do

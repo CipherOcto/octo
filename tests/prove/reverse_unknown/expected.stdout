@@ -1,2 +1,2 @@
-add_reverse: ensures `result == w.v + 1`: unknown
-summary: 0 proved, 0 failed, 1 unknown
+add_reverse: ensures `result == w.v + 1`: proved
+summary: 1 proved, 0 failed, 0 unknown

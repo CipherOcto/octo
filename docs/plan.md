@@ -336,8 +336,9 @@ here.
 | Post-M4 | Proof-lite literal-backed nested list symbolic reads | D230 |
 | Post-M4 | Proof-lite literal-backed symbolic list index writes | D231 |
 | Post-M4 | Proof-lite literal-backed nested symbolic list index writes | D232 |
+| Post-M4 | Proof-lite branching pure return-expression summaries | D233 |
 
-## Future goals — direction and roadmap (D106–D232)
+## Future goals — direction and roadmap (D106–D233)
 
 Current state and D106 guardrails are recorded in `docs/decisions.md` D106;
 the post-M4 direction review is D107; external surveys and LLVM backend
@@ -439,8 +440,11 @@ semantics, tests, and measurements.
      conditional old/new slot equations; D232 extends those symbolic-index
      writes to nested literal-list paths through slot-clone updates and
      conditional selection, leaving shape-changing writes and DNF-budget
-     repeated nested writes unknown; interface-driven cross-module linking and
-     globs remain
+     repeated nested writes unknown; D233 adds branching pure return-expression
+     case summaries with parameter-only path conditions and conditional
+     `path_i => result == value_i` facts, keeping opaque conditions and
+     internal/tainted return values as tainted fallbacks; interface-driven
+     cross-module linking and globs remain
      deferred.
 3. **User-defined generics and monomorphization (D106; first slice
    implemented in D111; generic methods/associated functions in D122;

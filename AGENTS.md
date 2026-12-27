@@ -580,10 +580,13 @@ the handover counts block.
   length/equality implications otherwise (D229), and recursively uniform
   literal-backed nested lists with fixed-slot conditional element equations
   (D230), and direct/nested symbolic-index writes into literal-backed lists
-  with conditional old/new slot equations (D231/D232), while larger literals,
+  with conditional old/new slot equations (D231/D232), and branching pure
+  return-expression case summaries with parameter-only path conditions and
+  conditional `path_i => result == value_i` facts (D233), while larger literals,
   ragged/conflicting list shapes, nested-list enum elements, shape-incompatible
-  nested writes, DNF-budget-exhausted repeated nested symbolic writes, and
-  opaque cross-literal string content stay out of fragment. When only the divisor
+  nested writes, DNF-budget-exhausted repeated nested symbolic writes, opaque
+  conditions or internal/tainted branching return values, and opaque
+  cross-literal string content stay out of fragment. When only the divisor
   sign is proven, conditional quotient bounds and the shared `q * d + r == x`
   relation still cover unknown-sign dividends, with the nonlinear product
   tainted conservatively (D224). With a proven divisor sign and unknown
@@ -597,7 +600,12 @@ the handover counts block.
   symbolic-index writes into literal-backed lists, including nested place
   paths, use conditional old/new slot equations (D231/D232), leaving ragged
   shapes, nested enum elements, shape-incompatible nested writes, DNF-budget
-  repeated nested symbolic writes, and opaque cross-literal content `unknown`. Symbolic list-index reads on modeled parameter-backed lists add non-trapping
+  repeated nested symbolic writes, and opaque cross-literal content `unknown`.
+  Branching pure return-expression summaries capture parameter-only path
+  conditions and strictly parameter-derived return templates as conditional
+  `path_i => result == value_i` call facts (D233); opaque/non-marshallable
+  conditions or internal/tainted return values fall back to the tainted
+  arbitrary result. Symbolic list-index reads on modeled parameter-backed lists add non-trapping
   bounds and deterministic arbitrary elements keyed by list identity and index
   expression; counterexamples depending on that abstraction stay `unknown`
   (D141). Symbolic list-element writes are exact on pristine lists, updates of
@@ -709,7 +717,7 @@ the handover counts block.
   only after the language stabilizes.
 - **Generics, meta-programming, and acceleration status (D106, D107, D108,
   D109, D110, D111, D112, D113, D122, D123, D126, D127, D128, D129, D130,
-  D131, D132, D133, D134, D135, D136, D137, D138, D139, D140, D141, D142, D143, D144, D145, D146, D147, D148, D149, D150, D151, D152, D153, D154, D155, D156, D157, D158, D159, D160, D161, D162, D163, D164, D165, D166, D167, D168, D169, D170, D171, D172, D173, D174, D175, D176, D177, D178, D179, D180, D181, D182, D183, D184, D185, D186, D187, D188, D189, D190, D191, D192, D193, D194, D195, D196, D197, D198, D199, D200, D201, D202, D203, D204, D205, D206, D207, D208, D209, D210, D211, D212, D213, D214, D215, D216, D217, D218, D219, D220, D221, D222, D223, D224, D225, D226, D227, D228, D229, D230, D231, D232):** built-in
+  D131, D132, D133, D134, D135, D136, D137, D138, D139, D140, D141, D142, D143, D144, D145, D146, D147, D148, D149, D150, D151, D152, D153, D154, D155, D156, D157, D158, D159, D160, D161, D162, D163, D164, D165, D166, D167, D168, D169, D170, D171, D172, D173, D174, D175, D176, D177, D178, D179, D180, D181, D182, D183, D184, D185, D186, D187, D188, D189, D190, D191, D192, D193, D194, D195, D196, D197, D198, D199, D200, D201, D202, D203, D204, D205, D206, D207, D208, D209, D210, D211, D212, D213, D214, D215, D216, D217, D218, D219, D220, D221, D222, D223, D224, D225, D226, D227, D228, D229, D230, D231, D232, D233):** built-in
   `List[T]`/`Option[T]`/`Result[T, E]` generics, top-level generic functions
   and methods with monomorphization (D111/D122), explicit call-site type
   arguments (D123), user-declared generic structs/enums with concrete
@@ -722,7 +730,8 @@ the handover counts block.
   reads (D141), proof-lite exact symbolic list-element writes (D142),
   literal-backed scalar, structural, enum, string, and nested-list symbolic
   list reads and direct/nested symbolic-index list writes (D226/D227/D228/
-  D229/D230/D231/D232), and
+  D229/D230/D231/D232), branching pure return-expression case summaries (D233),
+  and
   proof-lite proved value-call summaries (D143), immutable-ref/statement-
   call summaries (D144), repeated-match enum payload preservation (D145), and
   call-site precondition assumptions with requires-only summary coverage
@@ -741,7 +750,8 @@ the handover counts block.
   value-parameter struct field resolution (D163), and literal value-list
   argument resolution (D164), constant-instantiated symbolic-index write
   resolution (D165), enum parameter/field value transfer (D166), pure
-  return-expression templates (D167), tainted-havoc fallback for unknown
+  return-expression templates (D167), branching pure return cases (D233),
+  tainted-havoc fallback for unknown
   `mut ref` effects (D168), path-backed havoc lists with tainted element reads
   (D169), reverse operator call summaries (D170), short-circuit operator call
   summaries (D171), loop call-mutation havoc (D172), distinct

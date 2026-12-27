@@ -1,0 +1,8 @@
+sign_pos: ensures `result == 1`: proved
+sign_neg: ensures `result == 0 - 1`: proved
+min_le_left: ensures `result <= a`: proved
+max_ge_right: ensures `result >= b`: proved
+abs_nonneg: ensures `result >= 0`: proved
+sign_pos_wrong: ensures `result == 0`: failed
+pick_str_unknown: ensures `result == 1`: unknown
+summary: 5 proved, 1 failed, 1 unknown

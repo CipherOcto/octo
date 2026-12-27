@@ -1,2 +1,2 @@
-wrong_pick: ensures `result == 1`: unknown
-summary: 0 proved, 0 failed, 1 unknown
+wrong_pick: ensures `result == 1`: failed
+summary: 0 proved, 1 failed, 0 unknown

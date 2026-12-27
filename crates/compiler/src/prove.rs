@@ -392,6 +392,8 @@ struct FunctionAnalysis {
     mut_effects: BTreeMap<u32, MutRefEffect>,
     /// Exact modeled return-expression template over callee parameters (D167).
     result_template: Option<Sym>,
+    /// Branching return cases with parameter-only path conditions (D233).
+    return_cases: Vec<ReturnCase>,
 }
 
 /// Variable ids in `Lin` are 64-bit so modeled length symbols can live in a
@@ -1241,6 +1243,15 @@ enum MutRefEffect {
 }
 
 #[derive(Clone, Debug, PartialEq)]
+struct ReturnCase {
+    /// Callee path condition expressed only over marshallable callee parameter
+    /// variables (D233).
+    condition: BF,
+    /// Return expression template over callee parameters (D167-style).
+    template: Sym,
+}
+
+#[derive(Clone, Debug, PartialEq)]
 struct FunctionSummary {
     /// Callee parameter local ids in declaration order.
     params: Vec<u32>,
@@ -1253,6 +1264,8 @@ struct FunctionSummary {
     /// Exact modeled return-expression template over callee parameters when
     /// every return path produces the same instantiable value (D167).
     ret_template: Option<Sym>,
+    /// Branching return cases with parameter-only path conditions (D233).
+    ret_cases: Vec<ReturnCase>,
     /// Callee `requires` clause expressions, assumed at call sites on
     /// non-trapping paths (D146).
     requires: Vec<Expr>,
@@ -3886,6 +3899,60 @@ fn instantiate_lin(lin: &Lin, int_sub: &BTreeMap<LinVar, Lin>) -> Option<Lin> {
     Some(out)
 }
 
+/// Strictly instantiate a condition BF template over mapped parameter
+/// variables only (D233); unmapped internal/opaque variables reject the case
+/// instead of introducing fresh abstraction variables.
+fn instantiate_bf_strict(
+    bf: &BF,
+    int_sub: &BTreeMap<LinVar, Lin>,
+    bool_sub: &BTreeMap<LinVar, BF>,
+) -> Option<BF> {
+    Some(match bf {
+        BF::Const(value) => BF::Const(*value),
+        BF::Var(id) => bool_sub.get(id)?.clone(),
+        BF::Le(lin) => bf_le(instantiate_lin(lin, int_sub)?),
+        BF::And(values) => {
+            let mut out = Vec::with_capacity(values.len());
+            for value in values {
+                out.push(instantiate_bf_strict(value, int_sub, bool_sub)?);
+            }
+            bf_and(out)
+        }
+        BF::Or(values) => {
+            let mut out = Vec::with_capacity(values.len());
+            for value in values {
+                out.push(instantiate_bf_strict(value, int_sub, bool_sub)?);
+            }
+            bf_or(out)
+        }
+        BF::Not(inner) => bf_not(instantiate_bf_strict(inner, int_sub, bool_sub)?),
+    })
+}
+
+/// Instantiate branching return cases into a fresh result symbol with
+/// `condition_i => result == value_i` facts (D233). Returns `None` if any
+/// case cannot be instantiated, allowing the existing arbitrary-result
+/// fallback to stay conservative.
+fn instantiate_return_cases(
+    summary: &FunctionSummary,
+    param_syms: &BTreeMap<u32, Sym>,
+    bounds: &mut Vec<BF>,
+    fresh: &mut Fresh,
+    context: Option<&BF>,
+) -> Option<Sym> {
+    if summary.ret_cases.is_empty() {
+        return None;
+    }
+    let result = fresh.fresh_for_shape(summary.ret_shape.as_ref()?)?;
+    for case in &summary.ret_cases {
+        let maps = build_template_maps(&case.template, None, param_syms)?;
+        let condition = instantiate_bf_strict(&case.condition, &maps.int_sub, &maps.bool_sub)?;
+        let value = instantiate_value_template(&case.template, param_syms, bounds, fresh, context)?;
+        conditional_symbol_equal(&result, &value, &condition, bounds, fresh)?;
+    }
+    Some(result)
+}
+
 /// Instantiate a linear template, allocating shared fresh tainted caller
 /// variables for unmapped callee-internal variables (D190).
 fn instantiate_lin_synthetic(
@@ -4088,15 +4155,18 @@ fn prepare_summary_call_with_args(
         updates.push((local, value));
     }
     let result = if want_result {
-        let result = match summary.ret_template.as_ref().and_then(|template| {
+        let result = if let Some(result) = summary.ret_template.as_ref().and_then(|template| {
             instantiate_value_template(template, &pre_call, bounds, fresh, Some(&effect_context))
         }) {
-            Some(result) => result,
-            None => {
-                let result = fresh.fresh_for_shape(summary.ret_shape.as_ref()?)?;
-                fresh.taint_sym(&result);
-                result
-            }
+            result
+        } else if let Some(result) =
+            instantiate_return_cases(summary, &pre_call, bounds, fresh, Some(&effect_context))
+        {
+            result
+        } else {
+            let result = fresh.fresh_for_shape(summary.ret_shape.as_ref()?)?;
+            fresh.taint_sym(&result);
+            result
         };
         if args_tainted {
             fresh.taint_sym(&result);
@@ -8082,6 +8152,7 @@ fn base_function_summary(function: &Function, defs: TypeDefs<'_>) -> Option<Func
         result_local: function.result_local.map(|id| id as u32),
         ret_shape,
         ret_template: None,
+        ret_cases: Vec::new(),
         requires: function
             .requires
             .iter()
@@ -8123,6 +8194,7 @@ fn compute_function_summaries(program: &Program) -> BTreeMap<u32, FunctionSummar
                 FunctionSummary {
                     ensures,
                     ret_template: analysis.result_template,
+                    ret_cases: analysis.return_cases,
                     mut_effects: analysis.mut_effects,
                     ..base
                 },
@@ -8410,6 +8482,57 @@ fn analyze_function<'a>(
         }
     }
 
+    let mut return_cases = Vec::new();
+    if result_template.is_none()
+        && function.ret_ty != Ty::None
+        && !fell_through
+        && !return_states.is_empty()
+        && return_states.iter().all(|state| state.ok)
+        && return_value_symbols.len() == return_states.len()
+    {
+        let param_syms = identity_param_syms(function, defs);
+        let mut cases = Vec::new();
+        let mut valid = true;
+        for (state, value) in return_states.iter().zip(&return_value_symbols) {
+            let Some(template) = value else {
+                valid = false;
+                break;
+            };
+            let Some(maps) = build_template_maps(template, None, &param_syms) else {
+                valid = false;
+                break;
+            };
+            if instantiate_bf_strict(&state.path, &maps.int_sub, &maps.bool_sub).is_none() {
+                valid = false;
+                break;
+            }
+            let mut case_bounds = Vec::new();
+            let Some(instantiated) = instantiate_value_template(
+                template,
+                &param_syms,
+                &mut case_bounds,
+                &mut ctx.fresh,
+                None,
+            ) else {
+                valid = false;
+                break;
+            };
+            // D233: only parameter-derived return templates are captured;
+            // internal/opaque values fall back to the tainted arbitrary result.
+            if ctx.fresh.sym_tainted(&instantiated) {
+                valid = false;
+                break;
+            }
+            cases.push(ReturnCase {
+                condition: state.path.clone(),
+                template: template.clone(),
+            });
+        }
+        if valid && !cases.is_empty() {
+            return_cases = cases;
+        }
+    }
+
     let mut mut_effects = BTreeMap::new();
     for (&param, initial) in &initial_mut {
         if return_states.is_empty() || return_states.iter().any(|state| !state.ok) {
@@ -8442,6 +8565,7 @@ fn analyze_function<'a>(
         provenance: ensures_provenance,
         mut_effects,
         result_template,
+        return_cases,
     }
 }
 
@@ -9440,12 +9564,9 @@ mod tests {
         assert!(failed.provenance.unknown_causes.is_empty());
 
         let out = clause(&report, "out_fn");
-        assert_eq!(out.verdict, Verdict::Unknown);
-        assert_eq!(out.provenance.rules, vec![ProofRule::OutOfFragment]);
-        assert_eq!(
-            out.provenance.unknown_causes,
-            vec![UnknownCause::OutOfFragment]
-        );
+        assert_eq!(out.verdict, Verdict::Failed);
+        assert_eq!(out.provenance.rules, vec![ProofRule::LinearIntBoolSolver]);
+        assert!(out.provenance.unknown_causes.is_empty());
 
         let opaque = clause(&report, "opaque_fn");
         assert_eq!(opaque.verdict, Verdict::Unknown);
@@ -9468,7 +9589,7 @@ mod tests {
 
         assert_eq!(
             report.render(),
-            "proved_fn: ensures `result == x`: proved\nfailed_fn: ensures `result == false`: failed\nout_fn: ensures `result == x`: unknown\nopaque_fn: ensures `result == true`: unknown\nloop_fn: ensures `result >= 0`: unknown\nsummary: 1 proved, 1 failed, 3 unknown\n"
+            "proved_fn: ensures `result == x`: proved\nfailed_fn: ensures `result == false`: failed\nout_fn: ensures `result == x`: failed\nopaque_fn: ensures `result == true`: unknown\nloop_fn: ensures `result >= 0`: unknown\nsummary: 1 proved, 2 failed, 2 unknown\n"
         );
     }
 
@@ -11029,7 +11150,7 @@ def main():
     #[test]
     fn uses_proved_call_summaries_with_tainted_result_fallback() {
         let report = report_for(
-            "def inc(x: Int) -> Int:\n    ensures result == x + 1\n    return x + 1\n\ndef use_inc(x: Int) -> Int:\n    ensures result == x + 1\n    return inc(x)\n\ndef nonneg(x: Int) -> Int:\n    requires x >= 0\n    ensures result >= 0\n    return x\n\ndef use_requires(x: Int) -> Int:\n    ensures result >= 0\n    return nonneg(x)\n\ndef base(x: Int) -> Int:\n    ensures result >= 0\n    return x - x\n\ndef middle(x: Int) -> Int:\n    ensures result >= 0\n    return base(x)\n\ndef top(x: Int) -> Int:\n    ensures result >= 0\n    return middle(x)\n\ndef ref_len(xs: ref List[Int]) -> Int:\n    ensures result >= 0\n    return len(xs)\n\ndef use_ref(xs: List[Int]) -> Int:\n    ensures result >= 0\n    return ref_len(xs)\n\ndef id(x: Int) -> Int:\n    ensures result == x\n    return x\n\ndef wrong(x: Int) -> Int:\n    ensures result == x + 1\n    return id(x)\n\ndef two(x: Int) -> Int:\n    if x > 0:\n        return 1\n    return 2\n\ndef wrong_two(x: Int) -> Int:\n    ensures result == 3\n    return two(x)\n\ndef main():\n    return\n",
+            "def inc(x: Int) -> Int:\n    ensures result == x + 1\n    return x + 1\n\ndef use_inc(x: Int) -> Int:\n    ensures result == x + 1\n    return inc(x)\n\ndef nonneg(x: Int) -> Int:\n    requires x >= 0\n    ensures result >= 0\n    return x\n\ndef use_requires(x: Int) -> Int:\n    ensures result >= 0\n    return nonneg(x)\n\ndef base(x: Int) -> Int:\n    ensures result >= 0\n    return x - x\n\ndef middle(x: Int) -> Int:\n    ensures result >= 0\n    return base(x)\n\ndef top(x: Int) -> Int:\n    ensures result >= 0\n    return middle(x)\n\ndef ref_len(xs: ref List[Int]) -> Int:\n    ensures result >= 0\n    return len(xs)\n\ndef use_ref(xs: List[Int]) -> Int:\n    ensures result >= 0\n    return ref_len(xs)\n\ndef id(x: Int) -> Int:\n    ensures result == x\n    return x\n\ndef wrong(x: Int) -> Int:\n    ensures result == x + 1\n    return id(x)\n\ndef two(x: Int) -> Int:\n    if x > 0:\n        return 1\n    return 2\n\ndef wrong_two(x: Int) -> Int:\n    ensures result == 3\n    return two(x)\n\ndef two_str(s: Str) -> Int:\n    if s == \"a\":\n        return 1\n    return 2\n\ndef wrong_two_str(s: Str) -> Int:\n    ensures result == 3\n    return two_str(s)\n\ndef main():\n    return\n",
         );
         for function in [
             "inc",
@@ -11055,11 +11176,21 @@ def main():
         let wrong_two = clause(&report, "wrong_two");
         assert_eq!(
             wrong_two.verdict,
-            Verdict::Unknown,
-            "inexact return results stay tainted"
+            Verdict::Failed,
+            "branch return cases refute impossible postconditions"
         );
         assert_eq!(
-            wrong_two.provenance.unknown_causes,
+            wrong_two.provenance.rules,
+            vec![ProofRule::LinearIntBoolSolver]
+        );
+        let wrong_two_str = clause(&report, "wrong_two_str");
+        assert_eq!(
+            wrong_two_str.verdict,
+            Verdict::Unknown,
+            "non-marshallable branch results stay tainted"
+        );
+        assert_eq!(
+            wrong_two_str.provenance.unknown_causes,
             vec![UnknownCause::OutOfFragment]
         );
     }
@@ -11184,7 +11315,7 @@ def main():
     #[test]
     fn summarizes_clause_free_functions_conservatively() {
         let report = report_for(
-            "def identity(x: Int) -> Int:\n    return x\n\ndef branch_id(x: Int) -> Int:\n    if x > 0:\n        return x\n    return 0 - x\n\ndef identity_option(o: Option[Int]) -> Option[Int]:\n    return o\n\ndef after_identity(x: Int, y: Int) -> Int:\n    ensures result == y\n    identity(x)\n    return y\n\ndef classify_identity(o: Option[Int]) -> Int:\n    ensures result >= 0\n    p = identity_option(o)\n    match p:\n        case Some(v):\n            return 1\n        case None:\n            return 0\n\ndef dependent(x: Int) -> Int:\n    ensures result == x\n    return identity(x)\n\ndef dependent_unknown(x: Int) -> Int:\n    ensures result == x\n    return branch_id(x)\n\ndef vec_id(v: Vector[Int, 4]) -> Vector[Int, 4]:\n    return v\n\ndef after_vec(v: Vector[Int, 4], y: Int) -> Int:\n    ensures result == y\n    vec_id(v)\n    return y\n\ndef main():\n    return\n",
+            "def identity(x: Int) -> Int:\n    return x\n\ndef branch_id(x: Int) -> Int:\n    if x > 0:\n        return x\n    return 0 - x\n\ndef identity_option(o: Option[Int]) -> Option[Int]:\n    return o\n\ndef after_identity(x: Int, y: Int) -> Int:\n    ensures result == y\n    identity(x)\n    return y\n\ndef classify_identity(o: Option[Int]) -> Int:\n    ensures result >= 0\n    p = identity_option(o)\n    match p:\n        case Some(v):\n            return 1\n        case None:\n            return 0\n\ndef dependent(x: Int) -> Int:\n    ensures result == x\n    return identity(x)\n\ndef dependent_unknown(x: Int) -> Int:\n    ensures result == x\n    return branch_id(x)\n\ndef branch_str(s: Str) -> Int:\n    if s == \"a\":\n        return 1\n    return 2\n\ndef dependent_unknown_str(s: Str) -> Int:\n    ensures result == 1\n    return branch_str(s)\n\ndef vec_id(v: Vector[Int, 4]) -> Vector[Int, 4]:\n    return v\n\ndef after_vec(v: Vector[Int, 4], y: Int) -> Int:\n    ensures result == y\n    vec_id(v)\n    return y\n\ndef main():\n    return\n",
         );
         for function in ["after_identity", "classify_identity", "dependent"] {
             assert_eq!(
@@ -11193,7 +11324,12 @@ def main():
                 "{function} should prove"
             );
         }
-        for function in ["dependent_unknown", "after_vec"] {
+        assert_eq!(
+            clause(&report, "dependent_unknown").verdict,
+            Verdict::Failed,
+            "branch return cases refute impossible postconditions"
+        );
+        for function in ["dependent_unknown_str", "after_vec"] {
             let clause = clause(&report, function);
             assert_eq!(
                 clause.verdict,
@@ -12101,7 +12237,7 @@ def main():
     #[test]
     fn instantiates_pure_return_templates() {
         let report = report_for(
-            "enum Maybe:\n    None\n    Some(Int)\n\nstruct Point:\n    x: Int\n    y: Int\n\ndef make_point() -> Point:\n    return Point(1, 2)\n\ndef id_int(x: Int) -> Int:\n    return x\n\ndef add_one(x: Int) -> Int:\n    return x + 1\n\ndef id_list(xs: List[Int]) -> List[Int]:\n    return xs\n\ndef id_point(p: Point) -> Point:\n    return p\n\ndef id_maybe(w: Maybe) -> Maybe:\n    return w\n\ndef pick(x: Int) -> Int:\n    if x > 0:\n        return 1\n    return 2\n\ndef via_call() -> Int:\n    ensures result == 1\n    p = make_point()\n    return p.x\n\ndef via_id(x: Int) -> Int:\n    ensures result == x\n    return id_int(x)\n\ndef via_nested(x: Int) -> Int:\n    ensures result == x + 2\n    return add_one(add_one(x))\n\ndef via_literal_list() -> Int:\n    ensures result == 2\n    xs = [1, 2]\n    ys = id_list(xs)\n    return ys[1]\n\ndef via_list_alias(xs: List[Int]) -> Int:\n    ensures result == xs[0]\n    ys = id_list(xs.clone())\n    return ys[0]\n\ndef via_struct(p: Point) -> Int:\n    ensures result == p.x\n    q = id_point(p.clone())\n    return q.x\n\ndef via_enum(w: Maybe) -> Int:\n    ensures result == 0\n    r = id_maybe(w.clone())\n    match w:\n        case Maybe.Some(v):\n            match r:\n                case Maybe.Some(u):\n                    return u - v\n                case Maybe.None:\n                    return 0\n        case Maybe.None:\n            return 0\n\ndef wrong_id(x: Int, y: Int) -> Int:\n    ensures result == y\n    return id_int(x)\n\ndef wrong_pick(x: Int) -> Int:\n    ensures result == 1\n    return pick(x)\n\ndef main():\n    return\n",
+            "enum Maybe:\n    None\n    Some(Int)\n\nstruct Point:\n    x: Int\n    y: Int\n\ndef make_point() -> Point:\n    return Point(1, 2)\n\ndef id_int(x: Int) -> Int:\n    return x\n\ndef add_one(x: Int) -> Int:\n    return x + 1\n\ndef id_list(xs: List[Int]) -> List[Int]:\n    return xs\n\ndef id_point(p: Point) -> Point:\n    return p\n\ndef id_maybe(w: Maybe) -> Maybe:\n    return w\n\ndef pick(x: Int) -> Int:\n    if x > 0:\n        return 1\n    return 2\n\ndef via_call() -> Int:\n    ensures result == 1\n    p = make_point()\n    return p.x\n\ndef via_id(x: Int) -> Int:\n    ensures result == x\n    return id_int(x)\n\ndef via_nested(x: Int) -> Int:\n    ensures result == x + 2\n    return add_one(add_one(x))\n\ndef via_literal_list() -> Int:\n    ensures result == 2\n    xs = [1, 2]\n    ys = id_list(xs)\n    return ys[1]\n\ndef via_list_alias(xs: List[Int]) -> Int:\n    ensures result == xs[0]\n    ys = id_list(xs.clone())\n    return ys[0]\n\ndef via_struct(p: Point) -> Int:\n    ensures result == p.x\n    q = id_point(p.clone())\n    return q.x\n\ndef via_enum(w: Maybe) -> Int:\n    ensures result == 0\n    r = id_maybe(w.clone())\n    match w:\n        case Maybe.Some(v):\n            match r:\n                case Maybe.Some(u):\n                    return u - v\n                case Maybe.None:\n                    return 0\n        case Maybe.None:\n            return 0\n\ndef wrong_id(x: Int, y: Int) -> Int:\n    ensures result == y\n    return id_int(x)\n\ndef pick_str(s: Str) -> Int:\n    if s == \"a\":\n        return 1\n    return 2\n\ndef wrong_pick(x: Int) -> Int:\n    ensures result == 1\n    return pick(x)\n\ndef wrong_pick_str(s: Str) -> Int:\n    ensures result == 1\n    return pick_str(s)\n\ndef main():\n    return\n",
         );
         for function in [
             "via_call",
@@ -12126,13 +12262,55 @@ def main():
         let wrong_pick = clause(&report, "wrong_pick");
         assert_eq!(
             wrong_pick.verdict,
-            Verdict::Unknown,
-            "branching returns stay unknown"
+            Verdict::Failed,
+            "branch return cases refute impossible postconditions"
         );
         assert_eq!(
-            wrong_pick.provenance.unknown_causes,
+            wrong_pick.provenance.rules,
+            vec![ProofRule::LinearIntBoolSolver]
+        );
+        let wrong_pick_str = clause(&report, "wrong_pick_str");
+        assert_eq!(
+            wrong_pick_str.verdict,
+            Verdict::Unknown,
+            "branching returns with opaque conditions stay unknown"
+        );
+        assert_eq!(
+            wrong_pick_str.provenance.unknown_causes,
             vec![UnknownCause::OutOfFragment]
         );
+    }
+
+    #[test]
+    fn models_branching_return_summaries() {
+        let report = report_for(
+            "import prelude\n\ndef sign(x: Int) -> Int:\n    if x > 0:\n        return 1\n    if x < 0:\n        return 0 - 1\n    return 0\n\ndef choose(flag: Bool, a: Int, b: Int) -> Int:\n    if flag:\n        return a\n    return b\n\ndef min_le_left(a: Int, b: Int) -> Int:\n    ensures result <= a\n    return min(a, b)\n\ndef max_ge_right(a: Int, b: Int) -> Int:\n    ensures result >= b\n    return max(a, b)\n\ndef abs_nonneg(x: Int) -> Int:\n    ensures result >= 0\n    return abs(x)\n\ndef sign_pos(x: Int) -> Int:\n    requires x > 0\n    ensures result == 1\n    return sign(x)\n\ndef choose_true(flag: Bool, a: Int, b: Int) -> Int:\n    requires flag == True\n    ensures result == a\n    return choose(flag, a, b)\n\ndef sign_wrong(x: Int) -> Int:\n    requires x > 0\n    ensures result == 0\n    return sign(x)\n\ndef choose_wrong(flag: Bool, a: Int, b: Int) -> Int:\n    requires flag == True\n    ensures result == b\n    return choose(flag, a, b)\n\ndef abs_wrong(x: Int) -> Int:\n    ensures result >= 1\n    return abs(x)\n\ndef main():\n    return\n",
+        );
+        for function in [
+            "min_le_left",
+            "max_ge_right",
+            "abs_nonneg",
+            "sign_pos",
+            "choose_true",
+        ] {
+            assert_eq!(
+                clause(&report, function).verdict,
+                Verdict::Proved,
+                "{function} should prove"
+            );
+        }
+        for function in ["sign_wrong", "choose_wrong", "abs_wrong"] {
+            let clause = clause(&report, function);
+            assert_eq!(
+                clause.verdict,
+                Verdict::Failed,
+                "{function} should be refuted"
+            );
+            assert_eq!(
+                clause.provenance.rules,
+                vec![ProofRule::LinearIntBoolSolver]
+            );
+        }
     }
 
     #[test]

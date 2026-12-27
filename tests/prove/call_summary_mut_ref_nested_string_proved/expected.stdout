@@ -1,0 +1,3 @@
+after_nested_str_copy: ensures `result == true`: proved
+after_label_copy: ensures `result == true`: proved
+summary: 2 proved, 0 failed, 0 unknown

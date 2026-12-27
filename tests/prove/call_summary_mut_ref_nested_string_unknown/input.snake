@@ -1,0 +1,11 @@
+def copy_nested_str(xs: mut ref List[List[Str]]):
+    xs[0][1] = xs[0][0].clone()
+
+def after_nested_str_literal() -> Bool:
+    ensures result == True
+    xs = [["a", "b"]]
+    copy_nested_str(xs)
+    return xs[0][1] == xs[0][0]
+
+def main():
+    return

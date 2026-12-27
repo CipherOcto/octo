@@ -1622,7 +1622,7 @@ fn instantiate_template(
         }
     }
     collect_initial_scalar_maps(initial, caller, &mut int_sub, &mut bool_sub, &mut str_sub)?;
-    add_template_path_maps(template, &list_bases, &mut int_sub)?;
+    add_template_path_maps(template, &list_bases, &mut int_sub, &mut str_sub)?;
     instantiate_template_sym(template, initial, caller, &int_sub, &bool_sub, &str_sub)
 }
 
@@ -1634,6 +1634,7 @@ fn add_template_path_maps(
     template: &Sym,
     list_bases: &BTreeMap<u32, Lin>,
     int_sub: &mut BTreeMap<LinVar, Lin>,
+    str_sub: &mut BTreeMap<u64, StrOrigin>,
 ) -> Option<()> {
     if list_bases.is_empty() {
         return Some(());
@@ -1668,7 +1669,75 @@ fn add_template_path_maps(
         };
         int_sub.insert(var, mapped);
     }
+    let mut atoms = BTreeSet::new();
+    collect_sym_origin_atoms(template, &mut atoms);
+    for atom in atoms {
+        if str_sub.contains_key(&atom) || atom & PATH_VAR_TAG == 0 {
+            continue;
+        }
+        let Some((offset, steps)) = decode_path(atom) else {
+            continue;
+        };
+        let base_param = offset / LIST_INDEX_MAX;
+        let base_index = offset % LIST_INDEX_MAX;
+        let Some(caller_len) = list_bases.get(&base_param) else {
+            continue;
+        };
+        let mut current = list_param_elem_var(caller_len, base_index as usize)?;
+        for step in steps {
+            current = path_append(current, step)?;
+        }
+        insert_str_origin(str_sub, atom, StrOrigin::Atom(current))?;
+    }
     Some(())
+}
+
+fn collect_sym_origin_atoms(sym: &Sym, out: &mut BTreeSet<u64>) {
+    match sym {
+        Sym::Str(value) => {
+            if let Some(origin) = &value.origin {
+                collect_origin_atoms(origin, out);
+            }
+        }
+        Sym::List(list) => {
+            if let Some(items) = &list.items {
+                for item in items.iter().flatten() {
+                    collect_sym_origin_atoms(item, out);
+                }
+            }
+            for value in list.writes.values() {
+                collect_sym_origin_atoms(value, out);
+            }
+            for value in list.symbolic_writes.values() {
+                collect_sym_origin_atoms(value, out);
+            }
+        }
+        Sym::Struct(container) => {
+            for field in container.fields.iter().flatten() {
+                collect_sym_origin_atoms(field, out);
+            }
+        }
+        Sym::Enum(value) => {
+            for field in value.fields.iter().flatten() {
+                collect_sym_origin_atoms(field, out);
+            }
+        }
+        Sym::Int(_) | Sym::Bool(_) => {}
+    }
+}
+
+fn collect_origin_atoms(origin: &StrOrigin, out: &mut BTreeSet<u64>) {
+    match origin {
+        StrOrigin::Atom(atom) => {
+            out.insert(*atom);
+        }
+        StrOrigin::Lit(_) => {}
+        StrOrigin::Concat(parts) => {
+            for part in parts {
+                collect_origin_atoms(part, out);
+            }
+        }
+    }
 }
 
 fn insert_str_origin(
@@ -6093,6 +6162,26 @@ mod tests {
             );
         }
         let clause = clause(&report, "after_nested_literal");
+        assert_eq!(clause.verdict, Verdict::Unknown);
+        assert_eq!(
+            clause.provenance.unknown_causes,
+            vec![UnknownCause::OutOfFragment]
+        );
+    }
+
+    #[test]
+    fn summarizes_mut_ref_nested_string_effects() {
+        let report = report_for(
+            "struct Label:\n    text: Str\n\ndef copy_nested_str(xs: mut ref List[List[Str]]):\n    xs[0][1] = xs[0][0].clone()\n\ndef after_nested_str_copy(xs: List[List[Str]]) -> Bool:\n    ensures result == True\n    copy_nested_str(xs)\n    return xs[0][1] == xs[0][0]\n\ndef copy_label_str(xs: mut ref List[Label]):\n    xs[0].text = xs[1].text.clone()\n\ndef after_label_copy(xs: List[Label]) -> Bool:\n    ensures result == True\n    copy_label_str(xs)\n    return xs[0].text == xs[1].text\n\ndef after_nested_str_literal() -> Bool:\n    ensures result == True\n    xs = [[\"a\", \"b\"]]\n    copy_nested_str(xs)\n    return xs[0][1] == xs[0][0]\n\ndef main():\n    return\n",
+        );
+        for function in ["after_nested_str_copy", "after_label_copy"] {
+            assert_eq!(
+                clause(&report, function).verdict,
+                Verdict::Proved,
+                "{function} should prove"
+            );
+        }
+        let clause = clause(&report, "after_nested_str_literal");
         assert_eq!(clause.verdict, Verdict::Unknown);
         assert_eq!(
             clause.provenance.unknown_causes,

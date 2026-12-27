@@ -7571,3 +7571,43 @@ Solution implemented in the driver/compiler:
   `git diff --check`, `snake-dev audit`, `snake-dev counts --check`,
   `snake-dev refresh --check`, `cargo test --workspace`, and
   `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).
+
+## D159 — Proof-lite mut-ref nested string effects — 2026-12-26 — accepted
+
+- **Slice scope:** Epic 9 S4 continuation extending D158 nested path
+  substitution to string origin atoms. Effects that assign an initial nested
+  parameter-backed string element or struct field into another nested place
+  (for example `xs[0][1] = xs[0][0].clone()` or
+  `xs[0].text = xs[1].text.clone()`) now map the source string's length
+  variable and origin atom from the callee list path to the paired caller list
+  path, so copied nested strings compare equal to the original caller place.
+  Literal-backed nested callers and path origins from unmapped bases remain
+  `unknown`. No CLI, report-format, language, runtime, or codegen change.
+- **Substitution and soundness:** `add_template_path_maps` now additionally
+  collects conditional origin atoms from string templates (recursing through
+  nested list/struct/enum values) and maps path-tagged atoms through the same
+  decoded base/index/steps substitution used for integer variables, recording
+  `Atom(caller_path)` in the origin substitution map. Non-path atoms (scalar
+  string parameters) and atoms already mapped by initial-field pairing remain
+  governed by their existing mappings; unmapped path atoms fail closed during
+  string template instantiation.
+- **Implementation:** `crates/compiler/src/prove.rs` adds
+  `collect_sym_origin_atoms`/`collect_origin_atoms`, threads `str_sub` through
+  `add_template_path_maps`, adds unit test
+  `summarizes_mut_ref_nested_string_effects`, and adds prove fixtures
+  `call_summary_mut_ref_nested_string_proved` (nested list string copy and
+  list-of-struct string field copy) and
+  `call_summary_mut_ref_nested_string_unknown` (literal-backed nested string
+  caller). Derived counts: 162 compiler unit tests, 166 UI cases, 52 run cases,
+  66 oracle cases, 38 trace cases, 145 prove cases, 32 wasm C exports.
+- **Canonical docs:** `docs/design.md` records nested string effect path/
+  origin substitution and fallbacks; `docs/forward-design.md` updates Epic 9
+  current state, gaps, and S4 staging; `docs/plan.md` adds the D159 milestone
+  row and range; `docs/handover.md` updates current state, suite version,
+  proof-lite pitfalls, next-slice wording, and counts block; `AGENTS.md`
+  records the invariant/status; `README.md` updates the decision range;
+  `crates/devtool/tests/devtool.rs` updates count expectations.
+- **Verification (measured 2026-12-26):** `cargo fmt --all -- --check`,
+  `git diff --check`, `snake-dev audit`, `snake-dev counts --check`,
+  `snake-dev refresh --check`, `cargo test --workspace`, and
+  `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).

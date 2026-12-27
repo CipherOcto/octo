@@ -739,12 +739,14 @@ def main():
   instantiate as fresh lists carrying the substituted length, element
   identity, and modeled writes, and derived nested list/field path symbols
   rooted at a parameter-backed list substitute against the paired caller list
-  path so nested element writes compose, while constant-write plus symbolic
-  composition, symbolic writes onto literal callers or conflicting keys,
-  initial-element-dependent writes from unmapped bases, literal-backed nested
-  callers, unmapped string-origin effects, branching/unknown effects, and
-  unmodeled return shapes or call arguments stay out of fragment
-  (D148/D149/D150/D151/D152/D153/D154/D155/D156/D157/D158). Functions with unmodeled return shapes, unmodeled call arguments,
+  path so nested element writes compose, and path-tagged string origin atoms
+  substitute through the same nested path mapping for nested string copies,
+  while constant-write plus symbolic composition, symbolic writes onto literal
+  callers or conflicting keys, initial-element-dependent writes from unmapped
+  bases, literal-backed nested callers, unmapped string-origin effects,
+  branching/unknown effects, and unmodeled return shapes or call arguments stay
+  out of fragment
+  (D148/D149/D150/D151/D152/D153/D154/D155/D156/D157/D158/D159). Functions with unmodeled return shapes, unmodeled call arguments,
   recursive/cyclic summary dependencies, and out-of-fragment calls stay out of
   fragment. Loops without invariants, unmodeled calls,
   non-linear multiplication, other variable or zero `/`/`%` divisors

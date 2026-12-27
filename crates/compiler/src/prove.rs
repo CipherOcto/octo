@@ -1697,7 +1697,14 @@ fn eval_expr(
         } => {
             let mut values = Vec::with_capacity(fields.len());
             for field in fields {
-                values.push(eval_expr(field, env, bounds, fresh));
+                let sym = eval_expr(field, env, bounds, fresh);
+                // D177: a failed field expression may have skipped `mut ref`
+                // side effects (for example an unmodeled vector-returning
+                // call). Keep the stale environment out of the proof state.
+                if sym.is_none() && expr_may_mutate_locals(field, &fresh.mut_ref_sites) {
+                    return None;
+                }
+                values.push(sym);
             }
             let suffix = suffix_mutated_locals(fields, &fresh.mut_ref_sites);
             for (index, field) in fields.iter().enumerate() {
@@ -1714,7 +1721,13 @@ fn eval_expr(
         ExprKind::StructLit { fields, .. } => {
             let mut values = Vec::with_capacity(fields.len());
             for field in fields {
-                values.push(eval_expr(field, env, bounds, fresh));
+                let sym = eval_expr(field, env, bounds, fresh);
+                // D177: see EnumLit; a failed field with possible `mut ref`
+                // effects invalidates the modeled environment.
+                if sym.is_none() && expr_may_mutate_locals(field, &fresh.mut_ref_sites) {
+                    return None;
+                }
+                values.push(sym);
             }
             let suffix = suffix_mutated_locals(fields, &fresh.mut_ref_sites);
             for (index, field) in fields.iter().enumerate() {
@@ -7500,6 +7513,30 @@ mod tests {
         assert_eq!(
             unknown.provenance.unknown_causes,
             vec![UnknownCause::OutOfFragment]
+        );
+    }
+
+    #[test]
+    fn rejects_failed_literal_fields_with_mutating_calls() {
+        let report = report_for(
+            "def bump_vec(x: mut ref Int) -> Vector[Int, 2]:\n    x = x + 1\n    return [1, 2]\n\ndef make_vec(v: Int) -> Vector[Int, 2]:\n    return [v, v]\n\ndef bump_ret(x: mut ref Int) -> Int:\n    x = x + 1\n    return 7\n\nstruct Pair:\n    a: Int\n    b: Vector[Int, 2]\n\nenum EPair:\n    Make(Int, Vector[Int, 2])\n\ndef stale_struct(x: Int) -> Int:\n    requires x == 1\n    ensures x == 1\n    p = Pair(x, bump_vec(x))\n    return p.a\n\ndef stale_enum(x: Int) -> Int:\n    requires x == 1\n    ensures x == 1\n    p = EPair.Make(x, bump_vec(x))\n    match p:\n        case EPair.Make(a, b):\n            return a\n\ndef stale_arg(x: Int) -> Int:\n    requires x == 1\n    ensures x == 1\n    p = Pair(x, make_vec(bump_ret(x)))\n    return p.a\n\ndef partial_param(x: Int, v: Vector[Int, 2]) -> Int:\n    requires x == 1\n    ensures result == 1\n    p = Pair(x, v)\n    return p.a\n\ndef main():\n    return\n",
+        );
+        for function in ["stale_struct", "stale_enum", "stale_arg"] {
+            let clause = clause(&report, function);
+            assert_eq!(
+                clause.verdict,
+                Verdict::Unknown,
+                "{function} must not keep stale locals after a failed mutating field"
+            );
+            assert_eq!(
+                clause.provenance.unknown_causes,
+                vec![UnknownCause::OutOfFragment]
+            );
+        }
+        assert_eq!(
+            clause(&report, "partial_param").verdict,
+            Verdict::Proved,
+            "non-mutating unsupported field values still keep other fields' facts"
         );
     }
 

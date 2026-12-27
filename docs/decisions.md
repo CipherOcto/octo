@@ -8365,3 +8365,48 @@ Solution implemented in the driver/compiler:
   `git diff --check`, `snake-dev audit`, `snake-dev counts --check`,
   `snake-dev refresh --check`, `cargo test --workspace`, and
   `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).
+
+
+## D177 — Proof-lite failed literal-field mutation gating — 2026-12-27 — accepted
+
+- **Slice scope:** Soundness fix for proof-lite evaluation of struct and enum
+  literal field expressions. A field expression that evaluated out of fragment
+  returned `None`, but `StructLit`/`EnumLit` kept it as an unknown field and
+  preserved the rest of the modeled environment. When that failed expression
+  contained an unmodeled call with `mut ref` arguments (for example a
+  `Vector`-returning function with a `mut ref Int` parameter), proof-lite kept
+  stale locals while runtime applied the mutations: `p = Pair(x, bump_vec(x))`
+  with `requires x == 1; ensures x == 1` false-proved even though runtime
+  mutated `x` to 2 (runtime probe confirmed 22 for `x * 10 + p.a`). Proof-lite
+  now returns out of fragment for a struct/enum literal when a field
+  expression fails to evaluate and may mutate caller locals through `mut ref`
+  calls; non-mutating unsupported field values still keep other fields'
+  facts. No CLI, report-format, language, runtime, or codegen change.
+- **Semantics and soundness:** `ExprKind::StructLit` and `ExprKind::EnumLit`
+  evaluate fields sequentially; if a field returns `None` and
+  `expr_may_mutate_locals` reports potential `mut ref` mutation for that field
+  expression (including nested argument calls from the D172 HIR mut-ref site
+  map), the whole expression returns `None` so the enclosing statement poisons
+  the proof state instead of retaining stale locals. Deep mutation through an
+  unmodeled call argument such as `make_vec(bump_ret(x))` is covered because
+  `collect_mutated_locals` recurses into call arguments. Successful field
+  values still receive D176 deferred plain-local refresh.
+- **Implementation:** `crates/compiler/src/prove.rs` gates failed field
+  evaluation in `EnumLit`/`StructLit`, adds unit test
+  `rejects_failed_literal_fields_with_mutating_calls` (struct/enum direct
+  mutation, nested argument mutation, and a non-mutating unsupported-field
+  proof), and adds prove fixture `literal_failed_field_mutation` (one proved,
+  three unknown). Derived counts: 178 compiler unit tests, 166 UI cases, 52
+  run cases, 66 oracle cases, 38 trace cases, 172 prove cases, 32 wasm C
+  exports.
+- **Canonical docs:** `docs/design.md` records failed literal-field mutation
+  gating; `docs/forward-design.md` updates Epic 9 current state and S4
+  staging; `docs/plan.md` adds the D177 milestone row and range;
+  `docs/handover.md` updates current state, suite version, proof-lite
+  pitfalls, next-slice wording, and counts block; `AGENTS.md` records the
+  invariant/status; `README.md` updates the decision range;
+  `crates/devtool/tests/devtool.rs` updates count expectations.
+- **Verification (measured 2026-12-27):** `cargo fmt --all -- --check`,
+  `git diff --check`, `snake-dev audit`, `snake-dev counts --check`,
+  `snake-dev refresh --check`, `cargo test --workspace`, and
+  `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).

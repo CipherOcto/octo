@@ -1,0 +1,5 @@
+stale_struct: ensures `x == 1`: unknown
+stale_enum: ensures `x == 1`: unknown
+stale_arg: ensures `x == 1`: unknown
+partial_param: ensures `result == 1`: proved
+summary: 1 proved, 0 failed, 3 unknown

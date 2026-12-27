@@ -10779,3 +10779,45 @@ Solution implemented in the driver/compiler:
   `git diff --check`, `octo-dev audit`, `octo-dev counts --check`,
   `octo-dev refresh --check`, `cargo test --workspace`, and
   `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).
+
+## D232 — Proof-lite literal-backed nested symbolic list index writes — 2026-12-27 — accepted
+
+- **Slice scope:** Epic 9 S2 continuation following D231. Symbolic-index writes
+  now follow nested place paths into literal-backed nested lists (for example
+  `xs[i][j] = v` and `xs[i].items[j] = v`), updating each candidate slot clone
+  through the remaining path and conditionally selecting the updated slot.
+  Constant inner indices, symbolic inner indices, struct-field list paths, and
+  repeated writes at constant inner indices prove; shape-changing nested writes
+  stay out of fragment, and repeated writes where both outer and inner indices
+  are symbolic can exhaust the deterministic DNF budget and stay `unknown`. No
+  CLI, report-format, language, runtime, or codegen change.
+- **Semantics and soundness:** `symbolic_literal_list_store` takes the
+  remaining place path; for each outer literal position it either uses the
+  written value directly (empty rest) or writes into a clone of the old slot
+  with `write_place_path`, then validates the updated slot is selectable and
+  shape-compatible with the old slot before committing any facts into the
+  outer slot's conditional old/new equations. Local bounds/facts are staged
+  until every slot is built, so shape-incompatible nested writes return
+  `false` without partial constraints.
+- **Implementation:** `crates/compiler/src/prove.rs` extends
+  `symbolic_literal_list_store` with `rest`/`context`, recursively builds and
+  validates updated candidate slots, and routes nested `SymbolicIndex` writes
+  on literal-backed lists through it.
+- **Tests:** new compiler unit test
+  `models_nested_symbolic_index_writes_into_literal_lists`; new prove fixture
+  `literal_nested_symbolic_writes` (6 proved, 1 failed, 2 unknown). Updated the
+  D231 unit test and `literal_symbolic_writes` fixture (`nested_write` now
+  proved; 10 proved, 1 failed, 0 unknown). Derived counts: 236 compiler unit
+  tests, 183 UI cases, 59 run cases, 73 oracle cases, 41 trace cases, 216 prove
+  cases, 32 wasm C exports.
+- **Canonical docs:** `docs/design.md` records nested literal-list
+  symbolic-index writes and shape/budget boundaries; `docs/forward-design.md`
+  updates Epic 9 current state, S2 staging, and recorded gaps; `docs/plan.md`
+  adds the D232 milestone row and range; `docs/handover.md` updates current
+  state, suite version, proof-lite pitfalls, next-slice wording, and counts
+  block; `AGENTS.md` records the invariant/status; `README.md` updates the
+  decision range; `crates/devtool/tests/devtool.rs` updates count expectations.
+- **Verification (measured 2026-12-27):** `cargo fmt --all -- --check`,
+  `git diff --check`, `octo-dev audit`, `octo-dev counts --check`,
+  `octo-dev refresh --check`, `cargo test --workspace`, and
+  `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).

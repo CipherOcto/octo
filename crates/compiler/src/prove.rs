@@ -4803,25 +4803,37 @@ fn symbolic_list_store(
 
 /// Exact symbolic-index write into a literal-backed list (D231). Every literal
 /// slot is rebuilt as a fresh selectable symbol constrained by
-/// `index == k => slot' == value` and `index != k => slot' == old slot`.
-/// Shape compatibility across the value and all old slots is validated before
-/// any facts are committed, so unsupported shapes leave the write out of
-/// fragment without adding partial constraints.
+/// `index == k => slot' == updated value` and `index != k => slot' == old
+/// slot`, where an empty `rest` uses the written value directly and a nested
+/// place path updates a clone of each slot first. Shape compatibility across
+/// the updated values and all old slots is validated before any facts are
+/// committed, so unsupported shapes leave the write out of fragment without
+/// adding partial constraints.
 fn symbolic_literal_list_store(
     list: &mut ListVal,
     index: Lin,
+    rest: &[PlaceStep],
     value: Sym,
     bounds: &mut Vec<BF>,
     fresh: &mut Fresh,
+    context: Option<&BF>,
 ) -> bool {
     let Some(items) = list.items.as_ref() else {
         return false;
     };
-    if list.symbolic_havoc || !literal_selectable(&value) {
+    if list.symbolic_havoc {
         return false;
     }
-    let Some(value_shape) = literal_shape(&value) else {
+    if rest.is_empty() && !literal_selectable(&value) {
         return false;
+    }
+    let value_shape = if rest.is_empty() {
+        match literal_shape(&value) {
+            Some(shape) => Some(shape),
+            None => return false,
+        }
+    } else {
+        None
     };
     let mut new_bounds = Vec::new();
     if list_symbolic_index_bounds(list, &index, &mut new_bounds).is_none() {
@@ -4835,23 +4847,51 @@ fn symbolic_literal_list_store(
         if !literal_selectable(item) {
             return false;
         }
-        let Some(mut item_shape) = literal_shape(item) else {
+        let Some(old_shape) = literal_shape(item) else {
             return false;
         };
-        if merge_literal_shape(&mut item_shape, &value_shape).is_none() {
-            return false;
-        }
+        let updated = if rest.is_empty() {
+            let mut merged = old_shape;
+            if merge_literal_shape(&mut merged, value_shape.as_ref().expect("value shape"))
+                .is_none()
+            {
+                return false;
+            }
+            value.clone()
+        } else {
+            let mut updated = item.clone();
+            if !write_place_path(
+                &mut updated,
+                rest,
+                value.clone(),
+                &mut new_bounds,
+                fresh,
+                context,
+            ) {
+                return false;
+            }
+            if !literal_selectable(&updated) {
+                return false;
+            }
+            let Some(mut updated_shape) = literal_shape(&updated) else {
+                return false;
+            };
+            if merge_literal_shape(&mut updated_shape, &old_shape).is_none() {
+                return false;
+            }
+            updated
+        };
         let Some(condition) = lin_equality_bf(&index, &Lin::constant(position as i128)) else {
             return false;
         };
-        checked.push((item.clone(), condition));
+        checked.push((item.clone(), updated, condition));
     }
     let mut new_items = Vec::with_capacity(checked.len());
-    for (old, condition) in checked {
+    for (old, updated, condition) in checked {
         let Some(slot) = fresh.fresh_literal_like(&old) else {
             return false;
         };
-        if conditional_symbol_equal(&slot, &value, &condition, &mut new_bounds, fresh).is_none() {
+        if conditional_symbol_equal(&slot, &updated, &condition, &mut new_bounds, fresh).is_none() {
             return false;
         }
         let not_condition = bf_not(condition);
@@ -5812,10 +5852,15 @@ fn write_place_path(
                 return false;
             };
             if list.items.is_some() {
-                if !rest.is_empty() {
-                    return false;
-                }
-                return symbolic_literal_list_store(list, index.clone(), value, bounds, fresh);
+                return symbolic_literal_list_store(
+                    list,
+                    index.clone(),
+                    rest,
+                    value,
+                    bounds,
+                    fresh,
+                    context,
+                );
             }
             if rest.is_empty() {
                 let stored = symbolic_list_store(list, index.clone(), value, bounds, context);
@@ -9881,6 +9926,7 @@ mod tests {
             "write_bool",
             "write_str",
             "write_struct",
+            "nested_write",
         ] {
             assert_eq!(
                 clause(&report, function).verdict,
@@ -9889,12 +9935,42 @@ mod tests {
             );
         }
         assert_eq!(clause(&report, "write_wrong").verdict, Verdict::Failed);
-        let unknown = clause(&report, "nested_write");
-        assert_eq!(unknown.verdict, Verdict::Unknown);
-        assert_eq!(
-            unknown.provenance.unknown_causes,
-            vec![UnknownCause::OutOfFragment]
+    }
+
+    #[test]
+    fn models_nested_symbolic_index_writes_into_literal_lists() {
+        let report = report_for(
+            "struct Bag:\n    items: List[Int]\n\ndef nested_write(i: Int) -> Int:\n    requires i >= 0 and i < 2\n    ensures result == 5\n    xs = [[1], [2]]\n    xs[i][0] = 5\n    return xs[i][0]\n\ndef nested_write_symbolic(i: Int, j: Int) -> Int:\n    requires i >= 0 and i < 2 and j >= 0 and j < 2\n    ensures result == 5\n    xs = [[1, 2], [3, 4]]\n    xs[i][j] = 5\n    return xs[i][j]\n\ndef nested_write_constant(i: Int, j: Int) -> Int:\n    requires i == 0 and j == 1\n    ensures result == 5\n    xs = [[1, 2], [3, 4]]\n    xs[i][j] = 5\n    return xs[0][1]\n\ndef nested_write_read_other(i: Int) -> Int:\n    requires i >= 0 and i < 2\n    ensures result == 1\n    xs = [[1, 2], [3, 4]]\n    xs[i][1] = 9\n    return xs[0][0]\n\ndef nested_write_struct(i: Int) -> Int:\n    requires i >= 0 and i < 2\n    ensures result == 5\n    xs = [Bag([1, 2]), Bag([3, 4])]\n    xs[i].items[1] = 5\n    return xs[i].items[1]\n\ndef nested_write_two_const(i: Int) -> Int:\n    requires i >= 0 and i < 2\n    ensures result == 7\n    xs = [[1, 2], [3, 4]]\n    xs[i][0] = 5\n    xs[i][0] = 7\n    return xs[i][0]\n\ndef nested_write_two(i: Int, j: Int) -> Int:\n    requires i >= 0 and i < 2 and j >= 0 and j < 2\n    ensures result == 7\n    xs = [[1, 2], [3, 4]]\n    xs[i][j] = 5\n    xs[i][j] = 7\n    return xs[i][j]\n\ndef nested_write_wrong(i: Int) -> Int:\n    requires i >= 0 and i < 2\n    ensures result == 5\n    xs = [[1, 2], [3, 4]]\n    xs[i][0] = 5\n    return xs[1][0]\n\ndef nested_write_shape_change(i: Int) -> Int:\n    requires i >= 0 and i < 2\n    ensures result == 4\n    xs = [[[1]], [[2]]]\n    xs[i][0] = [3, 4]\n    return xs[i][0][1]\n\ndef main():\n    return\n",
         );
+        for function in [
+            "nested_write",
+            "nested_write_symbolic",
+            "nested_write_constant",
+            "nested_write_read_other",
+            "nested_write_struct",
+            "nested_write_two_const",
+        ] {
+            assert_eq!(
+                clause(&report, function).verdict,
+                Verdict::Proved,
+                "{function} should prove"
+            );
+        }
+        let two = clause(&report, "nested_write_two");
+        assert_eq!(two.verdict, Verdict::Unknown);
+        assert_eq!(two.provenance.unknown_causes, vec![UnknownCause::DnfBudget]);
+        assert_eq!(
+            clause(&report, "nested_write_wrong").verdict,
+            Verdict::Failed
+        );
+        for function in ["nested_write_shape_change"] {
+            let unknown = clause(&report, function);
+            assert_eq!(unknown.verdict, Verdict::Unknown);
+            assert_eq!(
+                unknown.provenance.unknown_causes,
+                vec![UnknownCause::OutOfFragment]
+            );
+        }
     }
 
     #[test]

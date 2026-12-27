@@ -335,8 +335,9 @@ here.
 | Post-M4 | Proof-lite literal-backed string symbolic list reads | D229 |
 | Post-M4 | Proof-lite literal-backed nested list symbolic reads | D230 |
 | Post-M4 | Proof-lite literal-backed symbolic list index writes | D231 |
+| Post-M4 | Proof-lite literal-backed nested symbolic list index writes | D232 |
 
-## Future goals — direction and roadmap (D106–D231)
+## Future goals — direction and roadmap (D106–D232)
 
 Current state and D106 guardrails are recorded in `docs/decisions.md` D106;
 the post-M4 direction review is D107; external surveys and LLVM backend
@@ -435,8 +436,11 @@ semantics, tests, and measurements.
      literal-backed nested lists with fixed-slot conditional element
      equations, leaving ragged shapes and nested enum elements unknown;
      D231 models direct symbolic-index writes into literal-backed lists through
-     conditional old/new slot equations, leaving nested literal-list symbolic
-     writes unknown; interface-driven cross-module linking and globs remain
+     conditional old/new slot equations; D232 extends those symbolic-index
+     writes to nested literal-list paths through slot-clone updates and
+     conditional selection, leaving shape-changing writes and DNF-budget
+     repeated nested writes unknown; interface-driven cross-module linking and
+     globs remain
      deferred.
 3. **User-defined generics and monomorphization (D106; first slice
    implemented in D111; generic methods/associated functions in D122;

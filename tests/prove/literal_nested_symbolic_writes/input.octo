@@ -1,0 +1,70 @@
+struct Bag:
+    items: List[Int]
+
+def nested_write(i: Int) -> Int:
+    requires i >= 0 and i < 2
+    ensures result == 5
+    xs = [[1], [2]]
+    xs[i][0] = 5
+    return xs[i][0]
+
+def nested_write_symbolic(i: Int, j: Int) -> Int:
+    requires i >= 0 and i < 2 and j >= 0 and j < 2
+    ensures result == 5
+    xs = [[1, 2], [3, 4]]
+    xs[i][j] = 5
+    return xs[i][j]
+
+def nested_write_constant(i: Int, j: Int) -> Int:
+    requires i == 0 and j == 1
+    ensures result == 5
+    xs = [[1, 2], [3, 4]]
+    xs[i][j] = 5
+    return xs[0][1]
+
+def nested_write_read_other(i: Int) -> Int:
+    requires i >= 0 and i < 2
+    ensures result == 1
+    xs = [[1, 2], [3, 4]]
+    xs[i][1] = 9
+    return xs[0][0]
+
+def nested_write_struct(i: Int) -> Int:
+    requires i >= 0 and i < 2
+    ensures result == 5
+    xs = [Bag([1, 2]), Bag([3, 4])]
+    xs[i].items[1] = 5
+    return xs[i].items[1]
+
+def nested_write_two_const(i: Int) -> Int:
+    requires i >= 0 and i < 2
+    ensures result == 7
+    xs = [[1, 2], [3, 4]]
+    xs[i][0] = 5
+    xs[i][0] = 7
+    return xs[i][0]
+
+def nested_write_two(i: Int, j: Int) -> Int:
+    requires i >= 0 and i < 2 and j >= 0 and j < 2
+    ensures result == 7
+    xs = [[1, 2], [3, 4]]
+    xs[i][j] = 5
+    xs[i][j] = 7
+    return xs[i][j]
+
+def nested_write_wrong(i: Int) -> Int:
+    requires i >= 0 and i < 2
+    ensures result == 5
+    xs = [[1, 2], [3, 4]]
+    xs[i][0] = 5
+    return xs[1][0]
+
+def nested_write_shape_change(i: Int) -> Int:
+    requires i >= 0 and i < 2
+    ensures result == 4
+    xs = [[[1]], [[2]]]
+    xs[i][0] = [3, 4]
+    return xs[i][0][1]
+
+def main():
+    return

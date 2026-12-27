@@ -8,5 +8,5 @@ write_bool: ensures `result == true`: proved
 write_str: ensures `result == 1`: proved
 write_struct: ensures `result == 9`: proved
 write_wrong: ensures `result == 5`: failed
-nested_write: ensures `result == 5`: unknown
-summary: 9 proved, 1 failed, 1 unknown
+nested_write: ensures `result == 5`: proved
+summary: 10 proved, 1 failed, 0 unknown

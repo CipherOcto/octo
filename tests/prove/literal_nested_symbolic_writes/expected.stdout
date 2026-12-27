@@ -1,0 +1,10 @@
+nested_write: ensures `result == 5`: proved
+nested_write_symbolic: ensures `result == 5`: proved
+nested_write_constant: ensures `result == 5`: proved
+nested_write_read_other: ensures `result == 1`: proved
+nested_write_struct: ensures `result == 5`: proved
+nested_write_two_const: ensures `result == 7`: proved
+nested_write_two: ensures `result == 7`: unknown
+nested_write_wrong: ensures `result == 5`: failed
+nested_write_shape_change: ensures `result == 4`: unknown
+summary: 6 proved, 1 failed, 2 unknown

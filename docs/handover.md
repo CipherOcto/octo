@@ -37,8 +37,9 @@ short-circuit boolean operator calls (D138), proof-lite internal clause
 provenance with deterministic unknown/budget causes (D139), proof-lite
 divisor precision with constant path refinement (D140), bounded symbolic
 list-index reads with conservative abstraction fallback (D141), exact
-symbolic list-element writes with alias-havoc fallback (D142), and
-intra-program proved value-call summaries (D143).
+symbolic list-element writes with alias-havoc fallback (D142),
+intra-program proved value-call summaries (D143), and immutable-ref/
+statement-call summaries (D144).
 
 The canonical pipeline is:
 
@@ -52,7 +53,7 @@ source(s) + imports/prelude (+ extern "C" declarations / export "C" defs)
 typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
 ```
 
-Measured on the current host (2026-12-26, current D143 suite):
+Measured on the current host (2026-12-26, current D144 suite):
 `cargo test --workspace` passes, `cargo fmt --all -- --check` is clean,
 `snake-dev audit`, `counts --check`, and `refresh --check` are clean, and the
 Clang matrix is green on Clang 19.1.7, 20.1.8, and 23.1.9 (see
@@ -72,12 +73,12 @@ the block by hand. `snake-dev audit` fails when it is stale.
 <!-- snake-dev counts begin -->
 | fact | count |
 |---|---|
-| compiler unit tests | 150 |
+| compiler unit tests | 151 |
 | UI cases | 166 |
 | run cases | 52 |
 | oracle cases | 65 |
 | trace cases | 38 |
-| prove cases | 120 |
+| prove cases | 123 |
 | wasm C exports | 32 |
 <!-- snake-dev counts end -->
 
@@ -369,16 +370,20 @@ are recorded in `docs/benchmarks.md`; matrix details are in
   unrelated symbolic reads use a tainted arbitrary element and alias-changing
   writes/constant reads leave the state `unknown`. Genuine mismatches after an
   exact symbolic write still report `failed`; do not relax the pristine /
-  same-key guard or drop taint tracking. D143 computes call summaries only for
-  same-program functions whose parameters are all value parameters and whose
-  `ensures` clauses are proved in a monotone fixpoint; at call sites the
-  result is a fresh tainted arbitrary symbol and proved callee `ensures`
-  clauses are assumed with parameters mapped to evaluated argument symbols and
-  `result` to the fresh result. Functions without a proved summary,
-  `ref`/`mut ref` callees, and recursive/cyclic summary dependencies stay
-  `unknown`; a counterexample depending on a summary result is `unknown`, not
-  `failed`. Do not use unproved callee `ensures` as assumptions or bypass
-  taint.
+  same-key guard or drop taint tracking. D143/D144 compute call summaries
+  only for same-program functions whose parameters are value or immutable
+  `ref` parameters (no `mut ref`) and whose `ensures` clauses are proved in a
+  monotone fixpoint; at value call sites the result is a fresh tainted
+  arbitrary symbol and proved callee `ensures` clauses are assumed with
+  parameters mapped to evaluated argument symbols and `result` to the fresh
+  result. Return-`None` functions can also carry summaries; a function-call
+  expression statement handled by a proved summary preserves caller state
+  and assumes only proved `ensures` clauses that do not mention the discarded
+  result, while clauses mentioning `result` are skipped so the ignored result
+  cannot taint later proofs. Functions without a proved summary, `mut ref`
+  callees, and recursive/cyclic summary dependencies stay `unknown`; a
+  counterexample depending on a summary result is `unknown`, not `failed`.
+  Do not use unproved callee `ensures` as assumptions or bypass taint.
 - **Imports:** per-file modules with direct `pub` imports (D109; no module
   qualifier syntax yet); deterministic DFS load order; repeated normalized
   paths load once; missing/absolute/empty/cycle/duplicate-module-name paths
@@ -616,7 +621,7 @@ are recorded in `docs/benchmarks.md`; matrix details are in
 
 ## Immediate next slice
 
-D143 is the latest recorded slice; no further implementation slice is active.
+D144 is the latest recorded slice; no further implementation slice is active.
 Choose the next slice from the forward roadmap in `docs/plan.md`, using the
 researched staging and acceptance criteria in `docs/forward-design.md` as
 design input (for example remaining proof-lite enum/discriminant refinement,

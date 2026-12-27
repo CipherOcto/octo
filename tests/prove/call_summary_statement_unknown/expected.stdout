@@ -1,0 +1,6 @@
+inc: ensures `result == x + 1`: proved
+unknown_call: ensures `result == y`: unknown
+mut_reset: ensures `x == 5`: proved
+after_mut_reset: ensures `result == 5`: unknown
+bad_after_statement: ensures `result >= 1`: failed
+summary: 2 proved, 1 failed, 2 unknown

@@ -1,0 +1,39 @@
+def inc(x: Int) -> Int:
+    ensures result == x + 1
+    return x + 1
+
+def ignore_result(x: Int, y: Int) -> Int:
+    ensures result == y
+    inc(x)
+    return y
+
+def require_nonempty(xs: ref List[Int]) -> None:
+    requires len(xs) >= 1
+    ensures len(xs) >= 1
+    return
+
+def after_require(xs: List[Int]) -> Int:
+    ensures len(xs) >= 1
+    require_nonempty(xs)
+    return len(xs)
+
+def require_int(x: Int) -> None:
+    requires x >= 0
+    ensures x >= 0
+    return
+
+def after_require_int(x: Int, y: Int) -> Int:
+    ensures result == y
+    require_int(x)
+    return y
+
+def after_require_fact(x: Int) -> Int:
+    ensures x >= 0
+    require_int(x)
+    return 0
+
+def main():
+    print(ignore_result(1, 2))
+    print(after_require([1]))
+    print(after_require_int(1, 2))
+    print(after_require_fact(3))

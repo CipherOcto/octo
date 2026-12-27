@@ -1,0 +1,8 @@
+inc: ensures `result == x + 1`: proved
+ignore_result: ensures `result == y`: proved
+require_nonempty: ensures `len(xs) >= 1`: proved
+after_require: ensures `len(xs) >= 1`: proved
+require_int: ensures `x >= 0`: proved
+after_require_int: ensures `result == y`: proved
+after_require_fact: ensures `x >= 0`: proved
+summary: 7 proved, 0 failed, 0 unknown

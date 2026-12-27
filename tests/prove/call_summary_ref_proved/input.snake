@@ -1,0 +1,28 @@
+def ref_add(x: ref Int, y: Int) -> Int:
+    ensures result == x + y
+    return x + y
+
+def use_ref_add(x: Int, y: Int) -> Int:
+    ensures result == x + y
+    return ref_add(x, y)
+
+def ref_list_len(xs: ref List[Int]) -> Int:
+    ensures result == len(xs)
+    return len(xs)
+
+def use_ref_list_len(xs: List[Int]) -> Int:
+    ensures result >= 0
+    return ref_list_len(xs)
+
+def ref_str_len(s: ref Str) -> Int:
+    ensures result == len(s)
+    return len(s)
+
+def use_ref_str_len(s: Str) -> Bool:
+    ensures result == True
+    return ref_str_len(s) >= 0
+
+def main():
+    print(use_ref_add(1, 2))
+    print(use_ref_list_len([1, 2]))
+    print(use_ref_str_len("ab"))

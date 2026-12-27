@@ -124,8 +124,7 @@ use std::fmt::Write as _;
 
 use crate::diag::Span;
 use crate::hir::{
-    BinOp, Callee, Expr, ExprKind, Function, FunctionId, LocalKind, Program, Stmt, Ty, TypeDefs,
-    UnaryOp,
+    BinOp, Callee, Expr, ExprKind, Function, FunctionId, Program, Stmt, Ty, TypeDefs, UnaryOp,
 };
 use crate::mir::{CheckKind, Program as MirProgram};
 
@@ -1061,8 +1060,10 @@ struct FunctionSummary {
     params: Vec<u32>,
     /// Hidden `result` local id, when present.
     result_local: Option<u32>,
-    /// Shape used to create an arbitrary result symbol at call sites.
-    ret_shape: FieldShape,
+    /// Shape used to create an arbitrary result symbol at call sites; `None`
+    /// for `None`-returning functions, which can still summarize statement
+    /// calls (D144).
+    ret_shape: Option<FieldShape>,
     /// Proved `ensures` clause expressions (exposed as assumptions at call
     /// sites, D143).
     ensures: Vec<Expr>,
@@ -1559,7 +1560,7 @@ fn eval_summary_call(
     for arg in args {
         arg_syms.push(eval_expr(arg, env, bounds, fresh)?);
     }
-    let result = fresh.fresh_for_shape(&summary.ret_shape)?;
+    let result = fresh.fresh_for_shape(summary.ret_shape.as_ref()?)?;
     fresh.taint_sym(&result);
     let mut callee_env = BTreeMap::new();
     for (param_local, sym) in summary.params.iter().zip(arg_syms) {
@@ -1576,6 +1577,74 @@ fn eval_summary_call(
         }
     }
     Some(result)
+}
+
+/// Evaluate a function-call expression statement through its proved summary
+/// (D144). Caller-visible state is preserved because summarized callees take
+/// only value/immutable-`ref` parameters; clauses that mention the discarded
+/// result are skipped so the ignored result cannot taint later proofs.
+fn eval_statement_call(
+    id: FunctionId,
+    args: &[Expr],
+    env: &BTreeMap<u32, Sym>,
+    bounds: &mut Vec<BF>,
+    fresh: &mut Fresh,
+) -> Option<()> {
+    let summary = fresh.summaries.get(&(id as u32))?.clone();
+    if args.len() != summary.params.len() {
+        return None;
+    }
+    let mut arg_syms = Vec::with_capacity(args.len());
+    for arg in args {
+        arg_syms.push(eval_expr(arg, env, bounds, fresh)?);
+    }
+    let mut callee_env = BTreeMap::new();
+    for (param_local, sym) in summary.params.iter().zip(arg_syms) {
+        callee_env.insert(*param_local, sym);
+    }
+    for clause in &summary.ensures {
+        if summary
+            .result_local
+            .is_some_and(|result| expr_mentions_local(clause, result))
+        {
+            continue;
+        }
+        let mut clause_bounds = Vec::new();
+        if let Some(Sym::Bool(bf)) = eval_expr(clause, &callee_env, &mut clause_bounds, fresh) {
+            bounds.extend(clause_bounds);
+            bounds.push(bf);
+        }
+    }
+    Some(())
+}
+
+fn expr_mentions_local(expr: &Expr, id: u32) -> bool {
+    match &expr.kind {
+        ExprKind::Local(local) => *local == id,
+        ExprKind::Unary { expr, .. } | ExprKind::Clone { expr } => expr_mentions_local(expr, id),
+        ExprKind::Binary { lhs, rhs, .. } => {
+            expr_mentions_local(lhs, id) || expr_mentions_local(rhs, id)
+        }
+        ExprKind::Call { args, .. } => args.iter().any(|arg| expr_mentions_local(arg, id)),
+        ExprKind::ReverseCall {
+            receiver, operand, ..
+        }
+        | ExprKind::ShortCircuitReverseCall {
+            receiver, operand, ..
+        }
+        | ExprKind::ShortCircuitForwardCall {
+            receiver, operand, ..
+        } => expr_mentions_local(receiver, id) || expr_mentions_local(operand, id),
+        ExprKind::Field { base, .. } => expr_mentions_local(base, id),
+        ExprKind::Index { base, index } => {
+            expr_mentions_local(base, id) || expr_mentions_local(index, id)
+        }
+        ExprKind::ListLit(items) => items.iter().any(|item| expr_mentions_local(item, id)),
+        ExprKind::StructLit { fields, .. } | ExprKind::EnumLit { fields, .. } => {
+            fields.iter().any(|field| expr_mentions_local(field, id))
+        }
+        ExprKind::Int(_) | ExprKind::Bool(_) | ExprKind::Str(_) => false,
+    }
 }
 
 fn leaf_symbol(ty: &Ty, var: LinVar) -> Option<Sym> {
@@ -3009,6 +3078,27 @@ impl<'a> ExecCtx<'a> {
                     _ => false,
                 };
                 for mut state in states {
+                    if let ExprKind::Call {
+                        callee: Callee::Function(id),
+                        args,
+                        ..
+                    } = &expr.kind
+                    {
+                        if !state.ok {
+                            normal.push(state);
+                            continue;
+                        }
+                        let mut bounds = Vec::new();
+                        if eval_statement_call(*id, args, &state.env, &mut bounds, &mut self.fresh)
+                            .is_some()
+                        {
+                            apply_bounds(&mut state, bounds);
+                            normal.push(state);
+                        } else {
+                            normal.push(state.unknown());
+                        }
+                        continue;
+                    }
                     if harmless {
                         if let ExprKind::Call { args, .. } = &expr.kind {
                             let mut bounds = Vec::new();
@@ -3648,11 +3738,14 @@ fn base_function_summary(function: &Function, defs: TypeDefs<'_>) -> Option<Func
     }
     for &param in &function.params {
         let local = function.locals.get(param as usize)?;
-        if local.kind != LocalKind::ParamValue {
+        if local.kind.is_mut_ref() {
             return None;
         }
     }
-    let ret_shape = field_shape(&function.ret_ty, defs, PATH_MAX_STEPS)?;
+    let ret_shape = match &function.ret_ty {
+        Ty::None => None,
+        ty => Some(field_shape(ty, defs, PATH_MAX_STEPS)?),
+    };
     Some(FunctionSummary {
         params: function.params.iter().map(|id| *id as u32).collect(),
         result_local: function.result_local.map(|id| id as u32),
@@ -4978,6 +5071,7 @@ mod tests {
             "base",
             "middle",
             "top",
+            "use_ref",
         ] {
             assert_eq!(
                 clause(&report, function).verdict,
@@ -4985,7 +5079,31 @@ mod tests {
                 "{function} should prove"
             );
         }
-        for function in ["use_ref", "wrong"] {
+        let wrong = clause(&report, "wrong");
+        assert_eq!(wrong.verdict, Verdict::Unknown, "wrong should be unknown");
+        assert_eq!(
+            wrong.provenance.unknown_causes,
+            vec![UnknownCause::OutOfFragment]
+        );
+    }
+
+    #[test]
+    fn models_immutable_ref_and_statement_call_summaries() {
+        let report = report_for(
+            "def inc(x: Int) -> Int:\n    ensures result == x + 1\n    return x + 1\n\ndef ref_inc(x: ref Int) -> Int:\n    ensures result == x + 1\n    return x + 1\n\ndef use_ref_inc(x: Int) -> Int:\n    ensures result == x + 1\n    return ref_inc(x)\n\ndef mut_inc(x: mut ref Int) -> Int:\n    ensures result == x\n    return x\n\ndef use_mut_inc(x: Int) -> Int:\n    ensures result == x\n    y = x\n    return mut_inc(y)\n\ndef ignore(x: Int, y: Int) -> Int:\n    ensures result == y\n    inc(x)\n    return y\n\ndef require_nonempty(xs: ref List[Int]) -> None:\n    requires len(xs) >= 1\n    ensures len(xs) >= 1\n    return\n\ndef after_require(xs: List[Int]) -> Int:\n    ensures len(xs) >= 1\n    require_nonempty(xs)\n    return len(xs)\n\ndef after_require_wrong(xs: List[Int]) -> Int:\n    ensures len(xs) >= 2\n    require_nonempty(xs)\n    return len(xs)\n\ndef missing(x: Int) -> Int:\n    return x\n\ndef unknown_statement(x: Int, y: Int) -> Int:\n    ensures result == y\n    missing(x)\n    return y\n\ndef main():\n    return\n",
+        );
+        for function in ["use_ref_inc", "ignore", "after_require"] {
+            assert_eq!(
+                clause(&report, function).verdict,
+                Verdict::Proved,
+                "{function} should prove"
+            );
+        }
+        assert_eq!(
+            clause(&report, "after_require_wrong").verdict,
+            Verdict::Failed
+        );
+        for function in ["use_mut_inc", "unknown_statement"] {
             let clause = clause(&report, function);
             assert_eq!(
                 clause.verdict,

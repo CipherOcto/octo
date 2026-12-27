@@ -883,11 +883,12 @@ deterministic budget/unknown causes while the user-facing report format stays
 unchanged (D139), variable-divisor proportional identities and single-
 variable constant path refinement (D140), bounded symbolic list-index reads
 with conservative abstraction fallback (D141), exact symbolic list-element
-writes with alias-havoc fallback (D142), and intra-program proved value-call
-summaries (D143). Recorded gaps include unmodeled symbolic list places/writes,
-deeper paths, other variable/zero divisors, ref/effectful or cross-module call
-summaries, some enum equality/discriminant reasoning, and other explicit
-out-of-fragment cases.
+writes with alias-havoc fallback (D142), intra-program proved value-call
+summaries (D143), and immutable-ref/return-`None`/statement-call summaries
+(D144). Recorded gaps include unmodeled symbolic list places/writes, deeper
+paths, other variable/zero divisors, `mut ref`/effectful or cross-module call
+summaries, loop invariants, some enum equality/discriminant reasoning, and
+other explicit out-of-fragment cases.
 
 ### Goals
 
@@ -1005,10 +1006,13 @@ is optional and cannot hide diagnostics. Every new fragment rule needs:
   exist; explicit provenance/cycle handling. D143 adds a monotone summary
   fixpoint for value-parameter functions with proved `ensures`, mapped
   argument/result assumptions, tainted counterexamples, and conservative
-  unknown fallbacks for missing/ref/recursive summaries; loop-invariant and
-  cross-module/effectful summaries remain open. Exit: summary assumption
-  fixtures, cyclic/unknown fallbacks, invariant base/step fixtures, docs
-  updated, stripping tests confirm only proved checks can be removed.
+  unknown fallbacks for missing/ref/recursive summaries; D144 extends summary
+  eligibility to immutable `ref` and return-`None` functions and models
+  summary-backed call statements while preserving caller state and skipping
+  result-dependent clauses. `mut ref`, loop-invariant, and cross-module/
+  effectful summaries remain open. Exit: summary assumption fixtures,
+  cyclic/unknown fallbacks, invariant base/step fixtures, docs updated,
+  stripping tests confirm only proved checks can be removed.
 - **S5 — cross-module strings/effects/other recorded gaps (each decision).**
   Only with interface integration and budget tests.
 

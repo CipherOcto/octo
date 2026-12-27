@@ -6841,3 +6841,62 @@ Solution implemented in the driver/compiler:
   `git diff --check`, `snake-dev audit`, `snake-dev counts --check`,
   `snake-dev refresh --check`, `cargo test --workspace`, and
   `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).
+
+## D144 — Proof-lite immutable-ref and statement-call summaries — 2026-12-26 — accepted
+
+- **Slice scope:** second Epic 9 S4 summary slice. Proof-lite summaries now
+  accept immutable `ref` parameters and return-`None` functions, and
+  function-call expression statements handled by a proved summary preserve
+  caller symbolic state instead of immediately becoming `unknown`. `mut ref`
+  callees, unsummarized calls, loop invariants, and cross-module summaries
+  remain out of fragment; no CLI, report-format, language, or codegen change.
+- **Summary eligibility:** `base_function_summary` now excludes only
+  `LocalKind::is_mut_ref()` parameters, allowing value and immutable-`ref`
+  parameters, and accepts `Ty::None` return types with `ret_shape: None`;
+  modeled non-`None` returns keep a `FieldShape` result symbol. None-returning
+  summaries have no `result` local and can constrain statement calls through
+  their proved parameter-only `ensures` clauses.
+- **Statement-call semantics:** `eval_statement_call` looks up a proved
+  summary, evaluates arguments left-to-right (preserving any argument bounds
+  and taint), maps callee parameter locals to the argument symbols, and
+  assumes only proved `ensures` clauses that do not mention the discarded
+  `result` local (`expr_mentions_local`); clauses mentioning `result` are
+  skipped so the ignored result cannot taint later proofs. `Stmt::Expr` for
+  `Callee::Function` uses this path, applies collected bounds, and keeps the
+  caller's environment unchanged; a missing summary, argument evaluation
+  failure, or `mut ref` callee falls back to `unknown` as before.
+- **Soundness discipline:** summarized callees take only value or immutable
+  `ref` parameters, so they cannot mutate caller-visible locals; preserving
+  caller state on a summarized statement call is therefore sound on
+  non-trapping executions. Proved callee `ensures` clauses remain assumptions
+  as in D143, return-`None` and immutable-ref results are not modeled as
+  mutations, and `strip_proved_checks` uses the same summary table. A genuine
+  post-call mismatch still reports `failed` when it does not depend on
+  ignored result clauses.
+- **Implementation:** `crates/compiler/src/prove.rs` updates
+  `FunctionSummary.ret_shape` to an `Option<FieldShape>`, extends
+  `base_function_summary`, adds `eval_statement_call` and
+  `expr_mentions_local`, and routes function-call `Stmt::Expr` through the
+  summary statement path. Updates unit test
+  `uses_proved_call_summaries_with_tainted_result_fallback` (`use_ref` now
+  proves) and adds
+  `models_immutable_ref_and_statement_call_summaries`. New prove fixtures
+  `call_summary_ref_proved` (immutable ref Int/List/Str summaries),
+  `call_summary_statement_proved` (ignored result without taint, None-return
+  ref/value statement summaries, parameter-only ensures propagation), and
+  `call_summary_statement_unknown` (missing summary, `mut ref` callee, and a
+  genuine post-statement failure); `call_summary_unknown` now expects
+  `use_ref_len` proved. Derived counts: 151 compiler unit tests, 166 UI cases,
+  52 run cases, 65 oracle cases, 38 trace cases, 123 prove cases, 32 wasm C
+  exports.
+- **Canonical docs:** `docs/design.md` records immutable-ref/None/statement
+  summary semantics and result-clause skipping; `docs/forward-design.md`
+  updates Epic 9 current state and S4 staging; `docs/plan.md` adds the D144
+  milestone row and range; `docs/handover.md` updates current state, suite
+  version, proof-lite pitfalls, next-slice wording, and counts block;
+  `AGENTS.md` records the invariant/status; `README.md` updates the decision
+  range; `crates/devtool/tests/devtool.rs` updates count expectations.
+- **Verification (measured 2026-12-26):** `cargo fmt --all -- --check`,
+  `git diff --check`, `snake-dev audit`, `snake-dev counts --check`,
+  `snake-dev refresh --check`, `cargo test --workspace`, and
+  `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).

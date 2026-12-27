@@ -1,0 +1,7 @@
+ref_add: ensures `result == x + y`: proved
+use_ref_add: ensures `result == x + y`: proved
+ref_list_len: ensures `result == len(xs)`: proved
+use_ref_list_len: ensures `result >= 0`: proved
+ref_str_len: ensures `result == len(s)`: proved
+use_ref_str_len: ensures `result == true`: proved
+summary: 6 proved, 0 failed, 0 unknown

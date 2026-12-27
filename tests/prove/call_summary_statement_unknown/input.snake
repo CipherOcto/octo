@@ -1,0 +1,32 @@
+def inc(x: Int) -> Int:
+    ensures result == x + 1
+    return x + 1
+
+def missing(x: Int) -> Int:
+    return x
+
+def unknown_call(x: Int, y: Int) -> Int:
+    ensures result == y
+    missing(x)
+    return y
+
+def mut_reset(x: mut ref Int) -> None:
+    ensures x == 5
+    x = 5
+    return
+
+def after_mut_reset(x: Int) -> Int:
+    ensures result == 5
+    y = x
+    mut_reset(y)
+    return y
+
+def bad_after_statement(x: Int) -> Int:
+    ensures result >= 1
+    inc(x)
+    return 0
+
+def main():
+    print(unknown_call(1, 2))
+    print(after_mut_reset(1))
+    print(bad_after_statement(1))

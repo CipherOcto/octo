@@ -8187,3 +8187,43 @@ Solution implemented in the driver/compiler:
   `git diff --check`, `snake-dev audit`, `snake-dev counts --check`,
   `snake-dev refresh --check`, `cargo test --workspace`, and
   `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).
+
+
+## D173 — Proof-lite distinct symbolic list write keys — 2026-12-27 — accepted
+
+- **Slice scope:** Epic 9 S2 continuation for symbolic list-element writes.
+  Previously a modeled parameter-backed list could track only one symbolic
+  write key (plus same-key updates); a second distinct symbolic key such as
+  `xs[i]` followed by `xs[i + 1]` fell out of fragment. Proof-lite now tracks
+  multiple symbolic write keys when each new key's linear index differs from
+  every existing tracked key by a nonzero constant, so provably disjoint
+  symbolic writes compose exactly while aliasable distinct keys remain
+  `unknown`. No CLI, report-format, language, runtime, or codegen change.
+- **Semantics and soundness:** `symbolic_keys_disjoint` compares normalized
+  linear index expressions and accepts only a constant difference with
+  nonzero value (for example `i + 1` versus `i`); linear equality reuses the
+  existing key update. `symbolic_list_store` still requires a pristine list
+  (no constant writes, literal items, or symbolic havoc), adds the same
+  non-trapping index bounds, and rejects any key that could alias an existing
+  tracked key. Reads at tracked keys return exact stored values; unrelated
+  symbolic reads remain deterministic tainted arbitrary elements, and
+  constant reads/writes or later aliasable writes leave the state `unknown`.
+  Genuine mismatches after exact symbolic writes still report `failed`.
+- **Implementation:** `crates/compiler/src/prove.rs` updates
+  `symbolic_list_store`, adds `symbolic_keys_disjoint` and unit test
+  `models_distinct_symbolic_list_write_keys` (two/three constant-offset keys,
+  same-key update, nested struct fields, genuine failed value, aliasable
+  unknown), and adds prove fixture `symbolic_distinct_write_proved`. Derived
+  counts: 174 compiler unit tests, 166 UI cases, 52 run cases, 66 oracle
+  cases, 38 trace cases, 168 prove cases, 32 wasm C exports.
+- **Canonical docs:** `docs/design.md` records constant-offset symbolic key
+  tracking; `docs/forward-design.md` updates Epic 9 state, gaps, and S2
+  staging; `docs/plan.md` adds the D173 milestone row and range;
+  `docs/handover.md` updates current state, suite version, proof-lite
+  pitfalls, next-slice wording, and counts block; `AGENTS.md` records the
+  invariant/status; `README.md` updates the decision range;
+  `crates/devtool/tests/devtool.rs` updates count expectations.
+- **Verification (measured 2026-12-27):** `cargo fmt --all -- --check`,
+  `git diff --check`, `snake-dev audit`, `snake-dev counts --check`,
+  `snake-dev refresh --check`, `cargo test --workspace`, and
+  `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).

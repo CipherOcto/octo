@@ -276,8 +276,9 @@ here.
 | Post-M4 | Proof-lite reverse operator call summaries | D170 |
 | Post-M4 | Proof-lite short-circuit operator call summaries | D171 |
 | Post-M4 | Proof-lite loop call-mutation havoc | D172 |
+| Post-M4 | Proof-lite distinct symbolic list write keys | D173 |
 
-## Future goals — direction and roadmap (D106–D172)
+## Future goals — direction and roadmap (D106–D173)
 
 Current state and D106 guardrails are recorded in `docs/decisions.md` D106;
 the post-M4 direction review is D107; external surveys and LLVM backend

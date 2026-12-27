@@ -926,10 +926,11 @@ operands and contract-free, `mut ref`-free operator-method summaries while
 contract-bearing or effectful operator methods stay out of fragment (D171),
 and loop preservation havoc covering locals mutated by summarized or
 unmodeled calls and operators with `mut ref` arguments in conditions,
-invariants, and bodies (D172).
+invariants, and bodies (D172), and distinct constant-offset symbolic list
+write keys (D173).
 Recorded gaps
-include unmodeled symbolic list places/writes (including conflicting symbolic
-keys and constant-plus-symbolic composition), deeper paths, other variable/zero
+include aliasable/conflicting symbolic list keys, further symbolic-write
+composition, deeper paths, other variable/zero
 divisors, unmapped string-origin effects/complex symbolic list
 writes/effectful or interface-backed separate-compilation summaries, loop
 invariants, remaining
@@ -1042,7 +1043,9 @@ is optional and cannot hide diagnostics. Every new fragment rule needs:
   identities and equality refinement into constants; D141 adds bounded
   symbolic list-index reads with non-trapping bounds, alias keys, and
   tainted-counterexample fallback; D142 adds exact symbolic list-element
-  writes for pristine/same-key cases with alias-havoc fallback. Remaining
+  writes for pristine/same-key cases with alias-havoc fallback; D173 tracks
+  multiple symbolic keys when each new key differs from every existing key by
+  a nonzero constant, keeping aliasable/conflicting keys unknown. Remaining
   deeper-place/write precision stays open. Exit: new positive/negative prove
   fixtures, interpreter/native trap parity, no regressions in existing
   verdicts.

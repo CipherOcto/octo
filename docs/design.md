@@ -699,7 +699,10 @@ def main():
   (D141). A symbolic list-element write on a pristine modeled parameter-backed
   list (no constant or other symbolic writes) or an update of the same
   already-tracked symbolic key adds the same non-trapping bounds and is read
-  back exactly for the same `(list, index)` key; encountering another distinct
+  back exactly for the same `(list, index)` key; a new symbolic key is also
+  tracked when its linear index differs from every already-tracked key by a
+  nonzero constant, so disjoint constant-offset writes such as `xs[i]` and
+  `xs[i + 1]` compose exactly (D173); encountering an aliasable distinct
   symbolic write, a constant write after a symbolic write, or a constant read
   while symbolic writes exist leaves the modeled state (`unknown`), and
   symbolic reads at unrelated keys use fresh arbitrary tainted elements whose
@@ -798,7 +801,7 @@ def main():
   element paths, unmapped string-origin effects, branching/unknown effects
   beyond the D168 tainted-havoc fallback, and unmodeled return shapes or call
   arguments stay out of fragment
-  (D148/D149/D150/D151/D152/D153/D154/D155/D156/D157/D158/D159/D160/D161/D162/D163/D164/D165/D166/D167/D168/D169/D170/D171/D172). Functions with unmodeled return shapes, unmodeled call arguments,
+  (D148/D149/D150/D151/D152/D153/D154/D155/D156/D157/D158/D159/D160/D161/D162/D163/D164/D165/D166/D167/D168/D169/D170/D171/D172/D173). Functions with unmodeled return shapes, unmodeled call arguments,
   recursive/cyclic summary dependencies, and out-of-fragment calls stay out of
   fragment. Loops without invariants, unmodeled calls,
   non-linear multiplication, other variable or zero `/`/`%` divisors

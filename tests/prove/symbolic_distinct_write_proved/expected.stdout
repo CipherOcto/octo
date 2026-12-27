@@ -1,0 +1,6 @@
+two_indices: ensures `result == 5`: proved
+three_indices: ensures `result == 7`: proved
+same_key_update: ensures `result == 9`: proved
+nested_distinct: ensures `result == 5`: proved
+wrong_value: ensures `result == 6`: failed
+summary: 4 proved, 1 failed, 0 unknown

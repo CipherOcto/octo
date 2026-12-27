@@ -1,0 +1,41 @@
+struct Pair:
+    x: Int
+    y: Int
+
+def two_indices(xs: List[Int], i: Int) -> Int:
+    requires i >= 0 and i + 2 < len(xs)
+    ensures result == 5
+    xs[i] = 5
+    xs[i + 1] = 7
+    return xs[i]
+
+def three_indices(xs: List[Int], i: Int) -> Int:
+    requires i >= 0 and i + 3 < len(xs)
+    ensures result == 7
+    xs[i] = 5
+    xs[i + 1] = 7
+    xs[i + 2] = 9
+    return xs[i + 1]
+
+def same_key_update(xs: List[Int], i: Int) -> Int:
+    requires i >= 0 and i < len(xs)
+    ensures result == 9
+    xs[i] = 5
+    xs[i] = 9
+    return xs[i]
+
+def nested_distinct(xs: List[Pair], i: Int) -> Int:
+    requires i >= 0 and i + 2 < len(xs)
+    ensures result == 5
+    xs[i] = Pair(5, 0)
+    xs[i + 1] = Pair(7, 0)
+    return xs[i].x
+
+def wrong_value(xs: List[Int], i: Int) -> Int:
+    requires i >= 0 and i < len(xs)
+    ensures result == 6
+    xs[i] = 5
+    return xs[i]
+
+def main():
+    return

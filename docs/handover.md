@@ -59,8 +59,8 @@ parameter/field value transfer (D166), pure return-expression templates
 (D167), conservative tainted-havoc fallback for unknown/uninstantiable
 `mut ref` effects (D168), path-backed havoc lists with tainted element reads
 (D169), reverse operator call summaries (D170), short-circuit operator call
-summaries (D171), and loop call-mutation havoc for invariant preservation
-(D172).
+summaries (D171), loop call-mutation havoc for invariant preservation (D172),
+and distinct constant-offset symbolic list write keys (D173).
 
 The canonical pipeline is:
 
@@ -74,7 +74,7 @@ source(s) + imports/prelude (+ extern "C" declarations / export "C" defs)
 typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
 ```
 
-Measured on the current host (2026-12-27, current D172 suite):
+Measured on the current host (2026-12-27, current D173 suite):
 `cargo test --workspace` passes, `cargo fmt --all -- --check` is clean,
 `snake-dev audit`, `counts --check`, and `refresh --check` are clean, and the
 Clang matrix is green on Clang 19.1.7, 20.1.8, and 23.1.9 (see
@@ -94,12 +94,12 @@ the block by hand. `snake-dev audit` fails when it is stale.
 <!-- snake-dev counts begin -->
 | fact | count |
 |---|---|
-| compiler unit tests | 173 |
+| compiler unit tests | 174 |
 | UI cases | 166 |
 | run cases | 52 |
 | oracle cases | 66 |
 | trace cases | 38 |
-| prove cases | 167 |
+| prove cases | 168 |
 | wasm C exports | 32 |
 <!-- snake-dev counts end -->
 
@@ -389,9 +389,12 @@ are recorded in `docs/benchmarks.md`; matrix details are in
   the same already-tracked symbolic key, adding the same non-trapping bounds;
   reads at that exact `(list, index)` key return the stored value while
   unrelated symbolic reads use a tainted arbitrary element and alias-changing
-  writes/constant reads leave the state `unknown`. Genuine mismatches after an
+  writes/constant reads leave the state `unknown`; D173 additionally tracks a
+  new symbolic key only when its linear index differs from every tracked key
+  by a nonzero constant (disjoint constant-offset writes compose exactly),
+  keeping aliasable/conflicting keys unknown. Genuine mismatches after an
   exact symbolic write still report `failed`; do not relax the pristine /
-  same-key guard or drop taint tracking. D143/D144 compute call summaries for same-program functions with value,
+  alias guard or drop taint tracking. D143/D144 compute call summaries for same-program functions with value,
 immutable `ref`, or `mut ref` parameters whose `ensures` clauses are proved in
 a monotone fixpoint; at value call sites the result is a fresh tainted
 arbitrary symbol and proved callee `ensures` clauses are assumed with
@@ -523,7 +526,9 @@ forward/reverse boolean operator calls for decisive operands and
 contract-free, `mut ref`-free summarized methods while rejecting contract or
 effectful methods; D172 expands loop-preservation havoc to locals mutated
 through calls/operators with `mut ref` arguments in conditions, invariants,
-and bodies. Do not
+and bodies; D173 tracks multiple symbolic list write keys when pairwise
+linear indices differ by nonzero constants while keeping aliasable keys
+unknown. Do not
 guess inconsistent effects, drop taint conservatism for arbitrary results, or
 bypass initial-field pairing/static-literal checks for unsupported aggregates.
 - **Imports:** per-file modules with direct `pub` imports (D109; no module
@@ -763,13 +768,13 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
 
 ## Immediate next slice
 
-D172 is the latest recorded slice; no further implementation slice is active.
+D173 is the latest recorded slice; no further implementation slice is active.
 Choose the next slice from the forward roadmap in `docs/plan.md`, using the
 researched staging and acceptance criteria in `docs/forward-design.md` as
 design input (for example remaining proof-lite enum/discriminant,
 loop-invariant, symbolic-list-write, or interface-backed summaries,
 tuples/destructuring in Epic 8 S3, or another gated epic), record a new
-decision (D172+) covering syntax/semantics,
+decision (D173+) covering syntax/semantics,
 tests, and measurements before implementation, then update the affected
 canonical documents and run the full gate. Keep deferred
 lists and per-decision rationale in `docs/plan.md` and `docs/decisions.md`; do

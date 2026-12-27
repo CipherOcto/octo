@@ -3635,10 +3635,12 @@ fn symbolic_element_current(
     Some(sym)
 }
 
-/// Store an exact symbolic-index element value (D142). Only a pristine list
-/// (no constant writes) or the same already-tracked symbolic key can be
-/// updated; any possible alias leaves the modeled state unchanged and fails
-/// the write so the caller reports `unknown`.
+/// Store an exact symbolic-index element value (D142/D173). Only a pristine
+/// list (no constant writes) can be updated; an existing tracked key is
+/// overwritten, and a new key is added only when its linear index is provably
+/// distinct from every tracked key (a nonzero constant difference), so any
+/// possible alias leaves the modeled state unchanged and fails the write so
+/// the caller reports `unknown`.
 fn symbolic_list_store(list: &mut ListVal, index: Lin, value: Sym, bounds: &mut Vec<BF>) -> bool {
     if list.items.is_some() || list.symbolic_havoc || !list.writes.is_empty() {
         return false;
@@ -3646,15 +3648,22 @@ fn symbolic_list_store(list: &mut ListVal, index: Lin, value: Sym, bounds: &mut 
     if list_symbolic_index_bounds(list, &index, bounds).is_none() {
         return false;
     }
-    if list.symbolic_writes.is_empty() {
-        list.symbolic_writes.insert(index, value);
-        return true;
-    }
-    if list.symbolic_writes.len() == 1 && list.symbolic_writes.contains_key(&index) {
+    if list.symbolic_writes.contains_key(&index)
+        || list
+            .symbolic_writes
+            .keys()
+            .all(|existing| symbolic_keys_disjoint(existing, &index))
+    {
         list.symbolic_writes.insert(index, value);
         return true;
     }
     false
+}
+
+fn symbolic_keys_disjoint(left: &Lin, right: &Lin) -> bool {
+    left.sub(right)
+        .and_then(|diff| diff.constant_value())
+        .is_some_and(|value| value != 0)
 }
 
 /// If `dividend` is an exact constant multiple of a non-constant `divisor`
@@ -7249,6 +7258,36 @@ mod tests {
         assert_eq!(unknown.verdict, Verdict::Unknown);
         assert_eq!(
             unknown.provenance.unknown_causes,
+            vec![UnknownCause::OutOfFragment]
+        );
+    }
+
+    #[test]
+    fn models_distinct_symbolic_list_write_keys() {
+        let report = report_for(
+            "struct Pair:\n    x: Int\n    y: Int\n\ndef two_indices(xs: List[Int], i: Int) -> Int:\n    requires i >= 0 and i + 2 < len(xs)\n    ensures result == 5\n    xs[i] = 5\n    xs[i + 1] = 7\n    return xs[i]\n\ndef three_indices(xs: List[Int], i: Int) -> Int:\n    requires i >= 0 and i + 3 < len(xs)\n    ensures result == 7\n    xs[i] = 5\n    xs[i + 1] = 7\n    xs[i + 2] = 9\n    return xs[i + 1]\n\ndef same_key_update(xs: List[Int], i: Int) -> Int:\n    requires i >= 0 and i < len(xs)\n    ensures result == 9\n    xs[i] = 5\n    xs[i] = 9\n    return xs[i]\n\ndef nested_distinct(xs: List[Pair], i: Int) -> Int:\n    requires i >= 0 and i + 2 < len(xs)\n    ensures result == 5\n    xs[i] = Pair(5, 0)\n    xs[i + 1] = Pair(7, 0)\n    return xs[i].x\n\ndef wrong_value(xs: List[Int], i: Int) -> Int:\n    requires i >= 0 and i < len(xs)\n    ensures result == 6\n    xs[i] = 5\n    return xs[i]\n\ndef alias_unknown(xs: List[Int], i: Int, j: Int) -> Int:\n    requires i >= 0 and j >= 0 and i + 1 < len(xs) and j < len(xs)\n    ensures result == 5\n    xs[i] = 5\n    xs[j] = 7\n    return xs[i]\n\ndef main():\n    return\n",
+        );
+        for function in [
+            "two_indices",
+            "three_indices",
+            "same_key_update",
+            "nested_distinct",
+        ] {
+            assert_eq!(
+                clause(&report, function).verdict,
+                Verdict::Proved,
+                "{function} should prove"
+            );
+        }
+        assert_eq!(
+            clause(&report, "wrong_value").verdict,
+            Verdict::Failed,
+            "exact stored values report genuine failures"
+        );
+        let alias = clause(&report, "alias_unknown");
+        assert_eq!(alias.verdict, Verdict::Unknown);
+        assert_eq!(
+            alias.provenance.unknown_causes,
             vec![UnknownCause::OutOfFragment]
         );
     }

@@ -965,7 +965,8 @@ known-variant enum lists, known-origin string lists, recursively uniform
 literal-backed nested lists, direct symbolic-index writes into literal-backed
 lists, and nested symbolic-index writes into literal-backed nested lists
 (D226/D227/D228/D229/D230/D231/D232), branching pure return-expression case
-summaries (D233), intra-program proved value-call
+summaries (D233), branching `mut ref` effect case summaries (D234),
+intra-program proved value-call
 summaries (D143), immutable-ref/return-`None`/statement-call summaries
 (D144), deterministic repeated-match enum payload reuse keyed by
 discriminant/variant/field (D145), call-site `requires` assumptions with
@@ -998,7 +999,10 @@ pure return-expression templates for uniform explicit returns including nested
 calls and identity/list-alias values (D167), and branching pure return cases
 with parameter-only path conditions and conditional `path_i => result ==
 value_i` facts, keeping opaque conditions and internal/tainted values on the
-tainted arbitrary fallback (D233), and a conservative tainted-havoc
+tainted arbitrary fallback (D233), branching `mut ref` effect cases with
+parameter-only path conditions and conditional final-value facts, keeping
+opaque conditions, tainted/internal templates, and unsupported final shapes on
+the tainted havoc fallback (D234), and a conservative tainted-havoc
 fallback for unknown or uninstantiable `mut ref` effects that proves clauses
 independent of the mutated value while dependent clauses stay `unknown`
 (D168), and path-backed havocked list identities preserving constant-index
@@ -1262,7 +1266,12 @@ is optional and cannot hide diagnostics. Every new fragment rule needs:
   template is strictly parameter-derived, adding `condition_i => result ==
   value_i` facts at call sites (covering prelude `min`/`max`/`abs`); branching
   returns with opaque/non-marshallable conditions or internal/tainted values
-  keep the tainted arbitrary fallback.
+  keep the tainted arbitrary fallback. D234 extends summarized `mut ref`
+  effects to branching final values when every terminal state is modeled and
+  each path condition and final template is strictly parameter-derived,
+  transferring conditional final-value facts (including struct fields and
+  literal list/string replacements), while opaque conditions, tainted/internal
+  templates, and unsupported final shapes keep the D168 tainted-havoc fallback.
   Remaining
   deeper-place/write precision stays open. Exit: new positive/negative prove
   fixtures, interpreter/native trap parity, no regressions in existing
@@ -1290,7 +1299,8 @@ is optional and cannot hide diagnostics. Every new fragment rule needs:
   `mut ref` summaries that preserve unchanged parameters and transfer
   straight-line scalar `Int`/`Bool` effects into caller locals for statement
   calls, while mutating expression calls and branching/unknown effects stay
-  unknown; D149 extends scalar effect writeback to direct assignment and
+  unknown unless captured as D234 parameter-derived branch cases; D149
+  extends scalar effect writeback to direct assignment and
   return calls while nested mutating expressions stay unknown; D150 extends
   templates to struct/enum values with modeled scalar-field effects paired
   against caller argument fields; D151 adds static string/list literal
@@ -1337,7 +1347,8 @@ is optional and cannot hide diagnostics. Every new fragment rule needs:
   values from enum parameters, struct fields, and literal/symbolic list
   elements into caller enum positions while preserving caller discriminant
   and payload identity, keeping enum-dependent branching effects unknown;
-  D167 captures uniform explicit return expressions as exact call-result
+  D234 later captures non-enum parameter-derived branching final values as
+  conditional effect cases; D167 captures uniform explicit return expressions as exact call-result
   templates (constructors, identities, nested calls, literal/list aliases),
   keeping branching/fallthrough/unmodeled returns as tainted arbitrary results;
   D168 conservatively havocs caller arguments with tainted fresh values when a

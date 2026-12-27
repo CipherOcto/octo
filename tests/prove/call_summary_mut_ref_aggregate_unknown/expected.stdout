@@ -1,2 +1,2 @@
-after_maybe_bump: ensures `result == p.x + dx`: unknown
-summary: 0 proved, 0 failed, 1 unknown
+after_maybe_bump: ensures `result == p.x + dx`: failed
+summary: 0 proved, 1 failed, 0 unknown

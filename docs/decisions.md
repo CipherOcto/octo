@@ -10873,3 +10873,56 @@ Solution implemented in the driver/compiler:
   `git diff --check`, `octo-dev audit`, `octo-dev counts --check`,
   `octo-dev refresh --check`, `cargo test --workspace`, and
   `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).
+
+## D234 — Proof-lite branching `mut ref` effect summaries — 2026-12-27 — accepted
+
+- **Slice scope:** Epic 9 S4 continuation following D233. Summarized `mut ref`
+  parameters whose final values differ across branches now transfer as
+  conditional effect cases when every terminal state is modeled and each path
+  condition and final value template is strictly parameter-derived. This
+  covers conditional integer/boolean/double-parameter updates, struct field
+  updates, literal list/string replacements, and local/statement/expression
+  operator-call sites; opaque path conditions (for example string comparisons)
+  and unsupported final shapes keep the D168 tainted havoc fallback. No CLI,
+  report-format, language, runtime, or codegen change.
+- **Semantics and soundness:** `MutRefEffect::Cases { initial, cases }` stores
+  `MutRefCase { condition, template }` pairs captured only when the parameter's
+  final value varies across modeled return states and every state's path
+  condition instantiates strictly over parameters (`instantiate_bf_strict`)
+  and every final template instantiates without tainted/internal symbols.
+  At call sites, `instantiate_mut_ref_cases` stages case facts, instantiates
+  each condition with the template/initial-caller pairings, rejects newly
+  tainted templates or non-marshallable conditions, allocates a fresh result
+  shape (preserving literal-backed list shape when the first case is a literal
+  list), and adds `condition_i => final == value_i` facts through
+  `conditional_symbol_equal`; any failure returns `None` so the caller uses the
+  conservative tainted havoc. Branching string mutations add conditional length
+  facts plus opaque content predicates, so counterexamples depending on content
+  stay `unknown` (OpaqueStringContent).
+- **Implementation:** `crates/compiler/src/prove.rs` adds `MutRefCase`,
+  `MutRefEffect::Cases`, `instantiate_mut_ref_cases`, branch-case capture in
+  `analyze_function`'s `mut_effects` computation, and case handling in
+  `prepare_summary_call_with_args`.
+- **Tests:** new compiler unit test
+  `models_branching_mut_ref_effect_summaries`; new prove fixture
+  `branch_mut_ref_effects` (6 proved, 3 failed, 1 unknown). Updated stronger
+  verdicts in unit test `summarizes_mut_ref_calls_and_scalar_effects`
+  (`after_branch_mut` now `failed`, `after_branch_mut_true` proved),
+  `summarizes_mut_ref_string_effects` (`after_maybe_dep` remains unknown with
+  `OpaqueStringContent` from conditional string content facts), and prove
+  fixtures `call_summary_mut_ref_aggregate_unknown` (`after_maybe_bump` now
+  `failed`), `call_summary_mut_ref_unknown` (`after_branch_mut` now `failed`),
+  and `compound_overload_unknown` (`add_pair` now `proved`). Derived counts:
+  238 compiler unit tests, 183 UI cases, 59 run cases, 73 oracle cases, 41
+  trace cases, 218 prove cases, 32 wasm C exports.
+- **Canonical docs:** `docs/design.md` records branching `mut ref` effect cases
+  and fallback boundaries; `docs/forward-design.md` updates Epic 9 current
+  state, S4 summary staging, and recorded gaps; `docs/plan.md` adds the D234
+  milestone row and range; `docs/handover.md` updates current state, suite
+  version, proof-lite pitfalls, next-slice wording, and counts block;
+  `AGENTS.md` records the invariant/status; `README.md` updates the decision
+  range; `crates/devtool/tests/devtool.rs` updates count expectations.
+- **Verification (measured 2026-12-27):** `cargo fmt --all -- --check`,
+  `git diff --check`, `octo-dev audit`, `octo-dev counts --check`,
+  `octo-dev refresh --check`, `cargo test --workspace`, and
+  `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).

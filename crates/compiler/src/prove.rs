@@ -1240,6 +1240,21 @@ enum MutRefEffect {
     /// caller arguments/fields and update the referenced caller local
     /// (D148/D150).
     Template { template: Sym, initial: Sym },
+    /// Branching final parameter values guarded by parameter-only path
+    /// conditions (D234).
+    Cases {
+        initial: Sym,
+        cases: Vec<MutRefCase>,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq)]
+struct MutRefCase {
+    /// Callee execution path condition over marshallable parameters.
+    condition: BF,
+    /// Final parameter value template over callee parameters and initial
+    /// scalar leaves of the parameter.
+    template: Sym,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -3929,6 +3944,58 @@ fn instantiate_bf_strict(
     })
 }
 
+/// Instantiate branching `mut ref` effect cases into a fresh final value with
+/// `condition_i => final == value_i` facts (D234). Any non-marshallable
+/// condition, tainted/internal template, or unsupported final shape returns
+/// `None` so the caller falls back to the D168 tainted havoc.
+fn instantiate_mut_ref_cases(
+    initial: &Sym,
+    cases: &[MutRefCase],
+    caller: &Sym,
+    param_syms: &BTreeMap<u32, Sym>,
+    bounds: &mut Vec<BF>,
+    fresh: &mut Fresh,
+    context: Option<&BF>,
+) -> Option<Sym> {
+    if cases.is_empty() {
+        return None;
+    }
+    let mut staged_bounds = Vec::new();
+    let mut instantiated = Vec::with_capacity(cases.len());
+    for case in cases {
+        let maps = build_template_maps(&case.template, Some((initial, caller)), param_syms)?;
+        let condition = instantiate_bf_strict(&case.condition, &maps.int_sub, &maps.bool_sub)?;
+        let vars_before = fresh.symbolic_vars.len();
+        let offsets_before = fresh.tainted_list_offsets.len();
+        let mut case_bounds = Vec::new();
+        let value = instantiate_template(
+            &case.template,
+            initial,
+            caller,
+            param_syms,
+            &mut case_bounds,
+            fresh,
+            context,
+        )?;
+        if fresh.symbolic_vars.len() != vars_before
+            || fresh.tainted_list_offsets.len() != offsets_before
+        {
+            return None;
+        }
+        staged_bounds.extend(case_bounds);
+        instantiated.push((condition, value));
+    }
+    let result = match fresh.fresh_literal_like(&instantiated[0].1) {
+        Some(result) => result,
+        None => fresh.fresh_like(caller),
+    };
+    for (condition, value) in &instantiated {
+        conditional_symbol_equal(&result, value, condition, &mut staged_bounds, fresh)?;
+    }
+    bounds.extend(staged_bounds);
+    Some(result)
+}
+
 /// Instantiate branching return cases into a fresh result symbol with
 /// `condition_i => result == value_i` facts (D233). Returns `None` if any
 /// case cannot be instantiated, allowing the existing arbitrary-result
@@ -4125,6 +4192,15 @@ fn prepare_summary_call_with_args(
             Some(MutRefEffect::Template { template, initial }) => instantiate_template(
                 template,
                 initial,
+                &caller,
+                &pre_call,
+                bounds,
+                fresh,
+                Some(&effect_context),
+            ),
+            Some(MutRefEffect::Cases { initial, cases }) => instantiate_mut_ref_cases(
+                initial,
+                cases,
                 &caller,
                 &pre_call,
                 bounds,
@@ -8534,6 +8610,7 @@ fn analyze_function<'a>(
     }
 
     let mut mut_effects = BTreeMap::new();
+    let effect_param_syms = identity_param_syms(function, defs);
     for (&param, initial) in &initial_mut {
         if return_states.is_empty() || return_states.iter().any(|state| !state.ok) {
             continue;
@@ -8545,6 +8622,58 @@ fn analyze_function<'a>(
             .iter()
             .any(|state| state.env.get(&param) != Some(first))
         {
+            // D234: branching final values become conditional effect cases
+            // when every state's path condition and final template is strictly
+            // parameter-derived.
+            let mut cases = Vec::new();
+            let mut valid = true;
+            for state in &return_states {
+                let Some(template) = state.env.get(&param) else {
+                    valid = false;
+                    break;
+                };
+                let Some(maps) =
+                    build_template_maps(template, Some((initial, initial)), &effect_param_syms)
+                else {
+                    valid = false;
+                    break;
+                };
+                if instantiate_bf_strict(&state.path, &maps.int_sub, &maps.bool_sub).is_none() {
+                    valid = false;
+                    break;
+                }
+                let mut temp_fresh = Fresh::new(0x6500_0000);
+                let mut temp_bounds = Vec::new();
+                let Some(instantiated) = instantiate_template(
+                    template,
+                    initial,
+                    initial,
+                    &effect_param_syms,
+                    &mut temp_bounds,
+                    &mut temp_fresh,
+                    None,
+                ) else {
+                    valid = false;
+                    break;
+                };
+                if temp_fresh.sym_tainted(&instantiated) {
+                    valid = false;
+                    break;
+                }
+                cases.push(MutRefCase {
+                    condition: state.path.clone(),
+                    template: template.clone(),
+                });
+            }
+            if valid && !cases.is_empty() {
+                mut_effects.insert(
+                    param,
+                    MutRefEffect::Cases {
+                        initial: initial.clone(),
+                        cases,
+                    },
+                );
+            }
             continue;
         }
         if first == initial {
@@ -11222,7 +11351,7 @@ def main():
     #[test]
     fn summarizes_mut_ref_calls_and_scalar_effects() {
         let report = report_for(
-            "def need_pos(x: mut ref Int) -> None:\n    requires x >= 0\n    return\n\ndef after_mut_require(x: Int) -> Int:\n    ensures x >= 0\n    y = x\n    need_pos(y)\n    return 0\n\ndef touch_len(xs: mut ref List[Int]) -> None:\n    requires len(xs) >= 1\n    return\n\ndef after_touch_len(xs: List[Int]) -> Int:\n    ensures len(xs) >= 1\n    touch_len(xs)\n    return len(xs)\n\ndef bump(x: mut ref Int):\n    x = x + 1\n\ndef post_bump(x: Int) -> Int:\n    ensures result == x + 1\n    y = x\n    bump(y)\n    return y\n\ndef post_bump_twice(x: Int) -> Int:\n    ensures result == x + 2\n    y = x\n    bump(y)\n    bump(y)\n    return y\n\ndef bump_call(x: mut ref Int):\n    bump(x)\n\ndef post_bump_call(x: Int) -> Int:\n    ensures result == x + 2\n    y = x\n    bump_call(y)\n    bump(y)\n    return y\n\ndef bump_inc_expr(x: mut ref Int) -> Int:\n    ensures result == x\n    x = x + 1\n    return x\n\ndef after_mut_expr(x: Int) -> Int:\n    ensures result == x + 1\n    y = x\n    z = bump_inc_expr(y)\n    return y\n\ndef after_mut_return(x: Int) -> Int:\n    ensures result == x + 1\n    y = x\n    return bump_inc_expr(y)\n\ndef after_mut_expr_wrong(x: Int) -> Int:\n    ensures result == x\n    y = x\n    z = bump_inc_expr(y)\n    return y\n\ndef after_nested_mut(x: Int) -> Int:\n    ensures result == x\n    y = x\n    z = bump_inc_expr(y) + 0\n    return y\n\ndef after_nested_mut_ok(x: Int) -> Int:\n    ensures result == x + 1\n    y = x\n    z = bump_inc_expr(y) + 0\n    return y\n\ndef after_cond_mut(x: Int) -> Int:\n    ensures result == x + 1\n    y = x\n    if bump_inc_expr(y) > x:\n        return y\n    return y\n\ndef twice(x: Int) -> Int:\n    ensures result == x + x\n    return x + x\n\ndef after_arg_mut(x: Int) -> Int:\n    ensures result == x + 1\n    y = x\n    z = twice(bump_inc_expr(y))\n    return y\n\ndef branch_mut(x: mut ref Int, c: Bool):\n    if c:\n        x = x + 1\n    else:\n        x = x + 2\n\ndef after_branch_mut(x: Int, c: Bool) -> Int:\n    ensures result == x\n    y = x\n    branch_mut(y, c)\n    return y\n\ndef flip(x: mut ref Bool):\n    x = not x\n\ndef after_flip(c: Bool) -> Bool:\n    ensures result != c\n    b = c\n    flip(b)\n    return b\n\ndef main():\n    return\n",
+            "def need_pos(x: mut ref Int) -> None:\n    requires x >= 0\n    return\n\ndef after_mut_require(x: Int) -> Int:\n    ensures x >= 0\n    y = x\n    need_pos(y)\n    return 0\n\ndef touch_len(xs: mut ref List[Int]) -> None:\n    requires len(xs) >= 1\n    return\n\ndef after_touch_len(xs: List[Int]) -> Int:\n    ensures len(xs) >= 1\n    touch_len(xs)\n    return len(xs)\n\ndef bump(x: mut ref Int):\n    x = x + 1\n\ndef post_bump(x: Int) -> Int:\n    ensures result == x + 1\n    y = x\n    bump(y)\n    return y\n\ndef post_bump_twice(x: Int) -> Int:\n    ensures result == x + 2\n    y = x\n    bump(y)\n    bump(y)\n    return y\n\ndef bump_call(x: mut ref Int):\n    bump(x)\n\ndef post_bump_call(x: Int) -> Int:\n    ensures result == x + 2\n    y = x\n    bump_call(y)\n    bump(y)\n    return y\n\ndef bump_inc_expr(x: mut ref Int) -> Int:\n    ensures result == x\n    x = x + 1\n    return x\n\ndef after_mut_expr(x: Int) -> Int:\n    ensures result == x + 1\n    y = x\n    z = bump_inc_expr(y)\n    return y\n\ndef after_mut_return(x: Int) -> Int:\n    ensures result == x + 1\n    y = x\n    return bump_inc_expr(y)\n\ndef after_mut_expr_wrong(x: Int) -> Int:\n    ensures result == x\n    y = x\n    z = bump_inc_expr(y)\n    return y\n\ndef after_nested_mut(x: Int) -> Int:\n    ensures result == x\n    y = x\n    z = bump_inc_expr(y) + 0\n    return y\n\ndef after_nested_mut_ok(x: Int) -> Int:\n    ensures result == x + 1\n    y = x\n    z = bump_inc_expr(y) + 0\n    return y\n\ndef after_cond_mut(x: Int) -> Int:\n    ensures result == x + 1\n    y = x\n    if bump_inc_expr(y) > x:\n        return y\n    return y\n\ndef twice(x: Int) -> Int:\n    ensures result == x + x\n    return x + x\n\ndef after_arg_mut(x: Int) -> Int:\n    ensures result == x + 1\n    y = x\n    z = twice(bump_inc_expr(y))\n    return y\n\ndef branch_mut(x: mut ref Int, c: Bool):\n    if c:\n        x = x + 1\n    else:\n        x = x + 2\n\ndef after_branch_mut(x: Int, c: Bool) -> Int:\n    ensures result == x\n    y = x\n    branch_mut(y, c)\n    return y\n\ndef after_branch_mut_true(x: Int, c: Bool) -> Int:\n    requires c == True\n    ensures result == x + 1\n    y = x\n    branch_mut(y, c)\n    return y\n\ndef flip(x: mut ref Bool):\n    x = not x\n\ndef after_flip(c: Bool) -> Bool:\n    ensures result != c\n    b = c\n    flip(b)\n    return b\n\ndef main():\n    return\n",
         );
         for function in [
             "after_mut_require",
@@ -11236,6 +11365,7 @@ def main():
             "after_cond_mut",
             "after_arg_mut",
             "after_flip",
+            "after_branch_mut_true",
         ] {
             assert_eq!(
                 clause(&report, function).verdict,
@@ -11243,7 +11373,11 @@ def main():
                 "{function} should prove"
             );
         }
-        for function in ["after_mut_expr_wrong", "after_nested_mut"] {
+        for function in [
+            "after_mut_expr_wrong",
+            "after_nested_mut",
+            "after_branch_mut",
+        ] {
             let clause = clause(&report, function);
             assert_eq!(
                 clause.verdict,
@@ -11257,10 +11391,10 @@ def main():
             assert!(clause.provenance.unknown_causes.is_empty());
         }
         let branch = clause(&report, "after_branch_mut");
-        assert_eq!(branch.verdict, Verdict::Unknown);
+        assert_eq!(branch.verdict, Verdict::Failed);
         assert_eq!(
-            branch.provenance.unknown_causes,
-            vec![UnknownCause::OutOfFragment]
+            branch.provenance.rules,
+            vec![ProofRule::LinearIntBoolSolver]
         );
     }
 
@@ -11423,18 +11557,18 @@ def main():
                 "{function} should prove"
             );
         }
-        for function in ["after_fresh_dep", "after_maybe_dep"] {
-            let clause = clause(&report, function);
-            assert_eq!(
-                clause.verdict,
-                Verdict::Unknown,
-                "{function} should stay unknown"
-            );
-            assert_eq!(
-                clause.provenance.unknown_causes,
-                vec![UnknownCause::OutOfFragment]
-            );
-        }
+        let fresh_dep = clause(&report, "after_fresh_dep");
+        assert_eq!(fresh_dep.verdict, Verdict::Unknown);
+        assert_eq!(
+            fresh_dep.provenance.unknown_causes,
+            vec![UnknownCause::OutOfFragment]
+        );
+        let maybe_dep = clause(&report, "after_maybe_dep");
+        assert_eq!(maybe_dep.verdict, Verdict::Unknown);
+        assert_eq!(
+            maybe_dep.provenance.unknown_causes,
+            vec![UnknownCause::OpaqueStringContent]
+        );
     }
 
     #[test]
@@ -12311,6 +12445,45 @@ def main():
                 vec![ProofRule::LinearIntBoolSolver]
             );
         }
+    }
+
+    #[test]
+    fn models_branching_mut_ref_effect_summaries() {
+        let report = report_for(
+            "struct Point:\n    x: Int\n\ndef bump_cond(x: mut ref Int, c: Bool):\n    if c:\n        x = x + 1\n    else:\n        x = x + 2\n\ndef use_true(x: Int, c: Bool) -> Int:\n    requires c == True\n    ensures result == x + 1\n    y = x\n    bump_cond(y, c)\n    return y\n\ndef use_false(x: Int, c: Bool) -> Int:\n    requires c == False\n    ensures result == x + 2\n    y = x\n    bump_cond(y, c)\n    return y\n\ndef use_wrong(x: Int, c: Bool) -> Int:\n    ensures result == x\n    y = x\n    bump_cond(y, c)\n    return y\n\ndef pick_str(s: Str, x: mut ref Int):\n    if s == \"a\":\n        x = x + 1\n    else:\n        x = x + 2\n\ndef use_str_unknown(s: Str, x: Int) -> Int:\n    ensures result == x + 1\n    y = x\n    pick_str(s, y)\n    return y\n\ndef bump_point(p: mut ref Point, c: Bool):\n    if c:\n        p.x = p.x + 1\n    else:\n        p.x = p.x + 2\n\ndef use_point(p: Point, c: Bool) -> Int:\n    requires c == True\n    ensures result == p.x + 1\n    q = p\n    bump_point(q, c)\n    return q.x\n\ndef branch_list(xs: mut ref List[Int], c: Bool):\n    if c:\n        xs = [1, 2]\n    else:\n        xs = [3, 4]\n\ndef use_list_elem(xs: List[Int], c: Bool) -> Int:\n    requires c == True\n    ensures result == 1\n    ys = xs.clone()\n    branch_list(ys, c)\n    return ys[0]\n\ndef use_list_wrong(xs: List[Int], c: Bool) -> Int:\n    requires c == True\n    ensures result == 3\n    ys = xs.clone()\n    branch_list(ys, c)\n    return ys[0]\n\ndef branch_str(s: mut ref Str, c: Bool):\n    if c:\n        s = \"ab\"\n    else:\n        s = \"cd\"\n\ndef use_str(s: Str, c: Bool) -> Int:\n    requires c == True\n    ensures result == 2\n    t = s.clone()\n    branch_str(t, c)\n    return len(t)\n\nstruct Pair:\n    a: Int\n    b: Int\n\ndef swap_cond(x: mut ref Int, y: mut ref Int, c: Bool):\n    if c:\n        tmp = x\n        x = y\n        y = tmp\n    else:\n        x = x + 1\n\ndef use_swap_true(x: Int, y: Int, c: Bool) -> Int:\n    requires c == True\n    ensures result == y\n    a = x\n    b = y\n    swap_cond(a, b, c)\n    return a\n\ndef use_swap_false(x: Int, y: Int, c: Bool) -> Int:\n    requires c == False\n    ensures result == y\n    a = x\n    b = y\n    swap_cond(a, b, c)\n    return a\n\ndef main():\n    return\n",
+        );
+        for function in [
+            "use_true",
+            "use_false",
+            "use_point",
+            "use_list_elem",
+            "use_str",
+            "use_swap_true",
+        ] {
+            assert_eq!(
+                clause(&report, function).verdict,
+                Verdict::Proved,
+                "{function} should prove"
+            );
+        }
+        for function in ["use_wrong", "use_list_wrong", "use_swap_false"] {
+            let clause = clause(&report, function);
+            assert_eq!(
+                clause.verdict,
+                Verdict::Failed,
+                "{function} should be refuted"
+            );
+            assert_eq!(
+                clause.provenance.rules,
+                vec![ProofRule::LinearIntBoolSolver]
+            );
+        }
+        let unknown = clause(&report, "use_str_unknown");
+        assert_eq!(unknown.verdict, Verdict::Unknown);
+        assert_eq!(
+            unknown.provenance.unknown_causes,
+            vec![UnknownCause::OutOfFragment]
+        );
     }
 
     #[test]

@@ -1,0 +1,11 @@
+use_true: ensures `result == x + 1`: proved
+use_false: ensures `result == x + 2`: proved
+use_wrong: ensures `result == x`: failed
+use_str_unknown: ensures `result == x + 1`: unknown
+use_point: ensures `result == p.x + 1`: proved
+use_list_elem: ensures `result == 1`: proved
+use_list_wrong: ensures `result == 3`: failed
+use_str: ensures `result == 2`: proved
+use_swap_true: ensures `result == y`: proved
+use_swap_false: ensures `result == y`: failed
+summary: 6 proved, 3 failed, 1 unknown

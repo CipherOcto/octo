@@ -103,8 +103,9 @@ extensions (D224), and conditional remainder bounds for unknown-sign dividends
 symbolic list reads (D227), and enum literal symbolic list reads (D228), and
 string literal symbolic list reads (D229), and nested literal list symbolic
 reads (D230), literal-backed symbolic list index writes (D231), and nested
-literal-backed symbolic list index writes (D232), and branching pure
-return-expression summaries (D233).
+literal-backed symbolic list index writes (D232), branching pure
+return-expression summaries (D233), and branching `mut ref` effect summaries
+(D234).
 
 The canonical pipeline is:
 
@@ -118,7 +119,7 @@ source(s) + imports/prelude (+ extern "C" declarations / export "C" defs)
 typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
 ```
 
-Measured on the current host (2026-12-27, current D233 suite):
+Measured on the current host (2026-12-27, current D234 suite):
 `cargo test --workspace` passes, `cargo fmt --all -- --check` is clean,
 `octo-dev audit`, `counts --check`, and `refresh --check` are clean, and the
 Clang matrix is green on Clang 19.1.7, 20.1.8, and 23.1.9 (see
@@ -138,12 +139,12 @@ the block by hand. `octo-dev audit` fails when it is stale.
 <!-- octo-dev counts begin -->
 | fact | count |
 |---|---|
-| compiler unit tests | 237 |
+| compiler unit tests | 238 |
 | UI cases | 183 |
 | run cases | 59 |
 | oracle cases | 73 |
 | trace cases | 41 |
-| prove cases | 217 |
+| prove cases | 218 |
 | wasm C exports | 32 |
 <!-- octo-dev counts end -->
 
@@ -566,7 +567,15 @@ are recorded in `docs/benchmarks.md`; matrix details are in
   `condition_i => result == value_i` facts (so prelude `min`/`max`/`abs` and
   similar helpers prove, and impossible postconditions report `failed`);
   non-marshallable opaque conditions or internal/tainted return values fall
-  back to the tainted arbitrary result and stay `unknown`.
+  back to the tainted arbitrary result and stay `unknown`. D234 extends
+  `mut ref` effect summaries to branching final values when every terminal
+  state is modeled and both its path condition and final template are strictly
+  parameter-derived, adding `condition_i => final == value_i` facts at call
+  sites (including struct fields, double-parameter updates, literal
+  list/string replacements, and operator calls); opaque conditions,
+  tainted/internal templates, and unsupported final shapes keep the D168
+  tainted havoc fallback, and branching string effects add opaque content
+  predicates so content-dependent counterexamples stay `unknown`.
   Do not claim a failure from the parameter-list abstraction. D142 models symbolic list-element writes only on a pristine
   parameter-backed list (no constant/other symbolic writes) or as updates to
   the same already-tracked symbolic key, adding the same non-trapping bounds;
@@ -1138,13 +1147,13 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
 
 ## Immediate next slice
 
-D233 is the latest recorded slice (proof-lite branching pure return-expression
+D234 is the latest recorded slice (proof-lite branching `mut ref` effect
 summaries); no further implementation slice is active. Choose the
 next slice from the forward roadmap in `docs/plan.md`, using the researched
 staging and acceptance criteria in `docs/forward-design.md` as design input
 (for example remaining proof-lite enum/discriminant or interface-backed
 summaries, CFG dataflow-consumer migration or closures in Epic 8, or another
-gated epic), record a new decision (D234+) covering syntax/semantics, tests,
+gated epic), record a new decision (D235+) covering syntax/semantics, tests,
 and measurements before implementation, then update the affected canonical
 documents and run the full gate. Keep deferred
 lists and per-decision rationale in `docs/plan.md` and `docs/decisions.md`; do

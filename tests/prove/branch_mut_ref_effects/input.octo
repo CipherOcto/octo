@@ -1,0 +1,115 @@
+struct Point:
+    x: Int
+
+def bump_cond(x: mut ref Int, c: Bool):
+    if c:
+        x = x + 1
+    else:
+        x = x + 2
+
+def use_true(x: Int, c: Bool) -> Int:
+    requires c == True
+    ensures result == x + 1
+    y = x
+    bump_cond(y, c)
+    return y
+
+def use_false(x: Int, c: Bool) -> Int:
+    requires c == False
+    ensures result == x + 2
+    y = x
+    bump_cond(y, c)
+    return y
+
+def use_wrong(x: Int, c: Bool) -> Int:
+    ensures result == x
+    y = x
+    bump_cond(y, c)
+    return y
+
+def pick_str(s: Str, x: mut ref Int):
+    if s == "a":
+        x = x + 1
+    else:
+        x = x + 2
+
+def use_str_unknown(s: Str, x: Int) -> Int:
+    ensures result == x + 1
+    y = x
+    pick_str(s, y)
+    return y
+
+def bump_point(p: mut ref Point, c: Bool):
+    if c:
+        p.x = p.x + 1
+    else:
+        p.x = p.x + 2
+
+def use_point(p: Point, c: Bool) -> Int:
+    requires c == True
+    ensures result == p.x + 1
+    q = p
+    bump_point(q, c)
+    return q.x
+
+def branch_list(xs: mut ref List[Int], c: Bool):
+    if c:
+        xs = [1, 2]
+    else:
+        xs = [3, 4]
+
+def use_list_elem(xs: List[Int], c: Bool) -> Int:
+    requires c == True
+    ensures result == 1
+    ys = xs.clone()
+    branch_list(ys, c)
+    return ys[0]
+
+def use_list_wrong(xs: List[Int], c: Bool) -> Int:
+    requires c == True
+    ensures result == 3
+    ys = xs.clone()
+    branch_list(ys, c)
+    return ys[0]
+
+def branch_str(s: mut ref Str, c: Bool):
+    if c:
+        s = "ab"
+    else:
+        s = "cd"
+
+def use_str(s: Str, c: Bool) -> Int:
+    requires c == True
+    ensures result == 2
+    t = s.clone()
+    branch_str(t, c)
+    return len(t)
+
+def swap_cond(x: mut ref Int, y: mut ref Int, c: Bool):
+    if c:
+        tmp = x
+        x = y
+        y = tmp
+    else:
+        x = x + 1
+
+def use_swap_true(x: Int, y: Int, c: Bool) -> Int:
+    requires c == True
+    ensures result == y
+    a = x
+    b = y
+    swap_cond(a, b, c)
+    return a
+
+def use_swap_false(x: Int, y: Int, c: Bool) -> Int:
+    requires c == False
+    ensures result == y
+    a = x
+    b = y
+    swap_cond(a, b, c)
+    return a
+
+def main():
+    print(use_true(1, True))
+    print(use_str("z", True))
+    print(use_wrong(1, False))

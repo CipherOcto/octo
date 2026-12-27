@@ -919,9 +919,12 @@ independent of the mutated value while dependent clauses stay `unknown`
 (D168), and path-backed havocked list identities preserving constant-index
 reads/writes across loop and call-effect havoc while tainting elements read
 under tainted havoc bases and summary values derived from tainted arguments
-(D169), and ordinary reverse operator call summaries preserving left-before-
-receiver evaluation order and receiver-first parameters while short-circuit
-operator forms stay out of fragment (D170). Recorded gaps
+(D169), ordinary reverse operator call summaries preserving left-before-
+receiver evaluation order and receiver-first parameters (D170), and
+short-circuit forward/reverse boolean operator calls modeling decisive
+operands and contract-free, `mut ref`-free operator-method summaries while
+contract-bearing or effectful operator methods stay out of fragment (D171).
+Recorded gaps
 include unmodeled symbolic list places/writes (including conflicting symbolic
 keys and constant-plus-symbolic composition), deeper paths, other variable/zero
 divisors, unmapped string-origin effects/complex symbolic list
@@ -1118,8 +1121,11 @@ is optional and cannot hide diagnostics. Every new fragment rule needs:
   element reads/writes survive loop and call havoc, with tainted element reads
   and argument-derived summary taint preserving the unknown boundary; D170
   evaluates ordinary reverse operator calls through summaries with
-  left-before-receiver evaluation order and receiver-first parameters, leaving
-  short-circuit operator forms out of fragment.
+  left-before-receiver evaluation order and receiver-first parameters; D171
+  models short-circuit forward/reverse boolean operator calls, returning
+  decisive constant operands without the method call and summarizing
+  contract-free, `mut ref`-free operator methods while rejecting contract or
+  effectful methods conservatively.
   Loop-invariant and
   interface-backed/effectful summaries remain open. Exit: summary assumption fixtures,
   cyclic/unknown fallbacks, invariant base/step fixtures, docs updated,

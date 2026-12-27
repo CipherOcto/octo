@@ -274,8 +274,9 @@ here.
 | Post-M4 | Proof-lite conservative havoc fallback for unknown mut-ref effects | D168 |
 | Post-M4 | Proof-lite path-backed havoc lists and tainted element reads | D169 |
 | Post-M4 | Proof-lite reverse operator call summaries | D170 |
+| Post-M4 | Proof-lite short-circuit operator call summaries | D171 |
 
-## Future goals — direction and roadmap (D106–D170)
+## Future goals — direction and roadmap (D106–D171)
 
 Current state and D106 guardrails are recorded in `docs/decisions.md` D106;
 the post-M4 direction review is D107; external surveys and LLVM backend

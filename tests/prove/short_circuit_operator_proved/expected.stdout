@@ -1,0 +1,9 @@
+forward_decisive_false: ensures `result == false`: proved
+forward_decisive_true: ensures `result == true`: proved
+forward_method: ensures `result == true`: proved
+forward_symbolic: ensures `result == (g.open and other)`: proved
+reverse_decisive_false: ensures `result == false`: proved
+reverse_decisive_true: ensures `result == true`: proved
+reverse_method: ensures `result == true`: proved
+reverse_symbolic: ensures `result == (left and g.open)`: proved
+summary: 8 proved, 0 failed, 0 unknown

@@ -1761,8 +1761,121 @@ fn eval_expr(
             }
             prepared.result
         }
-        ExprKind::ShortCircuitReverseCall { .. } | ExprKind::ShortCircuitForwardCall { .. } => None,
+        ExprKind::ShortCircuitForwardCall {
+            callee,
+            receiver,
+            operand,
+            op,
+            ..
+        } => {
+            // D171: receiver evaluates first, then the Bool operand once. A
+            // decisive operand skips the method and returns the deciding Bool.
+            let receiver_sym = eval_expr(receiver, env, bounds, fresh)?;
+            let operand_sym = eval_expr(operand, env, bounds, fresh)?;
+            let decisive = short_circuit_decisive(*op)?;
+            if matches!(&operand_sym, Sym::Bool(bf) if *bf == BF::Const(decisive)) {
+                return Some(Sym::Bool(BF::Const(decisive)));
+            }
+            eval_short_circuit_method(
+                *callee,
+                *op,
+                receiver,
+                operand,
+                receiver_sym,
+                operand_sym,
+                bounds,
+                fresh,
+            )
+        }
+        ExprKind::ShortCircuitReverseCall {
+            callee,
+            receiver,
+            operand,
+            op,
+            ..
+        } => {
+            // D171: the left Bool operand evaluates first; a decisive left
+            // value skips the receiver and method entirely. Otherwise the
+            // receiver must be side-effect free because its evaluation is
+            // conditional on the left operand in general.
+            let left = eval_expr(operand, env, bounds, fresh)?;
+            let decisive = short_circuit_decisive(*op)?;
+            if matches!(&left, Sym::Bool(bf) if *bf == BF::Const(decisive)) {
+                return Some(Sym::Bool(BF::Const(decisive)));
+            }
+            if !expr_has_no_user_call(receiver) {
+                return None;
+            }
+            let receiver_sym = eval_expr(receiver, env, bounds, fresh)?;
+            eval_short_circuit_method(
+                *callee,
+                *op,
+                receiver,
+                operand,
+                receiver_sym,
+                left,
+                bounds,
+                fresh,
+            )
+        }
     }
+}
+
+fn short_circuit_decisive(op: BinOp) -> Option<bool> {
+    match op {
+        BinOp::And => Some(false),
+        BinOp::Or => Some(true),
+        _ => None,
+    }
+}
+
+/// Model a non-decisive short-circuit boolean operator call through the
+/// callee summary (D171). Only side-effect-free methods without `mut ref`
+/// parameters or contracts are modeled; the result combines the evaluated
+/// Bool operand with the method result so the symbolic short-circuit rule
+/// remains sound even when the operand is not a constant.
+#[allow(clippy::too_many_arguments)]
+fn eval_short_circuit_method(
+    callee: FunctionId,
+    op: BinOp,
+    receiver: &Expr,
+    operand: &Expr,
+    receiver_sym: Sym,
+    operand_sym: Sym,
+    bounds: &mut Vec<BF>,
+    fresh: &mut Fresh,
+) -> Option<Sym> {
+    let Sym::Bool(operand_bf) = operand_sym.clone() else {
+        return None;
+    };
+    let summary = fresh.summaries.get(&callee)?.clone();
+    if summary.params.len() != 2
+        || !summary.mut_ref_params.is_empty()
+        || !summary.requires.is_empty()
+        || !summary.ensures.is_empty()
+    {
+        return None;
+    }
+    let local_id = |expr: &Expr| match &expr.kind {
+        ExprKind::Local(local) => Some(*local as u32),
+        _ => None,
+    };
+    let arg_syms = [receiver_sym, operand_sym];
+    let arg_locals = [local_id(receiver), local_id(operand)];
+    let prepared =
+        prepare_summary_call_with_args(&summary, &arg_syms, &arg_locals, bounds, fresh, true)?;
+    if !prepared.updates.is_empty() {
+        return None;
+    }
+    let Some(Sym::Bool(method_bf)) = prepared.result else {
+        return None;
+    };
+    let result = match op {
+        BinOp::And => bf_and(vec![operand_bf, method_bf]),
+        BinOp::Or => bf_or(vec![operand_bf, method_bf]),
+        _ => return None,
+    };
+    Some(Sym::Bool(result))
 }
 
 /// Substitute callee parameter locals and initial scalar field symbols in an
@@ -7507,6 +7620,50 @@ mod tests {
         );
         assert_eq!(
             branching.provenance.unknown_causes,
+            vec![UnknownCause::OutOfFragment]
+        );
+    }
+
+    #[test]
+    fn models_short_circuit_operator_calls_through_summaries() {
+        let report = report_for(
+            "struct Gate:\n    open: Bool\n\ndef Gate.op_and(self: ref Gate, other: Bool) -> Bool:\n    return self.open and other\n\ndef Gate.op_or(self: ref Gate, other: Bool) -> Bool:\n    return self.open or other\n\ndef Gate.op_rand(self: ref Gate, left: Bool) -> Bool:\n    return left and self.open\n\ndef Gate.op_ror(self: ref Gate, left: Bool) -> Bool:\n    return left or self.open\n\ndef forward_decisive_false(g: Gate) -> Bool:\n    ensures result == False\n    return g and False\n\ndef forward_decisive_true(g: Gate) -> Bool:\n    ensures result == True\n    return g or True\n\ndef forward_method(g: Gate) -> Bool:\n    requires g.open == True\n    ensures result == True\n    return g and True\n\ndef forward_symbolic(g: Gate, other: Bool) -> Bool:\n    ensures result == (g.open and other)\n    return g and other\n\ndef reverse_decisive_false(g: Gate) -> Bool:\n    ensures result == False\n    return False and g\n\ndef reverse_decisive_true(g: Gate) -> Bool:\n    ensures result == True\n    return True or g\n\ndef reverse_method(g: Gate) -> Bool:\n    requires g.open == True\n    ensures result == True\n    return True and g\n\ndef reverse_symbolic(g: Gate, left: Bool) -> Bool:\n    ensures result == (left and g.open)\n    return left and g\n\ndef forward_wrong(g: Gate) -> Bool:\n    ensures result == True\n    return g and True\n\nstruct BranchGate:\n    open: Bool\n\ndef BranchGate.op_and(self: ref BranchGate, other: Bool) -> Bool:\n    if self.open:\n        return other\n    return False\n\ndef forward_branching(g: BranchGate, other: Bool) -> Bool:\n    ensures result == True\n    return g and other\n\nstruct Odd:\n    open: Bool\n\ndef Odd.op_and(self: ref Odd, other: Bool) -> Bool:\n    requires self.open == True\n    return other\n\ndef odd_contract(g: Odd, other: Bool) -> Bool:\n    ensures result == True\n    return g and other\n\ndef main():\n    return\n",
+        );
+        for function in [
+            "forward_decisive_false",
+            "forward_decisive_true",
+            "forward_method",
+            "forward_symbolic",
+            "reverse_decisive_false",
+            "reverse_decisive_true",
+            "reverse_method",
+            "reverse_symbolic",
+        ] {
+            assert_eq!(
+                clause(&report, function).verdict,
+                Verdict::Proved,
+                "{function} should prove"
+            );
+        }
+        assert_eq!(
+            clause(&report, "forward_wrong").verdict,
+            Verdict::Failed,
+            "modeled short-circuit results expose genuine failures"
+        );
+        let branching = clause(&report, "forward_branching");
+        assert_eq!(branching.verdict, Verdict::Unknown);
+        assert_eq!(
+            branching.provenance.unknown_causes,
+            vec![UnknownCause::OutOfFragment]
+        );
+        let contract = clause(&report, "odd_contract");
+        assert_eq!(
+            contract.verdict,
+            Verdict::Unknown,
+            "operator methods with contracts stay out of fragment"
+        );
+        assert_eq!(
+            contract.provenance.unknown_causes,
             vec![UnknownCause::OutOfFragment]
         );
     }

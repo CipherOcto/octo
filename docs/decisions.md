@@ -8088,3 +8088,52 @@ Solution implemented in the driver/compiler:
   `git diff --check`, `snake-dev audit`, `snake-dev counts --check`,
   `snake-dev refresh --check`, `cargo test --workspace`, and
   `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).
+
+
+## D171 — Proof-lite short-circuit operator call summaries — 2026-12-27 — accepted
+
+- **Slice scope:** Epic 9 S4 continuation for short-circuit boolean operator
+  expressions. Forward `ShortCircuitForwardCall` (`user and bool` / `user or
+  bool`) and reverse `ShortCircuitReverseCall` (`bool and user` / `bool or
+  user`) now leave the proof-lite fragment only when necessary: decisive
+  constant operands short-circuit to the deciding Bool without the method call
+  (reverse also skips evaluating the receiver), and non-decisive calls through
+  side-effect-free, contract-free operator methods are modeled through the
+  same-program call summary infrastructure. Methods with `mut ref` parameters
+  or `requires`/proved `ensures` clauses, missing summaries, and reverse
+  receivers containing user calls remain out of fragment. No CLI, report-format,
+  language, runtime, or codegen change.
+- **Semantics and soundness:** `eval_expr` evaluates forward receiver then
+  operand and reverse operand first; decisive constants (`False` for `and`,
+  `True` for `or`) return the deciding Bool without evaluating/summarizing the
+  skipped path. Non-decisive calls require a two-parameter summary with no
+  `mut ref` parameters and no summary clauses, then combine the evaluated Bool
+  operand with the summarized method result (`operand and method` for `and`,
+  `operand or method` for `or`) so the symbolic short-circuit rule stays sound;
+  taint from tainted arguments propagates through the shared summary logic and
+  dependent counterexamples stay `unknown`. Exact return templates expose
+  genuine counterexamples as `failed`, while branching/unmodeled method results
+  remain tainted arbitrary symbols (`unknown`). Reverse receivers must be
+  side-effect free because receiver evaluation is conditional on the left
+  operand.
+- **Implementation:** `crates/compiler/src/prove.rs` adds the
+  `ShortCircuitForwardCall`/`ShortCircuitReverseCall` evaluation arms,
+  `short_circuit_decisive` and `eval_short_circuit_method` helpers, unit test
+  `models_short_circuit_operator_calls_through_summaries`, repurposes prove
+  fixtures `forward_boolean_short_circuit_unknown`,
+  `operator_boolean_unknown`, and `operator_reverse_boolean_unknown` to
+  branching operator methods (still unknown), and adds
+  `short_circuit_operator_proved` (decisive and summarized forward/reverse
+  cases). Derived counts: 172 compiler unit tests, 166 UI cases, 52 run cases,
+  66 oracle cases, 38 trace cases, 165 prove cases, 32 wasm C exports.
+- **Canonical docs:** `docs/design.md` records short-circuit operator summary
+  evaluation and exclusions; `docs/forward-design.md` updates Epic 9 current
+  state and S4 staging; `docs/plan.md` adds the D171 milestone row and range;
+  `docs/handover.md` updates current state, suite version, proof-lite pitfalls,
+  next-slice wording, and counts block; `AGENTS.md` records the invariant/
+  status; `README.md` updates the decision range;
+  `crates/devtool/tests/devtool.rs` updates count expectations.
+- **Verification (measured 2026-12-27):** `cargo fmt --all -- --check`,
+  `git diff --check`, `snake-dev audit`, `snake-dev counts --check`,
+  `snake-dev refresh --check`, `cargo test --workspace`, and
+  `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).

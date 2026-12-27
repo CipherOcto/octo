@@ -2,7 +2,9 @@ struct Gate:
     open: Bool
 
 def Gate.op_rand(self: ref Gate, left: Bool) -> Bool:
-    return left and self.open
+    if self.open:
+        return left
+    return False
 
 def combine(g: Gate) -> Bool:
     ensures result == True

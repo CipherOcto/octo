@@ -942,6 +942,82 @@ fn multi_module_wasm_library_caches_objects_and_module() {
 }
 
 #[test]
+fn multi_module_rust_crate_uses_cached_module_objects() {
+    let dir = TempDir::new("rust-mlib");
+    let cache = dir.path().join("cache");
+    let wrapper = write_clang_wrapper(dir.path());
+    let clang_log = dir.path().join("clang.log");
+    let root = dir.path();
+    fs::create_dir_all(root.join("lib")).expect("create lib dir");
+    let util = root.join("lib/util.octo");
+    let app = root.join("app.octo");
+    fs::write(
+        &util,
+        "module util\npub def add_one(x: Int) -> Int:\n    return x + 1\n",
+    )
+    .expect("write util module");
+    fs::write(
+        &app,
+        "module app\nimport \"lib/util.octo\"\nexport \"Rust\" def bridge(x: Int) -> Int:\n    return add_one(x)\n",
+    )
+    .expect("write app module");
+    let crate_dir = root.join("crate");
+
+    let first = octo_with(&cache, &wrapper, &clang_log)
+        .arg("build")
+        .arg(&app)
+        .args(["--rust-crate"])
+        .arg(&crate_dir)
+        .output()
+        .expect("octo build starts");
+    assert_silent_success(&first, "cold multi-module rust crate build");
+    assert_eq!(
+        log_lines(&clang_log)
+            .iter()
+            .filter(|line| line.contains(" -c "))
+            .count(),
+        2,
+        "cold crate build should compile both modules: {:?}",
+        log_lines(&clang_log)
+    );
+    assert_eq!(cache_count(&cache, "lib-"), 1);
+    assert_eq!(cache_count(&cache, "lobj-"), 2);
+    assert_eq!(cache_count(&cache, "iface-"), 2);
+    let archive = fs::read_dir(crate_dir.join("lib"))
+        .expect("read crate lib dir")
+        .filter_map(|entry| entry.ok())
+        .map(|entry| entry.path())
+        .find(|path| path.extension().is_some_and(|ext| ext == "a"))
+        .expect("generated crate archive missing");
+    let list = Command::new("ar")
+        .arg("t")
+        .arg(&archive)
+        .output()
+        .expect("ar t starts");
+    assert!(list.status.success());
+    assert_eq!(
+        String::from_utf8_lossy(&list.stdout),
+        "module-0.o\nmodule-1.o\n",
+        "crate archive should contain one member per module"
+    );
+
+    clear_log(&clang_log);
+    let second = octo_with(&cache, &wrapper, &clang_log)
+        .arg("build")
+        .arg(&app)
+        .args(["--rust-crate"])
+        .arg(&crate_dir)
+        .output()
+        .expect("octo build starts");
+    assert_silent_success(&second, "warm multi-module rust crate build");
+    assert_eq!(
+        log_lines(&clang_log),
+        vec!["--version".to_string()],
+        "warm crate build should only probe clang --version"
+    );
+}
+
+#[test]
 fn rust_crate_build_reuses_cached_library_archive() {
     let dir = TempDir::new("rustcrate");
     let cache = dir.path().join("cache");

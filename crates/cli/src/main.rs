@@ -788,9 +788,15 @@ fn build_rust_crate(
         );
         return ExitCode::from(1);
     }
-    let ir = emit_library_ll(program);
     let archive = lib_dir.join(generated.archive_file_name());
-    if let Err(message) = driver::compile_ll_to_library_with_profile(&ir, &archive, profile) {
+    let archive_result = if code_module_names(program).len() > 1 {
+        let modules = emit_library_modules_ll(program);
+        driver::compile_modules_to_library_with_profile(&modules, &archive, profile)
+    } else {
+        let ir = emit_library_ll(program);
+        driver::compile_ll_to_library_with_profile(&ir, &archive, profile)
+    };
+    if let Err(message) = archive_result {
         eprintln!("error: {message}");
         return ExitCode::from(1);
     }

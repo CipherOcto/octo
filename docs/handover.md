@@ -94,7 +94,8 @@ lexicographic tuple ordering (D212), tuple patterns in enum variant fields
 canonical module interface text parsing/validation (D216), guarded tuple
 match arms (D217), persisted/validated module interface cache artifacts
 (D218), multi-module native static-library separate compilation (D219), and
-multi-module freestanding wasm library separate compilation (D220).
+multi-module freestanding wasm library separate compilation (D220), and
+multi-module generated Rust crate module-archive reuse (D221).
 
 The canonical pipeline is:
 
@@ -108,7 +109,7 @@ source(s) + imports/prelude (+ extern "C" declarations / export "C" defs)
 typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
 ```
 
-Measured on the current host (2026-12-27, current D220 suite):
+Measured on the current host (2026-12-27, current D221 suite):
 `cargo test --workspace` passes, `cargo fmt --all -- --check` is clean,
 `octo-dev audit`, `counts --check`, and `refresh --check` are clean, and the
 Clang matrix is green on Clang 19.1.7, 20.1.8, and 23.1.9 (see
@@ -337,8 +338,9 @@ are recorded in `docs/benchmarks.md`; matrix details are in
   wasm module objects compile with `--target=wasm32-unknown-unknown` into
   `wobj-<key>` plus validated `iface-<key>`, and the linked module caches as
   `wasm-<key>` keyed by ordered module-object keys and the embedded runtime
-  digest (D220). Single-module libraries, `emit`, Rust crates, and `--link`
-  bypass rules stay unchanged.
+  digest (D220). Multi-module `--rust-crate` archive builds reuse the native
+  scoped `lobj-`/`iface-`/`lib-` path (D221). Single-module libraries,
+  `emit`, single-module Rust crates, and `--link` bypass rules stay unchanged.
   Re-export records contain only public items from source modules (no
   export-only/private/extern items). Struct fields render with a `pub ` marker
   when visible and carry visibility in the fingerprint. Bodies/comments/source
@@ -1063,13 +1065,13 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
 
 ## Immediate next slice
 
-D220 is the latest recorded slice (multi-module freestanding wasm library
-separate compilation); no further implementation slice is active. Choose the
+D221 is the latest recorded slice (multi-module generated Rust crate module
+archive reuse); no further implementation slice is active. Choose the
 next slice from the forward roadmap in `docs/plan.md`, using the researched
 staging and acceptance criteria in `docs/forward-design.md` as design input
 (for example remaining proof-lite enum/discriminant or interface-backed
 summaries, CFG dataflow-consumer migration or closures in Epic 8, or another
-gated epic), record a new decision (D221+) covering syntax/semantics, tests,
+gated epic), record a new decision (D222+) covering syntax/semantics, tests,
 and measurements before implementation, then update the affected canonical
 documents and run the full gate. Keep deferred
 lists and per-decision rationale in `docs/plan.md` and `docs/decisions.md`; do

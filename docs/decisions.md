@@ -10349,3 +10349,39 @@ Solution implemented in the driver/compiler:
   `git diff --check`, `octo-dev audit`, `octo-dev counts --check`,
   `octo-dev refresh --check`, `cargo test --workspace`, and
   `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).
+
+## D221 — Multi-module generated Rust crate module archive path — 2026-12-27 — accepted
+
+- **Slice scope:** follows D026/D027/D134/D219. `--rust-crate` builds for a
+  program with more than one code-bearing module now compile the generated
+  crate archive through the scoped native library module path (`lobj-`/
+  `iface-`/`lib-`) instead of one whole-program library IR; the generated
+  Rust crate files and exported wrappers are unchanged, and single-module
+  crates keep the whole-program archive path.
+- **Semantics:** scoped module IR keeps cross-module called functions
+  external and other user functions/helpers internal; Rust export wrappers
+  remain global, module objects compile with `-fPIC` and cache with validated
+  `iface-<key>` artifacts, and the archive caches as `lib-<digest>` keyed by
+  ordered module-object keys. No new syntax, ABI, or runtime behavior changes.
+- **Implementation:** `crates/cli/src/main.rs` selects
+  `emit_library_modules_ll` + `compile_modules_to_library_with_profile` when
+  `code_module_names(program).len() > 1` in `build_rust_crate`; otherwise it
+  keeps `emit_library_ll` + `compile_ll_to_library_with_profile`.
+- **Tests:** CLI integration test
+  `multi_module_rust_crate_uses_cached_module_objects` in
+  `crates/cli/tests/cache.rs` builds a multi-module `--rust-crate` cold and
+  warm, checks two module compile invocations, `lib-`/`lobj-`/`iface-` cache
+  entries, deterministic archive members, and warm clang-only `--version`
+  probing. Derived counts unchanged: 226 compiler unit tests, 183 UI cases,
+  59 run cases, 73 oracle cases, 41 trace cases, 205 prove cases, 32 wasm C
+  exports.
+- **Canonical docs:** `docs/design.md` records the multi-module crate archive
+  path; `docs/forward-design.md` updates Epic 7 current state;
+  `docs/plan.md` adds the D221 milestone row and range; `docs/handover.md`
+  updates current state, suite version, pitfalls, and next-slice wording;
+  `AGENTS.md` records the decision list and module-cache invariant;
+  `README.md` updates the decision range.
+- **Verification (measured 2026-12-27):** `cargo fmt --all -- --check`,
+  `git diff --check`, `octo-dev audit`, `octo-dev counts --check`,
+  `octo-dev refresh --check`, `cargo test --workspace`, and
+  `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).

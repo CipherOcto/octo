@@ -659,7 +659,11 @@ def main():
   expression statements (`print`, `len`, other calls/literals) evaluate
   modeled argument/operand side effects and gate failed expressions that may
   mutate locals out of fragment, while failed side-effect-free expressions
-  preserve modeled locals (D180). Symbolic
+  preserve modeled locals (D180). When an index expression may mutate locals,
+  proof-lite builds the full nested place chain with D176 deferred-index rules
+  and reads the final place from the post-index environment, so unrelated
+  mutations in nested bases verify while a nested earlier plain-local index
+  mutated by a later index stays out of fragment (D181). Symbolic
   indices, paths deeper than four steps, per-step indices `>= 256`, base
   indices `>= 4096`, out-of-range literal reads, and recursive/over-budget
   shapes stay out of fragment. `match` on modeled
@@ -829,7 +833,7 @@ def main():
   element paths, unmapped string-origin effects, branching/unknown effects
   beyond the D168 tainted-havoc fallback, and unmodeled return shapes or call
   arguments stay out of fragment
-  (D148/D149/D150/D151/D152/D153/D154/D155/D156/D157/D158/D159/D160/D161/D162/D163/D164/D165/D166/D167/D168/D169/D170/D171/D172/D173/D174/D175/D176/D177/D178/D179/D180). Functions with unmodeled return shapes, unmodeled call arguments,
+  (D148/D149/D150/D151/D152/D153/D154/D155/D156/D157/D158/D159/D160/D161/D162/D163/D164/D165/D166/D167/D168/D169/D170/D171/D172/D173/D174/D175/D176/D177/D178/D179/D180/D181). Functions with unmodeled return shapes, unmodeled call arguments,
   recursive/cyclic summary dependencies, and out-of-fragment calls stay out of
   fragment. Loops without invariants, unmodeled calls,
   non-linear multiplication, other variable or zero `/`/`%` divisors

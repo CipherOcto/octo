@@ -65,7 +65,8 @@ assignment RHS-before-target evaluation order (D174), built-in boolean
 short-circuit side-effect gating (D175), deferred-operand local refresh
 (D176), failed literal-field mutation gating (D177), contract-clause mutation
 tracking (D178), list-literal item side-effect modeling (D179), and
-discarded expression-statement side effects (D180).
+discarded expression-statement side effects (D180), and nested place-chain
+index-read side effects (D181).
 
 The canonical pipeline is:
 
@@ -79,7 +80,7 @@ source(s) + imports/prelude (+ extern "C" declarations / export "C" defs)
 typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
 ```
 
-Measured on the current host (2026-12-27, current D180 suite):
+Measured on the current host (2026-12-27, current D181 suite):
 `cargo test --workspace` passes, `cargo fmt --all -- --check` is clean,
 `snake-dev audit`, `counts --check`, and `refresh --check` are clean, and the
 Clang matrix is green on Clang 19.1.7, 20.1.8, and 23.1.9 (see
@@ -99,12 +100,12 @@ the block by hand. `snake-dev audit` fails when it is stale.
 <!-- snake-dev counts begin -->
 | fact | count |
 |---|---|
-| compiler unit tests | 181 |
+| compiler unit tests | 182 |
 | UI cases | 166 |
 | run cases | 52 |
 | oracle cases | 66 |
 | trace cases | 38 |
-| prove cases | 175 |
+| prove cases | 176 |
 | wasm C exports | 32 |
 <!-- snake-dev counts end -->
 
@@ -427,7 +428,10 @@ literal instruction, rejects failed items that may mutate locals, and retains
 non-mutating unknown items (so `list_element_unknown/call_elem` now proves).
 D180 evaluates discarded non-function expression statements (`print`, `len`,
 other calls/literals) for modeled side effects and gates failed mutating
-expressions out of fragment while side-effect-free failures keep locals. D143/D144 compute call summaries for same-program functions with value,
+expressions out of fragment while side-effect-free failures keep locals.
+D181 evaluates mutating-index reads through the full nested place chain and
+post-index environment, proving unrelated nested mutations while keeping
+earlier deferred index locals mutated by later indices unknown. D143/D144 compute call summaries for same-program functions with value,
 immutable `ref`, or `mut ref` parameters whose `ensures` clauses are proved in
 a monotone fixpoint; at value call sites the result is a fresh tainted
 arbitrary symbol and proved callee `ensures` clauses are assumed with
@@ -574,7 +578,9 @@ mutating clauses instead of dropping their side effects; D179 models
 list-literal user-call items with deferred copy-local refresh and rejects
 failed mutating items while leaving vector literals out of fragment; D180
 applies modeled side effects in discarded non-function expression statements
-and keeps failed mutating statements out of fragment. Do not
+and keeps failed mutating statements out of fragment; D181 uses full
+place-chain post-index reads for mutating index expressions, still rejecting
+nested earlier index locals mutated by a later index. Do not
 guess inconsistent effects, drop taint conservatism for arbitrary results, or
 bypass initial-field pairing/static-literal checks for unsupported aggregates.
 - **Imports:** per-file modules with direct `pub` imports (D109; no module
@@ -814,13 +820,13 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
 
 ## Immediate next slice
 
-D180 is the latest recorded slice; no further implementation slice is active.
+D181 is the latest recorded slice; no further implementation slice is active.
 Choose the next slice from the forward roadmap in `docs/plan.md`, using the
 researched staging and acceptance criteria in `docs/forward-design.md` as
 design input (for example remaining proof-lite enum/discriminant,
 loop-invariant, symbolic-list-write, or interface-backed summaries,
 tuples/destructuring in Epic 8 S3, or another gated epic), record a new
-decision (D180+) covering syntax/semantics,
+decision (D181+) covering syntax/semantics,
 tests, and measurements before implementation, then update the affected
 canonical documents and run the full gate. Keep deferred
 lists and per-decision rationale in `docs/plan.md` and `docs/decisions.md`; do

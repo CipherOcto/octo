@@ -1756,31 +1756,22 @@ fn eval_expr(
             value.fields.get(*field)?.clone()
         }
         ExprKind::Index { base, index } => {
-            // D176: lowering evaluates a base place's own index expressions
-            // first, then the index expression, then reads the base place. If
-            // the index expression can mutate locals, a plain local/field
-            // base must be read after the index expression; nested place bases
-            // stay out of fragment.
-            let index_mutates = expr_may_mutate_locals(index, &fresh.mut_ref_sites);
-            let (list, value) = if index_mutates {
-                if !is_plain_place_chain(base) {
-                    return None;
-                }
-                let Sym::Int(value) = eval_expr(index, env, bounds, fresh)? else {
-                    return None;
-                };
-                let Sym::List(list) = eval_expr(base, env, bounds, fresh)? else {
-                    return None;
-                };
-                (list, value)
-            } else {
-                let Sym::List(list) = eval_expr(base, env, bounds, fresh)? else {
-                    return None;
-                };
-                let Sym::Int(value) = eval_expr(index, env, bounds, fresh)? else {
-                    return None;
-                };
-                (list, value)
+            // D176/D181: lowering evaluates a base place's own index
+            // expressions first, then the index expression, then reads the
+            // base place. If the index expression can mutate locals, build
+            // the whole place chain and read it from the post-index
+            // environment; place_chain also rejects nested index locals
+            // mutated by a later index expression.
+            if expr_may_mutate_locals(index, &fresh.mut_ref_sites) {
+                let (root, path) = place_chain(expr, env, bounds, fresh)?;
+                let base = env.get(&root).cloned()?;
+                return read_place_path(&base, &path, bounds, fresh);
+            }
+            let Sym::List(list) = eval_expr(base, env, bounds, fresh)? else {
+                return None;
+            };
+            let Sym::Int(value) = eval_expr(index, env, bounds, fresh)? else {
+                return None;
             };
             let Some(index) = value.constant_value() else {
                 // Symbolic index read on a modeled parameter-backed list
@@ -3997,14 +3988,6 @@ enum PlaceStep {
     Field(usize),
     Index(usize),
     SymbolicIndex(Lin),
-}
-
-fn is_plain_place_chain(expr: &Expr) -> bool {
-    match &expr.kind {
-        ExprKind::Local(_) => true,
-        ExprKind::Field { base, .. } => is_plain_place_chain(base),
-        _ => false,
-    }
 }
 
 fn place_chain(
@@ -7587,6 +7570,30 @@ mod tests {
         assert_eq!(clause(&report, "store").verdict, Verdict::Proved);
         assert_eq!(clause(&report, "wrong").verdict, Verdict::Failed);
         let unknown = clause(&report, "two_keys");
+        assert_eq!(unknown.verdict, Verdict::Unknown);
+        assert_eq!(
+            unknown.provenance.unknown_causes,
+            vec![UnknownCause::OutOfFragment]
+        );
+    }
+
+    #[test]
+    fn models_nested_index_side_effects() {
+        let report = report_for(
+            "def bump_zero(k: mut ref Int) -> Int:\n    k = k + 1\n    return 0\n\ndef bump_one(k: mut ref Int) -> Int:\n    k = k + 1\n    return 1\n\ndef nested_unrelated(xs: List[List[Int]], k: Int) -> Int:\n    requires len(xs) >= 1 and len(xs[0]) >= 1 and k == 0\n    ensures result == 7\n    xs[0][0] = 7\n    return xs[0][bump_zero(k)]\n\ndef nested_unrelated_stale(xs: List[List[Int]], k: Int) -> Int:\n    requires len(xs) >= 1 and len(xs[0]) >= 1 and k == 0\n    ensures result == 1\n    xs[0][0] = 7\n    return xs[0][bump_zero(k)]\n\ndef nested_deferred_bad(xs: List[List[Int]], i: Int) -> Int:\n    requires len(xs) >= 2 and len(xs[1]) >= 2 and i == 0\n    ensures result == 7\n    xs[1][1] = 7\n    return xs[i][bump_one(i)]\n\ndef nested_base_mutation(xs: List[List[Int]], k: Int) -> Int:\n    requires len(xs) >= 1 and len(xs[0]) >= 2 and k == 0\n    ensures result == 7\n    xs[0][1] = 7\n    return xs[0][bump_one(k)]\n\ndef main():\n    return\n",
+        );
+        for function in ["nested_unrelated", "nested_base_mutation"] {
+            assert_eq!(
+                clause(&report, function).verdict,
+                Verdict::Proved,
+                "{function} should prove"
+            );
+        }
+        assert_eq!(
+            clause(&report, "nested_unrelated_stale").verdict,
+            Verdict::Failed
+        );
+        let unknown = clause(&report, "nested_deferred_bad");
         assert_eq!(unknown.verdict, Verdict::Unknown);
         assert_eq!(
             unknown.provenance.unknown_causes,

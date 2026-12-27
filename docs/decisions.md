@@ -8547,3 +8547,44 @@ Solution implemented in the driver/compiler:
   `git diff --check`, `snake-dev audit`, `snake-dev counts --check`,
   `snake-dev refresh --check`, `cargo test --workspace`, and
   `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).
+
+
+## D181 — Proof-lite nested index-read side effects — 2026-12-27 — accepted
+
+- **Slice scope:** Epic 9 S2 precision continuation for mutating-index reads.
+  Proof-lite previously handled a mutating index expression only when the base
+  place chain was a plain local/field chain and fell out of fragment for
+  nested place chains such as `xs[0][bump_zero(k)]`, even when the index
+  mutation affected an unrelated local. Mutating-index reads now build the
+  full nested place chain with the D176 deferred-index rules and read the
+  final place from the post-index environment via `read_place_path`, so
+  unrelated nested mutations verify while an earlier nested plain-local index
+  that a later index mutates still stays out of fragment. The obsolete
+  `is_plain_place_chain` helper is removed. No CLI, report-format, language,
+  runtime, or codegen change.
+- **Semantics and soundness:** `ExprKind::Index` evaluates the full place
+  chain through `place_chain` when `expr_may_mutate_locals(index)` is true,
+  then reads the root symbol from the updated environment with
+  `read_place_path` (including bounds and symbolic-index handling). Nested
+  deferred index locals mutated by a later index are rejected by
+  `place_chain_inner` as in D176. Runtime probes confirmed nested read values
+  of 7 for unrelated index mutation, base-mutation, and deferred-index
+  mutation cases; proof proves the first two, fails the stale expectation, and
+  keeps the deferred-index case unknown.
+- **Implementation:** `crates/compiler/src/prove.rs` updates the
+  `ExprKind::Index` arm, removes `is_plain_place_chain`, adds unit test
+  `models_nested_index_side_effects`, and adds prove fixture
+  `nested_index_side_effects` (2 proved, 1 failed, 1 unknown). Derived counts:
+  182 compiler unit tests, 166 UI cases, 52 run cases, 66 oracle cases, 38
+  trace cases, 176 prove cases, 32 wasm C exports.
+- **Canonical docs:** `docs/design.md` records nested mutating-index place
+  reads; `docs/forward-design.md` updates Epic 9 current state and S4
+  staging; `docs/plan.md` adds the D181 milestone row and range;
+  `docs/handover.md` updates current state, suite version, proof-lite
+  pitfalls, next-slice wording, and counts block; `AGENTS.md` records the
+  invariant/status; `README.md` updates the decision range;
+  `crates/devtool/tests/devtool.rs` updates count expectations.
+- **Verification (measured 2026-12-27):** `cargo fmt --all -- --check`,
+  `git diff --check`, `snake-dev audit`, `snake-dev counts --check`,
+  `snake-dev refresh --check`, `cargo test --workspace`, and
+  `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).

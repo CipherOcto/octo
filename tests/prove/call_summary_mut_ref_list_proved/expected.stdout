@@ -1,0 +1,6 @@
+after_set_zero: ensures `result == 0`: proved
+after_set_param: ensures `result == v`: proved
+after_set_len: ensures `result == len(xs)`: proved
+after_twice: ensures `result == 3`: proved
+after_literal_preserve: ensures `result == 20`: proved
+summary: 5 proved, 0 failed, 0 unknown

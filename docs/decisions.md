@@ -7298,3 +7298,50 @@ Solution implemented in the driver/compiler:
   `git diff --check`, `snake-dev audit`, `snake-dev counts --check`,
   `snake-dev refresh --check`, `cargo test --workspace`, and
   `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).
+
+## D153 — Proof-lite mut-ref parameter-backed list element effects — 2026-12-26 — accepted
+
+- **Slice scope:** Epic 9 S4 continuation adding parameter-backed list
+  constant-index write effects to `mut ref` summaries. A summarized callee that
+  writes `xs[i] = value` at constant indices on a `mut ref List` parameter
+  produces a list effect template whose length equals the initial list length
+  and whose `writes` map carries instantiated values; statement/expression
+  calls compose those writes into the caller's list state (parameter-backed
+  writes map or literal `items` entries). Symbolic-index writes, writes whose
+  values depend on initial list elements, mutated strings, and other changed
+  container shapes remain `unknown`. No CLI, report-format, language, runtime,
+  or codegen change.
+- **Substitution and soundness:** scalar substitution maps are generalized
+  from `u32` local ids to `LinVar` keys so tagged length/path variables can be
+  substituted. Initial/caller list pairing maps the callee initial list length
+  variable to the caller list length (supporting length-derived written values
+  such as `len(xs)`); template validation with identity arguments requires the
+  length to stay structural and all written values to instantiate from callee
+  scalar params/initial scalar leaves. Call-site `instantiate_list_template`
+  rejects symbolic writes/havoc and symbolic/havoc caller state, preserves the
+  caller list identity and existing writes/items, and overrides only written
+  constant indices. List literal templates still replace caller state via the
+  D151 static path; any unmapped variable or unsafe composition falls back to
+  `unknown`.
+- **Implementation:** `crates/compiler/src/prove.rs` generalizes
+  `instantiate_lin`/`instantiate_bf` and substitution maps to `LinVar`, adds
+  list length pairing in `collect_initial_scalar_maps`, adds
+  `instantiate_list_template`, updates template instantiation for `Sym::List`,
+  adds unit test `summarizes_mut_ref_list_element_effects`, and adds prove
+  fixtures `call_summary_mut_ref_list_proved` (constant writes, parameter and
+  length-derived values, multiple writes, literal caller preservation) and
+  `call_summary_mut_ref_list_unknown` (symbolic-index and
+  initial-element-dependent writes). Derived counts: 157 compiler unit tests,
+  166 UI cases, 52 run cases, 66 oracle cases, 38 trace cases, 135 prove cases,
+  32 wasm C exports.
+- **Canonical docs:** `docs/design.md` records list element effect composition
+  and fallbacks; `docs/forward-design.md` updates Epic 9 current state, gaps,
+  and S4 staging; `docs/plan.md` adds the D153 milestone row and range;
+  `docs/handover.md` updates current state, suite version, proof-lite pitfalls,
+  next-slice wording, and counts block; `AGENTS.md` records the
+  invariant/status; `README.md` updates the decision range;
+  `crates/devtool/tests/devtool.rs` updates count expectations.
+- **Verification (measured 2026-12-26):** `cargo fmt --all -- --check`,
+  `git diff --check`, `snake-dev audit`, `snake-dev counts --check`,
+  `snake-dev refresh --check`, `cargo test --workspace`, and
+  `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).

@@ -892,13 +892,14 @@ requires-only summary coverage (D146), clause-free summary coverage (D147),
 effect transfer (D148), direct assignment/return mutating expression-call
 writeback (D149), struct/enum aggregate `mut ref` effect transfer over
 initial scalar-field pairings (D150), static string/list literal templates
-inside aggregate effects (D151), and mutable symbolic-environment evaluation
-for nested/condition/argument mutating calls (D152). Recorded gaps include
-unmodeled symbolic list places/writes, deeper paths, other variable/zero
-divisors, parameter-backed changed-string/list/effectful or interface-backed
-separate-compilation summaries, loop invariants, remaining enum
-equality/discriminant reasoning beyond repeated-match payload identity, and
-other explicit out-of-fragment cases.
+inside aggregate effects (D151), mutable symbolic-environment evaluation for
+nested/condition/argument mutating calls (D152), and parameter-backed list
+constant-index element write effects (D153). Recorded gaps include unmodeled
+symbolic list places/writes, deeper paths, other variable/zero divisors,
+parameter-backed changed strings/symbolic list writes/effectful or
+interface-backed separate-compilation summaries, loop invariants, remaining
+enum equality/discriminant reasoning beyond repeated-match payload identity,
+and other explicit out-of-fragment cases.
 
 ### Goals
 
@@ -1038,7 +1039,10 @@ is optional and cannot hide diagnostics. Every new fragment rule needs:
   templates while mutated parameter-backed containers stay unknown; D152
   threads a mutable symbolic environment through expression evaluation so
   nested, condition, and argument mutating calls write back consistently with
-  tainted-result conservatism. Loop-invariant and
+  tainted-result conservatism; D153 adds parameter-backed list constant-index
+  element write effects with length-variable substitution and caller
+  list-write/items composition, keeping symbolic-index and
+  initial-element-dependent writes unknown. Loop-invariant and
   interface-backed/effectful summaries remain open. Exit: summary assumption fixtures,
   cyclic/unknown fallbacks, invariant base/step fixtures, docs updated,
   stripping tests confirm only proved checks can be removed.

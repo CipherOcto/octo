@@ -1,0 +1,41 @@
+def set_zero(xs: mut ref List[Int]):
+    xs[0] = 0
+
+def after_set_zero(xs: List[Int]) -> Int:
+    ensures result == 0
+    set_zero(xs)
+    return xs[0]
+
+def set_param(xs: mut ref List[Int], v: Int):
+    xs[0] = v
+
+def after_set_param(xs: List[Int], v: Int) -> Int:
+    ensures result == v
+    set_param(xs, v)
+    return xs[0]
+
+def set_from_len(xs: mut ref List[Int]):
+    xs[0] = len(xs)
+
+def after_set_len(xs: List[Int]) -> Int:
+    ensures result == len(xs)
+    set_from_len(xs)
+    return xs[0]
+
+def twice_elem(xs: mut ref List[Int]):
+    xs[0] = 1
+    xs[1] = 2
+
+def after_twice(xs: List[Int]) -> Int:
+    ensures result == 3
+    twice_elem(xs)
+    return xs[0] + xs[1]
+
+def after_literal_preserve(v: Int) -> Int:
+    ensures result == 20
+    xs = [10, 20]
+    set_param(xs, v)
+    return xs[1]
+
+def main():
+    return

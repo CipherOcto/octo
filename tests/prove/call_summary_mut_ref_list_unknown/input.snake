@@ -1,0 +1,18 @@
+def set_symbolic(xs: mut ref List[Int], i: Int):
+    xs[i] = 5
+
+def after_symbolic(xs: List[Int], i: Int) -> Int:
+    ensures result == 5
+    set_symbolic(xs, i)
+    return xs[i]
+
+def set_from_elem(xs: mut ref List[Int]):
+    xs[0] = xs[1]
+
+def after_from_elem(xs: List[Int]) -> Int:
+    ensures result == xs[1]
+    set_from_elem(xs)
+    return xs[0]
+
+def main():
+    return

@@ -1598,10 +1598,10 @@ fn instantiate_template(
     for (&id, sym) in param_syms {
         match sym {
             Sym::Int(lin) => {
-                int_sub.insert(id, lin.clone());
+                int_sub.insert(id as LinVar, lin.clone());
             }
             Sym::Bool(bf) => {
-                bool_sub.insert(id, bf.clone());
+                bool_sub.insert(id as LinVar, bf.clone());
             }
             _ => {}
         }
@@ -1621,25 +1621,19 @@ fn single_lin_var(lin: &Lin) -> Option<LinVar> {
 fn collect_initial_scalar_maps(
     initial: &Sym,
     caller: &Sym,
-    int_sub: &mut BTreeMap<u32, Lin>,
-    bool_sub: &mut BTreeMap<u32, BF>,
+    int_sub: &mut BTreeMap<LinVar, Lin>,
+    bool_sub: &mut BTreeMap<LinVar, BF>,
 ) -> Option<()> {
     match (initial, caller) {
         (Sym::Int(ilin), Sym::Int(clin)) => {
             let var = single_lin_var(ilin)?;
-            if var > u32::MAX as u64 {
-                return None;
-            }
-            int_sub.insert(var as u32, clin.clone());
+            int_sub.insert(var, clin.clone());
         }
         (Sym::Bool(ibf), Sym::Bool(cbf)) => {
             let BF::Var(var) = ibf else {
                 return None;
             };
-            if *var > u32::MAX as u64 {
-                return None;
-            }
-            bool_sub.insert(*var as u32, cbf.clone());
+            bool_sub.insert(*var, cbf.clone());
         }
         (Sym::Struct(ist), Sym::Struct(cst)) => {
             if ist.fields.len() != cst.fields.len() {
@@ -1660,9 +1654,12 @@ fn collect_initial_scalar_maps(
                 }
             }
         }
-        (Sym::Str(_), Sym::Str(_))
-        | (Sym::List(_), Sym::List(_))
-        | (Sym::Enum(_), Sym::Enum(_)) => {}
+        (Sym::List(ilist), Sym::List(clist)) => {
+            if let Some(var) = single_lin_var(&ilist.len) {
+                int_sub.insert(var, clist.len.clone());
+            }
+        }
+        (Sym::Str(_), Sym::Str(_)) | (Sym::Enum(_), Sym::Enum(_)) => {}
         _ => return None,
     }
     Some(())
@@ -1672,8 +1669,8 @@ fn instantiate_template_sym(
     template: &Sym,
     initial: &Sym,
     caller: &Sym,
-    int_sub: &BTreeMap<u32, Lin>,
-    bool_sub: &BTreeMap<u32, BF>,
+    int_sub: &BTreeMap<LinVar, Lin>,
+    bool_sub: &BTreeMap<LinVar, BF>,
 ) -> Option<Sym> {
     if template == initial {
         return Some(caller.clone());
@@ -1719,8 +1716,41 @@ fn instantiate_template_sym(
             }))
         }
         Sym::Str(value) => instantiate_static_str(value),
-        Sym::List(list) => instantiate_static_list(list, int_sub, bool_sub),
+        Sym::List(list) => instantiate_list_template(list, initial, caller, int_sub, bool_sub),
     }
+}
+
+fn instantiate_list_template(
+    template: &ListVal,
+    initial: &Sym,
+    caller: &Sym,
+    int_sub: &BTreeMap<LinVar, Lin>,
+    bool_sub: &BTreeMap<LinVar, BF>,
+) -> Option<Sym> {
+    if template.items.is_some() {
+        return instantiate_static_list(template, int_sub, bool_sub);
+    }
+    let (Sym::List(ilist), Sym::List(clist)) = (initial, caller) else {
+        return None;
+    };
+    if !template.symbolic_writes.is_empty() || template.symbolic_havoc || template.len != ilist.len
+    {
+        return None;
+    }
+    if !clist.symbolic_writes.is_empty() || clist.symbolic_havoc {
+        return None;
+    }
+    let mut out = clist.clone();
+    for (&index, value) in &template.writes {
+        let new_value = instantiate_new_sym(value, int_sub, bool_sub)?;
+        if let Some(items) = &mut out.items {
+            let slot = items.get_mut(index)?;
+            *slot = Some(new_value);
+        } else {
+            out.writes.insert(index, new_value);
+        }
+    }
+    Some(Sym::List(out))
 }
 
 fn instantiate_static_str(value: &StrVal) -> Option<Sym> {
@@ -1732,8 +1762,8 @@ fn instantiate_static_str(value: &StrVal) -> Option<Sym> {
 
 fn instantiate_static_list(
     list: &ListVal,
-    int_sub: &BTreeMap<u32, Lin>,
-    bool_sub: &BTreeMap<u32, BF>,
+    int_sub: &BTreeMap<LinVar, Lin>,
+    bool_sub: &BTreeMap<LinVar, BF>,
 ) -> Option<Sym> {
     if !list.writes.is_empty() || !list.symbolic_writes.is_empty() || list.symbolic_havoc {
         return None;
@@ -1762,8 +1792,8 @@ fn instantiate_static_list(
 
 fn instantiate_new_sym(
     template: &Sym,
-    int_sub: &BTreeMap<u32, Lin>,
-    bool_sub: &BTreeMap<u32, BF>,
+    int_sub: &BTreeMap<LinVar, Lin>,
+    bool_sub: &BTreeMap<LinVar, BF>,
 ) -> Option<Sym> {
     match template {
         Sym::Int(lin) => Some(Sym::Int(instantiate_lin(lin, int_sub)?)),
@@ -1801,13 +1831,10 @@ fn instantiate_new_sym(
     }
 }
 
-fn instantiate_lin(lin: &Lin, int_sub: &BTreeMap<u32, Lin>) -> Option<Lin> {
+fn instantiate_lin(lin: &Lin, int_sub: &BTreeMap<LinVar, Lin>) -> Option<Lin> {
     let mut out = Lin::constant(lin.constant);
     for (&var, &coef) in &lin.coeffs {
-        if var > u32::MAX as u64 {
-            return None;
-        }
-        let caller = int_sub.get(&(var as u32))?;
+        let caller = int_sub.get(&var)?;
         out = out.add(&caller.scale(coef)?)?;
     }
     Some(out)
@@ -1815,17 +1842,12 @@ fn instantiate_lin(lin: &Lin, int_sub: &BTreeMap<u32, Lin>) -> Option<Lin> {
 
 fn instantiate_bf(
     bf: &BF,
-    int_sub: &BTreeMap<u32, Lin>,
-    bool_sub: &BTreeMap<u32, BF>,
+    int_sub: &BTreeMap<LinVar, Lin>,
+    bool_sub: &BTreeMap<LinVar, BF>,
 ) -> Option<BF> {
     Some(match bf {
         BF::Const(value) => BF::Const(*value),
-        BF::Var(id) => {
-            if *id > u32::MAX as u64 {
-                return None;
-            }
-            bool_sub.get(&(*id as u32))?.clone()
-        }
+        BF::Var(id) => bool_sub.get(id)?.clone(),
         BF::Le(lin) => bf_le(instantiate_lin(lin, int_sub)?),
         BF::And(values) => bf_and(
             values
@@ -5679,6 +5701,38 @@ mod tests {
                 clause(&report, function).verdict,
                 Verdict::Proved,
                 "{function} should prove"
+            );
+        }
+    }
+
+    #[test]
+    fn summarizes_mut_ref_list_element_effects() {
+        let report = report_for(
+            "def set_zero(xs: mut ref List[Int]):\n    xs[0] = 0\n\ndef after_set_zero(xs: List[Int]) -> Int:\n    ensures result == 0\n    set_zero(xs)\n    return xs[0]\n\ndef set_param(xs: mut ref List[Int], v: Int):\n    xs[0] = v\n\ndef after_set_param(xs: List[Int], v: Int) -> Int:\n    ensures result == v\n    set_param(xs, v)\n    return xs[0]\n\ndef set_from_len(xs: mut ref List[Int]):\n    xs[0] = len(xs)\n\ndef after_set_len(xs: List[Int]) -> Int:\n    ensures result == len(xs)\n    set_from_len(xs)\n    return xs[0]\n\ndef twice_elem(xs: mut ref List[Int]):\n    xs[0] = 1\n    xs[1] = 2\n\ndef after_twice(xs: List[Int]) -> Int:\n    ensures result == 3\n    twice_elem(xs)\n    return xs[0] + xs[1]\n\ndef after_literal_preserve(v: Int) -> Int:\n    ensures result == 20\n    xs = [10, 20]\n    set_param(xs, v)\n    return xs[1]\n\ndef set_symbolic(xs: mut ref List[Int], i: Int):\n    xs[i] = 5\n\ndef after_symbolic(xs: List[Int], i: Int) -> Int:\n    ensures result == 5\n    set_symbolic(xs, i)\n    return xs[i]\n\ndef set_from_elem(xs: mut ref List[Int]):\n    xs[0] = xs[1]\n\ndef after_from_elem(xs: List[Int]) -> Int:\n    ensures result == xs[1]\n    set_from_elem(xs)\n    return xs[0]\n\ndef main():\n    return\n",
+        );
+        for function in [
+            "after_set_zero",
+            "after_set_param",
+            "after_set_len",
+            "after_twice",
+            "after_literal_preserve",
+        ] {
+            assert_eq!(
+                clause(&report, function).verdict,
+                Verdict::Proved,
+                "{function} should prove"
+            );
+        }
+        for function in ["after_symbolic", "after_from_elem"] {
+            let clause = clause(&report, function);
+            assert_eq!(
+                clause.verdict,
+                Verdict::Unknown,
+                "{function} should stay unknown"
+            );
+            assert_eq!(
+                clause.provenance.unknown_causes,
+                vec![UnknownCause::OutOfFragment]
             );
         }
     }

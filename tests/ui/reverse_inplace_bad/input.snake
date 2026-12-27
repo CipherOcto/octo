@@ -1,0 +1,72 @@
+struct Acc:
+    v: Int
+
+def Acc.op_iradd(self: ref Acc) -> None:
+    return
+
+def case_arity():
+    a = Acc(1)
+    n = 1
+    n += a
+
+struct ModeBad:
+    v: Int
+
+def ModeBad.op_iradd(self: ref ModeBad, target: ref Int) -> None:
+    return
+
+def case_target_mode():
+    m = ModeBad(1)
+    n = 1
+    n += m
+
+struct RetBad:
+    v: Int
+
+def RetBad.op_iradd(self: ref RetBad, target: mut ref Int) -> Int:
+    return 1
+
+def case_return():
+    r = RetBad(1)
+    n = 1
+    n += r
+
+struct Wrap:
+    v: Int
+
+struct Holder:
+    n: Int
+
+def Wrap.op_iradd(self: ref Wrap, target: mut ref Int) -> None:
+    target = target + self.v
+
+def case_variable_target():
+    h = Holder(1)
+    w = Wrap(2)
+    h.n += w
+
+def case_type_mismatch():
+    w = Wrap(2)
+    s = "x" + ""
+    s += w
+
+struct InferBad:
+    v: Int
+
+def InferBad.op_irsub[T](self: ref InferBad, target: mut ref Int) -> None:
+    return
+
+def case_infer():
+    i = InferBad(1)
+    n = 1
+    n -= i
+
+def make_wrap() -> Wrap:
+    return Wrap(2)
+
+def case_receiver_ref():
+    n = 1
+    n += make_wrap()
+
+def main():
+    return

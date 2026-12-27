@@ -1,0 +1,15 @@
+struct Acc:
+    v: Int
+
+def Acc.op_iradd(self: ref Acc, target: mut ref Int) -> None:
+    target = target + self.v
+
+def add_acc() -> Int:
+    ensures result == 4
+    a = Acc(2)
+    n = 2
+    n += a
+    return n
+
+def main():
+    print(add_acc())

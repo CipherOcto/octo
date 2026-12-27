@@ -2955,6 +2955,38 @@ impl<'a> FnCtx<'a> {
                                 );
                                 return None;
                             }
+                            if let Some(in_place_method) = reverse_compound_operator_method(op_hir)
+                                && let Some(rhs_owner) = user_owner(&value_hir.ty)
+                                && let Some(&id) = self
+                                    .methods
+                                    .get(&(rhs_owner.clone(), in_place_method.to_string()))
+                            {
+                                if !matches!(target, Expr::Ident(..)) {
+                                    self.diags.push(
+                                        Diagnostic::new(
+                                            Code::Type,
+                                            target.span(),
+                                            format!(
+                                                "compound assignment `{sym}` requires a variable target"
+                                            ),
+                                        )
+                                        .with_hint(format!(
+                                            "bind the target to a variable or write `x = x {symbol} value`"
+                                        )),
+                                    );
+                                    return None;
+                                }
+                                return self.resolve_reverse_in_place_operator(
+                                    &sym,
+                                    &rhs_owner,
+                                    id,
+                                    target,
+                                    &target_hir,
+                                    value,
+                                    value_hir,
+                                    *op_span,
+                                );
+                            }
                             if let Some(rev_method) = reverse_operator_method(op_hir)
                                 && let Some(rhs_owner) = user_owner(&value_hir.ty)
                                 && let Some(&id) = self
@@ -3065,6 +3097,38 @@ impl<'a> FnCtx<'a> {
                         .with_hint("call statements returning None cannot be used as values"),
                     );
                     return None;
+                }
+                if builtin_binary_result(op_hir, &target_hir.ty, &value_hir.ty).is_none()
+                    && let Some(in_place_method) = reverse_compound_operator_method(op_hir)
+                    && let Some(rhs_owner) = user_owner(&value_hir.ty)
+                    && let Some(&id) = self
+                        .methods
+                        .get(&(rhs_owner.clone(), in_place_method.to_string()))
+                {
+                    if !matches!(target, Expr::Ident(..)) {
+                        self.diags.push(
+                            Diagnostic::new(
+                                Code::Type,
+                                target.span(),
+                                format!("compound assignment `{sym}` requires a variable target"),
+                            )
+                            .with_hint(format!(
+                                "bind the target to a variable or write `x = x {} value`",
+                                op_hir.symbol()
+                            )),
+                        );
+                        return None;
+                    }
+                    return self.resolve_reverse_in_place_operator(
+                        &sym,
+                        &rhs_owner,
+                        id,
+                        target,
+                        &target_hir,
+                        value,
+                        value_hir,
+                        *op_span,
+                    );
                 }
                 if builtin_binary_result(op_hir, &target_hir.ty, &value_hir.ty).is_none()
                     && let Some(rev_method) = reverse_operator_method(op_hir)
@@ -5153,6 +5217,141 @@ impl<'a> FnCtx<'a> {
         Some(hir::Stmt::Expr(hir::Expr {
             kind: hir::ExprKind::Call {
                 callee: hir::Callee::Function(id),
+                type_args,
+                args: vec![receiver_arg, operand_arg],
+            },
+            ty: Ty::None,
+            span: op_span,
+        }))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn resolve_reverse_in_place_operator(
+        &mut self,
+        compound_sym: &str,
+        owner: &str,
+        id: FunctionId,
+        target_ast: &Expr,
+        target_hir: &hir::Expr,
+        value_ast: &Expr,
+        value_hir: hir::Expr,
+        op_span: Span,
+    ) -> Option<hir::Stmt> {
+        let sig = self.sigs[id as usize].clone();
+        let method_name = sig
+            .name
+            .strip_prefix(&format!("{owner}."))
+            .unwrap_or(&sig.name)
+            .to_string();
+        if sig.params.len() != 2 {
+            self.diags.push(
+                Diagnostic::new(
+                    Code::Type,
+                    op_span,
+                    format!(
+                        "operator `{compound_sym}` method `{}` must take 2 parameters (self and one target), found {}",
+                        sig.name,
+                        sig.params.len()
+                    ),
+                )
+                .with_hint(format!(
+                    "define `def {owner}.{method_name}(self: ..., target: mut ref {}):`",
+                    target_hir.ty.display()
+                )),
+            );
+            return None;
+        }
+        if sig.params[1].mode != ParamMode::MutRef {
+            self.diags.push(
+                Diagnostic::new(
+                    Code::Type,
+                    op_span,
+                    format!(
+                        "operator `{compound_sym}` method `{}` must take its target as `mut ref`",
+                        sig.name
+                    ),
+                )
+                .with_hint(
+                    "reverse in-place operator methods mutate the left target through a `mut ref` parameter",
+                ),
+            );
+            return None;
+        }
+        if sig.ret_ty != Ty::None {
+            self.diags.push(
+                Diagnostic::new(
+                    Code::Type,
+                    op_span,
+                    format!(
+                        "operator `{compound_sym}` method `{}` must return `None`, found `{}`",
+                        sig.name,
+                        sig.ret_ty.display()
+                    ),
+                )
+                .with_hint("in-place operator methods mutate the target and return None"),
+            );
+            return None;
+        }
+        let (receiver_arg, operand_arg, type_args) = if sig.type_params.is_empty() {
+            let receiver_param = &sig.params[0];
+            let receiver_arg = if receiver_param.mode == ParamMode::Value {
+                if value_hir.ty != receiver_param.ty {
+                    self.diags.push(
+                        Diagnostic::new(
+                            Code::Type,
+                            value_hir.span,
+                            format!(
+                                "receiver of method `{}` must be `{}`, found `{}`",
+                                sig.name,
+                                receiver_param.ty.display(),
+                                value_hir.ty.display()
+                            ),
+                        )
+                        .with_hint("no implicit conversions"),
+                    );
+                    return None;
+                }
+                value_hir
+            } else {
+                self.resolve_direct_arg(value_ast, receiver_param, &sig.name)?
+            };
+            let operand_arg = self.resolve_direct_arg(target_ast, &sig.params[1], &sig.name)?;
+            (receiver_arg, operand_arg, Vec::new())
+        } else {
+            let mut subst = HashMap::new();
+            let receiver_param = sig.params[0].clone();
+            let receiver_arg = self.resolve_generic_operator_receiver(
+                &sig,
+                &receiver_param,
+                value_ast,
+                value_hir,
+                &mut subst,
+            )?;
+            let operand_arg =
+                self.resolve_generic_arg(target_ast, &sig.params[1], &mut subst, &sig.name)?;
+            let ret_ty =
+                self.finish_generic_call(&sig, &subst, op_span, &sig.name, "operator method")?;
+            if ret_ty != Ty::None {
+                self.diags.push(
+                    Diagnostic::new(
+                        Code::Type,
+                        op_span,
+                        format!(
+                            "operator `{compound_sym}` method `{}` must return `None`, found `{}`",
+                            sig.name,
+                            ret_ty.display()
+                        ),
+                    )
+                    .with_hint("in-place operator methods mutate the target and return None"),
+                );
+                return None;
+            }
+            let type_args = Self::operator_type_args(&sig, &subst);
+            (receiver_arg, operand_arg, type_args)
+        };
+        Some(hir::Stmt::Expr(hir::Expr {
+            kind: hir::ExprKind::Call {
+                callee: Callee::Function(id),
                 type_args,
                 args: vec![receiver_arg, operand_arg],
             },
@@ -8918,6 +9117,17 @@ fn compound_operator_method(op: BinOp) -> Option<&'static str> {
     }
 }
 
+fn reverse_compound_operator_method(op: BinOp) -> Option<&'static str> {
+    match op {
+        BinOp::Add => Some("op_iradd"),
+        BinOp::Sub => Some("op_irsub"),
+        BinOp::Mul => Some("op_irmul"),
+        BinOp::Div => Some("op_irdiv"),
+        BinOp::Mod => Some("op_irmod"),
+        _ => None,
+    }
+}
+
 fn map_binop(op: AstBinOp) -> BinOp {
     match op {
         AstBinOp::Add => BinOp::Add,
@@ -11009,6 +11219,154 @@ def secret() -> Int:
                 .iter()
                 .any(|d| { d.code == Code::Type && d.message.contains("must take 2 parameters") })
         );
+    }
+
+    #[test]
+    fn resolves_reverse_in_place_operator_methods_and_reports_diagnostics() {
+        let hir = resolve_str(
+            "struct Acc:\n    v: Int\n\ndef Acc.op_iradd(self: ref Acc, target: mut ref Int) -> None:\n    target = target + self.v\n\ndef main():\n    a = Acc(2)\n    n = 10\n    n += a\n    print(n)\n",
+        )
+        .unwrap();
+        let main = hir.functions.iter().find(|f| f.name == "main").unwrap();
+        let main_body = match main.body.as_slice() {
+            [hir::Stmt::Block { body, .. }] => body.as_slice(),
+            _ => main.body.as_slice(),
+        };
+        let call = main_body.iter().find_map(|stmt| match stmt {
+            hir::Stmt::Expr(expr) => match &expr.kind {
+                hir::ExprKind::Call {
+                    callee: Callee::Function(id),
+                    args,
+                    ..
+                } => Some((
+                    hir.functions[*id as usize].name.clone(),
+                    args.len(),
+                    expr.ty.clone(),
+                )),
+                _ => None,
+            },
+            _ => None,
+        });
+        assert_eq!(call, Some(("Acc.op_iradd".to_string(), 2, Ty::None)));
+        assert!(
+            !main_body
+                .iter()
+                .any(|stmt| matches!(stmt, hir::Stmt::CompoundAssign { .. }))
+        );
+
+        let hir = resolve_str(
+            "struct Wrap:\n    v: Int\n\ndef Wrap.op_iradd(self: ref Wrap, target: mut ref Int) -> None:\n    target = target + self.v + 100\n\ndef Wrap.op_radd(self: ref Wrap, left: Int) -> Int:\n    return left + self.v\n\ndef main():\n    w = Wrap(5)\n    n = 1\n    n += w\n",
+        )
+        .unwrap();
+        let main = hir.functions.iter().find(|f| f.name == "main").unwrap();
+        let main_body = match main.body.as_slice() {
+            [hir::Stmt::Block { body, .. }] => body.as_slice(),
+            _ => main.body.as_slice(),
+        };
+        assert!(main_body.iter().any(|stmt| matches!(
+            stmt,
+            hir::Stmt::Expr(expr)
+                if matches!(
+                    &expr.kind,
+                    hir::ExprKind::Call { callee: Callee::Function(id), .. }
+                        if hir.functions[*id as usize].name == "Wrap.op_iradd"
+                )
+        )));
+        assert!(!main_body.iter().any(|stmt| match stmt {
+            hir::Stmt::Expr(expr) => matches!(expr.kind, hir::ExprKind::ReverseCall { .. }),
+            _ => false,
+        }));
+
+        let hir = resolve_str(
+            "struct Left:\n    x: Int\n\nstruct Right:\n    v: Int\n\ndef Left.op_add(self: ref Left, other: ref Right) -> Left:\n    return Left(self.x + other.v)\n\ndef Right.op_iradd(self: ref Right, target: mut ref Left) -> None:\n    target.x = target.x + self.v\n\ndef main():\n    l = Left(1)\n    r = Right(2)\n    l += r\n",
+        )
+        .unwrap();
+        let main = hir.functions.iter().find(|f| f.name == "main").unwrap();
+        let main_body = match main.body.as_slice() {
+            [hir::Stmt::Block { body, .. }] => body.as_slice(),
+            _ => main.body.as_slice(),
+        };
+        assert!(main_body.iter().any(|stmt| matches!(
+            stmt,
+            hir::Stmt::Assign { expr, .. }
+                if matches!(
+                    &expr.kind,
+                    hir::ExprKind::Call { callee: Callee::Function(id), .. }
+                        if hir.functions[*id as usize].name == "Left.op_add"
+                )
+        )));
+        assert!(!main_body.iter().any(|stmt| matches!(
+            stmt,
+            hir::Stmt::Expr(expr)
+                if matches!(
+                    &expr.kind,
+                    hir::ExprKind::Call { callee: Callee::Function(id), .. }
+                        if hir.functions[*id as usize].name == "Right.op_iradd"
+                )
+        )));
+
+        let hir = resolve_str(
+            "struct Box[T]:\n    value: T\n\ndef Box.op_irmul[T](self: ref Box[T], target: mut ref T) -> None:\n    target = self.value.clone()\n\ndef main():\n    b = Box(7)\n    n = 5\n    n *= b\n",
+        )
+        .unwrap();
+        assert!(hir.functions.iter().all(|f| f.type_params.is_empty()));
+        let names: (Vec<&str>, Vec<&str>) = hir
+            .functions
+            .iter()
+            .map(|f| (f.name.as_str(), f.symbol.as_str()))
+            .unzip();
+        assert!(names.0.contains(&"Box.op_irmul[Int]"), "names: {names:?}");
+        assert!(
+            names.1.contains(&"snake_fn_Box.op_irmul__I"),
+            "symbols: {names:?}"
+        );
+
+        let cases: [(&str, Code, &str); 7] = [
+            (
+                "struct Acc:\n    v: Int\n\ndef Acc.op_iradd(self: ref Acc) -> None:\n    return\n\ndef main():\n    a = Acc(1)\n    n = 1\n    n += a\n",
+                Code::Type,
+                "operator `+=` method `Acc.op_iradd` must take 2 parameters (self and one target), found 1",
+            ),
+            (
+                "struct Acc:\n    v: Int\n\ndef Acc.op_iradd(self: ref Acc, target: ref Int) -> None:\n    return\n\ndef main():\n    a = Acc(1)\n    n = 1\n    n += a\n",
+                Code::Type,
+                "operator `+=` method `Acc.op_iradd` must take its target as `mut ref`",
+            ),
+            (
+                "struct Acc:\n    v: Int\n\ndef Acc.op_iradd(self: ref Acc, target: mut ref Int) -> Int:\n    return 1\n\ndef main():\n    a = Acc(1)\n    n = 1\n    n += a\n",
+                Code::Type,
+                "operator `+=` method `Acc.op_iradd` must return `None`, found `Int`",
+            ),
+            (
+                "struct Acc:\n    v: Int\n\nstruct Holder:\n    n: Int\n\ndef Acc.op_iradd(self: ref Acc, target: mut ref Int) -> None:\n    target = target + self.v\n\ndef main():\n    h = Holder(1)\n    a = Acc(2)\n    h.n += a\n",
+                Code::Type,
+                "compound assignment `+=` requires a variable target",
+            ),
+            (
+                "struct Acc:\n    v: Int\n\ndef Acc.op_iradd(self: ref Acc, target: mut ref Int) -> None:\n    target = target + self.v\n\ndef main():\n    a = Acc(2)\n    s = \"x\" + \"\"\n    s += a\n",
+                Code::Type,
+                "argument of `Acc.op_iradd` must be `Int`, found `Str`",
+            ),
+            (
+                "struct Acc:\n    v: Int\n\ndef Acc.op_irsub[T](self: ref Acc, target: mut ref Int) -> None:\n    return\n\ndef main():\n    a = Acc(2)\n    n = 1\n    n -= a\n",
+                Code::Name,
+                "cannot infer type parameter `T` for generic operator method `Acc.op_irsub`",
+            ),
+            (
+                "struct Acc:\n    v: Int\n\ndef Acc.op_iradd(self: ref Acc, target: mut ref Int) -> None:\n    target = target + self.v\n\ndef make_acc() -> Acc:\n    return Acc(1)\n\ndef main():\n    n = 1\n    n += make_acc()\n",
+                Code::Type,
+                "parameter `self` of `Acc.op_iradd` is a reference; pass a variable",
+            ),
+        ];
+        for (source, code, message) in cases {
+            let diags = resolve_str(source).unwrap_err();
+            assert!(
+                diags
+                    .iter()
+                    .any(|diag| diag.code == code && diag.message.contains(message)),
+                "missing {code:?} containing `{message}` in {diags:?}"
+            );
+        }
     }
 
     #[test]

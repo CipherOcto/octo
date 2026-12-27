@@ -1,0 +1,61 @@
+call main() | locals: (none)
+assign a = Acc(3) | locals: a=Acc(3)
+assign n = 10 | locals: a=Acc(3), n=10
+  call Acc.op_iradd(Acc(3), 10) | locals: self=Acc(3), target=10
+  assign target = 13 | locals: self=Acc(3), target=13
+  return | locals: self=Acc(3), target=13
+print 13
+  call Acc.op_irsub(Acc(3), 13) | locals: self=Acc(3), target=13
+  assign target = 10 | locals: self=Acc(3), target=10
+  return | locals: self=Acc(3), target=10
+print 10
+  call Acc.op_irmul(Acc(3), 10) | locals: self=Acc(3), target=10
+  assign target = 30 | locals: self=Acc(3), target=30
+  return | locals: self=Acc(3), target=30
+print 30
+  call Acc.op_irdiv(Acc(3), 30) | locals: self=Acc(3), target=30
+  assign target = 10 | locals: self=Acc(3), target=10
+  return | locals: self=Acc(3), target=10
+print 10
+  call Acc.op_irmod(Acc(3), 10) | locals: self=Acc(3), target=10
+  assign target = 1 | locals: self=Acc(3), target=1
+  return | locals: self=Acc(3), target=1
+print 1
+assign w = Wrap(5) | locals: a=Acc(3), n=1, w=Wrap(5)
+assign n = 1 | locals: a=Acc(3), n=1, w=Wrap(5)
+  call Wrap.op_radd(Wrap(5), 1) | locals: self=Wrap(5), left=1
+  return 6 | locals: self=Wrap(5), left=1
+print 6
+  call Wrap.op_iradd(Wrap(5), 1) | locals: self=Wrap(5), target=1
+  assign target = 106 | locals: self=Wrap(5), target=106
+  return | locals: self=Wrap(5), target=106
+print 106
+assign counter = 0 | locals: a=Acc(3), n=106, w=Wrap(5), counter=0
+assign m = 5 | locals: a=Acc(3), n=106, w=Wrap(5), counter=0, m=5
+  call make_maker(0) | locals: counter=0
+  assign counter = 1 | locals: counter=1
+  return Maker(10) | locals: counter=1
+  call Maker.op_iradd(Maker(10), 5) | locals: self=Maker(10), target=5
+  assign target = 15 | locals: self=Maker(10), target=15
+  return | locals: self=Maker(10), target=15
+print 15
+print 1
+assign l = Left(2) | locals: a=Acc(3), n=106, w=Wrap(5), counter=1, m=15, l=Left(2)
+assign r = Right(3) | locals: a=Acc(3), n=106, w=Wrap(5), counter=1, m=15, l=Left(2), r=Right(3)
+  call Left.op_add(Left(2), Right(3)) | locals: self=Left(2), other=Right(3)
+  return Left(5) | locals: self=Left(2), other=Right(3)
+assign l = Left(5) | locals: a=Acc(3), n=106, w=Wrap(5), counter=1, m=15, l=Left(5), r=Right(3)
+print 5
+assign l2 = Other(2) | locals: a=Acc(3), n=106, w=Wrap(5), counter=1, m=15, l=Left(5), r=Right(3), l2=Other(2)
+assign g = Grow(3) | locals: a=Acc(3), n=106, w=Wrap(5), counter=1, m=15, l=Left(5), r=Right(3), l2=Other(2), g=Grow(3)
+  call Grow.op_iradd(Grow(3), Other(2)) | locals: self=Grow(3), target=Other(2)
+  assign target.x = 45 | locals: self=Grow(3), target=Other(45)
+  return | locals: self=Grow(3), target=Other(45)
+print 45
+assign b = Box$I(7) | locals: a=Acc(3), n=106, w=Wrap(5), counter=1, m=15, l=Left(5), r=Right(3), l2=Other(45), g=Grow(3), b=Box$I(7)
+assign n = 5 | locals: a=Acc(3), n=5, w=Wrap(5), counter=1, m=15, l=Left(5), r=Right(3), l2=Other(45), g=Grow(3), b=Box$I(7)
+  call Box.op_irmul[Int](Box$I(7), 5) | locals: self=Box$I(7), target=5
+  assign target = 7 | locals: self=Box$I(7), target=7
+  return | locals: self=Box$I(7), target=7
+print 7
+return | locals: a=Acc(3), n=7, w=Wrap(5), counter=1, m=15, l=Left(5), r=Right(3), l2=Other(45), g=Grow(3), b=Box$I(7)

@@ -1,0 +1,11 @@
+struct Wrap:
+    v: Int
+
+def Wrap.op_iradd(self: ref Wrap, target: mut ref Int) -> None:
+    target = target + self.v
+
+def main():
+    w = Wrap(5)
+    n = 10
+    n += w
+    print(n)

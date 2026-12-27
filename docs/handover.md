@@ -29,9 +29,9 @@ typed CFG analysis view over structured MIR (D130), qualified module
 access with import aliases (D131), explicit `pub import` re-exports with
 visibility closure (D132), struct field visibility (D133), and
 content-addressed caching for native static-library archives, freestanding
-wasm library modules, and generated Rust crate archives (D134), and semantic
+wasm library modules, and generated Rust crate archives (D134), semantic
 module interface identities in separate-compilation module object/executable
-cache keys (D135).
+cache keys (D135), and reverse in-place compound operator methods (D136).
 
 The canonical pipeline is:
 
@@ -45,7 +45,7 @@ source(s) + imports/prelude (+ extern "C" declarations / export "C" defs)
 typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
 ```
 
-Measured on the current host (2026-12-26, current D135 suite):
+Measured on the current host (2026-12-26, current D136 suite):
 `cargo test --workspace` passes, `cargo fmt --all -- --check` is clean,
 `snake-dev audit`, `counts --check`, and `refresh --check` are clean, and the
 Clang matrix is green on Clang 19.1.7, 20.1.8, and 23.1.9 (see
@@ -65,12 +65,12 @@ the block by hand. `snake-dev audit` fails when it is stale.
 <!-- snake-dev counts begin -->
 | fact | count |
 |---|---|
-| compiler unit tests | 140 |
-| UI cases | 162 |
-| run cases | 49 |
-| oracle cases | 62 |
-| trace cases | 35 |
-| prove cases | 108 |
+| compiler unit tests | 141 |
+| UI cases | 164 |
+| run cases | 50 |
+| oracle cases | 63 |
+| trace cases | 36 |
+| prove cases | 109 |
 | wasm C exports | 32 |
 <!-- snake-dev counts end -->
 
@@ -285,13 +285,20 @@ are recorded in `docs/benchmarks.md`; matrix details are in
   `target op= value` as ordinary HIR calls on variable targets (D046);
   missing in-place methods fall back to binary `op_*`/`op_r*` dispatch plus
   local assignment (D047), and built-in compound rules stay unchanged.
-  `and`/`or` overload via `op_and`/`op_or` (2 params, `Bool` return, user
+  Reverse in-place methods `op_iradd`/`op_irsub`/`op_irmul`/`op_irdiv`/
+  `op_irmod` on a user RHS type (D136) take `self` in value/`ref`/`mut ref`
+  mode plus `target: mut ref L`, return `None`, and desugar to an ordinary
+  HIR call `[receiver, target]` on variable targets; they dispatch after
+  target-owned in-place/binary methods and before reverse binary fallback
+  (including D079), reject field/list-element targets, and monomorphize as
+  generic operator methods when templated. `and`/`or` overload via
+  `op_and`/`op_or` (2 params, `Bool` return, user
   left operand) as ordinary eager calls (D050), and reverse `op_rand`/
   `op_ror` (user right operand) short-circuit with a `Bool` left parameter
   (value, `ref`, or `mut ref`) via HIR `ShortCircuitReverseCall` (D053,
   D084, D087). Do not add
-  reverse in-place operators, field/list-element targets for overloaded
-  compound operators, reverse unary operators, short-circuit forward user
+  field/list-element targets for overloaded compound operators, reverse
+  unary operators, short-circuit forward user
   `and`/`or`, or built-in overloading without a new decision.
 - **`.clone()` is place-only:** `x.clone()`, `obj.field.clone()`,
   `xs[i].clone()`. Literals/call results need a temporary variable. Moving an
@@ -550,11 +557,12 @@ are recorded in `docs/benchmarks.md`; matrix details are in
 
 ## Immediate next slice
 
-D135 is the latest recorded slice; no further implementation slice is active.
+D136 is the latest recorded slice; no further implementation slice is active.
 Choose the next slice from the forward roadmap in `docs/plan.md`, using the
 researched staging and acceptance criteria in `docs/forward-design.md` as
-design input (for example the remaining generic traits/bounds slice or
-another gated epic), record a new decision (D136+) covering
+design input (for example the remaining field/list-element overloaded
+compound targets in Epic 8 S1, generic traits/bounds, or another gated epic),
+record a new decision (D137+) covering
 syntax/semantics, tests, and measurements before implementation, then update
 the affected canonical documents and run the full gate. Keep deferred lists
 and per-decision rationale in `docs/plan.md` and `docs/decisions.md`; do not

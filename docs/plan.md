@@ -239,8 +239,9 @@ here.
 | Post-M4 | Struct field visibility (`pub` fields) | D133 |
 | Post-M4 | Library/wasm/Rust-crate artifact caching | D134 |
 | Post-M4 | Interface fingerprints in module cache keys | D135 |
+| Post-M4 | Reverse in-place compound operator methods | D136 |
 
-## Future goals — direction and roadmap (D106–D135)
+## Future goals — direction and roadmap (D106–D136)
 
 Current state and D106 guardrails are recorded in `docs/decisions.md` D106;
 the post-M4 direction review is D107; external surveys and LLVM backend

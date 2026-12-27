@@ -720,12 +720,13 @@ Current state: no closures, tuples, or general destructuring; patterns are
 match/let forms for existing types (enum matching rules in D037/D109);
 custom indexing read and simple variable-target assignment methods
 (`op_index_get`/`op_index_set`) exist (D128), while custom-index projections,
-`.clone()`, and compound/swap/parallel targets remain rejected; no overloaded
-compound targets for field/list elements; forward user `and`/`or` do not
-short-circuit; reverse in-place/unary operators are absent; structured MIR
-remains the executable form, with a derived validated CFG analysis view over
-control flow, checks, and trap sites (D130) and no analysis consumer migrated
-yet.
+`.clone()`, and compound/swap/parallel targets remain rejected;
+reverse in-place compound operator methods (`op_iradd`-style, D136) exist for
+variable targets, while overloaded compound targets for field/list elements
+remain absent; forward user `and`/`or` do not short-circuit; reverse unary
+operators are absent; structured MIR remains the executable form, with a
+derived validated CFG analysis view over control flow, checks, and trap sites
+(D130) and no analysis consumer migrated yet.
 
 ### Goals
 
@@ -749,11 +750,12 @@ yet.
 
 ### Proposed direction
 
-**Operator surface completion.** Add reverse in-place methods
-(`op_iradd`-style) only with the same variable-target/place restrictions and
-fallback precedence as D045/D046/D079, reusing the existing dispatch tables;
-field/list-element overloaded compound targets follow the place rules in
-D038/D039 with right-before-index evaluation and one-time index evaluation.
+**Operator surface completion.** Reverse in-place methods (`op_iradd`-style)
+follow the same variable-target restrictions and fallback precedence as
+D045/D046/D079 (D136), reusing the existing dispatch tables and desugaring to
+ordinary HIR calls; field/list-element overloaded compound targets remain the
+next operator slice and must follow the place rules in D038/D039 with
+right-before-index evaluation and one-time index evaluation.
 Forward short-circuit user `and`/`or` requires a control-flow desugaring:
 evaluate the left operand once, call the user method only on the decisive
 branch, and return a `Bool`; it must not lower to an eager ordinary call. That

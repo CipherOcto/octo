@@ -201,7 +201,9 @@ def main():
   unification plus the expected result type (operator expressions have no
   explicit `[...]` syntax), and comparison/boolean templates must declare
   `Bool` while in-place templates must declare `self: mut ref T` and return
-  `None` before substitution. Without traits/bounds, an operator method body
+  `None` before substitution, and reverse in-place templates must declare a
+  `mut ref` target parameter and return `None` before substitution. Without
+  traits/bounds, an operator method body
   cannot apply built-in operators to a bare type parameter `T` (`E0004`). For
   a user struct/enum target, `+=`, `-=`,
   `*=`, `/=`, `%=` dispatch to in-place instance methods `op_iadd`,
@@ -210,12 +212,22 @@ def main():
   variables, while built-in Int/Str compound rules stay non-overloadable
   (D046). When that in-place method is absent, D047 falls back to D044/D045
   binary operator dispatch for `x op y` and desugars to `x = x op y` when the
-  binary method returns the target type. For non-user local targets (such as
+  binary method returns the target type. When both target-owned in-place and
+  binary fallbacks are absent, a user RHS type may supply reverse in-place
+  methods `op_iradd`, `op_irsub`, `op_irmul`, `op_irdiv`, or `op_irmod`
+  (D136) taking exactly two parameters (`self` with value/`ref`/`mut ref`
+  receiver mode plus `target: mut ref L`) and returning `None`; the target is
+  a variable passed as a call-scoped `mut ref` to that method through an
+  ordinary HIR call `[receiver, target]`, and signature errors are `E0004`
+  with the expected `def Type.op_iradd(self: ..., target: mut ref ...)`
+  style hint. For non-user local targets (such as
   `Int`, `Bool`, `Str`, or `List[T]`) where the built-in compound rule does
-  not apply, D079 also falls back to a matching reverse binary method on a
-  user RHS type (`op_radd`/`op_rsub`/`op_rmul`/`op_rdiv`/`op_rmod`) and
-  desugars to `target = target op value` when that method returns the target
-  type; field/list-element targets remain rejected for this fallback. A
+  not apply, D136 reverse in-place dispatch takes precedence over the D079
+  fallback to a matching reverse binary method on a user RHS type
+  (`op_radd`/`op_rsub`/`op_rmul`/`op_rdiv`/`op_rmod`), which desugars to
+  `target = target op value` when that method returns the target type;
+  field/list-element targets remain rejected for reverse in-place/binary
+  overloaded compound dispatch. A
   missing `!=` falls back to
   `not (op_eq call)` (forward or reverse) when `op_eq`/`op_req` exists; an
   explicit `op_ne`/`op_rne` wins.
@@ -491,8 +503,15 @@ def main():
   and, when it returns `T`, assigns the result back to the local target using
   ordinary assignment drop/move rules; a mismatched result type is `E0004`,
   and if neither method exists the missing diagnostic is `E0004` with
-  `T.op_iadd`, `T.op_add`, and `x = x + value` hints. Trace shows the call
-  followed by the assignment, and proof-lite reports `unknown`.
+  `T.op_iadd`, `T.op_add`, and `x = x + value` hints. Reverse in-place
+  methods (D136) on a user RHS type desugar to an ordinary HIR expression call
+  `Type.op_ir*(receiver, target)` with the receiver first and the variable
+  `target` second as a call-scoped `mut ref`; they run after target-owned
+  in-place/binary methods and before reverse binary fallback (and before D079
+  for non-user targets), reject field/list-element targets as non-variable
+  targets, and validate arity/target `mut ref`/`None` return at use sites.
+  Trace shows the call and the method's assignment to its target parameter,
+  and proof-lite reports `unknown`.
 - Swap statements (D042) accept `place1, place2 = place2, place1` only.
   Targets are locals or D038 place chains with equal types; each place is
   evaluated once (left then right) and values exchange without drops or
@@ -1259,8 +1278,8 @@ path in trap strings) and snapshotted exactly.
   operator methods on unconstrained generic type parameters (traits/bounds),
   generic ABI/export signatures, and generic tuples, pattern/const generics
   remain deferred (D106, D126, D127); closures,
-  overloadable built-in types, reverse in-place or reverse unary operator
-  methods, field/list-element targets for overloaded compound operators,
+  overloadable built-in types, reverse unary operator methods,
+  field/list-element targets for overloaded compound operators,
   tuple/pattern destructuring, and custom-index projections or
   compound/swap/parallel targets. Language-level floats,
   tensors, threads/parallel runtime APIs beyond D115's structured

@@ -6335,3 +6335,73 @@ Solution implemented in the driver/compiler:
   `git diff --check`, `snake-dev audit`, `snake-dev counts --check`,
   `snake-dev refresh --check`, `cargo test --workspace`, and
   `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).
+
+## D136 — Reverse in-place compound operator methods — 2026-12-26 — accepted
+
+- **Slice scope:** implement the reverse in-place operator part of the
+  forward-design operator-surface slice (Epic 8 S1): user struct/enum RHS
+  types may declare `op_iradd`/`op_irsub`/`op_irmul`/`op_irdiv`/`op_irmod`
+  methods for compound assignment `target op= value`. Field/list-element
+  overloaded compound targets, forward short-circuit user `and`/`or`, reverse
+  unary operators, and built-in type overloading remain deferred.
+- **Semantics and dispatch:** a reverse in-place method takes exactly two
+  parameters: a `self` receiver of the RHS user type in value, `ref`, or
+  `mut ref` mode, plus `target: mut ref L`, and returns `None`. Arity,
+  target-mode, return-type, receiver/argument-mismatch, and uninferable
+  generic diagnostics are `E0004`/`E0003` at the use site with reverse
+  in-place-specific hints (`must take 2 parameters (self and one target)`,
+  `must take its target as mut ref`, `must return None`). For a user-type
+  target, target-owned `op_iadd`/`op_isub`/`op_imul`/`op_idiv`/`op_imod`
+  methods keep precedence (D046), then target-owned binary operator fallback
+  (D047), then RHS `op_ir*`, then RHS reverse binary fallback (`op_r*`). For
+  non-user targets where the built-in compound rule does not apply, RHS
+  `op_ir*` takes precedence over the D079 `op_r*` fallback; built-in compound
+  rules still win when applicable. Only variable targets are accepted:
+  field/list-element targets are rejected with
+  `compound assignment <op>= requires a variable target`. Dispatch is
+  attempted only for `+=`, `-=`, `*=`, `/=`, `%=` on user RHS types and
+  desugars to an ordinary HIR expression call
+  `Stmt::Expr(Call { callee: owner.op_ir*, args: [receiver, target], ty: None })`
+  (receiver first, target second as a call-scoped `mut ref`); no
+  `ReverseCall` HIR, MIR opcode, codegen, interpreter, or proof-lite change is
+  added. `ref`/`mut ref` receivers require a variable; value receivers accept
+  temporaries with ordinary move/copy rules. Generic reverse in-place methods
+  use the existing receiver/target unification and monomorphization path
+  (`Box.op_irmul[Int]`, symbol `snake_fn_Box.op_irmul__I`).
+- **Implementation:** `crates/compiler/src/resolve.rs` adds
+  `reverse_compound_operator_method` and
+  `resolve_reverse_in_place_operator`, and inserts reverse-in-place dispatch
+  in both the user-target and non-user-target `CompoundAssign` resolver
+  branches after value resolution/None checks and before reverse binary
+  fallback. Existing HIR/MIR/LLVM/interpreter/borrow/proof paths are reused
+  unchanged.
+- **Tests (measured 2026-12-26):** resolver unit test
+  `resolves_reverse_in_place_operator_methods_and_reports_diagnostics` covers
+  valid desugaring (`Stmt::Expr` call returning `None`, no compound MIR
+  statement), precedence over `op_radd`, target-owned `op_add` precedence over
+  RHS `op_iradd`, generic monomorphization (`Box.op_irmul[Int]`/
+  `snake_fn_Box.op_irmul__I`), and seven diagnostics (arity, non-`mut ref`
+  target, non-`None` return, field target, target type mismatch, uninferable
+  generic, and non-variable `ref` receiver). Added run/oracle/trace fixture
+  `reverse_inplace` (all five operators, `op_iradd` over `op_radd`, value
+  receiver side-effect order, target-owned `op_add` precedence, user-target
+  reverse-in-place fallback, and generic `op_irmul`), UI fixture
+  `reverse_inplace_bad` (diagnostics), UI IR snapshot `ir_reverse_inplace`
+  (call argument order/mut-ref lowerings), and prove fixture
+  `reverse_inplace_unknown` (proof-lite reports `unknown`). Derived counts are
+  141 compiler unit tests, 164 UI cases, 50 run cases, 63 oracle cases, 36
+  trace cases, 109 prove cases, and 32 wasm C exports; existing IR snapshots
+  are unchanged.
+- **Canonical docs:** `docs/design.md` records reverse in-place method
+  syntax, dispatch precedence, generic validation, and non-goals;
+  `docs/forward-design.md` updates Epic 8 current state and operator direction;
+  `docs/plan.md` adds the D136 milestone row and range; `docs/handover.md`
+  updates current state, suite version, operator pitfalls, counts block, and
+  next-slice wording; `AGENTS.md` records reverse in-place invariants and the
+  status list; `README.md` mentions reverse in-place operator methods and
+  updates the decision range; `crates/devtool/tests/devtool.rs` updates the
+  derived count expectations.
+- **Verification (measured 2026-12-26):** `cargo fmt --all -- --check`,
+  `git diff --check`, `snake-dev audit`, `snake-dev counts --check`,
+  `snake-dev refresh --check`, `cargo test --workspace`, and
+  `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).

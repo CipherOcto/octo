@@ -1,0 +1,99 @@
+struct Acc:
+    v: Int
+
+def Acc.op_iradd(self: ref Acc, target: mut ref Int) -> None:
+    target = target + self.v
+
+def Acc.op_irsub(self: ref Acc, target: mut ref Int) -> None:
+    target = target - self.v
+
+def Acc.op_irmul(self: ref Acc, target: mut ref Int) -> None:
+    target = target * self.v
+
+def Acc.op_irdiv(self: ref Acc, target: mut ref Int) -> None:
+    target = target / self.v
+
+def Acc.op_irmod(self: ref Acc, target: mut ref Int) -> None:
+    target = target % self.v
+
+struct Wrap:
+    v: Int
+
+def Wrap.op_iradd(self: ref Wrap, target: mut ref Int) -> None:
+    target = target + self.v + 100
+
+def Wrap.op_radd(self: ref Wrap, left: Int) -> Int:
+    return left + self.v
+
+struct Maker:
+    step: Int
+
+def Maker.op_iradd(self: Maker, target: mut ref Int) -> None:
+    target = target + self.step
+
+def make_maker(counter: mut ref Int) -> Maker:
+    counter = counter + 1
+    return Maker(counter * 10)
+
+struct Left:
+    x: Int
+
+struct Right:
+    v: Int
+
+struct Grow:
+    v: Int
+
+struct Other:
+    x: Int
+
+def Left.op_add(self: ref Left, other: ref Right) -> Left:
+    return Left(self.x + other.v)
+
+def Right.op_iradd(self: ref Right, target: mut ref Left) -> None:
+    target.x = target.x + self.v + 100
+
+def Grow.op_iradd(self: ref Grow, target: mut ref Other) -> None:
+    target.x = target.x + self.v + 40
+
+struct Box[T]:
+    value: T
+
+def Box.op_irmul[T](self: ref Box[T], target: mut ref T) -> None:
+    target = self.value.clone()
+
+def main():
+    a = Acc(3)
+    n = 10
+    n += a
+    print(n)
+    n -= a
+    print(n)
+    n *= a
+    print(n)
+    n /= a
+    print(n)
+    n %= a
+    print(n)
+    w = Wrap(5)
+    n = 1
+    print(1 + w)
+    n += w
+    print(n)
+    counter = 0
+    m = 5
+    m += make_maker(counter)
+    print(m)
+    print(counter)
+    l = Left(2)
+    r = Right(3)
+    l += r
+    print(l.x)
+    l2 = Other(2)
+    g = Grow(3)
+    l2 += g
+    print(l2.x)
+    b = Box(7)
+    n = 5
+    n *= b
+    print(n)

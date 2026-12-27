@@ -1,0 +1,29 @@
+def arbitrary_value(xs: List[Int], i: Int) -> Int:
+    ensures result >= 0
+    return xs[i]
+
+def distinct_indices(xs: List[Int], i: Int, j: Int) -> Bool:
+    ensures xs[i] == xs[j]
+    return True
+
+def symbolic_write(xs: List[Int], i: Int) -> Bool:
+    ensures len(xs) >= 1
+    xs[i] = 1
+    return True
+
+def write_then_symbolic(xs: List[Int], i: Int) -> Int:
+    ensures result == 5
+    xs[0] = 5
+    return xs[i]
+
+def literal_symbolic() -> Int:
+    ensures result == 1
+    xs = [1]
+    return xs[0]
+
+def main():
+    print(arbitrary_value([1], 0))
+    print(distinct_indices([1, 2], 0, 0))
+    print(symbolic_write([1], 0))
+    print(write_then_symbolic([1, 2], 0))
+    print(literal_symbolic())

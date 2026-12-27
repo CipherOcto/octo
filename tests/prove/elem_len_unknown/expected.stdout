@@ -1,3 +1,3 @@
-symbolic_elem: ensures `len(xs[i]) >= 0`: unknown
+symbolic_elem: ensures `len(xs[i]) >= 0`: proved
 mod_len: ensures `x % y == 0`: unknown
-summary: 0 proved, 0 failed, 2 unknown
+summary: 1 proved, 0 failed, 1 unknown

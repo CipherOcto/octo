@@ -471,7 +471,7 @@ fn path_append(id: LinVar, step: PathStep) -> Option<LinVar> {
     path_id(offset, &steps)
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 struct Lin {
     coeffs: BTreeMap<LinVar, i128>,
     constant: i128,
@@ -985,6 +985,60 @@ const MAX_CONCAT_ORIGINS: usize = 12;
 /// the concatenation-congruence axioms for compared origin pairs, and the
 /// targeted transitivity axioms over tracked concatenation origins
 /// (D092/D093).
+fn collect_lin_vars(lin: &Lin, out: &mut BTreeSet<LinVar>) {
+    for &id in lin.coeffs.keys() {
+        out.insert(id);
+    }
+}
+
+fn collect_bf_vars(bf: &BF, out: &mut BTreeSet<LinVar>) {
+    match bf {
+        BF::Const(_) => {}
+        BF::Var(id) => {
+            out.insert(*id);
+        }
+        BF::Le(lin) => collect_lin_vars(lin, out),
+        BF::And(values) | BF::Or(values) => {
+            for value in values {
+                collect_bf_vars(value, out);
+            }
+        }
+        BF::Not(inner) => collect_bf_vars(inner, out),
+    }
+}
+
+fn collect_sym_vars(sym: &Sym, out: &mut BTreeSet<LinVar>) {
+    match sym {
+        Sym::Int(lin) => collect_lin_vars(lin, out),
+        Sym::Bool(bf) => collect_bf_vars(bf, out),
+        Sym::Str(value) => collect_lin_vars(&value.len, out),
+        Sym::List(list) => {
+            collect_lin_vars(&list.len, out);
+            if let Some(items) = &list.items {
+                for item in items.iter().flatten() {
+                    collect_sym_vars(item, out);
+                }
+            }
+            for sym in list.writes.values() {
+                collect_sym_vars(sym, out);
+            }
+        }
+        Sym::Struct(container) => {
+            for field in container.fields.iter().flatten() {
+                collect_sym_vars(field, out);
+            }
+        }
+        Sym::Enum(value) => {
+            if let Some(disc) = &value.disc {
+                collect_lin_vars(disc, out);
+            }
+            for field in value.fields.iter().flatten() {
+                collect_sym_vars(field, out);
+            }
+        }
+    }
+}
+
 struct Fresh {
     next: u32,
     opaque: BTreeMap<(StrOrigin, StrOrigin), LinVar>,
@@ -995,6 +1049,12 @@ struct Fresh {
     axioms: Vec<BF>,
     origin_cap_hit: bool,
     concat_cap_hit: bool,
+    /// Deterministic arbitrary element symbols for symbolic list-index reads,
+    /// keyed by list identity and symbolic index expression (D141).
+    symbolic_elems: BTreeMap<(LinVar, Lin), Sym>,
+    /// Variable ids belonging to those arbitrary element abstractions. A
+    /// counterexample depending on them is conservatively `unknown`.
+    symbolic_vars: BTreeSet<LinVar>,
 }
 
 impl Fresh {
@@ -1009,6 +1069,8 @@ impl Fresh {
             axioms: Vec::new(),
             origin_cap_hit: false,
             concat_cap_hit: false,
+            symbolic_elems: BTreeMap::new(),
+            symbolic_vars: BTreeSet::new(),
         }
     }
 
@@ -1024,6 +1086,40 @@ impl Fresh {
         let id = self.next;
         self.next = self.next.wrapping_add(1);
         id as LinVar
+    }
+
+    fn fresh_for_shape(&mut self, shape: &FieldShape) -> Option<Sym> {
+        match shape {
+            FieldShape::Leaf(ty) => leaf_symbol(ty, self.next_id()),
+            FieldShape::List(inner) => Some(Sym::List(ListVal {
+                len: Lin::length_var(self.next_id()),
+                items: None,
+                elem_shape: Some((**inner).clone()),
+                writes: BTreeMap::new(),
+            })),
+            FieldShape::Struct(fields) => {
+                let mut out = Vec::with_capacity(fields.len());
+                for field in fields {
+                    out.push(Some(self.fresh_for_shape(field)?));
+                }
+                Some(Sym::Struct(StructVal { fields: out }))
+            }
+        }
+    }
+
+    fn taint_sym(&mut self, sym: &Sym) {
+        collect_sym_vars(sym, &mut self.symbolic_vars);
+    }
+
+    fn symbolic_index_depends(&self, formulas: &[&BF]) -> bool {
+        if self.symbolic_vars.is_empty() {
+            return false;
+        }
+        let mut vars = BTreeSet::new();
+        for formula in formulas {
+            collect_bf_vars(formula, &mut vars);
+        }
+        !vars.is_disjoint(&self.symbolic_vars)
     }
 
     fn opaque_var(&mut self, left: &StrOrigin, right: &StrOrigin) -> LinVar {
@@ -1363,7 +1459,25 @@ fn eval_expr(
             let Sym::Int(value) = eval_expr(index, env, bounds, fresh)? else {
                 return None;
             };
-            let index = value.constant_value()?;
+            let Some(index) = value.constant_value() else {
+                // Symbolic index read on a modeled parameter-backed list
+                // (D141): add the non-trapping bounds and use a deterministic
+                // arbitrary element symbol per (list, index).
+                if list.items.is_some() {
+                    return None;
+                }
+                let shape = list.elem_shape.clone()?;
+                let base_id = list_symbolic_base(&list.len)?;
+                list_symbolic_index_bounds(&list, &value, bounds)?;
+                let key = (base_id, value);
+                if let Some(sym) = fresh.symbolic_elems.get(&key).cloned() {
+                    return Some(sym);
+                }
+                let sym = fresh.fresh_for_shape(&shape)?;
+                fresh.taint_sym(&sym);
+                fresh.symbolic_elems.insert(key, sym.clone());
+                return Some(sym);
+            };
             if index < 0 {
                 return None;
             }
@@ -1493,6 +1607,29 @@ fn list_param_elem_var(len: &Lin, index: usize) -> Option<LinVar> {
     }
     let offset = param.checked_mul(LIST_INDEX_MAX)?.checked_add(index)?;
     path_id(offset, &[])
+}
+
+/// Stable identity for a parameter/nested/deterministic parameter-backed list
+/// whose modeled length is one tagged variable (D141).
+fn list_symbolic_base(len: &Lin) -> Option<LinVar> {
+    if len.constant != 0 || len.coeffs.len() != 1 {
+        return None;
+    }
+    let (&var_id, &coef) = len.coeffs.iter().next()?;
+    if coef != 1 || var_id & LENGTH_VAR_TAG == 0 {
+        return None;
+    }
+    Some(var_id & !LENGTH_VAR_TAG)
+}
+
+fn list_symbolic_index_bounds(list: &ListVal, index: &Lin, bounds: &mut Vec<BF>) -> Option<()> {
+    // On a non-trapping path evaluating `xs[index]` implies 0 <= index and
+    // index + 1 <= len(xs).
+    let lower = index.neg()?;
+    bounds.push(bf_le(lower));
+    let upper = index.add_const(1)?.sub(&list.len)?;
+    bounds.push(bf_le(upper));
+    Some(())
 }
 
 /// If `dividend` is an exact constant multiple of a non-constant `divisor`
@@ -3008,7 +3145,7 @@ impl<'a> ExecCtx<'a> {
             let assumptions = with_assumption_bounds(&self.requires_assumptions, &entry_bounds);
             let axioms = self.fresh.axioms_bf();
             for bf in &entry_invariants {
-                match check_valid(&assumptions, &state.path, bf, &axioms) {
+                match check_valid(&assumptions, &state.path, bf, &axioms, &self.fresh) {
                     CheckResult::Proved => {}
                     CheckResult::Failed => {
                         entry_causes.insert(UnknownCause::LoopInvariant);
@@ -3139,7 +3276,8 @@ impl<'a> ExecCtx<'a> {
                         let assumptions =
                             with_assumption_bounds(&self.requires_assumptions, &invariant_bounds);
                         let axioms = self.fresh.axioms_bf();
-                        match check_valid(&assumptions, &end_state.path, &bf, &axioms) {
+                        match check_valid(&assumptions, &end_state.path, &bf, &axioms, &self.fresh)
+                        {
                             CheckResult::Proved => {}
                             CheckResult::Failed => {
                                 loop_ok = false;
@@ -3179,7 +3317,13 @@ impl<'a> ExecCtx<'a> {
                         let assumptions =
                             with_assumption_bounds(&self.requires_assumptions, &invariant_bounds);
                         let axioms = self.fresh.axioms_bf();
-                        match check_valid(&assumptions, &break_state.path, &bf, &axioms) {
+                        match check_valid(
+                            &assumptions,
+                            &break_state.path,
+                            &bf,
+                            &axioms,
+                            &self.fresh,
+                        ) {
                             CheckResult::Proved => {}
                             CheckResult::Failed => {
                                 break_ok = false;
@@ -3440,7 +3584,7 @@ fn analyze_function<'a>(function: &'a Function, defs: TypeDefs<'a>) -> FunctionA
                 Some(Sym::Bool(bf)) => {
                     let assumptions = with_assumption_bounds(&ctx.requires_assumptions, &bounds);
                     let axioms = ctx.fresh.axioms_bf();
-                    match check_valid(&assumptions, &state.path, &bf, &axioms) {
+                    match check_valid(&assumptions, &state.path, &bf, &axioms, &ctx.fresh) {
                         CheckResult::Proved => {}
                         CheckResult::Failed => failed = true,
                         CheckResult::Unknown(cause) => {
@@ -3494,7 +3638,7 @@ enum CheckResult {
     Unknown(UnknownCause),
 }
 
-fn check_valid(assumptions: &BF, path: &BF, goal: &BF, axioms: &BF) -> CheckResult {
+fn check_valid(assumptions: &BF, path: &BF, goal: &BF, axioms: &BF, fresh: &Fresh) -> CheckResult {
     let input = bf_and(vec![
         assumptions.clone(),
         path.clone(),
@@ -3508,6 +3652,12 @@ fn check_valid(assumptions: &BF, path: &BF, goal: &BF, axioms: &BF) -> CheckResu
         // proven failure and must be reported unknown (D082).
         SatResult::Sat if bf_has_opaque(&input) => {
             CheckResult::Unknown(UnknownCause::OpaqueStringContent)
+        }
+        // A symbolic-index element is an arbitrary abstraction of a runtime
+        // element; a counterexample depending on it is not a proven failure
+        // (D141).
+        SatResult::Sat if fresh.symbolic_index_depends(&[assumptions, path, goal, axioms]) => {
+            CheckResult::Unknown(UnknownCause::OutOfFragment)
         }
         SatResult::Sat => CheckResult::Failed,
         SatResult::Unknown(cause) => CheckResult::Unknown(cause),
@@ -4526,6 +4676,32 @@ mod tests {
             unknown.provenance.unknown_causes,
             vec![UnknownCause::OutOfFragment]
         );
+    }
+
+    #[test]
+    fn models_symbolic_list_indices_with_tainted_counterexample_fallback() {
+        let report = report_for(
+            "def alias(xs: List[Int], i: Int) -> Bool:\n    ensures xs[i] == xs[i]\n    return True\n\ndef bounds(xs: List[Int], i: Int) -> Bool:\n    ensures len(xs) >= 1\n    x = xs[i]\n    return True\n\ndef arbitrary(xs: List[Int], i: Int) -> Int:\n    ensures result >= 0\n    return xs[i]\n\ndef distinct(xs: List[Int], i: Int, j: Int) -> Bool:\n    ensures xs[i] == xs[j]\n    return True\n\ndef main():\n    return\n",
+        );
+        for function in ["alias", "bounds"] {
+            assert_eq!(
+                clause(&report, function).verdict,
+                Verdict::Proved,
+                "{function} should prove"
+            );
+        }
+        for function in ["arbitrary", "distinct"] {
+            let clause = clause(&report, function);
+            assert_eq!(
+                clause.verdict,
+                Verdict::Unknown,
+                "{function} should be unknown"
+            );
+            assert_eq!(
+                clause.provenance.unknown_causes,
+                vec![UnknownCause::OutOfFragment]
+            );
+        }
     }
 
     #[test]

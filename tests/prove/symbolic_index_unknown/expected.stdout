@@ -1,0 +1,6 @@
+arbitrary_value: ensures `result >= 0`: unknown
+distinct_indices: ensures `xs[i] == xs[j]`: unknown
+symbolic_write: ensures `len(xs) >= 1`: unknown
+write_then_symbolic: ensures `result == 5`: unknown
+literal_symbolic: ensures `result == 1`: proved
+summary: 1 proved, 0 failed, 4 unknown

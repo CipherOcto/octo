@@ -1,0 +1,36 @@
+def alias(xs: List[Int], i: Int) -> Bool:
+    ensures xs[i] == xs[i]
+    return True
+
+def bounds_follow(xs: List[Int], i: Int) -> Int:
+    ensures i >= 0 and i < len(xs)
+    return xs[i]
+
+def len_after_read(xs: List[Int], i: Int) -> Bool:
+    ensures len(xs) >= 1
+    x = xs[i]
+    return True
+
+def nested_len(xs: List[Str], i: Int) -> Bool:
+    ensures len(xs[i]) >= 0
+    return True
+
+def refined_indices(xs: List[Int], i: Int, j: Int) -> Bool:
+    requires i == 0 and j == 0
+    ensures xs[i] == xs[j]
+    return True
+
+def field_symbolic(xs: List[Hold], i: Int) -> Int:
+    ensures len(xs[i].items) >= 0
+    return 0
+
+struct Hold:
+    items: List[Int]
+
+def main():
+    print(alias([1, 2], 0))
+    print(bounds_follow([1, 2], 0))
+    print(len_after_read([1, 2], 0))
+    print(nested_len(["a"], 0))
+    print(refined_indices([1, 2], 0, 0))
+    print(field_symbolic([Hold([1])], 0))

@@ -683,15 +683,21 @@ def main():
   giving quotient `k` and remainder `0` on non-trapping paths where `d` is
   nonzero; single-variable constant equalities implied by `requires`, an
   `if`/`else` branch, or an `assert` substitute that constant into later
-  environment expressions and path conditions (D140). Loops
-  without invariants, calls, non-linear multiplication, other variable or
-  zero `/`/`%` divisors (D066/D077/D140), unknown-content string equality beyond
+  environment expressions and path conditions (D140). A symbolic read of a
+  modeled parameter-backed list with an element shape adds the non-trapping
+  bounds `0 <= index` and `index + 1 <= len(list)` to the path and uses a
+  deterministic arbitrary element symbol keyed by list identity and index
+  expression, so repeated identical reads alias; a counterexample that depends
+  on such an arbitrary element is reported `unknown` rather than `failed`
+  (D141). Loops without invariants, calls, non-linear multiplication, other
+  variable or zero `/`/`%` divisors (D066/D077/D140), unknown-content string
+  equality beyond
   D082/D086/D088/D089/D090/D091/D092/D093/D094
   length/origin/congruence/cancellation/empty-literal reasoning, symbolic list
-  indexing, and paths outside the D075 path bounds (or unmodeled out-of-range
-  indices) are out of fragment and yield `unknown`; obligations beyond the
-  solver's expansion/node limits or needing reasoning beyond single-row
-  integer cuts also stay `unknown` (D077/D078).
+  places/writes, literal-backed symbolic reads, and paths outside the D075
+  path bounds (or unmodeled out-of-range indices) are out of fragment and yield
+  `unknown`; obligations beyond the solver's expansion/node limits or needing
+  reasoning beyond single-row integer cuts also stay `unknown` (D077/D078).
   The solver is in-tree
   and deterministic (exact rational Fourier–Motzkin elimination plus
   branch-and-bound integer search with `i64` variable bounds, checked `i128`

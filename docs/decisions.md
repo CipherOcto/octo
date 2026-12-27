@@ -6675,3 +6675,56 @@ Solution implemented in the driver/compiler:
   `git diff --check`, `snake-dev audit`, `snake-dev counts --check`,
   `snake-dev refresh --check`, `cargo test --workspace`, and
   `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).
+
+## D141 — Proof-lite bounded symbolic list-index reads — 2026-12-26 — accepted
+
+- **Slice scope:** second Epic 9 S2 slice. Proof-lite now models symbolic
+  reads of modeled parameter-backed lists with an element shape under
+  non-trapping bounds, exposes deterministic alias behavior for repeated
+  identical indices, and conservatively turns abstraction-dependent
+  counterexamples into `unknown` instead of `failed`. No CLI/report format
+  change, no language/runtime/codegen change, and no symbolic place/write
+  modeling.
+- **Read semantics and bounds:** for a modeled list with no literal items but
+  with an element shape and a single-tagged-variable length, a non-constant
+  index expression evaluates to a deterministic arbitrary element symbol
+  keyed by `(list identity, index Lin)` and adds the non-trapping path bounds
+  `0 <= index` and `index + 1 <= len(list)`. Repeated reads with the same list
+  identity and index expression return the same element symbol; nested list
+  elements allocate fresh deterministic symbols by shape. Constant indices
+  keep the existing D061/D075 path-symbol modeling, and symbolic list writes
+  or place chains continue to havoc the root and report `unknown`.
+- **Soundness discipline:** the arbitrary element is an over-approximation:
+  proofs that hold for the arbitrary symbol hold on all non-trapping
+  executions, so `proved` is sound. A satisfying counterexample that depends
+  on variables introduced by these arbitrary element symbols is reported
+  `unknown` (`OutOfFragment`) rather than `failed`, avoiding false failures
+  from index aliasing that the fragment cannot resolve (for example
+  `xs[i] == xs[j]` without a constant index refinement).
+- **Implementation:** `crates/compiler/src/prove.rs` adds `Lin` ordering,
+  `list_symbolic_base`, `list_symbolic_index_bounds`, `Fresh::fresh_for_shape`,
+  symbolic-element cache/taint tracking, variable collectors for `Lin`/`BF`/
+  `Sym`, symbolic-index handling in `eval_expr` `Index`, and a taint-aware
+  `check_valid` fallback. Added unit test
+  `models_symbolic_list_indices_with_tainted_counterexample_fallback`, new
+  prove fixtures `symbolic_index_proved` (alias, bounds, length after read,
+  nested string length, refined constant indices, field list length) and
+  `symbolic_index_unknown` (arbitrary value, distinct indices, symbolic write,
+  write-then-symbolic read, literal control), and updated existing fixtures
+  whose symbolic-index obligations now prove (`len_nonneg_unknown`,
+  `elem_len_unknown`, `bounds_unknown`, `list_param_enum_unknown`). Derived
+  counts: 148 compiler unit tests, 166 UI cases, 52 run cases, 65 oracle cases,
+  38 trace cases, 115 prove cases, 32 wasm C exports.
+- **Canonical docs:** `docs/design.md` records bounded symbolic list-index
+  read semantics, path bounds, alias keys, and the conservative `unknown`
+  fallback while keeping symbolic places/writes and literal-backed symbolic
+  reads out of fragment; `docs/forward-design.md` updates Epic 9 current state
+  and S2 staging; `docs/plan.md` adds the D141 milestone row and range;
+  `docs/handover.md` updates current state, suite version, proof-lite
+  pitfalls, next-slice wording, and counts block; `AGENTS.md` records the
+  invariant/status; `README.md` updates the decision range;
+  `crates/devtool/tests/devtool.rs` updates count expectations.
+- **Verification (measured 2026-12-26):** `cargo fmt --all -- --check`,
+  `git diff --check`, `snake-dev audit`, `snake-dev counts --check`,
+  `snake-dev refresh --check`, `cargo test --workspace`, and
+  `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).

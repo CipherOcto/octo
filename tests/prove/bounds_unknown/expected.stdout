@@ -1,5 +1,5 @@
-symbolic_index: ensures `len(xs) >= 1`: unknown
+symbolic_index: ensures `len(xs) >= 1`: proved
 symbolic_place: ensures `len(xs) >= 1`: unknown
 large_index: ensures `len(xs) >= 5001`: unknown
 literal_out_of_bounds: ensures `result == 1`: unknown
-summary: 0 proved, 0 failed, 4 unknown
+summary: 1 proved, 0 failed, 3 unknown

@@ -1,0 +1,7 @@
+alias: ensures `xs[i] == xs[i]`: proved
+bounds_follow: ensures `i >= 0 and i < len(xs)`: proved
+len_after_read: ensures `len(xs) >= 1`: proved
+nested_len: ensures `len(xs[i]) >= 0`: proved
+refined_indices: ensures `xs[i] == xs[j]`: proved
+field_symbolic: ensures `len(xs[i].items) >= 0`: proved
+summary: 6 proved, 0 failed, 0 unknown

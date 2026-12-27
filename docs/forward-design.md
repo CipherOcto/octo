@@ -880,10 +880,12 @@ fragment, DNF/DPLL handling, string-origin boundary conflicts, contract checks,
 runtime-check stripping only via explicit `--strip-checks` modes (D032/D096/
 D098/D099 and earlier proof decisions), and internal clause provenance with
 deterministic budget/unknown causes while the user-facing report format stays
-unchanged (D139), plus variable-divisor proportional identities and single-
-variable constant path refinement (D140). Recorded gaps include symbolic-index/
-deeper paths, other variable/zero divisors, user-call effects, some enum
-equality/discriminant reasoning, and other explicit out-of-fragment cases.
+unchanged (D139), variable-divisor proportional identities and single-
+variable constant path refinement (D140), and bounded symbolic list-index
+reads with conservative abstraction fallback (D141). Recorded gaps include
+symbolic list places/writes, deeper paths, other variable/zero divisors,
+user-call effects, some enum equality/discriminant reasoning, and other
+explicit out-of-fragment cases.
 
 ### Goals
 
@@ -983,13 +985,14 @@ is optional and cannot hide diagnostics. Every new fragment rule needs:
   rule/fragment attribution, cap reasons, stable repeat outputs. Exit: prove
   report snapshots unchanged unless intentionally decided; budget/repeat unit
   tests.
-- **S2 — path/place/index and divisor precision (D140 first slice).**
+- **S2 — path/place/index and divisor precision (D140/D141 slices).**
   Symbolic index/length constraints, deeper places, nonzero divisor proofs
   with branch fallback. D140 adds exact constant-multiple variable-divisor
-  identities and equality refinement into constants; remaining symbolic
-  index/place precision stays open. Exit: new positive/negative prove
-  fixtures, interpreter/native trap parity, no regressions in existing
-  verdicts.
+  identities and equality refinement into constants; D141 adds bounded
+  symbolic list-index reads with non-trapping bounds, alias keys, and
+  tainted-counterexample fallback. Remaining symbolic place/write precision
+  stays open. Exit: new positive/negative prove fixtures, interpreter/native
+  trap parity, no regressions in existing verdicts.
 - **S3 — enum/discriminant/equality refinement.** Conservative tag modeling and
   equality implications with negatives. Exit: prove fixtures plus differential
   runtime cases; unknown cases stay unknown.

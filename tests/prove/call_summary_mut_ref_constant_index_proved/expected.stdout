@@ -1,0 +1,8 @@
+after_const_index: ensures `result == 5`: proved
+after_const_index_literal: ensures `result == 5`: proved
+after_const_index_expr: ensures `result == 5`: proved
+after_bag_const: ensures `result == 5`: proved
+after_bag_literal: ensures `result == 5`: proved
+after_nested_const: ensures `result == 7`: proved
+after_nested_literal: ensures `result == 7`: proved
+summary: 7 proved, 0 failed, 0 unknown

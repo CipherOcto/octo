@@ -1,0 +1,23 @@
+def set_at(xs: mut ref List[Int], i: Int):
+    xs[i] = 5
+
+def after_nonconst_literal(i: Int) -> Int:
+    ensures result == 5
+    xs = [1, 2]
+    set_at(xs, i)
+    return xs[0]
+
+def after_const_out_of_range() -> Int:
+    ensures result == 1
+    xs = [1, 2]
+    set_at(xs, 5)
+    return xs[0]
+
+def after_negative_index() -> Int:
+    ensures result == 1
+    xs = [1, 2]
+    set_at(xs, 0 - 1)
+    return xs[0]
+
+def main():
+    return

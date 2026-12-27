@@ -10,10 +10,10 @@ def after_const_then_sym(xs: List[Int], i: Int, v: Int) -> Int:
     set_sym(xs, i, v)
     return xs[0]
 
-def after_literal_symbolic(v: Int) -> Int:
+def after_literal_symbolic(i: Int, v: Int) -> Int:
     ensures result == 0
     xs = [0, 0]
-    set_sym(xs, 0, v)
+    set_sym(xs, i, v)
     return xs[0]
 
 def after_conflicting_keys(xs: List[Int], i: Int, j: Int) -> Int:

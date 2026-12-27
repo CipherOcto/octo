@@ -1,0 +1,4 @@
+after_nonconst_literal: ensures `result == 5`: unknown
+after_const_out_of_range: ensures `result == 1`: unknown
+after_negative_index: ensures `result == 1`: unknown
+summary: 0 proved, 0 failed, 3 unknown

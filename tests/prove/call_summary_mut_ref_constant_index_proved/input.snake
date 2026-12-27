@@ -1,0 +1,53 @@
+struct Bag:
+    items: List[Int]
+
+def set_at(xs: mut ref List[Int], i: Int):
+    xs[i] = 5
+
+def after_const_index(xs: List[Int]) -> Int:
+    ensures result == 5
+    set_at(xs, 0)
+    return xs[0]
+
+def after_const_index_literal() -> Int:
+    ensures result == 5
+    xs = [1, 2]
+    set_at(xs, 0)
+    return xs[0]
+
+def after_const_index_expr(xs: List[Int], n: Int) -> Int:
+    ensures result == 5
+    set_at(xs, n - n)
+    return xs[0]
+
+def Bag.set_at(self: mut ref Bag, i: Int):
+    self.items[i] = 5
+
+def after_bag_const(b: Bag) -> Int:
+    ensures result == 5
+    r = b
+    r.set_at(0)
+    return r.items[0]
+
+def after_bag_literal() -> Int:
+    ensures result == 5
+    b = Bag([1, 2])
+    b.set_at(1)
+    return b.items[1]
+
+def set_nested_at(xs: mut ref List[List[Int]], i: Int):
+    xs[0][i] = 7
+
+def after_nested_const(xs: List[List[Int]]) -> Int:
+    ensures result == 7
+    set_nested_at(xs, 1)
+    return xs[0][1]
+
+def after_nested_literal() -> Int:
+    ensures result == 7
+    xs = [[1, 2]]
+    set_nested_at(xs, 1)
+    return xs[0][1]
+
+def main():
+    return

@@ -4,10 +4,10 @@ struct Bag:
 def Bag.set_at(self: mut ref Bag, i: Int):
     self.items[i] = 5
 
-def after_set_at_literal() -> Int:
+def after_set_at_literal(i: Int) -> Int:
     ensures result == 5
     c = Bag([1, 2])
-    c.set_at(0)
+    c.set_at(i)
     return c.items[0]
 
 def main():

@@ -909,7 +909,8 @@ list bases (D161), and literal-backed caller list/struct path resolution for
 element/field copies including nested lists, strings, and Bool elements (D162),
 and value/immutable-`ref`-parameter struct field/list-field resolution against
 symbolic or literal caller arguments (D163), and literal value-list argument
-elements/fields and container copies (D164). Recorded gaps
+elements/fields and container copies (D164), and constant-instantiated
+symbolic-index list write transfer (D165). Recorded gaps
 include unmodeled symbolic list places/writes (including conflicting symbolic
 keys and constant-plus-symbolic composition), deeper paths, other variable/zero
 divisors, unmapped string-origin effects/complex symbolic list
@@ -1088,7 +1089,11 @@ is optional and cannot hide diagnostics. Every new fragment rule needs:
   caller argument structs while keeping enum value parameters unknown; D164
   resolves literal value-list parameter elements/fields and container copies
   through modeled literal items (struct/string/nested-list elements) while
-  keeping out-of-range literal value-list indices unknown.
+  keeping out-of-range literal value-list indices unknown; D165 converts a
+  single symbolic-index write whose instantiated index is a constant
+  non-negative value into an ordinary constant write on literal or
+  parameter-backed list targets, keeping non-constant literal symbolic writes,
+  out-of-range constants, and negative constants unknown.
   Loop-invariant and
   interface-backed/effectful summaries remain open. Exit: summary assumption fixtures,
   cyclic/unknown fallbacks, invariant base/step fixtures, docs updated,

@@ -7828,3 +7828,44 @@ Solution implemented in the driver/compiler:
   `git diff --check`, `snake-dev audit`, `snake-dev counts --check`,
   `snake-dev refresh --check`, `cargo test --workspace`, and
   `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).
+
+## D165 — Proof-lite constant-instantiated symbolic-index writes — 2026-12-27 — accepted
+
+- **Slice scope:** Epic 9 S2/S4 continuation resolving single symbolic-index
+  mut-ref list write templates when caller substitution makes the index a
+  constant. Constant-index writes through symbolic-index callee parameters now
+  transfer onto parameter-backed, literal, struct-field, nested-list, and
+  value-list-replacement target lists, including constant-folding expressions
+  such as `n - n`; non-constant literal symbolic writes, out-of-range constants,
+  and negative constants stay `unknown`. No CLI, report-format, language,
+  runtime, or codegen change.
+- **Substitution and soundness:** after instantiation, a single symbolic write
+  with a constant non-negative index becomes an ordinary constant write:
+  literal items update their existing slot (failing closed when out of range),
+  and parameter-backed lists insert into the constant `writes` map. Nested
+  value instantiation converts constant symbolic keys into `writes` too and
+  rejects conflicting constant/symbolic keys; non-constant indices retain the
+  existing D154 pristine-list symbolic-write rules and reject literal lists.
+- **Implementation:** `crates/compiler/src/prove.rs` adds
+  `apply_constant_list_write`, accepts template symbolic writes in
+  `literal_list_base`, handles constant symbolic writes in
+  `instantiate_literal_list`, `instantiate_list_template`, and
+  `instantiate_list_value`, adds unit test
+  `resolves_constant_instantiated_symbolic_writes`, adds prove fixtures
+  `call_summary_mut_ref_constant_index_proved` and
+  `call_summary_mut_ref_constant_index_unknown`, and updates the existing
+  `field_path_unknown`, `literal_unknown`, and `list_unknown` fixtures so
+  literal non-constant-index negative cases remain unknown. Derived counts:
+  168 compiler unit tests, 166 UI cases, 52 run cases, 66 oracle cases, 38
+  trace cases, 157 prove cases, 32 wasm C exports.
+- **Canonical docs:** `docs/design.md` records constant-instantiated
+  symbolic-index writes and fallbacks; `docs/forward-design.md` updates Epic 9
+  current state, gaps, and S2/S4 staging; `docs/plan.md` adds the D165
+  milestone row and range; `docs/handover.md` updates current state, suite
+  version, proof-lite pitfalls, next-slice wording, and counts block;
+  `AGENTS.md` records the invariant/status; `README.md` updates the decision
+  range; `crates/devtool/tests/devtool.rs` updates count expectations.
+- **Verification (measured 2026-12-27):** `cargo fmt --all -- --check`,
+  `git diff --check`, `snake-dev audit`, `snake-dev counts --check`,
+  `snake-dev refresh --check`, `cargo test --workspace`, and
+  `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).

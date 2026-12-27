@@ -2554,10 +2554,23 @@ fn literal_list_base<'a>(
     if base.items.is_none() || base.symbolic_havoc || !base.symbolic_writes.is_empty() {
         return Ok(None);
     }
-    if list.symbolic_havoc || !list.symbolic_writes.is_empty() {
-        return Err(());
-    }
     Ok(Some(base))
+}
+
+/// Apply one constant-index write to a modeled list, updating literal items
+/// or the constant writes map (D165).
+fn apply_constant_list_write(list: &ListVal, index: usize, value: Sym) -> Option<Sym> {
+    if list.symbolic_havoc || !list.symbolic_writes.is_empty() {
+        return None;
+    }
+    let mut out = list.clone();
+    if let Some(items) = &mut out.items {
+        let slot = items.get_mut(index)?;
+        *slot = Some(value);
+    } else {
+        out.writes.insert(index, value);
+    }
+    Some(Sym::List(out))
 }
 
 /// Apply a template list value whose path identity resolves to a literal
@@ -2573,6 +2586,29 @@ fn instantiate_literal_list(
         return Ok(None);
     };
     let mut out = base.clone();
+    if !list.symbolic_writes.is_empty() {
+        if list.symbolic_havoc || !list.writes.is_empty() || list.symbolic_writes.len() != 1 {
+            return Err(());
+        }
+        let (template_index, template_value) = list.symbolic_writes.iter().next().ok_or(())?;
+        let index = instantiate_lin(template_index, int_sub).ok_or(())?;
+        let value =
+            instantiate_new_sym(template_value, int_sub, bool_sub, str_sub, sym_sub).ok_or(())?;
+        let Some(constant) = index.constant_value() else {
+            return Err(());
+        };
+        if constant < 0 {
+            return Err(());
+        }
+        let index = usize::try_from(constant).map_err(|_| ())?;
+        let items = out.items.as_mut().ok_or(())?;
+        let slot = items.get_mut(index).ok_or(())?;
+        *slot = Some(value);
+        return Ok(Some(Sym::List(out)));
+    }
+    if list.symbolic_havoc {
+        return Err(());
+    }
     for (&index, value) in &list.writes {
         let new_value = instantiate_new_sym(value, int_sub, bool_sub, str_sub, sym_sub).ok_or(())?;
         let items = out.items.as_mut().ok_or(())?;
@@ -2615,17 +2651,25 @@ fn instantiate_list_template(
     if !template.symbolic_writes.is_empty() {
         // D154: a single exact symbolic-index write transfers only onto a
         // pristine parameter-backed caller list, including an update of the
-        // same already-tracked symbolic key (D142). Constant writes, literal
-        // callers, or conflicting symbolic keys fall back to unknown.
+        // same already-tracked symbolic key (D142). D165: when substitution
+        // makes the index constant, it becomes an ordinary constant write on a
+        // pristine caller list (literal or parameter-backed).
         if !template.writes.is_empty() || template.symbolic_writes.len() != 1 {
             return None;
         }
         let (template_index, template_value) = template.symbolic_writes.iter().next()?;
+        let index = instantiate_lin(template_index, int_sub)?;
+        let value = instantiate_new_sym(template_value, int_sub, bool_sub, str_sub, sym_sub)?;
+        if let Some(constant) = index.constant_value() {
+            if constant < 0 {
+                return None;
+            }
+            let index = usize::try_from(constant).ok()?;
+            return apply_constant_list_write(clist, index, value);
+        }
         if clist.items.is_some() || !clist.writes.is_empty() || clist.symbolic_havoc {
             return None;
         }
-        let index = instantiate_lin(template_index, int_sub)?;
-        let value = instantiate_new_sym(template_value, int_sub, bool_sub, str_sub, sym_sub)?;
         let mut out = clist.clone();
         if out.symbolic_writes.is_empty()
             || (out.symbolic_writes.len() == 1 && out.symbolic_writes.contains_key(&index))
@@ -2681,7 +2725,16 @@ fn instantiate_list_value(
     for (index, value) in &list.symbolic_writes {
         let index = instantiate_lin(index, int_sub)?;
         let value = instantiate_new_sym(value, int_sub, bool_sub, str_sub, sym_sub)?;
-        if symbolic_writes.insert(index, value).is_some() {
+        if let Some(constant) = index.constant_value() {
+            if constant < 0 {
+                return None;
+            }
+            let slot = usize::try_from(constant).ok()?;
+            if writes.contains_key(&slot) {
+                return None;
+            }
+            writes.insert(slot, value);
+        } else if symbolic_writes.insert(index, value).is_some() {
             return None;
         }
     }
@@ -6939,6 +6992,44 @@ mod tests {
     }
 
     #[test]
+    fn resolves_constant_instantiated_symbolic_writes() {
+        let report = report_for(
+            "struct Bag:\n    items: List[Int]\n\ndef set_at(xs: mut ref List[Int], i: Int):\n    xs[i] = 5\n\ndef after_const_index(xs: List[Int]) -> Int:\n    ensures result == 5\n    set_at(xs, 0)\n    return xs[0]\n\ndef after_const_index_literal() -> Int:\n    ensures result == 5\n    xs = [1, 2]\n    set_at(xs, 0)\n    return xs[0]\n\ndef after_const_index_expr(xs: List[Int], n: Int) -> Int:\n    ensures result == 5\n    set_at(xs, n - n)\n    return xs[0]\n\ndef Bag.set_at(self: mut ref Bag, i: Int):\n    self.items[i] = 5\n\ndef after_bag_const(b: Bag) -> Int:\n    ensures result == 5\n    r = b\n    r.set_at(0)\n    return r.items[0]\n\ndef after_bag_literal() -> Int:\n    ensures result == 5\n    b = Bag([1, 2])\n    b.set_at(1)\n    return b.items[1]\n\ndef set_nested_at(xs: mut ref List[List[Int]], i: Int):\n    xs[0][i] = 7\n\ndef after_nested_const(xs: List[List[Int]]) -> Int:\n    ensures result == 7\n    set_nested_at(xs, 1)\n    return xs[0][1]\n\ndef after_nested_literal() -> Int:\n    ensures result == 7\n    xs = [[1, 2]]\n    set_nested_at(xs, 1)\n    return xs[0][1]\n\ndef after_nonconst_literal(i: Int) -> Int:\n    ensures result == 5\n    xs = [1, 2]\n    set_at(xs, i)\n    return xs[0]\n\ndef after_const_out_of_range() -> Int:\n    ensures result == 1\n    xs = [1, 2]\n    set_at(xs, 5)\n    return xs[0]\n\ndef after_negative_index() -> Int:\n    ensures result == 1\n    xs = [1, 2]\n    set_at(xs, 0 - 1)\n    return xs[0]\n\ndef main():\n    return\n",
+        );
+        for function in [
+            "after_const_index",
+            "after_const_index_literal",
+            "after_const_index_expr",
+            "after_bag_const",
+            "after_bag_literal",
+            "after_nested_const",
+            "after_nested_literal",
+        ] {
+            assert_eq!(
+                clause(&report, function).verdict,
+                Verdict::Proved,
+                "{function} should prove"
+            );
+        }
+        for function in [
+            "after_nonconst_literal",
+            "after_const_out_of_range",
+            "after_negative_index",
+        ] {
+            let clause = clause(&report, function);
+            assert_eq!(
+                clause.verdict,
+                Verdict::Unknown,
+                "{function} should stay unknown"
+            );
+            assert_eq!(
+                clause.provenance.unknown_causes,
+                vec![UnknownCause::OutOfFragment]
+            );
+        }
+    }
+
+    #[test]
     fn substitutes_literal_value_list_arguments() {
         let report = report_for(
             "struct Point:\n    x: Int\n    y: Int\n\ndef copy_first(xs: mut ref List[Int], ys: List[Int]):\n    xs[0] = ys[1]\n\ndef after_literal_value_arg() -> Int:\n    ensures result == 2\n    xs = [9, 8]\n    ys = [1, 2]\n    copy_first(xs, ys)\n    return xs[0]\n\ndef replace(xs: mut ref List[Int], ys: List[Int]):\n    xs = ys\n\ndef after_literal_replace() -> Bool:\n    ensures result == True\n    xs = [9]\n    ys = [1, 2]\n    replace(xs, ys)\n    return len(xs) == 2 and xs[1] == 2\n\ndef copy_point_x(xs: mut ref List[Int], ps: List[Point]):\n    xs[0] = ps[1].x\n\ndef after_literal_point_list() -> Int:\n    ensures result == 3\n    xs = [0]\n    ps = [Point(1, 2), Point(3, 4)]\n    copy_point_x(xs, ps)\n    return xs[0]\n\ndef copy_texts(xs: mut ref List[Str], ys: List[Str]):\n    xs[0] = ys[1].clone()\n\ndef after_literal_text_list() -> Bool:\n    ensures result == True\n    xs = [\"x\"]\n    ys = [\"a\", \"b\"]\n    copy_texts(xs, ys)\n    return xs[0] == \"b\"\n\ndef copy_nested(xs: mut ref List[Int], ys: List[List[Int]]):\n    xs[0] = ys[0][1]\n\ndef after_literal_nested_list() -> Int:\n    ensures result == 6\n    xs = [0]\n    ys = [[5, 6], [7, 8]]\n    copy_nested(xs, ys)\n    return xs[0]\n\ndef out_of_range(xs: mut ref List[Int], ys: List[Int]):\n    xs[0] = ys[5]\n\ndef after_literal_out_of_range() -> Int:\n    ensures result == 0\n    xs = [0]\n    ys = [1, 2]\n    out_of_range(xs, ys)\n    return xs[0]\n\ndef main():\n    return\n",
@@ -6997,7 +7088,7 @@ mod tests {
     #[test]
     fn substitutes_literal_caller_paths() {
         let report = report_for(
-            "struct Point:\n    x: Int\n    y: Int\n\nstruct Bag:\n    items: List[Int]\n\nstruct Names:\n    texts: List[Str]\n\ndef copy_elem(xs: mut ref List[Int]):\n    xs[0] = xs[1]\n\ndef after_literal_list() -> Int:\n    ensures result == 2\n    xs = [1, 2]\n    copy_elem(xs)\n    return xs[0]\n\ndef copy_text(xs: mut ref List[Str]):\n    xs[0] = xs[1].clone()\n\ndef after_literal_str() -> Bool:\n    ensures result == True\n    xs = [\"a\", \"b\"]\n    copy_text(xs)\n    return xs[0] == \"b\"\n\ndef copy_bools(xs: mut ref List[Bool]):\n    xs[0] = xs[1]\n\ndef after_literal_bool() -> Bool:\n    ensures result == False\n    xs = [True, False]\n    copy_bools(xs)\n    return xs[0]\n\ndef copy_point_xs(xs: mut ref List[Point]):\n    xs[0] = Point(xs[1].x, xs[1].y)\n\ndef after_literal_point() -> Int:\n    ensures result == 3\n    xs = [Point(1, 2), Point(3, 4)]\n    copy_point_xs(xs)\n    return xs[0].x\n\ndef Bag.copy_elem(self: mut ref Bag):\n    self.items[0] = self.items[1]\n\ndef after_literal_bag() -> Int:\n    ensures result == 2\n    c = Bag([1, 2])\n    c.copy_elem()\n    return c.items[0]\n\ndef Names.copy_text(self: mut ref Names):\n    self.texts[0] = self.texts[1].clone()\n\ndef after_literal_names() -> Bool:\n    ensures result == True\n    n = Names([\"a\", \"b\"])\n    n.copy_text()\n    return n.texts[0] == \"b\"\n\ndef set_at(xs: mut ref List[Int], i: Int):\n    xs[i] = 5\n\ndef after_literal_symbolic() -> Int:\n    ensures result == 5\n    xs = [1, 2]\n    set_at(xs, 0)\n    return xs[0]\n\ndef after_literal_out_of_range() -> Int:\n    ensures result == 0\n    xs = [1]\n    copy_elem(xs)\n    return xs[0]\n\ndef main():\n    return\n",
+            "struct Point:\n    x: Int\n    y: Int\n\nstruct Bag:\n    items: List[Int]\n\nstruct Names:\n    texts: List[Str]\n\ndef copy_elem(xs: mut ref List[Int]):\n    xs[0] = xs[1]\n\ndef after_literal_list() -> Int:\n    ensures result == 2\n    xs = [1, 2]\n    copy_elem(xs)\n    return xs[0]\n\ndef copy_text(xs: mut ref List[Str]):\n    xs[0] = xs[1].clone()\n\ndef after_literal_str() -> Bool:\n    ensures result == True\n    xs = [\"a\", \"b\"]\n    copy_text(xs)\n    return xs[0] == \"b\"\n\ndef copy_bools(xs: mut ref List[Bool]):\n    xs[0] = xs[1]\n\ndef after_literal_bool() -> Bool:\n    ensures result == False\n    xs = [True, False]\n    copy_bools(xs)\n    return xs[0]\n\ndef copy_point_xs(xs: mut ref List[Point]):\n    xs[0] = Point(xs[1].x, xs[1].y)\n\ndef after_literal_point() -> Int:\n    ensures result == 3\n    xs = [Point(1, 2), Point(3, 4)]\n    copy_point_xs(xs)\n    return xs[0].x\n\ndef Bag.copy_elem(self: mut ref Bag):\n    self.items[0] = self.items[1]\n\ndef after_literal_bag() -> Int:\n    ensures result == 2\n    c = Bag([1, 2])\n    c.copy_elem()\n    return c.items[0]\n\ndef Names.copy_text(self: mut ref Names):\n    self.texts[0] = self.texts[1].clone()\n\ndef after_literal_names() -> Bool:\n    ensures result == True\n    n = Names([\"a\", \"b\"])\n    n.copy_text()\n    return n.texts[0] == \"b\"\n\ndef set_at(xs: mut ref List[Int], i: Int):\n    xs[i] = 5\n\ndef after_literal_symbolic(i: Int) -> Int:\n    ensures result == 5\n    xs = [1, 2]\n    set_at(xs, i)\n    return xs[0]\n\ndef after_literal_out_of_range() -> Int:\n    ensures result == 0\n    xs = [1]\n    copy_elem(xs)\n    return xs[0]\n\ndef main():\n    return\n",
         );
         for function in [
             "after_literal_list",

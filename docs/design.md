@@ -732,12 +732,14 @@ def main():
   parameter-backed caller lists (including updating the same already-tracked
   symbolic key), and parameter-backed string effects compose string lengths
   and structural origins for `mut ref Str` parameters and struct string fields
-  (including concatenation with literals and other string parameters), while
-  constant-write plus symbolic composition, symbolic writes onto literal
-  callers or conflicting keys, initial-element-dependent writes, unmapped
-  string-origin effects, branching/unknown effects, and unmodeled return
-  shapes or call arguments stay out of fragment
-  (D148/D149/D150/D151/D152/D153/D154/D155). Functions with unmodeled return shapes, unmodeled call arguments,
+  (including concatenation with literals and other string parameters), and
+  string parameters concatenations compose into list element writes, list
+  literal resets, and known enum payload templates, while constant-write plus
+  symbolic composition, symbolic writes onto literal callers or conflicting
+  keys, initial-element-dependent writes, unmapped string-origin effects,
+  branching/unknown effects, and unmodeled return shapes or call arguments stay
+  out of fragment
+  (D148/D149/D150/D151/D152/D153/D154/D155/D156). Functions with unmodeled return shapes, unmodeled call arguments,
   recursive/cyclic summary dependencies, and out-of-fragment calls stay out of
   fragment. Loops without invariants, unmodeled calls,
   non-linear multiplication, other variable or zero `/`/`%` divisors

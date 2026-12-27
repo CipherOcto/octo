@@ -1,0 +1,2 @@
+after_fresh_item: ensures `result == true`: unknown
+summary: 0 proved, 0 failed, 1 unknown

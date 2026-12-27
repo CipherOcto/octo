@@ -1,0 +1,13 @@
+def fresh_str() -> Str:
+    return "?"
+
+def set_item_fresh(xs: mut ref List[Str]):
+    xs[0] = fresh_str()
+
+def after_fresh_item(xs: List[Str]) -> Bool:
+    ensures result == True
+    set_item_fresh(xs)
+    return len(xs[0]) == len(xs[0])
+
+def main():
+    return

@@ -1,0 +1,5 @@
+after_set_item: ensures `result == true`: proved
+after_append_item: ensures `result == true`: proved
+after_reset_items: ensures `result == true`: proved
+after_box: ensures `result == true`: proved
+summary: 4 proved, 0 failed, 0 unknown

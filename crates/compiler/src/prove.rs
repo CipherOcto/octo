@@ -1739,7 +1739,7 @@ fn instantiate_template_sym(
             let mut fields = Vec::with_capacity(te.fields.len());
             for field in &te.fields {
                 fields.push(match field {
-                    Some(sym) => Some(instantiate_new_sym(sym, int_sub, bool_sub)?),
+                    Some(sym) => Some(instantiate_new_sym(sym, int_sub, bool_sub, str_sub)?),
                     None => None,
                 });
             }
@@ -1761,7 +1761,9 @@ fn instantiate_template_sym(
                 str_sub,
             )?))
         }
-        Sym::List(list) => instantiate_list_template(list, initial, caller, int_sub, bool_sub),
+        Sym::List(list) => {
+            instantiate_list_template(list, initial, caller, int_sub, bool_sub, str_sub)
+        }
     }
 }
 
@@ -1775,6 +1777,14 @@ fn instantiate_str_template(
     if template == initial {
         return Some(caller.clone());
     }
+    instantiate_str_value(template, int_sub, str_sub)
+}
+
+fn instantiate_str_value(
+    template: &StrVal,
+    int_sub: &BTreeMap<LinVar, Lin>,
+    str_sub: &BTreeMap<u64, StrOrigin>,
+) -> Option<StrVal> {
     if template.content.is_some() {
         if template.origin.is_some() || template.len.constant_value().is_none() {
             return None;
@@ -1829,9 +1839,10 @@ fn instantiate_list_template(
     caller: &Sym,
     int_sub: &BTreeMap<LinVar, Lin>,
     bool_sub: &BTreeMap<LinVar, BF>,
+    str_sub: &BTreeMap<u64, StrOrigin>,
 ) -> Option<Sym> {
     if template.items.is_some() {
-        return instantiate_static_list(template, int_sub, bool_sub);
+        return instantiate_static_list(template, int_sub, bool_sub, str_sub);
     }
     let (Sym::List(ilist), Sym::List(clist)) = (initial, caller) else {
         return None;
@@ -1852,7 +1863,7 @@ fn instantiate_list_template(
             return None;
         }
         let index = instantiate_lin(template_index, int_sub)?;
-        let value = instantiate_new_sym(template_value, int_sub, bool_sub)?;
+        let value = instantiate_new_sym(template_value, int_sub, bool_sub, str_sub)?;
         let mut out = clist.clone();
         if out.symbolic_writes.is_empty()
             || (out.symbolic_writes.len() == 1 && out.symbolic_writes.contains_key(&index))
@@ -1867,7 +1878,7 @@ fn instantiate_list_template(
     }
     let mut out = clist.clone();
     for (&index, value) in &template.writes {
-        let new_value = instantiate_new_sym(value, int_sub, bool_sub)?;
+        let new_value = instantiate_new_sym(value, int_sub, bool_sub, str_sub)?;
         if let Some(items) = &mut out.items {
             let slot = items.get_mut(index)?;
             *slot = Some(new_value);
@@ -1878,17 +1889,11 @@ fn instantiate_list_template(
     Some(Sym::List(out))
 }
 
-fn instantiate_static_str(value: &StrVal) -> Option<Sym> {
-    if value.origin.is_some() || value.content.is_none() || value.len.constant_value().is_none() {
-        return None;
-    }
-    Some(Sym::Str(value.clone()))
-}
-
 fn instantiate_static_list(
     list: &ListVal,
     int_sub: &BTreeMap<LinVar, Lin>,
     bool_sub: &BTreeMap<LinVar, BF>,
+    str_sub: &BTreeMap<u64, StrOrigin>,
 ) -> Option<Sym> {
     if !list.writes.is_empty() || !list.symbolic_writes.is_empty() || list.symbolic_havoc {
         return None;
@@ -1903,6 +1908,7 @@ fn instantiate_static_list(
             item.as_ref()?,
             int_sub,
             bool_sub,
+            str_sub,
         )?));
     }
     Some(Sym::List(ListVal {
@@ -1919,6 +1925,7 @@ fn instantiate_new_sym(
     template: &Sym,
     int_sub: &BTreeMap<LinVar, Lin>,
     bool_sub: &BTreeMap<LinVar, BF>,
+    str_sub: &BTreeMap<u64, StrOrigin>,
 ) -> Option<Sym> {
     match template {
         Sym::Int(lin) => Some(Sym::Int(instantiate_lin(lin, int_sub)?)),
@@ -1927,7 +1934,7 @@ fn instantiate_new_sym(
             let mut fields = Vec::with_capacity(ts.fields.len());
             for field in &ts.fields {
                 fields.push(match field {
-                    Some(sym) => Some(instantiate_new_sym(sym, int_sub, bool_sub)?),
+                    Some(sym) => Some(instantiate_new_sym(sym, int_sub, bool_sub, str_sub)?),
                     None => None,
                 });
             }
@@ -1941,7 +1948,7 @@ fn instantiate_new_sym(
             let mut fields = Vec::with_capacity(te.fields.len());
             for field in &te.fields {
                 fields.push(match field {
-                    Some(sym) => Some(instantiate_new_sym(sym, int_sub, bool_sub)?),
+                    Some(sym) => Some(instantiate_new_sym(sym, int_sub, bool_sub, str_sub)?),
                     None => None,
                 });
             }
@@ -1951,8 +1958,8 @@ fn instantiate_new_sym(
                 fields,
             }))
         }
-        Sym::Str(value) => instantiate_static_str(value),
-        Sym::List(list) => instantiate_static_list(list, int_sub, bool_sub),
+        Sym::Str(value) => Some(Sym::Str(instantiate_str_value(value, int_sub, str_sub)?)),
+        Sym::List(list) => instantiate_static_list(list, int_sub, bool_sub, str_sub),
     }
 }
 
@@ -5907,6 +5914,31 @@ mod tests {
                 vec![UnknownCause::OutOfFragment]
             );
         }
+    }
+
+    #[test]
+    fn summarizes_mut_ref_container_string_effects() {
+        let report = report_for(
+            "enum TextBox:\n    Text(Str)\n    Empty\n\ndef set_item(xs: mut ref List[Str], s: Str):\n    xs[0] = s\n\ndef after_set_item(xs: List[Str], s: Str) -> Bool:\n    ensures result == True\n    t = s.clone()\n    set_item(xs, s)\n    return xs[0] == t\n\ndef append_item(xs: mut ref List[Str], s: Str):\n    xs[0] = s + \"!\"\n\ndef after_append_item(xs: List[Str], s: Str) -> Bool:\n    ensures result == True\n    t = s.clone() + \"!\"\n    append_item(xs, s)\n    return xs[0] == t\n\ndef reset_items(xs: mut ref List[Str], s: Str):\n    xs = [s]\n\ndef after_reset_items(s: Str) -> Bool:\n    ensures result == True\n    xs = [\"x\"]\n    reset_items(xs, s.clone())\n    return xs[0] == s\n\ndef reset_box(b: mut ref TextBox, s: Str):\n    b = TextBox.Text(s)\n\ndef after_box(b: TextBox, s: Str) -> Bool:\n    ensures result == True\n    t = s.clone()\n    reset_box(b, s)\n    match b:\n        case TextBox.Text(x):\n            return x == t\n        case TextBox.Empty:\n            return False\n\ndef fresh_str() -> Str:\n    return \"?\"\n\ndef set_item_fresh(xs: mut ref List[Str]):\n    xs[0] = fresh_str()\n\ndef after_fresh_item(xs: List[Str]) -> Bool:\n    ensures result == True\n    set_item_fresh(xs)\n    return len(xs[0]) == len(xs[0])\n\ndef main():\n    return\n",
+        );
+        for function in [
+            "after_set_item",
+            "after_append_item",
+            "after_reset_items",
+            "after_box",
+        ] {
+            assert_eq!(
+                clause(&report, function).verdict,
+                Verdict::Proved,
+                "{function} should prove"
+            );
+        }
+        let clause = clause(&report, "after_fresh_item");
+        assert_eq!(clause.verdict, Verdict::Unknown);
+        assert_eq!(
+            clause.provenance.unknown_causes,
+            vec![UnknownCause::OutOfFragment]
+        );
     }
 
     #[test]

@@ -897,7 +897,8 @@ nested/condition/argument mutating calls (D152), parameter-backed list
 constant-index element write effects (D153), single exact symbolic-index
 list element write effects on pristine caller lists (D154), and
 parameter-backed string length/origin effect templates for `mut ref Str` and
-struct string fields (D155). Recorded gaps
+struct string fields (D155), and parameter-backed string values in list
+element/list-literal resets and known enum payload templates (D156). Recorded gaps
 include unmodeled symbolic list places/writes (including conflicting symbolic
 keys and constant-plus-symbolic composition), deeper paths, other variable/zero
 divisors, unmapped string-origin effects/complex symbolic list
@@ -1053,7 +1054,9 @@ is optional and cannot hide diagnostics. Every new fragment rule needs:
   D155 adds parameter-backed string length/origin effect templates for
   `mut ref Str` parameters and struct string fields, including literal and
   string-parameter concatenation, keeping fresh-result strings, branching
-  effects, and unmapped origins unknown.
+  effects, and unmapped origins unknown; D156 threads string-origin
+  substitution into list element/list-literal resets and known enum payload
+  templates for parameter-backed strings.
   Loop-invariant and
   interface-backed/effectful summaries remain open. Exit: summary assumption fixtures,
   cyclic/unknown fallbacks, invariant base/step fixtures, docs updated,

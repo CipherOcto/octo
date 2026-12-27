@@ -1,0 +1,46 @@
+enum TextBox:
+    Text(Str)
+    Empty
+
+def set_item(xs: mut ref List[Str], s: Str):
+    xs[0] = s
+
+def after_set_item(xs: List[Str], s: Str) -> Bool:
+    ensures result == True
+    t = s.clone()
+    set_item(xs, s)
+    return xs[0] == t
+
+def append_item(xs: mut ref List[Str], s: Str):
+    xs[0] = s + "!"
+
+def after_append_item(xs: List[Str], s: Str) -> Bool:
+    ensures result == True
+    t = s.clone() + "!"
+    append_item(xs, s)
+    return xs[0] == t
+
+def reset_items(xs: mut ref List[Str], s: Str):
+    xs = [s]
+
+def after_reset_items(s: Str) -> Bool:
+    ensures result == True
+    xs = ["x"]
+    reset_items(xs, s.clone())
+    return xs[0] == s
+
+def reset_box(b: mut ref TextBox, s: Str):
+    b = TextBox.Text(s)
+
+def after_box(b: TextBox, s: Str) -> Bool:
+    ensures result == True
+    t = s.clone()
+    reset_box(b, s)
+    match b:
+        case TextBox.Text(x):
+            return x == t
+        case TextBox.Empty:
+            return False
+
+def main():
+    return

@@ -7439,3 +7439,44 @@ Solution implemented in the driver/compiler:
   `git diff --check`, `snake-dev audit`, `snake-dev counts --check`,
   `snake-dev refresh --check`, `cargo test --workspace`, and
   `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).
+
+## D156 — Proof-lite parameter-backed string container effects — 2026-12-26 — accepted
+
+- **Slice scope:** Epic 9 S4 continuation extending D155 string origin
+  substitution to new-value templates used by list element writes, list
+  literal resets, and enum payload literals. A summarized callee assigning a
+  string parameter or concatenation into a `mut ref List[Str]` constant or
+  symbolic index, resetting the list to a literal containing string
+  parameters, or constructing a known enum variant with a string parameter
+  now instantiates the string length and origin through caller scalar string
+  arguments. Fresh/tainted string results and unmapped origins still fall back
+  to `unknown`. No CLI, report-format, language, runtime, or codegen change.
+- **Substitution and soundness:** the origin-atom substitution map is threaded
+  through `instantiate_new_sym`, static list instantiation, and
+  `instantiate_list_template` (constant and symbolic writes).
+  `instantiate_str_value` accepts static literal strings or fully substituted
+  origin templates, rejecting mixed content/origin or unmapped origins;
+  `instantiate_str_template` delegates to it after the unchanged-initial
+  shortcut. List literal items and enum payload fields therefore support
+  parameter-backed strings only when every origin atom resolves to a caller
+  scalar string parameter or initial field.
+- **Implementation:** `crates/compiler/src/prove.rs` threads the string origin
+  map through new-value/list/static-list/enum instantiation, adds
+  `instantiate_str_value`, removes the static-only string helper, adds unit
+  test `summarizes_mut_ref_container_string_effects`, and adds prove fixtures
+  `call_summary_mut_ref_string_container_proved` (list element write and
+  append, list literal reset, enum payload reset) and
+  `call_summary_mut_ref_string_container_unknown` (fresh-result string
+  element write). Derived counts: 159 compiler unit tests, 166 UI cases, 52 run
+  cases, 66 oracle cases, 38 trace cases, 139 prove cases, 32 wasm C exports.
+- **Canonical docs:** `docs/design.md` records container string effect
+  composition and fallbacks; `docs/forward-design.md` updates Epic 9 current
+  state, gaps, and S4 staging; `docs/plan.md` adds the D156 milestone row and
+  range; `docs/handover.md` updates current state, suite version, proof-lite
+  pitfalls, next-slice wording, and counts block; `AGENTS.md` records the
+  invariant/status; `README.md` updates the decision range;
+  `crates/devtool/tests/devtool.rs` updates count expectations.
+- **Verification (measured 2026-12-26):** `cargo fmt --all -- --check`,
+  `git diff --check`, `snake-dev audit`, `snake-dev counts --check`,
+  `snake-dev refresh --check`, `cargo test --workspace`, and
+  `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).

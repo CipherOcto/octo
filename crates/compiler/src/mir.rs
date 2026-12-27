@@ -15,6 +15,10 @@ use crate::hir::{
 pub struct Program {
     /// Source paths indexed by [`Span::source`]; entry 0 is the root file.
     pub sources: Vec<String>,
+    /// Canonical source-module interfaces and fingerprints captured before
+    /// monomorphization (D129), carried through lowering so cache keys can use
+    /// semantic module identities (D135).
+    pub interfaces: Vec<crate::interface::ModuleInterface>,
     pub structs: Vec<StructDef>,
     pub enums: Vec<EnumDef>,
     pub functions: Vec<Function>,

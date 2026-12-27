@@ -24,6 +24,7 @@ pub fn lower(program: &hir::Program) -> mir::Program {
         .collect();
     mir::Program {
         sources: program.sources.clone(),
+        interfaces: program.interfaces.clone(),
         structs: program.structs.clone(),
         enums: program.enums.clone(),
         functions,

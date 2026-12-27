@@ -587,8 +587,10 @@ fingerprints (D132). Single-module programs, libraries, wasm32, generated
 Rust crates, and `emit` use the whole-program path; native static-library
 archives, freestanding wasm library modules, and generated Rust crate archives
 are content-addressed cached by IR, toolchain identity, profile flags, and
-linked runtime identity (D134). Interface-driven cross-module linking/caching
-and globs remain deferred; struct field visibility (`pub` fields with
+linked runtime identity (D134); separate-compilation module object and
+executable cache keys now include each module's interface fingerprint plus
+direct-import fingerprints (D135). Interface-driven cross-module linking and
+globs remain deferred; struct field visibility (`pub` fields with
 module-private unmarked fields) is implemented in D133; ordinary imports stay
 non-transitive and type names stay program-global.
 

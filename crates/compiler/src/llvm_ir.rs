@@ -91,13 +91,16 @@ pub fn module_names(program: &mir::Program) -> Vec<String> {
 }
 
 /// Emit one separate-compilation IR module per code-bearing module in stable
-/// program order (D110).
-pub fn emit_modules(program: &mir::Program) -> Vec<(String, String)> {
+/// program order (D110): `(module name, IR text, semantic cache identity)`,
+/// where the identity carries the module interface fingerprint and direct
+/// import fingerprints (D135).
+pub fn emit_modules(program: &mir::Program) -> Vec<(String, String, String)> {
     module_names(program)
         .into_iter()
         .map(|name| {
             let ir = emit_module(program, &name);
-            (name, ir)
+            let identity = crate::interface::cache_identity(&program.interfaces, &name);
+            (name, ir, identity)
         })
         .collect()
 }
@@ -7359,6 +7362,9 @@ mod tests {
         let modules = emit_modules(&program);
         let app = &modules[0].1;
         let prelude = &modules[1].1;
+        assert!(modules[0].2.contains("iface snake-iface-v3:"));
+        assert!(modules[0].2.contains("import prelude snake-iface-v3:"));
+        assert!(modules[1].2.contains("iface snake-iface-v3:"));
         assert!(app.contains("define i32 @main() {"));
         assert!(!prelude.contains("define i32 @main()"));
         assert!(app.contains("declare i64 @snake_fn_m7_prelude_max("));

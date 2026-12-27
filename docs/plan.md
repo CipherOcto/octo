@@ -238,8 +238,9 @@ here.
 | Post-M4 | Explicit `pub import` re-exports and visibility closure | D132 |
 | Post-M4 | Struct field visibility (`pub` fields) | D133 |
 | Post-M4 | Library/wasm/Rust-crate artifact caching | D134 |
+| Post-M4 | Interface fingerprints in module cache keys | D135 |
 
-## Future goals — direction and roadmap (D106–D134)
+## Future goals — direction and roadmap (D106–D135)
 
 Current state and D106 guardrails are recorded in `docs/decisions.md` D106;
 the post-M4 direction review is D107; external surveys and LLVM backend
@@ -301,8 +302,10 @@ semantics, tests, and measurements.
      caches native static-library archives, freestanding wasm library modules,
      and generated Rust crate archives by IR, toolchain identity, profile
      flags, and linked runtime identity while keeping `--link` native builds
-     uncached; interface-driven cross-module linking/caching and globs remain
-     deferred.
+     uncached; D135 carries interfaces into MIR and derives module semantic
+     cache identities (own interface fingerprint plus direct-import
+     fingerprints) used by module object and executable cache keys;
+     interface-driven cross-module linking and globs remain deferred.
 3. **User-defined generics and monomorphization (D106; first slice
    implemented in D111; generic methods/associated functions in D122;
    explicit call-site type arguments in D123; generic user structs/enums in

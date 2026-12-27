@@ -6285,3 +6285,53 @@ Solution implemented in the driver/compiler:
   `git diff --check`, `snake-dev audit`, `snake-dev counts --check`,
   `snake-dev refresh --check`, `cargo test --workspace`, and
   `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).
+
+## D135 — Interface fingerprints in module object and executable cache keys — 2026-12-26 — accepted
+
+- **Slice scope:** advance Epic 7 S2's semantic-invalidation goal now that
+  canonical interfaces (D129) and library/wasm/crate caching (D134) exist.
+  Separate-compilation module object and executable cache keys now include
+  each module's semantic cache identity derived from its interface.
+  Cross-module linking, on-disk interface artifacts, globs, and generic
+  cross-module instantiation remain deferred.
+- **Semantics:** MIR `Program` carries the resolved interface list from HIR
+  so cache-key consumers see pre-monomorphization interfaces after lowering.
+  `interface::cache_identity` renders a module's own fingerprint plus one
+  `import <name> <fingerprint>` line per sorted direct import (missing
+  interface entries are explicitly `missing`). Editing a body or private
+  declaration leaves the identity unchanged; a public signature, constant,
+  field-visibility, or re-export change changes the module fingerprint and
+  therefore invalidates both that module and direct importers even when their
+  emitted IR is unchanged. Module object cache keys add the identity to the
+  existing format/IR/Clang/flags key; module executable cache keys add the
+  ordered `(name, IR, identity)` triples. `--link` builds still bypass both
+  caches and no IR snapshot changes.
+- **Implementation:** `crates/compiler/src/interface.rs` adds
+  `cache_identity`; `crates/compiler/src/mir.rs` and `lower.rs` carry
+  `Program::interfaces`; `llvm_ir::emit_modules`/`emit_modules_ll` return
+  `(name, IR, identity)` triples; `driver.rs` keys module objects/executables
+  with the identity; CLI multi-module build/run paths thread the triples
+  through unchanged otherwise.
+- **Tests (measured 2026-12-26):** interface unit test
+  `cache_identity_tracks_own_and_dependency_interfaces` covers own/import
+  rendering, body-only insensitivity, and public-interface invalidation of the
+  importing identity; LLVM module emission test asserts identity lines.
+  Integration test
+  `module_objects_recompile_when_dependency_interface_changes` in
+  `crates/cli/tests/modules.rs` verifies (1) adding a public constant with
+  unchanged IR recompiles the owning module and its direct importer while
+  prelude stays cached, and (2) a body-only edit recompiles only the owning
+  module and reuses the importer object. Derived counts become 140 compiler
+  unit tests (other derived counts unchanged).
+- **Canonical docs:** `docs/design.md` updates the interface and module-cache
+  semantics; `docs/forward-design.md` updates Epic 7 current state;
+  `docs/plan.md` adds the D135 milestone row/range/roadmap step 2;
+  `docs/handover.md` updates current state, suite version, interface/cache
+  pitfalls, and next-slice wording; `AGENTS.md` records the D135 identity in
+  the module-cache/interface invariants and status list; `README.md` updates
+  the decision range; `crates/devtool/tests/devtool.rs` updates the compiler
+  unit test expectation.
+- **Verification (measured 2026-12-26):** `cargo fmt --all -- --check`,
+  `git diff --check`, `snake-dev audit`, `snake-dev counts --check`,
+  `snake-dev refresh --check`, `cargo test --workspace`, and
+  `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).

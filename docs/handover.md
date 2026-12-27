@@ -29,7 +29,9 @@ typed CFG analysis view over structured MIR (D130), qualified module
 access with import aliases (D131), explicit `pub import` re-exports with
 visibility closure (D132), struct field visibility (D133), and
 content-addressed caching for native static-library archives, freestanding
-wasm library modules, and generated Rust crate archives (D134).
+wasm library modules, and generated Rust crate archives (D134), and semantic
+module interface identities in separate-compilation module object/executable
+cache keys (D135).
 
 The canonical pipeline is:
 
@@ -43,7 +45,7 @@ source(s) + imports/prelude (+ extern "C" declarations / export "C" defs)
 typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
 ```
 
-Measured on the current host (2026-12-26, current D134 suite):
+Measured on the current host (2026-12-26, current D135 suite):
 `cargo test --workspace` passes, `cargo fmt --all -- --check` is clean,
 `snake-dev audit`, `counts --check`, and `refresh --check` are clean, and the
 Clang matrix is green on Clang 19.1.7, 20.1.8, and 23.1.9 (see
@@ -63,7 +65,7 @@ the block by hand. `snake-dev audit` fails when it is stale.
 <!-- snake-dev counts begin -->
 | fact | count |
 |---|---|
-| compiler unit tests | 139 |
+| compiler unit tests | 140 |
 | UI cases | 162 |
 | run cases | 49 |
 | oracle cases | 62 |
@@ -198,7 +200,7 @@ are recorded in `docs/benchmarks.md`; matrix details are in
   public signature/name changes invalidate re-exporting module fingerprints;
   keep validation and tests in sync, and add globs only with a new
   decision/tests.
-- **Module interfaces (D129, D132, D133):** resolution builds a canonical
+- **Module interfaces (D129, D132, D133, D135):** resolution builds a canonical
   `ModuleInterface` per source module before monomorphization and attaches
   them to `Program::interfaces`; `crates/compiler/src/interface.rs` owns item
   ordering (`kind:name`), sorted unique imports, sorted unique re-export
@@ -212,9 +214,12 @@ are recorded in `docs/benchmarks.md`; matrix details are in
   paths do not affect fingerprints, while public signatures/fields/constants/
   imports and re-export targets do. HIR carries declaring module/visibility
   metadata for this grouping and `FieldDef::visible`; monomorphization carries
-  it to concrete structs. Nothing consumes interfaces for linking/caching yet;
-  keep validation and tests in sync and add interface-driven behavior only with
-  a new decision/tests.
+  it to concrete structs, and MIR carries the interfaces onward. D135 derives
+  each code-bearing module's semantic cache identity from its own fingerprint
+  plus sorted direct-import fingerprints (`interface::cache_identity`) and
+  includes it in module object/executable cache keys; linking still does not
+  consume interfaces. Keep validation and tests in sync and add further
+  interface-driven behavior only with a new decision/tests.
 - **CFG analysis view (D130):** `crates/compiler/src/cfg.rs` derives blocks and
   explicit terminators/edges from structured MIR for `If`, `Loop`,
   `ForRange`/`ForList`, `Match`, `Return`, `Break`/`Continue`, `Check`
@@ -429,6 +434,10 @@ are recorded in `docs/benchmarks.md`; matrix details are in
   (`cargo:rustc-env=SNAKE_RUNTIME_DIGEST` and
   `SNAKE_WASM_RUNTIME_DIGEST`) using the same two-pass digest as
   `driver::cache_digest`; keep those helpers in sync when changing the digest.
+  Separate-compilation module object/executable keys also include each
+  module's `cache_identity` text (own `iface` fingerprint plus `import <name>
+  <fingerprint>` lines), so a public interface change invalidates direct
+  importers even when their emitted IR is unchanged (D135).
   Do not hash the multi-MB embedded archive per lookup (measured: warm builds
   regressed from ~18 ms to ~74 ms when it was hashed per run). An external
   `SNAKE_RUNTIME` is content-hashed. `SNAKE_CACHE_DIR=""` must stay an explicit
@@ -541,11 +550,11 @@ are recorded in `docs/benchmarks.md`; matrix details are in
 
 ## Immediate next slice
 
-D134 is the latest recorded slice; no further implementation slice is active.
+D135 is the latest recorded slice; no further implementation slice is active.
 Choose the next slice from the forward roadmap in `docs/plan.md`, using the
 researched staging and acceptance criteria in `docs/forward-design.md` as
 design input (for example the remaining generic traits/bounds slice or
-another gated epic), record a new decision (D135+) covering
+another gated epic), record a new decision (D136+) covering
 syntax/semantics, tests, and measurements before implementation, then update
 the affected canonical documents and run the full gate. Keep deferred lists
 and per-decision rationale in `docs/plan.md` and `docs/decisions.md`; do not

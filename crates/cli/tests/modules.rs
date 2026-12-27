@@ -252,6 +252,79 @@ fn module_objects_are_cached_and_reused_after_entry_edit() {
 }
 
 #[test]
+fn module_objects_recompile_when_dependency_interface_changes() {
+    let dir = TempDir::new("iface");
+    let cache = dir.path().join("cache");
+    let wrapper = write_clang_wrapper(dir.path());
+    let log = dir.path().join("clang.log");
+    let source = copy_fixture(dir.path());
+    let util = dir.path().join("lib/util.snake");
+    let expected = expected_stdout();
+
+    let out1 = dir.path().join("app1");
+    let first = snake_with(&cache, &wrapper, &log)
+        .args(["build"])
+        .arg(&source)
+        .arg("-o")
+        .arg(&out1)
+        .output()
+        .expect("snake build starts");
+    assert!(first.status.success());
+    assert_eq!(run_program(&out1), expected);
+    assert_eq!(compile_count(&log_lines(&log)), 3);
+    assert_eq!(cache_count(&cache, "obj-"), 3);
+
+    // A new public constant changes util's interface fingerprint without
+    // changing any module's emitted IR, so util's own object and app's
+    // interface-dependent object must recompile while prelude stays cached.
+    let util_source = fs::read_to_string(&util).expect("read util");
+    fs::write(&util, format!("{util_source}\npub const EXTRA: Int = 7\n")).expect("rewrite util");
+    clear_log(&log);
+    let out2 = dir.path().join("app2");
+    let second = snake_with(&cache, &wrapper, &log)
+        .args(["build"])
+        .arg(&source)
+        .arg("-o")
+        .arg(&out2)
+        .output()
+        .expect("snake build starts");
+    assert!(second.status.success());
+    assert_eq!(run_program(&out2), expected);
+    assert_eq!(
+        compile_count(&log_lines(&log)),
+        2,
+        "util plus interface-dependent app should recompile: {:?}",
+        log_lines(&log)
+    );
+    assert_eq!(cache_count(&cache, "obj-"), 5);
+
+    // Changing only a function body leaves both interface fingerprints
+    // unchanged; app's object is reused and only util recompiles.
+    let util_body = fs::read_to_string(&util)
+        .expect("read util")
+        .replace("return x * 2", "return x * 3");
+    fs::write(&util, util_body).expect("rewrite util body");
+    clear_log(&log);
+    let out3 = dir.path().join("app3");
+    let third = snake_with(&cache, &wrapper, &log)
+        .args(["build"])
+        .arg(&source)
+        .arg("-o")
+        .arg(&out3)
+        .output()
+        .expect("snake build starts");
+    assert!(third.status.success());
+    assert_eq!(run_program(&out3), expected.replacen("13\n", "17\n", 1));
+    assert_eq!(
+        compile_count(&log_lines(&log)),
+        1,
+        "only util should recompile when interfaces are unchanged: {:?}",
+        log_lines(&log)
+    );
+    assert_eq!(cache_count(&cache, "obj-"), 6);
+}
+
+#[test]
 fn linked_module_builds_bypass_the_cache() {
     let dir = TempDir::new("linked");
     let cache = dir.path().join("cache");

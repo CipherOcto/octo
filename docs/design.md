@@ -129,8 +129,10 @@ def main():
   re-export records for `pub import` edges) with a versioned deterministic
   fingerprint (`snake-module-interface-v3`/`snake-iface-v3:` since D133);
   interfaces exclude private declarations, tests, synthetic monomorphized
-  items, and export-only private functions from re-exports, and are not yet
-  consumed by linking or caches (D129, D132, D133). Imports may bind a qualifier alias with
+  items, and export-only private functions from re-exports; interfaces feed
+  separate-compilation module/executable cache keys through own and direct
+  import fingerprints (D135) and are not yet consumed by linking (D129, D132,
+  D133, D135). Imports may bind a qualifier alias with
   `import "relative/path.snake" as alias` or `import prelude as alias` (D131):
   the alias occupies the importing module's top-level namespace while the
   import keeps its existing unqualified public-name behavior (so user type
@@ -1012,12 +1014,15 @@ source(s) + imports/prelude
   private constants, declares the stable symbols of functions owned by other
   modules, and emits `@main` only in the entry module. Module objects compile
   with `clang -O0 -g -c` and cache as `obj-<digest>` keyed by the module
-  object cache format, module IR, Clang path/version, and compile flags.
-  Multi-module executables cache as `exe-<digest>` keyed by ordered
-  `(module name, IR)` pairs, Clang path/version, runtime identity, and
-  compile flags, using the D030 cache root/controls; a changed module
-  recompiles only its own object and relinks against cached unchanged-module
-  objects. `--link` builds bypass both caches per D030 and compile fresh
+  object cache format, module IR, semantic cache identity (the module's
+  interface fingerprint plus its sorted direct-import fingerprints, D135),
+  Clang path/version, and compile flags. Multi-module executables cache as
+  `exe-<digest>` keyed by ordered `(module name, IR, semantic identity)`
+  triples, Clang path/version, runtime identity, and compile flags, using the
+  D030 cache root/controls; a changed module recompiles only its own object
+  and relinks against cached unchanged-module objects, while a changed public
+  interface also invalidates direct importers even when their IR is
+  unchanged. `--link` builds bypass both caches per D030 and compile fresh
   objects before linking. Single-module programs, `emit`, libraries, wasm32,
   and generated Rust crates keep the whole-program path (D134 caches the
   whole-artifact libraries, wasm modules, and crate archives).

@@ -239,6 +239,7 @@ fn cache_digest(parts: &[&[u8]]) -> String {
 
 fn module_object_cache_key(
     ir: &str,
+    interface_identity: &str,
     clang: &str,
     clang_version: &str,
     profile: TargetProfile,
@@ -246,6 +247,7 @@ fn module_object_cache_key(
     let mut parts: Vec<Vec<u8>> = vec![
         MODULE_OBJ_CACHE_FORMAT.as_bytes().to_vec(),
         ir.as_bytes().to_vec(),
+        interface_identity.as_bytes().to_vec(),
         clang.as_bytes().to_vec(),
         clang_version.as_bytes().to_vec(),
     ];
@@ -257,7 +259,7 @@ fn module_object_cache_key(
 }
 
 fn module_exe_cache_key(
-    modules: &[(String, String)],
+    modules: &[(String, String, String)],
     clang: &str,
     clang_version: &str,
     profile: TargetProfile,
@@ -272,9 +274,10 @@ fn module_exe_cache_key(
     for flag in profile.clang_flags() {
         parts.push(flag.into_bytes());
     }
-    for (name, ir) in modules {
+    for (name, ir, identity) in modules {
         parts.push(name.as_bytes().to_vec());
         parts.push(ir.as_bytes().to_vec());
+        parts.push(identity.as_bytes().to_vec());
     }
     let refs: Vec<&[u8]> = parts.iter().map(Vec::as_slice).collect();
     Ok(cache_digest(&refs))
@@ -487,16 +490,16 @@ fn install_cached_exe(cached: &Path, output: &Path) -> Result<(), String> {
 ///
 /// Each module's textual IR is compiled to a cached `obj-<digest>` object;
 /// the executable is cached as `exe-<digest>` keyed by the ordered module
-/// names/IR, Clang path/version, runtime identity, and compile flags. A
-/// changed entry module reuses unchanged imported-module objects. Returns
-/// `Ok(None)` when caching is disabled.
-pub fn cached_module_exe(modules: &[(String, String)]) -> Result<Option<PathBuf>, String> {
+/// names/IR/semantic identities, Clang path/version, runtime identity, and
+/// compile flags. A changed entry module reuses unchanged imported-module
+/// objects. Returns `Ok(None)` when caching is disabled.
+pub fn cached_module_exe(modules: &[(String, String, String)]) -> Result<Option<PathBuf>, String> {
     cached_module_exe_with_profile(modules, TargetProfile::native())
 }
 
 /// Like [`cached_module_exe`] with an explicit D112 profile.
 pub fn cached_module_exe_with_profile(
-    modules: &[(String, String)],
+    modules: &[(String, String, String)],
     profile: TargetProfile,
 ) -> Result<Option<PathBuf>, String> {
     require_target(profile, TargetKind::Native, "module executable cache")?;
@@ -550,7 +553,7 @@ pub fn cached_module_exe_with_profile(
 /// a native executable. `--link` builds bypass the executable and object
 /// caches (D030/D110).
 pub fn compile_modules_to_exe_with_links(
-    modules: &[(String, String)],
+    modules: &[(String, String, String)],
     output: &Path,
     links: &[PathBuf],
 ) -> Result<(), String> {
@@ -559,7 +562,7 @@ pub fn compile_modules_to_exe_with_links(
 
 /// Like [`compile_modules_to_exe_with_links`] with an explicit D112 profile.
 pub fn compile_modules_to_exe_with_links_profile(
-    modules: &[(String, String)],
+    modules: &[(String, String, String)],
     output: &Path,
     links: &[PathBuf],
     profile: TargetProfile,
@@ -604,7 +607,7 @@ impl ModuleObjects {
 }
 
 fn compile_modules_to_exe_at(
-    modules: &[(String, String)],
+    modules: &[(String, String, String)],
     output: &Path,
     links: &[PathBuf],
     cache_root: Option<&Path>,
@@ -619,7 +622,7 @@ fn compile_modules_to_exe_at(
 }
 
 fn build_module_objects(
-    modules: &[(String, String)],
+    modules: &[(String, String, String)],
     cache_root: Option<&Path>,
     clang: &str,
     clang_version: &str,
@@ -629,9 +632,9 @@ fn build_module_objects(
         paths: Vec::with_capacity(modules.len()),
         temporary: Vec::new(),
     };
-    for (name, ir) in modules {
+    for (name, ir, identity) in modules {
         if let Some(root) = cache_root {
-            let key = module_object_cache_key(ir, clang, clang_version, profile);
+            let key = module_object_cache_key(ir, identity, clang, clang_version, profile);
             let target = root.join(format!("obj-{key}"));
             if target.is_file() {
                 objects.paths.push(target);

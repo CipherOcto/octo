@@ -368,6 +368,37 @@ impl ModuleInterface {
     }
 }
 
+/// Canonical semantic cache identity for a code-bearing module (D135): the
+/// module's own interface fingerprint plus the sorted fingerprints of its
+/// direct imports. Missing entries are marked explicitly so an absent
+/// interface never collides with a present one.
+pub fn cache_identity(interfaces: &[ModuleInterface], module: &str) -> String {
+    let fingerprints: BTreeMap<&str, &str> = interfaces
+        .iter()
+        .map(|interface| (interface.module.as_str(), interface.fingerprint.as_str()))
+        .collect();
+    let Some(interface) = interfaces.iter().find(|i| i.module == module) else {
+        return format!("iface-missing module {module}\n");
+    };
+    let mut out = String::new();
+    out.push_str("iface ");
+    out.push_str(&interface.fingerprint);
+    out.push('\n');
+    for import in &interface.imports {
+        out.push_str("import ");
+        out.push_str(import);
+        out.push(' ');
+        out.push_str(
+            fingerprints
+                .get(import.as_str())
+                .copied()
+                .unwrap_or("missing"),
+        );
+        out.push('\n');
+    }
+    out
+}
+
 /// Deterministic 128-bit FNV-1a digest for interface fingerprints (cache key
 /// material only, not a security boundary; no third-party dependencies).
 fn fnv1a_128(bytes: &[u8]) -> u128 {
@@ -1463,5 +1494,44 @@ def main():
         empty_module.module.clear();
         empty_module.fingerprint = empty_module.computed_fingerprint();
         assert!(empty_module.validate().is_err());
+    }
+
+    #[test]
+    fn cache_identity_tracks_own_and_dependency_interfaces() {
+        fn identities(app: &str, lib: &str) -> (String, String) {
+            let sources = vec!["app.snake".to_string(), "lib.snake".to_string()];
+            let modules = vec![
+                module_input("app", app, 0, true, &["lib"]),
+                module_input("lib", lib, 1, false, &[]),
+            ];
+            let program = resolve::resolve_modules(&modules, &sources).expect("modules compile");
+            (
+                cache_identity(&program.interfaces, "app"),
+                cache_identity(&program.interfaces, "lib"),
+            )
+        }
+        let app = "module app\nimport \"lib.snake\"\ndef main():\n    print(f())\n";
+        let lib = "module lib\npub def f() -> Int:\n    return 1\n";
+        let lib_body = "module lib\npub def f() -> Int:\n    return 2\n";
+        let lib_new_public =
+            "module lib\npub def f() -> Int:\n    return 1\npub def g() -> Int:\n    return 3\n";
+
+        let (base_app, base_lib) = identities(app, lib);
+        assert!(base_app.contains("iface snake-iface-v3:"));
+        assert!(base_app.contains("import lib snake-iface-v3:"));
+        assert!(base_lib.contains("iface snake-iface-v3:"));
+
+        // Changing a public body changes neither fingerprint, so neither
+        // cache identity changes.
+        let (body_app, body_lib) = identities(app, lib_body);
+        assert_eq!(body_app, base_app);
+        assert_eq!(body_lib, base_lib);
+
+        // Changing the public interface changes the lib identity and the
+        // importing app identity even though app source is unchanged.
+        let (new_app, new_lib) = identities(app, lib_new_public);
+        assert_ne!(new_lib, base_lib);
+        assert_ne!(new_app, base_app);
+        assert!(new_app.contains(&new_lib["iface ".len()..new_lib.find('\n').unwrap()]));
     }
 }

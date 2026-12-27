@@ -8805,3 +8805,47 @@ Solution implemented in the driver/compiler:
   `git diff --check`, `snake-dev audit`, `snake-dev counts --check`,
   `snake-dev refresh --check`, `cargo test --workspace`, and
   `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).
+
+
+## D187 — Proof-lite deterministic fresh nested-list element reads — 2026-12-27 — accepted
+
+- **Slice scope:** Epic 9 S2 symbolic-list-read continuation. Constant-index
+  reads of unwritten elements in freshly modeled nested lists (for example
+  `xs[i][0]` or `ys[i][0].x`) previously failed because fresh-shape list
+  lengths carry arbitrary thread-local ids rather than parameter/path
+  identities, so repeated reads could not alias and assumptions about those
+  elements did not survive. Fresh-shape lists now allocate deterministic
+  arbitrary element symbols keyed by `(list length variable, index)` and taint
+  their abstraction variables. Repeated sets of the same list element alias
+  and prove `requires`/`ensures` facts, while distinct outer/inner keys stay
+  independent and tainted counterexamples stay `unknown`. No CLI,
+  report-format, language, runtime, or codegen change.
+- **Semantics and soundness:** `Fresh::read_fresh_shape_element` keys fresh
+  elements by the single length variable and constant index, synthesizes from
+  the list element shape on first use, and taints the result; index reads in
+  `eval_expr`/`read_place_path` fall back to it when parameter/path element
+  identity is unavailable, and the fresh-shape write path reuses the same
+  cached element so writes preserve prior element facts. Parameter-backed
+  path/index depth guards, unwritten sibling behavior, and symbolic-index
+  taint semantics are unchanged. Runtime probes confirmed repeated nested
+  reads return the required value; proof proves repeated const/field reads,
+  write-preservation, and repeated symbolic reads, reports `failed` for a
+  wrong constant-index value, and keeps distinct outer/inner keys and
+  tainted-symbolic wrong values unknown.
+- **Implementation:** `crates/compiler/src/prove.rs` adds
+  `fresh_shape_elems`, `Fresh::read_fresh_shape_element`, read-path fallbacks,
+  and fresh-shape write reuse; adds unit test `models_fresh_nested_list_reads`
+  and prove fixture `fresh_nested_list_reads` (5 proved, 1 failed, 3 unknown).
+  Derived counts: 188 compiler unit tests, 166 UI cases, 52 run cases, 66
+  oracle cases, 38 trace cases, 182 prove cases, 32 wasm C exports.
+- **Canonical docs:** `docs/design.md` records deterministic fresh nested
+  element reads; `docs/forward-design.md` updates Epic 9 current state and S2
+  staging; `docs/plan.md` adds the D187 milestone row and range;
+  `docs/handover.md` updates current state, suite version, proof-lite
+  pitfalls, next-slice wording, and counts block; `AGENTS.md` records the
+  invariant/status; `README.md` updates the decision range;
+  `crates/devtool/tests/devtool.rs` updates count expectations.
+- **Verification (measured 2026-12-27):** `cargo fmt --all -- --check`,
+  `git diff --check`, `snake-dev audit`, `snake-dev counts --check`,
+  `snake-dev refresh --check`, `cargo test --workspace`, and
+  `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).

@@ -941,7 +941,8 @@ through synthesized fresh-shape nested elements with taint conservatism
 (D183), multi-key symbolic-list summary transfer with disjoint-key,
 duplicate-key, alias, and mixed-constant boundaries (D184), and linear
 equality path refinement with exact-coefficient division and chained
-substitution (D185/D186).
+substitution (D185/D186), and deterministic arbitrary element reads for
+unwritten elements of freshly modeled nested lists (D187).
 Recorded gaps
 include aliasable/conflicting symbolic list keys, further symbolic-write
 composition, deeper paths, other variable/zero
@@ -1056,7 +1057,9 @@ is optional and cannot hide diagnostics. Every new fragment rule needs:
   with branch fallback. D140 adds exact constant-multiple variable-divisor
   identities and equality refinement into constants; D185/D186 generalize
   equality refinement to linear equalities using exact coefficient division
-  and chained substitutions; D141 adds bounded
+  and chained substitutions; D187 adds deterministic fresh-shape element
+  reads keyed by list length variable and index with taint conservatism;
+  D141 adds bounded
   symbolic list-index reads with non-trapping bounds, alias keys, and
   tainted-counterexample fallback; D142 adds exact symbolic list-element
   writes for pristine/same-key cases with alias-havoc fallback; D173 tracks

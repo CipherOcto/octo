@@ -1196,6 +1196,10 @@ struct Fresh {
     /// Deterministic arbitrary element symbols for symbolic list-index reads,
     /// keyed by list identity and symbolic index expression (D141).
     symbolic_elems: BTreeMap<(LinVar, Lin), Sym>,
+    /// Deterministic arbitrary element symbols for constant-index reads on
+    /// freshly modeled nested lists, keyed by list length variable and index
+    /// (D187).
+    fresh_shape_elems: BTreeMap<(LinVar, usize), Sym>,
     /// Variable ids belonging to those arbitrary element abstractions. A
     /// counterexample depending on them is conservatively `unknown`.
     symbolic_vars: BTreeSet<LinVar>,
@@ -1230,6 +1234,7 @@ impl Fresh {
             origin_cap_hit: false,
             concat_cap_hit: false,
             symbolic_elems: BTreeMap::new(),
+            fresh_shape_elems: BTreeMap::new(),
             symbolic_vars: BTreeSet::new(),
             summaries: BTreeMap::new(),
             enum_payloads: BTreeMap::new(),
@@ -1321,6 +1326,26 @@ impl Fresh {
         {
             self.taint_sym(&sym);
         }
+        Some(sym)
+    }
+
+    /// Deterministic arbitrary element for a constant-index read on a
+    /// freshly modeled nested list (D187). Repeated reads of the same list
+    /// element share the symbol, and its abstraction variables are tainted
+    /// so-dependent counterexamples stay `unknown`.
+    fn read_fresh_shape_element(&mut self, list: &ListVal, index: usize) -> Option<Sym> {
+        if !fresh_shape_list(&list.len) {
+            return None;
+        }
+        let var = single_lin_var(&list.len)?;
+        let key = (var, index);
+        if let Some(sym) = self.fresh_shape_elems.get(&key) {
+            return Some(sym.clone());
+        }
+        let shape = list.elem_shape.as_ref()?;
+        let sym = self.fresh_for_shape(shape)?;
+        self.taint_sym(&sym);
+        self.fresh_shape_elems.insert(key, sym.clone());
         Some(sym)
     }
 
@@ -1817,7 +1842,9 @@ fn eval_expr(
                 list_index_bound(&list, index, bounds)?;
                 return Some(value.clone());
             }
-            let sym = fresh.read_list_element(&list, index)?;
+            let sym = fresh
+                .read_list_element(&list, index)
+                .or_else(|| fresh.read_fresh_shape_element(&list, index))?;
             list_index_bound(&list, index, bounds)?;
             Some(sym)
         }
@@ -4194,7 +4221,9 @@ fn read_place_path(
                 list_index_bound(list, *index, bounds)?;
                 return read_place_path(value, rest, bounds, fresh);
             }
-            let element = fresh.read_list_element(list, *index)?;
+            let element = fresh
+                .read_list_element(list, *index)
+                .or_else(|| fresh.read_fresh_shape_element(list, *index))?;
             list_index_bound(list, *index, bounds)?;
             read_place_path(&element, rest, bounds, fresh)
         }
@@ -4268,15 +4297,10 @@ fn write_place_path(
                 // counterexamples depending on its arbitrary parts stay
                 // unknown, while exact writes below the synthesized element
                 // remain tracked in its `writes` map.
-                let current = match list.writes.get(index) {
-                    Some(existing) => Some(existing.clone()),
-                    None => list.elem_shape.as_ref().and_then(|shape| {
-                        let element = fresh.fresh_for_shape(shape)?;
-                        fresh.taint_sym(&element);
-                        Some(element)
-                    }),
-                };
-                let Some(mut element) = current else {
+                let existing = list.writes.get(index).cloned();
+                let Some(mut element) =
+                    existing.or_else(|| fresh.read_fresh_shape_element(list, *index))
+                else {
                     return false;
                 };
                 if !write_place_path(&mut element, rest, value, bounds, fresh) {
@@ -7852,6 +7876,37 @@ mod tests {
             clause(&report, "scaled_nondivisible").verdict,
             Verdict::Unknown
         );
+    }
+
+    #[test]
+    fn models_fresh_nested_list_reads() {
+        let report = report_for(
+            "def nested_requires(xs: List[List[Int]], i: Int) -> Int:\n    requires i >= 0 and i < len(xs)\n    requires len(xs[i]) >= 1\n    requires xs[i][0] == 5\n    ensures result == 5\n    return xs[i][0]\n\ndef nested_reflexive(xs: List[List[Int]], i: Int) -> Int:\n    requires i >= 0 and i < len(xs)\n    requires len(xs[i]) >= 1\n    ensures xs[i][0] == xs[i][0]\n    return 0\n\ndef nested_distinct_outer(xs: List[List[Int]], i: Int, j: Int) -> Int:\n    requires i >= 0 and i < len(xs)\n    requires j >= 0 and j < len(xs)\n    requires len(xs[i]) >= 1\n    requires len(xs[j]) >= 1\n    requires xs[i][0] == 5\n    ensures xs[j][0] == 5\n    return 0\n\ndef nested_distinct_inner(xs: List[List[Int]], i: Int) -> Int:\n    requires i >= 0 and i < len(xs)\n    requires len(xs[i]) >= 2\n    requires xs[i][0] == 5\n    ensures xs[i][1] == 5\n    return 0\n\ndef nested_wrong_constant(xs: List[List[Int]]) -> Int:\n    requires len(xs) >= 1\n    requires len(xs[0]) >= 1\n    requires xs[0][0] == 5\n    ensures result == 6\n    return xs[0][0]\n\ndef nested_wrong_symbolic(xs: List[List[Int]], i: Int) -> Int:\n    requires i >= 0 and i < len(xs)\n    requires len(xs[i]) >= 1\n    requires xs[i][0] == 5\n    ensures result == 6\n    return xs[i][0]\n\ndef main():\n    return\n",
+        );
+        for function in ["nested_requires", "nested_reflexive"] {
+            assert_eq!(
+                clause(&report, function).verdict,
+                Verdict::Proved,
+                "{function} should prove"
+            );
+        }
+        assert_eq!(
+            clause(&report, "nested_wrong_constant").verdict,
+            Verdict::Failed
+        );
+        for function in [
+            "nested_distinct_outer",
+            "nested_distinct_inner",
+            "nested_wrong_symbolic",
+        ] {
+            let unknown = clause(&report, function);
+            assert_eq!(unknown.verdict, Verdict::Unknown);
+            assert_eq!(
+                unknown.provenance.unknown_causes,
+                vec![UnknownCause::OutOfFragment],
+                "{function} should stay out of fragment"
+            );
+        }
     }
 
     #[test]

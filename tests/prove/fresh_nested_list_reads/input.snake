@@ -1,0 +1,72 @@
+struct Cell:
+    x: Int
+
+def nested_requires(xs: List[List[Int]], i: Int) -> Int:
+    requires i >= 0 and i < len(xs)
+    requires len(xs[i]) >= 1
+    requires xs[i][0] == 5
+    ensures result == 5
+    return xs[i][0]
+
+def nested_field_requires(ys: List[List[Cell]], i: Int) -> Int:
+    requires i >= 0 and i < len(ys)
+    requires len(ys[i]) >= 1
+    requires ys[i][0].x == 7
+    ensures result == 7
+    return ys[i][0].x
+
+def nested_reflexive(xs: List[List[Int]], i: Int) -> Int:
+    requires i >= 0 and i < len(xs)
+    requires len(xs[i]) >= 1
+    ensures xs[i][0] == xs[i][0]
+    return 0
+
+def nested_write_preserve(xs: List[List[List[Int]]], i: Int) -> Int:
+    requires i >= 0 and i < len(xs)
+    requires len(xs[i]) >= 1
+    requires len(xs[i][0]) >= 2
+    requires xs[i][0][0] == 5
+    ensures xs[i][0][0] == 5 and xs[i][0][1] == 7
+    xs[i][0][1] = 7
+    return 0
+
+def nested_symbolic_reads_twice(xs: List[List[Int]], i: Int, j: Int) -> Int:
+    requires i >= 0 and i < len(xs)
+    requires len(xs[i]) >= 2
+    requires j >= 0 and j < len(xs[i])
+    requires xs[i][j] == 9
+    ensures result == 9
+    return xs[i][j]
+
+def nested_distinct_outer(xs: List[List[Int]], i: Int, j: Int) -> Int:
+    requires i >= 0 and i < len(xs)
+    requires j >= 0 and j < len(xs)
+    requires len(xs[i]) >= 1
+    requires len(xs[j]) >= 1
+    requires xs[i][0] == 5
+    ensures xs[j][0] == 5
+    return 0
+
+def nested_distinct_inner(xs: List[List[Int]], i: Int) -> Int:
+    requires i >= 0 and i < len(xs)
+    requires len(xs[i]) >= 2
+    requires xs[i][0] == 5
+    ensures xs[i][1] == 5
+    return 0
+
+def nested_wrong_constant(xs: List[List[Int]]) -> Int:
+    requires len(xs) >= 1
+    requires len(xs[0]) >= 1
+    requires xs[0][0] == 5
+    ensures result == 6
+    return xs[0][0]
+
+def nested_wrong_symbolic(xs: List[List[Int]], i: Int) -> Int:
+    requires i >= 0 and i < len(xs)
+    requires len(xs[i]) >= 1
+    requires xs[i][0] == 5
+    ensures result == 6
+    return xs[i][0]
+
+def main():
+    return

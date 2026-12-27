@@ -1,0 +1,10 @@
+nested_requires: ensures `result == 5`: proved
+nested_field_requires: ensures `result == 7`: proved
+nested_reflexive: ensures `xs[i][0] == xs[i][0]`: proved
+nested_write_preserve: ensures `xs[i][0][0] == 5 and xs[i][0][1] == 7`: proved
+nested_symbolic_reads_twice: ensures `result == 9`: proved
+nested_distinct_outer: ensures `xs[j][0] == 5`: unknown
+nested_distinct_inner: ensures `xs[i][1] == 5`: unknown
+nested_wrong_constant: ensures `result == 6`: failed
+nested_wrong_symbolic: ensures `result == 6`: unknown
+summary: 5 proved, 1 failed, 3 unknown

@@ -109,32 +109,39 @@ the handover counts block.
   For a user struct/enum target, `+=`, `-=`, `*=`, `/=`, `%=` dispatch to
   in-place instance methods `op_iadd`, `op_isub`, `op_imul`, `op_idiv`, and
   `op_imod` (D046) with exactly 2 params (`self: mut ref T` plus one
-  operand), return `None`, and a variable target only; they desugar to an
-  ordinary HIR call with args `[target, operand]`, and evaluate the RHS before
-  the call. When `op_i*` is missing, fall back to D044/D045 binary operator
-  dispatch for `target op value` (D047) and desugar to local assignment when
-  the binary method returns the target type (result mismatch is `E0004`; user
-  targets remain variables only; missing methods report `E0004` with
+  operand) and return `None`; local targets desugar to an ordinary HIR call
+  with args `[target, operand]`, while field/list-element place targets use
+  HIR `OperatorCompoundPlace` with a call-scoped `mut ref` place (D137) and
+  evaluate the RHS before target indices. When `op_i*` is missing, fall back
+  to D044/D045 binary operator dispatch for `target op value` (D047) and
+  desugar to local/place assignment when the binary method returns the target
+  type (result mismatch is `E0004`; missing methods report `E0004` with
   `T.op_iadd`, `T.op_add`, and `x = x + value` hints). Reverse in-place
   methods `op_iradd`, `op_irsub`, `op_irmul`, `op_irdiv`, and `op_irmod` on a
   user RHS type (D136) take exactly 2 params (`self` in value/`ref`/`mut ref`
   receiver mode plus `target: mut ref L`), return `None`, and dispatch on
-  variable targets after target-owned in-place/binary methods and before
-  reverse binary fallback; they desugar to ordinary HIR calls with args
-  `[receiver, target]` and reject field/list-element targets. For non-user
-  local targets where the built-in compound rule does not apply, reverse
-  in-place methods take precedence over reverse binary
-  methods `op_radd`/`op_rsub`/`op_rmul`/`op_rdiv`/`op_rmod` on a user RHS type,
-  which desugar to `target = target op value` when they return the target type
-  (D079); field/list-element targets remain rejected for overloaded compound
-  reverse dispatch. Generic reverse in-place methods follow the same template
-  validation and monomorphization as other operator methods.
-  Operators desugar to ordinary HIR calls with receiver first (no new
-  MIR/codegen path); missing methods are `E0004` with a
-  `def Type.op_name(...)` hint. Do not add traits, closures, dynamic
-  dispatch, field/list-element targets for overloaded compound operators,
-  reverse unary operators, short-circuit forward user `and`/`or`, or built-in
-  operator overloading without a new recorded decision and tests.
+  local and field/list-element place targets after target-owned in-place/
+  binary methods and before reverse binary fallback; local targets use an
+  ordinary HIR call `[receiver, target]`, place targets use
+  `OperatorCompoundPlace` reverse-in-place with one-time place computation
+  (D137). For non-user targets where the built-in compound rule does not
+  apply, reverse in-place methods take precedence over reverse binary methods
+  `op_radd`/`op_rsub`/`op_rmul`/`op_rdiv`/`op_rmod` on a user RHS type, which
+  desugar to `target = target op value` when they return the target type
+  (D079); local and field/list-element place targets are accepted for both
+  reverse forms (D137). Vector-lane overloaded compound targets are rejected
+  (`E0004`) while built-in lane compound assignment is unchanged; affine
+  by-value target parameters on places are `E0006` move-outs. Generic
+  operator methods follow the same template validation and monomorphization,
+  with `OperatorCompoundPlace` rewriting type args and method argument order.
+  Operators desugar to ordinary HIR calls on locals with receiver first;
+  place targets add HIR `OperatorCompoundPlace` and MIR `CallArg::PlaceRef`
+  reusing LLVM place pointers and interpreter writeback (no new codegen path);
+  missing methods are `E0004` with a `def Type.op_name(...)` hint. Do not add
+  traits, closures, dynamic dispatch, vector-lane overloaded compound
+  targets, affine by-value place target moves, reverse unary operators,
+  short-circuit forward user `and`/`or`, or built-in operator overloading
+  without a new recorded decision and tests.
 - **Places and assignment (D038):** `target = value` accepts field and
   list-element place chains rooted in a local or reference parameter
   (`p.x`, `p.inner.x`, `xs[i]`, `b.nums[1]`, `xs[i].field`, `self.x`).
@@ -198,10 +205,14 @@ the handover counts block.
   proof-lite reports `unknown` for field/list-element and out-of-fragment
   compound assignment, while D048 models built-in whole-local `+=`/`-=`/`*=`
   in the linear fragment. User struct/enum targets use D046 in-place
-  `op_i*` methods or D047 binary-method fallback plus local assignment
-  (variable targets only). Do not add tuple/pattern destructuring,
-  custom-index compound targets, or compound assignment through temporaries/
-  call results without a new recorded decision and tests.
+  `op_i*` methods or D047 binary-method fallback plus assignment; local
+  targets use ordinary calls/`Stmt::Assign`, while field/list-element targets
+  use D137 `OperatorCompoundPlace` with one-time place computation and
+  `Stmt::AssignPlace` for binary fallbacks (affine by-value target move-outs
+  and vector-lane overload targets are rejected). Do not add tuple/pattern
+  destructuring, custom-index compound targets, or compound assignment
+  through temporaries/call results without a new recorded decision and
+  tests.
 - **One LLVM backend.** LLVM IR is emitted as text and compiled by
   `clang-19` (or `SNAKE_CLANG`). Do not add inkwell/llvm-sys, Cranelift, a JIT,
   or a C99 backend. The freestanding wasm32 library target is part of the
@@ -373,12 +384,13 @@ the handover counts block.
   only after the language stabilizes.
 - **Generics, meta-programming, and acceleration status (D106, D107, D108,
   D109, D110, D111, D112, D113, D122, D123, D126, D127, D128, D129, D130,
-  D131, D132, D133, D134, D135, D136):** built-in
+  D131, D132, D133, D134, D135, D136, D137):** built-in
   `List[T]`/`Option[T]`/`Result[T, E]` generics, top-level generic functions
   and methods with monomorphization (D111/D122), explicit call-site type
   arguments (D123), user-declared generic structs/enums with concrete
-  monomorphization (D126), generic operator methods (D127), and reverse
-  in-place compound operator methods (D136) exist;
+  monomorphization (D126), generic operator methods (D127), reverse
+  in-place compound operator methods (D136), and field/list-element
+  overloaded compound operator targets (D137) exist;
   traits/bounds and generic ABI/export signatures remain future work ordered
   after named
   modules/separate compilation (D107; named module/visibility/stable symbols

@@ -1,0 +1,18 @@
+struct Point:
+    x: Int
+
+def Point.op_iadd(self: mut ref Point, other: Point) -> None:
+    self.x = self.x + other.x
+
+struct Outer:
+    p: Point
+
+def add() -> Int:
+    ensures result == 2
+    o = Outer(Point(1))
+    q = Point(1)
+    o.p += q
+    return o.p.x
+
+def main():
+    print(add())

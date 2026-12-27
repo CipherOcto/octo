@@ -432,6 +432,20 @@ impl Ty {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CompoundPlaceShape {
+    /// Target-owned in-place `op_i*` method: args `[target, value]`, `None`.
+    ForwardInPlace,
+    /// Target-owned binary `op_*` fallback: args `[target, value]`, result
+    /// stored back into the place.
+    ForwardBinary,
+    /// RHS reverse in-place `op_ir*` method: args `[value, target]`, `None`.
+    ReverseInPlace,
+    /// RHS reverse binary `op_r*` fallback: args `[value, target]`, result
+    /// stored back into the place.
+    ReverseBinary,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Stmt {
     /// A lexical block with the locals declared directly in it. Dropped in
@@ -459,6 +473,19 @@ pub enum Stmt {
         target: Expr,
         op: BinOp,
         value: Expr,
+        span: Span,
+    },
+    /// Overloaded compound assignment to a field/list-element place target
+    /// (D137). The RHS expression is evaluated before target index
+    /// expressions; the target place is computed once and mutated/called in
+    /// place through the resolved operator method.
+    OperatorCompoundPlace {
+        target: Expr,
+        op: BinOp,
+        value: Expr,
+        method: FunctionId,
+        type_args: Vec<Ty>,
+        shape: CompoundPlaceShape,
         span: Span,
     },
     /// Swap two places in place (`a, b = b, a`, D042). Both exchange values

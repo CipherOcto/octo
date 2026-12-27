@@ -1,0 +1,151 @@
+call main() | locals: (none)
+assign o = Outer(Point(1, 2), Sum(3, 4), VPoint(5), Bag("a"), 10, [Point(0, 0), Point(1, 1)], [Sum(2, 2)]) | locals: o=Outer(Point(1, 2), Sum(3, 4), VPoint(5), Bag("a"), 10, [Point(0, 0), Point(1, 1)], [Sum(2, 2)])
+assign q = Point(3, 5) | locals: o=Outer(Point(1, 2), Sum(3, 4), VPoint(5), Bag("a"), 10, [Point(0, 0), Point(1, 1)], [Sum(2, 2)]), q=Point(3, 5)
+  call Point.op_iadd(Point(1, 2), Point(3, 5)) | locals: self=Point(1, 2), other=Point(3, 5)
+  assign self.x = 4 | locals: self=Point(4, 2), other=Point(3, 5)
+  assign self.y = 7 | locals: self=Point(4, 7), other=Point(3, 5)
+  return | locals: self=Point(4, 7), other=Point(3, 5)
+print 4
+print 7
+assign qs = Sum(3, 5) | locals: o=Outer(Point(4, 7), Sum(3, 4), VPoint(5), Bag("a"), 10, [Point(0, 0), Point(1, 1)], [Sum(2, 2)]), q=Point(3, 5), qs=Sum(3, 5)
+  call Sum.op_add(Sum(3, 4), Sum(3, 5)) | locals: self=Sum(3, 4), other=Sum(3, 5)
+  return Sum(6, 9) | locals: self=Sum(3, 4), other=Sum(3, 5)
+assign o.sum = Sum(6, 9) | locals: o=Outer(Point(4, 7), Sum(6, 9), VPoint(5), Bag("a"), 10, [Point(0, 0), Point(1, 1)], [Sum(2, 2)]), q=Point(3, 5), qs=Sum(3, 5)
+print 6
+print 9
+assign vp = VPoint(6) | locals: o=Outer(Point(4, 7), Sum(6, 9), VPoint(5), Bag("a"), 10, [Point(0, 0), Point(1, 1)], [Sum(2, 2)]), q=Point(3, 5), qs=Sum(3, 5), vp=VPoint(6)
+  call VPoint.op_add(VPoint(5), VPoint(6)) | locals: self=VPoint(5), other=VPoint(6)
+  return VPoint(11) | locals: self=VPoint(5), other=VPoint(6)
+assign o.vp = VPoint(11) | locals: o=Outer(Point(4, 7), Sum(6, 9), VPoint(11), Bag("a"), 10, [Point(0, 0), Point(1, 1)], [Sum(2, 2)]), q=Point(3, 5), qs=Sum(3, 5), vp=VPoint(6)
+print 11
+assign b = Bag("b") | locals: o=Outer(Point(4, 7), Sum(6, 9), VPoint(11), Bag("a"), 10, [Point(0, 0), Point(1, 1)], [Sum(2, 2)]), q=Point(3, 5), qs=Sum(3, 5), vp=VPoint(6), b=Bag("b")
+  call Bag.op_add(Bag("a"), Bag("b")) | locals: self=Bag("a"), other=Bag("b")
+  return Bag("ab") | locals: self=Bag("a"), other=Bag("b")
+assign o.bag = Bag("ab") | locals: o=Outer(Point(4, 7), Sum(6, 9), VPoint(11), Bag("ab"), 10, [Point(0, 0), Point(1, 1)], [Sum(2, 2)]), q=Point(3, 5), qs=Sum(3, 5), vp=VPoint(6), b=Bag("b")
+print "ab"
+  call Point.op_iadd(Point(1, 1), Point(3, 5)) | locals: self=Point(1, 1), other=Point(3, 5)
+  assign self.x = 4 | locals: self=Point(4, 1), other=Point(3, 5)
+  assign self.y = 6 | locals: self=Point(4, 6), other=Point(3, 5)
+  return | locals: self=Point(4, 6), other=Point(3, 5)
+print 4
+print 6
+assign ss = Sum(1, 1) | locals: o=Outer(Point(4, 7), Sum(6, 9), VPoint(11), Bag("ab"), 10, [Point(0, 0), Point(4, 6)], [Sum(2, 2)]), q=Point(3, 5), qs=Sum(3, 5), vp=VPoint(6), b=Bag("b"), ss=Sum(1, 1)
+  call Sum.op_add(Sum(2, 2), Sum(1, 1)) | locals: self=Sum(2, 2), other=Sum(1, 1)
+  return Sum(3, 3) | locals: self=Sum(2, 2), other=Sum(1, 1)
+assign o.sums[0] = Sum(3, 3) | locals: o=Outer(Point(4, 7), Sum(6, 9), VPoint(11), Bag("ab"), 10, [Point(0, 0), Point(4, 6)], [Sum(3, 3)]), q=Point(3, 5), qs=Sum(3, 5), vp=VPoint(6), b=Bag("b"), ss=Sum(1, 1)
+print 3
+assign d = Deep(Outer(Point(4, 7), Sum(6, 9), VPoint(11), Bag("ab"), 10, [Point(0, 0), Point(4, 6)], [Sum(3, 3)])) | locals: o=Outer(Point(4, 7), Sum(6, 9), VPoint(11), Bag("ab"), 10, [Point(0, 0), Point(4, 6)], [Sum(3, 3)]), q=Point(3, 5), qs=Sum(3, 5), vp=VPoint(6), b=Bag("b"), ss=Sum(1, 1), d=Deep(Outer(Point(4, 7), Sum(6, 9), VPoint(11), Bag("ab"), 10, [Point(0, 0), Point(4, 6)], [Sum(3, 3)]))
+  call Point.op_iadd(Point(4, 7), Point(3, 5)) | locals: self=Point(4, 7), other=Point(3, 5)
+  assign self.x = 7 | locals: self=Point(7, 7), other=Point(3, 5)
+  assign self.y = 12 | locals: self=Point(7, 12), other=Point(3, 5)
+  return | locals: self=Point(7, 12), other=Point(3, 5)
+print 7
+  call bump_outer(Outer(Point(4, 7), Sum(6, 9), VPoint(11), Bag("ab"), 10, [Point(0, 0), Point(4, 6)], [Sum(3, 3)]), Point(3, 5)) | locals: o=Outer(Point(4, 7), Sum(6, 9), VPoint(11), Bag("ab"), 10, [Point(0, 0), Point(4, 6)], [Sum(3, 3)]), q=Point(3, 5)
+    call Point.op_iadd(Point(4, 7), Point(3, 5)) | locals: self=Point(4, 7), other=Point(3, 5)
+    assign self.x = 7 | locals: self=Point(7, 7), other=Point(3, 5)
+    assign self.y = 12 | locals: self=Point(7, 12), other=Point(3, 5)
+    return | locals: self=Point(7, 12), other=Point(3, 5)
+  return | locals: o=Outer(Point(7, 12), Sum(6, 9), VPoint(11), Bag("ab"), 10, [Point(0, 0), Point(4, 6)], [Sum(3, 3)]), q=Point(3, 5)
+print 7
+assign a = Acc(4) | locals: o=Outer(Point(7, 12), Sum(6, 9), VPoint(11), Bag("ab"), 10, [Point(0, 0), Point(4, 6)], [Sum(3, 3)]), q=Point(3, 5), qs=Sum(3, 5), vp=VPoint(6), b=Bag("b"), ss=Sum(1, 1), d=Deep(Outer(Point(7, 12), Sum(6, 9), VPoint(11), Bag("ab"), 10, [Point(0, 0), Point(4, 6)], [Sum(3, 3)])), a=Acc(4)
+assign h = Holder(7) | locals: o=Outer(Point(7, 12), Sum(6, 9), VPoint(11), Bag("ab"), 10, [Point(0, 0), Point(4, 6)], [Sum(3, 3)]), q=Point(3, 5), qs=Sum(3, 5), vp=VPoint(6), b=Bag("b"), ss=Sum(1, 1), d=Deep(Outer(Point(7, 12), Sum(6, 9), VPoint(11), Bag("ab"), 10, [Point(0, 0), Point(4, 6)], [Sum(3, 3)])), a=Acc(4), h=Holder(7)
+  call Acc.op_iradd(Acc(4), 7) | locals: self=Acc(4), target=7
+  assign target = 11 | locals: self=Acc(4), target=11
+  return | locals: self=Acc(4), target=11
+print 11
+  call bump_holder(Holder(11), Acc(4)) | locals: h=Holder(11), a=Acc(4)
+    call Acc.op_iradd(Acc(4), 11) | locals: self=Acc(4), target=11
+    assign target = 15 | locals: self=Acc(4), target=15
+    return | locals: self=Acc(4), target=15
+  return | locals: h=Holder(15), a=Acc(4)
+print 15
+assign w = Wrap(6) | locals: o=Outer(Point(7, 12), Sum(6, 9), VPoint(11), Bag("ab"), 10, [Point(0, 0), Point(4, 6)], [Sum(3, 3)]), q=Point(3, 5), qs=Sum(3, 5), vp=VPoint(6), b=Bag("b"), ss=Sum(1, 1), d=Deep(Outer(Point(7, 12), Sum(6, 9), VPoint(11), Bag("ab"), 10, [Point(0, 0), Point(4, 6)], [Sum(3, 3)])), a=Acc(4), h=Holder(15), w=Wrap(6)
+  call Wrap.op_radd(Wrap(6), 15) | locals: self=Wrap(6), left=15
+  return 21 | locals: self=Wrap(6), left=15
+assign h.n = 21 | locals: o=Outer(Point(7, 12), Sum(6, 9), VPoint(11), Bag("ab"), 10, [Point(0, 0), Point(4, 6)], [Sum(3, 3)]), q=Point(3, 5), qs=Sum(3, 5), vp=VPoint(6), b=Bag("b"), ss=Sum(1, 1), d=Deep(Outer(Point(7, 12), Sum(6, 9), VPoint(11), Bag("ab"), 10, [Point(0, 0), Point(4, 6)], [Sum(3, 3)])), a=Acc(4), h=Holder(21), w=Wrap(6)
+print 21
+assign m = Maker(5) | locals: o=Outer(Point(7, 12), Sum(6, 9), VPoint(11), Bag("ab"), 10, [Point(0, 0), Point(4, 6)], [Sum(3, 3)]), q=Point(3, 5), qs=Sum(3, 5), vp=VPoint(6), b=Bag("b"), ss=Sum(1, 1), d=Deep(Outer(Point(7, 12), Sum(6, 9), VPoint(11), Bag("ab"), 10, [Point(0, 0), Point(4, 6)], [Sum(3, 3)])), a=Acc(4), h=Holder(21), w=Wrap(6), m=Maker(5)
+  call Maker.op_iradd(Maker(5), 21) | locals: self=Maker(5), target=21
+  assign target = 26 | locals: self=Maker(5), target=26
+  return | locals: self=Maker(5), target=26
+print 26
+assign counter = 0 | locals: o=Outer(Point(7, 12), Sum(6, 9), VPoint(11), Bag("ab"), 10, [Point(0, 0), Point(4, 6)], [Sum(3, 3)]), q=Point(3, 5), qs=Sum(3, 5), vp=VPoint(6), b=Bag("b"), ss=Sum(1, 1), d=Deep(Outer(Point(7, 12), Sum(6, 9), VPoint(11), Bag("ab"), 10, [Point(0, 0), Point(4, 6)], [Sum(3, 3)])), a=Acc(4), h=Holder(26), w=Wrap(6), m=Maker(5), counter=0
+  call make_point(0) | locals: counter=0
+  assign counter = 1 | locals: counter=1
+  return Point(1, 10) | locals: counter=1
+  call bump_index(1) | locals: counter=1
+  assign counter = 11 | locals: counter=11
+  return 0 | locals: counter=11
+  call Point.op_iadd(Point(0, 0), Point(1, 10)) | locals: self=Point(0, 0), other=Point(1, 10)
+  assign self.x = 1 | locals: self=Point(1, 0), other=Point(1, 10)
+  assign self.y = 10 | locals: self=Point(1, 10), other=Point(1, 10)
+  return | locals: self=Point(1, 10), other=Point(1, 10)
+print 1
+print 10
+print 11
+assign c0 = 0 | locals: o=Outer(Point(7, 12), Sum(6, 9), VPoint(11), Bag("ab"), 10, [Point(1, 10), Point(4, 6)], [Sum(3, 3)]), q=Point(3, 5), qs=Sum(3, 5), vp=VPoint(6), b=Bag("b"), ss=Sum(1, 1), d=Deep(Outer(Point(7, 12), Sum(6, 9), VPoint(11), Bag("ab"), 10, [Point(0, 0), Point(4, 6)], [Sum(3, 3)])), a=Acc(4), h=Holder(26), w=Wrap(6), m=Maker(5), counter=11, c0=0
+  call make_acc(0) | locals: counter=0
+  assign counter = 1 | locals: counter=1
+  return Acc(5) | locals: counter=1
+assign made = Acc(5) | locals: o=Outer(Point(7, 12), Sum(6, 9), VPoint(11), Bag("ab"), 10, [Point(1, 10), Point(4, 6)], [Sum(3, 3)]), q=Point(3, 5), qs=Sum(3, 5), vp=VPoint(6), b=Bag("b"), ss=Sum(1, 1), d=Deep(Outer(Point(7, 12), Sum(6, 9), VPoint(11), Bag("ab"), 10, [Point(0, 0), Point(4, 6)], [Sum(3, 3)])), a=Acc(4), h=Holder(26), w=Wrap(6), m=Maker(5), counter=11, c0=1, made=Acc(5)
+  call Acc.op_iradd(Acc(5), 26) | locals: self=Acc(5), target=26
+  assign target = 31 | locals: self=Acc(5), target=31
+  return | locals: self=Acc(5), target=31
+print 31
+print 1
+assign c0v = Ctr$I(10) | locals: o=Outer(Point(7, 12), Sum(6, 9), VPoint(11), Bag("ab"), 10, [Point(1, 10), Point(4, 6)], [Sum(3, 3)]), q=Point(3, 5), qs=Sum(3, 5), vp=VPoint(6), b=Bag("b"), ss=Sum(1, 1), d=Deep(Outer(Point(7, 12), Sum(6, 9), VPoint(11), Bag("ab"), 10, [Point(0, 0), Point(4, 6)], [Sum(3, 3)])), a=Acc(4), h=Holder(31), w=Wrap(6), m=Maker(5), counter=11, c0=1, made=Acc(5), c0v=Ctr$I(10)
+assign co = CtrOuter(Ctr$I(10)) | locals: o=Outer(Point(7, 12), Sum(6, 9), VPoint(11), Bag("ab"), 10, [Point(1, 10), Point(4, 6)], [Sum(3, 3)]), q=Point(3, 5), qs=Sum(3, 5), vp=VPoint(6), b=Bag("b"), ss=Sum(1, 1), d=Deep(Outer(Point(7, 12), Sum(6, 9), VPoint(11), Bag("ab"), 10, [Point(0, 0), Point(4, 6)], [Sum(3, 3)])), a=Acc(4), h=Holder(31), w=Wrap(6), m=Maker(5), counter=11, c0=1, made=Acc(5), c0v=Ctr$I(10), co=CtrOuter(Ctr$I(10))
+assign c2 = Ctr$I(5) | locals: o=Outer(Point(7, 12), Sum(6, 9), VPoint(11), Bag("ab"), 10, [Point(1, 10), Point(4, 6)], [Sum(3, 3)]), q=Point(3, 5), qs=Sum(3, 5), vp=VPoint(6), b=Bag("b"), ss=Sum(1, 1), d=Deep(Outer(Point(7, 12), Sum(6, 9), VPoint(11), Bag("ab"), 10, [Point(0, 0), Point(4, 6)], [Sum(3, 3)])), a=Acc(4), h=Holder(31), w=Wrap(6), m=Maker(5), counter=11, c0=1, made=Acc(5), c0v=Ctr$I(10), co=CtrOuter(Ctr$I(10)), c2=Ctr$I(5)
+  call Ctr.op_iadd[Int](Ctr$I(10), Ctr$I(5)) | locals: self=Ctr$I(10), other=Ctr$I(5)
+  assign self.n = 15 | locals: self=Ctr$I(15), other=Ctr$I(5)
+  return | locals: self=Ctr$I(15), other=Ctr$I(5)
+print 15
+assign ib = IntBox(9) | locals: o=Outer(Point(7, 12), Sum(6, 9), VPoint(11), Bag("ab"), 10, [Point(1, 10), Point(4, 6)], [Sum(3, 3)]), q=Point(3, 5), qs=Sum(3, 5), vp=VPoint(6), b=Bag("b"), ss=Sum(1, 1), d=Deep(Outer(Point(7, 12), Sum(6, 9), VPoint(11), Bag("ab"), 10, [Point(0, 0), Point(4, 6)], [Sum(3, 3)])), a=Acc(4), h=Holder(31), w=Wrap(6), m=Maker(5), counter=11, c0=1, made=Acc(5), c0v=Ctr$I(10), co=CtrOuter(Ctr$I(15)), c2=Ctr$I(5), ib=IntBox(9)
+assign bint = Box$I(8) | locals: o=Outer(Point(7, 12), Sum(6, 9), VPoint(11), Bag("ab"), 10, [Point(1, 10), Point(4, 6)], [Sum(3, 3)]), q=Point(3, 5), qs=Sum(3, 5), vp=VPoint(6), b=Bag("b"), ss=Sum(1, 1), d=Deep(Outer(Point(7, 12), Sum(6, 9), VPoint(11), Bag("ab"), 10, [Point(0, 0), Point(4, 6)], [Sum(3, 3)])), a=Acc(4), h=Holder(31), w=Wrap(6), m=Maker(5), counter=11, c0=1, made=Acc(5), c0v=Ctr$I(10), co=CtrOuter(Ctr$I(15)), c2=Ctr$I(5), ib=IntBox(9), bint=Box$I(8)
+  call Box.op_irmul[Int](Box$I(8), 9) | locals: self=Box$I(8), target=9
+  assign target = 8 | locals: self=Box$I(8), target=8
+  return | locals: self=Box$I(8), target=8
+print 8
+assign xs = [Holder(1), Holder(2)] | locals: o=Outer(Point(7, 12), Sum(6, 9), VPoint(11), Bag("ab"), 10, [Point(1, 10), Point(4, 6)], [Sum(3, 3)]), q=Point(3, 5), qs=Sum(3, 5), vp=VPoint(6), b=Bag("b"), ss=Sum(1, 1), d=Deep(Outer(Point(7, 12), Sum(6, 9), VPoint(11), Bag("ab"), 10, [Point(0, 0), Point(4, 6)], [Sum(3, 3)])), a=Acc(4), h=Holder(31), w=Wrap(6), m=Maker(5), counter=11, c0=1, made=Acc(5), c0v=Ctr$I(10), co=CtrOuter(Ctr$I(15)), c2=Ctr$I(5), ib=IntBox(8), bint=Box$I(8), xs=[Holder(1), Holder(2)]
+assign a3 = Acc(3) | locals: o=Outer(Point(7, 12), Sum(6, 9), VPoint(11), Bag("ab"), 10, [Point(1, 10), Point(4, 6)], [Sum(3, 3)]), q=Point(3, 5), qs=Sum(3, 5), vp=VPoint(6), b=Bag("b"), ss=Sum(1, 1), d=Deep(Outer(Point(7, 12), Sum(6, 9), VPoint(11), Bag("ab"), 10, [Point(0, 0), Point(4, 6)], [Sum(3, 3)])), a=Acc(4), h=Holder(31), w=Wrap(6), m=Maker(5), counter=11, c0=1, made=Acc(5), c0v=Ctr$I(10), co=CtrOuter(Ctr$I(15)), c2=Ctr$I(5), ib=IntBox(8), bint=Box$I(8), xs=[Holder(1), Holder(2)], a3=Acc(3)
+  call Acc.op_iradd(Acc(3), 2) | locals: self=Acc(3), target=2
+  assign target = 5 | locals: self=Acc(3), target=5
+  return | locals: self=Acc(3), target=5
+print 5
+assign ba = BagAcc("x") | locals: o=Outer(Point(7, 12), Sum(6, 9), VPoint(11), Bag("ab"), 10, [Point(1, 10), Point(4, 6)], [Sum(3, 3)]), q=Point(3, 5), qs=Sum(3, 5), vp=VPoint(6), b=Bag("b"), ss=Sum(1, 1), d=Deep(Outer(Point(7, 12), Sum(6, 9), VPoint(11), Bag("ab"), 10, [Point(0, 0), Point(4, 6)], [Sum(3, 3)])), a=Acc(4), h=Holder(31), w=Wrap(6), m=Maker(5), counter=11, c0=1, made=Acc(5), c0v=Ctr$I(10), co=CtrOuter(Ctr$I(15)), c2=Ctr$I(5), ib=IntBox(8), bint=Box$I(8), xs=[Holder(1), Holder(5)], a3=Acc(3), ba=BagAcc("x")
+assign bb = BagAcc("y") | locals: o=Outer(Point(7, 12), Sum(6, 9), VPoint(11), Bag("ab"), 10, [Point(1, 10), Point(4, 6)], [Sum(3, 3)]), q=Point(3, 5), qs=Sum(3, 5), vp=VPoint(6), b=Bag("b"), ss=Sum(1, 1), d=Deep(Outer(Point(7, 12), Sum(6, 9), VPoint(11), Bag("ab"), 10, [Point(0, 0), Point(4, 6)], [Sum(3, 3)])), a=Acc(4), h=Holder(31), w=Wrap(6), m=Maker(5), counter=11, c0=1, made=Acc(5), c0v=Ctr$I(10), co=CtrOuter(Ctr$I(15)), c2=Ctr$I(5), ib=IntBox(8), bint=Box$I(8), xs=[Holder(1), Holder(5)], a3=Acc(3), ba=BagAcc("x"), bb=BagAcc("y")
+assign bh = BagHolder(BagAcc("a")) | locals: o=Outer(Point(7, 12), Sum(6, 9), VPoint(11), Bag("ab"), 10, [Point(1, 10), Point(4, 6)], [Sum(3, 3)]), q=Point(3, 5), qs=Sum(3, 5), vp=VPoint(6), b=Bag("b"), ss=Sum(1, 1), d=Deep(Outer(Point(7, 12), Sum(6, 9), VPoint(11), Bag("ab"), 10, [Point(0, 0), Point(4, 6)], [Sum(3, 3)])), a=Acc(4), h=Holder(31), w=Wrap(6), m=Maker(5), counter=11, c0=1, made=Acc(5), c0v=Ctr$I(10), co=CtrOuter(Ctr$I(15)), c2=Ctr$I(5), ib=IntBox(8), bint=Box$I(8), xs=[Holder(1), Holder(5)], a3=Acc(3), ba=BagAcc("x"), bb=BagAcc("y"), bh=BagHolder(BagAcc("a"))
+  call BagAcc.op_iadd(BagAcc("a"), BagAcc("y")) | locals: self=BagAcc("a"), other=BagAcc("y")
+  assign self.s = "ay" | locals: self=BagAcc("ay"), other=BagAcc("y")
+  return | locals: self=BagAcc("ay"), other=BagAcc("y")
+print "ay"
+assign sh = StrHolder("a") | locals: o=Outer(Point(7, 12), Sum(6, 9), VPoint(11), Bag("ab"), 10, [Point(1, 10), Point(4, 6)], [Sum(3, 3)]), q=Point(3, 5), qs=Sum(3, 5), vp=VPoint(6), b=Bag("b"), ss=Sum(1, 1), d=Deep(Outer(Point(7, 12), Sum(6, 9), VPoint(11), Bag("ab"), 10, [Point(0, 0), Point(4, 6)], [Sum(3, 3)])), a=Acc(4), h=Holder(31), w=Wrap(6), m=Maker(5), counter=11, c0=1, made=Acc(5), c0v=Ctr$I(10), co=CtrOuter(Ctr$I(15)), c2=Ctr$I(5), ib=IntBox(8), bint=Box$I(8), xs=[Holder(1), Holder(5)], a3=Acc(3), ba=BagAcc("x"), bb=BagAcc("y"), bh=BagHolder(BagAcc("ay")), sh=StrHolder("a")
+assign pr = Prefix("b") | locals: o=Outer(Point(7, 12), Sum(6, 9), VPoint(11), Bag("ab"), 10, [Point(1, 10), Point(4, 6)], [Sum(3, 3)]), q=Point(3, 5), qs=Sum(3, 5), vp=VPoint(6), b=Bag("b"), ss=Sum(1, 1), d=Deep(Outer(Point(7, 12), Sum(6, 9), VPoint(11), Bag("ab"), 10, [Point(0, 0), Point(4, 6)], [Sum(3, 3)])), a=Acc(4), h=Holder(31), w=Wrap(6), m=Maker(5), counter=11, c0=1, made=Acc(5), c0v=Ctr$I(10), co=CtrOuter(Ctr$I(15)), c2=Ctr$I(5), ib=IntBox(8), bint=Box$I(8), xs=[Holder(1), Holder(5)], a3=Acc(3), ba=BagAcc("x"), bb=BagAcc("y"), bh=BagHolder(BagAcc("ay")), sh=StrHolder("a"), pr=Prefix("b")
+  call Prefix.op_iradd(Prefix("b"), "a") | locals: self=Prefix("b"), target="a"
+  assign target = "ab" | locals: self=Prefix("b"), target="ab"
+  return | locals: self=Prefix("b"), target="ab"
+print "ab"
+assign ga2 = GAdd$B(1) | locals: o=Outer(Point(7, 12), Sum(6, 9), VPoint(11), Bag("ab"), 10, [Point(1, 10), Point(4, 6)], [Sum(3, 3)]), q=Point(3, 5), qs=Sum(3, 5), vp=VPoint(6), b=Bag("b"), ss=Sum(1, 1), d=Deep(Outer(Point(7, 12), Sum(6, 9), VPoint(11), Bag("ab"), 10, [Point(0, 0), Point(4, 6)], [Sum(3, 3)])), a=Acc(4), h=Holder(31), w=Wrap(6), m=Maker(5), counter=11, c0=1, made=Acc(5), c0v=Ctr$I(10), co=CtrOuter(Ctr$I(15)), c2=Ctr$I(5), ib=IntBox(8), bint=Box$I(8), xs=[Holder(1), Holder(5)], a3=Acc(3), ba=BagAcc("x"), bb=BagAcc("y"), bh=BagHolder(BagAcc("ay")), sh=StrHolder("ab"), pr=Prefix("b"), ga2=GAdd$B(1)
+assign go = GAddOuter(GAdd$B(4)) | locals: o=Outer(Point(7, 12), Sum(6, 9), VPoint(11), Bag("ab"), 10, [Point(1, 10), Point(4, 6)], [Sum(3, 3)]), q=Point(3, 5), qs=Sum(3, 5), vp=VPoint(6), b=Bag("b"), ss=Sum(1, 1), d=Deep(Outer(Point(7, 12), Sum(6, 9), VPoint(11), Bag("ab"), 10, [Point(0, 0), Point(4, 6)], [Sum(3, 3)])), a=Acc(4), h=Holder(31), w=Wrap(6), m=Maker(5), counter=11, c0=1, made=Acc(5), c0v=Ctr$I(10), co=CtrOuter(Ctr$I(15)), c2=Ctr$I(5), ib=IntBox(8), bint=Box$I(8), xs=[Holder(1), Holder(5)], a3=Acc(3), ba=BagAcc("x"), bb=BagAcc("y"), bh=BagHolder(BagAcc("ay")), sh=StrHolder("ab"), pr=Prefix("b"), ga2=GAdd$B(1), go=GAddOuter(GAdd$B(4))
+  call GAdd.op_add[Bool](GAdd$B(4), GAdd$B(1)) | locals: self=GAdd$B(4), other=GAdd$B(1)
+  return GAdd$B(5) | locals: self=GAdd$B(4), other=GAdd$B(1)
+assign go.g = GAdd$B(5) | locals: o=Outer(Point(7, 12), Sum(6, 9), VPoint(11), Bag("ab"), 10, [Point(1, 10), Point(4, 6)], [Sum(3, 3)]), q=Point(3, 5), qs=Sum(3, 5), vp=VPoint(6), b=Bag("b"), ss=Sum(1, 1), d=Deep(Outer(Point(7, 12), Sum(6, 9), VPoint(11), Bag("ab"), 10, [Point(0, 0), Point(4, 6)], [Sum(3, 3)])), a=Acc(4), h=Holder(31), w=Wrap(6), m=Maker(5), counter=11, c0=1, made=Acc(5), c0v=Ctr$I(10), co=CtrOuter(Ctr$I(15)), c2=Ctr$I(5), ib=IntBox(8), bint=Box$I(8), xs=[Holder(1), Holder(5)], a3=Acc(3), ba=BagAcc("x"), bb=BagAcc("y"), bh=BagHolder(BagAcc("ay")), sh=StrHolder("ab"), pr=Prefix("b"), ga2=GAdd$B(1), go=GAddOuter(GAdd$B(5))
+print 5
+assign gv = GRev$B(4) | locals: o=Outer(Point(7, 12), Sum(6, 9), VPoint(11), Bag("ab"), 10, [Point(1, 10), Point(4, 6)], [Sum(3, 3)]), q=Point(3, 5), qs=Sum(3, 5), vp=VPoint(6), b=Bag("b"), ss=Sum(1, 1), d=Deep(Outer(Point(7, 12), Sum(6, 9), VPoint(11), Bag("ab"), 10, [Point(0, 0), Point(4, 6)], [Sum(3, 3)])), a=Acc(4), h=Holder(31), w=Wrap(6), m=Maker(5), counter=11, c0=1, made=Acc(5), c0v=Ctr$I(10), co=CtrOuter(Ctr$I(15)), c2=Ctr$I(5), ib=IntBox(8), bint=Box$I(8), xs=[Holder(1), Holder(5)], a3=Acc(3), ba=BagAcc("x"), bb=BagAcc("y"), bh=BagHolder(BagAcc("ay")), sh=StrHolder("ab"), pr=Prefix("b"), ga2=GAdd$B(1), go=GAddOuter(GAdd$B(5)), gv=GRev$B(4)
+  call GRev.op_radd[Bool](GRev$B(4), 31) | locals: self=GRev$B(4), left=31
+  return 35 | locals: self=GRev$B(4), left=31
+assign h.n = 35 | locals: o=Outer(Point(7, 12), Sum(6, 9), VPoint(11), Bag("ab"), 10, [Point(1, 10), Point(4, 6)], [Sum(3, 3)]), q=Point(3, 5), qs=Sum(3, 5), vp=VPoint(6), b=Bag("b"), ss=Sum(1, 1), d=Deep(Outer(Point(7, 12), Sum(6, 9), VPoint(11), Bag("ab"), 10, [Point(0, 0), Point(4, 6)], [Sum(3, 3)])), a=Acc(4), h=Holder(35), w=Wrap(6), m=Maker(5), counter=11, c0=1, made=Acc(5), c0v=Ctr$I(10), co=CtrOuter(Ctr$I(15)), c2=Ctr$I(5), ib=IntBox(8), bint=Box$I(8), xs=[Holder(1), Holder(5)], a3=Acc(3), ba=BagAcc("x"), bb=BagAcc("y"), bh=BagHolder(BagAcc("ay")), sh=StrHolder("ab"), pr=Prefix("b"), ga2=GAdd$B(1), go=GAddOuter(GAdd$B(5)), gv=GRev$B(4)
+print 35
+assign ma = MutAcc(2) | locals: o=Outer(Point(7, 12), Sum(6, 9), VPoint(11), Bag("ab"), 10, [Point(1, 10), Point(4, 6)], [Sum(3, 3)]), q=Point(3, 5), qs=Sum(3, 5), vp=VPoint(6), b=Bag("b"), ss=Sum(1, 1), d=Deep(Outer(Point(7, 12), Sum(6, 9), VPoint(11), Bag("ab"), 10, [Point(0, 0), Point(4, 6)], [Sum(3, 3)])), a=Acc(4), h=Holder(35), w=Wrap(6), m=Maker(5), counter=11, c0=1, made=Acc(5), c0v=Ctr$I(10), co=CtrOuter(Ctr$I(15)), c2=Ctr$I(5), ib=IntBox(8), bint=Box$I(8), xs=[Holder(1), Holder(5)], a3=Acc(3), ba=BagAcc("x"), bb=BagAcc("y"), bh=BagHolder(BagAcc("ay")), sh=StrHolder("ab"), pr=Prefix("b"), ga2=GAdd$B(1), go=GAddOuter(GAdd$B(5)), gv=GRev$B(4), ma=MutAcc(2)
+  call MutAcc.op_iradd(MutAcc(2), 35) | locals: self=MutAcc(2), target=35
+  assign self.v = 3 | locals: self=MutAcc(3), target=35
+  assign target = 38 | locals: self=MutAcc(3), target=38
+  return | locals: self=MutAcc(3), target=38
+print 38
+print 3
+assign pr2 = Prefix2("c") | locals: o=Outer(Point(7, 12), Sum(6, 9), VPoint(11), Bag("ab"), 10, [Point(1, 10), Point(4, 6)], [Sum(3, 3)]), q=Point(3, 5), qs=Sum(3, 5), vp=VPoint(6), b=Bag("b"), ss=Sum(1, 1), d=Deep(Outer(Point(7, 12), Sum(6, 9), VPoint(11), Bag("ab"), 10, [Point(0, 0), Point(4, 6)], [Sum(3, 3)])), a=Acc(4), h=Holder(38), w=Wrap(6), m=Maker(5), counter=11, c0=1, made=Acc(5), c0v=Ctr$I(10), co=CtrOuter(Ctr$I(15)), c2=Ctr$I(5), ib=IntBox(8), bint=Box$I(8), xs=[Holder(1), Holder(5)], a3=Acc(3), ba=BagAcc("x"), bb=BagAcc("y"), bh=BagHolder(BagAcc("ay")), sh=StrHolder("ab"), pr=Prefix("b"), ga2=GAdd$B(1), go=GAddOuter(GAdd$B(5)), gv=GRev$B(4), ma=MutAcc(3), pr2=Prefix2("c")
+  call Prefix2.op_radd(Prefix2("c"), "ab") | locals: self=Prefix2("c"), left="ab"
+  return "cab" | locals: self=Prefix2("c"), left="ab"
+assign sh.s = "cab" | locals: o=Outer(Point(7, 12), Sum(6, 9), VPoint(11), Bag("ab"), 10, [Point(1, 10), Point(4, 6)], [Sum(3, 3)]), q=Point(3, 5), qs=Sum(3, 5), vp=VPoint(6), b=Bag("b"), ss=Sum(1, 1), d=Deep(Outer(Point(7, 12), Sum(6, 9), VPoint(11), Bag("ab"), 10, [Point(0, 0), Point(4, 6)], [Sum(3, 3)])), a=Acc(4), h=Holder(38), w=Wrap(6), m=Maker(5), counter=11, c0=1, made=Acc(5), c0v=Ctr$I(10), co=CtrOuter(Ctr$I(15)), c2=Ctr$I(5), ib=IntBox(8), bint=Box$I(8), xs=[Holder(1), Holder(5)], a3=Acc(3), ba=BagAcc("x"), bb=BagAcc("y"), bh=BagHolder(BagAcc("ay")), sh=StrHolder("cab"), pr=Prefix("b"), ga2=GAdd$B(1), go=GAddOuter(GAdd$B(5)), gv=GRev$B(4), ma=MutAcc(3), pr2=Prefix2("c")
+print "cab"
+return | locals: q=Point(3, 5), qs=Sum(3, 5), vp=VPoint(6), ss=Sum(1, 1), a=Acc(4), h=Holder(38), w=Wrap(6), m=Maker(5), counter=11, c0=1, made=Acc(5), c0v=Ctr$I(10), co=CtrOuter(Ctr$I(15)), c2=Ctr$I(5), ib=IntBox(8), bint=Box$I(8), a3=Acc(3), ga2=GAdd$B(1), go=GAddOuter(GAdd$B(5)), gv=GRev$B(4), ma=MutAcc(3)

@@ -1300,6 +1300,7 @@ impl<'a> Interpreter<'a> {
         match callee {
             Callee::Function(function_id) => {
                 let mut runtime_args = Vec::with_capacity(args.len());
+                let mut writebacks: Vec<(Place, Slot)> = Vec::new();
                 for arg in args {
                     match arg {
                         CallArg::Value(operand) => {
@@ -1311,10 +1312,23 @@ impl<'a> Interpreter<'a> {
                         CallArg::Ref { local, .. } => {
                             runtime_args.push(RuntimeArg::Slot(env[*local as usize].clone()));
                         }
+                        CallArg::PlaceRef { place, mutable } => {
+                            let value = self.eval_place(place, env)?;
+                            let slot = Rc::new(RefCell::new(Some(value)));
+                            runtime_args.push(RuntimeArg::Slot(slot.clone()));
+                            if *mutable {
+                                writebacks.push((place.clone(), slot));
+                            }
+                        }
                     }
                 }
                 let _ = function;
-                self.call_function(*function_id, runtime_args, depth + 1)
+                let result = self.call_function(*function_id, runtime_args, depth + 1)?;
+                for (place, slot) in writebacks {
+                    let value = slot.borrow().clone().unwrap_or(Value::None);
+                    self.assign_place(&place, value, env)?;
+                }
+                Ok(result)
             }
             Callee::Extern(extern_id) => {
                 let extern_fn = &self.program.externs[*extern_id as usize];
@@ -1333,6 +1347,9 @@ impl<'a> Interpreter<'a> {
                         CallArg::Ref { local, .. } => {
                             let _ = self.read_local(env, *local);
                         }
+                        CallArg::PlaceRef { .. } => {
+                            unreachable!("place-ref call args only target snake functions")
+                        }
                     }
                 }
                 Err(Trap {
@@ -1349,6 +1366,9 @@ impl<'a> Interpreter<'a> {
                         CallArg::Value(operand) => self.eval_operand(operand, env)?,
                         CallArg::Owned(owned) => self.eval_owned(owned, env),
                         CallArg::Ref { local, .. } => self.read_local(env, *local),
+                        CallArg::PlaceRef { .. } => {
+                            unreachable!("place-ref call args only target snake functions")
+                        }
                     };
                     match &value {
                         Value::Int(number) => self.stdout.push_str(&number.to_string()),
@@ -1376,6 +1396,9 @@ impl<'a> Interpreter<'a> {
                     Some(CallArg::Value(operand)) => self.eval_operand(operand, env)?,
                     Some(CallArg::Owned(owned)) => self.eval_owned(owned, env),
                     Some(CallArg::Ref { local, .. }) => self.read_local(env, *local),
+                    Some(CallArg::PlaceRef { .. }) => {
+                        unreachable!("place-ref call args only target snake functions")
+                    }
                     None => Value::None,
                 };
                 match value {

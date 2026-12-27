@@ -2903,6 +2903,16 @@ impl<'a> FnCtx<'a> {
                 }
                 let op_hir = map_binop(*op);
                 let sym = compound_symbol(op_hir);
+                if !matches!(target, Expr::Ident(..)) {
+                    return self.resolve_operator_compound_place(
+                        target,
+                        &target_hir,
+                        op_hir,
+                        &sym,
+                        value,
+                        *op_span,
+                    );
+                }
                 if let Some(owner) = user_owner(&target_ty) {
                     let method =
                         compound_operator_method(op_hir).expect("compound operator method");
@@ -5223,6 +5233,693 @@ impl<'a> FnCtx<'a> {
             ty: Ty::None,
             span: op_span,
         }))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn resolve_operator_compound_place(
+        &mut self,
+        target_ast: &Expr,
+        target_hir: &hir::Expr,
+        op: BinOp,
+        sym: &str,
+        value: &Expr,
+        span: Span,
+    ) -> Option<hir::Stmt> {
+        let target_ty = target_hir.ty.clone();
+        let lane = place_contains_lane(target_hir);
+        if let Some(owner) = user_owner(&target_ty) {
+            let method = compound_operator_method(op).expect("compound operator method");
+            if let Some(&id) = self.methods.get(&(owner.clone(), method.to_string())) {
+                if lane {
+                    return self.reject_lane_compound_target(target_ast, sym);
+                }
+                return self.resolve_forward_in_place_place_call(
+                    op, sym, &owner, id, target_hir, value, span,
+                );
+            }
+            if let Some(bin_method) = operator_method(op)
+                && let Some(&id) = self.methods.get(&(owner.clone(), bin_method.to_string()))
+            {
+                if lane {
+                    return self.reject_lane_compound_target(target_ast, sym);
+                }
+                return self.resolve_forward_binary_place_call(
+                    op, sym, &owner, bin_method, id, target_hir, value, span,
+                );
+            }
+            let value_hir = self.resolve_expr(value, None)?;
+            if value_hir.ty == Ty::None {
+                self.diags.push(
+                    Diagnostic::new(
+                        Code::Type,
+                        value_hir.span,
+                        "cannot assign a value of type None",
+                    )
+                    .with_hint("call statements returning None cannot be used as values"),
+                );
+                return None;
+            }
+            if let Some(in_place_method) = reverse_compound_operator_method(op)
+                && let Some(rhs_owner) = user_owner(&value_hir.ty)
+                && let Some(&id) = self
+                    .methods
+                    .get(&(rhs_owner.clone(), in_place_method.to_string()))
+            {
+                if lane {
+                    return self.reject_lane_compound_target(target_ast, sym);
+                }
+                return self.resolve_reverse_in_place_place_call(
+                    op, sym, &rhs_owner, id, target_hir, value, &value_hir, span,
+                );
+            }
+            if let Some(rev_method) = reverse_operator_method(op)
+                && let Some(rhs_owner) = user_owner(&value_hir.ty)
+                && let Some(&id) = self
+                    .methods
+                    .get(&(rhs_owner.clone(), rev_method.to_string()))
+            {
+                if lane {
+                    return self.reject_lane_compound_target(target_ast, sym);
+                }
+                return self.resolve_reverse_binary_place_call(
+                    op, sym, &rhs_owner, rev_method, id, target_hir, value, &value_hir, span,
+                );
+            }
+            let bin_method = operator_method(op).unwrap_or(method);
+            self.diags.push(
+                Diagnostic::new(
+                    Code::Type,
+                    span,
+                    format!("operator `{sym}` is not defined for `{owner}`"),
+                )
+                .with_hint(format!(
+                    "define `def {owner}.{method}(self: mut ref {owner}, other: ...):` or `def {owner}.{bin_method}(self: ..., other: ...):` or write `target = target {} value`",
+                    op.symbol()
+                )),
+            );
+            return None;
+        }
+        let value_hir = self.resolve_expr(value, Some(&target_ty))?;
+        if value_hir.ty == Ty::None {
+            self.diags.push(
+                Diagnostic::new(
+                    Code::Type,
+                    value_hir.span,
+                    "cannot assign a value of type None",
+                )
+                .with_hint("call statements returning None cannot be used as values"),
+            );
+            return None;
+        }
+        if builtin_binary_result(op, &target_hir.ty, &value_hir.ty).is_some() {
+            let result_ty = self.check_binary(op, target_hir, &value_hir, span, sym)?;
+            if result_ty != target_ty {
+                self.diags.push(
+                    Diagnostic::new(
+                        Code::Type,
+                        span,
+                        format!(
+                            "compound assignment result `{}` does not match target type `{}`",
+                            result_ty.display(),
+                            target_ty.display()
+                        ),
+                    )
+                    .with_hint("compound assignment must keep the target type"),
+                );
+                return None;
+            }
+            return Some(hir::Stmt::CompoundAssign {
+                target: target_hir.clone(),
+                op,
+                value: value_hir,
+                span,
+            });
+        }
+        if let Some(in_place_method) = reverse_compound_operator_method(op)
+            && let Some(rhs_owner) = user_owner(&value_hir.ty)
+            && let Some(&id) = self
+                .methods
+                .get(&(rhs_owner.clone(), in_place_method.to_string()))
+        {
+            if lane {
+                return self.reject_lane_compound_target(target_ast, sym);
+            }
+            return self.resolve_reverse_in_place_place_call(
+                op, sym, &rhs_owner, id, target_hir, value, &value_hir, span,
+            );
+        }
+        if let Some(rev_method) = reverse_operator_method(op)
+            && let Some(rhs_owner) = user_owner(&value_hir.ty)
+            && let Some(&id) = self
+                .methods
+                .get(&(rhs_owner.clone(), rev_method.to_string()))
+        {
+            if lane {
+                return self.reject_lane_compound_target(target_ast, sym);
+            }
+            return self.resolve_reverse_binary_place_call(
+                op, sym, &rhs_owner, rev_method, id, target_hir, value, &value_hir, span,
+            );
+        }
+        let result_ty = self.check_binary(op, target_hir, &value_hir, span, sym)?;
+        if result_ty != target_ty {
+            self.diags.push(
+                Diagnostic::new(
+                    Code::Type,
+                    span,
+                    format!(
+                        "compound assignment result `{}` does not match target type `{}`",
+                        result_ty.display(),
+                        target_ty.display()
+                    ),
+                )
+                .with_hint("compound assignment must keep the target type"),
+            );
+            return None;
+        }
+        Some(hir::Stmt::CompoundAssign {
+            target: target_hir.clone(),
+            op,
+            value: value_hir,
+            span,
+        })
+    }
+
+    fn reject_lane_compound_target(&mut self, target_ast: &Expr, sym: &str) -> Option<hir::Stmt> {
+        self.diags.push(
+            Diagnostic::new(
+                Code::Type,
+                target_ast.span(),
+                format!("overloaded compound assignment `{sym}` cannot target a vector lane"),
+            )
+            .with_hint("bind the lane value to a variable, mutate it, and assign it back"),
+        );
+        None
+    }
+
+    fn unify_place_receiver(
+        &mut self,
+        sig: &FuncSig,
+        param: &ParamSig,
+        target_hir: &hir::Expr,
+        subst: &mut HashMap<String, Ty>,
+    ) -> Option<()> {
+        let mut trial = subst.clone();
+        if unify_pattern(&param.ty, &target_hir.ty, &mut trial).is_err() {
+            let expected = param.ty.substitute(subst);
+            self.diags.push(
+                Diagnostic::new(
+                    Code::Type,
+                    target_hir.span,
+                    format!(
+                        "receiver of method `{}` must be `{}`, found `{}`",
+                        sig.name,
+                        expected.display(),
+                        target_hir.ty.display()
+                    ),
+                )
+                .with_hint("no implicit conversions"),
+            );
+            return None;
+        }
+        *subst = trial;
+        Some(())
+    }
+
+    fn unify_place_arg(
+        &mut self,
+        sig: &FuncSig,
+        param: &ParamSig,
+        target_hir: &hir::Expr,
+        subst: &mut HashMap<String, Ty>,
+    ) -> Option<()> {
+        let mut trial = subst.clone();
+        if unify_pattern(&param.ty, &target_hir.ty, &mut trial).is_err() {
+            let expected = param.ty.substitute(subst);
+            self.diags.push(
+                Diagnostic::new(
+                    Code::Type,
+                    target_hir.span,
+                    format!(
+                        "argument of `{}` must be `{}`, found `{}`",
+                        sig.name,
+                        expected.display(),
+                        target_hir.ty.display()
+                    ),
+                )
+                .with_hint("no implicit conversions"),
+            );
+            return None;
+        }
+        *subst = trial;
+        Some(())
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn resolve_forward_in_place_place_call(
+        &mut self,
+        op: BinOp,
+        compound_sym: &str,
+        owner: &str,
+        id: FunctionId,
+        target_hir: &hir::Expr,
+        value_ast: &Expr,
+        op_span: Span,
+    ) -> Option<hir::Stmt> {
+        let sig = self.sigs[id as usize].clone();
+        let method_name = sig
+            .name
+            .strip_prefix(&format!("{owner}."))
+            .unwrap_or(&sig.name)
+            .to_string();
+        if sig.params.len() != 2 {
+            self.diags.push(
+                Diagnostic::new(
+                    Code::Type,
+                    op_span,
+                    format!(
+                        "operator `{compound_sym}` method `{}` must take 2 parameters (self and one operand), found {}",
+                        sig.name,
+                        sig.params.len()
+                    ),
+                )
+                .with_hint(format!(
+                    "define `def {owner}.{method_name}(self: mut ref {owner}, other: ...):`"
+                )),
+            );
+            return None;
+        }
+        if sig.params[0].mode != ParamMode::MutRef {
+            self.diags.push(
+                Diagnostic::new(
+                    Code::Type,
+                    op_span,
+                    format!(
+                        "operator `{compound_sym}` method `{}` must take `self` as `mut ref {owner}`",
+                        sig.name
+                    ),
+                )
+                .with_hint("in-place operator methods mutate the target in place"),
+            );
+            return None;
+        }
+        if sig.ret_ty != Ty::None {
+            self.diags.push(
+                Diagnostic::new(
+                    Code::Type,
+                    op_span,
+                    format!(
+                        "operator `{compound_sym}` method `{}` must return `None`, found `{}`",
+                        sig.name,
+                        sig.ret_ty.display()
+                    ),
+                )
+                .with_hint("in-place operator methods mutate `self` and return None"),
+            );
+            return None;
+        }
+        let (value_expr, type_args) = if sig.type_params.is_empty() {
+            let receiver_param = &sig.params[0];
+            if target_hir.ty != receiver_param.ty {
+                self.diags.push(
+                    Diagnostic::new(
+                        Code::Type,
+                        target_hir.span,
+                        format!(
+                            "receiver of method `{}` must be `{}`, found `{}`",
+                            sig.name,
+                            receiver_param.ty.display(),
+                            target_hir.ty.display()
+                        ),
+                    )
+                    .with_hint("no implicit conversions"),
+                );
+                return None;
+            }
+            let value_expr = self.resolve_direct_arg(value_ast, &sig.params[1], &sig.name)?;
+            (value_expr, Vec::new())
+        } else {
+            let mut subst = HashMap::new();
+            self.unify_place_receiver(&sig, &sig.params[0], target_hir, &mut subst)?;
+            let value_expr =
+                self.resolve_generic_arg(value_ast, &sig.params[1], &mut subst, &sig.name)?;
+            let ret_ty =
+                self.finish_generic_call(&sig, &subst, op_span, &sig.name, "operator method")?;
+            if ret_ty != Ty::None {
+                self.diags.push(
+                    Diagnostic::new(
+                        Code::Type,
+                        op_span,
+                        format!(
+                            "operator `{compound_sym}` method `{}` must return `None`, found `{}`",
+                            sig.name,
+                            ret_ty.display()
+                        ),
+                    )
+                    .with_hint("in-place operator methods mutate `self` and return None"),
+                );
+                return None;
+            }
+            (value_expr, Self::operator_type_args(&sig, &subst))
+        };
+        Some(hir::Stmt::OperatorCompoundPlace {
+            target: target_hir.clone(),
+            op,
+            value: value_expr,
+            method: id,
+            type_args,
+            shape: hir::CompoundPlaceShape::ForwardInPlace,
+            span: op_span,
+        })
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn resolve_forward_binary_place_call(
+        &mut self,
+        op: BinOp,
+        compound_sym: &str,
+        owner: &str,
+        method: &str,
+        id: FunctionId,
+        target_hir: &hir::Expr,
+        value_ast: &Expr,
+        op_span: Span,
+    ) -> Option<hir::Stmt> {
+        self.validate_binary_operator(op, method, owner, id, op_span)?;
+        let sig = self.sigs[id as usize].clone();
+        let (value_expr, type_args, ret_ty) = if sig.type_params.is_empty() {
+            let receiver_param = &sig.params[0];
+            if target_hir.ty != receiver_param.ty {
+                let (message, hint) = if receiver_param.mode == ParamMode::Value {
+                    (
+                        format!(
+                            "receiver of method `{}` must be `{}`, found `{}`",
+                            sig.name,
+                            receiver_param.ty.display(),
+                            target_hir.ty.display()
+                        ),
+                        "no implicit conversions",
+                    )
+                } else {
+                    (
+                        format!(
+                            "argument of `{}` must be `{}`, found `{}`",
+                            sig.name,
+                            receiver_param.ty.display(),
+                            target_hir.ty.display()
+                        ),
+                        "no implicit conversions",
+                    )
+                };
+                self.diags
+                    .push(Diagnostic::new(Code::Type, target_hir.span, message).with_hint(hint));
+                return None;
+            }
+            let value_expr = self.resolve_direct_arg(value_ast, &sig.params[1], &sig.name)?;
+            (value_expr, Vec::new(), sig.ret_ty.clone())
+        } else {
+            let mut subst = Self::generic_subst(&sig, Some(&target_hir.ty));
+            self.unify_place_receiver(&sig, &sig.params[0], target_hir, &mut subst)?;
+            let value_expr =
+                self.resolve_generic_arg(value_ast, &sig.params[1], &mut subst, &sig.name)?;
+            let ret_ty =
+                self.finish_generic_call(&sig, &subst, op_span, &sig.name, "operator method")?;
+            (value_expr, Self::operator_type_args(&sig, &subst), ret_ty)
+        };
+        if ret_ty != target_hir.ty {
+            self.diags.push(
+                Diagnostic::new(
+                    Code::Type,
+                    op_span,
+                    format!(
+                        "compound assignment result `{}` does not match target type `{}`",
+                        ret_ty.display(),
+                        target_hir.ty.display()
+                    ),
+                )
+                .with_hint("compound assignment must keep the target type"),
+            );
+            return None;
+        }
+        let _ = (compound_sym, owner, method);
+        Some(hir::Stmt::OperatorCompoundPlace {
+            target: target_hir.clone(),
+            op,
+            value: value_expr,
+            method: id,
+            type_args,
+            shape: hir::CompoundPlaceShape::ForwardBinary,
+            span: op_span,
+        })
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn resolve_reverse_in_place_place_call(
+        &mut self,
+        op: BinOp,
+        compound_sym: &str,
+        owner: &str,
+        id: FunctionId,
+        target_hir: &hir::Expr,
+        value_ast: &Expr,
+        value_hir: &hir::Expr,
+        op_span: Span,
+    ) -> Option<hir::Stmt> {
+        let sig = self.sigs[id as usize].clone();
+        let method_name = sig
+            .name
+            .strip_prefix(&format!("{owner}."))
+            .unwrap_or(&sig.name)
+            .to_string();
+        if sig.params.len() != 2 {
+            self.diags.push(
+                Diagnostic::new(
+                    Code::Type,
+                    op_span,
+                    format!(
+                        "operator `{compound_sym}` method `{}` must take 2 parameters (self and one target), found {}",
+                        sig.name,
+                        sig.params.len()
+                    ),
+                )
+                .with_hint(format!(
+                    "define `def {owner}.{method_name}(self: ..., target: mut ref {}):`",
+                    target_hir.ty.display()
+                )),
+            );
+            return None;
+        }
+        if sig.params[1].mode != ParamMode::MutRef {
+            self.diags.push(
+                Diagnostic::new(
+                    Code::Type,
+                    op_span,
+                    format!(
+                        "operator `{compound_sym}` method `{}` must take its target as `mut ref`",
+                        sig.name
+                    ),
+                )
+                .with_hint(
+                    "reverse in-place operator methods mutate the left target through a `mut ref` parameter",
+                ),
+            );
+            return None;
+        }
+        if sig.ret_ty != Ty::None {
+            self.diags.push(
+                Diagnostic::new(
+                    Code::Type,
+                    op_span,
+                    format!(
+                        "operator `{compound_sym}` method `{}` must return `None`, found `{}`",
+                        sig.name,
+                        sig.ret_ty.display()
+                    ),
+                )
+                .with_hint("in-place operator methods mutate the target and return None"),
+            );
+            return None;
+        }
+        let (value_expr, type_args) = if sig.type_params.is_empty() {
+            let receiver_param = &sig.params[0];
+            let receiver_expr = if receiver_param.mode == ParamMode::Value {
+                if value_hir.ty != receiver_param.ty {
+                    self.diags.push(
+                        Diagnostic::new(
+                            Code::Type,
+                            value_hir.span,
+                            format!(
+                                "receiver of method `{}` must be `{}`, found `{}`",
+                                sig.name,
+                                receiver_param.ty.display(),
+                                value_hir.ty.display()
+                            ),
+                        )
+                        .with_hint("no implicit conversions"),
+                    );
+                    return None;
+                }
+                value_hir.clone()
+            } else {
+                self.resolve_direct_arg(value_ast, receiver_param, &sig.name)?
+            };
+            let target_param = &sig.params[1];
+            if target_hir.ty != target_param.ty {
+                self.diags.push(
+                    Diagnostic::new(
+                        Code::Type,
+                        target_hir.span,
+                        format!(
+                            "argument of `{}` must be `{}`, found `{}`",
+                            sig.name,
+                            target_param.ty.display(),
+                            target_hir.ty.display()
+                        ),
+                    )
+                    .with_hint("no implicit conversions"),
+                );
+                return None;
+            }
+            (receiver_expr, Vec::new())
+        } else {
+            let mut subst = HashMap::new();
+            let receiver_expr = self.resolve_generic_operator_receiver(
+                &sig,
+                &sig.params[0],
+                value_ast,
+                value_hir.clone(),
+                &mut subst,
+            )?;
+            self.unify_place_arg(&sig, &sig.params[1], target_hir, &mut subst)?;
+            let ret_ty =
+                self.finish_generic_call(&sig, &subst, op_span, &sig.name, "operator method")?;
+            if ret_ty != Ty::None {
+                self.diags.push(
+                    Diagnostic::new(
+                        Code::Type,
+                        op_span,
+                        format!(
+                            "operator `{compound_sym}` method `{}` must return `None`, found `{}`",
+                            sig.name,
+                            ret_ty.display()
+                        ),
+                    )
+                    .with_hint("in-place operator methods mutate the target and return None"),
+                );
+                return None;
+            }
+            (receiver_expr, Self::operator_type_args(&sig, &subst))
+        };
+        Some(hir::Stmt::OperatorCompoundPlace {
+            target: target_hir.clone(),
+            op,
+            value: value_expr,
+            method: id,
+            type_args,
+            shape: hir::CompoundPlaceShape::ReverseInPlace,
+            span: op_span,
+        })
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn resolve_reverse_binary_place_call(
+        &mut self,
+        op: BinOp,
+        compound_sym: &str,
+        owner: &str,
+        method: &str,
+        id: FunctionId,
+        target_hir: &hir::Expr,
+        value_ast: &Expr,
+        value_hir: &hir::Expr,
+        op_span: Span,
+    ) -> Option<hir::Stmt> {
+        self.validate_binary_operator(op, method, owner, id, op_span)?;
+        let sig = self.sigs[id as usize].clone();
+        let (value_expr, type_args, ret_ty) = if sig.type_params.is_empty() {
+            let receiver_param = &sig.params[0];
+            let receiver_expr = if receiver_param.mode == ParamMode::Value {
+                if value_hir.ty != receiver_param.ty {
+                    self.diags.push(
+                        Diagnostic::new(
+                            Code::Type,
+                            value_hir.span,
+                            format!(
+                                "receiver of method `{}` must be `{}`, found `{}`",
+                                sig.name,
+                                receiver_param.ty.display(),
+                                value_hir.ty.display()
+                            ),
+                        )
+                        .with_hint("no implicit conversions"),
+                    );
+                    return None;
+                }
+                value_hir.clone()
+            } else {
+                self.resolve_direct_arg(value_ast, receiver_param, &sig.name)?
+            };
+            let operand_param = &sig.params[1];
+            if target_hir.ty != operand_param.ty {
+                self.diags.push(
+                    Diagnostic::new(
+                        Code::Type,
+                        target_hir.span,
+                        format!(
+                            "argument of `{}` must be `{}`, found `{}`",
+                            sig.name,
+                            operand_param.ty.display(),
+                            target_hir.ty.display()
+                        ),
+                    )
+                    .with_hint("no implicit conversions"),
+                );
+                return None;
+            }
+            (receiver_expr, Vec::new(), sig.ret_ty.clone())
+        } else {
+            let mut subst = Self::generic_subst(&sig, Some(&target_hir.ty));
+            let receiver_expr = self.resolve_generic_operator_receiver(
+                &sig,
+                &sig.params[0],
+                value_ast,
+                value_hir.clone(),
+                &mut subst,
+            )?;
+            self.unify_place_arg(&sig, &sig.params[1], target_hir, &mut subst)?;
+            let ret_ty =
+                self.finish_generic_call(&sig, &subst, op_span, &sig.name, "operator method")?;
+            (
+                receiver_expr,
+                Self::operator_type_args(&sig, &subst),
+                ret_ty,
+            )
+        };
+        if ret_ty != target_hir.ty {
+            self.diags.push(
+                Diagnostic::new(
+                    Code::Type,
+                    op_span,
+                    format!(
+                        "compound assignment result `{}` does not match target type `{}`",
+                        ret_ty.display(),
+                        target_hir.ty.display()
+                    ),
+                )
+                .with_hint("compound assignment must keep the target type"),
+            );
+            return None;
+        }
+        let _ = (compound_sym, owner, method);
+        Some(hir::Stmt::OperatorCompoundPlace {
+            target: target_hir.clone(),
+            op,
+            value: value_expr,
+            method: id,
+            type_args,
+            shape: hir::CompoundPlaceShape::ReverseBinary,
+            span: op_span,
+        })
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -9117,6 +9814,16 @@ fn compound_operator_method(op: BinOp) -> Option<&'static str> {
     }
 }
 
+fn place_contains_lane(expr: &hir::Expr) -> bool {
+    match &expr.kind {
+        hir::ExprKind::Field { base, .. } => place_contains_lane(base),
+        hir::ExprKind::Index { base, .. } => {
+            matches!(base.ty, Ty::Vector(_, _)) || place_contains_lane(base)
+        }
+        _ => false,
+    }
+}
+
 fn reverse_compound_operator_method(op: BinOp) -> Option<&'static str> {
     match op {
         BinOp::Add => Some("op_iradd"),
@@ -10999,15 +11706,23 @@ def secret() -> Int:
                 .any(|d| d.code == Code::Type && d.message.contains("must return `None`"))
         );
 
-        let diags = resolve_str(
+        let hir = resolve_str(
             "struct Point:\n    x: Int\n\nstruct Outer:\n    inner: Point\n\ndef Point.op_iadd(self: mut ref Point, other: ref Point) -> None:\n    self.x = self.x + other.x\n\ndef main():\n    o = Outer(Point(1))\n    q = Point(2)\n    o.inner += q\n",
         )
-        .unwrap_err();
-        assert!(
-            diags
-                .iter()
-                .any(|d| d.code == Code::Type && d.message.contains("requires a variable target"))
-        );
+        .unwrap();
+        let main = hir.functions.iter().find(|f| f.name == "main").unwrap();
+        let main_body = match main.body.as_slice() {
+            [hir::Stmt::Block { body, .. }] => body.as_slice(),
+            _ => main.body.as_slice(),
+        };
+        assert!(main_body.iter().any(|stmt| matches!(
+            stmt,
+            hir::Stmt::OperatorCompoundPlace {
+                shape: hir::CompoundPlaceShape::ForwardInPlace,
+                method,
+                ..
+            } if hir.functions[*method as usize].name == "Point.op_iadd"
+        )));
 
         let diags = resolve_str(
             "struct Point:\n    x: Int\n\ndef Point.op_iadd(self: mut ref Point, other: ref Point) -> None:\n    self.x = self.x + other.x\n\ndef main():\n    p = Point(1)\n    n = 2\n    p += n\n",
@@ -11112,15 +11827,23 @@ def secret() -> Int:
                     .contains("operator `+=` is not defined for `Point`")
         }));
 
-        let diags = resolve_str(
+        let hir = resolve_str(
             "struct Point:\n    x: Int\n\nstruct Outer:\n    inner: Point\n\ndef Point.op_add(self: ref Point, other: ref Point) -> Point:\n    return Point(self.x + other.x)\n\ndef main():\n    o = Outer(Point(1))\n    q = Point(2)\n    o.inner += q\n",
         )
-        .unwrap_err();
-        assert!(
-            diags
-                .iter()
-                .any(|d| d.code == Code::Type && d.message.contains("requires a variable target"))
-        );
+        .unwrap();
+        let main = hir.functions.iter().find(|f| f.name == "main").unwrap();
+        let main_body = match main.body.as_slice() {
+            [hir::Stmt::Block { body, .. }] => body.as_slice(),
+            _ => main.body.as_slice(),
+        };
+        assert!(main_body.iter().any(|stmt| matches!(
+            stmt,
+            hir::Stmt::OperatorCompoundPlace {
+                shape: hir::CompoundPlaceShape::ForwardBinary,
+                method,
+                ..
+            } if hir.functions[*method as usize].name == "Point.op_add"
+        )));
     }
 
     #[test]
@@ -11190,15 +11913,23 @@ def secret() -> Int:
                     .contains("compound assignment result `Str` does not match target type `Int`")
         }));
 
-        let diags = resolve_str(
+        let hir = resolve_str(
             "struct Wrap:\n    v: Int\n\ndef Wrap.op_radd(self: ref Wrap, left: Int) -> Int:\n    return left\n\ndef main():\n    n = 1\n    w = Wrap(2)\n    n += w\n    h = Wrap(3)\n    h.v += w\n",
         )
-        .unwrap_err();
-        assert!(
-            diags
-                .iter()
-                .any(|d| d.code == Code::Type && d.message.contains("requires a variable target"))
-        );
+        .unwrap();
+        let main = hir.functions.iter().find(|f| f.name == "main").unwrap();
+        let main_body = match main.body.as_slice() {
+            [hir::Stmt::Block { body, .. }] => body.as_slice(),
+            _ => main.body.as_slice(),
+        };
+        assert!(main_body.iter().any(|stmt| matches!(
+            stmt,
+            hir::Stmt::OperatorCompoundPlace {
+                shape: hir::CompoundPlaceShape::ReverseBinary,
+                method,
+                ..
+            } if hir.functions[*method as usize].name == "Wrap.op_radd"
+        )));
 
         let diags = resolve_str(
             "struct Wrap:\n    v: Int\n\ndef main():\n    n = 1\n    w = Wrap(2)\n    n += w\n",
@@ -11321,7 +12052,25 @@ def secret() -> Int:
             "symbols: {names:?}"
         );
 
-        let cases: [(&str, Code, &str); 7] = [
+        let hir = resolve_str(
+            "struct Acc:\n    v: Int\n\nstruct Holder:\n    n: Int\n\ndef Acc.op_iradd(self: ref Acc, target: mut ref Int) -> None:\n    target = target + self.v\n\ndef main():\n    h = Holder(1)\n    a = Acc(2)\n    h.n += a\n",
+        )
+        .unwrap();
+        let main = hir.functions.iter().find(|f| f.name == "main").unwrap();
+        let main_body = match main.body.as_slice() {
+            [hir::Stmt::Block { body, .. }] => body.as_slice(),
+            _ => main.body.as_slice(),
+        };
+        assert!(main_body.iter().any(|stmt| matches!(
+            stmt,
+            hir::Stmt::OperatorCompoundPlace {
+                shape: hir::CompoundPlaceShape::ReverseInPlace,
+                method,
+                ..
+            } if hir.functions[*method as usize].name == "Acc.op_iradd"
+        )));
+
+        let cases: [(&str, Code, &str); 6] = [
             (
                 "struct Acc:\n    v: Int\n\ndef Acc.op_iradd(self: ref Acc) -> None:\n    return\n\ndef main():\n    a = Acc(1)\n    n = 1\n    n += a\n",
                 Code::Type,
@@ -11336,11 +12085,6 @@ def secret() -> Int:
                 "struct Acc:\n    v: Int\n\ndef Acc.op_iradd(self: ref Acc, target: mut ref Int) -> Int:\n    return 1\n\ndef main():\n    a = Acc(1)\n    n = 1\n    n += a\n",
                 Code::Type,
                 "operator `+=` method `Acc.op_iradd` must return `None`, found `Int`",
-            ),
-            (
-                "struct Acc:\n    v: Int\n\nstruct Holder:\n    n: Int\n\ndef Acc.op_iradd(self: ref Acc, target: mut ref Int) -> None:\n    target = target + self.v\n\ndef main():\n    h = Holder(1)\n    a = Acc(2)\n    h.n += a\n",
-                Code::Type,
-                "compound assignment `+=` requires a variable target",
             ),
             (
                 "struct Acc:\n    v: Int\n\ndef Acc.op_iradd(self: ref Acc, target: mut ref Int) -> None:\n    target = target + self.v\n\ndef main():\n    a = Acc(2)\n    s = \"x\" + \"\"\n    s += a\n",
@@ -11367,6 +12111,151 @@ def secret() -> Int:
                 "missing {code:?} containing `{message}` in {diags:?}"
             );
         }
+    }
+
+    #[test]
+    fn resolves_place_compound_operator_dispatch_and_reports_diagnostics() {
+        fn main_body(hir: &hir::Program) -> &[hir::Stmt] {
+            let main = hir.functions.iter().find(|f| f.name == "main").unwrap();
+            match main.body.as_slice() {
+                [hir::Stmt::Block { body, .. }] => body.as_slice(),
+                _ => main.body.as_slice(),
+            }
+        }
+
+        let hir = resolve_str(
+            "struct Point:\n    x: Int\n\nstruct Outer:\n    inner: Point\n\ndef Point.op_iadd(self: mut ref Point, other: ref Point) -> None:\n    self.x = self.x + other.x\n\ndef Point.op_add(self: ref Point, other: ref Point) -> Point:\n    return Point(self.x + other.x)\n\ndef main():\n    o = Outer(Point(1))\n    q = Point(2)\n    o.inner += q\n",
+        )
+        .unwrap();
+        let body = main_body(&hir);
+        assert!(body.iter().any(|stmt| matches!(
+            stmt,
+            hir::Stmt::OperatorCompoundPlace {
+                shape: hir::CompoundPlaceShape::ForwardInPlace,
+                method,
+                ..
+            } if hir.functions[*method as usize].name == "Point.op_iadd"
+        )));
+        assert!(
+            !body
+                .iter()
+                .any(|stmt| matches!(stmt, hir::Stmt::CompoundAssign { .. }))
+        );
+
+        let hir = resolve_str(
+            "struct Point:\n    x: Int\n\nstruct Outer:\n    xs: List[Point]\n\ndef Point.op_add(self: ref Point, other: ref Point) -> Point:\n    return Point(self.x + other.x)\n\ndef main():\n    o = Outer([Point(1)])\n    q = Point(2)\n    o.xs[0] += q\n",
+        )
+        .unwrap();
+        let body = main_body(&hir);
+        assert!(body.iter().any(|stmt| matches!(
+            stmt,
+            hir::Stmt::OperatorCompoundPlace {
+                shape: hir::CompoundPlaceShape::ForwardBinary,
+                method,
+                ..
+            } if hir.functions[*method as usize].name == "Point.op_add"
+        )));
+
+        let hir = resolve_str(
+            "struct Wrap:\n    v: Int\n\ndef Wrap.op_radd(self: ref Wrap, left: Int) -> Int:\n    return left + self.v\n\nstruct Holder:\n    n: Int\n\ndef main():\n    h = Holder(1)\n    w = Wrap(2)\n    h.n += w\n",
+        )
+        .unwrap();
+        let body = main_body(&hir);
+        assert!(body.iter().any(|stmt| matches!(
+            stmt,
+            hir::Stmt::OperatorCompoundPlace {
+                shape: hir::CompoundPlaceShape::ReverseBinary,
+                method,
+                ..
+            } if hir.functions[*method as usize].name == "Wrap.op_radd"
+        )));
+
+        let hir = resolve_str(
+            "struct Ctr[T]:\n    n: Int\n\ndef Ctr.op_iadd[T](self: mut ref Ctr[T], other: ref Ctr[T]) -> None:\n    self.n = self.n + other.n\n\nstruct CtrOuter:\n    c: Ctr[Int]\n\ndef main():\n    c0: Ctr[Int] = Ctr(10)\n    co = CtrOuter(c0)\n    c2: Ctr[Int] = Ctr(5)\n    co.c += c2\n",
+        )
+        .unwrap();
+        assert!(hir.functions.iter().all(|f| f.type_params.is_empty()));
+        let names: (Vec<&str>, Vec<&str>) = hir
+            .functions
+            .iter()
+            .map(|f| (f.name.as_str(), f.symbol.as_str()))
+            .unzip();
+        assert!(names.0.contains(&"Ctr.op_iadd[Int]"), "names: {names:?}");
+        assert!(
+            names.1.contains(&"snake_fn_Ctr.op_iadd__I"),
+            "symbols: {names:?}"
+        );
+
+        let hir = resolve_str(
+            "struct GAdd[T]:\n    n: Int\n\ndef GAdd.op_add[T](self: ref GAdd[T], other: ref GAdd[T]) -> GAdd[T]:\n    return GAdd(self.n + other.n)\n\nstruct GAddOuter:\n    g: GAdd[Bool]\n\ndef main():\n    g0: GAdd[Bool] = GAdd(4)\n    o = GAddOuter(g0)\n    g1: GAdd[Bool] = GAdd(1)\n    o.g += g1\n",
+        )
+        .unwrap();
+        assert!(hir.functions.iter().all(|f| f.type_params.is_empty()));
+        let names: (Vec<&str>, Vec<&str>) = hir
+            .functions
+            .iter()
+            .map(|f| (f.name.as_str(), f.symbol.as_str()))
+            .unzip();
+        assert!(names.0.contains(&"GAdd.op_add[Bool]"), "names: {names:?}");
+        assert!(
+            names.1.contains(&"snake_fn_GAdd.op_add__B"),
+            "symbols: {names:?}"
+        );
+
+        let hir = resolve_str(
+            "struct Box[T]:\n    value: T\n\ndef Box.op_irmul[T](self: ref Box[T], target: mut ref T) -> None:\n    target = self.value.clone()\n\nstruct IntBox:\n    n: Int\n\ndef main():\n    ib = IntBox(9)\n    b: Box[Int] = Box(8)\n    ib.n *= b\n",
+        )
+        .unwrap();
+        assert!(hir.functions.iter().all(|f| f.type_params.is_empty()));
+        let names: (Vec<&str>, Vec<&str>) = hir
+            .functions
+            .iter()
+            .map(|f| (f.name.as_str(), f.symbol.as_str()))
+            .unzip();
+        assert!(names.0.contains(&"Box.op_irmul[Int]"), "names: {names:?}");
+        assert!(
+            names.1.contains(&"snake_fn_Box.op_irmul__I"),
+            "symbols: {names:?}"
+        );
+
+        let diags = resolve_str(
+            "struct Acc:\n    v: Int\n\ndef Acc.op_iradd(self: ref Acc, target: mut ref Int) -> None:\n    target = target + self.v\n\nstruct VH:\n    v: Vector[Int, 2]\n\ndef main():\n    vh = VH([1, 2])\n    a = Acc(3)\n    vh.v[0] += a\n",
+        )
+        .unwrap_err();
+        assert!(diags.iter().any(|d| {
+            d.code == Code::Type && d.message.contains("cannot target a vector lane")
+        }));
+
+        let diags = resolve_str(
+            "struct Point:\n    x: Int\n\nstruct Outer:\n    inner: Point\n\ndef main():\n    o = Outer(Point(1))\n    q = Point(2)\n    o.inner += q\n",
+        )
+        .unwrap_err();
+        assert!(diags.iter().any(|d| {
+            d.code == Code::Type
+                && d.message
+                    .contains("operator `+=` is not defined for `Point`")
+                && d.hint
+                    .as_deref()
+                    .is_some_and(|hint| hint.contains("target = target + value"))
+        }));
+
+        let diags = resolve_str(
+            "struct Wrap:\n    v: Int\n\ndef Wrap.op_radd(self: ref Wrap, left: Int) -> Str:\n    return \"x\"\n\nstruct Holder:\n    n: Int\n\ndef main():\n    h = Holder(1)\n    w = Wrap(2)\n    h.n += w\n",
+        )
+        .unwrap_err();
+        assert!(diags.iter().any(|d| {
+            d.code == Code::Type
+                && d.message
+                    .contains("compound assignment result `Str` does not match target type `Int`")
+        }));
+
+        let diags = resolve_str(
+            "struct BadPoint:\n    x: Int\n\ndef BadPoint.op_iadd(self: ref BadPoint, other: BadPoint) -> None:\n    return\n\nstruct BadOuter:\n    p: BadPoint\n\ndef main():\n    o = BadOuter(BadPoint(1))\n    q = BadPoint(2)\n    o.p += q\n",
+        )
+        .unwrap_err();
+        assert!(diags.iter().any(|d| {
+            d.code == Code::Type && d.message.contains("must take `self` as `mut ref BadPoint`")
+        }));
     }
 
     #[test]

@@ -408,6 +408,95 @@ impl Checker<'_> {
         self.check_expr(value, state, false);
     }
 
+    fn check_operator_compound_place(
+        &mut self,
+        target: &Expr,
+        value: &Expr,
+        method: u32,
+        shape: hir::CompoundPlaceShape,
+        state: &mut State,
+    ) {
+        let callee_fn = &self.program.functions[method as usize];
+        let params: Vec<LocalKind> = callee_fn
+            .params
+            .iter()
+            .map(|param| callee_fn.locals[*param as usize].kind)
+            .collect();
+        let (value_idx, target_idx) =
+            match shape {
+                hir::CompoundPlaceShape::ForwardInPlace
+                | hir::CompoundPlaceShape::ForwardBinary => (1, 0),
+                hir::CompoundPlaceShape::ReverseInPlace
+                | hir::CompoundPlaceShape::ReverseBinary => (0, 1),
+            };
+        let value_kind = params[value_idx];
+        let target_kind = params[target_idx];
+        // Runtime evaluation order: RHS expression first, then target indices.
+        let mut borrowed = Vec::new();
+        match value_kind {
+            LocalKind::ParamValue => {
+                let moving = !self.defs.is_copy(&value.ty);
+                self.check_expr(value, state, moving);
+            }
+            LocalKind::ParamRef { mutable } => {
+                if let ExprKind::Local(id) = &value.kind {
+                    if self.take_borrow(*id, mutable, state, value.span) {
+                        borrowed.push((*id, mutable));
+                    }
+                } else {
+                    self.check_expr(value, state, false);
+                }
+            }
+            LocalKind::Local => {}
+        }
+        if matches!(target_kind, LocalKind::ParamValue) && !self.defs.is_copy(&target.ty) {
+            let (message, hint) = match &target.kind {
+                ExprKind::Field { .. } => (
+                    "cannot move a value out of a field",
+                    "call `.clone()` on the field instead",
+                ),
+                ExprKind::Index { .. } => (
+                    "cannot move a value out of a List element",
+                    "use `xs[i].clone()` instead",
+                ),
+                _ => (
+                    "cannot move a value out of a place",
+                    "bind the value to a variable first",
+                ),
+            };
+            self.err(Code::Ownership, target.span, message, hint);
+        }
+        self.check_place_target(target, state);
+        if let Some(root) = target.place_root()
+            && let ExprKind::Local(id) = &root.kind
+        {
+            let local = self.function.locals[*id as usize].clone();
+            if matches!(local.kind, LocalKind::ParamRef { mutable: false }) {
+                self.err(
+                    Code::Ownership,
+                    root.span,
+                    format!(
+                        "cannot assign to `{}`: it is an immutable reference",
+                        local.name
+                    ),
+                    "declare the parameter as `mut ref T`",
+                );
+            } else if !local.kind.is_ref()
+                && (state.imm[*id as usize] > 0 || state.mutb[*id as usize] > 0)
+            {
+                self.err(
+                    Code::Ownership,
+                    root.span,
+                    format!("cannot assign to `{}` while it is borrowed", local.name),
+                    "finish the borrow first",
+                );
+            }
+        }
+        for (id, mutable) in borrowed.into_iter().rev() {
+            self.release_borrow(id, mutable, state);
+        }
+    }
+
     fn check_call(&mut self, callee: &Callee, args: &[Expr], state: &mut State) {
         match callee {
             Callee::Print
@@ -633,6 +722,17 @@ impl Checker<'_> {
             Stmt::CompoundAssign { target, value, .. } => {
                 let mut state = state;
                 self.check_compound_assign(target, value, &mut state);
+                Outcome::normal(state)
+            }
+            Stmt::OperatorCompoundPlace {
+                target,
+                value,
+                method,
+                shape,
+                ..
+            } => {
+                let mut state = state;
+                self.check_operator_compound_place(target, value, *method, *shape, &mut state);
                 Outcome::normal(state)
             }
             Stmt::Swap { first, second, .. } => {

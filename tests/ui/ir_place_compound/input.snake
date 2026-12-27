@@ -1,0 +1,17 @@
+struct Point:
+    x: Int
+
+def Point.op_iadd(self: mut ref Point, other: Point) -> None:
+    self.x = self.x + other.x
+
+struct Outer:
+    p: Point
+    xs: List[Point]
+
+def main():
+    o = Outer(Point(1), [Point(2)])
+    q = Point(3)
+    o.p += q
+    o.xs[0] += q
+    print(o.p.x)
+    print(o.xs[0].x)

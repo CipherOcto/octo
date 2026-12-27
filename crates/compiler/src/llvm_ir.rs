@@ -6830,10 +6830,12 @@ impl Codegen<'_> {
                 let mut call_args = Vec::new();
                 for (arg, (param_ty, param_kind)) in args.iter().zip(params.iter()) {
                     if param_kind.is_ref() {
-                        if let CallArg::Ref { local, .. } = arg {
-                            let ptr = self.emit_ref_ptr(*local, function);
-                            call_args.push(ir::CallArg::new(Type::Ptr, ptr));
-                        }
+                        let ptr = match arg {
+                            CallArg::Ref { local, .. } => self.emit_ref_ptr(*local, function),
+                            CallArg::PlaceRef { place, .. } => self.emit_place_ptr(place, function),
+                            _ => unreachable!("ref parameter requires a reference argument"),
+                        };
+                        call_args.push(ir::CallArg::new(Type::Ptr, ptr));
                     } else {
                         let value = match arg {
                             CallArg::Value(operand) => self.emit_operand(operand, function),
@@ -6846,6 +6848,13 @@ impl Codegen<'_> {
                             }
                             CallArg::Ref { local, .. } => {
                                 let val = self.emit_load_local(*local, function);
+                                Val {
+                                    ty: param_ty.clone(),
+                                    value: val.value,
+                                }
+                            }
+                            CallArg::PlaceRef { place, .. } => {
+                                let val = self.emit_place(place, function);
                                 Val {
                                     ty: param_ty.clone(),
                                     value: val.value,
@@ -6910,6 +6919,13 @@ impl Codegen<'_> {
                         }
                         CallArg::Ref { local, .. } => {
                             let val = self.emit_load_local(*local, function);
+                            Val {
+                                ty: param_ty.clone(),
+                                value: val.value,
+                            }
+                        }
+                        CallArg::PlaceRef { place, .. } => {
+                            let val = self.emit_place(place, function);
                             Val {
                                 ty: param_ty.clone(),
                                 value: val.value,

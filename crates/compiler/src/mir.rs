@@ -137,7 +137,18 @@ pub enum Init {
 pub enum CallArg {
     Value(Operand),
     Owned(OwnedVal),
-    Ref { local: LocalId, mutable: bool },
+    Ref {
+        local: LocalId,
+        mutable: bool,
+    },
+    /// Call-scoped reference to a field/list-element place (D137). The target
+    /// place is computed once by the caller; the interpreter models it with a
+    /// temporary slot plus writeback for mutable references, while LLVM passes
+    /// the computed place pointer directly.
+    PlaceRef {
+        place: Place,
+        mutable: bool,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

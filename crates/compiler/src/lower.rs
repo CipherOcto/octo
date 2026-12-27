@@ -1136,6 +1136,101 @@ impl<'a> Lowerer<'a> {
         });
     }
 
+    fn lower_operator_compound_place(
+        &mut self,
+        target: &Expr,
+        value: &Expr,
+        method: FunctionId,
+        shape: hir::CompoundPlaceShape,
+        span: Span,
+        out: &mut Vec<Stmt>,
+    ) {
+        let callee_fn = &self.program.functions[method as usize];
+        let params: Vec<(Ty, LocalKind)> = callee_fn
+            .params
+            .iter()
+            .map(|param| {
+                let local = &callee_fn.locals[*param as usize];
+                (local.ty.clone(), local.kind)
+            })
+            .collect();
+        let (value_idx, target_idx) =
+            match shape {
+                hir::CompoundPlaceShape::ForwardInPlace
+                | hir::CompoundPlaceShape::ForwardBinary => (1, 0),
+                hir::CompoundPlaceShape::ReverseInPlace
+                | hir::CompoundPlaceShape::ReverseBinary => (0, 1),
+            };
+        // D039 evaluation order: RHS expression first, then target indices
+        // once. Building the value CallArg emits all RHS statements before
+        // lower_place computes the target place.
+        let value_arg = self
+            .lower_function_arg(value, &params[value_idx].0, params[value_idx].1, out)
+            .expect("operator method value argument");
+        let place = self.lower_place(target, out);
+        let target_ty = target.ty.clone();
+        let target_arg = match params[target_idx].1 {
+            LocalKind::ParamRef { mutable } => CallArg::PlaceRef {
+                place: place.clone(),
+                mutable,
+            },
+            LocalKind::ParamValue => {
+                let temp = self.scoped_temp(target_ty.clone(), target.span);
+                out.push(Stmt::Assign {
+                    local: temp,
+                    value: RValue::Clone {
+                        place: place.clone(),
+                        ty: target_ty.clone(),
+                    },
+                });
+                CallArg::Value(Operand::Local(temp))
+            }
+            LocalKind::Local => unreachable!("operator method parameters cannot be plain locals"),
+        };
+        let args =
+            match shape {
+                hir::CompoundPlaceShape::ForwardInPlace
+                | hir::CompoundPlaceShape::ForwardBinary => vec![target_arg, value_arg],
+                hir::CompoundPlaceShape::ReverseInPlace
+                | hir::CompoundPlaceShape::ReverseBinary => vec![value_arg, target_arg],
+            };
+        let result_ty = match shape {
+            hir::CompoundPlaceShape::ForwardInPlace | hir::CompoundPlaceShape::ReverseInPlace => {
+                Ty::None
+            }
+            hir::CompoundPlaceShape::ForwardBinary | hir::CompoundPlaceShape::ReverseBinary => {
+                target_ty.clone()
+            }
+        };
+        if result_ty == Ty::None {
+            out.push(Stmt::Expr(RValue::Call {
+                callee: Callee::Function(method),
+                args,
+                ret_ty: Ty::None,
+            }));
+        } else {
+            let result_temp = self.scoped_temp(target_ty.clone(), span);
+            out.push(Stmt::Assign {
+                local: result_temp,
+                value: RValue::Call {
+                    callee: Callee::Function(method),
+                    args,
+                    ret_ty: target_ty.clone(),
+                },
+            });
+            let stored = if self.is_copy(&target_ty) {
+                RValue::Copy(Operand::Local(result_temp))
+            } else {
+                RValue::MoveLocal(result_temp)
+            };
+            out.push(Stmt::AssignPlace {
+                place,
+                ty: target_ty,
+                value: stored,
+            });
+        }
+    }
+
     fn lower_return(&mut self, value: Option<&Expr>, span: Span, out: &mut Vec<Stmt>) {
         if let Some(expr) = value {
             self.push_raw_scope(Vec::new());
@@ -1412,6 +1507,14 @@ impl<'a> Lowerer<'a> {
                 value,
                 span,
             } => self.lower_compound_assign(target, *op, value, *span, out),
+            HirStmt::OperatorCompoundPlace {
+                target,
+                value,
+                method,
+                shape,
+                span,
+                ..
+            } => self.lower_operator_compound_place(target, value, *method, *shape, *span, out),
             HirStmt::Swap { first, second, .. } => self.lower_swap(first, second, out),
             HirStmt::ParallelAssign {
                 targets, values, ..

@@ -1,0 +1,80 @@
+struct Point:
+    x: Int
+
+struct Outer:
+    inner: Point
+
+struct Holder:
+    n: Int
+
+struct Acc:
+    v: Int
+
+def Acc.op_iradd(self: ref Acc, target: mut ref Int) -> None:
+    target = target + self.v
+
+struct Wrap:
+    v: Int
+
+def Wrap.op_radd(self: ref Wrap, left: Int) -> Str:
+    return "x"
+
+struct VH:
+    v: Vector[Int, 2]
+
+def case_missing():
+    o = Outer(Point(1))
+    q = Point(2)
+    o.inner += q
+
+def case_immutable_ref(o: ref Outer, q: Point):
+    o.inner += q
+
+def case_lane():
+    vh = VH([1, 2])
+    a = Acc(3)
+    vh.v[0] += a
+
+def case_wrong_result():
+    h = Holder(1)
+    w = Wrap(2)
+    h.n += w
+
+struct BadForward:
+    x: Int
+
+def BadForward.op_iadd(self: ref BadForward, other: Point) -> None:
+    return
+
+struct BadForwardHolder:
+    b: BadForward
+
+def case_forward_mode():
+    h = BadForwardHolder(BadForward(1))
+    q = Point(2)
+    h.b += q
+
+struct BadReverse:
+    v: Int
+
+def BadReverse.op_iradd(self: ref BadReverse, target: ref Int) -> None:
+    return
+
+def case_reverse_mode():
+    h = Holder(1)
+    r = BadReverse(2)
+    h.n += r
+
+struct BadReverseArity:
+    v: Int
+
+def BadReverseArity.op_iradd(self: ref BadReverseArity) -> None:
+    return
+
+def case_reverse_arity():
+    h = Holder(1)
+    r = BadReverseArity(2)
+    h.n += r
+
+def main():
+    return

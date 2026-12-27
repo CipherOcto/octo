@@ -418,6 +418,46 @@ impl Mono {
                 value: self.rewrite_expr(value, subst, depth)?,
                 span,
             },
+            hir::Stmt::OperatorCompoundPlace {
+                target,
+                op,
+                value,
+                method,
+                type_args,
+                shape,
+                span,
+            } => {
+                let mut explicit: Vec<Ty> = Vec::with_capacity(type_args.len());
+                for type_arg in type_args {
+                    explicit.push(self.instantiate_ty(&type_arg, subst, span)?);
+                }
+                let target = self.rewrite_expr(target, subst, depth)?;
+                let value = self.rewrite_expr(value, subst, depth)?;
+                let result_ty = match shape {
+                    hir::CompoundPlaceShape::ForwardInPlace
+                    | hir::CompoundPlaceShape::ReverseInPlace => Ty::None,
+                    hir::CompoundPlaceShape::ForwardBinary
+                    | hir::CompoundPlaceShape::ReverseBinary => target.ty.clone(),
+                };
+                let ordered = match shape {
+                    hir::CompoundPlaceShape::ForwardInPlace
+                    | hir::CompoundPlaceShape::ForwardBinary => [&target, &value],
+                    hir::CompoundPlaceShape::ReverseInPlace
+                    | hir::CompoundPlaceShape::ReverseBinary => [&value, &target],
+                };
+                let method = self.rewrite_call_callee_function(
+                    method, explicit, &ordered, &result_ty, span, depth,
+                )?;
+                hir::Stmt::OperatorCompoundPlace {
+                    target,
+                    op,
+                    value,
+                    method,
+                    type_args: Vec::new(),
+                    shape,
+                    span,
+                }
+            }
             hir::Stmt::Swap {
                 first,
                 second,

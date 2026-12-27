@@ -6405,3 +6405,88 @@ Solution implemented in the driver/compiler:
   `git diff --check`, `snake-dev audit`, `snake-dev counts --check`,
   `snake-dev refresh --check`, `cargo test --workspace`, and
   `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).
+
+## D137 — Field/list-element targets for overloaded compound operators — 2026-12-26 — accepted
+
+- **Slice scope:** complete the remaining Epic 8 S1 operator slice by allowing
+  field/list-element place chains rooted in a local or reference parameter as
+  targets of overloaded compound assignment (`+=`, `-=`, `*=`, `/=`, `%=`).
+  Local/variable targets keep the existing D046/D047/D079/D136 paths, built-in
+  `Stmt::CompoundAssign` place rules (D039) stay unchanged for non-overloaded
+  targets, and overloaded compound targets that are vector lanes remain
+  rejected (built-in lane compound assignment is unchanged).
+- **Semantics and dispatch:** place targets evaluate the RHS expression first,
+  then compute the target place once (evaluating target index expressions
+  once), matching D038/D039 ordering. Dispatch precedence is unchanged: for a
+  user struct/enum target, target-owned in-place `op_i*`, then target-owned
+  binary `op_*` fallback, then RHS reverse in-place `op_ir*`, then RHS reverse
+  binary `op_r*`; for non-user targets where the built-in compound rule does
+  not apply, RHS `op_ir*` precedes `op_r*`; built-in compound rules win for
+  built-in target/value pairs. In-place `op_i*`/`op_ir*` methods mutate the
+  place through a call-scoped `mut ref`; binary `op_*`/`op_r*` fallbacks must
+  return the target type and store the returned value back through ordinary
+  place assignment (`E0004` result mismatch). Missing user-target methods
+  report `E0004` with the `T.op_iadd`, `T.op_add`, and `target = target + value`
+  hints; signature validation covers arity, receiver/target modes, return
+  types, type mismatches, and uninferable generic parameters. Affine by-value
+  target parameters are rejected as move-outs (`E0006`); immutable-ref,
+  borrowed, and moved place roots are `E0006`; overloaded lane targets report
+  `E0004` with `overloaded compound assignment <op>= cannot target a vector
+  lane`. Generic methods unify receiver/operand/expected target types and
+  monomorphize with the method's argument order, leaving no template
+  parameters downstream.
+- **HIR/MIR/lowering:** resolver emits HIR
+  `Stmt::OperatorCompoundPlace { target, value, op, method, type_args, shape }`
+  with `CompoundPlaceShape::{ForwardInPlace, ForwardBinary, ReverseInPlace,
+  ReverseBinary}`; monomorphization rewrites target/value and instantiates the
+  method with `[target, value]` (forward) or `[value, target]` (reverse)
+  argument order. Lowering builds the RHS call argument first, lowers the
+  target place once, passes MIR `CallArg::PlaceRef { place, mutable }` for
+  `ref`/`mut ref` target parameters (LLVM passes the computed `GEP`/bounds-check
+  place pointer; the interpreter evaluates the place into a temporary slot and
+  writes it back for mutable references), or a copy temp for value target
+  parameters; in-place shapes emit `Stmt::Expr(Call)` returning `None`, and
+  binary shapes store the call result through `Stmt::AssignPlace` with ordinary
+  drop/move behavior. Borrow checking adds `check_operator_compound_place`
+  matching RHS-first, target-place, root mutability/borrow, and affine
+  move-out rules. Proof-lite reports `unknown` for `OperatorCompoundPlace` and
+  removes the target root from modeled values while marking the root modified.
+  No new LLVM codegen path, runtime symbol, or ABI change is introduced.
+- **Implementation:** `crates/compiler/src/{resolve,hir,mono,lower,borrow,mir,
+  interp,llvm_ir,prove}.rs` add the HIR statement/shape, resolver
+  `resolve_operator_compound_place` plus forward/reverse place call helpers
+  with shared unification/lane checks, monomorphization rewrite, lowering,
+  `CallArg::PlaceRef`, interpreter writeback, LLVM place-pointer call
+  arguments, borrow checking, and proof-lite havoc/unknown handling.
+- **Tests (measured 2026-12-26):** resolver unit tests updated for D137 place
+  targets and new `resolves_place_compound_operator_dispatch_and_reports_diagnostics`
+  covers forward in-place precedence, forward/reverse binary and reverse
+  in-place shapes, generic `Ctr.op_iadd[Int]`/`GAdd.op_add[Bool]`/
+  `Box.op_irmul[Int]` monomorphization, lane-target rejection, missing-method
+  hint (`target = target + value`), result mismatch, and place in-place mode
+  diagnostics. Added run/oracle/trace fixture `place_compound` covering field,
+  list-element, nested field, list-element field, generic forward/reverse,
+  mut-ref roots, value receivers, affine field in-place/reverse writebacks,
+  evaluation order RHS-before-index, and single index evaluation; UI
+  `place_compound_bad` (missing method, immutable ref, lane target, result
+  mismatch, forward/reverse in-place signature diagnostics), UI
+  `place_compound_borrow` (affine move-out and moved root), UI IR snapshot
+  `ir_place_compound` (field/list-element place-pointer calls and bounds
+  traps), and prove `place_compound_unknown`. The obsolete variable-target UI
+  fixtures `compound_fallback_target`, `compound_overload_target`, and
+  `compound_reverse_target` and the `case_variable_target` case from
+  `reverse_inplace_bad` were removed because D137 now accepts those field
+  targets. Derived counts: 142 compiler unit tests, 164 UI cases, 51 run cases,
+  64 oracle cases, 37 trace cases, 110 prove cases, 32 wasm C exports.
+- **Canonical docs:** `docs/design.md` updates operator/compound semantics,
+  place-call lowering, and non-goals; `docs/forward-design.md` updates Epic 8
+  current state, operator direction, and S1 staging; `docs/plan.md` adds the
+  D137 milestone row and range; `docs/handover.md` updates current state,
+  suite version, operator/compound pitfalls, next-slice wording, and counts
+  block; `AGENTS.md` records D137 invariants and status; `README.md` mentions
+  place overloaded compound targets and updates the decision range;
+  `crates/devtool/tests/devtool.rs` updates count expectations.
+- **Verification (measured 2026-12-26):** `cargo fmt --all -- --check`,
+  `git diff --check`, `snake-dev audit`, `snake-dev counts --check`,
+  `snake-dev refresh --check`, `cargo test --workspace`, and
+  `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).

@@ -721,10 +721,11 @@ match/let forms for existing types (enum matching rules in D037/D109);
 custom indexing read and simple variable-target assignment methods
 (`op_index_get`/`op_index_set`) exist (D128), while custom-index projections,
 `.clone()`, and compound/swap/parallel targets remain rejected;
-reverse in-place compound operator methods (`op_iradd`-style, D136) exist for
-variable targets, while overloaded compound targets for field/list elements
-remain absent; forward user `and`/`or` do not short-circuit; reverse unary
-operators are absent; structured MIR remains the executable form, with a
+reverse in-place compound operator methods (`op_iradd`-style, D136) and
+overloaded compound targets for field/list elements (D137) exist; vector-lane
+overloaded compound targets remain rejected; forward user `and`/`or` do not
+short-circuit; reverse unary operators are absent; structured MIR remains the
+executable form, with a
 derived validated CFG analysis view over control flow, checks, and trap sites
 (D130) and no analysis consumer migrated yet.
 
@@ -751,12 +752,13 @@ derived validated CFG analysis view over control flow, checks, and trap sites
 ### Proposed direction
 
 **Operator surface completion.** Reverse in-place methods (`op_iradd`-style)
-follow the same variable-target restrictions and fallback precedence as
-D045/D046/D079 (D136), reusing the existing dispatch tables and desugaring to
-ordinary HIR calls; field/list-element overloaded compound targets remain the
-next operator slice and must follow the place rules in D038/D039 with
-right-before-index evaluation and one-time index evaluation.
-Forward short-circuit user `and`/`or` requires a control-flow desugaring:
+and field/list-element overloaded compound targets share dispatch precedence
+with D045/D046/D047/D079/D136 and follow the D038/D039 place rules with
+right-before-index evaluation and one-time index evaluation (D137): in-place
+methods receive a call-scoped `mut ref` place, binary fallbacks store through
+ordinary place assignment, affine by-value target moves are rejected, and
+vector-lane overload targets stay rejected. Forward short-circuit user
+`and`/`or` requires a control-flow desugaring:
 evaluate the left operand once, call the user method only on the decisive
 branch, and return a `Bool`; it must not lower to an eager ordinary call. That
 may introduce an HIR conditional-call/MIR branch form, so interpreter, native,
@@ -832,9 +834,9 @@ interpreter parity, and proof updates.
 ### Staged slices and exit criteria
 
 - **S1 — mechanical operator completion.** Reverse in-place/fallback and
-  field/list-element compound targets. Exit: resolver/checker diagnostics,
-  precedence fixtures, run/oracle/trace parity, proof-lite `unknown` behavior
-  documented, no snapshot drift beyond new cases.
+  field/list-element compound targets (D136/D137). Exit: resolver/checker
+  diagnostics, precedence fixtures, run/oracle/trace parity, proof-lite
+  `unknown` behavior documented, no snapshot drift beyond new cases.
 - **S2 — short-circuit `and`/`or`.** Dedicated HIR/MIR control-flow form,
   receiver evaluated once, return-Bool validation, interpreter/native/trace
   parity. Exit: side-effect ordering tests, branch/trace fixtures, proof-lite

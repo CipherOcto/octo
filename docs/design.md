@@ -208,26 +208,32 @@ def main():
   a user struct/enum target, `+=`, `-=`,
   `*=`, `/=`, `%=` dispatch to in-place instance methods `op_iadd`,
   `op_isub`, `op_imul`, `op_idiv`, `op_imod` taking `self: mut ref T` plus
-  one operand and returning `None`; those user-type compound targets must be
-  variables, while built-in Int/Str compound rules stay non-overloadable
-  (D046). When that in-place method is absent, D047 falls back to D044/D045
-  binary operator dispatch for `x op y` and desugars to `x = x op y` when the
-  binary method returns the target type. When both target-owned in-place and
-  binary fallbacks are absent, a user RHS type may supply reverse in-place
-  methods `op_iradd`, `op_irsub`, `op_irmul`, `op_irdiv`, or `op_irmod`
-  (D136) taking exactly two parameters (`self` with value/`ref`/`mut ref`
-  receiver mode plus `target: mut ref L`) and returning `None`; the target is
-  a variable passed as a call-scoped `mut ref` to that method through an
-  ordinary HIR call `[receiver, target]`, and signature errors are `E0004`
-  with the expected `def Type.op_iradd(self: ..., target: mut ref ...)`
-  style hint. For non-user local targets (such as
-  `Int`, `Bool`, `Str`, or `List[T]`) where the built-in compound rule does
-  not apply, D136 reverse in-place dispatch takes precedence over the D079
-  fallback to a matching reverse binary method on a user RHS type
+  one operand and returning `None`; built-in Int/Str compound rules stay
+  non-overloadable (D046). When that in-place method is absent, D047 falls
+  back to D044/D045 binary operator dispatch for `x op y` and desugars to
+  `x = x op y` when the binary method returns the target type. When both
+  target-owned in-place and binary fallbacks are absent, a user RHS type may
+  supply reverse in-place methods `op_iradd`, `op_irsub`, `op_irmul`,
+  `op_irdiv`, or `op_irmod` (D136) taking exactly two parameters (`self` with
+  value/`ref`/`mut ref` receiver mode plus `target: mut ref L`) and returning
+  `None`; signature errors are `E0004` with the expected
+  `def Type.op_iradd(self: ..., target: mut ref ...)` style hint.
+  Compound targets may be locals or field/list-element place chains rooted in
+  a local or reference parameter (D137): the RHS evaluates before target index
+  expressions, target indices evaluate once, in-place methods mutate the
+  target through a call-scoped `mut ref` place (`OperatorCompoundPlace`
+  forward/reverse in-place shapes), and binary fallbacks store the returned
+  value back through ordinary place assignment (forward/reverse binary
+  shapes); affine by-value target parameters are rejected as move-outs, and
+  overloaded compound targets that are vector lanes remain rejected while
+  built-in lane compound assignment is unchanged. For non-user targets (such
+  as `Int`, `Bool`, `Str`, or `List[T]`) where the built-in compound rule
+  does not apply, D136 reverse in-place dispatch takes precedence over the
+  D079 fallback to a matching reverse binary method on a user RHS type
   (`op_radd`/`op_rsub`/`op_rmul`/`op_rdiv`/`op_rmod`), which desugars to
-  `target = target op value` when that method returns the target type;
-  field/list-element targets remain rejected for reverse in-place/binary
-  overloaded compound dispatch. A
+  `target = target op value` when that method returns the target type; both
+  reverse fallbacks accept local and field/list-element place targets (D137).
+  A
   missing `!=` falls back to
   `not (op_eq call)` (forward or reverse) when `op_eq`/`op_req` exists; an
   explicit `op_ne`/`op_rne` wins.
@@ -467,11 +473,23 @@ def main():
   `!=` wraps the `op_eq`
   or `op_req` call in HIR unary `not`. In-place compound operators (D046)
   resolve `target op= value` on a user type to an ordinary HIR expression
-  call `Type.op_i*(ref target, value)`, so they reuse the same lowering and
-  borrow rules with a `mut ref` receiver and a `None` return. Missing in-place
-  methods fall back to an ordinary binary operator call stored into the local
-  target through HIR `Stmt::Assign` (D047), reusing all binary-operator
-  dispatch, validation, lowering, and drop behavior.
+  call `Type.op_i*(ref target, value)` on local targets, so they reuse the
+  same lowering and borrow rules with a `mut ref` receiver and a `None`
+  return. Missing in-place methods fall back to an ordinary binary operator
+  call stored into the local target through HIR `Stmt::Assign` (D047),
+  reusing all binary-operator dispatch, validation, lowering, and drop
+  behavior. For field/list-element place targets (D137), resolver emits HIR
+  `Stmt::OperatorCompoundPlace` with target/value, resolved method/type
+  args, and a forward/reverse in-place or binary shape; lowering evaluates
+  the RHS argument first, lowers the target place once, passes a
+  `CallArg::PlaceRef` for `ref`/`mut ref` target parameters (LLVM passes the
+  computed place pointer; the interpreter uses a temporary slot with
+  writeback for mutable references) or a copy temp for value target
+  parameters, and for binary shapes stores the call result through
+  `Stmt::AssignPlace`. Affine move-out through value target parameters,
+  immutable-ref/borrowed/moved place roots, and vector-lane overload targets
+  are rejected with `E0004`/`E0006`; built-in place compound keeps the D039
+  `Stmt::CompoundAssign` path.
   Diagnostics, trace output, contracts,
   proof-lite, borrow checking, and drops are therefore shared with functions. A value
   receiver copies or moves like a normal argument; a `ref`/`mut ref` receiver
@@ -497,21 +515,26 @@ def main():
   built-in compound assignment in the linear fragment. For a user
   struct/enum target, D046 instead dispatches
   `op_iadd`/`op_isub`/`op_imul`/`op_idiv`/`op_imod` with `self: mut ref T`
-  returning `None`, mutating the target in place; the target must be a
-  variable (field/list-element targets are rejected). If that method is
-  missing, D047 tries forward/reverse binary operator dispatch for `x op y`
-  and, when it returns `T`, assigns the result back to the local target using
-  ordinary assignment drop/move rules; a mismatched result type is `E0004`,
-  and if neither method exists the missing diagnostic is `E0004` with
-  `T.op_iadd`, `T.op_add`, and `x = x + value` hints. Reverse in-place
-  methods (D136) on a user RHS type desugar to an ordinary HIR expression call
-  `Type.op_ir*(receiver, target)` with the receiver first and the variable
-  `target` second as a call-scoped `mut ref`; they run after target-owned
-  in-place/binary methods and before reverse binary fallback (and before D079
-  for non-user targets), reject field/list-element targets as non-variable
-  targets, and validate arity/target `mut ref`/`None` return at use sites.
+  returning `None`, mutating the target in place; local and field/list-element
+  place targets are accepted (D137), with the target place computed once and
+  passed as a call-scoped `mut ref`, while vector-lane targets are rejected.
+  If that method is missing, D047 tries forward/reverse binary operator
+  dispatch for `x op y` and, when it returns `T`, assigns the result back to
+  the local target through `Stmt::Assign` or to the place target through
+  `Stmt::AssignPlace` using ordinary drop/move rules; a mismatched result
+  type is `E0004`, and if neither method exists the missing diagnostic is
+  `E0004` with `T.op_iadd`, `T.op_add`, and `x = x + value` hints.
+  Reverse in-place methods (D136) on a user RHS type call
+  `Type.op_ir*(receiver, target)` with the receiver first and the target
+  second as a call-scoped `mut ref`; they run after target-owned in-place/
+  binary methods and before reverse binary fallback (and before D079 for
+  non-user targets), accept local and field/list-element place targets
+  (D137), and validate arity/target `mut ref`/`None` return at use sites.
   Trace shows the call and the method's assignment to its target parameter,
-  and proof-lite reports `unknown`.
+  and proof-lite reports `unknown`. HIR `OperatorCompoundPlace` carries
+  `ForwardInPlace`/`ForwardBinary`/`ReverseInPlace`/`ReverseBinary` shapes
+  for field/list-element targets (D137); monomorphization rewrites the target/
+  value and instantiates the method with its argument order before lowering.
 - Swap statements (D042) accept `place1, place2 = place2, place1` only.
   Targets are locals or D038 place chains with equal types; each place is
   evaluated once (left then right) and values exchange without drops or
@@ -1279,7 +1302,7 @@ path in trap strings) and snapshotted exactly.
   generic ABI/export signatures, and generic tuples, pattern/const generics
   remain deferred (D106, D126, D127); closures,
   overloadable built-in types, reverse unary operator methods,
-  field/list-element targets for overloaded compound operators,
+  vector-lane targets for overloaded compound operators,
   tuple/pattern destructuring, and custom-index projections or
   compound/swap/parallel targets. Language-level floats,
   tensors, threads/parallel runtime APIs beyond D115's structured

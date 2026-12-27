@@ -1,0 +1,229 @@
+struct Point:
+    x: Int
+    y: Int
+
+def Point.op_iadd(self: mut ref Point, other: Point) -> None:
+    self.x = self.x + other.x
+    self.y = self.y + other.y
+
+struct Sum:
+    x: Int
+    y: Int
+
+def Sum.op_add(self: ref Sum, other: ref Sum) -> Sum:
+    return Sum(self.x + other.x, self.y + other.y)
+
+struct VPoint:
+    x: Int
+
+def VPoint.op_add(self: VPoint, other: VPoint) -> VPoint:
+    return VPoint(self.x + other.x)
+
+struct Bag:
+    s: Str
+
+def Bag.op_add(self: ref Bag, other: ref Bag) -> Bag:
+    return Bag(self.s + other.s)
+
+struct Holder:
+    n: Int
+
+struct Acc:
+    v: Int
+
+def Acc.op_iradd(self: ref Acc, target: mut ref Int) -> None:
+    target = target + self.v
+
+struct Wrap:
+    v: Int
+
+def Wrap.op_radd(self: ref Wrap, left: Int) -> Int:
+    return left + self.v
+
+struct Maker:
+    step: Int
+
+def Maker.op_iradd(self: Maker, target: mut ref Int) -> None:
+    target = target + self.step
+
+struct Outer:
+    p: Point
+    sum: Sum
+    vp: VPoint
+    bag: Bag
+    n: Int
+    xs: List[Point]
+    sums: List[Sum]
+
+
+struct BagAcc:
+    s: Str
+
+def BagAcc.op_iadd(self: mut ref BagAcc, other: ref BagAcc) -> None:
+    self.s += other.s
+
+struct BagHolder:
+    b: BagAcc
+
+struct StrHolder:
+    s: Str
+
+struct Prefix:
+    p: Str
+
+def Prefix.op_iradd(self: ref Prefix, target: mut ref Str) -> None:
+    target = target + self.p
+
+struct Prefix2:
+    p: Str
+
+def Prefix2.op_radd(self: ref Prefix2, left: ref Str) -> Str:
+    return self.p + left
+
+
+struct GAdd[T]:
+    n: Int
+
+def GAdd.op_add[T](self: ref GAdd[T], other: ref GAdd[T]) -> GAdd[T]:
+    return GAdd(self.n + other.n)
+
+struct GAddOuter:
+    g: GAdd[Bool]
+
+struct GRev[T]:
+    n: Int
+
+def GRev.op_radd[T](self: ref GRev[T], left: Int) -> Int:
+    return left + self.n
+
+struct MutAcc:
+    v: Int
+
+def MutAcc.op_iradd(self: mut ref MutAcc, target: mut ref Int) -> None:
+    self.v = self.v + 1
+    target = target + self.v
+
+struct Deep:
+    inner: Outer
+
+def bump_outer(o: mut ref Outer, q: ref Point):
+    o.p += q
+
+def bump_holder(h: mut ref Holder, a: ref Acc):
+    h.n += a
+
+def make_point(counter: mut ref Int) -> Point:
+    counter = counter + 1
+    return Point(counter, counter * 10)
+
+def bump_index(counter: mut ref Int) -> Int:
+    counter = counter + 10
+    return 0
+
+def make_acc(counter: mut ref Int) -> Acc:
+    counter = counter + 1
+    return Acc(counter * 5)
+
+struct Ctr[T]:
+    n: Int
+
+def Ctr.op_iadd[T](self: mut ref Ctr[T], other: ref Ctr[T]) -> None:
+    self.n = self.n + other.n
+
+struct CtrOuter:
+    c: Ctr[Int]
+
+struct Box[T]:
+    value: T
+
+def Box.op_irmul[T](self: ref Box[T], target: mut ref T) -> None:
+    target = self.value.clone()
+
+struct IntBox:
+    n: Int
+
+def main():
+    o = Outer(Point(1, 2), Sum(3, 4), VPoint(5), Bag("a"), 10, [Point(0, 0), Point(1, 1)], [Sum(2, 2)])
+    q = Point(3, 5)
+    o.p += q
+    print(o.p.x)
+    print(o.p.y)
+    qs = Sum(3, 5)
+    o.sum += qs
+    print(o.sum.x)
+    print(o.sum.y)
+    vp = VPoint(6)
+    o.vp += vp
+    print(o.vp.x)
+    b = Bag("b")
+    o.bag += b
+    print(o.bag.s)
+    o.xs[1] += q
+    print(o.xs[1].x)
+    print(o.xs[1].y)
+    ss = Sum(1, 1)
+    o.sums[0] += ss
+    print(o.sums[0].x)
+    d = Deep(o.clone())
+    d.inner.p += q
+    print(d.inner.p.x)
+    bump_outer(o, q)
+    print(o.p.x)
+    a = Acc(4)
+    h = Holder(7)
+    h.n += a
+    print(h.n)
+    bump_holder(h, a)
+    print(h.n)
+    w = Wrap(6)
+    h.n += w
+    print(h.n)
+    m = Maker(5)
+    h.n += m
+    print(h.n)
+    counter = 0
+    o.xs[bump_index(counter)] += make_point(counter)
+    print(o.xs[0].x)
+    print(o.xs[0].y)
+    print(counter)
+    c0 = 0
+    made = make_acc(c0)
+    h.n += made
+    print(h.n)
+    print(c0)
+    c0v: Ctr[Int] = Ctr(10)
+    co = CtrOuter(c0v)
+    c2: Ctr[Int] = Ctr(5)
+    co.c += c2
+    print(co.c.n)
+    ib = IntBox(9)
+    bint: Box[Int] = Box(8)
+    ib.n *= bint
+    print(ib.n)
+    xs = [Holder(1), Holder(2)]
+    a3 = Acc(3)
+    xs[1].n += a3
+    print(xs[1].n)
+    ba = BagAcc("x")
+    bb = BagAcc("y")
+    bh = BagHolder(BagAcc("a"))
+    bh.b += bb
+    print(bh.b.s)
+    sh = StrHolder("a")
+    pr = Prefix("b")
+    sh.s += pr
+    print(sh.s)
+    ga2: GAdd[Bool] = GAdd(1)
+    go = GAddOuter(GAdd(4))
+    go.g += ga2
+    print(go.g.n)
+    gv: GRev[Bool] = GRev(4)
+    h.n += gv
+    print(h.n)
+    ma = MutAcc(2)
+    h.n += ma
+    print(h.n)
+    print(ma.v)
+    pr2 = Prefix2("c")
+    sh.s += pr2
+    print(sh.s)

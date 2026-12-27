@@ -2126,6 +2126,23 @@ impl<'a> ExecCtx<'a> {
                     ..Flow::default()
                 }
             }
+            Stmt::OperatorCompoundPlace { target, .. } => {
+                let mut normal = Vec::new();
+                for mut state in states {
+                    if !state.ok {
+                        normal.push(state);
+                        continue;
+                    }
+                    if let Some(root) = target.place_root_local() {
+                        state.env.remove(&root);
+                    }
+                    normal.push(state.unknown());
+                }
+                Flow {
+                    normal,
+                    ..Flow::default()
+                }
+            }
             Stmt::Swap { first, second, .. } => {
                 let mut normal = Vec::new();
                 for mut state in states {
@@ -2790,7 +2807,9 @@ fn collect_modified_stmts(stmts: &[Stmt], out: &mut BTreeSet<u32>) {
             Stmt::Assign { local, .. } => {
                 out.insert(*local as u32);
             }
-            Stmt::AssignPlace { target, .. } | Stmt::CompoundAssign { target, .. } => {
+            Stmt::AssignPlace { target, .. }
+            | Stmt::CompoundAssign { target, .. }
+            | Stmt::OperatorCompoundPlace { target, .. } => {
                 if let Some(local) = target.place_root_local() {
                     out.insert(local);
                 }

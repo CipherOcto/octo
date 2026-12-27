@@ -31,7 +31,8 @@ visibility closure (D132), struct field visibility (D133), and
 content-addressed caching for native static-library archives, freestanding
 wasm library modules, and generated Rust crate archives (D134), semantic
 module interface identities in separate-compilation module object/executable
-cache keys (D135), and reverse in-place compound operator methods (D136).
+cache keys (D135), reverse in-place compound operator methods (D136), and
+field/list-element overloaded compound targets (D137).
 
 The canonical pipeline is:
 
@@ -45,7 +46,7 @@ source(s) + imports/prelude (+ extern "C" declarations / export "C" defs)
 typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
 ```
 
-Measured on the current host (2026-12-26, current D136 suite):
+Measured on the current host (2026-12-26, current D137 suite):
 `cargo test --workspace` passes, `cargo fmt --all -- --check` is clean,
 `snake-dev audit`, `counts --check`, and `refresh --check` are clean, and the
 Clang matrix is green on Clang 19.1.7, 20.1.8, and 23.1.9 (see
@@ -65,12 +66,12 @@ the block by hand. `snake-dev audit` fails when it is stale.
 <!-- snake-dev counts begin -->
 | fact | count |
 |---|---|
-| compiler unit tests | 141 |
+| compiler unit tests | 142 |
 | UI cases | 164 |
-| run cases | 50 |
-| oracle cases | 63 |
-| trace cases | 36 |
-| prove cases | 109 |
+| run cases | 51 |
+| oracle cases | 64 |
+| trace cases | 37 |
+| prove cases | 110 |
 | wasm C exports | 32 |
 <!-- snake-dev counts end -->
 
@@ -144,12 +145,17 @@ are recorded in `docs/benchmarks.md`; matrix details are in
   compound targets, while D048 models built-in whole-local `+=`/`-=`/`*=` in
   the linear fragment. For user struct/enum targets, D046 dispatches
   to in-place `op_iadd`/`op_isub`/`op_imul`/`op_idiv`/`op_imod` methods
-  (`self: mut ref T`, return `None`, variable targets only) as ordinary HIR
-  calls, and D047 falls back to binary `op_*`/`op_r*` dispatch plus local
-  assignment when the in-place method is absent (target variable only,
-  mismatched result type `E0004`). Do not add tuple/pattern destructuring,
-  custom-index compound targets, or compound assignment through temporaries
-  without a new decision/tests.
+  (`self: mut ref T`, return `None`) as ordinary HIR calls on locals or D137
+  `OperatorCompoundPlace` place calls on field/list-element targets, and
+  D047 falls back to binary `op_*`/`op_r*` dispatch plus local/place
+  assignment when the in-place method is absent (mismatched result type
+  `E0004`; affine by-value target move-outs and vector-lane overload targets
+  rejected). Place targets evaluate the RHS before target indices, evaluate
+  indices once, pass `CallArg::PlaceRef` for `ref`/`mut ref` target
+  parameters (LLVM place pointer; interpreter writeback), and lower binary
+  fallbacks through `Stmt::AssignPlace`. Do not add tuple/pattern
+  destructuring, custom-index compound targets, or compound assignment
+  through temporaries without a new decision/tests.
 - **Custom indexing (D128):** user structs/enums opt into existing `value[i]`
   reads and variable-only `value[i] = v` writes through ordinary instance
   methods `op_index_get` (2 params, non-`None` return) and `op_index_set`
@@ -282,24 +288,25 @@ are recorded in `docs/benchmarks.md`; matrix details are in
   `op_ne`/`op_rne` wins, and forward `op_eq` fallback precedes reverse
   dispatch. In-place compound methods `op_iadd`/`op_isub`/`op_imul`/`op_idiv`/
   `op_imod` (`self: mut ref T`, 2 params, return `None`) handle user-type
-  `target op= value` as ordinary HIR calls on variable targets (D046);
+  `target op= value` as ordinary HIR calls on locals or D137
+  `OperatorCompoundPlace` place calls on field/list-element targets (D046);
   missing in-place methods fall back to binary `op_*`/`op_r*` dispatch plus
-  local assignment (D047), and built-in compound rules stay unchanged.
+  local/place assignment (D047), and built-in compound rules stay unchanged.
   Reverse in-place methods `op_iradd`/`op_irsub`/`op_irmul`/`op_irdiv`/
   `op_irmod` on a user RHS type (D136) take `self` in value/`ref`/`mut ref`
-  mode plus `target: mut ref L`, return `None`, and desugar to an ordinary
-  HIR call `[receiver, target]` on variable targets; they dispatch after
-  target-owned in-place/binary methods and before reverse binary fallback
-  (including D079), reject field/list-element targets, and monomorphize as
-  generic operator methods when templated. `and`/`or` overload via
-  `op_and`/`op_or` (2 params, `Bool` return, user
-  left operand) as ordinary eager calls (D050), and reverse `op_rand`/
-  `op_ror` (user right operand) short-circuit with a `Bool` left parameter
-  (value, `ref`, or `mut ref`) via HIR `ShortCircuitReverseCall` (D053,
-  D084, D087). Do not add
-  field/list-element targets for overloaded compound operators, reverse
-  unary operators, short-circuit forward user
-  `and`/`or`, or built-in overloading without a new decision.
+  mode plus `target: mut ref L`, return `None`, and dispatch on locals and
+  D137 field/list-element place targets; they run after target-owned
+  in-place/binary methods and before reverse binary fallback (including
+  D079), and monomorphize as generic operator methods when templated. Place
+  targets `OperatorCompoundPlace` (D137) carry four shapes with method arg
+  order and reject vector-lane overload targets plus affine by-value target
+  move-outs. `and`/`or` overload via `op_and`/`op_or` (2 params, `Bool`
+  return, user left operand) as ordinary eager calls (D050), and reverse
+  `op_rand`/`op_ror` (user right operand) short-circuit with a `Bool` left
+  parameter (value, `ref`, or `mut ref`) via HIR
+  `ShortCircuitReverseCall` (D053, D084, D087). Do not add vector-lane
+  overloaded compound targets, reverse unary operators, short-circuit
+  forward user `and`/`or`, or built-in overloading without a new decision.
 - **`.clone()` is place-only:** `x.clone()`, `obj.field.clone()`,
   `xs[i].clone()`. Literals/call results need a temporary variable. Moving an
   affine field/index requires `.clone()`; non-owning reads (print/len/
@@ -557,16 +564,15 @@ are recorded in `docs/benchmarks.md`; matrix details are in
 
 ## Immediate next slice
 
-D136 is the latest recorded slice; no further implementation slice is active.
+D137 is the latest recorded slice; no further implementation slice is active.
 Choose the next slice from the forward roadmap in `docs/plan.md`, using the
 researched staging and acceptance criteria in `docs/forward-design.md` as
-design input (for example the remaining field/list-element overloaded
-compound targets in Epic 8 S1, generic traits/bounds, or another gated epic),
-record a new decision (D137+) covering
-syntax/semantics, tests, and measurements before implementation, then update
-the affected canonical documents and run the full gate. Keep deferred lists
-and per-decision rationale in `docs/plan.md` and `docs/decisions.md`; do not
-expand this handover into a milestone archive.
+design input (for example forward short-circuit user `and`/`or` in Epic 8 S2,
+generic traits/bounds, or another gated epic), record a new decision (D138+)
+covering syntax/semantics, tests, and measurements before implementation, then
+update the affected canonical documents and run the full gate. Keep deferred
+lists and per-decision rationale in `docs/plan.md` and `docs/decisions.md`; do
+not expand this handover into a milestone archive.
 
 ## Host and environment
 

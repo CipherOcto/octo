@@ -1,3 +1,0 @@
-error[E0004]: compound assignment `+=` requires a variable target
-  --> tests/ui/compound_reverse_target/input.snake:13:7
-  help: bind the target to a variable or write `x = x + value`

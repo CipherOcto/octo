@@ -1,0 +1,107 @@
+struct Point:
+    x: Int
+    y: Int
+
+def set_x(xs: mut ref List[Point], i: Int) -> Int:
+    requires i >= 0 and i < len(xs)
+    xs[i].x = 7
+    return 0
+
+def wrapper_x(xs: mut ref List[Point], i: Int) -> Int:
+    requires i >= 0 and i < len(xs)
+    set_x(xs, i)
+    return 0
+
+def caller_wrapper(xs: List[Point], i: Int) -> Int:
+    requires i >= 0 and i < len(xs)
+    requires xs[i].y == 3
+    ensures xs[i].x == 7 and xs[i].y == 3
+    wrapper_x(xs, i)
+    return 0
+
+def set_y(xs: mut ref List[Point], i: Int) -> Int:
+    requires i >= 0 and i < len(xs)
+    xs[i].y = 8
+    return 0
+
+def wrapper_xy(xs: mut ref List[Point], i: Int) -> Int:
+    requires i >= 0 and i < len(xs)
+    set_x(xs, i)
+    set_y(xs, i)
+    return 0
+
+def caller_wrapper_xy(xs: List[Point], i: Int) -> Int:
+    requires i >= 0 and i < len(xs)
+    requires xs[i].y == 3
+    ensures xs[i].x == 7 and xs[i].y == 8
+    wrapper_xy(xs, i)
+    return 0
+
+def set_cell(xs: mut ref List[List[Int]], i: Int) -> Int:
+    requires i >= 0 and i < len(xs)
+    requires len(xs[i]) >= 2
+    xs[i][0] = 5
+    return 0
+
+def wrapper_cell(xs: mut ref List[List[Int]], i: Int) -> Int:
+    requires i >= 0 and i < len(xs)
+    requires len(xs[i]) >= 2
+    set_cell(xs, i)
+    return 0
+
+def caller_wrapper_cell(xs: List[List[Int]], i: Int) -> Int:
+    requires i >= 0 and i < len(xs)
+    requires len(xs[i]) >= 2
+    requires xs[i][1] == 4
+    ensures xs[i][0] == 5 and xs[i][1] == 4
+    wrapper_cell(xs, i)
+    return 0
+
+def set_replace(xs: mut ref List[Point], i: Int, j: Int) -> Int:
+    requires i >= 0 and i < len(xs)
+    requires j >= 0 and j < len(xs)
+    xs[i] = xs[j]
+    return 0
+
+def wrapper_replace(xs: mut ref List[Point], i: Int, j: Int) -> Int:
+    requires i >= 0 and i < len(xs)
+    requires j >= 0 and j < len(xs)
+    set_replace(xs, i, j)
+    return 0
+
+def caller_wrapper_replace(xs: List[Point], i: Int, j: Int) -> Int:
+    requires i >= 0 and i < len(xs)
+    requires j >= 0 and j < len(xs)
+    requires xs[i].y == 3
+    requires xs[j].y == 4
+    ensures xs[i].y == 4
+    wrapper_replace(xs, i, j)
+    return 0
+
+def caller_wrapper_replace_old(xs: List[Point], i: Int, j: Int) -> Int:
+    requires i >= 0 and i < len(xs)
+    requires j >= 0 and j < len(xs)
+    requires xs[i].y == 3
+    requires xs[j].y == 4
+    ensures xs[i].y == 3
+    wrapper_replace(xs, i, j)
+    return 0
+
+def replace_then_x(xs: mut ref List[Point], i: Int, j: Int) -> Int:
+    requires i >= 0 and i < len(xs)
+    requires j >= 0 and j < len(xs)
+    set_replace(xs, i, j)
+    set_x(xs, i)
+    return 0
+
+def caller_replace_then_x(xs: List[Point], i: Int, j: Int) -> Int:
+    requires i >= 0 and i < len(xs)
+    requires j >= 0 and j < len(xs)
+    requires xs[i].y == 3
+    requires xs[j].y == 4
+    ensures xs[i].y == 3
+    replace_then_x(xs, i, j)
+    return 0
+
+def main():
+    return

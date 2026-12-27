@@ -296,8 +296,9 @@ here.
 | Post-M4 | Proof-lite shared synthetic template identity | D190 |
 | Post-M4 | Proof-lite compatible aliasable symbolic writes | D191 |
 | Post-M4 | Proof-lite nested summary sibling preservation | D192 |
+| Post-M4 | Proof-lite summary pairing metadata propagation | D193 |
 
-## Future goals — direction and roadmap (D106–D192)
+## Future goals — direction and roadmap (D106–D193)
 
 Current state and D106 guardrails are recorded in `docs/decisions.md` D106;
 the post-M4 direction review is D107; external surveys and LLVM backend

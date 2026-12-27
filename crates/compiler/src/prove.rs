@@ -2183,14 +2183,11 @@ fn seed_symbolic_initial(
     caller: &ListVal,
     index: &Lin,
     syn: &mut SyntheticVars<'_>,
-) {
-    let Some(initial) = template.symbolic_initial.get(template_index) else {
-        return;
-    };
-    let Some(caller_element) = caller_synthetic_element(caller, index, syn) else {
-        return;
-    };
+) -> Option<Sym> {
+    let initial = template.symbolic_initial.get(template_index)?;
+    let caller_element = caller_synthetic_element(caller, index, syn)?;
     pair_synthetic_initial(initial, &caller_element, syn);
+    Some(caller_element)
 }
 
 /// Substitute callee parameter locals and initial scalar field symbols in an
@@ -3285,7 +3282,8 @@ fn instantiate_list_template(
         if template.symbolic_writes.len() == 1 {
             let (template_index, template_value) = template.symbolic_writes.iter().next()?;
             let index = instantiate_lin(template_index, int_sub)?;
-            seed_symbolic_initial(template, template_index, clist, &index, syn);
+            let caller_initial =
+                seed_symbolic_initial(template, template_index, clist, &index, syn);
             let value =
                 instantiate_new_sym(template_value, int_sub, bool_sub, str_sub, sym_sub, syn)?;
             if let Some(constant) = index.constant_value() {
@@ -3299,10 +3297,17 @@ fn instantiate_list_template(
                 return None;
             }
             let mut out = clist.clone();
+            let had_write = out.symbolic_writes.contains_key(&index);
             if !symbolic_key_compatible(&out, &index, &value) {
                 return None;
             }
-            out.symbolic_writes.insert(index, value);
+            out.symbolic_writes.insert(index.clone(), value);
+            if !had_write
+                && !out.symbolic_initial.contains_key(&index)
+                && let Some(initial) = caller_initial
+            {
+                out.symbolic_initial.insert(index, initial);
+            }
             return Some(Sym::List(out));
         }
         if clist.items.is_some() || !clist.writes.is_empty() || clist.symbolic_havoc {
@@ -3312,20 +3317,21 @@ fn instantiate_list_template(
         let mut seen = BTreeSet::new();
         for (template_index, template_value) in &template.symbolic_writes {
             let index = instantiate_lin(template_index, int_sub)?;
-            seed_symbolic_initial(template, template_index, clist, &index, syn);
+            let caller_initial =
+                seed_symbolic_initial(template, template_index, clist, &index, syn);
             let value =
                 instantiate_new_sym(template_value, int_sub, bool_sub, str_sub, sym_sub, syn)?;
             if !seen.insert(index.clone()) {
                 return None;
             }
-            instantiated.push((index, value));
+            instantiated.push((index, value, caller_initial));
         }
         if instantiated
             .iter()
-            .all(|(index, _)| index.constant_value().is_some())
+            .all(|(index, _, _)| index.constant_value().is_some())
         {
             let mut current = Sym::List(clist.clone());
-            for (index, value) in instantiated {
+            for (index, value, _) in instantiated {
                 let constant = index.constant_value()?;
                 if constant < 0 {
                     return None;
@@ -3340,16 +3346,23 @@ fn instantiate_list_template(
         }
         if instantiated
             .iter()
-            .any(|(index, _)| index.constant_value().is_some())
+            .any(|(index, _, _)| index.constant_value().is_some())
         {
             return None;
         }
         let mut out = clist.clone();
-        for (index, value) in instantiated {
+        for (index, value, caller_initial) in instantiated {
+            let had_write = out.symbolic_writes.contains_key(&index);
             if !symbolic_key_compatible(&out, &index, &value) {
                 return None;
             }
-            out.symbolic_writes.insert(index, value);
+            out.symbolic_writes.insert(index.clone(), value);
+            if !had_write
+                && !out.symbolic_initial.contains_key(&index)
+                && let Some(initial) = caller_initial
+            {
+                out.symbolic_initial.insert(index, initial);
+            }
         }
         return Some(Sym::List(out));
     }
@@ -9352,6 +9365,143 @@ def main():
             );
         }
         for function in ["after_replace_sibling", "after_replace_old"] {
+            let clause = clause(&report, function);
+            assert_eq!(
+                clause.verdict,
+                Verdict::Unknown,
+                "{function} should stay unknown"
+            );
+            assert_eq!(
+                clause.provenance.unknown_causes,
+                vec![UnknownCause::OutOfFragment]
+            );
+        }
+    }
+
+    #[test]
+    fn propagates_initial_element_metadata_across_summaries() {
+        let report = report_for(
+            "struct Point:
+    x: Int
+    y: Int
+
+def set_x(xs: mut ref List[Point], i: Int) -> Int:
+    requires i >= 0 and i < len(xs)
+    xs[i].x = 7
+    return 0
+
+def wrapper_x(xs: mut ref List[Point], i: Int) -> Int:
+    requires i >= 0 and i < len(xs)
+    set_x(xs, i)
+    return 0
+
+def caller_wrapper(xs: List[Point], i: Int) -> Int:
+    requires i >= 0 and i < len(xs)
+    requires xs[i].y == 3
+    ensures xs[i].x == 7 and xs[i].y == 3
+    wrapper_x(xs, i)
+    return 0
+
+def set_y(xs: mut ref List[Point], i: Int) -> Int:
+    requires i >= 0 and i < len(xs)
+    xs[i].y = 8
+    return 0
+
+def wrapper_xy(xs: mut ref List[Point], i: Int) -> Int:
+    requires i >= 0 and i < len(xs)
+    set_x(xs, i)
+    set_y(xs, i)
+    return 0
+
+def caller_wrapper_xy(xs: List[Point], i: Int) -> Int:
+    requires i >= 0 and i < len(xs)
+    requires xs[i].y == 3
+    ensures xs[i].x == 7 and xs[i].y == 8
+    wrapper_xy(xs, i)
+    return 0
+
+def set_cell(xs: mut ref List[List[Int]], i: Int) -> Int:
+    requires i >= 0 and i < len(xs)
+    requires len(xs[i]) >= 2
+    xs[i][0] = 5
+    return 0
+
+def wrapper_cell(xs: mut ref List[List[Int]], i: Int) -> Int:
+    requires i >= 0 and i < len(xs)
+    requires len(xs[i]) >= 2
+    set_cell(xs, i)
+    return 0
+
+def caller_wrapper_cell(xs: List[List[Int]], i: Int) -> Int:
+    requires i >= 0 and i < len(xs)
+    requires len(xs[i]) >= 2
+    requires xs[i][1] == 4
+    ensures xs[i][0] == 5 and xs[i][1] == 4
+    wrapper_cell(xs, i)
+    return 0
+
+def set_replace(xs: mut ref List[Point], i: Int, j: Int) -> Int:
+    requires i >= 0 and i < len(xs)
+    requires j >= 0 and j < len(xs)
+    xs[i] = xs[j]
+    return 0
+
+def wrapper_replace(xs: mut ref List[Point], i: Int, j: Int) -> Int:
+    requires i >= 0 and i < len(xs)
+    requires j >= 0 and j < len(xs)
+    set_replace(xs, i, j)
+    return 0
+
+def caller_wrapper_replace(xs: List[Point], i: Int, j: Int) -> Int:
+    requires i >= 0 and i < len(xs)
+    requires j >= 0 and j < len(xs)
+    requires xs[i].y == 3
+    requires xs[j].y == 4
+    ensures xs[i].y == 4
+    wrapper_replace(xs, i, j)
+    return 0
+
+def caller_wrapper_replace_old(xs: List[Point], i: Int, j: Int) -> Int:
+    requires i >= 0 and i < len(xs)
+    requires j >= 0 and j < len(xs)
+    requires xs[i].y == 3
+    requires xs[j].y == 4
+    ensures xs[i].y == 3
+    wrapper_replace(xs, i, j)
+    return 0
+
+def replace_then_x(xs: mut ref List[Point], i: Int, j: Int) -> Int:
+    requires i >= 0 and i < len(xs)
+    requires j >= 0 and j < len(xs)
+    set_replace(xs, i, j)
+    set_x(xs, i)
+    return 0
+
+def caller_replace_then_x(xs: List[Point], i: Int, j: Int) -> Int:
+    requires i >= 0 and i < len(xs)
+    requires j >= 0 and j < len(xs)
+    requires xs[i].y == 3
+    requires xs[j].y == 4
+    ensures xs[i].y == 3
+    replace_then_x(xs, i, j)
+    return 0
+
+def main():
+    return
+",
+        );
+        for function in ["caller_wrapper", "caller_wrapper_xy", "caller_wrapper_cell"] {
+            assert_eq!(
+                clause(&report, function).verdict,
+                Verdict::Proved,
+                "{function} should prove"
+            );
+        }
+        for function in [
+            "caller_wrapper_replace",
+            "caller_wrapper_replace_old",
+            "caller_replace_then_x",
+        ] {
             let clause = clause(&report, function);
             assert_eq!(
                 clause.verdict,

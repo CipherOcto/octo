@@ -9088,3 +9088,46 @@ Solution implemented in the driver/compiler:
   `git diff --check`, `snake-dev audit`, `snake-dev counts --check`,
   `snake-dev refresh --check`, `cargo test --workspace`, and
   `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).
+
+## D193 — Proof-lite summary pairing metadata propagation — 2026-12-27 — accepted
+
+- **Slice scope:** Epic 9 S2 symbolic-list-write continuation. D192 preserved
+  sibling facts for one summary transfer, but a wrapper function calling an
+  in-place nested summary lost the pairing metadata when its own effect
+  template was instantiated, so callers of the wrapper could not retain
+  untouched sibling facts. Symbolic summary transfers that add a new
+  symbolically written key now propagate the paired caller element as the
+  result list's `symbolic_initial` entry when the caller had no prior write
+  for that key. Sibling fields, expression-derived fields, nested cells, and
+  multi-call wrappers prove across chained summary transfers; replacement
+  chains and old-sibling expectations remain `unknown`. No CLI,
+  report-format, language, runtime, or codegen change.
+- **Semantics and soundness:** `seed_symbolic_initial` returns the paired
+  caller element; single and multi-write summary transfers store it in
+  `symbolic_initial` only for newly written keys without existing metadata,
+  while preserving existing entries. If the caller already had a symbolic
+  write for the key (for example from an earlier replacement), no metadata is
+  recorded, so whole-element replacements remain conservative. Existing
+  alias compatibility, bounds propagation, and taint rules are unchanged;
+  metadata still does not participate in value equality. New fixture
+  `summary_pairing_propagation` proves wrapper field, wrapper two-call, and
+  wrapper nested-cell cases and keeps wrapper replacement, old-sibling, and
+  replace-then-modify checks unknown.
+- **Implementation:** `crates/compiler/src/prove.rs` changes
+  `seed_symbolic_initial` to return the caller element and records it in both
+  symbolic summary-transfer result branches; adds unit test
+  `propagates_initial_element_metadata_across_summaries` and prove fixture
+  `summary_pairing_propagation` (3 proved, 0 failed, 3 unknown). Derived
+  counts: 194 compiler unit tests, 166 UI cases, 52 run cases, 66 oracle
+  cases, 38 trace cases, 188 prove cases, 32 wasm C exports.
+- **Canonical docs:** `docs/design.md` records summary pairing-metadata
+  propagation; `docs/forward-design.md` updates Epic 9 current state and
+  S2/S4 staging; `docs/plan.md` adds the D193 milestone row and range;
+  `docs/handover.md` updates current state, suite version, proof-lite
+  pitfalls, next-slice wording, and counts block; `AGENTS.md` records the
+  invariant/status; `README.md` updates the decision range;
+  `crates/devtool/tests/devtool.rs` updates count expectations.
+- **Verification (measured 2026-12-27):** `cargo fmt --all -- --check`,
+  `git diff --check`, `snake-dev audit`, `snake-dev counts --check`,
+  `snake-dev refresh --check`, `cargo test --workspace`, and
+  `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).

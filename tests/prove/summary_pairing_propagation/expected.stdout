@@ -1,0 +1,7 @@
+caller_wrapper: ensures `xs[i].x == 7 and xs[i].y == 3`: proved
+caller_wrapper_xy: ensures `xs[i].x == 7 and xs[i].y == 8`: proved
+caller_wrapper_cell: ensures `xs[i][0] == 5 and xs[i][1] == 4`: proved
+caller_wrapper_replace: ensures `xs[i].y == 4`: unknown
+caller_wrapper_replace_old: ensures `xs[i].y == 3`: unknown
+caller_replace_then_x: ensures `xs[i].y == 3`: unknown
+summary: 3 proved, 0 failed, 3 unknown

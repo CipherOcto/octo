@@ -74,7 +74,8 @@ deterministic fresh nested-list element reads (D187), nested fresh-shape
 list-template materialization in `mut ref` symbolic summaries (D188),
 nested fresh-shape leaf-template materialization (D189), shared synthetic
 template identity (D190), compatible aliasable symbolic writes (D191), and
-nested summary sibling-fact preservation (D192).
+nested summary sibling-fact preservation (D192), and summary pairing-metadata
+propagation (D193).
 
 The canonical pipeline is:
 
@@ -88,7 +89,7 @@ source(s) + imports/prelude (+ extern "C" declarations / export "C" defs)
 typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
 ```
 
-Measured on the current host (2026-12-27, current D192 suite):
+Measured on the current host (2026-12-27, current D193 suite):
 `cargo test --workspace` passes, `cargo fmt --all -- --check` is clean,
 `snake-dev audit`, `counts --check`, and `refresh --check` are clean, and the
 Clang matrix is green on Clang 19.1.7, 20.1.8, and 23.1.9 (see
@@ -108,12 +109,12 @@ the block by hand. `snake-dev audit` fails when it is stale.
 <!-- snake-dev counts begin -->
 | fact | count |
 |---|---|
-| compiler unit tests | 193 |
+| compiler unit tests | 194 |
 | UI cases | 166 |
 | run cases | 52 |
 | oracle cases | 66 |
 | trace cases | 38 |
-| prove cases | 187 |
+| prove cases | 188 |
 | wasm C exports | 32 |
 <!-- snake-dev counts end -->
 
@@ -489,7 +490,10 @@ overwrites unknown. D192 records the initial arbitrary element template for
 in-place nested symbolic updates and pairs it with the caller's current element
 during summary transfer, so untouched sibling fields and nested cells retain
 caller facts; whole-element replacements clear the pairing metadata and stay
-conservative. D143/D144 compute call summaries for same-program functions with value,
+conservative. D193 propagates paired initial-element metadata when a summary
+transfer adds a new symbolically written key, so sibling facts survive chained
+wrapper summaries while replacement chains stay conservative. D143/D144
+compute call summaries for same-program functions with value,
 immutable `ref`, or `mut ref` parameters whose `ensures` clauses are proved in
 a monotone fixpoint; at value call sites the result is a fresh tainted
 arbitrary symbol and proved callee `ensures` clauses are assumed with
@@ -650,7 +654,8 @@ non-pristine callers unknown; D191 tracks compatible equal-value aliasable
 symbolic writes while conflicting alias values/updates stay unknown; D192
 pairs template initial elements with caller elements so sibling fields/cells
 retain caller facts across in-place nested updates while replacements stay
-conservative; D185 generalizes path refinement to multi-variable linear
+conservative; D193 propagates paired initial-element metadata for new
+symbolic keys so pairing survives chained wrapper summaries; D185 generalizes path refinement to multi-variable linear
 equalities with a `±1` variable coefficient and composes chained
 substitutions and exact coefficient division (D185/D186); D187 keys fresh
 nested-list element reads deterministically with taint conservatism; D188
@@ -665,7 +670,9 @@ while cross-element copies stay unknown; D191 tracks compatible equal-value
 aliasable symbolic writes while conflicting alias values/updates stay unknown;
 D192 pairs template initial elements with the caller's current element so
 untouched sibling fields/cells retain caller facts across in-place nested
-updates, while whole-element replacements clear the pairing metadata. Do not
+updates, while whole-element replacements clear the pairing metadata; D193
+propagates that metadata for newly written symbolic keys so pairing survives
+chained wrapper summaries while replacement chains stay conservative. Do not
 guess inconsistent effects, drop taint conservatism for arbitrary results, or
 bypass initial-field pairing/static-literal checks for unsupported aggregates.
 - **Imports:** per-file modules with direct `pub` imports (D109; no module
@@ -905,13 +912,13 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
 
 ## Immediate next slice
 
-D192 is the latest recorded slice; no further implementation slice is active.
+D193 is the latest recorded slice; no further implementation slice is active.
 Choose the next slice from the forward roadmap in `docs/plan.md`, using the
 researched staging and acceptance criteria in `docs/forward-design.md` as
 design input (for example remaining proof-lite enum/discriminant,
 loop-invariant, symbolic-list-write, or interface-backed summaries,
 tuples/destructuring in Epic 8 S3, or another gated epic), record a new
-decision (D193+) covering syntax/semantics,
+decision (D194+) covering syntax/semantics,
 tests, and measurements before implementation, then update the affected
 canonical documents and run the full gate. Keep deferred
 lists and per-decision rationale in `docs/plan.md` and `docs/decisions.md`; do

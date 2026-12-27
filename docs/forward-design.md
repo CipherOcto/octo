@@ -957,8 +957,9 @@ proof-context-disjoint constant/symbolic write keys such as `i >= 1` or
 path-disjoint summary write transfer (D196), caller-context summary write
 composition for statement calls (D197), caller-context propagation through
 expression and operator summary calls (D198), context-proven sign and
-magnitude bounds for variable divisors (D199), and context-proven sign/lower
-bounds for nonlinear multiplication (D200).
+magnitude bounds for variable divisors (D199), context-proven sign/lower
+bounds for nonlinear multiplication (D200), and exact small-dividend
+division/remainder identities (D201).
 Recorded gaps
 include conflicting aliasable symbolic list keys, further symbolic-write
 composition, deeper paths, unknown-sign or zero
@@ -1100,6 +1101,8 @@ is optional and cannot hide diagnostics. Every new fragment rule needs:
   D199 adds sign and magnitude bounds for variable `/`/`%` divisors when the
   context proves positive or negative divisor/dividend signs; D200 adds
   context-proven sign and lower-bound facts for nonlinear multiplication;
+  D201 returns exact quotient `0`/remainder `x` when the context proves
+  divisor sign and `|x| < |d|`;
   D141 adds bounded
   symbolic list-index reads with non-trapping bounds, alias keys, and
   tainted-counterexample fallback; D142 adds exact symbolic list-element
@@ -1249,7 +1252,8 @@ is optional and cannot hide diagnostics. Every new fragment rule needs:
   aliases stay unknown; D199 adds solver-proven sign/magnitude bounds for
   variable divisors while unknown-sign divisions remain unknown; D200 adds
   solver-proven sign/lower bounds for nonlinear multiplication while unknown
-  operand signs stay unknown.
+  operand signs stay unknown; D201 adds exact small-dividend quotient/
+  remainder identities when `|x| < |d|` is context-proven.
   Loop-invariant and
   interface-backed/effectful summaries remain open. Exit: summary assumption fixtures,
   cyclic/unknown fallbacks, invariant base/step fixtures, docs updated,

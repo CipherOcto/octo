@@ -1,0 +1,47 @@
+def mod_small_var_pos(x: Int, d: Int) -> Int:
+    requires x >= 0 and d > 0 and x < d
+    ensures result == x
+    return x % d
+
+def div_small_var_pos(x: Int, d: Int) -> Int:
+    requires x >= 0 and d > 0 and x < d
+    ensures result == 0
+    return x / d
+
+def mod_small_var_neg_dividend(x: Int, d: Int) -> Int:
+    requires x <= 0 and d > 0 and 0 - x < d
+    ensures result == x
+    return x % d
+
+def div_small_var_neg_dividend(x: Int, d: Int) -> Int:
+    requires x <= 0 and d > 0 and 0 - x < d
+    ensures result == 0
+    return x / d
+
+def mod_small_var_neg_divisor(x: Int, d: Int) -> Int:
+    requires x >= 0 and d < 0 and x < 0 - d
+    ensures result == x
+    return x % d
+
+def div_small_var_neg_divisor(x: Int, d: Int) -> Int:
+    requires x >= 0 and d < 0 and x < 0 - d
+    ensures result == 0
+    return x / d
+
+def mod_small_var_both_neg(x: Int, d: Int) -> Int:
+    requires x <= 0 and d < 0 and x > d
+    ensures result == x
+    return x % d
+
+def div_small_var_both_neg(x: Int, d: Int) -> Int:
+    requires x <= 0 and d < 0 and x > d
+    ensures result == 0
+    return x / d
+
+def small_wrong(x: Int, d: Int) -> Int:
+    requires x >= 0 and d > 0 and x < d
+    ensures result == 1
+    return x % d
+
+def main():
+    return

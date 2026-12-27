@@ -719,7 +719,9 @@ def main():
   of two symbolic integers gains sound sign and lower-bound facts when the
   proof context or syntactic square/negated-square structure establishes the
   operand sign relation, without asserting the nonlinear product equality
-  (D200).
+  (D200). A variable divisor also returns exact quotient `0` and remainder
+  dividend `x` when the context proves the divisor sign and `|x| < |d|`
+  (D201).
   Unmapped
   callee-internal leaf values
   in nested struct/list summary templates (such as unmodified sibling fields)

@@ -1,0 +1,10 @@
+mod_small_var_pos: ensures `result == x`: proved
+div_small_var_pos: ensures `result == 0`: proved
+mod_small_var_neg_dividend: ensures `result == x`: proved
+div_small_var_neg_dividend: ensures `result == 0`: proved
+mod_small_var_neg_divisor: ensures `result == x`: proved
+div_small_var_neg_divisor: ensures `result == 0`: proved
+mod_small_var_both_neg: ensures `result == x`: proved
+div_small_var_both_neg: ensures `result == 0`: proved
+small_wrong: ensures `result == 1`: failed
+summary: 8 proved, 1 failed, 0 unknown

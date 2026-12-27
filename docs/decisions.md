@@ -9472,3 +9472,40 @@ Solution implemented in the driver/compiler:
   `git diff --check`, `snake-dev audit`, `snake-dev counts --check`,
   `snake-dev refresh --check`, `cargo test --workspace`, and
   `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).
+
+## D201 — Proof-lite small-dividend division and remainder identities — 2026-12-27 — accepted
+
+- **Slice scope:** Epic 9 S2 continuation of D199. Variable-divisor `/` and
+  `%` modeled only sign and magnitude bounds, so the common small-dividend
+  case (`0 <= x < d`, or the corresponding negative dividend/divisor
+  inequalities, meaning `|x| < |d|`) could not prove exact remainder identity
+  or zero quotient. When the current proof context proves the divisor sign and
+  `|x| < |d|`, truncating division now returns exact quotient `0` and
+  remainder dividend `x`; missing divisor-sign or smallness facts keep the
+  D199 fresh-symbol bounds path. No CLI, report-format, language, runtime, or
+  codegen change.
+- **Semantics and soundness:** `eval_variable_divmod` combines the already
+  solver-proven divisor/dividend signs with context implications for the four
+  sign combinations (`0 <= x < d`, `-d < x <= 0` with `d > 0`, `0 <= x < -d`
+  with `d < 0`, and `x > d` with both non-positive), returning constants only
+  when the exact truncating identity holds under `Unsat` entailment. No
+  inequality implication is inferred from an unknown or satisfiable case.
+  New fixture `small_dividend_divmod` proves remainder identity and zero
+  quotient for all four sign combinations and fails a wrong remainder value.
+- **Implementation:** `crates/compiler/src/prove.rs` adds the small-dividend
+  branch inside `eval_variable_divmod` before fresh quotient/remainder symbol
+  creation. Adds unit test `models_small_dividend_divmod_identities` and prove
+  fixture `small_dividend_divmod` (8 proved, 1 failed, 0 unknown). Derived
+  counts: 202 compiler unit tests, 166 UI cases, 52 run cases, 66 oracle
+  cases, 38 trace cases, 196 prove cases, 32 wasm C exports.
+- **Canonical docs:** `docs/design.md` records small-dividend exact division/
+  remainder identities; `docs/forward-design.md` updates Epic 9 current state
+  and S2 staging; `docs/plan.md` adds the D201 milestone row and range;
+  `docs/handover.md` updates current state, suite version, proof-lite pitfalls,
+  next-slice wording, and counts block; `AGENTS.md` records the
+  invariant/status; `README.md` updates the decision range;
+  `crates/devtool/tests/devtool.rs` updates count expectations.
+- **Verification (measured 2026-12-27):** `cargo fmt --all -- --check`,
+  `git diff --check`, `snake-dev audit`, `snake-dev counts --check`,
+  `snake-dev refresh --check`, `cargo test --workspace`, and
+  `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).

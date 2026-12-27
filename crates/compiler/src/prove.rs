@@ -4575,6 +4575,34 @@ fn eval_variable_divmod(
     } else {
         proves(&bf_le(dividend.clone()), fresh)
     };
+    let abs_less = if divisor_positive {
+        if dividend_nonnegative {
+            // 0 <= x < d
+            proves(&bf_le(dividend.clone().sub(&divisor)?.add_const(1)?), fresh)
+        } else if dividend_nonpositive {
+            // d > 0 and -d < x <= 0
+            proves(
+                &bf_le(dividend.clone().add(&divisor)?.neg()?.add_const(1)?),
+                fresh,
+            )
+        } else {
+            false
+        }
+    } else if dividend_nonnegative {
+        // d < 0 and 0 <= x < -d
+        proves(&bf_le(dividend.clone().add(&divisor)?.add_const(1)?), fresh)
+    } else if dividend_nonpositive {
+        // x > d with d < 0
+        proves(
+            &bf_le(Lin::constant(1).sub(&dividend)?.add(&divisor)?),
+            fresh,
+        )
+    } else {
+        false
+    };
+    if abs_less {
+        return Some(if quotient { Lin::constant(0) } else { dividend });
+    }
     let q = Lin::var(fresh.next_id());
     let r = Lin::var(fresh.next_id());
     if quotient {
@@ -8737,6 +8765,30 @@ mod tests {
             unknown.provenance.unknown_causes,
             vec![UnknownCause::OutOfFragment]
         );
+    }
+
+    #[test]
+    fn models_small_dividend_divmod_identities() {
+        let report = report_for(
+            "def mod_small_var_pos(x: Int, d: Int) -> Int:\n    requires x >= 0 and d > 0 and x < d\n    ensures result == x\n    return x % d\n\ndef div_small_var_pos(x: Int, d: Int) -> Int:\n    requires x >= 0 and d > 0 and x < d\n    ensures result == 0\n    return x / d\n\ndef mod_small_var_neg_dividend(x: Int, d: Int) -> Int:\n    requires x <= 0 and d > 0 and 0 - x < d\n    ensures result == x\n    return x % d\n\ndef div_small_var_neg_dividend(x: Int, d: Int) -> Int:\n    requires x <= 0 and d > 0 and 0 - x < d\n    ensures result == 0\n    return x / d\n\ndef mod_small_var_neg_divisor(x: Int, d: Int) -> Int:\n    requires x >= 0 and d < 0 and x < 0 - d\n    ensures result == x\n    return x % d\n\ndef div_small_var_neg_divisor(x: Int, d: Int) -> Int:\n    requires x >= 0 and d < 0 and x < 0 - d\n    ensures result == 0\n    return x / d\n\ndef mod_small_var_both_neg(x: Int, d: Int) -> Int:\n    requires x <= 0 and d < 0 and x > d\n    ensures result == x\n    return x % d\n\ndef div_small_var_both_neg(x: Int, d: Int) -> Int:\n    requires x <= 0 and d < 0 and x > d\n    ensures result == 0\n    return x / d\n\ndef small_wrong(x: Int, d: Int) -> Int:\n    requires x >= 0 and d > 0 and x < d\n    ensures result == 1\n    return x % d\n\ndef main():\n    return\n",
+        );
+        for function in [
+            "mod_small_var_pos",
+            "div_small_var_pos",
+            "mod_small_var_neg_dividend",
+            "div_small_var_neg_dividend",
+            "mod_small_var_neg_divisor",
+            "div_small_var_neg_divisor",
+            "mod_small_var_both_neg",
+            "div_small_var_both_neg",
+        ] {
+            assert_eq!(
+                clause(&report, function).verdict,
+                Verdict::Proved,
+                "{function} should prove"
+            );
+        }
+        assert_eq!(clause(&report, "small_wrong").verdict, Verdict::Failed);
     }
 
     #[test]

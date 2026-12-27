@@ -78,8 +78,9 @@ nested summary sibling-fact preservation (D192), and summary pairing-metadata
 propagation (D193), and compatible constant and symbolic list-write composition
 (D194), path-disjoint list write keys (D195), and path-disjoint summary write
 transfer (D196), caller-context summary writes (D197), expression-call
-context propagation (D198), variable-divisor sign bounds (D199), and
-nonlinear multiplication sign bounds (D200).
+context propagation (D198), variable-divisor sign bounds (D199), nonlinear
+multiplication sign bounds (D200), and small-dividend division/remainder
+identities (D201).
 
 The canonical pipeline is:
 
@@ -93,7 +94,7 @@ source(s) + imports/prelude (+ extern "C" declarations / export "C" defs)
 typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
 ```
 
-Measured on the current host (2026-12-27, current D200 suite):
+Measured on the current host (2026-12-27, current D201 suite):
 `cargo test --workspace` passes, `cargo fmt --all -- --check` is clean,
 `snake-dev audit`, `counts --check`, and `refresh --check` are clean, and the
 Clang matrix is green on Clang 19.1.7, 20.1.8, and 23.1.9 (see
@@ -113,12 +114,12 @@ the block by hand. `snake-dev audit` fails when it is stale.
 <!-- snake-dev counts begin -->
 | fact | count |
 |---|---|
-| compiler unit tests | 201 |
+| compiler unit tests | 202 |
 | UI cases | 166 |
 | run cases | 52 |
 | oracle cases | 66 |
 | trace cases | 38 |
-| prove cases | 195 |
+| prove cases | 196 |
 | wasm C exports | 32 |
 <!-- snake-dev counts end -->
 
@@ -407,7 +408,10 @@ are recorded in `docs/benchmarks.md`; matrix details are in
   and only context-proven sign/lower bounds (same/opposite signs, exact zero,
   `a * b >= a` when `a >= 0 and b >= 1`, `a * b >= -a` when `a <= 0 and
   b <= -1`) plus syntactic square/negated-square signs; do not assert
-  nonlinear product equalities or infer sign from unknown operands.
+  nonlinear product equalities or infer sign from unknown operands. D201
+  additionally returns exact variable-divisor quotient `0` and remainder `x`
+  when the proof context proves the divisor sign and `|x| < |d|`, while
+  other variable-divisor results keep the D199 bounds model.
   D141 models symbolic list-index reads on parameter-backed lists with an
   element shape by adding non-trapping bounds (`0 <= index`, `index + 1 <=
   len(list)`) and using a deterministic arbitrary element keyed by list
@@ -527,7 +531,9 @@ bounds for variable `/`/`%` divisors when the current proof context proves
 positive or negative operand signs, keeping unknown-sign divisors out of
 fragment. D200 adds sound sign and lower-bound facts for nonlinear
 multiplication from context-proven operand signs and syntactic square/negated
-square factors while keeping unknown signs out of fragment. D143/D144
+square factors while keeping unknown signs out of fragment. D201 returns
+exact quotient `0` and remainder `x` for variable divisors when the proof
+context proves the divisor sign and `|x| < |d|`. D143/D144
 compute call summaries for same-program functions with value,
 immutable `ref`, or `mut ref` parameters whose `ensures` clauses are proved in
 a monotone fixpoint; at value call sites the result is a fresh tainted
@@ -721,7 +727,8 @@ through recursive expression/operator evaluation and statement expression
 sites; D199 uses solver-proven context facts to bound variable-divisor `/`
 and `%` results by sign and magnitude while keeping unknown signs unknown;
 D200 adds context-proven sign and lower-bound facts for nonlinear
-multiplication. Do not
+multiplication; D201 returns exact small-dividend quotient/remainder
+identities when `|x| < |d|` is context-proven. Do not
 guess inconsistent effects, drop taint conservatism for arbitrary results, or
 bypass initial-field pairing/static-literal checks for unsupported aggregates.
 - **Imports:** per-file modules with direct `pub` imports (D109; no module
@@ -961,13 +968,13 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
 
 ## Immediate next slice
 
-D200 is the latest recorded slice; no further implementation slice is active.
+D201 is the latest recorded slice; no further implementation slice is active.
 Choose the next slice from the forward roadmap in `docs/plan.md`, using the
 researched staging and acceptance criteria in `docs/forward-design.md` as
 design input (for example remaining proof-lite enum/discriminant,
 loop-invariant, symbolic-list-write, or interface-backed summaries,
 tuples/destructuring in Epic 8 S3, or another gated epic), record a new
-decision (D201+) covering syntax/semantics,
+decision (D202+) covering syntax/semantics,
 tests, and measurements before implementation, then update the affected
 canonical documents and run the full gate. Keep deferred
 lists and per-decision rationale in `docs/plan.md` and `docs/decisions.md`; do

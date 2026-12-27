@@ -1,0 +1,77 @@
+def bump_idx(ys: mut ref List[Int], k: Int) -> Int:
+    ys[0] = ys[0] + 10
+    return k
+
+def read_after(xs: List[Int]) -> Int:
+    requires len(xs) >= 1 and xs[0] == 1
+    ensures result == 11
+    return xs[bump_idx(xs, 0)]
+
+def read_after_wrong(xs: List[Int]) -> Int:
+    requires len(xs) >= 1 and xs[0] == 1
+    ensures result == 1
+    return xs[bump_idx(xs, 0)]
+
+def bump_int(x: mut ref Int) -> Int:
+    x = x + 10
+    return 1
+
+def add_after(x: Int) -> Int:
+    requires x == 1
+    ensures result == 12
+    return x + bump_int(x)
+
+def add_after_wrong(x: Int) -> Int:
+    requires x == 1
+    ensures result == 2
+    return x + bump_int(x)
+
+def cmp_after(x: Int) -> Bool:
+    requires x == 1
+    ensures result == True
+    return x > bump_int(x)
+
+def bump_ret(x: mut ref Int) -> Int:
+    x = x + 1
+    return 7
+
+def pair(a: Int, b: Int) -> Int:
+    return a * 10 + b
+
+def call_deferred(x: Int) -> Int:
+    requires x == 1
+    ensures result == 27
+    return pair(x, bump_ret(x))
+
+struct Pack:
+    a: Int
+    b: Int
+
+def pack_deferred(x: Int) -> Int:
+    requires x == 1
+    ensures result == 27
+    p = Pack(x, bump_ret(x))
+    return p.a * 10 + p.b
+
+def bump_ret2(x: mut ref Int) -> Int:
+    x = x + 1
+    return 0
+
+def assign_place(xs: List[Int], x: Int) -> Int:
+    requires len(xs) >= 1 and xs[0] == 0 and x == 1
+    ensures result == 2
+    xs[bump_ret2(x)] = x
+    return xs[0]
+
+def idx_mut(k: mut ref Int, v: Int) -> Int:
+    k = k + 1
+    return v
+
+def nested_target(xs: List[List[Int]], i: Int) -> Int:
+    requires len(xs) >= 3 and i == 0 and len(xs[0]) >= 1 and len(xs[1]) >= 1
+    ensures xs[1][0] == 5
+    xs[i][idx_mut(i, 0)] = 5
+    return 0
+
+def main():
+    return

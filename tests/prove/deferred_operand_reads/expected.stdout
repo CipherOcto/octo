@@ -1,0 +1,10 @@
+read_after: ensures `result == 11`: proved
+read_after_wrong: ensures `result == 1`: failed
+add_after: ensures `result == 12`: proved
+add_after_wrong: ensures `result == 2`: failed
+cmp_after: ensures `result == true`: proved
+call_deferred: ensures `result == 27`: proved
+pack_deferred: ensures `result == 27`: proved
+assign_place: ensures `result == 2`: proved
+nested_target: ensures `xs[1][0] == 5`: unknown
+summary: 6 proved, 2 failed, 1 unknown

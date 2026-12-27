@@ -8315,3 +8315,53 @@ Solution implemented in the driver/compiler:
   `git diff --check`, `snake-dev audit`, `snake-dev counts --check`,
   `snake-dev refresh --check`, `cargo test --workspace`, and
   `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).
+
+
+## D176 — Proof-lite deferred operand local reads — 2026-12-27 — accepted
+
+- **Slice scope:** Soundness fix for proof-lite expression evaluation order
+  relative to lowering. Lowering emits subexpression statements left-to-right
+  but keeps plain copy-local operands as `Operand::Local(id)` and reads them
+  only when the final MIR instruction executes. A later sibling expression
+  that mutates that local through a `mut ref` call therefore changes the
+  earlier operand at runtime, while proof-lite captured its pre-mutation
+  symbol. Confirmed false proofs: `xs[bump_idx(xs, 0)]` proved the old element,
+  `x + bump_int(x)` proved the old `x`, `pair(x, bump_ret(x))` and
+  `Pack(x, bump_ret(x))` used stale `x`, and `xs[bump_ret2(x)] = x` stored the
+  stale RHS. Proof-lite now refreshes deferred plain-local operands from the
+  post-evaluation environment and conservatively rejects nested place steps
+  whose earlier index local is mutated by a later index expression. No CLI,
+  report-format, language, runtime, or codegen change.
+- **Semantics and soundness:** `collect_mutated_locals` derives the set of
+  caller locals mutating calls/operators (`mut ref` parameter positions bound
+  to variable arguments, using the D172 `mut_ref_sites` map) may change;
+  `suffix_mutated_locals` computes later-sibling mutation sets and
+  `refresh_deferred_local` replaces a captured symbol for a plain
+  `ExprKind::Local` operand when a later sibling can mutate it. Applied to
+  non-short-circuit binary operands, user-call argument evaluation,
+  `ReverseCall` operands, forward short-circuit receiver operands,
+  struct/enum literal fields, index reads (evaluating a mutating index before
+  a plain local/field base, with nested bases staying out of fragment), and
+  place/compound-assignment RHS values. `place_chain` tracks deferred plain
+  local index operands and rejects place chains where a later index expression
+  can mutate an earlier deferred index local. Runtime probes confirmed the
+  corrected values (11, 12, 27, 27, 2) match native/interpreter execution.
+- **Implementation:** `crates/compiler/src/prove.rs` adds
+  `collect_mutated_locals`, `mutated_locals`, `suffix_mutated_locals`,
+  `refresh_deferred_local`, `is_plain_place_chain`, and `place_chain_inner`,
+  and updates binary/call/reverse/short-circuit/literal/index/place-chain
+  evaluation. Adds unit test `models_deferred_operand_reads` and prove fixture
+  `deferred_operand_reads` (proved/failed/unknown cases). Derived counts: 177
+  compiler unit tests, 166 UI cases, 52 run cases, 66 oracle cases, 38 trace
+  cases, 171 prove cases, 32 wasm C exports.
+- **Canonical docs:** `docs/design.md` records deferred operand refresh and
+  nested-place exclusion; `docs/forward-design.md` updates Epic 9 current
+  state and S4 staging; `docs/plan.md` adds the D176 milestone row and range;
+  `docs/handover.md` updates current state, suite version, proof-lite
+  pitfalls, next-slice wording, and counts block; `AGENTS.md` records the
+  invariant/status; `README.md` updates the decision range;
+  `crates/devtool/tests/devtool.rs` updates count expectations.
+- **Verification (measured 2026-12-27):** `cargo fmt --all -- --check`,
+  `git diff --check`, `snake-dev audit`, `snake-dev counts --check`,
+  `snake-dev refresh --check`, `cargo test --workspace`, and
+  `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).

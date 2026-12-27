@@ -928,7 +928,8 @@ and loop preservation havoc covering locals mutated by summarized or
 unmodeled calls and operators with `mut ref` arguments in conditions,
 invariants, and bodies (D172), distinct constant-offset symbolic list write
 keys (D173), compound-assignment RHS-before-target evaluation order (D174),
-and built-in boolean short-circuit side-effect gating (D175).
+built-in boolean short-circuit side-effect gating (D175), and deferred-
+operand copy-local refresh matching lowering evaluation order (D176).
 Recorded gaps
 include aliasable/conflicting symbolic list keys, further symbolic-write
 composition, deeper paths, other variable/zero
@@ -1140,7 +1141,9 @@ is optional and cannot hide diagnostics. Every new fragment rule needs:
   invariants; D173 tracks multiple symbolic list write keys by nonzero
   constant offsets; D174 evaluates local compound-assignment RHS before
   reading the old target; D175 skips decisive constant short-circuit right
-  operands and keeps symbolic-left mutating right operands out of fragment.
+  operands and keeps symbolic-left mutating right operands out of fragment;
+  D176 refreshes plain copy-local operands whose lowering read is deferred
+  after later sibling expressions may mutate them.
   Loop-invariant and
   interface-backed/effectful summaries remain open. Exit: summary assumption fixtures,
   cyclic/unknown fallbacks, invariant base/step fixtures, docs updated,

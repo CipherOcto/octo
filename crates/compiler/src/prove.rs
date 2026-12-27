@@ -1686,7 +1686,9 @@ fn eval_expr(
                 eval_binary(*op, Sym::Bool(left_bf), right, bounds, fresh)
             } else {
                 let left = eval_expr(lhs, env, bounds, fresh)?;
+                let rhs_mutated = mutated_locals(rhs, &fresh.mut_ref_sites);
                 let right = eval_expr(rhs, env, bounds, fresh)?;
+                let left = refresh_deferred_local(lhs, &rhs_mutated, env, left)?;
                 eval_binary(*op, left, right, bounds, fresh)
             }
         }
@@ -1696,6 +1698,12 @@ fn eval_expr(
             let mut values = Vec::with_capacity(fields.len());
             for field in fields {
                 values.push(eval_expr(field, env, bounds, fresh));
+            }
+            let suffix = suffix_mutated_locals(fields, &fresh.mut_ref_sites);
+            for (index, field) in fields.iter().enumerate() {
+                if let Some(sym) = values[index].clone() {
+                    values[index] = Some(refresh_deferred_local(field, &suffix[index], env, sym)?);
+                }
             }
             Some(Sym::Enum(EnumVal {
                 variant: Some(*variant),
@@ -1708,6 +1716,12 @@ fn eval_expr(
             for field in fields {
                 values.push(eval_expr(field, env, bounds, fresh));
             }
+            let suffix = suffix_mutated_locals(fields, &fresh.mut_ref_sites);
+            for (index, field) in fields.iter().enumerate() {
+                if let Some(sym) = values[index].clone() {
+                    values[index] = Some(refresh_deferred_local(field, &suffix[index], env, sym)?);
+                }
+            }
             Some(Sym::Struct(StructVal { fields: values }))
         }
         ExprKind::Field { base, field } => {
@@ -1717,11 +1731,31 @@ fn eval_expr(
             value.fields.get(*field)?.clone()
         }
         ExprKind::Index { base, index } => {
-            let Sym::List(list) = eval_expr(base, env, bounds, fresh)? else {
-                return None;
-            };
-            let Sym::Int(value) = eval_expr(index, env, bounds, fresh)? else {
-                return None;
+            // D176: lowering evaluates a base place's own index expressions
+            // first, then the index expression, then reads the base place. If
+            // the index expression can mutate locals, a plain local/field
+            // base must be read after the index expression; nested place bases
+            // stay out of fragment.
+            let index_mutates = expr_may_mutate_locals(index, &fresh.mut_ref_sites);
+            let (list, value) = if index_mutates {
+                if !is_plain_place_chain(base) {
+                    return None;
+                }
+                let Sym::Int(value) = eval_expr(index, env, bounds, fresh)? else {
+                    return None;
+                };
+                let Sym::List(list) = eval_expr(base, env, bounds, fresh)? else {
+                    return None;
+                };
+                (list, value)
+            } else {
+                let Sym::List(list) = eval_expr(base, env, bounds, fresh)? else {
+                    return None;
+                };
+                let Sym::Int(value) = eval_expr(index, env, bounds, fresh)? else {
+                    return None;
+                };
+                (list, value)
             };
             let Some(index) = value.constant_value() else {
                 // Symbolic index read on a modeled parameter-backed list
@@ -1765,7 +1799,9 @@ fn eval_expr(
             // D170: source order is left operand then receiver, while the
             // callee receives `[receiver, operand]`.
             let left = eval_expr(operand, env, bounds, fresh)?;
+            let receiver_mutated = mutated_locals(receiver, &fresh.mut_ref_sites);
             let right = eval_expr(receiver, env, bounds, fresh)?;
+            let left = refresh_deferred_local(operand, &receiver_mutated, env, left)?;
             let summary = fresh.summaries.get(callee)?.clone();
             let arg_syms = [right, left];
             let arg_locals = [
@@ -1806,6 +1842,9 @@ fn eval_expr(
             if matches!(&operand_sym, Sym::Bool(bf) if *bf == BF::Const(decisive)) {
                 return Some(Sym::Bool(BF::Const(decisive)));
             }
+            let operand_mutated = mutated_locals(operand, &fresh.mut_ref_sites);
+            let receiver_sym =
+                refresh_deferred_local(receiver, &operand_mutated, env, receiver_sym)?;
             eval_short_circuit_method(
                 *callee,
                 *op,
@@ -3242,6 +3281,11 @@ fn prepare_summary_call(
     for arg in args {
         arg_syms.push(eval_expr(arg, env, bounds, fresh)?);
     }
+    let suffix = suffix_mutated_locals(args, &fresh.mut_ref_sites);
+    for (index, arg) in args.iter().enumerate() {
+        arg_syms[index] =
+            refresh_deferred_local(arg, &suffix[index], env, arg_syms[index].clone())?;
+    }
     let arg_locals: Vec<Option<u32>> = args
         .iter()
         .map(|arg| match &arg.kind {
@@ -3911,16 +3955,36 @@ enum PlaceStep {
     SymbolicIndex(Lin),
 }
 
+fn is_plain_place_chain(expr: &Expr) -> bool {
+    match &expr.kind {
+        ExprKind::Local(_) => true,
+        ExprKind::Field { base, .. } => is_plain_place_chain(base),
+        _ => false,
+    }
+}
+
 fn place_chain(
     expr: &Expr,
     env: &mut BTreeMap<u32, Sym>,
     bounds: &mut Vec<BF>,
     fresh: &mut Fresh,
 ) -> Option<(u32, Vec<PlaceStep>)> {
+    let mut deferred_index_locals = BTreeSet::new();
+    place_chain_inner(expr, env, bounds, fresh, &mut deferred_index_locals)
+}
+
+fn place_chain_inner(
+    expr: &Expr,
+    env: &mut BTreeMap<u32, Sym>,
+    bounds: &mut Vec<BF>,
+    fresh: &mut Fresh,
+    deferred_index_locals: &mut BTreeSet<u32>,
+) -> Option<(u32, Vec<PlaceStep>)> {
     match &expr.kind {
         ExprKind::Local(id) => Some((*id as u32, Vec::new())),
         ExprKind::Field { base, field } => {
-            let (root, mut path) = place_chain(base, env, bounds, fresh)?;
+            let (root, mut path) =
+                place_chain_inner(base, env, bounds, fresh, deferred_index_locals)?;
             path.push(PlaceStep::Field(*field));
             Some((root, path))
         }
@@ -3928,10 +3992,25 @@ fn place_chain(
             if matches!(base.ty, Ty::Vector(_, _)) {
                 return None;
             }
-            let (root, mut path) = place_chain(base, env, bounds, fresh)?;
+            let (root, mut path) =
+                place_chain_inner(base, env, bounds, fresh, deferred_index_locals)?;
+            // D176: an earlier plain-local index operand is read at final
+            // place evaluation time, after this index expression runs. If
+            // this expression can mutate such an earlier index local, the
+            // stale captured index would be unsound.
+            let mutated = mutated_locals(index, &fresh.mut_ref_sites);
+            if mutated
+                .iter()
+                .any(|local| deferred_index_locals.contains(local))
+            {
+                return None;
+            }
             let Sym::Int(value) = eval_expr(index, env, bounds, fresh)? else {
                 return None;
             };
+            if let ExprKind::Local(id) = &index.kind {
+                deferred_index_locals.insert(*id as u32);
+            }
             if let Some(value) = value.constant_value() {
                 if value < 0 {
                     return None;
@@ -4646,6 +4725,14 @@ impl<'a> ExecCtx<'a> {
                         normal.push(state.unknown());
                         continue;
                     }
+                    let target_mutated = mutated_locals(target, &self.fresh.mut_ref_sites);
+                    let Some(value_sym) =
+                        refresh_deferred_local(value, &target_mutated, &state.env, value_sym)
+                    else {
+                        state.env.remove(&root);
+                        normal.push(state.unknown());
+                        continue;
+                    };
                     let updated = state.env.get(&root).cloned().and_then(|mut base| {
                         write_place_path(&mut base, &path, value_sym, &mut bounds, &mut self.fresh)
                             .then_some(base)
@@ -4733,6 +4820,13 @@ impl<'a> ExecCtx<'a> {
                         normal.push(state.unknown());
                         continue;
                     }
+                    let target_mutated = mutated_locals(target, &self.fresh.mut_ref_sites);
+                    let Some(rhs) = refresh_deferred_local(value, &target_mutated, &state.env, rhs)
+                    else {
+                        state.env.remove(&root);
+                        normal.push(state.unknown());
+                        continue;
+                    };
                     let updated = state.env.get(&root).cloned().and_then(|mut base| {
                         let old = read_place_path(&base, &path, &mut bounds, &mut self.fresh)?;
                         let result = eval_binary(*op, old, rhs, &mut bounds, &mut self.fresh)?;
@@ -5516,30 +5610,38 @@ fn disc_eq(disc: &Lin, variant: u32) -> Option<BF> {
     Some(bf_and(vec![bf_le(diff.clone()), bf_le(diff.neg()?)]))
 }
 
-/// True when evaluating `expr` may mutate caller locals through any call or
+/// Collect caller locals that evaluating `expr` may mutate through any call or
 /// operator whose callee takes a `mut ref` parameter bound to a variable
-/// (D175). Used to keep conditional short-circuit right operands sound.
-fn expr_may_mutate_locals(expr: &Expr, sites: &BTreeMap<u32, Vec<usize>>) -> bool {
-    let args_mutate = |callee: FunctionId, args: &[&Expr]| {
+/// (D175/D176).
+fn collect_mutated_locals(expr: &Expr, sites: &BTreeMap<u32, Vec<usize>>, out: &mut BTreeSet<u32>) {
+    let mut args_mutate = |callee: FunctionId, args: &[&Expr]| {
         let Some(positions) = sites.get(&(callee as u32)) else {
-            return false;
+            return;
         };
-        positions.iter().any(|&position| {
-            matches!(
-                args.get(position).map(|arg| &arg.kind),
-                Some(ExprKind::Local(_))
-            )
-        })
+        for &position in positions {
+            if let Some(arg) = args.get(position) {
+                match &arg.kind {
+                    ExprKind::Local(id) => {
+                        out.insert(*id as u32);
+                    }
+                    _ => {
+                        if let Some(root) = arg.place_root_local() {
+                            out.insert(root as u32);
+                        }
+                    }
+                }
+            }
+        }
     };
     match &expr.kind {
         ExprKind::Call { callee, args, .. } => {
             if let Callee::Function(id) = callee {
                 let refs: Vec<&Expr> = args.iter().collect();
-                if args_mutate(*id, &refs) {
-                    return true;
-                }
+                args_mutate(*id, &refs);
             }
-            args.iter().any(|arg| expr_may_mutate_locals(arg, sites))
+            for arg in args {
+                collect_mutated_locals(arg, sites, out);
+            }
         }
         ExprKind::ReverseCall {
             callee,
@@ -5560,26 +5662,77 @@ fn expr_may_mutate_locals(expr: &Expr, sites: &BTreeMap<u32, Vec<usize>>) -> boo
             ..
         } => {
             let args = [receiver.as_ref(), operand.as_ref()];
-            args_mutate(*callee, &args)
-                || expr_may_mutate_locals(receiver, sites)
-                || expr_may_mutate_locals(operand, sites)
+            args_mutate(*callee, &args);
+            collect_mutated_locals(receiver, sites, out);
+            collect_mutated_locals(operand, sites, out);
         }
         ExprKind::Unary { expr, .. } | ExprKind::Clone { expr } => {
-            expr_may_mutate_locals(expr, sites)
+            collect_mutated_locals(expr, sites, out);
         }
         ExprKind::Binary { lhs, rhs, .. } => {
-            expr_may_mutate_locals(lhs, sites) || expr_may_mutate_locals(rhs, sites)
+            collect_mutated_locals(lhs, sites, out);
+            collect_mutated_locals(rhs, sites, out);
         }
-        ExprKind::Field { base, .. } => expr_may_mutate_locals(base, sites),
+        ExprKind::Field { base, .. } => collect_mutated_locals(base, sites, out),
         ExprKind::Index { base, index } => {
-            expr_may_mutate_locals(base, sites) || expr_may_mutate_locals(index, sites)
+            collect_mutated_locals(base, sites, out);
+            collect_mutated_locals(index, sites, out);
         }
-        ExprKind::ListLit(items) => items.iter().any(|item| expr_may_mutate_locals(item, sites)),
-        ExprKind::StructLit { fields, .. } | ExprKind::EnumLit { fields, .. } => fields
-            .iter()
-            .any(|field| expr_may_mutate_locals(field, sites)),
-        ExprKind::Int(_) | ExprKind::Bool(_) | ExprKind::Str(_) | ExprKind::Local(_) => false,
+        ExprKind::ListLit(items) => {
+            for item in items {
+                collect_mutated_locals(item, sites, out);
+            }
+        }
+        ExprKind::StructLit { fields, .. } | ExprKind::EnumLit { fields, .. } => {
+            for field in fields {
+                collect_mutated_locals(field, sites, out);
+            }
+        }
+        ExprKind::Int(_) | ExprKind::Bool(_) | ExprKind::Str(_) | ExprKind::Local(_) => {}
     }
+}
+
+fn mutated_locals(expr: &Expr, sites: &BTreeMap<u32, Vec<usize>>) -> BTreeSet<u32> {
+    let mut out = BTreeSet::new();
+    collect_mutated_locals(expr, sites, &mut out);
+    out
+}
+
+/// True when evaluating `expr` may mutate caller locals through any call or
+/// operator whose callee takes a `mut ref` parameter bound to a variable
+/// (D175).
+fn expr_may_mutate_locals(expr: &Expr, sites: &BTreeMap<u32, Vec<usize>>) -> bool {
+    !mutated_locals(expr, sites).is_empty()
+}
+
+/// Per-position suffix sets: `suffix[index]` holds locals that evaluating any
+/// later sibling expression may mutate (D176).
+fn suffix_mutated_locals(exprs: &[Expr], sites: &BTreeMap<u32, Vec<usize>>) -> Vec<BTreeSet<u32>> {
+    let mut suffix = vec![BTreeSet::new(); exprs.len()];
+    let mut acc = BTreeSet::new();
+    for index in (0..exprs.len()).rev() {
+        suffix[index] = acc.clone();
+        collect_mutated_locals(&exprs[index], sites, &mut acc);
+    }
+    suffix
+}
+
+/// Lowering keeps a plain copy-local operand as `Operand::Local(id)` and reads
+/// it only when the final MIR instruction executes, after later sibling
+/// expressions may have mutated the local. Refresh such a captured proof
+/// symbol from the post-evaluation environment (D176).
+fn refresh_deferred_local(
+    expr: &Expr,
+    later_mutated: &BTreeSet<u32>,
+    env: &BTreeMap<u32, Sym>,
+    sym: Sym,
+) -> Option<Sym> {
+    if let ExprKind::Local(id) = &expr.kind
+        && later_mutated.contains(&(*id as u32))
+    {
+        return env.get(&(*id as u32)).cloned();
+    }
+    Some(sym)
 }
 
 fn expr_has_no_user_call(expr: &Expr) -> bool {
@@ -7346,6 +7499,38 @@ mod tests {
         assert_eq!(unknown.verdict, Verdict::Unknown);
         assert_eq!(
             unknown.provenance.unknown_causes,
+            vec![UnknownCause::OutOfFragment]
+        );
+    }
+
+    #[test]
+    fn models_deferred_operand_reads() {
+        let report = report_for(
+            "def bump_idx(ys: mut ref List[Int], k: Int) -> Int:\n    ys[0] = ys[0] + 10\n    return k\n\ndef read_after(xs: List[Int]) -> Int:\n    requires len(xs) >= 1 and xs[0] == 1\n    ensures result == 11\n    return xs[bump_idx(xs, 0)]\n\ndef read_after_wrong(xs: List[Int]) -> Int:\n    requires len(xs) >= 1 and xs[0] == 1\n    ensures result == 1\n    return xs[bump_idx(xs, 0)]\n\ndef bump_int(x: mut ref Int) -> Int:\n    x = x + 10\n    return 1\n\ndef add_after(x: Int) -> Int:\n    requires x == 1\n    ensures result == 12\n    return x + bump_int(x)\n\ndef add_after_wrong(x: Int) -> Int:\n    requires x == 1\n    ensures result == 2\n    return x + bump_int(x)\n\ndef cmp_after(x: Int) -> Bool:\n    requires x == 1\n    ensures result == True\n    return x > bump_int(x)\n\ndef bump_ret(x: mut ref Int) -> Int:\n    x = x + 1\n    return 7\n\ndef pair(a: Int, b: Int) -> Int:\n    return a * 10 + b\n\ndef call_deferred(x: Int) -> Int:\n    requires x == 1\n    ensures result == 27\n    return pair(x, bump_ret(x))\n\nstruct Pack:\n    a: Int\n    b: Int\n\ndef pack_deferred(x: Int) -> Int:\n    requires x == 1\n    ensures result == 27\n    p = Pack(x, bump_ret(x))\n    return p.a * 10 + p.b\n\ndef bump_ret2(x: mut ref Int) -> Int:\n    x = x + 1\n    return 0\n\ndef assign_place(xs: List[Int], x: Int) -> Int:\n    requires len(xs) >= 1 and xs[0] == 0 and x == 1\n    ensures result == 2\n    xs[bump_ret2(x)] = x\n    return xs[0]\n\ndef idx_mut(k: mut ref Int, v: Int) -> Int:\n    k = k + 1\n    return v\n\ndef nested_target(xs: List[List[Int]], i: Int) -> Int:\n    requires len(xs) >= 3 and i == 0 and len(xs[0]) >= 1 and len(xs[1]) >= 1\n    ensures xs[1][0] == 5\n    xs[i][idx_mut(i, 0)] = 5\n    return 0\n\ndef main():\n    return\n",
+        );
+        for function in [
+            "read_after",
+            "add_after",
+            "cmp_after",
+            "call_deferred",
+            "pack_deferred",
+            "assign_place",
+        ] {
+            assert_eq!(
+                clause(&report, function).verdict,
+                Verdict::Proved,
+                "{function} should prove"
+            );
+        }
+        assert_eq!(
+            clause(&report, "add_after_wrong").verdict,
+            Verdict::Failed,
+            "a mutating right operand changes the deferred left operand"
+        );
+        let nested = clause(&report, "nested_target");
+        assert_eq!(nested.verdict, Verdict::Unknown);
+        assert_eq!(
+            nested.provenance.unknown_causes,
             vec![UnknownCause::OutOfFragment]
         );
     }

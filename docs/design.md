@@ -285,8 +285,10 @@ def main():
   `E0004`; literal/negated integer patterns are supported, enum matches keep
   their variant-pattern rules, and or-patterns, guards, reference patterns,
   and mixed enum/tuple nested patterns remain deferred. Structural tuple
-  values and numeric field places exist (D204), while tuple equality/ordering,
-  closures, traits, and dynamic dispatch are deferred beyond M3.
+  values and numeric field places exist (D204), and D211 adds structural
+  tuple equality (`==`/`!=`) for tuples whose elements are recursively
+  `Int`/`Bool`/`Str` or tuples, while tuple ordering, closures, traits, and
+  dynamic dispatch are deferred beyond M3.
 - Custom indexing (D128): for user struct/enum values with no built-in
   List/Vector rule, `value[index]` desugars to the ordinary instance method
   call `value.op_index_get(index)` (2 parameters, non-`None` return, receiver
@@ -375,9 +377,12 @@ def main():
   out-of-range fields are `E0003`, numeric fields are not callable, and
   single-expression parentheses remain grouping while one-element tuples are
   syntax errors. `.clone()` clones affine elements; parenthesized tuple
-  destructuring statements are D206 and tuple match patterns with
-  pattern-matrix reachability/exhaustiveness are D207. Tuple
-  equality/ordering, `print`/`len`, tuple `ref` elements, and tuple
+  destructuring statements are D206, tuple match patterns with
+  pattern-matrix reachability/exhaustiveness are D207, and D211 adds
+  `==`/`!=` over tuples whose elements are recursively `Int`, `Bool`, `Str`,
+  or tuples (evaluating both tuple operands once, reading fields and comparing
+  elements left-to-right; mismatched or unsupported element types are
+  `E0004`). Tuple ordering, `print`/`len`, tuple `ref` elements, and tuple
   const/ABI/extern/export forms remain deferred.
 - Fixed-width SIMD vectors (D114): `Vector[T, N]` with element type `Int` or
   `Bool` and literal lane count `1 <= N <= 16` (invalid element types/lane
@@ -659,9 +664,10 @@ def main():
   (writes, compound, swap/parallel, D063/D065/D069/D070/D072/D073/D075).
   Structural tuples (D208) use the same symbolic field/path representation for
   tuple parameters, literals, numeric fields, nested tuple/struct/list shapes,
-  destructuring bindings, tuple return summaries, and D207 tuple match guards,
-  while tuple elements outside the modeled fragment (such as vectors) keep
-  dependent clauses honestly `unknown`.
+  destructuring bindings, tuple return summaries, D207 tuple match guards, and
+  D211 structural tuple equality/inequality, while tuple elements outside the
+  modeled fragment (such as vectors) keep dependent clauses honestly
+  `unknown`.
   Modeled list/string lengths live in a tagged variable namespace with
   `len >= 0` enforced by the solver for parameter, fresh/havoc, and
   deterministic element/field lengths (D067/D068). On non-trapping
@@ -1618,10 +1624,11 @@ path in trap strings) and snapshotted exactly.
   vector-lane targets for overloaded compound operators,
   and custom-index projections or compound/swap/parallel targets (D204
   implements bounded structural tuples and numeric field access, D206 adds
-  parenthesized tuple destructuring statements, and D207 adds tuple match
-  patterns with matrix reachability/exhaustiveness). Tuple
-  equality/ordering, tuple `ref` elements, or-patterns, guards, reference
-  patterns, and mixed enum/tuple nested patterns remain deferred.
+  parenthesized tuple destructuring statements, D207 adds tuple match
+  patterns with matrix reachability/exhaustiveness, and D211 adds structural
+  tuple equality/inequality). Tuple ordering, tuple `ref` elements,
+  or-patterns, guards, reference patterns, and mixed enum/tuple nested
+  patterns remain deferred.
   Language-level floats,
   tensors, threads/parallel runtime APIs beyond D115's structured
   `parallel_map`, shared mutable state/atomics, and GPU/AI features remain out

@@ -314,8 +314,9 @@ here.
 | Post-M4 | Proof-lite structural tuple modeling | D208 |
 | Post-M4 | CFG predecessor, dominance, frontier, and back-edge analyses | D209 |
 | Post-M4 | CFG block liveness analysis | D210 |
+| Post-M4 | Structural tuple equality and inequality | D211 |
 
-## Future goals — direction and roadmap (D106–D210)
+## Future goals — direction and roadmap (D106–D211)
 
 Current state and D106 guardrails are recorded in `docs/decisions.md` D106;
 the post-M4 direction review is D107; external surveys and LLVM backend

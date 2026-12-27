@@ -1784,6 +1784,25 @@ fn eval_expr(
                 let rhs_mutated = mutated_locals(rhs, &fresh.mut_ref_sites);
                 let right = eval_expr(rhs, env, bounds, fresh, context)?;
                 let left = refresh_deferred_local(lhs, &rhs_mutated, env, left)?;
+                if matches!(op, BinOp::Eq | BinOp::Ne) && matches!(lhs.ty, Ty::Tuple(_)) {
+                    let (Sym::Struct(left_val), Sym::Struct(right_val)) = (&left, &right) else {
+                        return None;
+                    };
+                    let eq = eval_tuple_equality(
+                        &left_val.fields,
+                        &right_val.fields,
+                        &lhs.ty,
+                        bounds,
+                        fresh,
+                        context,
+                    )?;
+                    let bf = if matches!(op, BinOp::Ne) {
+                        bf_not(eq)
+                    } else {
+                        eq
+                    };
+                    return Some(Sym::Bool(bf));
+                }
                 eval_binary(*op, left, right, bounds, fresh, context)
             }
         }
@@ -4709,6 +4728,42 @@ fn eval_variable_divmod(
         }
         Some(r)
     }
+}
+
+fn eval_tuple_equality(
+    left: &[Option<Sym>],
+    right: &[Option<Sym>],
+    ty: &Ty,
+    bounds: &mut Vec<BF>,
+    fresh: &mut Fresh,
+    context: Option<&BF>,
+) -> Option<BF> {
+    let Ty::Tuple(elems) = ty else {
+        return None;
+    };
+    if left.len() != elems.len() || right.len() != elems.len() {
+        return None;
+    }
+    let mut parts = Vec::with_capacity(elems.len());
+    for (index, elem_ty) in elems.iter().enumerate() {
+        let l = left[index].as_ref()?;
+        let r = right[index].as_ref()?;
+        let bf = if matches!(elem_ty, Ty::Tuple(_)) {
+            let (Sym::Struct(a), Sym::Struct(b)) = (l, r) else {
+                return None;
+            };
+            eval_tuple_equality(&a.fields, &b.fields, elem_ty, bounds, fresh, context)?
+        } else {
+            let Sym::Bool(bf) =
+                eval_binary(BinOp::Eq, l.clone(), r.clone(), bounds, fresh, context)?
+            else {
+                return None;
+            };
+            bf
+        };
+        parts.push(bf);
+    }
+    Some(bf_and(parts))
 }
 
 fn eval_binary(

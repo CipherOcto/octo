@@ -720,9 +720,11 @@ Current state: no closures or general pattern matrix; patterns are existing
 match forms for enum/Option/Result types (D037/D109), while structural tuple
 types, parenthesized tuple literals, numeric tuple field access (`tuple.0`,
 D204), parenthesized irrefutable tuple destructuring statements
-(`(p1, p2, ...) = expr`, D206), and tuple `match` patterns with wildcard,
+(`(p1, p2, ...) = expr`, D206), tuple `match` patterns with wildcard,
 literal, binding, and nested tuple patterns plus matrix
-reachability/exhaustiveness diagnostics (D207) exist;
+reachability/exhaustiveness diagnostics (D207), and structural tuple
+equality/inequality over recursively equality-comparable elements (D211)
+exist;
 custom indexing read and simple variable-target assignment methods
 (`op_index_get`/`op_index_set`) exist (D128), while custom-index projections,
 `.clone()`, and compound/swap/parallel targets remain rejected;
@@ -795,11 +797,13 @@ place chains stay rejected. D207 adds tuple `match` patterns with `_`,
 bindings, `Int`/`Bool`/`Str` literals, and nested tuples, evaluating the
 scrutinee once, lowering guards to existing `If`/`Destructure` statements,
 and running matrix-level reachability/exhaustiveness diagnostics before
-lowering while keeping enum/Option/Result matches variant-based. Tuple
-equality/ordering, tuple function parameter patterns/`let` syntax, mixed
-enum/tuple nested patterns, or-patterns, guards, and reference
-patterns/`ref` bindings remain deferred unless their scoping, borrow-check,
-and non-escaping semantics are specified.
+lowering while keeping enum/Option/Result matches variant-based. D211 adds
+structural tuple `==`/`!=` for tuples whose elements are recursively `Int`,
+`Bool`, `Str`, or tuples, lowering to existing field reads and scalar
+comparisons with both tuple operands evaluated once. Tuple ordering, tuple
+function parameter patterns/`let` syntax, mixed enum/tuple nested patterns,
+or-patterns, guards, and reference patterns/`ref` bindings remain deferred
+unless their scoping, borrow-check, and non-escaping semantics are specified.
 
 **Custom indexing.** Model indexing as explicit desugaring through ordinary
 methods, not a new place form first. For reads, `x[i]` may desugar to a
@@ -870,11 +874,12 @@ interpreter parity, and proof updates.
   run/oracle/trace/IR/proof fixtures. D207 completes the S3 pattern-matrix
   slice with tuple `match` patterns, wildcard/literal/binding/nested tuple
   patterns, and matrix reachability/exhaustiveness diagnostics lowered
-  through existing control-flow/destructuring forms. Exit: parser
+  through existing control-flow/destructuring forms; D211 adds structural
+  tuple `==`/`!=` over recursively equality-comparable elements. Exit: parser
   disambiguation fixtures covering D042/D043 forms, move/drop tests, UI
   diagnostics, run, oracle, and trace fixtures, formatter/outline support;
-  tuple equality/ordering, parameter/`let` patterns, or-patterns, guards,
-  mixed enum/tuple nested patterns, and reference patterns remain deferred.
+  tuple ordering, parameter/`let` patterns, or-patterns, guards, mixed
+  enum/tuple nested patterns, and reference patterns remain deferred.
 - **S4 — custom indexing read/write.** Explicit method protocol, evaluation
   order, place-write desugaring, rejection of projections. Exit: bounds/trap
   span tests, evaluation-order side-effect tests, borrow/move diagnostics,
@@ -993,8 +998,8 @@ bounds for nonlinear multiplication (D200), exact small-dividend
 division/remainder identities (D201), nonzero-divisor remainder bounds with
 context-proven nonzero divisors (D202), context-proven zero-dividend
 exact identities (D203), and structural tuple parameter/literal/field/nested
-modeling with destructuring bindings, tuple return summaries, and D207 tuple
-match guards (D208).
+modeling with destructuring bindings, tuple return summaries, D207 tuple
+match guards, and D211 structural tuple equality/inequality (D208/D211).
 Recorded gaps
 include conflicting aliasable symbolic list keys, further symbolic-write
 composition, deeper paths, unknown-sign or zero

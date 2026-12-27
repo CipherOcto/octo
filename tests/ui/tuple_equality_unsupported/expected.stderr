@@ -1,0 +1,3 @@
+error[E0004]: operator `==` is not supported for type `(Int, List[Int])`
+  --> tests/ui/tuple_equality_unsupported/input.octo:2:20
+  help: tuple equality requires Int, Bool, Str, or nested tuple elements

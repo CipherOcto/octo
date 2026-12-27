@@ -1,0 +1,26 @@
+def known() -> Bool:
+    ensures result == True
+    a = (1, "x" + "")
+    b = (1, "x" + "")
+    return a == b
+
+def known_diff() -> Bool:
+    ensures result == True
+    a = (1, "x" + "")
+    b = (1, "y" + "")
+    return a != b
+
+def nested_equal() -> Bool:
+    ensures result == True
+    a = ((2, True), "s" + "")
+    b = ((2, True), "s" + "")
+    return a == b
+
+def nested_diff() -> Bool:
+    ensures result == True
+    a = ((2, True), "s" + "")
+    b = ((2, False), "s" + "")
+    return a != b
+
+def main():
+    return

@@ -1,0 +1,5 @@
+known: ensures `result == true`: proved
+known_diff: ensures `result == true`: proved
+nested_equal: ensures `result == true`: proved
+nested_diff: ensures `result == true`: proved
+summary: 4 proved, 0 failed, 0 unknown

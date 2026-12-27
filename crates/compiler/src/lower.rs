@@ -10,7 +10,7 @@
 use crate::diag::Span;
 use crate::hir::{
     self, BinOp, Callee, Expr, ExprKind, FunctionId, LocalId, LocalKind, Stmt as HirStmt, Ty,
-    TypeDefs,
+    TypeDefs, UnaryOp,
 };
 use crate::mir::{
     self, Arm, CallArg, Check, CheckKind, Init, Operand, OwnedVal, Place, RValue, Stmt,
@@ -300,6 +300,9 @@ impl<'a> Lowerer<'a> {
                 if matches!(op, BinOp::And | BinOp::Or) && expr.ty == Ty::Bool {
                     return self.lower_short_circuit(*op, lhs, rhs, expr, out);
                 }
+                if matches!(op, BinOp::Eq | BinOp::Ne) && matches!(lhs.ty, Ty::Tuple(_)) {
+                    return self.lower_tuple_equality(*op, lhs, rhs, span, out);
+                }
                 let lhs_lowered = self.lower_expr(lhs, out);
                 let lhs_op = self.as_operand(lhs_lowered);
                 let rhs_lowered = self.lower_expr(rhs, out);
@@ -561,6 +564,133 @@ impl<'a> Lowerer<'a> {
             });
         }
         Lowered::Copy(Operand::Local(result))
+    }
+
+    fn tuple_operand_place(&mut self, expr: &Expr, out: &mut Vec<Stmt>) -> Place {
+        match &expr.kind {
+            ExprKind::Local(id) => Place::Local(*id),
+            ExprKind::Field { .. } | ExprKind::Index { .. } => self.lower_place(expr, out),
+            _ => match self.lower_expr(expr, out) {
+                Lowered::Copy(Operand::Local(id)) | Lowered::Owned(OwnedVal::Local(id)) => {
+                    Place::Local(id)
+                }
+                _ => unreachable!("tuple expressions lower to locals or places"),
+            },
+        }
+    }
+
+    fn lower_tuple_equality(
+        &mut self,
+        op: BinOp,
+        lhs: &Expr,
+        rhs: &Expr,
+        span: Span,
+        out: &mut Vec<Stmt>,
+    ) -> Lowered {
+        let ty = lhs.ty.clone();
+        let lhs_place = self.tuple_operand_place(lhs, out);
+        let rhs_place = self.tuple_operand_place(rhs, out);
+        let equal = self.emit_tuple_equality(&lhs_place, &rhs_place, &ty, span, out);
+        if op == BinOp::Eq {
+            return Lowered::Copy(equal);
+        }
+        let temp = self.scoped_temp(Ty::Bool, span);
+        out.push(Stmt::Assign {
+            local: temp,
+            value: RValue::Unary {
+                op: UnaryOp::Not,
+                operand: equal,
+                span,
+            },
+        });
+        self.lowered_from_temp(temp, &Ty::Bool)
+    }
+
+    fn emit_tuple_equality(
+        &mut self,
+        lhs: &Place,
+        rhs: &Place,
+        ty: &Ty,
+        span: Span,
+        out: &mut Vec<Stmt>,
+    ) -> Operand {
+        let Ty::Tuple(elems) = ty else {
+            unreachable!("tuple equality requires a tuple type");
+        };
+        let mut equalities = Vec::with_capacity(elems.len());
+        for (index, elem_ty) in elems.iter().enumerate() {
+            if matches!(elem_ty, Ty::Tuple(_)) {
+                let lhs_field = Place::Field {
+                    base: Box::new(lhs.clone()),
+                    base_ty: ty.clone(),
+                    field: index,
+                };
+                let rhs_field = Place::Field {
+                    base: Box::new(rhs.clone()),
+                    base_ty: ty.clone(),
+                    field: index,
+                };
+                equalities
+                    .push(self.emit_tuple_equality(&lhs_field, &rhs_field, elem_ty, span, out));
+                continue;
+            }
+            let lhs_temp = if self.is_copy(elem_ty) {
+                self.scoped_temp(elem_ty.clone(), span)
+            } else {
+                self.hidden_temp(elem_ty.clone(), span)
+            };
+            out.push(Stmt::Assign {
+                local: lhs_temp,
+                value: RValue::Field {
+                    base: lhs.clone(),
+                    field: index,
+                    ty: elem_ty.clone(),
+                },
+            });
+            let rhs_temp = if self.is_copy(elem_ty) {
+                self.scoped_temp(elem_ty.clone(), span)
+            } else {
+                self.hidden_temp(elem_ty.clone(), span)
+            };
+            out.push(Stmt::Assign {
+                local: rhs_temp,
+                value: RValue::Field {
+                    base: rhs.clone(),
+                    field: index,
+                    ty: elem_ty.clone(),
+                },
+            });
+            let eq_temp = self.scoped_temp(Ty::Bool, span);
+            out.push(Stmt::Assign {
+                local: eq_temp,
+                value: RValue::Binary {
+                    op: BinOp::Eq,
+                    lhs: Operand::Local(lhs_temp),
+                    rhs: Operand::Local(rhs_temp),
+                    span,
+                    ty: Ty::Bool,
+                },
+            });
+            equalities.push(Operand::Local(eq_temp));
+        }
+        let mut iter = equalities.into_iter();
+        let first = iter.next().expect("tuples have at least two elements");
+        let result = self.scoped_temp(Ty::Bool, span);
+        out.push(Stmt::Assign {
+            local: result,
+            value: RValue::Copy(first),
+        });
+        for next in iter {
+            out.push(Stmt::If {
+                cond: Operand::Local(result),
+                then_body: vec![Stmt::Assign {
+                    local: result,
+                    value: RValue::Copy(next),
+                }],
+                else_body: Vec::new(),
+            });
+        }
+        Operand::Local(result)
     }
 
     fn lower_call(

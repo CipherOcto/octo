@@ -9741,7 +9741,12 @@ impl<'a> FnCtx<'a> {
                         .with_hint("no implicit conversions"),
                     );
                     None
-                } else if !matches!(l, Ty::Int | Ty::Bool | Ty::Str) {
+                } else if !equality_supported(l) {
+                    let hint = if matches!(l, Ty::Tuple(_)) {
+                        "tuple equality requires Int, Bool, Str, or nested tuple elements"
+                    } else {
+                        "equality is defined for Int, Bool, Str, and tuples of those types"
+                    };
                     self.diags.push(
                         Diagnostic::new(
                             Code::Type,
@@ -9751,7 +9756,7 @@ impl<'a> FnCtx<'a> {
                                 l.display()
                             ),
                         )
-                        .with_hint("equality is defined for Int, Bool, and Str"),
+                        .with_hint(hint),
                     );
                     None
                 } else {
@@ -10477,6 +10482,14 @@ fn user_owner(ty: &Ty) -> Option<String> {
     }
 }
 
+fn equality_supported(ty: &Ty) -> bool {
+    match ty {
+        Ty::Int | Ty::Bool | Ty::Str => true,
+        Ty::Tuple(elems) => elems.iter().all(equality_supported),
+        _ => false,
+    }
+}
+
 fn builtin_binary_result(op: BinOp, l: &Ty, r: &Ty) -> Option<Ty> {
     match op {
         BinOp::And | BinOp::Or => {
@@ -10514,7 +10527,7 @@ fn builtin_binary_result(op: BinOp, l: &Ty, r: &Ty) -> Option<Ty> {
             }
         }
         BinOp::Eq | BinOp::Ne => {
-            if l == r && matches!(l, Ty::Int | Ty::Bool | Ty::Str) {
+            if l == r && equality_supported(l) {
                 Some(Ty::Bool)
             } else if let (Ty::Vector(le, ll), Ty::Vector(re, rl)) = (l, r)
                 && le == re
@@ -14888,6 +14901,50 @@ def secret() -> Int:
                 "def f(p: (Int, Int)) -> Int:\n    match p:\n        case (x, x):\n            return x\n\ndef main():\n    return\n",
                 Code::Name,
                 "duplicate pattern binding `x`",
+            ),
+        ];
+        for (source, code, message) in cases {
+            let diags = resolve_str(source).unwrap_err();
+            assert!(
+                diags
+                    .iter()
+                    .any(|diag| diag.code == code && diag.message.contains(message)),
+                "missing {code:?} containing `{message}` in {diags:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn resolves_tuple_equality_and_rejects_unsupported_elements() {
+        let hir = resolve_str(
+            "def same(a: (Int, Str), b: (Int, Str)) -> Bool:\n    return a == b\n\ndef diff(a: ((Int, Bool), Str)) -> Bool:\n    return a != ((1, True), \"x\" + \"\")\n\ndef main():\n    print(same((1, \"a\" + \"\"), (1, \"a\" + \"\")))\n",
+        )
+        .unwrap();
+        for name in ["same", "diff"] {
+            let function = hir.functions.iter().find(|f| f.name == name).unwrap();
+            assert_eq!(function.ret_ty, Ty::Bool);
+        }
+        let same = hir.functions.iter().find(|f| f.name == "same").unwrap();
+        assert!(
+            format!("{:?}", same.body).contains("op: Eq"),
+            "tuple equality should stay a Binary Eq in HIR"
+        );
+
+        let cases: [(&str, Code, &str); 3] = [
+            (
+                "def main():\n    print((1, [1]) == (1, [1]))\n",
+                Code::Type,
+                "operator `==` is not supported for type `(Int, List[Int])`",
+            ),
+            (
+                "def main():\n    a: (Int, Str) = (1, \"x\" + \"\")\n    b: (Bool, Str) = (True, \"x\" + \"\")\n    print(a == b)\n",
+                Code::Type,
+                "operator `==` requires operands of the same type",
+            ),
+            (
+                "def main():\n    print((1, True) < (2, False))\n",
+                Code::Type,
+                "operator `<` requires Int operands",
             ),
         ];
         for (source, code, message) in cases {

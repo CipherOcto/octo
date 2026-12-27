@@ -9909,3 +9909,45 @@ Solution implemented in the driver/compiler:
   `git diff --check`, `octo-dev audit`, `octo-dev counts --check`,
   `octo-dev refresh --check`, `cargo test --workspace`, and
   `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).
+
+
+## D211 — Structural tuple equality and inequality — 2026-12-27 — accepted
+
+- **Slice scope:** bounded language and proof-lite slice following D204/D206/
+  D207/D208. Structural tuples support `==` and `!=` when both operand types
+  are the same tuple type and every element type recursively supports
+  equality (`Int`, `Bool`, `Str`, or tuples of those). Tuple ordering,
+  `print`/`len`, tuple `ref` elements, and tuple const/ABI/extern/export forms
+  stay rejected.
+- **Semantics and implementation:** resolver `equality_supported` accepts
+  scalar and nested tuple equality types (`E0004` keeps mismatched-type and
+  unsupported-element diagnostics with tuple-aware hints). Owner lowering
+  checks both tuple operands once (place/locals reused, other expressions
+  lowered once to temps), reads element fields left-to-right, compares scalar
+  elements with existing `RValue::Binary Eq`, combines results through MIR
+  `If` assignments without introducing short-circuit MIR `And`, and negates
+  for `!=` through `RValue::Unary Not`. No new MIR opcode, interpreter path,
+  or LLVM helper is added. Proof-lite evaluates tuple equality by recursively
+  comparing modeled `Sym::Struct` tuple fields through existing scalar
+  equality rules and negates for `!=`, keeping unmodeled tuple elements
+  honestly `unknown`.
+- **Tests:** resolver unit test
+  `resolves_tuple_equality_and_rejects_unsupported_elements`; fixtures
+  `tests/run/tuple_equality` and `tests/oracle/tuple_equality` (scalar/nested
+  tuple equality, inequality, and single-evaluation call operands),
+  `tests/ui/tuple_equality_unsupported` (unsupported list element diagnostic),
+  and `tests/prove/tuple_equality_proved` (known literal equal/different and
+  nested tuple cases). Derived counts: 215 compiler unit tests, 179 UI cases,
+  56 run cases, 70 oracle cases, 41 trace cases, 202 prove cases, 32 wasm C
+  exports.
+- **Canonical docs:** `docs/design.md` records tuple equality/inequality and
+  proof-lite modeling; `docs/forward-design.md` updates Epic 8 current state/
+  S3 staging and Epic 9 current state; `docs/plan.md` adds the D211 milestone
+  row and range; `docs/handover.md` updates current state, suite version,
+  pitfalls, and next-slice wording; `AGENTS.md` records the tuple invariant and
+  decision list; `README.md` updates the decision range;
+  `crates/devtool/tests/devtool.rs` updates count expectations.
+- **Verification (measured 2026-12-27):** `cargo fmt --all -- --check`,
+  `git diff --check`, `octo-dev audit`, `octo-dev counts --check`,
+  `octo-dev refresh --check`, `cargo test --workspace`, and
+  `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).

@@ -11,5 +11,11 @@ def after_replace_fresh(xs: List[Int], x: Int) -> Bool:
     replace_fresh(xs, x)
     return len(xs) == len(xs)
 
+def after_replace_fresh_dep(xs: List[Int], x: Int) -> Bool:
+    ensures result == True
+    before = len(xs)
+    replace_fresh(xs, x)
+    return len(xs) == before
+
 def main():
     return

@@ -713,7 +713,15 @@ def main():
   nested calls, identity scalars/structs/enums/lists, and literal/list-alias
   results) as an exact untainted value, so genuine failures report `failed`
   while branching or unmodeled returns keep the fresh tainted arbitrary result
-  (D167). Return-`None` functions can also carry
+  (D167). When a summarized call's `mut ref` effect is unknown or cannot be
+  instantiated (branching mutation, fresh-result assignment, or an
+  uninstantiable template), the affected caller argument is conservatively
+  havoced to a fresh tainted value instead of discarding the statement: callee
+  `requires` remain assumed on non-trapping paths, post-call `ensures` are
+  skipped when any effect was havocked, and clauses independent of the
+  mutated value (tautologies, unaffected locals) can prove while any
+  counterexample depending on the havoc stays `unknown` (D168). Return-`None`
+  functions can also carry
   summaries, and a function-call expression statement handled by a proved
   summary preserves the caller's symbolic state while assuming only proved
   `ensures` clauses that do not mention the discarded result; clauses
@@ -769,9 +777,10 @@ def main():
   constant-write plus symbolic composition,
   symbolic writes/reads onto literal callers or conflicting keys,
   initial-element-dependent writes from unmapped bases, out-of-range literal
-  element paths, unmapped string-origin effects, branching/unknown effects,
-  and unmodeled return shapes or call arguments stay out of fragment
-  (D148/D149/D150/D151/D152/D153/D154/D155/D156/D157/D158/D159/D160/D161/D162/D163/D164/D165/D166). Functions with unmodeled return shapes, unmodeled call arguments,
+  element paths, unmapped string-origin effects, branching/unknown effects
+  beyond the D168 tainted-havoc fallback, and unmodeled return shapes or call
+  arguments stay out of fragment
+  (D148/D149/D150/D151/D152/D153/D154/D155/D156/D157/D158/D159/D160/D161/D162/D163/D164/D165/D166/D167/D168). Functions with unmodeled return shapes, unmodeled call arguments,
   recursive/cyclic summary dependencies, and out-of-fragment calls stay out of
   fragment. Loops without invariants, unmodeled calls,
   non-linear multiplication, other variable or zero `/`/`%` divisors

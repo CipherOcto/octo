@@ -7956,3 +7956,49 @@ Solution implemented in the driver/compiler:
   `git diff --check`, `snake-dev audit`, `snake-dev counts --check`,
   `snake-dev refresh --check`, `cargo test --workspace`, and
   `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).
+
+## D168 — Proof-lite conservative havoc fallback for unknown mut-ref effects — 2026-12-27 — accepted
+
+- **Slice scope:** Epic 9 S4 continuation for effectful call summaries. When
+  a same-program summarized function's `mut ref` effect is unavailable
+  (branching mutation, fresh-result assignment, or a template that cannot be
+  instantiated), proof-lite now conservatively havocs the caller argument with
+  a fresh tainted value instead of discarding the whole statement as unknown.
+  Unaffected facts and tautologies prove; clauses depending on the mutated
+  value stay `unknown` through taint. No CLI, report-format, language, runtime,
+  or codegen change.
+- **Semantics and soundness:** `prepare_summary_call` processes each `mut ref`
+  parameter independently: preserved parameters remain unchanged and
+  instantiable effect templates still transfer exactly, while a missing or
+  uninstantiable effect replaces the caller local and callee post-state symbol
+  with a fresh structural copy marked tainted; callee `requires` assumptions
+  are still assumed on non-trapping paths, and post-call `ensures` assumptions
+  are skipped when any effect was havocked because they may relate the
+  mutated parameter to its pre-call value. Exact D167 return templates still
+  instantiate when present; otherwise the result stays a fresh tainted symbol
+  of the summary return shape. Tainted variables include all havoced fields,
+  lengths, origins, discriminants, and elements, so a sat counterexample that
+  depends on havoc stays `unknown`, while a tautology or an unaffected-local
+  fact can prove without claiming any relationship for the mutated value.
+- **Implementation:** `crates/compiler/src/prove.rs` adds `Fresh::fresh_like`
+  (shared with the existing `ExecCtx` havoc path) and the per-parameter havoc
+  fallback in `prepare_summary_call`; updates proof unit tests
+  `summarizes_mut_ref_string_effects` and
+  `summarizes_mut_ref_list_value_replacements` so tautological post-call
+  clauses prove while added dependent cases stay unknown; updates prove
+  fixtures `call_summary_mut_ref_string_unknown` and
+  `call_summary_mut_ref_list_replace_unknown` with explicit dependent-unknown
+  cases; and adds `call_summary_mut_ref_havoc_proved`. Derived counts: 170
+  compiler unit tests, 166 UI cases, 52 run cases, 66 oracle cases, 38 trace
+  cases, 162 prove cases, 32 wasm C exports.
+- **Canonical docs:** `docs/design.md` records the tainted-havoc fallback and
+  skipped-ensures boundary; `docs/forward-design.md` updates Epic 9 current
+  state and S4 staging; `docs/plan.md` adds the D168 milestone row and range;
+  `docs/handover.md` updates current state, suite version, proof-lite pitfalls,
+  next-slice wording, and counts block; `AGENTS.md` records the invariant/
+  status; `README.md` updates the decision range;
+  `crates/devtool/tests/devtool.rs` updates count expectations.
+- **Verification (measured 2026-12-27):** `cargo fmt --all -- --check`,
+  `git diff --check`, `snake-dev audit`, `snake-dev counts --check`,
+  `snake-dev refresh --check`, `cargo test --workspace`, and
+  `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).

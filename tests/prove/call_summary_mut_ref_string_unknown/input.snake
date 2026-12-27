@@ -11,6 +11,12 @@ def after_fresh(s: Str, x: Int) -> Bool:
     set_from_fresh(s, x)
     return len(s) == len(s)
 
+def after_fresh_dep(s: Str, x: Int) -> Bool:
+    ensures result == True
+    before = len(s)
+    set_from_fresh(s, x)
+    return len(s) == before + 1
+
 def maybe_append(s: mut ref Str, c: Bool):
     if c:
         s += "!"
@@ -19,6 +25,12 @@ def after_maybe(s: Str, c: Bool) -> Bool:
     ensures result == True
     maybe_append(s, c)
     return len(s) == len(s)
+
+def after_maybe_dep(s: Str, c: Bool) -> Bool:
+    ensures result == True
+    before = len(s)
+    maybe_append(s, c)
+    return len(s) == before
 
 def main():
     return

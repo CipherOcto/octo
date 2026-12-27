@@ -1,0 +1,39 @@
+def maybe_inc(x: mut ref Int, c: Bool):
+    if c:
+        x = x + 1
+
+def maybe_append(s: mut ref Str, c: Bool):
+    if c:
+        s += "!"
+
+def fresh_int(x: Int) -> Int:
+    if x > 0:
+        return x
+    return 0 - x
+
+def set_fresh(x: mut ref Int, n: Int):
+    x = fresh_int(n)
+
+def after_maybe_tautology(x: Int, c: Bool) -> Bool:
+    ensures result == True
+    y = x
+    maybe_inc(y, c)
+    return y == y
+
+def after_fresh_tautology(x: Int, n: Int) -> Bool:
+    ensures result == True
+    set_fresh(x, n)
+    return x == x
+
+def after_unaffected(x: Int, y: Int, c: Bool) -> Int:
+    ensures result == y
+    maybe_inc(x, c)
+    return y
+
+def after_other_str(s: Str, c: Bool) -> Bool:
+    ensures result == True
+    maybe_append(s, c)
+    return s == s
+
+def main():
+    return

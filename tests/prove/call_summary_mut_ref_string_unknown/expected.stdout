@@ -1,3 +1,5 @@
-after_fresh: ensures `result == true`: unknown
-after_maybe: ensures `result == true`: unknown
-summary: 0 proved, 0 failed, 2 unknown
+after_fresh: ensures `result == true`: proved
+after_fresh_dep: ensures `result == true`: unknown
+after_maybe: ensures `result == true`: proved
+after_maybe_dep: ensures `result == true`: unknown
+summary: 2 proved, 0 failed, 2 unknown

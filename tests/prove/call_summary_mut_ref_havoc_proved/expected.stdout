@@ -1,0 +1,5 @@
+after_maybe_tautology: ensures `result == true`: proved
+after_fresh_tautology: ensures `result == true`: proved
+after_unaffected: ensures `result == y`: proved
+after_other_str: ensures `result == true`: proved
+summary: 4 proved, 0 failed, 0 unknown

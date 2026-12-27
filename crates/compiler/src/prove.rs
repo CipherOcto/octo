@@ -1243,6 +1243,45 @@ impl Fresh {
         collect_sym_vars(sym, &mut self.symbolic_vars);
     }
 
+    fn fresh_like(&mut self, sym: &Sym) -> Sym {
+        match sym {
+            Sym::Int(_) => Sym::Int(Lin::var(self.next_id())),
+            Sym::Bool(_) => Sym::Bool(BF::Var(self.next_id() as LinVar)),
+            Sym::List(list) => Sym::List(ListVal {
+                len: Lin::length_var(self.next_id()),
+                items: None,
+                elem_shape: list.elem_shape.clone(),
+                writes: BTreeMap::new(),
+                symbolic_writes: BTreeMap::new(),
+                symbolic_havoc: false,
+            }),
+            Sym::Enum(_) => {
+                let id = self.next_id();
+                Sym::Enum(EnumVal {
+                    variant: None,
+                    disc: Some(Lin::var(id)),
+                    fields: Vec::new(),
+                })
+            }
+            Sym::Struct(value) => {
+                let fields = value
+                    .fields
+                    .iter()
+                    .map(|field| field.as_ref().map(|sym| self.fresh_like(sym)))
+                    .collect();
+                Sym::Struct(StructVal { fields })
+            }
+            Sym::Str(_) => {
+                let id = self.next_id();
+                Sym::Str(StrVal {
+                    len: Lin::length_var(id),
+                    content: None,
+                    origin: Some(StrOrigin::Atom(id as u64)),
+                })
+            }
+        }
+    }
+
     fn symbolic_index_depends(&self, formulas: &[&BF]) -> bool {
         if self.symbolic_vars.is_empty() {
             return false;
@@ -2987,21 +3026,41 @@ fn prepare_summary_call(
         .collect();
     let mut post_callee = pre_callee.clone();
     let mut updates: Vec<(u32, Sym)> = Vec::new();
+    let mut exact_effects = true;
     for param in &summary.mut_ref_params {
-        match summary.mut_effects.get(param) {
-            Some(MutRefEffect::Preserved) => {}
-            Some(MutRefEffect::Template { template, initial }) => {
-                let arg_index = summary.params.iter().position(|id| id == param)?;
-                let ExprKind::Local(local) = &args.get(arg_index)?.kind else {
-                    return None;
-                };
-                let caller = pre_callee.get(param)?.clone();
-                let value = instantiate_template(template, initial, &caller, &mut pre_callee)?;
-                post_callee.insert(*param, value.clone());
-                updates.push((*local as u32, value));
-            }
-            None => return None,
+        let arg_index = summary.params.iter().position(|id| id == param)?;
+        let caller = pre_callee.get(param)?.clone();
+        let effect = summary.mut_effects.get(param);
+        if matches!(effect, Some(MutRefEffect::Preserved)) {
+            continue;
         }
+        let ExprKind::Local(local) = &args.get(arg_index)?.kind else {
+            return None;
+        };
+        let local = *local as u32;
+        let value = match effect {
+            Some(MutRefEffect::Template { template, initial }) => {
+                instantiate_template(template, initial, &caller, &mut pre_callee)
+            }
+            Some(MutRefEffect::Preserved) | None => None,
+        };
+        let value = match value {
+            Some(value) => value,
+            None => {
+                // D168: an effect that is unknown or cannot be instantiated
+                // (for example a branching or fresh-result callee) still lets
+                // the call return normally; conservatively havoc the mutated
+                // argument with a tainted fresh value so unaffected facts and
+                // tautologies can prove while dependent counterexamples stay
+                // `unknown`.
+                exact_effects = false;
+                let value = fresh.fresh_like(&caller);
+                fresh.taint_sym(&value);
+                value
+            }
+        };
+        post_callee.insert(*param, value.clone());
+        updates.push((local, value));
     }
     for clause in &summary.requires {
         let mut clause_bounds = Vec::new();
@@ -3031,6 +3090,11 @@ fn prepare_summary_call(
         None
     };
     for clause in &summary.ensures {
+        if !exact_effects {
+            // Postconditions may relate the mutated parameter to its pre-call
+            // value, which the havoc fallback no longer preserves.
+            break;
+        }
         if !want_result
             && summary
                 .result_local
@@ -4029,35 +4093,7 @@ impl<'a> ExecCtx<'a> {
     }
 
     fn fresh_like(&mut self, sym: &Sym) -> Sym {
-        match sym {
-            Sym::Int(_) => Sym::Int(Lin::var(self.fresh_var())),
-            Sym::Bool(_) => Sym::Bool(BF::Var(self.fresh_var() as LinVar)),
-            Sym::List(list) => Sym::List(ListVal {
-                len: self.fresh_length_var(),
-                items: None,
-                elem_shape: list.elem_shape.clone(),
-                writes: BTreeMap::new(),
-                symbolic_writes: BTreeMap::new(),
-                symbolic_havoc: false,
-            }),
-            Sym::Enum(_) => self.fresh_unknown_enum(),
-            Sym::Struct(value) => {
-                let fields = value
-                    .fields
-                    .iter()
-                    .map(|field| field.as_ref().map(|sym| self.fresh_like(sym)))
-                    .collect();
-                Sym::Struct(StructVal { fields })
-            }
-            Sym::Str(_) => {
-                let id = self.fresh_var();
-                Sym::Str(StrVal {
-                    len: Lin::length_var(id),
-                    content: None,
-                    origin: Some(StrOrigin::Atom(id as u64)),
-                })
-            }
-        }
+        self.fresh.fresh_like(sym)
     }
 
     fn fresh_unknown_enum(&mut self) -> Sym {
@@ -7007,7 +7043,7 @@ mod tests {
     #[test]
     fn summarizes_mut_ref_string_effects() {
         let report = report_for(
-            "struct Label:\n    text: Str\n\nstruct PairStr:\n    a: Str\n    b: Str\n\ndef add_bang(s: mut ref Str):\n    s += \"!\"\n\ndef after_append(s: Str) -> Bool:\n    ensures result == True\n    before = len(s)\n    add_bang(s)\n    return len(s) == before + 1\n\ndef after_literal_append() -> Bool:\n    ensures result == True\n    s = \"ab\"\n    add_bang(s)\n    return len(s) == 3 and s == \"ab!\"\n\ndef copy_str(s: mut ref Str, t: Str):\n    s = t\n\ndef after_copy(s: Str, t: Str) -> Bool:\n    ensures result == True\n    copy_str(s, t.clone())\n    return s == t\n\ndef copy_append(s: mut ref Str, t: Str):\n    s = t + \"!\"\n\ndef after_copy_append(s: Str, t: Str) -> Bool:\n    ensures result == True\n    copy_append(s, t.clone())\n    return len(s) == len(t) + 1\n\ndef Label.add_bang(self: mut ref Label):\n    self.text += \"!\"\n\ndef after_label(l: Label) -> Bool:\n    ensures result == True\n    m = l.clone()\n    m.add_bang()\n    return len(m.text) == len(l.text) + 1\n\ndef PairStr.copy_both(self: mut ref PairStr):\n    self.a = self.a + self.b\n\ndef after_pair(p: PairStr) -> Bool:\n    ensures result == True\n    q = p.clone()\n    q.copy_both()\n    return len(q.a) == len(p.a) + len(p.b)\n\ndef fresh_str(c: Bool) -> Str:\n    if c:\n        return \"?\"\n    return \"!\"\n\ndef set_from_fresh(s: mut ref Str, c: Bool):\n    s = fresh_str(c)\n\ndef after_fresh(s: Str) -> Bool:\n    ensures result == True\n    set_from_fresh(s, True)\n    return len(s) == len(s)\n\ndef maybe_append(s: mut ref Str, c: Bool):\n    if c:\n        s += \"!\"\n\ndef after_maybe(s: Str, c: Bool) -> Bool:\n    ensures result == True\n    maybe_append(s, c)\n    return len(s) == len(s)\n\ndef main():\n    return\n",
+            "struct Label:\n    text: Str\n\nstruct PairStr:\n    a: Str\n    b: Str\n\ndef add_bang(s: mut ref Str):\n    s += \"!\"\n\ndef after_append(s: Str) -> Bool:\n    ensures result == True\n    before = len(s)\n    add_bang(s)\n    return len(s) == before + 1\n\ndef after_literal_append() -> Bool:\n    ensures result == True\n    s = \"ab\"\n    add_bang(s)\n    return len(s) == 3 and s == \"ab!\"\n\ndef copy_str(s: mut ref Str, t: Str):\n    s = t\n\ndef after_copy(s: Str, t: Str) -> Bool:\n    ensures result == True\n    copy_str(s, t.clone())\n    return s == t\n\ndef copy_append(s: mut ref Str, t: Str):\n    s = t + \"!\"\n\ndef after_copy_append(s: Str, t: Str) -> Bool:\n    ensures result == True\n    copy_append(s, t.clone())\n    return len(s) == len(t) + 1\n\ndef Label.add_bang(self: mut ref Label):\n    self.text += \"!\"\n\ndef after_label(l: Label) -> Bool:\n    ensures result == True\n    m = l.clone()\n    m.add_bang()\n    return len(m.text) == len(l.text) + 1\n\ndef PairStr.copy_both(self: mut ref PairStr):\n    self.a = self.a + self.b\n\ndef after_pair(p: PairStr) -> Bool:\n    ensures result == True\n    q = p.clone()\n    q.copy_both()\n    return len(q.a) == len(p.a) + len(p.b)\n\ndef fresh_str(c: Bool) -> Str:\n    if c:\n        return \"?\"\n    return \"!\"\n\ndef set_from_fresh(s: mut ref Str, c: Bool):\n    s = fresh_str(c)\n\ndef after_fresh(s: Str) -> Bool:\n    ensures result == True\n    set_from_fresh(s, True)\n    return len(s) == len(s)\n\ndef after_fresh_dep(s: Str, c: Bool) -> Bool:\n    ensures result == True\n    before = len(s)\n    set_from_fresh(s, c)\n    return len(s) == before + 1\n\ndef maybe_append(s: mut ref Str, c: Bool):\n    if c:\n        s += \"!\"\n\ndef after_maybe(s: Str, c: Bool) -> Bool:\n    ensures result == True\n    maybe_append(s, c)\n    return len(s) == len(s)\n\ndef after_maybe_dep(s: Str, c: Bool) -> Bool:\n    ensures result == True\n    before = len(s)\n    maybe_append(s, c)\n    return len(s) == before\n\ndef main():\n    return\n",
         );
         for function in [
             "after_append",
@@ -7016,6 +7052,8 @@ mod tests {
             "after_copy_append",
             "after_label",
             "after_pair",
+            "after_fresh",
+            "after_maybe",
         ] {
             assert_eq!(
                 clause(&report, function).verdict,
@@ -7023,7 +7061,7 @@ mod tests {
                 "{function} should prove"
             );
         }
-        for function in ["after_fresh", "after_maybe"] {
+        for function in ["after_fresh_dep", "after_maybe_dep"] {
             let clause = clause(&report, function);
             assert_eq!(
                 clause.verdict,
@@ -7065,13 +7103,14 @@ mod tests {
     #[test]
     fn summarizes_mut_ref_list_value_replacements() {
         let report = report_for(
-            "struct Bag:\n    items: List[Int]\n\ndef replace(xs: mut ref List[Int], ys: List[Int]):\n    xs = ys\n\ndef after_replace(ys: List[Int]) -> Bool:\n    ensures result == True\n    xs = [9, 8, 7]\n    replace(xs, ys.clone())\n    return len(xs) == len(ys)\n\ndef after_replace_item(ys: List[Int]) -> Bool:\n    ensures result == True\n    xs = [9, 8, 7]\n    replace(xs, ys.clone())\n    return xs[0] == ys[0]\n\ndef replace_written(xs: mut ref List[Int], ys: List[Int]):\n    ys[0] = 42\n    xs = ys\n\ndef after_replace_written(ys: List[Int]) -> Bool:\n    ensures result == True\n    xs = [9]\n    replace_written(xs, ys.clone())\n    return xs[0] == 42 and len(xs) == len(ys)\n\ndef Bag.replace(self: mut ref Bag, ys: List[Int]):\n    self.items = ys\n\ndef after_bag_replace(b: Bag, ys: List[Int]) -> Bool:\n    ensures result == True\n    c = b\n    c.replace(ys.clone())\n    return len(c.items) == len(ys)\n\ndef fresh_list(c: Bool) -> List[Int]:\n    if c:\n        return [1]\n    return [2]\n\ndef replace_fresh(xs: mut ref List[Int], c: Bool):\n    xs = fresh_list(c)\n\ndef after_replace_fresh(xs: List[Int]) -> Bool:\n    ensures result == True\n    replace_fresh(xs, True)\n    return len(xs) == len(xs)\n\ndef main():\n    return\n",
+            "struct Bag:\n    items: List[Int]\n\ndef replace(xs: mut ref List[Int], ys: List[Int]):\n    xs = ys\n\ndef after_replace(ys: List[Int]) -> Bool:\n    ensures result == True\n    xs = [9, 8, 7]\n    replace(xs, ys.clone())\n    return len(xs) == len(ys)\n\ndef after_replace_item(ys: List[Int]) -> Bool:\n    ensures result == True\n    xs = [9, 8, 7]\n    replace(xs, ys.clone())\n    return xs[0] == ys[0]\n\ndef replace_written(xs: mut ref List[Int], ys: List[Int]):\n    ys[0] = 42\n    xs = ys\n\ndef after_replace_written(ys: List[Int]) -> Bool:\n    ensures result == True\n    xs = [9]\n    replace_written(xs, ys.clone())\n    return xs[0] == 42 and len(xs) == len(ys)\n\ndef Bag.replace(self: mut ref Bag, ys: List[Int]):\n    self.items = ys\n\ndef after_bag_replace(b: Bag, ys: List[Int]) -> Bool:\n    ensures result == True\n    c = b\n    c.replace(ys.clone())\n    return len(c.items) == len(ys)\n\ndef fresh_list(c: Bool) -> List[Int]:\n    if c:\n        return [1]\n    return [2]\n\ndef replace_fresh(xs: mut ref List[Int], c: Bool):\n    xs = fresh_list(c)\n\ndef after_replace_fresh(xs: List[Int]) -> Bool:\n    ensures result == True\n    replace_fresh(xs, True)\n    return len(xs) == len(xs)\n\ndef after_replace_fresh_dep(xs: List[Int], c: Bool) -> Bool:\n    ensures result == True\n    before = len(xs)\n    replace_fresh(xs, c)\n    return len(xs) == before\n\ndef main():\n    return\n",
         );
         for function in [
             "after_replace",
             "after_replace_item",
             "after_replace_written",
             "after_bag_replace",
+            "after_replace_fresh",
         ] {
             assert_eq!(
                 clause(&report, function).verdict,
@@ -7079,7 +7118,7 @@ mod tests {
                 "{function} should prove"
             );
         }
-        let clause = clause(&report, "after_replace_fresh");
+        let clause = clause(&report, "after_replace_fresh_dep");
         assert_eq!(clause.verdict, Verdict::Unknown);
         assert_eq!(
             clause.provenance.unknown_causes,

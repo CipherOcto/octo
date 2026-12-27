@@ -913,7 +913,10 @@ elements/fields and container copies (D164), constant-instantiated
 symbolic-index list write transfer (D165), and enum parameter/field/list-element
 value transfer preserving caller discriminant and payload identity (D166), and
 pure return-expression templates for uniform explicit returns including nested
-calls and identity/list-alias values (D167). Recorded gaps
+calls and identity/list-alias values (D167), and a conservative tainted-havoc
+fallback for unknown or uninstantiable `mut ref` effects that proves clauses
+independent of the mutated value while dependent clauses stay `unknown`
+(D168). Recorded gaps
 include unmodeled symbolic list places/writes (including conflicting symbolic
 keys and constant-plus-symbolic composition), deeper paths, other variable/zero
 divisors, unmapped string-origin effects/complex symbolic list
@@ -1102,7 +1105,10 @@ is optional and cannot hide diagnostics. Every new fragment rule needs:
   and payload identity, keeping enum-dependent branching effects unknown;
   D167 captures uniform explicit return expressions as exact call-result
   templates (constructors, identities, nested calls, literal/list aliases),
-  keeping branching/fallthrough/unmodeled returns as tainted arbitrary results.
+  keeping branching/fallthrough/unmodeled returns as tainted arbitrary results;
+  D168 conservatively havocs caller arguments with tainted fresh values when a
+  summarized `mut ref` effect is unknown or uninstantiable, skipping post-call
+  `ensures` assumptions while proving tautologies and unaffected-local facts.
   Loop-invariant and
   interface-backed/effectful summaries remain open. Exit: summary assumption fixtures,
   cyclic/unknown fallbacks, invariant base/step fixtures, docs updated,

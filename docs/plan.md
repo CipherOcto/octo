@@ -263,8 +263,9 @@ here.
 | Post-M4 | Proof-lite mut-ref list value replacements | D157 |
 | Post-M4 | Proof-lite mut-ref nested element effects | D158 |
 | Post-M4 | Proof-lite mut-ref nested string effects | D159 |
+| Post-M4 | Proof-lite struct-parameter field path symbols | D160 |
 
-## Future goals — direction and roadmap (D106–D159)
+## Future goals — direction and roadmap (D106–D160)
 
 Current state and D106 guardrails are recorded in `docs/decisions.md` D106;
 the post-M4 direction review is D107; external surveys and LLVM backend

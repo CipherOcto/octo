@@ -6,4 +6,5 @@ after_bag_reset: ensures `result == 2`: proved
 after_label_clear: ensures `result == 0`: proved
 after_wrapper_bump: ensures `result == w.inner.x + dx`: proved
 after_clear: ensures `result == 0`: proved
-summary: 8 proved, 0 failed, 0 unknown
+after_bag_write: ensures `result == 0`: proved
+summary: 9 proved, 0 failed, 0 unknown

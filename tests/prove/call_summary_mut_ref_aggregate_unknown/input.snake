@@ -2,18 +2,6 @@ struct Point:
     x: Int
     y: Int
 
-struct Bag:
-    items: List[Int]
-    flag: Bool
-
-def Bag.write_zero(self: mut ref Bag):
-    self.items[0] = 0
-
-def after_bag_write(b: Bag) -> Int:
-    ensures result == 0
-    b.write_zero()
-    return b.items[0]
-
 def Point.maybe_bump(self: mut ref Point, c: Bool, dx: Int):
     if c:
         self.x = self.x + dx

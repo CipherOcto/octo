@@ -1,0 +1,6 @@
+direct: ensures `result == 5`: proved
+after_field_item: ensures `result == 7`: proved
+after_field_len: ensures `result == len(b.items)`: proved
+after_field_literal: ensures `result == 7`: proved
+after_nested_field: ensures `result == 9`: proved
+summary: 5 proved, 0 failed, 0 unknown

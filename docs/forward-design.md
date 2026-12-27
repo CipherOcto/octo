@@ -902,7 +902,9 @@ element/list-literal resets and known enum payload templates (D156), and
 changed-length list value replacements carrying substituted length/element
 identity and writes (D157), nested list/field path substitution for
 constant-index element write effects (D158), and path-tagged string origin
-substitution for nested string copies (D159). Recorded gaps
+substitution for nested string copies (D159), and deterministic disjoint
+struct-parameter field path symbols for struct-field list element effects
+(D160). Recorded gaps
 include unmodeled symbolic list places/writes (including conflicting symbolic
 keys and constant-plus-symbolic composition), deeper paths, other variable/zero
 divisors, unmapped string-origin effects/complex symbolic list
@@ -1067,7 +1069,10 @@ is optional and cannot hide diagnostics. Every new fragment rule needs:
   list/field path symbols against caller list parameter paths for nested
   element write effects and same-list element reads, keeping literal-backed
   nested callers unknown; D159 maps path-tagged string origin atoms through the
-  same substitution for nested string element/field copies.
+  same substitution for nested string element/field copies; D160 gives struct
+  parameters deterministic disjoint field paths so struct-field list elements
+  read/write locally and through summaries, keeping same-field
+  element-to-element copies unknown.
   Loop-invariant and
   interface-backed/effectful summaries remain open. Exit: summary assumption fixtures,
   cyclic/unknown fallbacks, invariant base/step fixtures, docs updated,

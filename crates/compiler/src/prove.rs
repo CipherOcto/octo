@@ -670,8 +670,13 @@ const LIST_LEN_BASE: u32 = 0x3000_0000;
 const ENUM_DISC_BASE: u32 = 0x2000_0000;
 /// Symbolic byte-length ids for string parameters (D060).
 const STR_LEN_BASE: u32 = 0x2800_0000;
-const LIST_PARAM_MAX: u32 = 1024;
+const LIST_PARAM_MAX: u32 = 512;
 const LIST_INDEX_MAX: u32 = 4096;
+/// Struct parameter path offsets start after list-parameter base ranges so
+/// deterministic struct field paths never collide with list element paths
+/// (D160).
+const STRUCT_PARAM_BASE: u32 = 512;
+const STRUCT_PARAM_MAX: u32 = 512;
 
 #[derive(Clone, Debug, PartialEq)]
 enum FieldShape {
@@ -2369,6 +2374,49 @@ fn shape_value(shape: &FieldShape, path: LinVar) -> Option<Sym> {
             }
             Some(Sym::Struct(StructVal { fields: out }))
         }
+    }
+}
+
+/// Deterministic field/element symbols for a struct parameter rooted at a
+/// per-parameter path offset (D160), so struct-field list elements have stable
+/// identities that survive copying and summary transfer.
+fn deterministic_param_sym(
+    ty: &Ty,
+    path: LinVar,
+    defs: TypeDefs<'_>,
+    budget: usize,
+) -> Option<Sym> {
+    match ty {
+        Ty::Int => Some(Sym::Int(Lin::var(path))),
+        Ty::Bool => Some(Sym::Bool(BF::Var(path))),
+        Ty::Str => Some(Sym::Str(StrVal {
+            len: Lin::length_var(path),
+            content: None,
+            origin: Some(StrOrigin::Atom(path)),
+        })),
+        Ty::List(inner) => Some(Sym::List(ListVal {
+            len: Lin::length_var(path),
+            items: None,
+            elem_shape: elem_shape_for_ty(inner, defs),
+            writes: BTreeMap::new(),
+            symbolic_writes: BTreeMap::new(),
+            symbolic_havoc: false,
+        })),
+        Ty::Option(_) | Ty::Result(_, _) | Ty::Enum(_) => leaf_symbol(ty, path),
+        Ty::Struct(name) => {
+            if budget == 0 {
+                return None;
+            }
+            let def = defs.struct_def(name)?;
+            let mut fields = Vec::with_capacity(def.fields.len());
+            for (index, field) in def.fields.iter().enumerate() {
+                let step = PathStep::Field(u32::try_from(index).ok()?);
+                let child = path_append(path, step)?;
+                fields.push(deterministic_param_sym(&field.ty, child, defs, budget - 1));
+            }
+            Some(Sym::Struct(StructVal { fields }))
+        }
+        _ => None,
     }
 }
 
@@ -4545,7 +4593,13 @@ fn analyze_function<'a>(
             }
             Ty::Struct(_) => {
                 let ty = local.ty.clone();
-                if let Some(sym) = ctx.fresh_for_ty(&ty) {
+                let deterministic = (param as u32)
+                    .checked_add(STRUCT_PARAM_BASE)
+                    .filter(|base_param| *base_param < STRUCT_PARAM_BASE + STRUCT_PARAM_MAX)
+                    .and_then(|base_param| base_param.checked_mul(LIST_INDEX_MAX))
+                    .and_then(|offset| path_id(offset, &[]))
+                    .and_then(|base| deterministic_param_sym(&ty, base, defs, PATH_MAX_STEPS));
+                if let Some(sym) = deterministic.or_else(|| ctx.fresh_for_ty(&ty)) {
                     initial_env.insert(param, sym);
                 }
             }
@@ -6182,6 +6236,32 @@ mod tests {
             );
         }
         let clause = clause(&report, "after_nested_str_literal");
+        assert_eq!(clause.verdict, Verdict::Unknown);
+        assert_eq!(
+            clause.provenance.unknown_causes,
+            vec![UnknownCause::OutOfFragment]
+        );
+    }
+
+    #[test]
+    fn summarizes_mut_ref_struct_field_list_effects() {
+        let report = report_for(
+            "struct Bag:\n    items: List[Int]\n\nstruct Outer:\n    bag: Bag\n\ndef direct(b: Bag) -> Int:\n    ensures result == 5\n    c = b.clone()\n    c.items[0] = 5\n    return c.items[0]\n\ndef Bag.set_item(self: mut ref Bag):\n    self.items[0] = 7\n\ndef after_field_item(b: Bag) -> Int:\n    ensures result == 7\n    c = b\n    c.set_item()\n    return c.items[0]\n\ndef Bag.set_from_len(self: mut ref Bag):\n    self.items[0] = len(self.items)\n\ndef after_field_len(b: Bag) -> Int:\n    ensures result == len(b.items)\n    c = b\n    c.set_from_len()\n    return c.items[0]\n\ndef after_field_literal() -> Int:\n    ensures result == 7\n    c = Bag([1, 2])\n    c.set_item()\n    return c.items[0]\n\ndef Outer.set_item(self: mut ref Outer):\n    self.bag.items[0] = 9\n\ndef after_nested_field(o: Outer) -> Int:\n    ensures result == 9\n    c = o\n    c.set_item()\n    return c.bag.items[0]\n\ndef Bag.copy_elem(self: mut ref Bag):\n    self.items[0] = self.items[1]\n\ndef after_copy_elem(b: Bag) -> Int:\n    ensures result == b.items[1]\n    c = b.clone()\n    c.copy_elem()\n    return c.items[0]\n\ndef main():\n    return\n",
+        );
+        for function in [
+            "direct",
+            "after_field_item",
+            "after_field_len",
+            "after_field_literal",
+            "after_nested_field",
+        ] {
+            assert_eq!(
+                clause(&report, function).verdict,
+                Verdict::Proved,
+                "{function} should prove"
+            );
+        }
+        let clause = clause(&report, "after_copy_elem");
         assert_eq!(clause.verdict, Verdict::Unknown);
         assert_eq!(
             clause.provenance.unknown_causes,

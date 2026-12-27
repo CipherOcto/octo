@@ -7611,3 +7611,45 @@ Solution implemented in the driver/compiler:
   `git diff --check`, `snake-dev audit`, `snake-dev counts --check`,
   `snake-dev refresh --check`, `cargo test --workspace`, and
   `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).
+
+## D160 — Proof-lite struct-parameter field path symbols — 2026-12-26 — accepted
+
+- **Slice scope:** Epic 9 S2/S4 continuation giving struct parameters
+  deterministic field/element path symbols so struct-field list elements are
+  modelable locally and through summaries. `b.items[0]` reads/writes, struct
+  method element writes transferred to callers, literal struct callers,
+  length-derived element writes, and nested struct-field list writes now
+  prove; copies between two elements of the same struct field list
+  (`self.items[0] = self.items[1]`) remain `unknown` pending struct-field path
+  substitution. No CLI, report-format, language, runtime, or codegen change.
+- **Substitution and soundness:** the list-parameter path offset space is
+  bounded at 512 parameters and struct parameters use a disjoint offset base
+  (`STRUCT_PARAM_BASE = 512`) with field steps encoded through the existing
+  path encoding; struct parameter fields are initialized by
+  `deterministic_param_sym`, which mirrors the modeled scalar/string/list/
+  option/enum/struct field shapes and falls back to fresh symbols for
+  unsupported parameter types. Initial-field pairing in summary templates
+  continues to map scalar/string/list-field length symbols, and nested field
+  paths remain within the existing four-step path budget.
+- **Implementation:** `crates/compiler/src/prove.rs` adds
+  `STRUCT_PARAM_BASE`/`STRUCT_PARAM_MAX`, bounds `LIST_PARAM_MAX` to 512,
+  adds `deterministic_param_sym`, initializes struct parameters with it, adds
+  unit test `summarizes_mut_ref_struct_field_list_effects`, moves the
+  struct-field list-write case from the aggregate unknown fixture to the
+  aggregate proved fixture, and adds prove fixtures
+  `call_summary_mut_ref_field_list_proved` (direct field element write,
+  method transfer, length-derived value, literal caller, nested struct field)
+  and `call_summary_mut_ref_field_list_unknown` (same-field element copy).
+  Derived counts: 163 compiler unit tests, 166 UI cases, 52 run cases, 66
+  oracle cases, 38 trace cases, 147 prove cases, 32 wasm C exports.
+- **Canonical docs:** `docs/design.md` records struct-parameter field path
+  modeling and fallbacks; `docs/forward-design.md` updates Epic 9 current
+  state, gaps, and S2/S4 staging; `docs/plan.md` adds the D160 milestone row
+  and range; `docs/handover.md` updates current state, suite version,
+  proof-lite pitfalls, next-slice wording, and counts block; `AGENTS.md`
+  records the invariant/status; `README.md` updates the decision range;
+  `crates/devtool/tests/devtool.rs` updates count expectations.
+- **Verification (measured 2026-12-26):** `cargo fmt --all -- --check`,
+  `git diff --check`, `snake-dev audit`, `snake-dev counts --check`,
+  `snake-dev refresh --check`, `cargo test --workspace`, and
+  `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).

@@ -96,5 +96,13 @@ def after_clear(s: Shape) -> Int:
         case Shape.Empty:
             return 0
 
+def Bag.write_zero(self: mut ref Bag):
+    self.items[0] = 0
+
+def after_bag_write(b: Bag) -> Int:
+    ensures result == 0
+    b.write_zero()
+    return b.items[0]
+
 def main():
     return

@@ -1,0 +1,47 @@
+struct Bag:
+    items: List[Int]
+
+struct Outer:
+    bag: Bag
+
+def direct(b: Bag) -> Int:
+    ensures result == 5
+    c = b.clone()
+    c.items[0] = 5
+    return c.items[0]
+
+def Bag.set_item(self: mut ref Bag):
+    self.items[0] = 7
+
+def after_field_item(b: Bag) -> Int:
+    ensures result == 7
+    c = b
+    c.set_item()
+    return c.items[0]
+
+def Bag.set_from_len(self: mut ref Bag):
+    self.items[0] = len(self.items)
+
+def after_field_len(b: Bag) -> Int:
+    ensures result == len(b.items)
+    c = b
+    c.set_from_len()
+    return c.items[0]
+
+def after_field_literal() -> Int:
+    ensures result == 7
+    c = Bag([1, 2])
+    c.set_item()
+    return c.items[0]
+
+def Outer.set_item(self: mut ref Outer):
+    self.bag.items[0] = 9
+
+def after_nested_field(o: Outer) -> Int:
+    ensures result == 9
+    c = o
+    c.set_item()
+    return c.bag.items[0]
+
+def main():
+    return

@@ -1,0 +1,2 @@
+after_copy_elem: ensures `result == b.items[1]`: unknown
+summary: 0 proved, 0 failed, 1 unknown

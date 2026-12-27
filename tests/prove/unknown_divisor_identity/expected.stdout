@@ -1,0 +1,11 @@
+identity_all_dividend: ensures `result == true`: proved
+identity_nonneg: ensures `result == true`: proved
+identity_nonpos: ensures `result == true`: proved
+identity_bind: ensures `result == true`: proved
+identity_commuted: ensures `result == true`: proved
+remainder_sign_branch: ensures `result == true`: proved
+remainder_abs_branch: ensures `result == true`: proved
+wrong_missing_remainder: ensures `result == false`: unknown
+wrong_quotient_claim: ensures `result != 5`: unknown
+wrong_remainder_sign: ensures `result >= 0`: unknown
+summary: 7 proved, 0 failed, 3 unknown

@@ -349,8 +349,9 @@ here.
 | Post-M4 | Proof-lite payload-free opaque enum conditional discriminants | D243 |
 | Post-M4 | Proof-lite unknown-sign nonzero divisor quotient bounds | D244 |
 | Post-M4 | Proof-lite DNF cube subsumption for repeated nested writes | D245 |
+| Post-M4 | Proof-lite unknown-sign divisor identity and remainder bounds | D246 |
 
-## Future goals — direction and roadmap (D106–D245)
+## Future goals — direction and roadmap (D106–D246)
 
 Current state and D106 guardrails are recorded in `docs/decisions.md` D106;
 the post-M4 direction review is D107; external surveys and LLVM backend
@@ -438,7 +439,10 @@ semantics, tests, and measurements.
      divisor sign is proven, with the product kept conservatively tainted;
      D225 adds conditional remainder sign/magnitude bounds for unknown-sign
      dividends when the divisor sign is proven; D244 adds quotient magnitude
-     bounds for context-proven nonzero divisors with unknown sign; D226 models symbolic-index
+     bounds for context-proven nonzero divisors with unknown sign; D246 shares
+     quotient/remainder symbols with the exact truncating identity and
+     conditional dividend/divisor-sign remainder bounds while keeping the
+     unknown-sign product tainted; D226 models symbolic-index
      reads on small scalar literal-backed lists through conditional element
      equalities and non-trapping bounds; D227 extends exact symbolic selection
      recursively to tuple/struct literal elements; D228 extends it to
@@ -483,6 +487,10 @@ semantics, tests, and measurements.
      D245 normalizes DNF cubes and prunes subsumed stronger cubes so repeated
      conditional nested symbolic-index writes stay within the deterministic
      cube cap;
+     D246 shares quotient/remainder symbols with the exact truncating identity
+     and conditional dividend/divisor-sign remainder bounds for context-proven
+     nonzero unknown-sign divisors while keeping the unknown-sign product
+     tainted;
      interface-driven cross-module linking and
      globs remain
      deferred.

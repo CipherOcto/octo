@@ -1,0 +1,60 @@
+def identity_all_dividend(x: Int, d: Int) -> Bool:
+    requires d != 0
+    ensures result == True
+    return (x / d) * d + x % d == x
+
+def identity_nonneg(x: Int, d: Int) -> Bool:
+    requires x >= 0 and d != 0
+    ensures result == True
+    return (x / d) * d + x % d == x
+
+def identity_nonpos(x: Int, d: Int) -> Bool:
+    requires x <= 0 and d != 0
+    ensures result == True
+    return (x / d) * d + x % d == x
+
+def identity_bind(x: Int, d: Int) -> Bool:
+    requires d != 0
+    ensures result == True
+    q = x / d
+    r = x % d
+    return q * d + r == x
+
+def identity_commuted(x: Int, d: Int) -> Bool:
+    requires d != 0
+    ensures result == True
+    return d * (x / d) + x % d == x
+
+def remainder_sign_branch(x: Int, d: Int) -> Bool:
+    requires d != 0
+    ensures result == True
+    r = x % d
+    if x >= 0:
+        return r >= 0 and r <= x
+    return r <= 0 and r >= x
+
+def remainder_abs_branch(x: Int, d: Int) -> Bool:
+    requires d != 0
+    ensures result == True
+    r = x % d
+    if d > 0:
+        return r < d and r > 0 - d
+    return r > d and r < 0 - d
+
+def wrong_missing_remainder(x: Int, d: Int) -> Bool:
+    requires d != 0
+    ensures result == False
+    return (x / d) * d == x
+
+def wrong_quotient_claim(x: Int, d: Int) -> Int:
+    requires x == 5 and d != 0
+    ensures result != 5
+    return x / d
+
+def wrong_remainder_sign(x: Int, d: Int) -> Int:
+    requires d != 0
+    ensures result >= 0
+    return x % d
+
+def main():
+    return

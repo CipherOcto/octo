@@ -966,7 +966,9 @@ ragged literal-backed nested lists including nested enum elements, direct
 symbolic-index writes into literal-backed lists, and nested symbolic-index
 writes into literal-backed nested lists with DNF cube normalization and
 subsumption keeping repeated conditional writes within the deterministic cap
-(D226/D227/D228/D229/D230/D231/D232/D241/D242/D243/D245), branching pure return-expression case
+(D226/D227/D228/D229/D230/D231/D232/D241/D242/D243/D245), unknown-sign
+nonzero-divisor shared identity and conditional remainder bounds (D246),
+branching pure return-expression case
 summaries (D233), branching `mut ref` effect case summaries (D234), and
 branch-summary path conditions over struct/parameter fields (D235), enum/
 Option/Result discriminant condition mapping with exhaustive case disjunctions
@@ -1079,7 +1081,7 @@ match guards, D211 structural tuple equality/inequality, and D212 tuple
 ordering (D208/D211/D212).
 Recorded gaps
 include conflicting aliasable symbolic list keys, further symbolic-write
-composition, deeper paths, unknown-sign or zero
+composition, deeper paths, zero or nonzero-unproven
 divisors with unknown sign and general nonlinear quotient/remainder/product identities, unmapped
 string-origin effects/complex symbolic list
 writes/shape-incompatible nested literal-list symbolic writes, repeated nested
@@ -1238,7 +1240,10 @@ is optional and cannot hide diagnostics. Every new fragment rule needs:
   sign/magnitude bounds for unknown-sign dividends when the divisor sign is
   proven; D244 adds quotient magnitude bounds `|q| <= |x|` (conditional on the
   dividend sign when unknown) for context-proven nonzero divisors with unknown
-  sign while keeping the exact shared product identity out of fragment; D226 selects scalar `Int`/`Bool` literal-list elements for symbolic
+  sign; D246 shares quotient/remainder symbols with the exact truncating
+  identity and conditional dividend/divisor-sign remainder bounds while
+  keeping the unknown-sign product tainted so dependent counterexamples stay
+  unknown; D226 selects scalar `Int`/`Bool` literal-list elements for symbolic
   indices through conditional equality equations and non-trapping bounds, and
   D227 extends exact recursive conditional selection to tuple/struct elements
   built from those scalars, and D228 extends it to known-variant enum/Option/
@@ -1333,8 +1338,10 @@ is optional and cannot hide diagnostics. Every new fragment rule needs:
   simplified away. D240 extends payload mapping through already-mapped enum
   symbols for struct fields, literal list elements, and tuple elements,
   keeping symbolic-index list matches `unknown`. D244 adds unknown-sign
-  nonzero divisor quotient magnitude bounds while keeping the exact shared
-  quotient/remainder identity conservative. D242 adds ragged nested
+  nonzero divisor quotient magnitude bounds. D246 adds the shared
+  quotient/remainder identity and conditional remainder bounds for
+  context-proven nonzero unknown-sign divisors while keeping the
+  unknown-sign product tainted. D242 adds ragged nested
   literal-list symbolic-index reads through widest-alternative union results
   with conditional length and slot equations while conflicting shapes and
   shape-changing ragged writes stay `unknown`. D243 allows opaque-enum
@@ -1509,8 +1516,11 @@ is optional and cannot hide diagnostics. Every new fragment rule needs:
   kept conservatively tainted; D225 adds conditional remainder sign and
   magnitude bounds (`x >= 0 => 0 <= r <= x`, `x <= 0 => x <= r <= 0`) for
   unknown-sign dividends with a proven divisor sign; D244 adds quotient
-  magnitude bounds for context-proven nonzero divisors with unknown sign
-  without asserting the shared quotient/remainder product identity.
+  magnitude bounds for context-proven nonzero divisors with unknown sign;
+  D246 shares quotient/remainder symbols with the exact truncating identity
+  and conditional dividend/divisor-sign remainder bounds for context-proven
+  nonzero unknown-sign divisors while keeping the unknown-sign product
+  tainted so dependent counterexamples stay unknown.
   Loop-invariant and
   interface-backed/effectful summaries remain open. Exit: summary assumption fixtures,
   cyclic/unknown fallbacks, invariant base/step fixtures, docs updated,

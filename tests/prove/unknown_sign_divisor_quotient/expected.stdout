@@ -2,6 +2,6 @@ q_mag_nonneg: ensures `result >= 0 - x and result <= x`: proved
 q_mag_nonpos: ensures `result >= x and result <= 0 - x`: proved
 q_mag_small: ensures `result >= 0 - 5 and result <= 5`: proved
 q_mag_unknown_dividend: ensures `x >= 0 and result >= 0 - x and result <= x or x <= 0 and result >= x and result <= 0 - x`: proved
-q_mag_wrong_sign: ensures `result >= 0`: failed
-q_mag_wrong_upper: ensures `result <= x - 1`: failed
-summary: 4 proved, 2 failed, 0 unknown
+q_mag_wrong_sign: ensures `result >= 0`: unknown
+q_mag_wrong_upper: ensures `result <= x - 1`: unknown
+summary: 4 proved, 0 failed, 2 unknown

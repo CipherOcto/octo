@@ -11456,3 +11456,53 @@ Solution implemented in the driver/compiler:
   `git diff --check`, `octo-dev audit`, `octo-dev counts --check`,
   `octo-dev refresh --check`, `cargo test --workspace`, and
   `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).
+
+## D246 — Proof-lite unknown-sign nonzero divisor shared identity and conditional remainder bounds — 2026-12-27 — accepted
+
+- **Slice scope:** Epic 9 S2 continuation following D245. When the proof
+  context proves a variable divisor is nonzero but does not prove its sign,
+  `/` and `%` now share quotient/remainder symbols via `fresh.divmod_pairs`
+  and assert the exact truncating identity `q * d + r == x` through the D222
+  canonical nonlinear product monomial. Quotient magnitude bounds keep the
+  D244 rules. Remainder bounds now cover unknown-sign dividends through
+  conditional dividend-sign bounds (`x >= 0 => 0 <= r <= x`, `x <= 0 => x <= r
+  <= 0`) and `|r| <= |d| - 1` bounds conditional on `d > 0` / `d < 0`, so the
+  identity proves for all dividend signs with only `d != 0` required. No CLI,
+  report-format, language, runtime, or codegen change.
+- **Semantics and soundness:** truncating integer division satisfies
+  `q * d + r == x`, `|q| <= |x|`, remainder sign matching the dividend, and
+  `|r| <= |d| - 1` for every nonzero divisor regardless of sign. The product
+  symbol remains tainted when its sign is not context-proven, so any
+  counterexample depending on it is reported `unknown` rather than `failed`;
+  this conservatively converts the prior D244/D202 unknown-sign nonzero
+  divisor failure verdicts (`q_mag_wrong_sign`, `q_mag_wrong_upper`,
+  `div_nonzero_unknown_sign`, `mod_nonzero_wrong`) to `unknown` while all
+  proved bounds remain proved. Divisors without context-proven nonzero
+  evidence stay out of fragment.
+- **Implementation:** `crates/compiler/src/prove.rs` restructures the
+  unknown-sign branch of `eval_variable_divmod` to share quotient/remainder
+  symbols, emit conditional dividend/divisor-sign remainder bounds, and add
+  the tainted-product identity.
+- **Tests:** new compiler unit test
+  `models_unknown_sign_divisor_identity_and_remainder`; new prove fixture
+  `unknown_divisor_identity` (7 proved, 0 failed, 3 unknown) covering the
+  identity for all dividend signs, bound variables, commuted forms,
+  conditional remainder sign/magnitude branches, and conservative unknown
+  wrong claims. Updated fixtures `unknown_sign_divisor_quotient` (4 proved, 0
+  failed, 2 unknown) and `nonzero_divisor_remainder` (3 proved, 0 failed, 3
+  unknown) and unit tests `models_unknown_sign_divisor_quotient_bounds` and
+  `models_nonzero_divisor_remainder_bounds`. Derived counts: 251 compiler unit
+  tests, 183 UI cases, 59 run cases, 73 oracle cases, 41 trace cases, 229
+  prove cases, 32 wasm C exports.
+- **Canonical docs:** `docs/design.md` records shared identity and conditional
+  remainder bounds for unknown-sign nonzero divisors (D246);
+  `docs/forward-design.md` updates Epic 9 current state, S2/S4 staging, and
+  recorded gaps; `docs/plan.md` adds the D246 milestone row and range;
+  `docs/handover.md` updates current state, suite version, proof-lite
+  pitfalls, next-slice wording, and counts block; `AGENTS.md` records the
+  invariant/status; `README.md` updates the decision range;
+  `crates/devtool/tests/devtool.rs` updates count expectations.
+- **Verification (measured 2026-12-27):** `cargo fmt --all -- --check`,
+  `git diff --check`, `octo-dev audit`, `octo-dev counts --check`,
+  `octo-dev refresh --check`, `cargo test --workspace`, and
+  `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).

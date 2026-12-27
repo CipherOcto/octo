@@ -395,6 +395,10 @@ the handover counts block.
   (D141). Symbolic list-element writes are exact only on pristine lists or
   updates of the same tracked symbolic key; alias-changing writes/constant
   reads leave the state `unknown` while genuine mismatches still fail (D142).
+  Proved value-call summaries apply only to same-program value-parameter
+  functions in a monotone fixpoint; call results are tainted so dependent
+  counterexamples stay `unknown`, and missing/ref/recursive summaries remain
+  out of fragment (D143).
 - **No exceptions or unwinding.** Bugs, bounds failures, and failed contracts
   abort with a source-located message. No proof assistant, no dependent types,
   no verified backend, no self-hosting in the prototype.
@@ -404,7 +408,7 @@ the handover counts block.
   only after the language stabilizes.
 - **Generics, meta-programming, and acceleration status (D106, D107, D108,
   D109, D110, D111, D112, D113, D122, D123, D126, D127, D128, D129, D130,
-  D131, D132, D133, D134, D135, D136, D137, D138, D139, D140, D141, D142):** built-in
+  D131, D132, D133, D134, D135, D136, D137, D138, D139, D140, D141, D142, D143):** built-in
   `List[T]`/`Option[T]`/`Result[T, E]` generics, top-level generic functions
   and methods with monomorphization (D111/D122), explicit call-site type
   arguments (D123), user-declared generic structs/enums with concrete
@@ -414,8 +418,8 @@ the handover counts block.
   operator calls (D138), proof-lite internal provenance with deterministic
   unknown/budget causes (D139), proof-lite divisor precision with
   constant path refinement (D140), proof-lite bounded symbolic list-index
-  reads (D141), and proof-lite exact symbolic list-element writes (D142)
-  exist;
+  reads (D141), proof-lite exact symbolic list-element writes (D142), and
+  proof-lite proved value-call summaries (D143) exist;
   traits/bounds and generic ABI/export signatures remain future work ordered
   after named
   modules/separate compilation (D107; named module/visibility/stable symbols

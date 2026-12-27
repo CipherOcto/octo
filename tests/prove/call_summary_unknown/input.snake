@@ -1,0 +1,52 @@
+def unknown_fn(x: Int) -> Int:
+    return x
+
+def no_contract(x: Int) -> Int:
+    ensures result >= 0
+    return unknown_fn(x)
+
+def use_no_contract(x: Int) -> Int:
+    ensures result >= 0
+    return no_contract(x)
+
+def ref_len(xs: ref List[Int]) -> Int:
+    ensures result >= 0
+    return len(xs)
+
+def use_ref_len(xs: List[Int]) -> Int:
+    ensures result >= 0
+    return ref_len(xs)
+
+def partial_contract(x: Int) -> Int:
+    ensures result >= 0
+    ensures result == x + 1
+    return x + 1
+
+def use_partial_unknown(x: Int) -> Int:
+    ensures result == 42
+    return partial_contract(x)
+
+def id(x: Int) -> Int:
+    ensures result == x
+    return x
+
+def use_wrong(x: Int) -> Int:
+    ensures result == x + 1
+    return id(x)
+
+def recursive(x: Int) -> Int:
+    ensures result >= 0
+    if x <= 0:
+        return 0
+    return recursive(x - 1)
+
+def use_recursive(x: Int) -> Int:
+    ensures result >= 0
+    return recursive(x)
+
+def main():
+    print(use_no_contract(1))
+    print(use_ref_len([1]))
+    print(use_partial_unknown(1))
+    print(use_wrong(1))
+    print(use_recursive(1))

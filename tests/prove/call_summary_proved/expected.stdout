@@ -1,0 +1,14 @@
+inc: ensures `result == x + 1`: proved
+use_inc: ensures `result == x + 1`: proved
+nonneg: ensures `result >= 0`: proved
+use_requires: ensures `result >= 0`: proved
+base: ensures `result >= 0`: proved
+middle: ensures `result >= 0`: proved
+top: ensures `result >= 0`: proved
+taut: ensures `result == true`: proved
+use_bool: ensures `result == true`: proved
+str_len: ensures `result == len(s)`: proved
+use_str_len: ensures `result == true`: proved
+list_len: ensures `result == len(xs)`: proved
+use_list_len: ensures `result >= 0`: proved
+summary: 13 proved, 0 failed, 0 unknown

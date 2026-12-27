@@ -882,11 +882,12 @@ D098/D099 and earlier proof decisions), and internal clause provenance with
 deterministic budget/unknown causes while the user-facing report format stays
 unchanged (D139), variable-divisor proportional identities and single-
 variable constant path refinement (D140), bounded symbolic list-index reads
-with conservative abstraction fallback (D141), and exact symbolic
-list-element writes with alias-havoc fallback (D142). Recorded gaps include
-unmodeled symbolic list places/writes, deeper paths, other variable/zero
-divisors, user-call effects, some enum equality/discriminant reasoning, and
-other explicit out-of-fragment cases.
+with conservative abstraction fallback (D141), exact symbolic list-element
+writes with alias-havoc fallback (D142), and intra-program proved value-call
+summaries (D143). Recorded gaps include unmodeled symbolic list places/writes,
+deeper paths, other variable/zero divisors, ref/effectful or cross-module call
+summaries, some enum equality/discriminant reasoning, and other explicit
+out-of-fragment cases.
 
 ### Goals
 
@@ -999,11 +1000,15 @@ is optional and cannot hide diagnostics. Every new fragment rule needs:
 - **S3 — enum/discriminant/equality refinement.** Conservative tag modeling and
   equality implications with negatives. Exit: prove fixtures plus differential
   runtime cases; unknown cases stay unknown.
-- **S4 — modular call summaries and loop invariants.** Intra-module first,
-  then interface-backed summaries once Epic 5 interfaces exist; explicit
-  provenance/cycle handling. Exit: summary assumption fixtures, cyclic/unknown
-  fallbacks, invariant base/step fixtures, docs updated, stripping tests
-  confirm only proved checks can be removed.
+- **S4 — modular call summaries and loop invariants (D143 first slice).**
+  Intra-module first, then interface-backed summaries once Epic 5 interfaces
+  exist; explicit provenance/cycle handling. D143 adds a monotone summary
+  fixpoint for value-parameter functions with proved `ensures`, mapped
+  argument/result assumptions, tainted counterexamples, and conservative
+  unknown fallbacks for missing/ref/recursive summaries; loop-invariant and
+  cross-module/effectful summaries remain open. Exit: summary assumption
+  fixtures, cyclic/unknown fallbacks, invariant base/step fixtures, docs
+  updated, stripping tests confirm only proved checks can be removed.
 - **S5 — cross-module strings/effects/other recorded gaps (each decision).**
   Only with interface integration and budget tests.
 

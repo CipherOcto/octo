@@ -1,0 +1,60 @@
+def inc(x: Int) -> Int:
+    ensures result == x + 1
+    return x + 1
+
+def use_inc(x: Int) -> Int:
+    ensures result == x + 1
+    return inc(x)
+
+def nonneg(x: Int) -> Int:
+    requires x >= 0
+    ensures result >= 0
+    return x
+
+def use_requires(x: Int) -> Int:
+    ensures result >= 0
+    return nonneg(x)
+
+def base(x: Int) -> Int:
+    ensures result >= 0
+    return x - x
+
+def middle(x: Int) -> Int:
+    ensures result >= 0
+    return base(x)
+
+def top(x: Int) -> Int:
+    ensures result >= 0
+    return middle(x)
+
+def taut(x: Bool) -> Bool:
+    ensures result == True
+    return x or not x
+
+def use_bool(x: Bool) -> Bool:
+    ensures result == True
+    return taut(x)
+
+def str_len(s: Str) -> Int:
+    ensures result == len(s)
+    return len(s)
+
+def use_str_len(s: Str) -> Bool:
+    ensures result == True
+    return str_len(s) >= 0
+
+def list_len(xs: List[Int]) -> Int:
+    ensures result == len(xs)
+    return len(xs)
+
+def use_list_len(xs: List[Int]) -> Int:
+    ensures result >= 0
+    return list_len(xs)
+
+def main():
+    print(use_inc(1))
+    print(use_requires(-1))
+    print(top(4))
+    print(use_bool(True))
+    print(use_str_len("ab"))
+    print(use_list_len([1, 2]))

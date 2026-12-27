@@ -696,7 +696,15 @@ def main():
   symbolic write, a constant write after a symbolic write, or a constant read
   while symbolic writes exist leaves the modeled state (`unknown`), and
   symbolic reads at unrelated keys use fresh arbitrary tainted elements whose
-  counterexamples stay `unknown` (D142). Loops without invariants, calls,
+  counterexamples stay `unknown` (D142). For a call to a same-program function
+  whose parameters are all value parameters and whose `ensures` clauses are
+  proved in a monotone summary fixpoint, proof-lite models the call result as
+  an arbitrary tainted value and assumes those proved `ensures` clauses at the
+  call site with the callee's parameters mapped to the evaluated argument
+  symbols and `result` mapped to the fresh result symbol (D143); a
+  counterexample depending on that result is reported `unknown`, never
+  `failed`, and functions without a proved summary, `ref`/`mut ref` callees,
+  and recursive/cyclic summary dependencies stay out of fragment. Loops without invariants, calls,
   non-linear multiplication, other variable or zero `/`/`%` divisors
   (D066/D077/D140), unknown-content string
   equality beyond

@@ -6787,3 +6787,57 @@ Solution implemented in the driver/compiler:
   `git diff --check`, `snake-dev audit`, `snake-dev counts --check`,
   `snake-dev refresh --check`, `cargo test --workspace`, and
   `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).
+
+## D143 — Proof-lite proved value-call summaries — 2026-12-26 — accepted
+
+- **Slice scope:** first Epic 9 S4 slice. Proof-lite now computes bounded
+  intra-program summaries for same-program functions with value parameters
+  and proved `ensures` clauses, assumes those proved clauses at call sites,
+  and models the call result as a fresh tainted arbitrary symbol. No CLI or
+  report-format change, no language/runtime/codegen change, and no modeling of
+  unproved contracts, `ref`/`mut ref` callees, or cross-module summaries.
+- **Summary fixpoint:** `compute_function_summaries` runs a monotone
+  deterministic fixpoint (bounded by the total number of `ensures` clauses
+  plus one round): each round analyzes every function with the current
+  summary table and records the proved `ensures` clause expressions for
+  functions whose parameters are all `ParamValue` and whose return type has a
+  modeled `FieldShape`. Summaries grow only with proved clauses; recursive or
+  cyclic dependencies without an independent seed remain empty and unknown.
+- **Call-site semantics:** `eval_summary_call` evaluates arguments
+  left-to-right, builds a fresh result symbol from the callee return shape,
+  marks it tainted, maps callee parameter local ids to the argument symbols
+  and `result` to the fresh result, evaluates each summarized `ensures`
+  clause with ordinary proof-lite expression evaluation, and adds the
+  resulting boolean assumptions (and any bounds collected while evaluating
+  the clause) at the call site. Functions without a proved summary,
+  unsupported return shapes, or ref parameters return `unknown` as before.
+- **Soundness discipline:** proved callee `ensures` clauses hold on
+  non-trapping executions where the callee returns (a false callee `requires`
+  aborts the call and is outside non-trapping caller paths), so assuming them
+  is sound for `proved`. Because the fresh result is only constrained by the
+  proved summary, a counterexample depending on it is reported `unknown`
+  (`OutOfFragment`) rather than `failed`; `strip_proved_checks` uses the same
+  summary table so stripping matches the prove report.
+- **Implementation:** `crates/compiler/src/prove.rs` adds
+  `FunctionSummary`, `Fresh::summaries`/`with_summaries`,
+  `base_function_summary`, `compute_function_summaries`,
+  `eval_summary_call`, summary-aware `analyze_function`/`prove`/
+  `strip_proved_checks`, and unit test
+  `uses_proved_call_summaries_with_tainted_result_fallback`. New prove
+  fixtures `call_summary_proved` (direct value summaries, requires-based
+  summary, fixpoint chain, Bool/Str/List results) and `call_summary_unknown`
+  (no contract, ref callee, partial summary tainted counterexample, wrong
+  summary result, recursive summary cycle, and a genuine failed clause).
+  Derived counts: 150 compiler unit tests, 166 UI cases, 52 run cases, 65
+  oracle cases, 38 trace cases, 120 prove cases, 32 wasm C exports.
+- **Canonical docs:** `docs/design.md` records proved value-call summary
+  semantics, taint and unknown fallbacks; `docs/forward-design.md` updates
+  Epic 9 current state and S4 staging; `docs/plan.md` adds the D143 milestone
+  row and range; `docs/handover.md` updates current state, suite version,
+  proof-lite pitfalls, next-slice wording, and counts block; `AGENTS.md`
+  records the invariant/status; `README.md` updates the decision range;
+  `crates/devtool/tests/devtool.rs` updates count expectations.
+- **Verification (measured 2026-12-26):** `cargo fmt --all -- --check`,
+  `git diff --check`, `snake-dev audit`, `snake-dev counts --check`,
+  `snake-dev refresh --check`, `cargo test --workspace`, and
+  `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).

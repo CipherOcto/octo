@@ -123,7 +123,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 
 use crate::diag::Span;
-use crate::hir::{BinOp, Callee, Expr, ExprKind, Function, Program, Stmt, Ty, TypeDefs, UnaryOp};
+use crate::hir::{
+    BinOp, Callee, Expr, ExprKind, Function, FunctionId, LocalKind, Program, Stmt, Ty, TypeDefs,
+    UnaryOp,
+};
 use crate::mir::{CheckKind, Program as MirProgram};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -321,11 +324,12 @@ impl Report {
 pub fn strip_proved_checks(hir: &Program, mir: &mut MirProgram) -> usize {
     let mut proved: Vec<(String, Span)> = Vec::new();
     let defs = hir.defs();
+    let summaries = compute_function_summaries(hir);
     for function in &hir.functions {
         if function.ensures.is_empty() {
             continue;
         }
-        let analysis = analyze_function(function, defs);
+        let analysis = analyze_function(function, defs, &summaries);
         for (clause, verdict) in function.ensures.iter().zip(analysis.ensures.iter()) {
             if *verdict == Verdict::Proved {
                 proved.push((function.name.clone(), clause.span));
@@ -359,11 +363,12 @@ pub fn strip_proved_checks(hir: &Program, mir: &mut MirProgram) -> usize {
 pub fn prove(program: &Program) -> Report {
     let mut clauses = Vec::new();
     let defs = program.defs();
+    let summaries = compute_function_summaries(program);
     for function in &program.functions {
         if function.requires.is_empty() && function.ensures.is_empty() {
             continue;
         }
-        let analysis = analyze_function(function, defs);
+        let analysis = analyze_function(function, defs, &summaries);
         for (index, clause) in function.ensures.iter().enumerate() {
             clauses.push(ClauseReport {
                 function: function.name.clone(),
@@ -1050,6 +1055,19 @@ fn collect_sym_vars(sym: &Sym, out: &mut BTreeSet<LinVar>) {
     }
 }
 
+#[derive(Clone)]
+struct FunctionSummary {
+    /// Callee parameter local ids in declaration order.
+    params: Vec<u32>,
+    /// Hidden `result` local id, when present.
+    result_local: Option<u32>,
+    /// Shape used to create an arbitrary result symbol at call sites.
+    ret_shape: FieldShape,
+    /// Proved `ensures` clause expressions (exposed as assumptions at call
+    /// sites, D143).
+    ensures: Vec<Expr>,
+}
+
 struct Fresh {
     next: u32,
     opaque: BTreeMap<(StrOrigin, StrOrigin), LinVar>,
@@ -1066,6 +1084,8 @@ struct Fresh {
     /// Variable ids belonging to those arbitrary element abstractions. A
     /// counterexample depending on them is conservatively `unknown`.
     symbolic_vars: BTreeSet<LinVar>,
+    /// Proved contract summaries of callable functions (D143).
+    summaries: BTreeMap<u32, FunctionSummary>,
 }
 
 impl Fresh {
@@ -1082,7 +1102,14 @@ impl Fresh {
             concat_cap_hit: false,
             symbolic_elems: BTreeMap::new(),
             symbolic_vars: BTreeSet::new(),
+            summaries: BTreeMap::new(),
         }
+    }
+
+    fn with_summaries(next: u32, summaries: BTreeMap<u32, FunctionSummary>) -> Self {
+        let mut fresh = Self::new(next);
+        fresh.summaries = summaries;
+        fresh
     }
 
     fn unknown_causes(&self) -> Vec<UnknownCause> {
@@ -1392,6 +1419,9 @@ fn eval_expr(
                     _ => None,
                 };
             }
+            if let Callee::Function(id) = callee {
+                return eval_summary_call(*id, args, env, bounds, fresh);
+            }
             None
         }
         ExprKind::ListLit(items) => {
@@ -1512,6 +1542,40 @@ fn eval_expr(
         | ExprKind::ShortCircuitReverseCall { .. }
         | ExprKind::ShortCircuitForwardCall { .. } => None,
     }
+}
+
+fn eval_summary_call(
+    id: FunctionId,
+    args: &[Expr],
+    env: &BTreeMap<u32, Sym>,
+    bounds: &mut Vec<BF>,
+    fresh: &mut Fresh,
+) -> Option<Sym> {
+    let summary = fresh.summaries.get(&(id as u32))?.clone();
+    if args.len() != summary.params.len() {
+        return None;
+    }
+    let mut arg_syms = Vec::with_capacity(args.len());
+    for arg in args {
+        arg_syms.push(eval_expr(arg, env, bounds, fresh)?);
+    }
+    let result = fresh.fresh_for_shape(&summary.ret_shape)?;
+    fresh.taint_sym(&result);
+    let mut callee_env = BTreeMap::new();
+    for (param_local, sym) in summary.params.iter().zip(arg_syms) {
+        callee_env.insert(*param_local, sym);
+    }
+    if let Some(result_local) = summary.result_local {
+        callee_env.insert(result_local, result.clone());
+    }
+    for clause in &summary.ensures {
+        let mut clause_bounds = Vec::new();
+        if let Some(Sym::Bool(bf)) = eval_expr(clause, &callee_env, &mut clause_bounds, fresh) {
+            bounds.extend(clause_bounds);
+            bounds.push(bf);
+        }
+    }
+    Some(result)
 }
 
 fn leaf_symbol(ty: &Ty, var: LinVar) -> Option<Sym> {
@@ -3578,13 +3642,80 @@ fn collect_modified_stmts(stmts: &[Stmt], out: &mut BTreeSet<u32>) {
     }
 }
 
-fn analyze_function<'a>(function: &'a Function, defs: TypeDefs<'a>) -> FunctionAnalysis {
+fn base_function_summary(function: &Function, defs: TypeDefs<'_>) -> Option<FunctionSummary> {
+    if function.ensures.is_empty() {
+        return None;
+    }
+    for &param in &function.params {
+        let local = function.locals.get(param as usize)?;
+        if local.kind != LocalKind::ParamValue {
+            return None;
+        }
+    }
+    let ret_shape = field_shape(&function.ret_ty, defs, PATH_MAX_STEPS)?;
+    Some(FunctionSummary {
+        params: function.params.iter().map(|id| *id as u32).collect(),
+        result_local: function.result_local.map(|id| id as u32),
+        ret_shape,
+        ensures: Vec::new(),
+    })
+}
+
+fn compute_function_summaries(program: &Program) -> BTreeMap<u32, FunctionSummary> {
+    let defs = program.defs();
+    let mut summaries: BTreeMap<u32, FunctionSummary> = BTreeMap::new();
+    let max_rounds = program
+        .functions
+        .iter()
+        .map(|function| function.ensures.len())
+        .sum::<usize>()
+        + 1;
+    for _ in 0..max_rounds {
+        let mut next = BTreeMap::new();
+        for (id, function) in program.functions.iter().enumerate() {
+            let Some(base) = base_function_summary(function, defs) else {
+                continue;
+            };
+            let analysis = analyze_function(function, defs, &summaries);
+            let ensures: Vec<Expr> = function
+                .ensures
+                .iter()
+                .zip(analysis.ensures.iter())
+                .filter(|(_, verdict)| **verdict == Verdict::Proved)
+                .map(|(clause, _)| clause.expr.clone())
+                .collect();
+            if ensures.is_empty() {
+                continue;
+            }
+            next.insert(id as u32, FunctionSummary { ensures, ..base });
+        }
+        let before = summaries
+            .values()
+            .map(|summary| summary.ensures.len())
+            .sum::<usize>();
+        let after = next
+            .values()
+            .map(|summary| summary.ensures.len())
+            .sum::<usize>();
+        summaries = next;
+        if after == before {
+            break;
+        }
+    }
+    summaries
+}
+
+fn analyze_function<'a>(
+    function: &'a Function,
+    defs: TypeDefs<'a>,
+    summaries: &BTreeMap<u32, FunctionSummary>,
+) -> FunctionAnalysis {
     let mut ctx = ExecCtx {
         function,
         defs,
         requires_assumptions: BF::Const(true),
         returns: Vec::new(),
-        fresh: Fresh::new(0x4000_0000),
+        fresh: Fresh::with_summaries(0x4000_0000, summaries.clone()),
         steps: 0,
     };
     let mut initial_env = BTreeMap::new();
@@ -4832,6 +4963,40 @@ mod tests {
             unknown.provenance.unknown_causes,
             vec![UnknownCause::OutOfFragment]
         );
+    }
+
+    #[test]
+    fn uses_proved_call_summaries_with_tainted_result_fallback() {
+        let report = report_for(
+            "def inc(x: Int) -> Int:\n    ensures result == x + 1\n    return x + 1\n\ndef use_inc(x: Int) -> Int:\n    ensures result == x + 1\n    return inc(x)\n\ndef nonneg(x: Int) -> Int:\n    requires x >= 0\n    ensures result >= 0\n    return x\n\ndef use_requires(x: Int) -> Int:\n    ensures result >= 0\n    return nonneg(x)\n\ndef base(x: Int) -> Int:\n    ensures result >= 0\n    return x - x\n\ndef middle(x: Int) -> Int:\n    ensures result >= 0\n    return base(x)\n\ndef top(x: Int) -> Int:\n    ensures result >= 0\n    return middle(x)\n\ndef ref_len(xs: ref List[Int]) -> Int:\n    ensures result >= 0\n    return len(xs)\n\ndef use_ref(xs: List[Int]) -> Int:\n    ensures result >= 0\n    return ref_len(xs)\n\ndef id(x: Int) -> Int:\n    ensures result == x\n    return x\n\ndef wrong(x: Int) -> Int:\n    ensures result == x + 1\n    return id(x)\n\ndef main():\n    return\n",
+        );
+        for function in [
+            "inc",
+            "use_inc",
+            "nonneg",
+            "use_requires",
+            "base",
+            "middle",
+            "top",
+        ] {
+            assert_eq!(
+                clause(&report, function).verdict,
+                Verdict::Proved,
+                "{function} should prove"
+            );
+        }
+        for function in ["use_ref", "wrong"] {
+            let clause = clause(&report, function);
+            assert_eq!(
+                clause.verdict,
+                Verdict::Unknown,
+                "{function} should be unknown"
+            );
+            assert_eq!(
+                clause.provenance.unknown_causes,
+                vec![UnknownCause::OutOfFragment]
+            );
+        }
     }
 
     #[test]

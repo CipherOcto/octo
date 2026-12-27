@@ -52,6 +52,29 @@ def after_mut_return(x: Int) -> Int:
     y = x
     return bump_inc_expr(y)
 
+def after_nested_mut_ok(x: Int) -> Int:
+    ensures result == x + 1
+    y = x
+    z = bump_inc_expr(y) + 0
+    return y
+
+def after_cond_mut(x: Int) -> Int:
+    ensures result == x + 1
+    y = x
+    if bump_inc_expr(y) > x:
+        return y
+    return y
+
+def twice(x: Int) -> Int:
+    ensures result == x + x
+    return x + x
+
+def after_arg_mut(x: Int) -> Int:
+    ensures result == x + 1
+    y = x
+    z = twice(bump_inc_expr(y))
+    return y
+
 def flip(x: mut ref Bool):
     x = not x
 

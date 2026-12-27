@@ -416,9 +416,10 @@ the handover counts block.
   (preserved) parameters and straight-line scalar `Int`/`Bool` final values
   expressed in callee parameter locals, transferring those effects to caller
   locals on statement calls and evaluating post-call `ensures` under the
-  transferred state; direct assignment/return expression calls also transfer
-  scalar effects, while nested mutating expressions and branching/unknown
-  effects stay out of fragment (D148/D149). Aggregate struct/enum templates
+  transferred state; expression evaluation threads a mutable symbolic
+  environment so nested/condition/argument mutating calls write back
+  left-to-right, while branching/unknown effects stay out of fragment
+  (D148/D149/D152). Aggregate struct/enum templates
   pair initial scalar field symbols with caller argument fields so modeled
   `Int`/`Bool` field mutations transfer, unchanged non-scalar subfields pass
   through, and static string/list literal templates transfer while mutated
@@ -432,7 +433,7 @@ the handover counts block.
   only after the language stabilizes.
 - **Generics, meta-programming, and acceleration status (D106, D107, D108,
   D109, D110, D111, D112, D113, D122, D123, D126, D127, D128, D129, D130,
-  D131, D132, D133, D134, D135, D136, D137, D138, D139, D140, D141, D142, D143, D144, D145, D146, D147, D148, D149, D150, D151):** built-in
+  D131, D132, D133, D134, D135, D136, D137, D138, D139, D140, D141, D142, D143, D144, D145, D146, D147, D148, D149, D150, D151, D152):** built-in
   `List[T]`/`Option[T]`/`Result[T, E]` generics, top-level generic functions
   and methods with monomorphization (D111/D122), explicit call-site type
   arguments (D123), user-declared generic structs/enums with concrete
@@ -450,7 +451,8 @@ the handover counts block.
   summaries with scalar statement effects (D148), mutating expression-call
   writeback for direct assignment/return (D149), struct/enum aggregate
   `mut ref` effect transfer (D150), and static string/list literal templates
-  inside aggregate effects (D151) exist;
+  inside aggregate effects (D151), and mutable-environment evaluation for
+  nested mutating calls (D152) exist;
   traits/bounds and generic ABI/export signatures remain future work ordered
   after named
   modules/separate compilation (D107; named module/visibility/stable symbols

@@ -255,8 +255,9 @@ here.
 | Post-M4 | Proof-lite mut-ref expression-call writeback | D149 |
 | Post-M4 | Proof-lite mut-ref aggregate effect transfer | D150 |
 | Post-M4 | Proof-lite mut-ref static container templates | D151 |
+| Post-M4 | Proof-lite mutable-environment evaluation for nested calls | D152 |
 
-## Future goals — direction and roadmap (D106–D151)
+## Future goals — direction and roadmap (D106–D152)
 
 Current state and D106 guardrails are recorded in `docs/decisions.md` D106;
 the post-M4 direction review is D107; external surveys and LLVM backend

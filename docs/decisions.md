@@ -7254,3 +7254,47 @@ Solution implemented in the driver/compiler:
   `git diff --check`, `snake-dev audit`, `snake-dev counts --check`,
   `snake-dev refresh --check`, `cargo test --workspace`, and
   `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).
+
+## D152 — Proof-lite mutable-environment evaluation for nested calls — 2026-12-26 — accepted
+
+- **Slice scope:** Epic 9 S4 continuation unifying mutating-call writeback
+  across expression evaluation. `eval_expr` now takes a mutable symbolic
+  environment, and summarized function calls inside arguments, binary
+  operands, conditions, struct/enum fields, and statement value expressions
+  write scalar/aggregate `mut ref` updates back left-to-right. Nested
+  mutating expressions and condition/argument calls no longer fall back solely
+  because they are nested; branching/inconsistent effects, mutated
+  parameter-backed containers, and unmodeled shapes remain `unknown`. No CLI,
+  report-format, language, runtime, or codegen change.
+- **Evaluation and soundness:** `prepare_summary_call` evaluates arguments
+  through the mutable environment, then builds pre-call callee symbols,
+  applies effect templates and caller updates after all `requires`/`ensures`
+  evaluation succeeds, and `eval_expr` installs updates before returning call
+  results. Short-circuit `and`/`or`, `len`, list/struct/enum literals, unary/
+  binary expressions, field/index bases and indices, `place_chain`, loop
+  conditions, assignment/return values, and contract checks all evaluate
+  left-to-right against the same environment; failed evaluation still drives
+  the enclosing state to `unknown` at statement/condition handling sites, and
+  tainted arbitrary results keep dependent counterexamples conservatively
+  `unknown`. Direct `eval_value_expr`/`eval_summary_call` special cases were
+  removed in favor of the single mutable evaluator path.
+- **Implementation:** `crates/compiler/src/prove.rs` changes `eval_expr`,
+  `prepare_summary_call`, `place_chain`, `eval_loop_cond`, and statement/branch
+  evaluator call sites to mutable environments, removes the duplicate
+  expression-call helpers, makes loop-invariant/return-state handling mutable
+  as needed, extends unit test `summarizes_mut_ref_calls_and_scalar_effects`
+  with nested assignment, condition, and call-argument mutation proofs, and
+  updates prove fixture `call_summary_mut_ref_proved` with those cases (while
+  `call_summary_mut_ref_unknown` retains tainted/branching fallbacks). Derived
+  counts unchanged: 156 compiler unit tests, 166 UI cases, 52 run cases, 66
+  oracle cases, 38 trace cases, 133 prove cases, 32 wasm C exports.
+- **Canonical docs:** `docs/design.md` records mutable-evaluation writeback
+  and fallbacks; `docs/forward-design.md` updates Epic 9 current state, gaps,
+  and S4 staging; `docs/plan.md` adds the D152 milestone row and range;
+  `docs/handover.md` updates current state, suite version, proof-lite
+  pitfalls, and next-slice wording; `AGENTS.md` records the invariant/status;
+  `README.md` updates the decision range.
+- **Verification (measured 2026-12-26):** `cargo fmt --all -- --check`,
+  `git diff --check`, `snake-dev audit`, `snake-dev counts --check`,
+  `snake-dev refresh --check`, `cargo test --workspace`, and
+  `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).

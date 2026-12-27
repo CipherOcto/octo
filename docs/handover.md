@@ -46,7 +46,8 @@ summaries with preserved parameters and scalar statement effect transfer
 (D148), and direct assignment/return mutating expression-call writeback
 (D149), and struct/enum `mut ref` aggregate effect transfer
 (D150), and static string/list literal templates inside aggregate effects
-(D151).
+(D151), and mutable symbolic-environment evaluation for nested mutating
+calls (D152).
 
 The canonical pipeline is:
 
@@ -60,7 +61,7 @@ source(s) + imports/prelude (+ extern "C" declarations / export "C" defs)
 typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
 ```
 
-Measured on the current host (2026-12-26, current D151 suite):
+Measured on the current host (2026-12-26, current D152 suite):
 `cargo test --workspace` passes, `cargo fmt --all -- --check` is clean,
 `snake-dev audit`, `counts --check`, and `refresh --check` are clean, and the
 Clang matrix is green on Clang 19.1.7, 20.1.8, and 23.1.9 (see
@@ -420,9 +421,12 @@ expressions, scalar constructor resets, known enum literals) transfer while
 unchanged non-scalar subfields pass through structurally; changed strings/
 lists and branching effects stay `unknown`; static string/list literal
 assignment templates transfer inside struct/enum effects while mutated
-parameter-backed containers stay `unknown` (D151). Do not write back effects
-from nested expressions, guess inconsistent effects, or bypass initial-field
-pairing/static-literal checks for unsupported aggregates.
+parameter-backed containers stay `unknown` (D151). D152 threads the mutable
+symbolic environment through `eval_expr`, so nested/condition/argument
+mutating calls write back left-to-right and direct expression evaluation uses
+one path; tainted results still turn dependent counterexamples into `unknown`.
+Do not guess inconsistent effects, drop taint conservatism, or bypass
+initial-field pairing/static-literal checks for unsupported aggregates.
 - **Imports:** per-file modules with direct `pub` imports (D109; no module
   qualifier syntax yet); deterministic DFS load order; repeated normalized
   paths load once; missing/absolute/empty/cycle/duplicate-module-name paths
@@ -660,13 +664,13 @@ pairing/static-literal checks for unsupported aggregates.
 
 ## Immediate next slice
 
-D151 is the latest recorded slice; no further implementation slice is active.
+D152 is the latest recorded slice; no further implementation slice is active.
 Choose the next slice from the forward roadmap in `docs/plan.md`, using the
 researched staging and acceptance criteria in `docs/forward-design.md` as
 design input (for example remaining proof-lite enum/discriminant, effectful
 expression-call, loop-invariant, or interface-backed summaries,
 tuples/destructuring in Epic 8 S3, or another gated epic), record a new
-decision (D152+) covering syntax/semantics,
+decision (D153+) covering syntax/semantics,
 tests, and measurements before implementation, then update the affected
 canonical documents and run the full gate. Keep deferred
 lists and per-decision rationale in `docs/plan.md` and `docs/decisions.md`; do

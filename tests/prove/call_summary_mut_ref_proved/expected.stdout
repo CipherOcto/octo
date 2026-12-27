@@ -5,5 +5,9 @@ post_bump_call: ensures `result == x + 2`: proved
 bump_inc_expr: ensures `result == x`: proved
 after_mut_expr: ensures `result == x + 1`: proved
 after_mut_return: ensures `result == x + 1`: proved
+after_nested_mut_ok: ensures `result == x + 1`: proved
+after_cond_mut: ensures `result == x + 1`: proved
+twice: ensures `result == x + x`: proved
+after_arg_mut: ensures `result == x + 1`: proved
 after_flip: ensures `result != c`: proved
-summary: 8 proved, 0 failed, 0 unknown
+summary: 12 proved, 0 failed, 0 unknown

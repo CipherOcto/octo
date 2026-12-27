@@ -2462,6 +2462,27 @@ fn build_template_maps(
     pair: Option<(&Sym, &Sym)>,
     param_syms: &BTreeMap<u32, Sym>,
 ) -> Option<TemplateMaps> {
+    build_summary_maps(template, None, pair, param_syms)
+}
+
+/// Build substitutions for both a return/effect template and its guarding
+/// path condition (D235), so conditions over struct fields or literal parameter
+/// paths resolve through the same parameter mappings.
+fn build_condition_template_maps(
+    template: &Sym,
+    condition: &BF,
+    pair: Option<(&Sym, &Sym)>,
+    param_syms: &BTreeMap<u32, Sym>,
+) -> Option<TemplateMaps> {
+    build_summary_maps(template, Some(condition), pair, param_syms)
+}
+
+fn build_summary_maps(
+    template: &Sym,
+    condition: Option<&BF>,
+    pair: Option<(&Sym, &Sym)>,
+    param_syms: &BTreeMap<u32, Sym>,
+) -> Option<TemplateMaps> {
     let mut int_sub = BTreeMap::new();
     let mut bool_sub = BTreeMap::new();
     let mut str_sub = BTreeMap::new();
@@ -2567,6 +2588,25 @@ fn build_template_maps(
         &mut str_sub,
         &mut sym_sub,
     )?;
+    if let Some(condition) = condition {
+        let condition_sym = Sym::Bool(condition.clone());
+        add_template_path_maps(
+            &condition_sym,
+            &list_bases,
+            &mut int_sub,
+            &mut bool_sub,
+            &mut str_sub,
+        )?;
+        add_derived_path_maps(&condition_sym, &mut int_sub, &mut bool_sub, &mut str_sub)?;
+        add_literal_path_maps(
+            &condition_sym,
+            &literal_bases,
+            &mut int_sub,
+            &mut bool_sub,
+            &mut str_sub,
+            &mut sym_sub,
+        )?;
+    }
     Some(TemplateMaps {
         int_sub,
         bool_sub,
@@ -3963,7 +4003,12 @@ fn instantiate_mut_ref_cases(
     let mut staged_bounds = Vec::new();
     let mut instantiated = Vec::with_capacity(cases.len());
     for case in cases {
-        let maps = build_template_maps(&case.template, Some((initial, caller)), param_syms)?;
+        let maps = build_condition_template_maps(
+            &case.template,
+            &case.condition,
+            Some((initial, caller)),
+            param_syms,
+        )?;
         let condition = instantiate_bf_strict(&case.condition, &maps.int_sub, &maps.bool_sub)?;
         let vars_before = fresh.symbolic_vars.len();
         let offsets_before = fresh.tainted_list_offsets.len();
@@ -4012,7 +4057,8 @@ fn instantiate_return_cases(
     }
     let result = fresh.fresh_for_shape(summary.ret_shape.as_ref()?)?;
     for case in &summary.ret_cases {
-        let maps = build_template_maps(&case.template, None, param_syms)?;
+        let maps =
+            build_condition_template_maps(&case.template, &case.condition, None, param_syms)?;
         let condition = instantiate_bf_strict(&case.condition, &maps.int_sub, &maps.bool_sub)?;
         let value = instantiate_value_template(&case.template, param_syms, bounds, fresh, context)?;
         conditional_symbol_equal(&result, &value, &condition, bounds, fresh)?;
@@ -8574,7 +8620,9 @@ fn analyze_function<'a>(
                 valid = false;
                 break;
             };
-            let Some(maps) = build_template_maps(template, None, &param_syms) else {
+            let Some(maps) =
+                build_condition_template_maps(template, &state.path, None, &param_syms)
+            else {
                 valid = false;
                 break;
             };
@@ -8632,9 +8680,12 @@ fn analyze_function<'a>(
                     valid = false;
                     break;
                 };
-                let Some(maps) =
-                    build_template_maps(template, Some((initial, initial)), &effect_param_syms)
-                else {
+                let Some(maps) = build_condition_template_maps(
+                    template,
+                    &state.path,
+                    Some((initial, initial)),
+                    &effect_param_syms,
+                ) else {
                     valid = false;
                     break;
                 };
@@ -12487,6 +12538,28 @@ def main():
     }
 
     #[test]
+    fn models_struct_field_branch_conditions_in_summaries() {
+        let report = report_for(
+            "import prelude\n\nstruct Point:\n    x: Int\n    on: Bool\n\ndef bump_if_less(x: mut ref Int, p: Point):\n    if x < p.x:\n        x = p.x\n\ndef post_bump_less(p: Point, x: Int) -> Int:\n    requires x < p.x\n    ensures result == p.x\n    y = x\n    bump_if_less(y, p)\n    return y\n\ndef post_bump_less_wrong(p: Point, x: Int) -> Int:\n    ensures result == x\n    y = x\n    bump_if_less(y, p)\n    return y\n\ndef flip_if_on(flag: mut ref Bool, p: Point):\n    if p.on:\n        flag = not flag\n\ndef post_flip_on(p: Point, f: Bool) -> Bool:\n    requires p.on == True\n    ensures result != f\n    g = f\n    flip_if_on(g, p)\n    return g\n\ndef bump_if_list(x: mut ref Int, xs: List[Int]):\n    if xs[0] > 0:\n        x = x + 1\n\ndef post_literal_list(x: Int) -> Int:\n    ensures result == x + 1\n    xs = [1, 2]\n    y = x\n    bump_if_list(y, xs)\n    return y\n\ndef min_point(p: Point, q: Point) -> Point:\n    if p.x < q.x:\n        return p\n    return q\n\ndef use_min_point(p: Point, q: Point) -> Int:\n    ensures result == min(p.x, q.x)\n    r = min_point(p, q)\n    return r.x\n\ndef main():\n    return\n",
+        );
+        for function in [
+            "post_bump_less",
+            "post_flip_on",
+            "post_literal_list",
+            "use_min_point",
+        ] {
+            assert_eq!(
+                clause(&report, function).verdict,
+                Verdict::Proved,
+                "{function} should prove"
+            );
+        }
+        let wrong = clause(&report, "post_bump_less_wrong");
+        assert_eq!(wrong.verdict, Verdict::Failed);
+        assert_eq!(wrong.provenance.rules, vec![ProofRule::LinearIntBoolSolver]);
+    }
+
+    #[test]
     fn models_reverse_operator_calls_through_summaries() {
         let report = report_for(
             "struct Wrap:\n    v: Int\n\ndef Wrap.op_radd(self: Wrap, left: Int) -> Int:\n    return self.v + left\n\ndef Wrap.op_rmul(self: Wrap, left: Int) -> Int:\n    if left > 0:\n        return self.v * left\n    return 0\n\ndef add_reverse(w: Wrap) -> Int:\n    ensures result == w.v + 1\n    return 1 + w\n\ndef literal_reverse() -> Int:\n    ensures result == 2\n    return 1 + Wrap(1)\n\ndef wrong_reverse(w: Wrap) -> Int:\n    ensures result == w.v + 2\n    return 1 + w\n\ndef branching_reverse(w: Wrap) -> Int:\n    ensures result >= 0\n    return 2 * w\n\ndef main():\n    return\n",
@@ -12542,10 +12615,10 @@ def main():
             "modeled short-circuit results expose genuine failures"
         );
         let branching = clause(&report, "forward_branching");
-        assert_eq!(branching.verdict, Verdict::Unknown);
+        assert_eq!(branching.verdict, Verdict::Failed);
         assert_eq!(
-            branching.provenance.unknown_causes,
-            vec![UnknownCause::OutOfFragment]
+            branching.provenance.rules,
+            vec![ProofRule::LinearIntBoolSolver]
         );
         let contract = clause(&report, "odd_contract");
         assert_eq!(

@@ -10926,3 +10926,52 @@ Solution implemented in the driver/compiler:
   `git diff --check`, `octo-dev audit`, `octo-dev counts --check`,
   `octo-dev refresh --check`, `cargo test --workspace`, and
   `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).
+
+## D235 — Proof-lite branch-summary path conditions over struct fields — 2026-12-27 — accepted
+
+- **Slice scope:** Epic 9 S4 continuation following D234. Branch-summary path
+  conditions for both D233 return cases and D234 `mut ref` effect cases now
+  resolve struct-field paths and literal parameter paths of any parameter, not
+  only paths present in the return/effect template. This lets branching pure
+  helpers compare or select struct fields (`min_point(p, q)` with `p.x < q.x`)
+  and lets conditional mutations depend on fields or literal-list elements of
+  other parameters (`bump_if_less(x, p.x)`, `xs[0] > 0`). Opaque or
+  non-marshallable conditions and tainted/internal templates keep their
+  existing tainted fallbacks. No CLI, report-format, language, runtime, or
+  codegen change.
+- **Semantics and soundness:** `build_summary_maps` now accepts an optional
+  condition alongside the template and applies `add_template_path_maps`,
+  `add_derived_path_maps`, and `add_literal_path_maps` to a `Sym::Bool`
+  wrapper of the condition after the template, using the same parameter and
+  initial-caller path bases. `build_condition_template_maps` exposes this for
+  return-case capture/instantiation and `mut ref` effect-case capture/
+  instantiation; `instantiate_bf_strict` still rejects unmapped internal or
+  opaque variables, and value/effect templates remain strictly validated for
+  taint. Only path-variable mappings are added, so condition substitutions are
+  exactly the existing parameter substitutions rather than new facts.
+- **Implementation:** `crates/compiler/src/prove.rs` adds
+  `build_summary_maps`/`build_condition_template_maps` and routes D233 and D234
+  condition validation/instantiation through them.
+- **Tests:** new compiler unit test
+  `models_struct_field_branch_conditions_in_summaries`; new prove fixture
+  `struct_field_branch_conditions` (4 proved, 1 failed, 0 unknown). Updated
+  stronger verdicts in unit test
+  `models_short_circuit_operator_calls_through_summaries` (`forward_branching`
+  now `failed`), and prove fixtures `compound_fallback_unknown`
+  (`add_pair` now `failed`), `forward_boolean_short_circuit_unknown`,
+  `operator_boolean_unknown`, `operator_reverse_boolean_unknown`, and
+  `operator_unknown` (`combine`/`add_unknown` now `failed`), and
+  `reverse_inplace_unknown` (`add_acc` now `proved`). Derived counts: 239
+  compiler unit tests, 183 UI cases, 59 run cases, 73 oracle cases, 41 trace
+  cases, 219 prove cases, 32 wasm C exports.
+- **Canonical docs:** `docs/design.md` records branch-condition parameter-path
+  resolution for D233/D235 and D234/D235; `docs/forward-design.md` updates Epic
+  9 current state, S4 staging, and recorded gaps; `docs/plan.md` adds the D235
+  milestone row and range; `docs/handover.md` updates current state, suite
+  version, proof-lite pitfalls, next-slice wording, and counts block;
+  `AGENTS.md` records the invariant/status; `README.md` updates the decision
+  range; `crates/devtool/tests/devtool.rs` updates count expectations.
+- **Verification (measured 2026-12-27):** `cargo fmt --all -- --check`,
+  `git diff --check`, `octo-dev audit`, `octo-dev counts --check`,
+  `octo-dev refresh --check`, `cargo test --workspace`, and
+  `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).

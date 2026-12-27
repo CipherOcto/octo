@@ -1,0 +1,6 @@
+post_bump_less: ensures `result == p.x`: proved
+post_bump_less_wrong: ensures `result == x`: failed
+post_flip_on: ensures `result != f`: proved
+post_literal_list: ensures `result == x + 1`: proved
+use_min_point: ensures `result == min(p.x, q.x)`: proved
+summary: 4 proved, 1 failed, 0 unknown

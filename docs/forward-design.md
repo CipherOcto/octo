@@ -965,7 +965,8 @@ known-variant enum lists, known-origin string lists, recursively uniform
 literal-backed nested lists, direct symbolic-index writes into literal-backed
 lists, and nested symbolic-index writes into literal-backed nested lists
 (D226/D227/D228/D229/D230/D231/D232), branching pure return-expression case
-summaries (D233), branching `mut ref` effect case summaries (D234),
+summaries (D233), branching `mut ref` effect case summaries (D234), and
+branch-summary path conditions over struct/parameter fields (D235),
 intra-program proved value-call
 summaries (D143), immutable-ref/return-`None`/statement-call summaries
 (D144), deterministic repeated-match enum payload reuse keyed by
@@ -1002,7 +1003,9 @@ value_i` facts, keeping opaque conditions and internal/tainted values on the
 tainted arbitrary fallback (D233), branching `mut ref` effect cases with
 parameter-only path conditions and conditional final-value facts, keeping
 opaque conditions, tainted/internal templates, and unsupported final shapes on
-the tainted havoc fallback (D234), and a conservative tainted-havoc
+the tainted havoc fallback (D234), branch-summary path conditions resolving
+struct-field and literal parameter paths through shared parameter mappings
+(D235), and a conservative tainted-havoc
 fallback for unknown or uninstantiable `mut ref` effects that proves clauses
 independent of the mutated value while dependent clauses stay `unknown`
 (D168), and path-backed havocked list identities preserving constant-index
@@ -1272,6 +1275,9 @@ is optional and cannot hide diagnostics. Every new fragment rule needs:
   transferring conditional final-value facts (including struct fields and
   literal list/string replacements), while opaque conditions, tainted/internal
   templates, and unsupported final shapes keep the D168 tainted-havoc fallback.
+  D235 maps branch-summary path conditions through the same parameter/struct-
+  field/literal-list path substitutions as their templates for D233/D234
+  cases, while unmapped or opaque condition variables still reject the case.
   Remaining
   deeper-place/write precision stays open. Exit: new positive/negative prove
   fixtures, interpreter/native trap parity, no regressions in existing

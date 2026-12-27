@@ -105,7 +105,8 @@ string literal symbolic list reads (D229), and nested literal list symbolic
 reads (D230), literal-backed symbolic list index writes (D231), and nested
 literal-backed symbolic list index writes (D232), branching pure
 return-expression summaries (D233), and branching `mut ref` effect summaries
-(D234).
+(D234), and branch-summary path conditions over struct/parameter fields
+(D235).
 
 The canonical pipeline is:
 
@@ -119,7 +120,7 @@ source(s) + imports/prelude (+ extern "C" declarations / export "C" defs)
 typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
 ```
 
-Measured on the current host (2026-12-27, current D234 suite):
+Measured on the current host (2026-12-27, current D235 suite):
 `cargo test --workspace` passes, `cargo fmt --all -- --check` is clean,
 `octo-dev audit`, `counts --check`, and `refresh --check` are clean, and the
 Clang matrix is green on Clang 19.1.7, 20.1.8, and 23.1.9 (see
@@ -139,12 +140,12 @@ the block by hand. `octo-dev audit` fails when it is stale.
 <!-- octo-dev counts begin -->
 | fact | count |
 |---|---|
-| compiler unit tests | 238 |
+| compiler unit tests | 239 |
 | UI cases | 183 |
 | run cases | 59 |
 | oracle cases | 73 |
 | trace cases | 41 |
-| prove cases | 218 |
+| prove cases | 219 |
 | wasm C exports | 32 |
 <!-- octo-dev counts end -->
 
@@ -575,7 +576,11 @@ are recorded in `docs/benchmarks.md`; matrix details are in
   list/string replacements, and operator calls); opaque conditions,
   tainted/internal templates, and unsupported final shapes keep the D168
   tainted havoc fallback, and branching string effects add opaque content
-  predicates so content-dependent counterexamples stay `unknown`.
+  predicates so content-dependent counterexamples stay `unknown`. D235 maps
+  branch-summary path conditions through the same parameter/struct-field/
+  literal-list path substitutions as their templates, so D233/D234 conditions
+  may reference fields or literal elements of any parameter while opaque or
+  non-marshallable condition variables still reject the case.
   Do not claim a failure from the parameter-list abstraction. D142 models symbolic list-element writes only on a pristine
   parameter-backed list (no constant/other symbolic writes) or as updates to
   the same already-tracked symbolic key, adding the same non-trapping bounds;
@@ -1147,13 +1152,13 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
 
 ## Immediate next slice
 
-D234 is the latest recorded slice (proof-lite branching `mut ref` effect
-summaries); no further implementation slice is active. Choose the
+D235 is the latest recorded slice (proof-lite branch-summary path conditions
+over struct/parameter fields); no further implementation slice is active. Choose the
 next slice from the forward roadmap in `docs/plan.md`, using the researched
 staging and acceptance criteria in `docs/forward-design.md` as design input
 (for example remaining proof-lite enum/discriminant or interface-backed
 summaries, CFG dataflow-consumer migration or closures in Epic 8, or another
-gated epic), record a new decision (D235+) covering syntax/semantics, tests,
+gated epic), record a new decision (D236+) covering syntax/semantics, tests,
 and measurements before implementation, then update the affected canonical
 documents and run the full gate. Keep deferred
 lists and per-decision rationale in `docs/plan.md` and `docs/decisions.md`; do

@@ -338,8 +338,9 @@ here.
 | Post-M4 | Proof-lite literal-backed nested symbolic list index writes | D232 |
 | Post-M4 | Proof-lite branching pure return-expression summaries | D233 |
 | Post-M4 | Proof-lite branching `mut ref` effect summaries | D234 |
+| Post-M4 | Proof-lite branch-summary path conditions over struct fields | D235 |
 
-## Future goals — direction and roadmap (D106–D234)
+## Future goals — direction and roadmap (D106–D235)
 
 Current state and D106 guardrails are recorded in `docs/decisions.md` D106;
 the post-M4 direction review is D107; external surveys and LLVM backend
@@ -447,7 +448,9 @@ semantics, tests, and measurements.
      internal/tainted return values as tainted fallbacks; D234 adds branching
      `mut ref` effect cases with parameter-only path conditions and conditional
      final-value facts, keeping opaque conditions, tainted/internal templates,
-     and unsupported final shapes on the D168 tainted havoc fallback;
+     and unsupported final shapes on the D168 tainted havoc fallback; D235
+     resolves branch-summary path conditions through parameter/struct-field/
+     literal parameter-path substitutions alongside their templates;
      interface-driven cross-module linking and globs remain
      deferred.
 3. **User-defined generics and monomorphization (D106; first slice

@@ -1,0 +1,57 @@
+import prelude
+
+struct Point:
+    x: Int
+    on: Bool
+
+def bump_if_less(x: mut ref Int, p: Point):
+    if x < p.x:
+        x = p.x
+
+def post_bump_less(p: Point, x: Int) -> Int:
+    requires x < p.x
+    ensures result == p.x
+    y = x
+    bump_if_less(y, p)
+    return y
+
+def post_bump_less_wrong(p: Point, x: Int) -> Int:
+    ensures result == x
+    y = x
+    bump_if_less(y, p)
+    return y
+
+def flip_if_on(flag: mut ref Bool, p: Point):
+    if p.on:
+        flag = not flag
+
+def post_flip_on(p: Point, f: Bool) -> Bool:
+    requires p.on == True
+    ensures result != f
+    g = f
+    flip_if_on(g, p)
+    return g
+
+def bump_if_list(x: mut ref Int, xs: List[Int]):
+    if xs[0] > 0:
+        x = x + 1
+
+def post_literal_list(x: Int) -> Int:
+    ensures result == x + 1
+    xs = [1, 2]
+    y = x
+    bump_if_list(y, xs)
+    return y
+
+def min_point(p: Point, q: Point) -> Point:
+    if p.x < q.x:
+        return p
+    return q
+
+def use_min_point(p: Point, q: Point) -> Int:
+    ensures result == min(p.x, q.x)
+    r = min_point(p, q)
+    return r.x
+
+def main():
+    print(use_min_point(Point(1, True), Point(2, False)))

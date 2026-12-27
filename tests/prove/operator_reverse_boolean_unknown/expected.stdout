@@ -1,2 +1,2 @@
-combine: ensures `result == true`: unknown
-summary: 0 proved, 0 failed, 1 unknown
+combine: ensures `result == true`: failed
+summary: 0 proved, 1 failed, 0 unknown

@@ -1,0 +1,62 @@
+struct Holder:
+    p: (Int, Bool)
+
+def holder_field(h: Holder) -> Int:
+    ensures result == h.p.0
+    return h.p.0
+
+def list_tuple(xs: List[(Int, Int)]) -> Int:
+    ensures result == xs[0].0
+    return xs[0].0
+
+def absish(p: (Int, Bool)) -> Int:
+    ensures result >= 0
+    match p:
+        case (x, True):
+            return x - x
+        case (x, False):
+            return 0 - x + x
+
+def zero() -> Int:
+    ensures result == 0
+    p = (3, True)
+    match p:
+        case (x, True):
+            return x - x
+        case (x, False):
+            return x - x
+
+def field_fact(p: (Int, Int)) -> Int:
+    ensures result == p.0 + p.1
+    return p.0 + p.1
+
+def literal_equal() -> Bool:
+    ensures result == True
+    p = (4, "a" + "")
+    return p.0 == 4
+
+def destructure_fields(p: (Int, Bool)) -> Bool:
+    ensures result == True
+    (a, b) = p
+    return a == p.0 and b == p.1
+
+def nested(p: ((Int, Bool), Bool)) -> Bool:
+    ensures result == True
+    match p:
+        case ((x, True), True):
+            return x == x
+        case ((x, False), False):
+            return x == x
+        case _:
+            return True
+
+def make_pair(x: Int) -> (Int, Int):
+    return (x, x + 1)
+
+def use_make(x: Int) -> Int:
+    ensures result == x + 1
+    p = make_pair(x)
+    return p.1
+
+def main():
+    return

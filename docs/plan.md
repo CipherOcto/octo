@@ -311,8 +311,9 @@ here.
 | Post-M4 | Rebrand language and tooling as Octo 🐙 | D205 |
 | Post-M4 | Parenthesized tuple destructuring statements | D206 |
 | Post-M4 | Tuple match patterns and pattern-matrix exhaustiveness | D207 |
+| Post-M4 | Proof-lite structural tuple modeling | D208 |
 
-## Future goals — direction and roadmap (D106–D207)
+## Future goals — direction and roadmap (D106–D208)
 
 Current state and D106 guardrails are recorded in `docs/decisions.md` D106;
 the post-M4 direction review is D107; external surveys and LLVM backend

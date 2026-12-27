@@ -657,6 +657,11 @@ def main():
   `xs[0].deep[0][0]`, `List[List[Struct]]` fields, and four-step struct
   chains are modeled for reads and constant-index parameter-list places
   (writes, compound, swap/parallel, D063/D065/D069/D070/D072/D073/D075).
+  Structural tuples (D208) use the same symbolic field/path representation for
+  tuple parameters, literals, numeric fields, nested tuple/struct/list shapes,
+  destructuring bindings, tuple return summaries, and D207 tuple match guards,
+  while tuple elements outside the modeled fragment (such as vectors) keep
+  dependent clauses honestly `unknown`.
   Modeled list/string lengths live in a tagged variable namespace with
   `len >= 0` enforced by the solver for parameter, fresh/havoc, and
   deterministic element/field lengths (D067/D068). On non-trapping

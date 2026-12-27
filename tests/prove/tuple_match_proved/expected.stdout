@@ -1,0 +1,10 @@
+holder_field: ensures `result == h.p.0`: proved
+list_tuple: ensures `result == xs[0].0`: proved
+absish: ensures `result >= 0`: proved
+zero: ensures `result == 0`: proved
+field_fact: ensures `result == p.0 + p.1`: proved
+literal_equal: ensures `result == true`: proved
+destructure_fields: ensures `result == true`: proved
+nested: ensures `result == true`: proved
+use_make: ensures `result == x + 1`: proved
+summary: 9 proved, 0 failed, 0 unknown

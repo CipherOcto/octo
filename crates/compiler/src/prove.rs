@@ -1717,13 +1717,21 @@ fn eval_expr(
             }))
         }
         ExprKind::TupleLit(items) => {
+            let mut values = Vec::with_capacity(items.len());
             for item in items {
                 let sym = eval_expr(item, env, bounds, fresh, context);
                 if sym.is_none() && expr_may_mutate_locals(item, &fresh.mut_ref_sites) {
                     return None;
                 }
+                values.push(sym);
             }
-            None
+            let suffix = suffix_mutated_locals(items, &fresh.mut_ref_sites);
+            for (index, item) in items.iter().enumerate() {
+                if let Some(sym) = values[index].clone() {
+                    values[index] = Some(refresh_deferred_local(item, &suffix[index], env, sym)?);
+                }
+            }
+            Some(Sym::Struct(StructVal { fields: values }))
         }
         ExprKind::Unary { op, expr } => {
             let inner = eval_expr(expr, env, bounds, fresh, context)?;
@@ -4064,6 +4072,16 @@ fn field_shape(ty: &Ty, defs: TypeDefs<'_>, path_budget: usize) -> Option<FieldS
                 .collect::<Option<Vec<_>>>()?;
             Some(FieldShape::Struct(fields))
         }
+        Ty::Tuple(elems) => {
+            if path_budget == 0 {
+                return None;
+            }
+            let fields = elems
+                .iter()
+                .map(|elem| field_shape(elem, defs, path_budget - 1))
+                .collect::<Option<Vec<_>>>()?;
+            Some(FieldShape::Struct(fields))
+        }
         _ => None,
     }
 }
@@ -4133,6 +4151,18 @@ fn deterministic_param_sym(
                 let step = PathStep::Field(u32::try_from(index).ok()?);
                 let child = path_append(path, step)?;
                 fields.push(deterministic_param_sym(&field.ty, child, defs, budget - 1));
+            }
+            Some(Sym::Struct(StructVal { fields }))
+        }
+        Ty::Tuple(elems) => {
+            if budget == 0 {
+                return None;
+            }
+            let mut fields = Vec::with_capacity(elems.len());
+            for (index, elem) in elems.iter().enumerate() {
+                let step = PathStep::Field(u32::try_from(index).ok()?);
+                let child = path_append(path, step)?;
+                fields.push(deterministic_param_sym(elem, child, defs, budget - 1));
             }
             Some(Sym::Struct(StructVal { fields }))
         }
@@ -5494,6 +5524,13 @@ impl<'a> ExecCtx<'a> {
                 }
                 Some(Sym::Struct(StructVal { fields }))
             }
+            Ty::Tuple(elems) => {
+                let mut fields = Vec::with_capacity(elems.len());
+                for elem in elems {
+                    fields.push(self.fresh_for_ty(elem));
+                }
+                Some(Sym::Struct(StructVal { fields }))
+            }
             _ => None,
         }
     }
@@ -6114,19 +6151,59 @@ impl<'a> ExecCtx<'a> {
                     let mut bounds = Vec::new();
                     let context =
                         bf_and(vec![self.requires_assumptions.clone(), state.path.clone()]);
-                    let _ = eval_expr(
+                    let root = eval_expr(
                         value,
                         &mut state.env,
                         &mut bounds,
                         &mut self.fresh,
                         Some(&context),
                     );
+                    let Some(root) = root else {
+                        for target in targets {
+                            if let Some(local) = target.local {
+                                state.env.remove(&(local as u32));
+                            }
+                        }
+                        normal.push(state.unknown());
+                        continue;
+                    };
+                    apply_bounds(&mut state, bounds);
+                    let mut extracted = Vec::new();
+                    let mut complete = true;
                     for target in targets {
-                        if let Some(local) = target.local {
-                            state.env.remove(&(local as u32));
+                        let Some(local) = target.local else {
+                            continue;
+                        };
+                        let mut current = Some(root.clone());
+                        for &index in &target.path {
+                            current = current.and_then(|sym| match sym {
+                                Sym::Struct(container) => {
+                                    container.fields.get(index).cloned().flatten()
+                                }
+                                _ => None,
+                            });
+                        }
+                        match current {
+                            Some(sym) => extracted.push((local, sym)),
+                            None => {
+                                complete = false;
+                                break;
+                            }
                         }
                     }
-                    normal.push(state.unknown());
+                    if complete {
+                        for (local, sym) in extracted {
+                            state.env.insert(local as u32, sym);
+                        }
+                        normal.push(state);
+                    } else {
+                        for target in targets {
+                            if let Some(local) = target.local {
+                                state.env.remove(&(local as u32));
+                            }
+                        }
+                        normal.push(state.unknown());
+                    }
                 }
                 Flow {
                     normal,
@@ -7365,7 +7442,7 @@ fn analyze_function<'a>(
                     }),
                 );
             }
-            Ty::Struct(_) => {
+            Ty::Struct(_) | Ty::Tuple(_) => {
                 let ty = local.ty.clone();
                 let deterministic = (param as u32)
                     .checked_add(STRUCT_PARAM_BASE)
@@ -7662,7 +7739,7 @@ fn identity_param_syms(function: &Function, defs: TypeDefs<'_>) -> BTreeMap<u32,
                     }),
                 );
             }
-            Ty::Struct(_) => {
+            Ty::Struct(_) | Ty::Tuple(_) => {
                 let ty = local.ty.clone();
                 let deterministic = (param as u32)
                     .checked_add(STRUCT_PARAM_BASE)
@@ -11191,6 +11268,34 @@ def main():
         assert_eq!(
             flow.normal[0].unknown_causes,
             vec![UnknownCause::StepBudget]
+        );
+    }
+    #[test]
+    fn models_tuple_literals_fields_destructuring_and_match_refinement() {
+        let report = report_for(
+            "struct Holder:\n    p: (Int, Bool)\n\ndef holder_field(h: Holder) -> Int:\n    ensures result == h.p.0\n    return h.p.0\n\ndef list_tuple(xs: List[(Int, Int)]) -> Int:\n    ensures result == xs[0].0\n    return xs[0].0\n\ndef absish(p: (Int, Bool)) -> Int:\n    ensures result >= 0\n    match p:\n        case (x, True):\n            return x - x\n        case (x, False):\n            return 0 - x + x\n\ndef zero() -> Int:\n    ensures result == 0\n    p = (3, True)\n    match p:\n        case (x, True):\n            return x - x\n        case (x, False):\n            return x - x\n\ndef field_fact(p: (Int, Int)) -> Int:\n    ensures result == p.0 + p.1\n    return p.0 + p.1\n\ndef destructure_fields(p: (Int, Bool)) -> Bool:\n    ensures result == True\n    (a, b) = p\n    return a == p.0 and b == p.1\n\ndef nested(p: ((Int, Bool), Bool)) -> Bool:\n    ensures result == True\n    match p:\n        case ((x, True), True):\n            return x == x\n        case ((x, False), False):\n            return x == x\n        case _:\n            return True\n\ndef make_pair(x: Int) -> (Int, Int):\n    return (x, x + 1)\n\ndef use_make(x: Int) -> Int:\n    ensures result == x + 1\n    p = make_pair(x)\n    return p.1\n\ndef unmodeled(p: (Vector[Int, 2], Bool)) -> Int:\n    ensures result == 1\n    match p:\n        case (v, True):\n            return 1\n        case (_, False):\n            return 1\n\ndef main():\n    return\n",
+        );
+        for function in [
+            "holder_field",
+            "list_tuple",
+            "absish",
+            "zero",
+            "field_fact",
+            "destructure_fields",
+            "nested",
+            "use_make",
+        ] {
+            assert_eq!(
+                clause(&report, function).verdict,
+                Verdict::Proved,
+                "{function} should prove"
+            );
+        }
+        let clause = clause(&report, "unmodeled");
+        assert_eq!(clause.verdict, Verdict::Unknown);
+        assert_eq!(
+            clause.provenance.unknown_causes,
+            vec![UnknownCause::OutOfFragment]
         );
     }
 }

@@ -9785,3 +9785,45 @@ Solution implemented in the driver/compiler:
   `git diff --check`, `octo-dev audit`, `octo-dev counts --check`,
   `octo-dev refresh --check`, `cargo test --workspace`, and
   `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).
+
+
+## D208 — Proof-lite structural tuple modeling — 2026-12-27 — accepted
+
+- **Slice scope:** proof-lite precision slice following D204/D206/D207.
+  Structural tuples become modeled values in the existing symbolic field
+  machinery: tuple parameters, tuple literals, nested tuple/struct/list field
+  shapes, numeric field reads, tuple destructuring bindings, tuple return
+  templates/summaries, and tuple matches lowered by D207 evaluate using the
+  same `Sym::Struct` field representation and deterministic path symbols as
+  user structs. Tuple elements whose types stay outside the proof fragment
+  (for example vectors) still make dependent paths honestly `unknown`.
+- **Implementation and semantics:** `crates/compiler/src/prove.rs` reuses
+  `Sym::Struct`/`FieldShape::Struct` for `Ty::Tuple`, adds tuple branches to
+  `field_shape`, `deterministic_param_sym`, `fresh_for_ty`, parameter
+  initialization, identity parameter symbols, and evaluates `TupleLit`
+  through the struct-field refresh/side-effect rules. `Stmt::Destructure`
+  now evaluates the RHS once, extracts each bound target path from modeled
+  tuple fields (whole-tuple binding for empty paths), binds destination
+  locals, and reports `unknown` after removing bound locals when the RHS or a
+  bound path is out of fragment. No language syntax, MIR, interpreter, LLVM,
+  or summary-format change is introduced; unmodeled tuple cases keep
+  deterministic `UnknownCause::OutOfFragment` reporting.
+- **Tests:** prove.rs unit test
+  `models_tuple_literals_fields_destructuring_and_match_refinement`; fixtures
+  `tests/prove/tuple_match_proved` (parameter, literal, nested tuple, field,
+  destructuring, match, summary, struct/list nesting), updated
+  `tests/prove/tuple_match_unknown`, and updated
+  `tests/prove/tuple_destructure_unknown` (out-of-fragment vector tuple
+  elements keep the clause honestly unknown).
+  Derived counts: 211 compiler unit tests, 178 UI cases, 55 run cases, 69
+  oracle cases, 41 trace cases, 201 prove cases, 32 wasm C exports.
+- **Canonical docs:** `docs/design.md` records tuple proof-lite modeling;
+  `docs/forward-design.md` updates Epic 9 current state/staging;
+  `docs/plan.md` adds the D208 milestone row and range; `docs/handover.md`
+  updates current state, suite version, pitfalls, and next-slice wording;
+  `AGENTS.md` records the invariant/status; `README.md` updates the decision
+  range; `crates/devtool/tests/devtool.rs` updates count expectations.
+- **Verification (measured 2026-12-27):** `cargo fmt --all -- --check`,
+  `git diff --check`, `octo-dev audit`, `octo-dev counts --check`,
+  `octo-dev refresh --check`, `cargo test --workspace`, and
+  `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).

@@ -1,10 +1,10 @@
-def absish(p: (Int, Bool)) -> Int:
-    ensures result >= 0
+def unmodeled(p: (Vector[Int, 2], Bool)) -> Int:
+    ensures result == 1
     match p:
-        case (x, True):
-            return x - x
-        case (x, False):
-            return 0 - x + x
+        case (v, True):
+            return 1
+        case (_, False):
+            return 1
 
 def main():
-    print(absish((3, True)))
+    return

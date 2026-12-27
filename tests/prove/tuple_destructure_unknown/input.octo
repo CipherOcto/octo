@@ -1,7 +1,7 @@
-def tally(x: Int, y: Int) -> Int:
-    ensures result == x + y
-    (a, b) = (x, y)
-    return a + b
+def tally(x: Int, v: Vector[Int, 2]) -> Int:
+    ensures result == x + 1
+    (a, b) = (x, v)
+    return x + 1
 
 def main():
-    print(tally(1, 2))
+    print(tally(1, [1, 2]))

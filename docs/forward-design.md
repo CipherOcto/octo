@@ -982,8 +982,10 @@ expression and operator summary calls (D198), context-proven sign and
 magnitude bounds for variable divisors (D199), context-proven sign/lower
 bounds for nonlinear multiplication (D200), exact small-dividend
 division/remainder identities (D201), nonzero-divisor remainder bounds with
-context-proven nonzero divisors (D202), and context-proven zero-dividend
-exact identities (D203).
+context-proven nonzero divisors (D202), context-proven zero-dividend
+exact identities (D203), and structural tuple parameter/literal/field/nested
+modeling with destructuring bindings, tuple return summaries, and D207 tuple
+match guards (D208).
 Recorded gaps
 include conflicting aliasable symbolic list keys, further symbolic-write
 composition, deeper paths, unknown-sign or zero
@@ -1129,7 +1131,10 @@ is optional and cannot hide diagnostics. Every new fragment rule needs:
   divisor sign and `|x| < |d|`; D202 bounds remainders from dividend sign and
   `|r| <= |x|` when the context proves a nonzero divisor without its sign;
   D203 returns exact `0` for `/`/`%` on context-zero dividends with proven
-  nonzero divisors regardless of divisor sign;
+  nonzero divisors regardless of divisor sign; D208 models structural tuples
+  (parameters, literals, fields, nested shapes, destructuring bindings, and
+  tuple matches) through the shared symbolic field/path machinery while
+  out-of-fragment elements stay unknown;
   D141 adds bounded
   symbolic list-index reads with non-trapping bounds, alias keys, and
   tainted-counterexample fallback; D142 adds exact symbolic list-element

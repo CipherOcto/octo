@@ -1,2 +1,2 @@
-tally: ensures `result == x + y`: unknown
+tally: ensures `result == x + 1`: unknown
 summary: 0 proved, 0 failed, 1 unknown

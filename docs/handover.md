@@ -84,8 +84,9 @@ identities (D201), nonzero-divisor remainder bounds (D202), zero-dividend
 division/remainder identities (D203), structural tuple types/literals with numeric field places
 (D204), the Octo 🐙 rebrand (`octo` CLI/tooling, `.octo` sources,
 `octo_*` runtime/IR symbols, and `octo.toml` manifests, D205), and
-parenthesized tuple destructuring statements (D206), and tuple match patterns
-with pattern-matrix reachability/exhaustiveness (D207).
+parenthesized tuple destructuring statements (D206), tuple match patterns
+with pattern-matrix reachability/exhaustiveness (D207), and proof-lite
+structural tuple modeling (D208).
 
 The canonical pipeline is:
 
@@ -99,7 +100,7 @@ source(s) + imports/prelude (+ extern "C" declarations / export "C" defs)
 typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
 ```
 
-Measured on the current host (2026-12-27, current D207 suite):
+Measured on the current host (2026-12-27, current D208 suite):
 `cargo test --workspace` passes, `cargo fmt --all -- --check` is clean,
 `octo-dev audit`, `counts --check`, and `refresh --check` are clean, and the
 Clang matrix is green on Clang 19.1.7, 20.1.8, and 23.1.9 (see
@@ -119,12 +120,12 @@ the block by hand. `octo-dev audit` fails when it is stale.
 <!-- octo-dev counts begin -->
 | fact | count |
 |---|---|
-| compiler unit tests | 210 |
+| compiler unit tests | 211 |
 | UI cases | 178 |
 | run cases | 55 |
 | oracle cases | 69 |
 | trace cases | 41 |
-| prove cases | 200 |
+| prove cases | 201 |
 | wasm C exports | 32 |
 <!-- octo-dev counts end -->
 
@@ -174,10 +175,13 @@ are recorded in `docs/benchmarks.md`; matrix details are in
   Partial moves out of place chains, tuple equality/ordering, `print`/`len`,
   tuple `ref` elements, tuple/pattern parameter or `let` syntax, or-patterns,
   guards, reference patterns, mixed enum/tuple nested patterns, and tuple
-  const/ABI/extern/export forms remain rejected. Tuple literals,
-  destructuring, and tuple matches evaluate side effects in proof-lite and
-  then report `unknown`; keep tuple IR keys/helpers deterministic if extending
-  the slice.
+  const/ABI/extern/export forms remain rejected. Proof-lite (D208) models
+  structural tuples through the shared symbolic field/path machinery
+  (parameters, literals, numeric fields, nested tuple/struct/list shapes,
+  destructuring bindings, tuple return summaries, and D207 tuple match
+  guards), while tuple elements outside the fragment (vectors) stay
+  `unknown`; keep tuple IR keys/helpers deterministic if extending the
+  slice.
 - **Runtime embedding:** both runtime archives are compiled by
   `crates/compiler/build.rs` and embedded with `include_bytes!`; do not turn
   `octo-runtime` into a normal Cargo dependency (test builds unwind and use
@@ -1012,16 +1016,14 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
 
 ## Immediate next slice
 
-D207 is the latest recorded slice (tuple match patterns and pattern-matrix
-reachability/exhaustiveness); no further implementation slice is active.
-Choose the next slice from the forward roadmap in `docs/plan.md`, using the
-researched staging and acceptance criteria in `docs/forward-design.md` as
-design input (for example remaining proof-lite enum/discriminant,
-loop-invariant, symbolic-list-write, or interface-backed summaries, Epic 8
-custom indexing or closures, or another gated epic), record a new decision
-(D208+) covering syntax/semantics, tests, and measurements before
-implementation, then update the affected canonical documents and run the full
-gate. Keep deferred
+D208 is the latest recorded slice (proof-lite structural tuple modeling); no
+further implementation slice is active. Choose the next slice from the
+forward roadmap in `docs/plan.md`, using the researched staging and acceptance
+criteria in `docs/forward-design.md` as design input (for example remaining
+proof-lite enum/discriminant or interface-backed summaries, Epic 8 custom
+indexing or closures, or another gated epic), record a new decision (D209+)
+covering syntax/semantics, tests, and measurements before implementation,
+then update the affected canonical documents and run the full gate. Keep deferred
 lists and per-decision rationale in `docs/plan.md` and `docs/decisions.md`; do
 not expand this handover into a milestone archive.
 

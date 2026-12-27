@@ -11184,3 +11184,47 @@ Solution implemented in the driver/compiler:
   `git diff --check`, `octo-dev audit`, `octo-dev counts --check`,
   `octo-dev refresh --check`, `cargo test --workspace`, and
   `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).
+
+## D240 — Proof-lite nested enum payload branch conditions — 2026-12-27 — accepted
+
+- **Slice scope:** Epic 9 S4 continuation following D239. Enum payload
+  symbols in branch-summary conditions/templates now map through already
+  mapped enum symbols rather than only direct enum-parameter discriminants.
+  Matches on struct fields (`b.m`), literal list elements (`xs[0]`), and tuple
+  elements (`w.0`) now resolve payloads for `Int` payloads in return and
+  `mut ref` effect cases, while symbolic-index list matches (`xs[i]`) stay
+  `unknown`. No CLI, report-format, language, runtime, or codegen change.
+- **Semantics and soundness:** `extend_enum_payload_identity_maps` accepts
+  payload entries whose discriminant variable is mapped to an enum symbol or
+  is an identity-mapped parameter-rooted path variable. Call-site
+  `extend_enum_payload_caller_maps` resolves the caller enum symbol from the
+  condition/template map's `sym_sub` (covering direct parameters, struct/tuple
+  fields, and literal list elements) and then uses the existing D239 known
+  payload field or deterministic `Fresh::enum_payload_like` path. Unresolved
+  nested paths conservatively skip mapping so related cases keep the existing
+  `unknown` fallback.
+- **Implementation:** `crates/compiler/src/prove.rs` updates
+  `extend_enum_payload_identity_maps` and
+  `extend_enum_payload_caller_maps` to use mapped `sym_sub` enum symbols and
+  identity-mapped path discriminants; no new summary fields or syntax.
+- **Tests:** new compiler unit test
+  `models_nested_enum_payload_branch_conditions_in_summaries`; new prove
+  fixture `nested_enum_payload_branch_conditions` (10 proved, 5 failed, 1
+  unknown) covering struct-field, literal-list-element, and tuple-element
+  payload returns/effects plus the symbolic-index unknown boundary. Updated
+  D239 fixture `enum_payload_branch_conditions` and unit test
+  `models_enum_payload_branch_conditions_in_summaries` where the nested tuple
+  case now proves. Derived counts: 245 compiler unit tests, 183 UI cases, 59
+  run cases, 73 oracle cases, 41 trace cases, 224 prove cases, 32 wasm C
+  exports.
+- **Canonical docs:** `docs/design.md` records nested enum-payload mapping for
+  D233/D234/D240; `docs/forward-design.md` updates Epic 9 current state, S4
+  staging, and recorded gaps; `docs/plan.md` adds the D240 milestone row and
+  range; `docs/handover.md` updates current state, suite version, proof-lite
+  pitfalls, next-slice wording, and counts block; `AGENTS.md` records the
+  invariant/status; `README.md` updates the decision range;
+  `crates/devtool/tests/devtool.rs` updates count expectations.
+- **Verification (measured 2026-12-27):** `cargo fmt --all -- --check`,
+  `git diff --check`, `octo-dev audit`, `octo-dev counts --check`,
+  `octo-dev refresh --check`, `cargo test --workspace`, and
+  `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).

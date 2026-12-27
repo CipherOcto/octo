@@ -12,5 +12,5 @@ payload_wrong_lit: ensures `result == 99`: failed
 bump_payload_lit: ensures `result == 1`: proved
 bump_payload_other: ensures `result == 2`: proved
 bump_payload_wrong: ensures `result == 3`: failed
-nested_enum_lit: ensures `result == 1`: unknown
-summary: 10 proved, 4 failed, 1 unknown
+nested_enum_lit: ensures `result == 1`: proved
+summary: 11 proved, 4 failed, 0 unknown

@@ -2762,7 +2762,6 @@ fn build_summary_maps(
 /// so payload-derived templates and conditions are marshallable.
 fn extend_enum_payload_identity_maps(
     enum_payloads: &BTreeMap<(Lin, u32, usize), Option<Sym>>,
-    param_syms: &BTreeMap<u32, Sym>,
     maps: &mut TemplateMaps,
 ) -> Option<()> {
     for (disc, entry) in enum_payloads {
@@ -2770,13 +2769,14 @@ fn extend_enum_payload_identity_maps(
         let Some(var) = single_lin_var(&disc.0) else {
             continue;
         };
-        let Some(raw) = var.checked_sub(ENUM_DISC_BASE as LinVar) else {
-            continue;
-        };
-        let Ok(param) = u32::try_from(raw) else {
-            continue;
-        };
-        if !matches!(param_syms.get(&param), Some(Sym::Enum(_))) {
+        let mapped_enum = matches!(maps.sym_sub.get(&var), Some(Sym::Enum(_)));
+        let mapped_identity_path = var & PATH_VAR_TAG != 0
+            && maps
+                .int_sub
+                .get(&var)
+                .and_then(single_lin_var)
+                .is_some_and(|mapped| mapped == var);
+        if !mapped_enum && !mapped_identity_path {
             continue;
         }
         collect_initial_scalar_maps(
@@ -2796,7 +2796,6 @@ fn extend_enum_payload_identity_maps(
 /// `(caller discriminant, variant, index)`.
 fn extend_enum_payload_caller_maps(
     enum_payloads: &BTreeMap<(Lin, u32, usize), Option<Sym>>,
-    param_syms: &BTreeMap<u32, Sym>,
     maps: &mut TemplateMaps,
     fresh: &mut Fresh,
 ) -> Option<()> {
@@ -2805,13 +2804,7 @@ fn extend_enum_payload_caller_maps(
         let Some(var) = single_lin_var(disc) else {
             continue;
         };
-        let Some(raw) = var.checked_sub(ENUM_DISC_BASE as LinVar) else {
-            continue;
-        };
-        let Ok(param) = u32::try_from(raw) else {
-            continue;
-        };
-        let Some(Sym::Enum(caller_enum)) = param_syms.get(&param) else {
+        let Some(Sym::Enum(caller_enum)) = maps.sym_sub.get(&var).cloned() else {
             continue;
         };
         let caller_payload = match caller_enum.variant {
@@ -4353,7 +4346,7 @@ fn instantiate_mut_ref_cases(
             Some((initial, caller)),
             param_syms,
         )?;
-        extend_enum_payload_caller_maps(enum_payloads, param_syms, &mut maps, fresh)?;
+        extend_enum_payload_caller_maps(enum_payloads, &mut maps, fresh)?;
         let condition = instantiate_bf_with_fresh(
             &case.condition,
             &maps.int_sub,
@@ -4427,7 +4420,7 @@ fn instantiate_return_cases(
             None,
             param_syms,
         )?;
-        extend_enum_payload_caller_maps(&summary.enum_payloads, param_syms, &mut maps, fresh)?;
+        extend_enum_payload_caller_maps(&summary.enum_payloads, &mut maps, fresh)?;
         let condition = instantiate_bf_with_fresh(
             &case.condition,
             &maps.int_sub,
@@ -9068,7 +9061,7 @@ fn analyze_function<'a>(
                 valid = false;
                 break;
             };
-            if extend_enum_payload_identity_maps(&enum_payloads, &param_syms, &mut maps).is_none() {
+            if extend_enum_payload_identity_maps(&enum_payloads, &mut maps).is_none() {
                 valid = false;
                 break;
             }
@@ -9141,9 +9134,7 @@ fn analyze_function<'a>(
                     valid = false;
                     break;
                 };
-                if extend_enum_payload_identity_maps(&enum_payloads, &effect_param_syms, &mut maps)
-                    .is_none()
-                {
+                if extend_enum_payload_identity_maps(&enum_payloads, &mut maps).is_none() {
                     valid = false;
                     break;
                 }
@@ -13147,12 +13138,7 @@ def main():
                 "{function} should fail"
             );
         }
-        let nested = clause(&report, "nested_enum_lit");
-        assert_eq!(nested.verdict, Verdict::Unknown);
-        assert_eq!(
-            nested.provenance.unknown_causes,
-            vec![UnknownCause::OutOfFragment]
-        );
+        assert_eq!(clause(&report, "nested_enum_lit").verdict, Verdict::Proved);
     }
 
     #[test]
@@ -13174,6 +13160,33 @@ def main():
                 "{function} should fail"
             );
         }
+    }
+
+    #[test]
+    fn models_nested_enum_payload_branch_conditions_in_summaries() {
+        let report = report_for(
+            "import prelude\n\nenum Maybe:\n    None\n    Some(Int)\n\nstruct Box:\n    m: Maybe\n    tag: Str\n\ndef pick_field_payload(b: Box) -> Int:\n    match b.m:\n        case Maybe.Some(v):\n            if v == 1:\n                return 1\n            return 2\n        case Maybe.None:\n            return 0\n\ndef field_lit() -> Int:\n    ensures result == 1\n    b = Box(Maybe.Some(1), \"x\")\n    return pick_field_payload(b)\n\ndef field_wrong() -> Int:\n    ensures result == 1\n    b = Box(Maybe.Some(5), \"x\")\n    return pick_field_payload(b)\n\ndef bump_field_payload(b: Box, x: mut ref Int):\n    match b.m:\n        case Maybe.Some(v):\n            if v == 1:\n                x = x + 1\n        case Maybe.None:\n            return\n\ndef bump_field_lit() -> Int:\n    ensures result == 1\n    y = 0\n    b = Box(Maybe.Some(1), \"x\")\n    bump_field_payload(b, y)\n    return y\n\ndef pick_list_payload(xs: List[Maybe]) -> Int:\n    match xs[0]:\n        case Maybe.Some(v):\n            if v == 1:\n                return 1\n            return 2\n        case Maybe.None:\n            return 0\n\ndef list_lit() -> Int:\n    ensures result == 1\n    xs = [Maybe.Some(1)]\n    return pick_list_payload(xs)\n\ndef list_wrong() -> Int:\n    ensures result == 1\n    xs = [Maybe.Some(5)]\n    return pick_list_payload(xs)\n\ndef pick_tuple_payload(w: (Maybe, Int)) -> Int:\n    match w.0:\n        case Maybe.Some(v):\n            if v == 1:\n                return 1\n            return 2\n        case Maybe.None:\n            return 0\n\ndef tuple_lit() -> Int:\n    ensures result == 1\n    w = (Maybe.Some(1), 0)\n    return pick_tuple_payload(w)\n\ndef tuple_wrong() -> Int:\n    ensures result == 1\n    w = (Maybe.Some(4), 0)\n    return pick_tuple_payload(w)\n\ndef pick_symbolic_list_payload(xs: List[Maybe], i: Int) -> Int:\n    requires len(xs) >= 1 and i >= 0 and i < len(xs)\n    match xs[i]:\n        case Maybe.Some(v):\n            if v == 1:\n                return 1\n            return 2\n        case Maybe.None:\n            return 0\n\ndef symbolic_list_lit() -> Int:\n    ensures result == 1\n    xs = [Maybe.Some(1)]\n    return pick_symbolic_list_payload(xs, 0)\n\ndef main():\n    return\n",
+        );
+        for function in ["field_lit", "bump_field_lit", "list_lit", "tuple_lit"] {
+            assert_eq!(
+                clause(&report, function).verdict,
+                Verdict::Proved,
+                "{function} should prove"
+            );
+        }
+        for function in ["field_wrong", "list_wrong", "tuple_wrong"] {
+            assert_eq!(
+                clause(&report, function).verdict,
+                Verdict::Failed,
+                "{function} should fail"
+            );
+        }
+        let symbolic = clause(&report, "symbolic_list_lit");
+        assert_eq!(symbolic.verdict, Verdict::Unknown);
+        assert_eq!(
+            symbolic.provenance.unknown_causes,
+            vec![UnknownCause::OutOfFragment]
+        );
     }
 
     #[test]

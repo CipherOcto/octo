@@ -1,0 +1,17 @@
+field_lit: ensures `result == 1`: proved
+field_none: ensures `result == 0`: proved
+field_other: ensures `result == 2`: proved
+field_wrong: ensures `result == 1`: failed
+field_opaque_wrong: ensures `result == 0`: failed
+bump_field_lit: ensures `result == 1`: proved
+bump_field_other: ensures `result == 0`: proved
+bump_field_wrong: ensures `result == 2`: failed
+list_lit: ensures `result == 1`: proved
+list_other: ensures `result == 2`: proved
+list_none: ensures `result == 0`: proved
+list_wrong: ensures `result == 1`: failed
+tuple_lit: ensures `result == 1`: proved
+tuple_other: ensures `result == 2`: proved
+tuple_wrong: ensures `result == 1`: failed
+symbolic_list_lit: ensures `result == 1`: unknown
+summary: 10 proved, 5 failed, 1 unknown

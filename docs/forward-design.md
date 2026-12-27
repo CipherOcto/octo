@@ -971,7 +971,8 @@ Option/Result discriminant condition mapping with exhaustive case disjunctions
 (D236), string-equality branch-condition predicate instantiation (D237),
 struct-field/list-element string-condition predicate mapping (D238), and
 direct enum-parameter payload template/condition mapping with unrefined
-summary guards (D239), intra-program proved value-call
+summary guards (D239), nested enum payload mapping through struct/tuple
+fields and literal list elements (D240), intra-program proved value-call
 summaries (D143), immutable-ref/return-`None`/statement-call summaries
 (D144), deterministic repeated-match enum payload reuse keyed by
 discriminant/variant/field (D145), call-site `requires` assumptions with
@@ -1013,7 +1014,8 @@ struct-field and literal parameter paths through shared parameter mappings
 case-condition disjunctions (D236), string-equality branch-condition
 predicate instantiation (D237), struct-field/list-element string-condition
 predicate mapping (D238), direct enum-parameter payload template/condition
-mapping (D239), and a conservative tainted-havoc
+mapping (D239), nested enum payload mapping through mapped enum paths (D240),
+and a conservative tainted-havoc
 fallback for unknown or uninstantiable `mut ref` effects that proves clauses
 independent of the mutated value while dependent clauses stay `unknown`
 (D168), and path-backed havocked list identities preserving constant-index
@@ -1306,7 +1308,9 @@ is optional and cannot hide diagnostics. Every new fragment rule needs:
   payload-guarded effects prove for known and opaque enum arguments while
   unsupported nested enum expressions stay `unknown`; it also keeps exported
   summary conditions on an unrefined path so equality branch guards cannot be
-  simplified away.
+  simplified away. D240 extends payload mapping through already-mapped enum
+  symbols for struct fields, literal list elements, and tuple elements,
+  keeping symbolic-index list matches `unknown`.
   Remaining
   deeper-place/write precision stays open. Exit: new positive/negative prove
   fixtures, interpreter/native trap parity, no regressions in existing

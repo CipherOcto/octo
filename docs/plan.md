@@ -343,8 +343,9 @@ here.
 | Post-M4 | Proof-lite branch-summary string equality conditions | D237 |
 | Post-M4 | Proof-lite branch-summary string field conditions | D238 |
 | Post-M4 | Proof-lite branch-summary enum payload conditions | D239 |
+| Post-M4 | Proof-lite nested enum payload branch conditions | D240 |
 
-## Future goals — direction and roadmap (D106–D239)
+## Future goals — direction and roadmap (D106–D240)
 
 Current state and D106 guardrails are recorded in `docs/decisions.md` D106;
 the post-M4 direction review is D107; external surveys and LLVM backend
@@ -463,7 +464,8 @@ semantics, tests, and measurements.
      and list-element path substitutions; D239 maps direct enum-parameter
      payload symbols in branch conditions/templates to caller payloads and
      preserves unrefined equality branch guards in exported summary conditions;
-     interface-driven cross-module linking and
+     D240 maps payloads through mapped enum paths for struct/tuple fields and
+     literal list elements; interface-driven cross-module linking and
      globs remain
      deferred.
 3. **User-defined generics and monomorphization (D106; first slice

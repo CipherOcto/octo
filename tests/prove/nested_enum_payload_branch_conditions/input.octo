@@ -1,0 +1,142 @@
+import prelude
+
+enum Maybe:
+    None
+    Some(Int)
+
+struct Box:
+    m: Maybe
+    tag: Str
+
+def pick_field_payload(b: Box) -> Int:
+    match b.m:
+        case Maybe.Some(v):
+            if v == 1:
+                return 1
+            return 2
+        case Maybe.None:
+            return 0
+
+def field_lit() -> Int:
+    ensures result == 1
+    b = Box(Maybe.Some(1), "x")
+    return pick_field_payload(b)
+
+def field_none() -> Int:
+    ensures result == 0
+    b = Box(Maybe.None, "x")
+    return pick_field_payload(b)
+
+def field_other() -> Int:
+    ensures result == 2
+    b = Box(Maybe.Some(5), "x")
+    return pick_field_payload(b)
+
+def field_wrong() -> Int:
+    ensures result == 1
+    b = Box(Maybe.Some(5), "x")
+    return pick_field_payload(b)
+
+def field_opaque_wrong(b: Box) -> Int:
+    ensures result == 0
+    return pick_field_payload(b)
+
+def bump_field_payload(b: Box, x: mut ref Int):
+    match b.m:
+        case Maybe.Some(v):
+            if v == 1:
+                x = x + 1
+        case Maybe.None:
+            return
+
+def bump_field_lit() -> Int:
+    ensures result == 1
+    y = 0
+    b = Box(Maybe.Some(1), "x")
+    bump_field_payload(b, y)
+    return y
+
+def bump_field_other() -> Int:
+    ensures result == 0
+    y = 0
+    b = Box(Maybe.Some(5), "x")
+    bump_field_payload(b, y)
+    return y
+
+def bump_field_wrong() -> Int:
+    ensures result == 2
+    y = 0
+    b = Box(Maybe.Some(1), "x")
+    bump_field_payload(b, y)
+    return y
+
+def pick_list_payload(xs: List[Maybe]) -> Int:
+    match xs[0]:
+        case Maybe.Some(v):
+            if v == 1:
+                return 1
+            return 2
+        case Maybe.None:
+            return 0
+
+def list_lit() -> Int:
+    ensures result == 1
+    xs = [Maybe.Some(1)]
+    return pick_list_payload(xs)
+
+def list_other() -> Int:
+    ensures result == 2
+    xs = [Maybe.Some(5)]
+    return pick_list_payload(xs)
+
+def list_none() -> Int:
+    ensures result == 0
+    xs = [Maybe.None]
+    return pick_list_payload(xs)
+
+def list_wrong() -> Int:
+    ensures result == 1
+    xs = [Maybe.Some(5)]
+    return pick_list_payload(xs)
+
+def pick_tuple_payload(w: (Maybe, Int)) -> Int:
+    match w.0:
+        case Maybe.Some(v):
+            if v == 1:
+                return 1
+            return 2
+        case Maybe.None:
+            return 0
+
+def tuple_lit() -> Int:
+    ensures result == 1
+    w = (Maybe.Some(1), 0)
+    return pick_tuple_payload(w)
+
+def tuple_other() -> Int:
+    ensures result == 2
+    w = (Maybe.Some(4), 0)
+    return pick_tuple_payload(w)
+
+def tuple_wrong() -> Int:
+    ensures result == 1
+    w = (Maybe.Some(4), 0)
+    return pick_tuple_payload(w)
+
+def pick_symbolic_list_payload(xs: List[Maybe], i: Int) -> Int:
+    requires len(xs) >= 1 and i >= 0 and i < len(xs)
+    match xs[i]:
+        case Maybe.Some(v):
+            if v == 1:
+                return 1
+            return 2
+        case Maybe.None:
+            return 0
+
+def symbolic_list_lit() -> Int:
+    ensures result == 1
+    xs = [Maybe.Some(1)]
+    return pick_symbolic_list_payload(xs, 0)
+
+def main():
+    return

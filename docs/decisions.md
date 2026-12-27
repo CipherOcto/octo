@@ -6093,3 +6093,79 @@ Solution implemented in the driver/compiler:
   `git diff --check`, `snake-dev audit`, `snake-dev counts --check`,
   `snake-dev refresh --check`, `cargo test --workspace`, and
   `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).
+
+
+## D132 — Explicit `pub import` re-exports and visibility closure — 2026-12-26 — accepted
+
+- **Slice scope:** implement the re-export portion of Epic 7 S4. A top-level
+  `pub import "relative/path.snake"` or `pub import prelude` marks an import as
+  re-exported: the target module's public names remain visible to the
+  importing module as before and are also exported to modules that directly
+  import the re-exporting module. `pub import ... as alias` keeps the alias as
+  a module-local qualifier (aliases are never re-exported). Ordinary imports
+  remain non-transitive and user type names remain program-global. Globs,
+  field-level visibility, and interface-driven linking/caching remain deferred.
+- **Visibility closure and diagnostics:** each module's exported set starts
+  with its accepted public top-level structs, enums, constants, and functions
+  and extends through explicit `pub import` edges transitively, deduplicating
+  the same declaration reached through multiple re-export paths (diamond
+  re-exports). Private declarations, export-only private ABI functions,
+  externs, and aliases are never re-exported. Direct import visibility consumes
+  the target module's export set, so public types re-exported through a chain
+  make their public methods/associated functions usable through existing
+  resolver/type tables. Re-exported names share ordinary import visibility and
+  collision diagnostics (`E0008`, `Code::Import`); importing the same
+  declaration through multiple paths deduplicates, while conflicting
+  declarations still report an explicit conflict. No HIR/MIR/LLVM/interpreter/
+  proof/borrow/lowering paths change; `pub import` is resolved entirely in the
+  front end.
+- **Interface artifacts:** `ModuleInterface` gains sorted unique
+  `re_exports: Vec<InterfaceReExport { source, item }>` records containing
+  canonical public source items (structs/enums/public functions/methods/
+  associated functions/constants; no externs or export-only private
+  functions). Re-exports flatten transitively with the original source module
+  name, are validated against source interfaces and internal item uniqueness,
+  and render as `reexport <source> <item>` lines that participate in the
+  fingerprint. Because the payload changed, `INTERFACE_FORMAT` and
+  `FINGERPRINT_PREFIX` advance to `snake-module-interface-v2` and
+  `snake-iface-v2:`; source public signature/name changes now invalidate
+  re-exporting module fingerprints while body/comment changes do not.
+- **Implementation:** `ast.rs` adds `ImportDecl::visible`; `parser.rs` parses
+  `pub import` and keeps aliases; `lib.rs` propagates and merges `visible` on
+  import edges; `resolve.rs` adds `ModuleImport::visible`, `ModuleExportEntry`,
+  closure computation, export-set-based direct imports, same-declaration import
+  deduplication, and re-export collision diagnostics; `interface.rs` adds
+  re-export items, closure flattening/validation, format/prefix v2, and updated
+  test helpers; `devtool` outline prints a `pub ` prefix on re-exported
+  imports.
+- **Tests (measured 2026-12-26):** parser test
+  `parses_import_aliases_and_rejects_malformed_alias` now also checks
+  `pub import` visibility; resolver unit test
+  `resolves_public_import_reexports_transitively_and_diagnoses_conflicts`
+  covers a transitive three-module re-export chain, private-name exclusion,
+  non-`pub` non-transitivity (`unknown function`), and local/re-export name
+  conflicts (`E0008`); interface unit test
+  `tracks_public_reexports_transitively_and_fingerprint` checks canonical
+  `reexport` rendering, private exclusion, source-change fingerprint
+  invalidation, and non-`pub` failure. Added run fixture
+  `tests/run/module_reexport`, oracle fixture
+  `tests/oracle/module_reexport`, trace fixture
+  `tests/trace/module_reexport`, and UI fixtures
+  `tests/ui/module_reexport_private`,
+  `tests/ui/module_reexport_conflict`, and
+  `tests/ui/module_reexport_nonpub`; `snake-dev` outline test covers `pub
+  import` rendering; formatter sweep covers the new fixtures. Derived counts
+  are 136 compiler unit tests, 160 UI cases, 49 run cases, 62 oracle cases, 35
+  trace cases, 108 prove cases, and 32 wasm C exports. No IR snapshot changes.
+- **Canonical docs:** `docs/design.md` records `pub import` syntax/semantics,
+  closure/visibility rules, and interface v2 re-export records;
+  `docs/forward-design.md` updates only the Epic 7 current-state line;
+  `docs/plan.md` adds the D132 milestone row, updates the range, and updates
+  roadmap step 2; `docs/handover.md` updates current state, counts block,
+  pitfalls, and next-slice wording; `AGENTS.md` records re-export/interface v2
+  invariants and the status list; `README.md` mentions re-exports and updates
+  the decision range.
+- **Verification (measured 2026-12-26):** `cargo fmt --all -- --check`,
+  `git diff --check`, `snake-dev audit`, `snake-dev counts --check`,
+  `snake-dev refresh --check`, `cargo test --workspace`, and
+  `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).

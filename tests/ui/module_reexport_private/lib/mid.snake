@@ -1,0 +1,2 @@
+module mid
+pub import "base.snake"

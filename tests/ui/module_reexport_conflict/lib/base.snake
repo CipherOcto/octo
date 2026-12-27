@@ -1,0 +1,3 @@
+module base
+
+pub const LIMIT: Int = 3

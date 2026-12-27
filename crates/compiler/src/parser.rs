@@ -163,11 +163,18 @@ impl<'a> Parser<'a> {
                             decl.visible = true;
                             program.constants.push(decl);
                         }
+                        TokenKind::Import => {
+                            let mut import = self.parse_import()?;
+                            import.visible = true;
+                            program.imports.push(import);
+                        }
                         _ => {
                             return Err(self
-                                .unexpected("`def`, `struct`, `enum`, or `const` after `pub`")
+                                .unexpected(
+                                    "`def`, `struct`, `enum`, `const`, or `import` after `pub`",
+                                )
                                 .with_hint(
-                                    "`pub` marks a top-level function, struct, enum, or constant as visible to importing modules",
+                                    "`pub` marks a top-level function, struct, enum, constant, or re-exported import as visible to importing modules",
                                 ));
                         }
                     }
@@ -250,6 +257,7 @@ impl<'a> Parser<'a> {
         Ok(ImportDecl {
             target,
             alias,
+            visible: false,
             span,
         })
     }
@@ -1807,11 +1815,13 @@ mod tests {
             err.message
                 .contains("`module` must be the first top-level item")
         );
-        let err = parse_str("pub import \"a.snake\"\n").unwrap_err();
+        let reexport = parse_str("pub import \"a.snake\"\n").unwrap();
+        assert!(reexport.imports[0].visible);
+        let err = parse_str("pub test \"x\":\n    return\n").unwrap_err();
         assert_eq!(err.code, Code::Syntax);
         assert!(
             err.message
-                .contains("expected `def`, `struct`, `enum`, or `const` after `pub`")
+                .contains("expected `def`, `struct`, `enum`, `const`, or `import` after `pub`")
         );
         let err = parse_str("pub export \"C\" def f():\n    return\n").unwrap_err();
         assert_eq!(err.code, Code::Syntax);
@@ -2005,12 +2015,16 @@ mod tests {
     #[test]
     fn parses_import_aliases_and_rejects_malformed_alias() {
         let program = parse_str(
-            "import \"lib/math.snake\" as math\nimport prelude as p\n\ndef main():\n    return\n",
+            "import \"lib/math.snake\" as math\nimport prelude as p\npub import \"lib/math.snake\"\n\ndef main():\n    return\n",
         )
         .unwrap();
-        assert_eq!(program.imports.len(), 2);
+        assert_eq!(program.imports.len(), 3);
         assert_eq!(program.imports[0].alias.as_deref(), Some("math"));
+        assert!(!program.imports[0].visible);
         assert_eq!(program.imports[1].alias.as_deref(), Some("p"));
+        assert!(!program.imports[1].visible);
+        assert!(program.imports[2].visible);
+        assert!(program.imports[2].alias.is_none());
 
         let err =
             parse_str("import \"lib/math.snake\" as\n\ndef main():\n    return\n").unwrap_err();

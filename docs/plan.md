@@ -235,8 +235,9 @@ here.
 | Post-M4 | Canonical module interface and fingerprint foundation | D129 |
 | Post-M4 | Derived typed CFG analysis view over MIR | D130 |
 | Post-M4 | Qualified module access with import aliases | D131 |
+| Post-M4 | Explicit `pub import` re-exports and visibility closure | D132 |
 
-## Future goals — direction and roadmap (D106–D131)
+## Future goals — direction and roadmap (D106–D132)
 
 Current state and D106 guardrails are recorded in `docs/decisions.md` D106;
 the post-M4 direction review is D107; external surveys and LLVM backend
@@ -291,8 +292,10 @@ semantics, tests, and measurements.
      fingerprints captured before monomorphization as the semantic interface
      foundation; D131 adds `import ... as alias` qualifiers and qualified
      public-member access while keeping unqualified public imports and
-     program-global type names; interface-driven caching/linking, re-exports/
-     globs, and field visibility remain deferred.
+     program-global type names; D132 adds explicit `pub import` public
+     re-exports with transitive visibility closure and interface re-export
+     records; interface-driven caching/linking, globs, and field visibility
+     remain deferred.
 3. **User-defined generics and monomorphization (D106; first slice
    implemented in D111; generic methods/associated functions in D122;
    explicit call-site type arguments in D123; generic user structs/enums in

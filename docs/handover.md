@@ -25,8 +25,9 @@ user structs/enums with concrete monomorphized instances (D126), and generic
 operator methods over the forward/reverse/unary/in-place families (D127),
 and custom indexing read/simple-assignment methods (D128), and the canonical
 in-memory module interface/fingerprint foundation (D129), the derived
-typed CFG analysis view over structured MIR (D130), and qualified module
-access with import aliases (D131).
+typed CFG analysis view over structured MIR (D130), qualified module
+access with import aliases (D131), and explicit `pub import` re-exports with
+visibility closure (D132).
 
 The canonical pipeline is:
 
@@ -40,7 +41,7 @@ source(s) + imports/prelude (+ extern "C" declarations / export "C" defs)
 typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
 ```
 
-Measured on the current host (2026-12-26, current D131 suite):
+Measured on the current host (2026-12-26, current D132 suite):
 `cargo test --workspace` passes, `cargo fmt --all -- --check` is clean,
 `snake-dev audit`, `counts --check`, and `refresh --check` are clean, and the
 Clang matrix is green on Clang 19.1.7, 20.1.8, and 23.1.9 (see
@@ -60,11 +61,11 @@ the block by hand. `snake-dev audit` fails when it is stale.
 <!-- snake-dev counts begin -->
 | fact | count |
 |---|---|
-| compiler unit tests | 134 |
-| UI cases | 157 |
-| run cases | 48 |
-| oracle cases | 61 |
-| trace cases | 34 |
+| compiler unit tests | 136 |
+| UI cases | 160 |
+| run cases | 49 |
+| oracle cases | 62 |
+| trace cases | 35 |
 | prove cases | 108 |
 | wasm C exports | 32 |
 <!-- snake-dev counts end -->
@@ -169,19 +170,37 @@ are recorded in `docs/benchmarks.md`; matrix details are in
   constants, struct constructors, enum variants/unit variants, and associated
   functions, lowering to ordinary HIR calls/variants/literals with no new
   resolver/HIR/MIR/codegen path. Keep alias-only imports, qualified type
-  annotations, qualified `parallel_map` workers, `module.name` syntax,
-  re-exports/globs, and field visibility deferred without a new decision.
-- **Module interfaces (D129):** resolution builds a canonical `ModuleInterface`
-  per source module before monomorphization and attaches them to
-  `Program::interfaces`; `crates/compiler/src/interface.rs` owns item ordering
-  (`kind:name`), sorted unique imports, canonical render, and the versioned
-  128-bit FNV-1a fingerprint. Only public declarations, exported ABI functions
-  (even if private), and externs are included; private declarations, tests,
-  and synthetic monomorphized items are excluded. Bodies/comments/source paths
-  do not affect fingerprints, while public signatures/fields/constants/imports
-  do. HIR carries declaring module/visibility metadata for this grouping.
-  Nothing consumes interfaces for linking/caching yet; keep validation and
-  tests in sync and add interface-driven behavior only with a new decision/tests.
+  annotations, qualified `parallel_map` workers, `module.name` syntax, globs,
+  and field visibility deferred without a new decision; explicit re-exports
+  are handled by D132 below.
+- **Public re-exports (D132):** `pub import "path"` (optionally with a local
+  `as alias` that is not re-exported) re-exports the target module's public
+  names through the importing module. Re-export closure follows only explicit
+  `pub import` edges transitively; public types carry their public methods/
+  associated functions through normal name resolution, while private
+  declarations, export-only private functions, and externs are not re-exported.
+  Ordinary imports stay non-transitive and aliases stay module-local;
+  re-exported names use normal import visibility/collision checks (`E0008`).
+  Interfaces carry canonical `re_exports` (`source` + `InterfaceItem`) and use
+  format/prefix v2 (`snake-module-interface-v2`/`snake-iface-v2:`) so source
+  public signature/name changes invalidate re-exporting module fingerprints;
+  keep validation and tests in sync, and add globs or field visibility only with
+  a new decision/tests.
+- **Module interfaces (D129, D132):** resolution builds a canonical
+  `ModuleInterface` per source module before monomorphization and attaches
+  them to `Program::interfaces`; `crates/compiler/src/interface.rs` owns item
+  ordering (`kind:name`), sorted unique imports, sorted unique re-export
+  records, canonical render, and the versioned 128-bit FNV-1a fingerprint
+  (`snake-module-interface-v2`/`snake-iface-v2:`). Only public declarations,
+  exported ABI functions (even if private), and externs are included; private
+  declarations, tests, and synthetic monomorphized items are excluded.
+  Re-export records contain only public items from source modules (no
+  export-only/private/extern items). Bodies/comments/source paths do not affect
+  fingerprints, while public signatures/fields/constants/imports and re-export
+  targets do. HIR carries declaring module/visibility metadata for this
+  grouping. Nothing consumes interfaces for linking/caching yet; keep
+  validation and tests in sync and add interface-driven behavior only with a
+  new decision/tests.
 - **CFG analysis view (D130):** `crates/compiler/src/cfg.rs` derives blocks and
   explicit terminators/edges from structured MIR for `If`, `Loop`,
   `ForRange`/`ForList`, `Match`, `Return`, `Break`/`Continue`, `Check`
@@ -501,11 +520,11 @@ are recorded in `docs/benchmarks.md`; matrix details are in
 
 ## Immediate next slice
 
-D131 is the latest recorded slice; no further implementation slice is active.
+D132 is the latest recorded slice; no further implementation slice is active.
 Choose the next slice from the forward roadmap in `docs/plan.md`, using the
 researched staging and acceptance criteria in `docs/forward-design.md` as
 design input (for example the remaining generic traits/bounds slice or
-another gated epic), record a new decision (D132+) covering
+another gated epic), record a new decision (D133+) covering
 syntax/semantics, tests, and measurements before implementation, then update
 the affected canonical documents and run the full gate. Keep deferred lists
 and per-decision rationale in `docs/plan.md` and `docs/decisions.md`; do not

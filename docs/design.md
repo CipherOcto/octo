@@ -118,11 +118,13 @@ def main():
   private user types, and `main`/tests are entry-module-only (D109). Resolution
   also derives a canonical in-memory module interface per source module before
   monomorphization (public structs/enums/fields/variants, public functions/
-  methods/associated functions, public constants, exported ABI functions, and
-  extern declarations, plus sorted direct imports) with a versioned
-  deterministic fingerprint; interfaces exclude private declarations, tests,
-  and synthetic monomorphized items and are not yet consumed by linking or
-  caches (D129). Imports may bind a qualifier alias with
+  methods/associated functions, public constants, exported ABI functions,
+  extern declarations, sorted direct imports, and canonical re-export records
+  for `pub import` edges) with a versioned deterministic fingerprint
+  (`snake-module-interface-v2`/`snake-iface-v2:` since D132); interfaces
+  exclude private declarations, tests, synthetic monomorphized items, and
+  export-only private functions from re-exports, and are not yet consumed by
+  linking or caches (D129, D132). Imports may bind a qualifier alias with
   `import "relative/path.snake" as alias` or `import prelude as alias` (D131):
   the alias occupies the importing module's top-level namespace while the
   import keeps its existing unqualified public-name behavior (so user type
@@ -137,9 +139,17 @@ def main():
   declarations/imports/other aliases/reserved or user type names are `E0008`.
   Alias-only imports, qualified type annotations, qualified `parallel_map`
   worker names, qualified `module.name` syntax, re-exports/globs, and
-  field-level visibility are not part of D131. Missing
-  files, cycles, empty/absolute paths, duplicate/reserved module names, and
-  other import errors are `E0008` (D014, D109).
+  field-level visibility are not part of D131. A `pub import` edge (with or
+  without a local `as alias` qualifier) additionally re-exports the target
+  module's public names to its own direct importers (D132): re-export closure
+  follows only explicit `pub import` edges transitively, includes public
+  structs/enums/functions (with their public methods/associated functions
+  available through the re-exported type)/constants, excludes private
+  declarations, export-only private functions, and externs, and keeps aliases
+  module-local. Re-exported names participate in normal import visibility and
+  collision checks (`E0008`); ordinary non-`pub` imports remain non-transitive.
+  Missing files, cycles, empty/absolute paths, duplicate/reserved module
+  names, and other import errors are `E0008` (D014, D109).
 - No exceptions. `return`, `break`, and `continue` are the only non-local
   control flow in the first slice; `break`/`continue` outside a loop is
   diagnosed (`E0005`).

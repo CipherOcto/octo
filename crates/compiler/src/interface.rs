@@ -12,10 +12,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use crate::hir::{self, LocalKind};
 
 /// Canonical interface format version (D129). Part of every fingerprint.
-pub const INTERFACE_FORMAT: &str = "snake-module-interface-v1";
+pub const INTERFACE_FORMAT: &str = "snake-module-interface-v2";
 
 /// Prefix used for deterministic 128-bit interface fingerprints.
-pub const FINGERPRINT_PREFIX: &str = "snake-iface-v1:";
+pub const FINGERPRINT_PREFIX: &str = "snake-iface-v2:";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum InterfaceParamMode {
@@ -242,9 +242,22 @@ fn render_export(export_abi: &Option<String>) -> String {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub struct InterfaceReExport {
+    pub source: String,
+    pub item: InterfaceItem,
+}
+
+impl InterfaceReExport {
+    fn sort_key(&self) -> String {
+        format!("{}:{}", self.source, self.item.sort_key())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ModuleInterface {
     pub module: String,
     pub imports: Vec<String>,
+    pub re_exports: Vec<InterfaceReExport>,
     pub items: Vec<InterfaceItem>,
     pub fingerprint: String,
 }
@@ -257,6 +270,13 @@ impl ModuleInterface {
         out.push_str(&format!("module {}\n", self.module));
         for import in &self.imports {
             out.push_str(&format!("import {import}\n"));
+        }
+        for re_export in &self.re_exports {
+            out.push_str(&format!(
+                "reexport {} {}\n",
+                re_export.source,
+                re_export.item.render()
+            ));
         }
         for item in &self.items {
             out.push_str(&item.render());
@@ -300,6 +320,25 @@ impl ModuleInterface {
             }
             previous_import = Some(import.as_str());
         }
+        let mut previous_reexport: Option<String> = None;
+        for re_export in &self.re_exports {
+            if re_export.source.is_empty() {
+                return Err(format!(
+                    "module `{}` has a re-export with an empty source",
+                    self.module
+                ));
+            }
+            let key = re_export.sort_key();
+            if let Some(previous) = &previous_reexport
+                && previous >= &key
+            {
+                return Err(format!(
+                    "module `{}` re-exports are not sorted/unique",
+                    self.module
+                ));
+            }
+            previous_reexport = Some(key);
+        }
         let mut previous_key: Option<String> = None;
         for item in &self.items {
             let key = item.sort_key();
@@ -335,12 +374,86 @@ fn fnv1a_128(bytes: &[u8]) -> u128 {
     hash
 }
 
+struct ModuleBuildData {
+    imports: Vec<String>,
+    reexport_targets: BTreeSet<String>,
+    items: Vec<InterfaceItem>,
+}
+
+fn item_is_reexportable(item: &InterfaceItem) -> bool {
+    match item {
+        InterfaceItem::Struct { .. }
+        | InterfaceItem::Enum { .. }
+        | InterfaceItem::Method { .. }
+        | InterfaceItem::AssociatedFunction { .. }
+        | InterfaceItem::Constant { .. } => true,
+        InterfaceItem::Function { visible, .. } => *visible,
+        InterfaceItem::Extern { .. } => false,
+    }
+}
+
+fn collect_interface_reexports(
+    module: &str,
+    own_public: &BTreeMap<String, Vec<InterfaceItem>>,
+    reexport_targets: &BTreeMap<String, BTreeSet<String>>,
+    cache: &mut BTreeMap<String, Vec<InterfaceReExport>>,
+    visiting: &mut BTreeSet<String>,
+) -> Result<Vec<InterfaceReExport>, String> {
+    if let Some(cached) = cache.get(module) {
+        return Ok(cached.clone());
+    }
+    if !visiting.insert(module.to_string()) {
+        return Err(format!(
+            "import cycle detected in module interface re-exports involving `{module}`"
+        ));
+    }
+    let mut entries: Vec<InterfaceReExport> = own_public
+        .get(module)
+        .cloned()
+        .unwrap_or_default()
+        .into_iter()
+        .map(|item| InterfaceReExport {
+            source: module.to_string(),
+            item,
+        })
+        .collect();
+    if let Some(targets) = reexport_targets.get(module) {
+        for target in targets {
+            let target_entries =
+                collect_interface_reexports(target, own_public, reexport_targets, cache, visiting)?;
+            for entry in target_entries {
+                if let Some(existing) = entries
+                    .iter()
+                    .find(|item| item.item.sort_key() == entry.item.sort_key())
+                {
+                    if existing.source == entry.source && existing.item == entry.item {
+                        continue;
+                    }
+                    return Err(format!(
+                        "re-exported interface item `{}` conflicts in module `{module}`",
+                        entry.item.sort_key()
+                    ));
+                }
+                entries.push(entry);
+            }
+        }
+    }
+    entries.sort_by(|a, b| {
+        a.source
+            .cmp(&b.source)
+            .then_with(|| a.item.sort_key().cmp(&b.item.sort_key()))
+    });
+    visiting.remove(module);
+    cache.insert(module.to_string(), entries.clone());
+    Ok(entries)
+}
+
 /// Build canonical interfaces for all modules in pre-monomorphization HIR and
 /// validate that they exactly match public/exported source declarations.
 pub(crate) fn build(
     program: &hir::Program,
     module_names: &[String],
-    module_imports: &[Vec<String>],
+    module_imports: &[Vec<(String, bool)>],
 ) -> Result<Vec<ModuleInterface>, String> {
     if module_names.len() != module_imports.len() {
         return Err("module metadata length mismatch".to_string());
@@ -354,20 +467,28 @@ pub(crate) fn build(
             return Err(format!("duplicate module name `{name}` in interface build"));
         }
     }
-    let mut module_data: BTreeMap<String, (Vec<String>, Vec<InterfaceItem>)> = BTreeMap::new();
+    let mut module_data: BTreeMap<String, ModuleBuildData> = BTreeMap::new();
     for (name, imports) in module_names.iter().zip(module_imports.iter()) {
         let mut sorted_imports = BTreeSet::new();
-        for import in imports {
+        let mut reexport_targets = BTreeSet::new();
+        for (import, reexport) in imports {
             if !known_modules.contains(import.as_str()) {
                 return Err(format!(
                     "module `{name}` imports unknown module `{import}` in interface build"
                 ));
             }
             sorted_imports.insert(import.clone());
+            if *reexport {
+                reexport_targets.insert(import.clone());
+            }
         }
         module_data.insert(
             name.clone(),
-            (sorted_imports.into_iter().collect(), Vec::new()),
+            ModuleBuildData {
+                imports: sorted_imports.into_iter().collect(),
+                reexport_targets,
+                items: Vec::new(),
+            },
         );
     }
 
@@ -401,7 +522,7 @@ pub(crate) fn build(
         module_data
             .get_mut(&module)
             .ok_or_else(|| format!("missing interface data for module `{module}`"))?
-            .1
+            .items
             .push(item);
     }
     for def in &program.enums {
@@ -424,7 +545,7 @@ pub(crate) fn build(
         module_data
             .get_mut(&module)
             .ok_or_else(|| format!("missing interface data for module `{module}`"))?
-            .1
+            .items
             .push(item);
     }
     for function in &program.functions {
@@ -436,7 +557,7 @@ pub(crate) fn build(
         module_data
             .get_mut(&module)
             .ok_or_else(|| format!("missing interface data for module `{module}`"))?
-            .1
+            .items
             .push(item);
     }
     for constant in &program.constants {
@@ -452,7 +573,7 @@ pub(crate) fn build(
         module_data
             .get_mut(&module)
             .ok_or_else(|| format!("missing interface data for module `{module}`"))?
-            .1
+            .items
             .push(item);
     }
     for external in &program.externs {
@@ -466,14 +587,13 @@ pub(crate) fn build(
         module_data
             .get_mut(&module)
             .ok_or_else(|| format!("missing interface data for module `{module}`"))?
-            .1
+            .items
             .push(item);
     }
 
-    let mut interfaces = Vec::with_capacity(module_data.len());
-    for (module, (imports, mut items)) in module_data {
-        items.sort_by_key(InterfaceItem::sort_key);
-        for pair in items.windows(2) {
+    for (module, data) in module_data.iter_mut() {
+        data.items.sort_by_key(InterfaceItem::sort_key);
+        for pair in data.items.windows(2) {
             if pair[0].sort_key() == pair[1].sort_key() {
                 return Err(format!(
                     "duplicate interface item `{}` in module `{module}`",
@@ -481,10 +601,47 @@ pub(crate) fn build(
                 ));
             }
         }
+    }
+    let own_public: BTreeMap<String, Vec<InterfaceItem>> = module_data
+        .iter()
+        .map(|(module, data)| {
+            (
+                module.clone(),
+                data.items
+                    .iter()
+                    .filter(|item| item_is_reexportable(item))
+                    .cloned()
+                    .collect(),
+            )
+        })
+        .collect();
+    let reexport_targets: BTreeMap<String, BTreeSet<String>> = module_data
+        .iter()
+        .map(|(module, data)| (module.clone(), data.reexport_targets.clone()))
+        .collect();
+    let mut reexport_cache = BTreeMap::new();
+    let mut reexport_visiting = BTreeSet::new();
+    let mut re_exports: BTreeMap<String, Vec<InterfaceReExport>> = BTreeMap::new();
+    for module in module_data.keys() {
+        let mut entries = collect_interface_reexports(
+            module,
+            &own_public,
+            &reexport_targets,
+            &mut reexport_cache,
+            &mut reexport_visiting,
+        )?;
+        entries.retain(|entry| &entry.source != module);
+        re_exports.insert(module.clone(), entries);
+    }
+
+    let mut interfaces = Vec::with_capacity(module_data.len());
+    for (module, data) in module_data {
+        let interface_re_exports = re_exports.remove(&module).unwrap_or_default();
         let mut interface = ModuleInterface {
             module,
-            imports,
-            items,
+            imports: data.imports,
+            re_exports: interface_re_exports,
+            items: data.items,
             fingerprint: String::new(),
         };
         interface.fingerprint = interface.computed_fingerprint();
@@ -613,6 +770,52 @@ fn validate_against_program(
     }
     if by_module.len() != interfaces.len() {
         return Err("module interfaces are not unique/sorted".to_string());
+    }
+    for interface in interfaces {
+        let mut own_keys: BTreeSet<String> = interface
+            .items
+            .iter()
+            .map(InterfaceItem::sort_key)
+            .collect();
+        for re_export in &interface.re_exports {
+            if re_export.source == interface.module {
+                return Err(format!(
+                    "module `{}` cannot re-export from itself",
+                    interface.module
+                ));
+            }
+            if !item_is_reexportable(&re_export.item) {
+                return Err(format!(
+                    "module `{}` re-exports a non-public interface item",
+                    interface.module
+                ));
+            }
+            if !own_keys.insert(re_export.item.sort_key()) {
+                return Err(format!(
+                    "re-exported interface item `{}` conflicts with another item in module `{}`",
+                    re_export.item.sort_key(),
+                    interface.module
+                ));
+            }
+            let Some(source_interface) = by_module.get(re_export.source.as_str()) else {
+                return Err(format!(
+                    "module `{}` re-exports from unknown module `{}`",
+                    interface.module, re_export.source
+                ));
+            };
+            if !source_interface
+                .items
+                .iter()
+                .any(|item| item == &re_export.item)
+            {
+                return Err(format!(
+                    "re-exported item `{}` in module `{}` does not match source module `{}`",
+                    re_export.item.sort_key(),
+                    interface.module,
+                    re_export.source
+                ));
+            }
+        }
     }
     let mut symbols: BTreeMap<&str, &str> = BTreeMap::new();
     let mut interface_functions: BTreeMap<(String, String), &InterfaceItem> = BTreeMap::new();
@@ -901,6 +1104,25 @@ mod tests {
         is_entry: bool,
         imports: &[&str],
     ) -> ModuleInput {
+        module_input_with_edges(
+            name,
+            source_text,
+            source_id,
+            is_entry,
+            &imports
+                .iter()
+                .map(|module| (*module, false))
+                .collect::<Vec<_>>(),
+        )
+    }
+
+    fn module_input_with_edges(
+        name: &str,
+        source_text: &str,
+        source_id: u32,
+        is_entry: bool,
+        imports: &[(&str, bool)],
+    ) -> ModuleInput {
         let tokens = crate::lexer::lex_with_source(source_text, source_id).expect("lex");
         let program = parser::parse(&tokens).expect("parse");
         ModuleInput {
@@ -910,9 +1132,10 @@ mod tests {
             program,
             imports: imports
                 .iter()
-                .map(|module| ModuleImport {
+                .map(|(module, visible)| ModuleImport {
                     module: (*module).to_string(),
                     alias: None,
+                    visible: *visible,
                     span: crate::diag::Span::with_source(source_id, 1, 1),
                 })
                 .collect(),
@@ -1087,6 +1310,91 @@ def main():
         );
         assert!(!lib_render.contains("Secret"));
         assert!(!lib_render.contains("hidden"));
+    }
+
+    #[test]
+    fn tracks_public_reexports_transitively_and_fingerprint() {
+        let base = r#"module base
+pub const LIMIT: Int = 3
+pub struct Bag:
+    n: Int
+pub def make(n: Int) -> Bag:
+    return Bag(n)
+def secret() -> Int:
+    return 1
+"#;
+        let mid = r#"module mid
+pub import "base.snake"
+pub def own() -> Int:
+    return LIMIT
+"#;
+        let app = r#"module app
+import "mid.snake"
+def main():
+    b = make(2)
+    print(b.n + LIMIT + own())
+"#;
+        let sources = vec![
+            "app.snake".to_string(),
+            "mid.snake".to_string(),
+            "base.snake".to_string(),
+        ];
+        let modules = vec![
+            module_input("app", app, 0, true, &["mid"]),
+            module_input_with_edges("mid", mid, 1, false, &[("base", true)]),
+            module_input("base", base, 2, false, &[]),
+        ];
+        let program = resolve::resolve_modules(&modules, &sources).expect("modules compile");
+        let interfaces = &program.interfaces;
+        let mid_interface = interfaces.iter().find(|i| i.module == "mid").unwrap();
+        let app_interface = interfaces.iter().find(|i| i.module == "app").unwrap();
+        assert!(app_interface.re_exports.is_empty());
+        assert_eq!(mid_interface.re_exports.len(), 3);
+        assert!(
+            mid_interface
+                .re_exports
+                .iter()
+                .all(|entry| entry.source == "base")
+        );
+        let mid_render = mid_interface.render();
+        assert!(mid_render.contains("reexport base pub const LIMIT: Int = 3\n"));
+        assert!(mid_render.contains("reexport base pub struct Bag fields(n: Int)\n"));
+        assert!(mid_render.contains(
+            "reexport base pub def make(n: value Int) -> Bag symbol snake_fn_m4_base_make\n"
+        ));
+        assert!(!mid_render.contains("secret"));
+
+        let changed_base = base.replace("pub const LIMIT: Int = 3", "pub const LIMIT: Int = 4");
+        let changed_sources = vec![
+            "app.snake".to_string(),
+            "mid.snake".to_string(),
+            "base.snake".to_string(),
+        ];
+        let changed_modules = vec![
+            module_input("app", app, 0, true, &["mid"]),
+            module_input_with_edges("mid", mid, 1, false, &[("base", true)]),
+            module_input("base", &changed_base, 2, false, &[]),
+        ];
+        let changed =
+            resolve::resolve_modules(&changed_modules, &changed_sources).expect("changed");
+        let changed_mid = changed
+            .interfaces
+            .iter()
+            .find(|i| i.module == "mid")
+            .unwrap();
+        assert_ne!(changed_mid.fingerprint, mid_interface.fingerprint);
+        assert_ne!(changed_mid.render(), mid_interface.render());
+        changed_mid.validate().expect("changed mid validates");
+
+        let non_reexport_modules = vec![
+            module_input("app", app, 0, true, &["mid"]),
+            module_input("mid", mid, 1, false, &["base"]),
+            module_input("base", base, 2, false, &[]),
+        ];
+        assert!(
+            resolve::resolve_modules(&non_reexport_modules, &sources).is_err(),
+            "non-pub import must not re-export base names"
+        );
     }
 
     #[test]

@@ -581,11 +581,12 @@ Current state: named modules, non-transitive `pub` imports, stable symbols,
 per-module object emission and caching for multi-module native executables
 (D109/D110), and canonical in-memory per-module interfaces with deterministic
 fingerprints captured before monomorphization (D129, validation only), plus
-qualified module access with import aliases (D131). Single-
-module programs, libraries, wasm32, generated Rust crates, and `emit` use the
-whole-program path. Interface-driven caching/linking, re-exports/globs, and
-field-level visibility remain deferred; imports stay non-transitive and type
-names stay program-global.
+qualified module access with import aliases (D131), and explicit `pub import`
+public re-exports with transitive visibility closure in resolver/interface
+fingerprints (D132). Single-module programs, libraries, wasm32, generated
+Rust crates, and `emit` use the whole-program path. Interface-driven
+caching/linking, globs, and field-level visibility remain deferred; ordinary
+imports stay non-transitive and type names stay program-global.
 
 ### Goals
 

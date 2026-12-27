@@ -1,0 +1,4 @@
+module base
+
+pub def base_value() -> Int:
+    return 1

@@ -28,7 +28,8 @@ The prototype covers the M0–M4 language and toolchain slices:
 - **Contracts and tooling:** `requires`/`ensures` runtime checks with clause
   text and source locations, loop `invariant` checks, `assert`, deterministic
   `test "name":` blocks (`snake test`), relative module imports with explicit
-  `pub` visibility and `as` qualifier aliases, the embedded snake prelude,
+  `pub` visibility, `as` qualifier aliases, and `pub import` re-exports, the
+  embedded snake prelude,
   proof-lite verdicts
   (`snake prove`: `proved`/`failed`/`unknown`), and a MIR trace/oracle
   interpreter (`snake trace`).
@@ -46,8 +47,9 @@ The prototype covers the M0–M4 language and toolchain slices:
   multi-module native executables, generic functions/methods, user generic
   structs/enums, generic operator methods with monomorphization and
   explicit call-site type arguments, qualified module access with import
-  aliases, canonical in-memory module interfaces and fingerprints, a derived
-  typed CFG analysis view over structured MIR, pure compile-time
+  aliases, explicit `pub import` re-exports, canonical in-memory module
+  interfaces and fingerprints, a derived typed CFG analysis view over
+  structured MIR, pure compile-time
   `const` declarations, typed textual LLVM IR primitives with opt-in
   `--opt`/`--cpu` profiles, fixed-width SIMD vectors, and structured
   `parallel_map`.
@@ -167,7 +169,7 @@ measurements are in [docs/handover.md](docs/handover.md),
 3. [docs/design.md](docs/design.md) — language, pipeline, ABI, toolchain, and
    deliberate non-goals.
 4. [docs/decisions.md](docs/decisions.md) — decision rationale and audit trail
-   (D001–D131).
+   (D001–D132).
 5. [docs/plan.md](docs/plan.md) — milestone history, exit criteria, and
    forward roadmap.
 6. [docs/forward-design.md](docs/forward-design.md) — research-backed

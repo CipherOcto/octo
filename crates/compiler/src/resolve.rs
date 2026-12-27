@@ -111,6 +111,8 @@ pub struct ModuleImport {
     pub module: String,
     /// Optional qualifier alias from `import ... as alias` (D131).
     pub alias: Option<String>,
+    /// Declared as `pub import`, re-exporting the target's public names (D132).
+    pub visible: bool,
     pub span: Span,
 }
 
@@ -146,7 +148,10 @@ fn insert_imported_name(
     import_span: Span,
     diags: &mut Vec<Diagnostic>,
 ) {
-    if visible_names[module_idx].contains_key(name) {
+    if let Some(existing) = visible_names[module_idx].get(name) {
+        if *existing == kind {
+            return;
+        }
         diags.push(
             Diagnostic::new(
                 Code::Import,
@@ -703,7 +708,7 @@ struct ModuleExports {
     private: HashSet<String>,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 enum VisKind {
     Struct,
     Enum,
@@ -711,6 +716,59 @@ enum VisKind {
     Const(usize),
     Extern,
     Module,
+}
+
+#[derive(Clone, PartialEq, Eq)]
+struct ModuleExportEntry {
+    name: String,
+    kind: VisKind,
+    origin: usize,
+}
+
+fn collect_module_exports(
+    idx: usize,
+    own: &[Vec<ModuleExportEntry>],
+    modules: &[ModuleInput],
+    module_index_by_name: &HashMap<&str, usize>,
+    states: &mut [u8],
+    cache: &mut [Option<Vec<ModuleExportEntry>>],
+) -> Vec<ModuleExportEntry> {
+    if states[idx] == 2 {
+        return cache[idx].clone().unwrap_or_default();
+    }
+    if states[idx] == 1 {
+        return Vec::new();
+    }
+    states[idx] = 1;
+    let mut entries = own[idx].clone();
+    for edge in &modules[idx].imports {
+        if !edge.visible {
+            continue;
+        }
+        let Some(&target_idx) = module_index_by_name.get(edge.module.as_str()) else {
+            continue;
+        };
+        let target_entries = collect_module_exports(
+            target_idx,
+            own,
+            modules,
+            module_index_by_name,
+            states,
+            cache,
+        );
+        for entry in target_entries {
+            if let Some(existing) = entries.iter().find(|item| item.name == entry.name) {
+                if existing.kind == entry.kind && existing.origin == entry.origin {
+                    continue;
+                }
+                continue;
+            }
+            entries.push(entry);
+        }
+    }
+    states[idx] = 2;
+    cache[idx] = Some(entries.clone());
+    entries
 }
 
 /// Resolve names and check types across one or more modules, returning a
@@ -1284,6 +1342,56 @@ pub fn resolve_modules(
             }
         }
     }
+    let mut own_exports: Vec<Vec<ModuleExportEntry>> = vec![Vec::new(); module_count];
+    for &(decl, module_idx) in &accepted_structs {
+        if decl.visible {
+            own_exports[module_idx].push(ModuleExportEntry {
+                name: decl.name.clone(),
+                kind: VisKind::Struct,
+                origin: module_idx,
+            });
+        }
+    }
+    for &(decl, module_idx) in &accepted_enums {
+        if decl.visible {
+            own_exports[module_idx].push(ModuleExportEntry {
+                name: decl.name.clone(),
+                kind: VisKind::Enum,
+                origin: module_idx,
+            });
+        }
+    }
+    for (index, &(decl, module_idx)) in all_consts.iter().enumerate() {
+        if accepted_consts[index] && decl.visible {
+            own_exports[module_idx].push(ModuleExportEntry {
+                name: decl.name.clone(),
+                kind: VisKind::Const(index),
+                origin: module_idx,
+            });
+        }
+    }
+    for (index, &(function, module_idx)) in all_functions.iter().enumerate() {
+        if accepted_functions[index] && function.method_of.is_none() && function.visible {
+            own_exports[module_idx].push(ModuleExportEntry {
+                name: function.name.clone(),
+                kind: VisKind::Function(index as FunctionId),
+                origin: module_idx,
+            });
+        }
+    }
+    let mut export_states = vec![0u8; module_count];
+    let mut export_cache: Vec<Option<Vec<ModuleExportEntry>>> = vec![None; module_count];
+    let mut module_export_names: Vec<Vec<ModuleExportEntry>> = Vec::with_capacity(module_count);
+    for module_idx in 0..module_count {
+        module_export_names.push(collect_module_exports(
+            module_idx,
+            &own_exports,
+            modules,
+            &module_index_by_name,
+            &mut export_states,
+            &mut export_cache,
+        ));
+    }
     let mut module_aliases: Vec<HashMap<String, usize>> = vec![HashMap::new(); module_count];
     for module_idx in 0..module_count {
         let mut imported_modules: HashSet<usize> = HashSet::new();
@@ -1322,61 +1430,16 @@ pub fn resolve_modules(
             if !imported_modules.insert(target_idx) {
                 continue;
             }
-            for &(decl, decl_module) in &accepted_structs {
-                if decl_module == target_idx && decl.visible {
-                    insert_imported_name(
-                        &mut visible_names,
-                        module_idx,
-                        &decl.name,
-                        VisKind::Struct,
-                        &edge.module,
-                        edge.span,
-                        &mut diags,
-                    );
-                }
-            }
-            for &(decl, decl_module) in &accepted_enums {
-                if decl_module == target_idx && decl.visible {
-                    insert_imported_name(
-                        &mut visible_names,
-                        module_idx,
-                        &decl.name,
-                        VisKind::Enum,
-                        &edge.module,
-                        edge.span,
-                        &mut diags,
-                    );
-                }
-            }
-            for (index, &(function, decl_module)) in all_functions.iter().enumerate() {
-                if decl_module == target_idx
-                    && accepted_functions[index]
-                    && function.method_of.is_none()
-                    && function.visible
-                {
-                    insert_imported_name(
-                        &mut visible_names,
-                        module_idx,
-                        &function.name,
-                        VisKind::Function(index as FunctionId),
-                        &edge.module,
-                        edge.span,
-                        &mut diags,
-                    );
-                }
-            }
-            for (index, &(decl, decl_module)) in all_consts.iter().enumerate() {
-                if decl_module == target_idx && accepted_consts[index] && decl.visible {
-                    insert_imported_name(
-                        &mut visible_names,
-                        module_idx,
-                        &decl.name,
-                        VisKind::Const(index),
-                        &edge.module,
-                        edge.span,
-                        &mut diags,
-                    );
-                }
+            for entry in &module_export_names[target_idx] {
+                insert_imported_name(
+                    &mut visible_names,
+                    module_idx,
+                    &entry.name,
+                    entry.kind,
+                    &edge.module,
+                    edge.span,
+                    &mut diags,
+                );
             }
         }
     }
@@ -2409,13 +2472,13 @@ pub fn resolve_modules(
             .iter()
             .map(|name| (*name).to_string())
             .collect();
-        let module_imports: Vec<Vec<String>> = modules
+        let module_imports: Vec<Vec<(String, bool)>> = modules
             .iter()
             .map(|module| {
                 module
                     .imports
                     .iter()
-                    .map(|edge| edge.module.clone())
+                    .map(|edge| (edge.module.clone(), edge.visible))
                     .collect()
             })
             .collect();
@@ -8998,6 +9061,7 @@ mod tests {
                 imports: vec![ModuleImport {
                     module: "util".to_string(),
                     alias: Some(alias.to_string()),
+                    visible: false,
                     span: Span::with_source(0, 1, 1),
                 }],
             },
@@ -9013,6 +9077,136 @@ mod tests {
             &modules,
             &["app.snake".to_string(), "util.snake".to_string()],
         )
+    }
+
+    fn resolve_graph(
+        modules: &[(&str, bool, &str, &[(&str, bool)])],
+    ) -> Result<hir::Program, Vec<Diagnostic>> {
+        let sources: Vec<String> = (0..modules.len())
+            .map(|index| format!("m{index}.snake"))
+            .collect();
+        let inputs: Vec<ModuleInput> = modules
+            .iter()
+            .enumerate()
+            .map(|(index, (name, is_entry, source, edges))| {
+                let source_id = index as u32;
+                let tokens = lexer::lex_with_source(source, source_id)
+                    .unwrap_or_else(|e| panic!("lex failed: {e:?}"));
+                let program =
+                    parser::parse(&tokens).unwrap_or_else(|e| panic!("parse failed: {e:?}"));
+                ModuleInput {
+                    name: (*name).to_string(),
+                    source: source_id,
+                    is_entry: *is_entry,
+                    program,
+                    imports: edges
+                        .iter()
+                        .map(|(module, visible)| ModuleImport {
+                            module: (*module).to_string(),
+                            alias: None,
+                            visible: *visible,
+                            span: Span::with_source(source_id, 1, 1),
+                        })
+                        .collect(),
+                }
+            })
+            .collect();
+        resolve_modules(&inputs, &sources)
+    }
+
+    #[test]
+    fn resolves_public_import_reexports_transitively_and_diagnoses_conflicts() {
+        let base = r#"module base
+pub const LIMIT: Int = 4
+pub struct Bag:
+    n: Int
+pub def make(n: Int) -> Bag:
+    return Bag(n)
+pub def Bag.total(self: ref Bag) -> Int:
+    return self.n + LIMIT
+def secret() -> Int:
+    return 99
+"#;
+        let mid = r#"module mid
+pub import "base.snake"
+pub def own(x: Int) -> Int:
+    return x + LIMIT
+"#;
+        let top = r#"module top
+pub import "mid.snake"
+"#;
+        let app = r#"module app
+import "top.snake"
+def main():
+    b = make(2)
+    print(b.total())
+    print(own(1))
+"#;
+        let programs = [
+            ("app", true, app, &[("top", false)][..]),
+            ("top", false, top, &[("mid", true)][..]),
+            ("mid", false, mid, &[("base", true)][..]),
+            ("base", false, base, &[][..]),
+        ];
+        let hir = resolve_graph(&programs).expect("transitive public re-exports compile");
+        assert!(
+            hir.functions
+                .iter()
+                .any(|function| function.name == "Bag.total")
+        );
+        assert!(
+            hir.constants
+                .iter()
+                .any(|constant| constant.name == "LIMIT")
+        );
+
+        let non_reexport = [
+            ("app", true, app, &[("top", false)][..]),
+            ("top", false, top, &[("mid", false)][..]),
+            ("mid", false, mid, &[("base", true)][..]),
+            ("base", false, base, &[][..]),
+        ];
+        let diags = resolve_graph(&non_reexport).unwrap_err();
+        assert!(diags.iter().any(
+            |diag| diag.code == Code::Name && diag.message.contains("unknown function `make`")
+        ));
+
+        let private_app = r#"module app
+import "top.snake"
+def main():
+    print(secret())
+"#;
+        let private_programs = [
+            ("app", true, private_app, &[("top", false)][..]),
+            ("top", false, top, &[("mid", true)][..]),
+            ("mid", false, mid, &[("base", true)][..]),
+            ("base", false, base, &[][..]),
+        ];
+        let diags = resolve_graph(&private_programs).unwrap_err();
+        assert!(
+            diags.iter().any(|diag| diag.code == Code::Name
+                && diag.message.contains("unknown function `secret`"))
+        );
+
+        let conflict = r#"module mid
+pub import "base.snake"
+pub def LIMIT(x: Int) -> Int:
+    return x
+"#;
+        let conflict_programs = [
+            (
+                "app",
+                true,
+                "module app\nimport \"mid.snake\"\ndef main():\n    print(0)\n",
+                &[("mid", false)][..],
+            ),
+            ("mid", false, conflict, &[("base", true)][..]),
+            ("base", false, base, &[][..]),
+        ];
+        let diags = resolve_graph(&conflict_programs).unwrap_err();
+        assert!(diags.iter().any(
+            |diag| diag.code == Code::Import && diag.message.contains("imported name `LIMIT`")
+        ));
     }
 
     #[test]

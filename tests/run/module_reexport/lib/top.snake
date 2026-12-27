@@ -1,0 +1,2 @@
+module top
+pub import "mid.snake"

@@ -1,0 +1,3 @@
+error[E0008]: imported name `LIMIT` from module `base` conflicts with another declaration
+  --> tests/ui/module_reexport_conflict/lib/mid.snake:2:5
+  help: rename the declaration or avoid importing both names

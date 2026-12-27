@@ -58,6 +58,9 @@ pub struct ImportDecl {
     pub target: ImportTarget,
     /// Optional module qualifier binding from `import ... as alias` (D131).
     pub alias: Option<String>,
+    /// Declared as `pub import`, re-exporting the target's public names
+    /// through this module (D132).
+    pub visible: bool,
     pub span: Span,
 }
 

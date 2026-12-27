@@ -1,0 +1,6 @@
+module base
+
+pub const OFFSET: Int = 3
+
+pub def add_base(x: Int) -> Int:
+    return x + OFFSET

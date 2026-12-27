@@ -1,0 +1,15 @@
+module base
+
+pub const OFFSET: Int = 3
+
+pub struct Bag:
+    n: Int
+
+pub def make(n: Int) -> Bag:
+    return Bag(n)
+
+pub def Bag.total(self: ref Bag) -> Int:
+    return self.n + OFFSET
+
+def secret() -> Int:
+    return 99

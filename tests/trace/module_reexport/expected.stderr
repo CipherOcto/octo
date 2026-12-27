@@ -1,0 +1,5 @@
+call main() | locals: (none)
+  call add_base(4) | locals: x=4
+  return 7 | locals: x=4
+print 7
+return | locals: (none)

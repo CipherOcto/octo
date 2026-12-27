@@ -64,11 +64,11 @@ fn counts_prints_derived_facts() {
     assert!(output.stderr.is_empty());
     let stdout = String::from_utf8_lossy(&output.stdout);
     for line in [
-        "compiler unit tests: 134",
-        "UI cases: 157",
-        "run cases: 48",
-        "oracle cases: 61",
-        "trace cases: 34",
+        "compiler unit tests: 136",
+        "UI cases: 160",
+        "run cases: 49",
+        "oracle cases: 62",
+        "trace cases: 35",
         "prove cases: 108",
         "wasm C exports: 32",
     ] {
@@ -148,6 +148,21 @@ imports:
   \"lib/util.snake\" as util
 functions:
   def main()
+";
+    assert_eq!(String::from_utf8_lossy(&output.stdout), expected);
+
+    let output = dev()
+        .args(["outline", "tests/run/module_reexport/lib/mid.snake"])
+        .output()
+        .expect("outline starts");
+    assert_success_no_stderr(&output, "outline");
+    let expected = "\
+file: tests/run/module_reexport/lib/mid.snake
+module: mid
+imports:
+  pub \"base.snake\"
+functions:
+  pub def doubled(x: Int) -> Int
 ";
     assert_eq!(String::from_utf8_lossy(&output.stdout), expected);
 }

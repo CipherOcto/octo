@@ -4575,11 +4575,11 @@ fn eval_variable_divmod(
         )
     };
     let dividend_nonnegative = proves(&bf_le(dividend.neg()?), fresh);
-    let dividend_nonpositive = if dividend_nonnegative {
-        false
-    } else {
-        proves(&bf_le(dividend.clone()), fresh)
-    };
+    let dividend_nonpositive = proves(&bf_le(dividend.clone()), fresh);
+    if divisor_nonzero && dividend_nonnegative && dividend_nonpositive {
+        // Zero dividend divided by any nonzero divisor is exactly zero.
+        return Some(Lin::constant(0));
+    }
     if !divisor_positive && !divisor_negative {
         // The divisor sign is unknown, but a nonzero divisor still gives the
         // remainder the dividend's sign and magnitude bound |r| <= |x|.
@@ -8844,6 +8844,34 @@ mod tests {
                 vec![UnknownCause::OutOfFragment]
             );
         }
+    }
+
+    #[test]
+    fn models_zero_dividend_divmod_identities() {
+        let report = report_for(
+            "def div_zero_dividend(x: Int, d: Int) -> Int:\n    requires x >= 0 and x <= 0 and d != 0\n    ensures result == 0\n    return x / d\n\ndef mod_zero_dividend(x: Int, d: Int) -> Int:\n    requires x >= 0 and x <= 0 and d != 0\n    ensures result == 0\n    return x % d\n\ndef div_zero_dividend_known_sign(x: Int, d: Int) -> Int:\n    requires x >= 0 and x <= 0 and d > 0\n    ensures result == 0\n    return x / d\n\ndef div_zero_dividend_unknown(x: Int, d: Int) -> Int:\n    requires x >= 0 and x <= 0\n    ensures result == 0\n    return x / d\n\ndef div_zero_dividend_wrong(x: Int, d: Int) -> Int:\n    requires x >= 0 and x <= 0 and d != 0\n    ensures result == 1\n    return x / d\n\ndef main():\n    return\n",
+        );
+        for function in [
+            "div_zero_dividend",
+            "mod_zero_dividend",
+            "div_zero_dividend_known_sign",
+        ] {
+            assert_eq!(
+                clause(&report, function).verdict,
+                Verdict::Proved,
+                "{function} should prove"
+            );
+        }
+        assert_eq!(
+            clause(&report, "div_zero_dividend_wrong").verdict,
+            Verdict::Failed
+        );
+        let unknown = clause(&report, "div_zero_dividend_unknown");
+        assert_eq!(unknown.verdict, Verdict::Unknown);
+        assert_eq!(
+            unknown.provenance.unknown_causes,
+            vec![UnknownCause::OutOfFragment]
+        );
     }
 
     #[test]

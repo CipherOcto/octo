@@ -9547,3 +9547,39 @@ Solution implemented in the driver/compiler:
   `git diff --check`, `snake-dev audit`, `snake-dev counts --check`,
   `snake-dev refresh --check`, `cargo test --workspace`, and
   `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).
+
+## D203 — Proof-lite zero-dividend division and remainder identities — 2026-12-27 — accepted
+
+- **Slice scope:** Epic 9 S2 continuation of D199/D202. A dividend proven zero
+  by context bounds (without syntactic constant folding or single-variable
+  refinement, for example `x >= 0 and x <= 0`) still yielded unknown-sign
+  quotient/remainder paths when the divisor was nonzero but its sign was
+  unknown. When the context proves the divisor nonzero and both dividend
+  bounds (`x <= 0` and `x >= 0`), `/` and `%` now return exact constant `0`
+  regardless of divisor sign; missing nonzero evidence or non-zero dividend
+  bounds keep the existing D199/D202/D140 paths. No CLI, report-format,
+  language, runtime, or codegen change.
+- **Semantics and soundness:** `eval_variable_divmod` computes both dividend
+  sign entailments independently and returns constant `0` only when the
+  context proves `d != 0` and `x <= 0 and x >= 0`; no divisor sign is assumed
+  and unknown-nonzero divisors still return `None`. New fixture
+  `zero_dividend_divmod` proves unknown-sign nonzero-divisor quotient and
+  remainder, known-sign quotient, fails a wrong nonzero expectation, and
+  keeps an unproven nonzero divisor `unknown`.
+- **Implementation:** `crates/compiler/src/prove.rs` adds the interval-zero
+  dividend branch in `eval_variable_divmod`. Adds unit test
+  `models_zero_dividend_divmod_identities` and prove fixture
+  `zero_dividend_divmod` (3 proved, 1 failed, 1 unknown). Derived counts: 204
+  compiler unit tests, 166 UI cases, 52 run cases, 66 oracle cases, 38 trace
+  cases, 198 prove cases, 32 wasm C exports.
+- **Canonical docs:** `docs/design.md` records interval-zero dividend
+  identities; `docs/forward-design.md` updates Epic 9 current state and S2
+  staging; `docs/plan.md` adds the D203 milestone row and range;
+  `docs/handover.md` updates current state, suite version, proof-lite pitfalls,
+  next-slice wording, and counts block; `AGENTS.md` records the
+  invariant/status; `README.md` updates the decision range;
+  `crates/devtool/tests/devtool.rs` updates count expectations.
+- **Verification (measured 2026-12-27):** `cargo fmt --all -- --check`,
+  `git diff --check`, `snake-dev audit`, `snake-dev counts --check`,
+  `snake-dev refresh --check`, `cargo test --workspace`, and
+  `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).

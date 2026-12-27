@@ -1,0 +1,6 @@
+div_zero_dividend: ensures `result == 0`: proved
+mod_zero_dividend: ensures `result == 0`: proved
+div_zero_dividend_known_sign: ensures `result == 0`: proved
+div_zero_dividend_unknown: ensures `result == 0`: unknown
+div_zero_dividend_wrong: ensures `result == 1`: failed
+summary: 3 proved, 1 failed, 1 unknown

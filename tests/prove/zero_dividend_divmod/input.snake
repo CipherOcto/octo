@@ -1,0 +1,27 @@
+def div_zero_dividend(x: Int, d: Int) -> Int:
+    requires x >= 0 and x <= 0 and d != 0
+    ensures result == 0
+    return x / d
+
+def mod_zero_dividend(x: Int, d: Int) -> Int:
+    requires x >= 0 and x <= 0 and d != 0
+    ensures result == 0
+    return x % d
+
+def div_zero_dividend_known_sign(x: Int, d: Int) -> Int:
+    requires x >= 0 and x <= 0 and d > 0
+    ensures result == 0
+    return x / d
+
+def div_zero_dividend_unknown(x: Int, d: Int) -> Int:
+    requires x >= 0 and x <= 0
+    ensures result == 0
+    return x / d
+
+def div_zero_dividend_wrong(x: Int, d: Int) -> Int:
+    requires x >= 0 and x <= 0 and d != 0
+    ensures result == 1
+    return x / d
+
+def main():
+    return

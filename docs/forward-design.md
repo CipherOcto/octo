@@ -959,8 +959,9 @@ composition for statement calls (D197), caller-context propagation through
 expression and operator summary calls (D198), context-proven sign and
 magnitude bounds for variable divisors (D199), context-proven sign/lower
 bounds for nonlinear multiplication (D200), exact small-dividend
-division/remainder identities (D201), and nonzero-divisor remainder bounds
-with context-proven nonzero divisors (D202).
+division/remainder identities (D201), nonzero-divisor remainder bounds with
+context-proven nonzero divisors (D202), and context-proven zero-dividend
+exact identities (D203).
 Recorded gaps
 include conflicting aliasable symbolic list keys, further symbolic-write
 composition, deeper paths, unknown-sign or zero
@@ -1105,6 +1106,8 @@ is optional and cannot hide diagnostics. Every new fragment rule needs:
   D201 returns exact quotient `0`/remainder `x` when the context proves
   divisor sign and `|x| < |d|`; D202 bounds remainders from dividend sign and
   `|r| <= |x|` when the context proves a nonzero divisor without its sign;
+  D203 returns exact `0` for `/`/`%` on context-zero dividends with proven
+  nonzero divisors regardless of divisor sign;
   D141 adds bounded
   symbolic list-index reads with non-trapping bounds, alias keys, and
   tainted-counterexample fallback; D142 adds exact symbolic list-element
@@ -1257,7 +1260,9 @@ is optional and cannot hide diagnostics. Every new fragment rule needs:
   operand signs stay unknown; D201 adds exact small-dividend quotient/
   remainder identities when `|x| < |d|` is context-proven; D202 adds
   dividend-sign remainder bounds for context-proven nonzero divisors with
-  unknown sign while unknown nonzero evidence stays unknown.
+  unknown sign while unknown nonzero evidence stays unknown; D203 adds exact
+  zero quotient/remainder for context-zero dividends with proven nonzero
+  divisors regardless of divisor sign.
   Loop-invariant and
   interface-backed/effectful summaries remain open. Exit: summary assumption fixtures,
   cyclic/unknown fallbacks, invariant base/step fixtures, docs updated,

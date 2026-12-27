@@ -723,7 +723,10 @@ def main():
   dividend `x` when the context proves the divisor sign and `|x| < |d|`
   (D201). When the context proves `d != 0` and the dividend sign but not the
   divisor sign, remainder `%` still adds the dividend-sign bounds and
-  `|r| <= |x|` while unknown-sign quotient stays out of fragment (D202).
+  `|r| <= |x|` while unknown-sign quotient stays out of fragment (D202). A
+  dividend proven zero by context bounds returns exact `0` for `/` and `%`
+  whenever the divisor is context-proven nonzero, even with unknown divisor
+  sign (D203).
   Unmapped
   callee-internal leaf values
   in nested struct/list summary templates (such as unmodified sibling fields)

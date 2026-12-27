@@ -306,8 +306,9 @@ here.
 | Post-M4 | Proof-lite nonlinear multiplication sign bounds | D200 |
 | Post-M4 | Proof-lite small-dividend division and remainder identities | D201 |
 | Post-M4 | Proof-lite nonzero-divisor remainder bounds | D202 |
+| Post-M4 | Proof-lite zero-dividend division and remainder identities | D203 |
 
-## Future goals — direction and roadmap (D106–D202)
+## Future goals — direction and roadmap (D106–D203)
 
 Current state and D106 guardrails are recorded in `docs/decisions.md` D106;
 the post-M4 direction review is D107; external surveys and LLVM backend

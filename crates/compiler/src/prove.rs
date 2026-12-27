@@ -4897,6 +4897,22 @@ fn eval_variable_divmod(
             bf_le(q.clone().add(&dividend)?),
         ]));
     }
+    if !dividend_nonnegative && !dividend_nonpositive {
+        // Conditional remainder sign and magnitude bounds for unknown-sign
+        // dividends (D225): x >= 0 => 0 <= r <= x; x <= 0 => x <= r <= 0.
+        let x_nonpos = bf_le(dividend.clone());
+        let x_nonneg = bf_le(dividend.neg()?);
+        bounds.push(bf_or(vec![bf_not(x_nonneg.clone()), bf_le(r.neg()?)]));
+        bounds.push(bf_or(vec![
+            bf_not(x_nonneg),
+            bf_le(r.clone().sub(&dividend)?),
+        ]));
+        bounds.push(bf_or(vec![bf_not(x_nonpos.clone()), bf_le(r.clone())]));
+        bounds.push(bf_or(vec![
+            bf_not(x_nonpos),
+            bf_le(dividend.clone().sub(&r)?),
+        ]));
+    }
     if divisor_positive {
         // 1 - d <= r <= d - 1
         bounds.push(bf_le(Lin::constant(1).sub(&divisor)?.sub(&r)?));
@@ -9270,6 +9286,31 @@ mod tests {
             );
         }
         let unknown = clause(&report, "missing_remainder_unknown");
+        assert_eq!(unknown.verdict, Verdict::Unknown);
+        assert_eq!(
+            unknown.provenance.unknown_causes,
+            vec![UnknownCause::OutOfFragment]
+        );
+    }
+
+    #[test]
+    fn models_conditional_remainder_bounds_for_unknown_dividend_sign() {
+        let report = report_for(
+            "def mod_sign_pos_div(x: Int, d: Int) -> Bool:\n    requires d > 0\n    ensures result == True\n    r = x % d\n    if x >= 0:\n        return r >= 0\n    return r <= 0\n\ndef mod_sign_pos_div_upper(x: Int, d: Int) -> Bool:\n    requires d > 0\n    ensures result == True\n    r = x % d\n    return r < d and r > 0 - d\n\ndef mod_sign_neg_div(x: Int, d: Int) -> Bool:\n    requires d < 0\n    ensures result == True\n    r = x % d\n    if x >= 0:\n        return r >= 0\n    return r <= 0\n\ndef mod_abs_bound(x: Int, d: Int) -> Bool:\n    requires d > 0\n    ensures result == True\n    r = x % d\n    if x >= 0:\n        return r <= x\n    return r >= x\n\ndef mod_unknown_sign_unguarded(x: Int, d: Int) -> Int:\n    requires d > 0\n    ensures result >= 0\n    return x % d\n\ndef main():\n    return\n",
+        );
+        for function in [
+            "mod_sign_pos_div",
+            "mod_sign_pos_div_upper",
+            "mod_sign_neg_div",
+            "mod_abs_bound",
+        ] {
+            assert_eq!(
+                clause(&report, function).verdict,
+                Verdict::Proved,
+                "{function} should prove"
+            );
+        }
+        let unknown = clause(&report, "mod_unknown_sign_unguarded");
         assert_eq!(unknown.verdict, Verdict::Unknown);
         assert_eq!(
             unknown.provenance.unknown_causes,

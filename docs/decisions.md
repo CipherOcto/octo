@@ -10505,3 +10505,34 @@ Solution implemented in the driver/compiler:
   `git diff --check`, `octo-dev audit`, `octo-dev counts --check`,
   `octo-dev refresh --check`, `cargo test --workspace`, and
   `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).
+## D225 — Proof-lite conditional remainder bounds for unknown-sign dividends — 2026-12-27 — accepted
+
+- **Slice scope:** Epic 9 S2 continuation following D224. When the divisor
+  sign is context-proven but the dividend sign is unknown, remainder `%` now
+  adds conditional sign and magnitude bounds (`x >= 0 => 0 <= r <= x` and
+  `x <= 0 => x <= r <= 0`) alongside the existing divisor-based
+  `|r| <= |d| - 1` bounds and shared `q * d + r == x` relation. No CLI,
+  report-format, language, runtime, or codegen change.
+- **Semantics and soundness:** truncating remainder takes the dividend's sign
+  (or is zero) and satisfies `|r| <= |x|`, so the conditional disjunctive
+  bounds are sound for any nonzero divisor. The shared nonlinear product
+  remaining tainted keeps unguarded or counterexample-dependent claims
+  `unknown` rather than `failed`, while branch-refined claims prove.
+- **Implementation:** `crates/compiler/src/prove.rs` adds the conditional
+  bounds in the unknown-dividend-sign path of `eval_variable_divmod`.
+- **Tests:** new compiler unit test
+  `models_conditional_remainder_bounds_for_unknown_dividend_sign`; new prove
+  fixture `variable_divisor_conditional_remainder` (4 proved, 0 failed,
+  1 unknown). Derived counts: 229 compiler unit tests, 183 UI cases, 59 run
+  cases, 73 oracle cases, 41 trace cases, 209 prove cases, 32 wasm C exports.
+- **Canonical docs:** `docs/design.md` records conditional remainder bounds;
+  `docs/forward-design.md` updates Epic 9 current state and S2 staging;
+  `docs/plan.md` adds the D225 milestone row and range; `docs/handover.md`
+  updates current state, suite version, proof-lite pitfalls, next-slice
+  wording, and counts block; `AGENTS.md` records the invariant/status;
+  `README.md` updates the decision range;
+  `crates/devtool/tests/devtool.rs` updates count expectations.
+- **Verification (measured 2026-12-27):** `cargo fmt --all -- --check`,
+  `git diff --check`, `octo-dev audit`, `octo-dev counts --check`,
+  `octo-dev refresh --check`, `cargo test --workspace`, and
+  `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).

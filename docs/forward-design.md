@@ -1197,7 +1197,9 @@ is optional and cannot hide diagnostics. Every new fragment rule needs:
   `q * d + r == x` when divisor and dividend signs are proven, using the D222
   canonical monomial product; D224 extends the exact relation and conditional
   quotient bounds to unknown-sign dividends when the divisor sign is proven,
-  keeping the product tainted conservatively; D208 models structural tuples
+  keeping the product tainted conservatively; D225 adds conditional remainder
+  sign/magnitude bounds for unknown-sign dividends when the divisor sign is
+  proven; D208 models structural tuples
   (parameters, literals, fields, nested shapes, destructuring bindings, and
   tuple matches) through the shared symbolic field/path machinery while
   out-of-fragment elements stay unknown;
@@ -1364,7 +1366,9 @@ is optional and cannot hide diagnostics. Every new fragment rule needs:
   unknown-sign divisors keep the D199/D202 bounds or out-of-fragment
   behavior; D224 extends the shared relation and conditional quotient bounds
   to unknown-sign dividends when the divisor sign is proven, with the product
-  kept conservatively tainted.
+  kept conservatively tainted; D225 adds conditional remainder sign and
+  magnitude bounds (`x >= 0 => 0 <= r <= x`, `x <= 0 => x <= r <= 0`) for
+  unknown-sign dividends with a proven divisor sign.
   Loop-invariant and
   interface-backed/effectful summaries remain open. Exit: summary assumption fixtures,
   cyclic/unknown fallbacks, invariant base/step fixtures, docs updated,

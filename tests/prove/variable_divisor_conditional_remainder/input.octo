@@ -1,0 +1,37 @@
+def mod_sign_pos_div(x: Int, d: Int) -> Bool:
+    requires d > 0
+    ensures result == True
+    r = x % d
+    if x >= 0:
+        return r >= 0
+    return r <= 0
+
+def mod_sign_pos_div_upper(x: Int, d: Int) -> Bool:
+    requires d > 0
+    ensures result == True
+    r = x % d
+    return r < d and r > 0 - d
+
+def mod_sign_neg_div(x: Int, d: Int) -> Bool:
+    requires d < 0
+    ensures result == True
+    r = x % d
+    if x >= 0:
+        return r >= 0
+    return r <= 0
+
+def mod_abs_bound(x: Int, d: Int) -> Bool:
+    requires d > 0
+    ensures result == True
+    r = x % d
+    if x >= 0:
+        return r <= x
+    return r >= x
+
+def mod_unknown_sign_unguarded(x: Int, d: Int) -> Int:
+    requires d > 0
+    ensures result >= 0
+    return x % d
+
+def main():
+    return

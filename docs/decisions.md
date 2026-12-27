@@ -10427,3 +10427,45 @@ Solution implemented in the driver/compiler:
   `git diff --check`, `octo-dev audit`, `octo-dev counts --check`,
   `octo-dev refresh --check`, `cargo test --workspace`, and
   `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).
+## D223 — Proof-lite variable-divisor quotient and remainder relation — 2026-12-27 — accepted
+
+- **Slice scope:** Epic 9 S2 continuation following D199/D202/D222.
+  Variable-divisor `/` and `%` previously allocated independent quotient and
+  remainder symbols with sign/magnitude bounds only, so `(x / d) * d + x % d
+  == x` stayed `unknown` even when divisor and dividend signs were proven.
+  When both signs are context-proven, quotient and remainder symbols are now
+  shared per `(dividend, divisor)` linear key and linked by the exact
+  truncating identity `q * d + r == x` through the D222 canonical monomial
+  product. Unknown divisor sign keeps the D199/D202 bounds or out-of-fragment
+  behavior; no CLI, report-format, language, runtime, or codegen change.
+- **Semantics and soundness:** for a context-proven positive or negative
+  divisor and context-proven dividend sign, `q` and `r` are created once per
+  exact linear `(dividend, divisor)` pair. Sound truncating bounds constrain
+  `q` and `r` (quotient sign and `|q| <= |x|`, remainder sign and
+  `|r| <= |d| - 1`), and `eval_nonlinear_mul` builds the shared product
+  monomial `q * d` with proven sign bounds before asserting `q * d + r == x`.
+  The pair uniquely determines truncating quotient/remainder for nonzero `d`,
+  so related `/` and `%` expressions constrain each other while missing
+  remainder facts still fail honestly and unknown-sign divisor cases stay
+  `unknown`.
+- **Implementation:** `crates/compiler/src/prove.rs` adds
+  `Fresh::divmod_pairs`, rewrites the proven-sign branch of
+  `eval_variable_divmod` to allocate/reuse shared `(q, r)` symbols, add
+  combined truncating bounds, evaluate `q * d` via `eval_nonlinear_mul` with
+  the bounds-aware context, and assert the exact linear identity.
+- **Tests:** new compiler unit test
+  `models_variable_divisor_quotient_remainder_relation`; new prove fixture
+  `variable_divisor_identities` (6 proved, 1 failed, 1 unknown). Derived
+  counts: 227 compiler unit tests, 183 UI cases, 59 run cases, 73 oracle cases,
+  41 trace cases, 207 prove cases, 32 wasm C exports.
+- **Canonical docs:** `docs/design.md` records the shared variable-divisor
+  quotient/remainder relation; `docs/forward-design.md` updates Epic 9
+  current state and S2 staging; `docs/plan.md` adds the D223 milestone row and
+  range; `docs/handover.md` updates current state, suite version, proof-lite
+  pitfalls, next-slice wording, and counts block; `AGENTS.md` records the
+  invariant/status; `README.md` updates the decision range;
+  `crates/devtool/tests/devtool.rs` updates count expectations.
+- **Verification (measured 2026-12-27):** `cargo fmt --all -- --check`,
+  `git diff --check`, `octo-dev audit`, `octo-dev counts --check`,
+  `octo-dev refresh --check`, `cargo test --workspace`, and
+  `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).

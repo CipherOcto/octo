@@ -1,0 +1,9 @@
+divmod_nonneg_pos: ensures `result == true`: proved
+divmod_nonpos_pos: ensures `result == true`: proved
+divmod_nonneg_neg: ensures `result == true`: proved
+divmod_nonpos_neg: ensures `result == true`: proved
+divmod_commuted: ensures `result == true`: proved
+divmod_bindings: ensures `result == true`: proved
+divmod_unknown_divisor: ensures `result == true`: unknown
+divmod_missing_remainder: ensures `result == false`: failed
+summary: 6 proved, 1 failed, 1 unknown

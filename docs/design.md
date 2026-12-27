@@ -793,7 +793,10 @@ def main():
   `|r| <= |x|` while unknown-sign quotient stays out of fragment (D202). A
   dividend proven zero by context bounds returns exact `0` for `/` and `%`
   whenever the divisor is context-proven nonzero, even with unknown divisor
-  sign (D203).
+  sign (D203). When the divisor sign and dividend sign are both context-proven,
+  variable-divisor `/` and `%` share quotient/remainder symbols linked by the
+  exact truncating identity `q * d + r == x` through the canonical nonlinear
+  product monomial (D223).
   Unmapped
   callee-internal leaf values
   in nested struct/list summary templates (such as unmodified sibling fields)

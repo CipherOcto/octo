@@ -1,0 +1,44 @@
+def divmod_nonneg_pos(x: Int, d: Int) -> Bool:
+    requires x >= 0 and d > 0
+    ensures result == True
+    return (x / d) * d + x % d == x
+
+def divmod_nonpos_pos(x: Int, d: Int) -> Bool:
+    requires x <= 0 and d > 0
+    ensures result == True
+    return (x / d) * d + x % d == x
+
+def divmod_nonneg_neg(x: Int, d: Int) -> Bool:
+    requires x >= 0 and d < 0
+    ensures result == True
+    return (x / d) * d + x % d == x
+
+def divmod_nonpos_neg(x: Int, d: Int) -> Bool:
+    requires x <= 0 and d < 0
+    ensures result == True
+    return (x / d) * d + x % d == x
+
+def divmod_commuted(x: Int, d: Int) -> Bool:
+    requires x >= 0 and d > 0
+    ensures result == True
+    return d * (x / d) + x % d == x
+
+def divmod_bindings(x: Int, d: Int) -> Bool:
+    requires x >= 0 and d > 0
+    ensures result == True
+    q = x / d
+    r = x % d
+    return q * d + r == x
+
+def divmod_unknown_divisor(x: Int, d: Int) -> Bool:
+    requires x >= 0
+    ensures result == True
+    return (x / d) * d + x % d == x
+
+def divmod_missing_remainder(x: Int, d: Int) -> Bool:
+    requires x >= 0 and d > 0
+    ensures result == False
+    return (x / d) * d == x
+
+def main():
+    return

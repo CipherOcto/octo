@@ -1038,14 +1038,15 @@ bounds and canonical monomial identities for nonlinear multiplication
 (D200/D222), exact small-dividend
 division/remainder identities (D201), nonzero-divisor remainder bounds with
 context-proven nonzero divisors (D202), context-proven zero-dividend
-exact identities (D203), and structural tuple parameter/literal/field/nested
+exact identities (D203), exact shared quotient/remainder relations for
+context-proven variable-divisor signs (D223), and structural tuple parameter/literal/field/nested
 modeling with destructuring bindings, tuple return summaries, D207 tuple
 match guards, D211 structural tuple equality/inequality, and D212 tuple
 ordering (D208/D211/D212).
 Recorded gaps
 include conflicting aliasable symbolic list keys, further symbolic-write
 composition, deeper paths, unknown-sign or zero
-divisors and general nonlinear quotient/remainder/product identities, unmapped
+divisors with unknown sign and general nonlinear quotient/remainder/product identities, unmapped
 string-origin effects/complex symbolic list
 writes/effectful or interface-backed separate-compilation summaries, loop
 invariants, remaining
@@ -1190,7 +1191,10 @@ is optional and cannot hide diagnostics. Every new fragment rule needs:
   divisor sign and `|x| < |d|`; D202 bounds remainders from dividend sign and
   `|r| <= |x|` when the context proves a nonzero divisor without its sign;
   D203 returns exact `0` for `/`/`%` on context-zero dividends with proven
-  nonzero divisors regardless of divisor sign; D208 models structural tuples
+  nonzero divisors regardless of divisor sign; D223 links variable-divisor
+  quotient and remainder symbols with the exact truncating identity
+  `q * d + r == x` when divisor and dividend signs are proven, using the D222
+  canonical monomial product; D208 models structural tuples
   (parameters, literals, fields, nested shapes, destructuring bindings, and
   tuple matches) through the shared symbolic field/path machinery while
   out-of-fragment elements stay unknown;
@@ -1351,7 +1355,11 @@ is optional and cannot hide diagnostics. Every new fragment rule needs:
   dividend-sign remainder bounds for context-proven nonzero divisors with
   unknown sign while unknown nonzero evidence stays unknown; D203 adds exact
   zero quotient/remainder for context-zero dividends with proven nonzero
-  divisors regardless of divisor sign.
+  divisors regardless of divisor sign; D223 links quotient and remainder
+  symbols for proven-sign variable divisors by the exact truncating identity
+  `q * d + r == x` through the D222 canonical monomial product, while
+  unknown-sign divisors keep the D199/D202 bounds or out-of-fragment
+  behavior.
   Loop-invariant and
   interface-backed/effectful summaries remain open. Exit: summary assumption fixtures,
   cyclic/unknown fallbacks, invariant base/step fixtures, docs updated,

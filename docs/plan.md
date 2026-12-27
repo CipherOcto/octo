@@ -326,8 +326,9 @@ here.
 | Post-M4 | Multi-module freestanding wasm library separate compilation | D220 |
 | Post-M4 | Multi-module generated Rust crate module archive path | D221 |
 | Post-M4 | Proof-lite canonical nonlinear monomial identities | D222 |
+| Post-M4 | Proof-lite variable-divisor quotient and remainder relation | D223 |
 
-## Future goals — direction and roadmap (D106–D222)
+## Future goals — direction and roadmap (D106–D223)
 
 Current state and D106 guardrails are recorded in `docs/decisions.md` D106;
 the post-M4 direction review is D107; external surveys and LLVM backend
@@ -408,8 +409,10 @@ semantics, tests, and measurements.
      path; D222 canonicalizes proof-lite nonlinear products into sorted
      primitive linear factors with scalar scales, sharing one monomial symbol
      across commutative/associative/scaled/negated forms while tainting
-     unknown-sign products; interface-driven cross-module linking and globs
-     remain deferred.
+     unknown-sign products; D223 links variable-divisor quotient and
+     remainder symbols with the exact truncating identity `q * d + r == x`
+     when divisor and dividend signs are proven; interface-driven
+     cross-module linking and globs remain deferred.
 3. **User-defined generics and monomorphization (D106; first slice
    implemented in D111; generic methods/associated functions in D122;
    explicit call-site type arguments in D123; generic user structs/enums in

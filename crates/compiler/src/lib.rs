@@ -201,6 +201,14 @@ pub fn emit_library_modules_ll(program: &mir::Program) -> Vec<(String, String, S
     llvm_ir::emit_library_modules(program)
 }
 
+/// Emit separate-compilation freestanding wasm32 library IR, one entry per
+/// code-bearing module in stable program order (D220).
+pub fn emit_wasm_library_modules_ll(
+    program: &mir::Program,
+) -> Vec<(String, String, String, String)> {
+    llvm_ir::emit_wasm_library_modules(program)
+}
+
 /// Lower MIR to LLVM IR text for a static library: no `@main`, all
 /// octo-internal functions/helpers `internal`, only `export "C"` wrappers
 /// global (D021/D022).

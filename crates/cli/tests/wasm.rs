@@ -163,6 +163,60 @@ fn wasm_library_builds_and_runs_in_node() {
 }
 
 #[test]
+fn multi_module_wasm_library_builds_and_runs_in_node() {
+    let dir = TempDir::new("multi");
+    let root = repo_root();
+    fs::create_dir_all(dir.path().join("lib")).expect("create lib dir");
+    fs::write(
+        dir.path().join("lib/util.octo"),
+        "module util\npub def twice(x: Int) -> Int:\n    return x + x\n",
+    )
+    .expect("write util module");
+    let source = dir.path().join("app.octo");
+    fs::write(
+        &source,
+        "module app\nimport \"lib/util.octo\"\nexport \"C\" def answer(x: Int) -> Int:\n    return twice(x) + 1\n",
+    )
+    .expect("write app module");
+    let wasm = dir.path().join("app.wasm");
+    let build = octo()
+        .arg("build")
+        .arg(&source)
+        .args(["--library", "--target", "wasm32-unknown-unknown", "-o"])
+        .arg(&wasm)
+        .output()
+        .expect("octo multi-module wasm build starts");
+    assert_silent_success(&build, "multi-module wasm library build");
+    let bytes = fs::read(&wasm).expect("read wasm module");
+    assert!(bytes.starts_with(b"\0asm"), "output is not a wasm binary");
+
+    if !node_available() {
+        eprintln!("skipping node multi-module wasm checks: `node` is not installed");
+        return;
+    }
+    let script = dir.path().join("run.mjs");
+    fs::write(
+        &script,
+        "import fs from 'fs';\nconst bytes = fs.readFileSync(process.argv[2]);\nconst { instance } = await WebAssembly.instantiate(bytes, {});\nconsole.log(String(instance.exports.answer(20n)));\n",
+    )
+    .expect("write node script");
+    let run = Command::new("node")
+        .arg(&script)
+        .arg(&wasm)
+        .current_dir(&root)
+        .output()
+        .expect("node multi-module wasm host starts");
+    assert_eq!(
+        String::from_utf8_lossy(&run.stdout),
+        "41\n",
+        "node multi-module wasm stdout mismatch:\n{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert_eq!(String::from_utf8_lossy(&run.stderr), "");
+    assert_eq!(run.status.code(), Some(0), "node host exit code");
+}
+
+#[test]
 fn wasm_ir_snapshot_and_usage_errors() {
     let root = repo_root();
 

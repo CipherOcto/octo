@@ -16,7 +16,7 @@ use octo_compiler::target::{CpuProfile, OptLevel, TargetKind, TargetProfile};
 use octo_compiler::{
     StripChecksMode, code_module_names, compile_to_hir, compile_to_mir, compile_to_mir_stripping,
     emit_library_ll, emit_library_modules_ll, emit_ll, emit_modules_ll, emit_wasm_library_ll,
-    generate_rust_crate,
+    emit_wasm_library_modules_ll, generate_rust_crate,
 };
 
 const HELP: &str = "\
@@ -725,8 +725,14 @@ fn cmd_build(args: &[String]) -> ExitCode {
             eprintln!("error: {message}");
             return ExitCode::from(1);
         }
-        let ir = emit_wasm_library_ll(&program);
-        return match driver::compile_ll_to_wasm_library_with_profile(&ir, &output, profile) {
+        let result = if code_module_names(&program).len() > 1 {
+            let modules = emit_wasm_library_modules_ll(&program);
+            driver::compile_modules_to_wasm_library_with_profile(&modules, &output, profile)
+        } else {
+            let ir = emit_wasm_library_ll(&program);
+            driver::compile_ll_to_wasm_library_with_profile(&ir, &output, profile)
+        };
+        return match result {
             Ok(()) => ExitCode::SUCCESS,
             Err(message) => {
                 eprintln!("error: {message}");

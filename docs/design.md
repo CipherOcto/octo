@@ -1387,7 +1387,10 @@ source(s) + imports/prelude
   (`--library --target wasm32-unknown-unknown`) content-address the module as
   `wasm-<digest>` keyed by the wasm cache format, target triple, emitted
   library-mode IR, Clang path/version, embedded wasm runtime digest, compile
-  flags, and runtime export symbols. Both use the D030 cache root/controls,
+  flags, and runtime export symbols; multi-module freestanding wasm libraries
+  use scoped per-module wasm objects (`wobj-<digest>` plus validated
+  `iface-<key>`) and a `wasm-<digest>` module keyed by those object keys
+  (D220). These use the D030 cache root/controls,
   write entries atomically, copy the cached artifact to `-o` on a hit, and
   bypass the cache under `OCTO_CACHE=0`/`off`/`false`; `--link` remains
   rejected for library builds.
@@ -1413,8 +1416,15 @@ source(s) + imports/prelude
   library cache format, ordered module names and module-object cache keys,
   Clang/`ar` path/version, and profile flags; cross-module references resolve
   inside the archive and archive members are `module-<index>.o` in stable
-  program order (D219). Single-module libraries, `emit`, wasm32, and generated
-  Rust crates keep the whole-program path. Multi-module executables cache as
+  program order (D219). Multi-module freestanding wasm32 libraries follow the
+  same scoped-object/interface path (`emit_wasm_library_module`/
+  `emit_wasm_library_modules`): only the defining module emits each
+  `export "C"` wrapper and anchors it in `@llvm.used`, objects are compiled
+  with `--target=wasm32-unknown-unknown`, cached as `wobj-<digest>` with
+  validated `iface-<key>`, and linked with the embedded runtime into a
+  `wasm-<digest>` cache entry (D220). Single-module libraries, `emit`, and
+  generated Rust crates keep the whole-program path. Multi-module executables
+  cache as
   `exe-<digest>` keyed by ordered `(module name, IR, semantic identity)`
   triples, Clang path/version, runtime identity, and compile flags, using the
   D030 cache root/controls; a changed module recompiles only its own object
@@ -1469,7 +1479,12 @@ source(s) + imports/prelude
   signature calling the internal `@octo_fn_<name>` and converting borrowed/
   owned `Str` views (D021). Library-mode IR omits `@main`, marks every octo
   function and drop/clone helper `internal`, and leaves only export wrappers
-  and runtime C symbols visible (D022). Native Rust ABI (`"Rust"`)
+  and runtime C symbols visible (D022); scoped multi-module library IR
+  (D219/D220) keeps functions actually called from another module external so
+  the archive/module resolves cross-module references, while all other user
+  functions and helpers stay `internal`, and scoped wasm library IR anchors
+  only the module's own `export "C"` wrappers in `@llvm.used`. Native Rust ABI
+  (`"Rust"`)
   declarations use `zeroext i1` for `Bool` and expand borrowed `Str` to two
   arguments `(ptr, i64)`; `export "Rust"` wrappers have that signature and
   construct a non-owned `%T.Str` from the borrowed view; Rust-only programs

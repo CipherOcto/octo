@@ -848,6 +848,100 @@ fn wasm_library_builds_use_cached_module() {
 }
 
 #[test]
+fn multi_module_wasm_library_caches_objects_and_module() {
+    let dir = TempDir::new("wmlib");
+    let cache = dir.path().join("cache");
+    let wrapper = write_clang_wrapper(dir.path());
+    let clang_log = dir.path().join("clang.log");
+    let root = dir.path();
+    fs::create_dir_all(root.join("lib")).expect("create lib dir");
+    let util = root.join("lib/util.octo");
+    let app = root.join("app.octo");
+    fs::write(
+        &util,
+        "module util\npub def pick(x: Int) -> Int:\n    return x\n",
+    )
+    .expect("write util module");
+    fs::write(
+        &app,
+        "module app\nimport \"lib/util.octo\"\nexport \"C\" def answer(x: Int) -> Int:\n    return pick(x)\n",
+    )
+    .expect("write app module");
+
+    let out1 = root.join("app1.wasm");
+    let first = octo_with(&cache, &wrapper, &clang_log)
+        .arg("build")
+        .arg(&app)
+        .args(["--library", "--target", "wasm32-unknown-unknown", "-o"])
+        .arg(&out1)
+        .output()
+        .expect("octo build starts");
+    assert_silent_success(&first, "cold multi-module wasm build");
+    let module1 = fs::read(&out1).expect("read wasm module");
+    assert!(module1.starts_with(b"\0asm"), "not a wasm module");
+    let cold = log_lines(&clang_log);
+    assert_eq!(
+        cold.iter().filter(|line| line.contains(" -c ")).count(),
+        2,
+        "cold build should compile both modules: {cold:?}"
+    );
+    assert_eq!(cache_count(&cache, "wasm-"), 1, "one cached wasm module");
+    assert_eq!(cache_count(&cache, "wobj-"), 2, "two cached module objects");
+    assert_eq!(cache_count(&cache, "iface-"), 2, "two interface artifacts");
+    assert!(cache_leftovers(&cache).is_empty());
+
+    let out2 = root.join("app2.wasm");
+    clear_log(&clang_log);
+    let second = octo_with(&cache, &wrapper, &clang_log)
+        .arg("build")
+        .arg(&app)
+        .args(["--library", "--target", "wasm32-unknown-unknown", "-o"])
+        .arg(&out2)
+        .output()
+        .expect("octo build starts");
+    assert_silent_success(&second, "warm multi-module wasm build");
+    assert_eq!(
+        log_lines(&clang_log),
+        vec!["--version".to_string()],
+        "warm wasm build should only probe clang --version"
+    );
+    assert_eq!(
+        fs::read(&out2).expect("read wasm module"),
+        module1,
+        "cached wasm module must be byte-identical"
+    );
+
+    fs::write(
+        &util,
+        "module util\npub def pick(x: Int) -> Int:\n    y = x\n    return y\n",
+    )
+    .expect("edit util module");
+    let out3 = root.join("app3.wasm");
+    clear_log(&clang_log);
+    let third = octo_with(&cache, &wrapper, &clang_log)
+        .arg("build")
+        .arg(&app)
+        .args(["--library", "--target", "wasm32-unknown-unknown", "-o"])
+        .arg(&out3)
+        .output()
+        .expect("octo build starts");
+    assert_silent_success(&third, "edited multi-module wasm build");
+    assert_eq!(
+        log_lines(&clang_log)
+            .iter()
+            .filter(|line| line.contains(" -c "))
+            .count(),
+        1,
+        "only the edited module should recompile: {:?}",
+        log_lines(&clang_log)
+    );
+    assert_eq!(cache_count(&cache, "wasm-"), 2);
+    assert_eq!(cache_count(&cache, "wobj-"), 3);
+    assert_eq!(cache_count(&cache, "iface-"), 3);
+    assert!(cache_leftovers(&cache).is_empty());
+}
+
+#[test]
 fn rust_crate_build_reuses_cached_library_archive() {
     let dir = TempDir::new("rustcrate");
     let cache = dir.path().join("cache");

@@ -585,7 +585,9 @@ qualified module access with import aliases (D131), and explicit `pub import`
 public re-exports with transitive visibility closure in resolver/interface
 fingerprints (D132). Single-module programs and libraries, wasm32, generated
 Rust crates, and `emit` use the whole-program path; multi-module native static
-libraries use scoped per-module `-fPIC` objects and cached archives (D219); native static-library
+libraries use scoped per-module `-fPIC` objects and cached archives (D219),
+and multi-module freestanding wasm libraries use scoped wasm objects and cached
+wasm modules (D220); native static-library
 archives, freestanding wasm library modules, and generated Rust crate archives
 are content-addressed cached by IR, toolchain identity, profile flags, and
 linked runtime identity (D134); separate-compilation module object and
@@ -600,9 +602,10 @@ format/prefix v4 (D215), and canonical rendered interface text is parseable
 through `ModuleInterface::parse` with format, ordering, fingerprint, and
 canonical-text validation (D216); D218 persists the canonical interface text
 alongside cached native module objects and validates it on object-cache hits,
-and D219 extends scoped object/interface caching and cached archives to
-multi-module native static libraries, while linker consumption and
-interface-driven cross-module linking stay deferred.
+D219 extends scoped object/interface caching and cached archives to
+multi-module native static libraries, and D220 does the same for freestanding
+wasm32 libraries, while linker consumption and interface-driven cross-module
+linking stay deferred.
 
 ### Goals
 

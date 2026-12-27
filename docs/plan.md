@@ -323,8 +323,9 @@ here.
 | Post-M4 | Guarded tuple match arms | D217 |
 | Post-M4 | Persisted module interface cache artifacts | D218 |
 | Post-M4 | Multi-module native static-library separate compilation | D219 |
+| Post-M4 | Multi-module freestanding wasm library separate compilation | D220 |
 
-## Future goals — direction and roadmap (D106–D219)
+## Future goals — direction and roadmap (D106–D220)
 
 Current state and D106 guardrails are recorded in `docs/decisions.md` D106;
 the post-M4 direction review is D107; external surveys and LLVM backend
@@ -398,7 +399,9 @@ semantics, tests, and measurements.
      and validates canonical interface text alongside cached native module
      objects; D219 moves multi-module native static libraries onto scoped
      `-fPIC` per-module objects, cached archives, and preserved internal
-     linkage for non-cross-module functions; interface-driven cross-module
+     linkage for non-cross-module functions; D220 adds the parallel scoped
+     per-module `wobj-`/`iface-` cache and `wasm-` module cache path for
+     multi-module freestanding wasm32 libraries; interface-driven cross-module
      linking and globs remain deferred.
 3. **User-defined generics and monomorphization (D106; first slice
    implemented in D111; generic methods/associated functions in D122;

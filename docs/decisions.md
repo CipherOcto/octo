@@ -10297,3 +10297,55 @@ Solution implemented in the driver/compiler:
   `git diff --check`, `octo-dev audit`, `octo-dev counts --check`,
   `octo-dev refresh --check`, `cargo test --workspace`, and
   `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).
+
+## D220 — Multi-module freestanding wasm library separate compilation — 2026-12-27 — accepted
+
+- **Slice scope:** follows D029/D134/D218/D219. Freestanding wasm32 library
+  builds (`build --library --target wasm32-unknown-unknown`) with more than
+  one code-bearing module now emit scoped library IR per module, compile wasm
+  module objects with cached `iface-<key>` artifacts, and link/cache the final
+  wasm module instead of using one whole-program wasm IR. Single-module wasm
+  libraries, wasm `emit`, native libraries/executables, generated Rust crates,
+  and `--link` rejection keep their existing behavior.
+- **Semantics:** scoped wasm library modules use the wasm target triple, omit
+  `@main`, keep cross-module called user functions external while other user
+  functions and helpers stay `internal`, and emit each `export "C"` wrapper
+  (`"wasm-export-name"` plus `@llvm.used` anchor) only in its defining module.
+  Module objects cache as `wobj-<digest>` keyed by wasm module-object cache
+  format, target triple, module IR, semantic cache identity, Clang
+  path/version, and profile flags, with persisted canonical `iface-<key>`
+  validation/repair. The linked zero-import wasm module caches as
+  `wasm-<digest>` keyed by wasm module library format, target triple,
+  Clang/version, embedded runtime digest, profile flags, runtime export
+  symbols, and ordered module names plus wasm module-object cache keys; warm
+  builds copy the cached module, `OCTO_CACHE=0` bypasses caches, and linking
+  always uses `-O0` with the embedded runtime as before.
+- **Implementation:** `crates/compiler/src/llvm_ir.rs` adds
+  `emit_wasm_library_module`/`emit_wasm_library_modules` and scope-filters the
+  wasm `@llvm.used` export anchor; `crates/compiler/src/lib.rs` re-exports
+  `emit_wasm_library_modules_ll`; `crates/compiler/src/driver.rs` adds
+  `ModuleObjectKind::WasmLibrary` (`wobj-`), wasm module-object/module cache
+  keys, `compile_wasm_module_object`, and
+  `compile_modules_to_wasm_library_with_profile`;
+  `crates/cli/src/main.rs` routes multi-module wasm `build --library` through
+  the scoped module path.
+- **Tests:** compiler unit test
+  `emit_wasm_library_modules_scopes_exports_and_cross_module_calls`; CLI
+  integration tests `multi_module_wasm_library_builds_and_runs_in_node` in
+  `crates/cli/tests/wasm.rs` (export call across modules in Node when
+  available) and `multi_module_wasm_library_caches_objects_and_module` in
+  `crates/cli/tests/cache.rs` (cold/warm caching, byte-identical modules,
+  edited-module-only recompilation, `wobj-`/`iface-` counts). Derived counts:
+  226 compiler unit tests, 183 UI cases, 59 run cases, 73 oracle cases, 41
+  trace cases, 205 prove cases, 32 wasm C exports.
+- **Canonical docs:** `docs/design.md` records scoped multi-module wasm
+  library IR/cache behavior; `docs/forward-design.md` updates Epic 7 current
+  state; `docs/plan.md` adds the D220 milestone row and range;
+  `docs/handover.md` updates current state, suite version, pitfalls, and
+  next-slice wording; `AGENTS.md` records the decision list and module-cache
+  invariant; `README.md` updates the decision range;
+  `crates/devtool/tests/devtool.rs` updates count expectations.
+- **Verification (measured 2026-12-27):** `cargo fmt --all -- --check`,
+  `git diff --check`, `octo-dev audit`, `octo-dev counts --check`,
+  `octo-dev refresh --check`, `cargo test --workspace`, and
+  `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).

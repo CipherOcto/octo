@@ -148,6 +148,13 @@ const MODULE_LIB_OBJ_CACHE_FORMAT: &str = "octo-module-lib-obj-cache-v1";
 /// (D219).
 const MODULE_LIB_CACHE_FORMAT: &str = "octo-module-lib-cache-v1";
 
+/// Format version for separate-compilation wasm library module objects
+/// (D220).
+const WASM_MODULE_OBJ_CACHE_FORMAT: &str = "octo-wasm-module-obj-cache-v1";
+
+/// Format version for separate-compilation wasm library modules (D220).
+const WASM_MODULE_LIB_CACHE_FORMAT: &str = "octo-wasm-module-lib-cache-v1";
+
 /// Format version for the freestanding wasm library cache (D134).
 const WASM_LIB_CACHE_FORMAT: &str = "octo-wasm-lib-cache-v1";
 
@@ -310,6 +317,57 @@ fn module_library_cache_key(
         parts.push(
             module_library_object_cache_key(ir, identity, clang, clang_version, profile)
                 .into_bytes(),
+        );
+    }
+    let refs: Vec<&[u8]> = parts.iter().map(Vec::as_slice).collect();
+    cache_digest(&refs)
+}
+
+fn wasm_module_object_cache_key(
+    ir: &str,
+    interface_identity: &str,
+    clang: &str,
+    clang_version: &str,
+    profile: TargetProfile,
+) -> String {
+    let mut parts: Vec<Vec<u8>> = vec![
+        WASM_MODULE_OBJ_CACHE_FORMAT.as_bytes().to_vec(),
+        WASM_TARGET_TRIPLE.as_bytes().to_vec(),
+        ir.as_bytes().to_vec(),
+        interface_identity.as_bytes().to_vec(),
+        clang.as_bytes().to_vec(),
+        clang_version.as_bytes().to_vec(),
+    ];
+    for flag in profile.clang_flags() {
+        parts.push(flag.into_bytes());
+    }
+    let refs: Vec<&[u8]> = parts.iter().map(Vec::as_slice).collect();
+    cache_digest(&refs)
+}
+
+fn wasm_module_library_cache_key(
+    modules: &[(String, String, String, String)],
+    clang: &str,
+    clang_version: &str,
+    profile: TargetProfile,
+) -> String {
+    let mut parts: Vec<Vec<u8>> = vec![
+        WASM_MODULE_LIB_CACHE_FORMAT.as_bytes().to_vec(),
+        WASM_TARGET_TRIPLE.as_bytes().to_vec(),
+        clang.as_bytes().to_vec(),
+        clang_version.as_bytes().to_vec(),
+        EMBEDDED_WASM_RUNTIME_DIGEST.as_bytes().to_vec(),
+    ];
+    for flag in profile.clang_flags() {
+        parts.push(flag.into_bytes());
+    }
+    for symbol in WASM_RUNTIME_EXPORT_SYMBOLS {
+        parts.push(symbol.as_bytes().to_vec());
+    }
+    for (name, ir, identity, _) in modules {
+        parts.push(name.as_bytes().to_vec());
+        parts.push(
+            wasm_module_object_cache_key(ir, identity, clang, clang_version, profile).into_bytes(),
         );
     }
     let refs: Vec<&[u8]> = parts.iter().map(Vec::as_slice).collect();
@@ -657,6 +715,7 @@ pub fn compile_modules_to_exe_with_links_profile(
 enum ModuleObjectKind {
     Executable,
     Library,
+    WasmLibrary,
 }
 
 struct ModuleObjects {
@@ -716,10 +775,14 @@ fn build_module_objects(
                 ModuleObjectKind::Library => {
                     module_library_object_cache_key(ir, identity, clang, clang_version, profile)
                 }
+                ModuleObjectKind::WasmLibrary => {
+                    wasm_module_object_cache_key(ir, identity, clang, clang_version, profile)
+                }
             };
             let prefix = match kind {
                 ModuleObjectKind::Executable => "obj-",
                 ModuleObjectKind::Library => "lobj-",
+                ModuleObjectKind::WasmLibrary => "wobj-",
             };
             let target = root.join(format!("{prefix}{key}"));
             let interface_artifact = root.join(format!("iface-{key}"));
@@ -731,7 +794,13 @@ fn build_module_objects(
             }
             let counter = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
             let temporary = root.join(format!(".tmp-obj-{}-{key}-{counter}", std::process::id()));
-            if let Err(error) = compile_ll_to_object(ir, clang, &temporary, profile, pic) {
+            let compiled = match kind {
+                ModuleObjectKind::WasmLibrary => {
+                    compile_wasm_module_object(ir, clang, &temporary, profile)
+                }
+                _ => compile_ll_to_object(ir, clang, &temporary, profile, pic),
+            };
+            if let Err(error) = compiled {
                 let _ = std::fs::remove_file(&temporary);
                 objects.cleanup();
                 return Err(format!("module `{name}`: {error}"));
@@ -762,7 +831,13 @@ fn build_module_objects(
             }
         } else {
             let temporary = temp_path("o");
-            if let Err(error) = compile_ll_to_object(ir, clang, &temporary, profile, pic) {
+            let compiled = match kind {
+                ModuleObjectKind::WasmLibrary => {
+                    compile_wasm_module_object(ir, clang, &temporary, profile)
+                }
+                _ => compile_ll_to_object(ir, clang, &temporary, profile, pic),
+            };
+            if let Err(error) = compiled {
                 let _ = std::fs::remove_file(&temporary);
                 objects.cleanup();
                 return Err(format!("module `{name}`: {error}"));
@@ -832,6 +907,45 @@ fn compile_ll_to_object(
             command.arg("-fPIC");
         }
         command.arg("-c").arg(&ll_path).arg("-o").arg(object);
+        let process = command
+            .output()
+            .map_err(|error| format!("failed to run clang (`{clang}`): {error}"))?;
+        if process.status.success() {
+            Ok(())
+        } else {
+            Err(format!(
+                "clang (`{clang}`) failed with status {}:\n{}",
+                process.status,
+                String::from_utf8_lossy(&process.stderr).trim_end()
+            ))
+        }
+    })();
+    let _ = std::fs::remove_file(&ll_path);
+    if result.is_err() {
+        let _ = std::fs::remove_file(object);
+    }
+    result
+}
+
+fn compile_wasm_module_object(
+    ir: &str,
+    clang: &str,
+    object: &Path,
+    profile: TargetProfile,
+) -> Result<(), String> {
+    let ll_path = temp_path("ll");
+    let result = (|| -> Result<(), String> {
+        std::fs::write(&ll_path, ir).map_err(|error| {
+            format!("cannot write temporary IR `{}`: {error}", ll_path.display())
+        })?;
+        let mut command = Command::new(clang);
+        command
+            .arg(format!("--target={WASM_TARGET_TRIPLE}"))
+            .args(profile.clang_flags())
+            .arg("-c")
+            .arg(&ll_path)
+            .arg("-o")
+            .arg(object);
         let process = command
             .output()
             .map_err(|error| format!("failed to run clang (`{clang}`): {error}"))?;
@@ -1312,6 +1426,123 @@ fn install_cached_artifact(cached: &Path, output: &Path, what: &str) -> Result<(
         })?;
     }
     Ok(())
+}
+
+/// Compile separate-compilation freestanding wasm32 library IR modules to one
+/// zero-import wasm module (D220). Per-module objects cache as `wobj-<digest>`
+/// with validated `iface-<key>` artifacts; the linked module caches as
+/// `wasm-<digest>` keyed by ordered module-object keys, target/toolchain,
+/// embedded runtime digest, profile flags, and runtime export symbols.
+pub fn compile_modules_to_wasm_library_with_profile(
+    modules: &[(String, String, String, String)],
+    output: &Path,
+    profile: TargetProfile,
+) -> Result<(), String> {
+    require_target(profile, TargetKind::Wasm32, "wasm module library")?;
+    profile.validate()?;
+    ensure_output_parent(output)?;
+    if modules.is_empty() {
+        return Err("internal error: no modules to compile".to_string());
+    }
+    let Some(root) = exe_cache_root()? else {
+        let clang = resolve_clang()?;
+        return compile_modules_to_wasm_library_at(modules, output, &clang, "", profile, None);
+    };
+    let (clang, clang_version) = resolve_clang_info()?;
+    let key = wasm_module_library_cache_key(modules, &clang, &clang_version, profile);
+    std::fs::create_dir_all(&root).map_err(|error| {
+        format!(
+            "cannot create wasm library cache directory `{}`: {error}",
+            root.display()
+        )
+    })?;
+    let target = root.join(format!("wasm-{key}"));
+    if target.is_file() {
+        return install_cached_artifact(&target, output, "wasm module");
+    }
+    let counter = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
+    let temporary = root.join(format!(".tmp-wasm-{}-{key}-{counter}", std::process::id()));
+    if let Err(error) = compile_modules_to_wasm_library_at(
+        modules,
+        &temporary,
+        &clang,
+        &clang_version,
+        profile,
+        Some(&root),
+    ) {
+        let _ = std::fs::remove_file(&temporary);
+        return Err(error);
+    }
+    match std::fs::rename(&temporary, &target) {
+        Ok(()) => {}
+        Err(_) if target.is_file() => {
+            let _ = std::fs::remove_file(&temporary);
+        }
+        Err(error) => {
+            let _ = std::fs::remove_file(&temporary);
+            return Err(format!(
+                "cannot store cached wasm module `{}`: {error}",
+                target.display()
+            ));
+        }
+    }
+    install_cached_artifact(&target, output, "wasm module")
+}
+
+fn compile_modules_to_wasm_library_at(
+    modules: &[(String, String, String, String)],
+    output: &Path,
+    clang: &str,
+    clang_version: &str,
+    profile: TargetProfile,
+    cache_root: Option<&Path>,
+) -> Result<(), String> {
+    let objects = build_module_objects(
+        ModuleObjectKind::WasmLibrary,
+        modules,
+        cache_root,
+        clang,
+        clang_version,
+        profile,
+    )?;
+    let runtime_path = temp_path("o");
+    let result = (|| -> Result<(), String> {
+        std::fs::write(&runtime_path, EMBEDDED_WASM_RUNTIME).map_err(|error| {
+            format!(
+                "cannot write temporary wasm runtime `{}`: {error}",
+                runtime_path.display()
+            )
+        })?;
+        let mut link = Command::new(clang);
+        link.arg(format!("--target={WASM_TARGET_TRIPLE}"))
+            .arg("-O0")
+            .arg("-nostdlib");
+        for object in &objects.paths {
+            link.arg(object);
+        }
+        link.arg(&runtime_path)
+            .args(["-Wl,--no-entry", "-Wl,--export-memory"]);
+        for symbol in WASM_RUNTIME_EXPORT_SYMBOLS {
+            link.arg(format!("-Wl,--export={symbol}"));
+        }
+        link.arg("-o").arg(output);
+        let process = link
+            .output()
+            .map_err(|error| format!("failed to run clang (`{clang}`): {error}"))?;
+        if process.status.success() {
+            Ok(())
+        } else {
+            let _ = std::fs::remove_file(output);
+            Err(format!(
+                "clang (`{clang}`) failed with status {}:\n{}",
+                process.status,
+                String::from_utf8_lossy(&process.stderr).trim_end()
+            ))
+        }
+    })();
+    let _ = std::fs::remove_file(&runtime_path);
+    objects.cleanup();
+    result
 }
 
 /// Compile library-mode LLVM IR text into a freestanding

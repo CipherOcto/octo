@@ -69,6 +69,14 @@ pub fn emit_wasm_library(program: &mir::Program) -> String {
     emit_mode(program, Mode::Library, Target::Wasm32, None)
 }
 
+/// Emit separate-compilation library IR for one freestanding wasm32 module
+/// (D220): no `@main`, only this module's `export "C"` wrappers are anchored
+/// in `@llvm.used`, and cross-module called functions stay external while
+/// helpers and other user functions are internal.
+pub fn emit_wasm_library_module(program: &mir::Program, module_name: &str) -> String {
+    emit_mode(program, Mode::Library, Target::Wasm32, Some(module_name))
+}
+
 /// Emit separate-compilation IR for native executable modules (D110): defines
 /// only functions belonging to `module_name`, declares octo functions owned
 /// by other modules, marks drop/clone helpers internal, and emits `@main` only
@@ -103,23 +111,36 @@ pub fn module_names(program: &mir::Program) -> Vec<String> {
 /// canonical interface text)`, where the identity carries the module interface
 /// fingerprint and direct import fingerprints (D135/D218).
 pub fn emit_modules(program: &mir::Program) -> Vec<(String, String, String, String)> {
-    emit_modules_for(program, Mode::Executable)
+    emit_modules_for(program, Mode::Executable, Target::Native)
 }
 
 /// Emit one separate-compilation library IR module per code-bearing module in
 /// stable program order (D219), using the same four-element tuple shape as
 /// [`emit_modules`].
 pub fn emit_library_modules(program: &mir::Program) -> Vec<(String, String, String, String)> {
-    emit_modules_for(program, Mode::Library)
+    emit_modules_for(program, Mode::Library, Target::Native)
 }
 
-fn emit_modules_for(program: &mir::Program, mode: Mode) -> Vec<(String, String, String, String)> {
+/// Emit one separate-compilation freestanding wasm32 library IR module per
+/// code-bearing module in stable program order (D220).
+pub fn emit_wasm_library_modules(program: &mir::Program) -> Vec<(String, String, String, String)> {
+    emit_modules_for(program, Mode::Library, Target::Wasm32)
+}
+
+fn emit_modules_for(
+    program: &mir::Program,
+    mode: Mode,
+    target: Target,
+) -> Vec<(String, String, String, String)> {
     module_names(program)
         .into_iter()
         .map(|name| {
-            let ir = match mode {
-                Mode::Executable => emit_module(program, &name),
-                Mode::Library => emit_library_module(program, &name),
+            let ir = match target {
+                Target::Native => match mode {
+                    Mode::Executable => emit_module(program, &name),
+                    Mode::Library => emit_library_module(program, &name),
+                },
+                Target::Wasm32 => emit_wasm_library_module(program, &name),
             };
             let identity = crate::interface::cache_identity(&program.interfaces, &name);
             let interface_text = program
@@ -458,6 +479,7 @@ fn emit_mode(program: &mir::Program, mode: Mode, target: Target, scope: Option<&
             .functions
             .iter()
             .filter(|function| function.export_abi.as_deref() == Some("C"))
+            .filter(|function| scope.is_none_or(|module| function.module == module))
             .map(|function| function.name.as_str())
             .collect();
         if !exports.is_empty() {
@@ -7661,6 +7683,32 @@ mod tests {
         assert!(app.contains("define i64 @picked()"));
         assert!(app.contains("define internal i64 @octo_fn_picked()"));
         assert!(app.contains("declare i64 @octo_fn_m7_prelude_max("));
+        assert!(prelude.contains("define i64 @octo_fn_m7_prelude_max("));
+        assert!(!prelude.contains("define internal i64 @octo_fn_m7_prelude_max("));
+        assert!(app.contains("define internal "));
+        assert!(prelude.contains("define internal "));
+    }
+
+    #[test]
+    fn emit_wasm_library_modules_scopes_exports_and_cross_module_calls() {
+        let program = crate::compile_to_mir(
+            "module app\nimport prelude\nexport \"C\" def picked() -> Int:\n    return max(1, 2)\n",
+            "test.octo",
+        )
+        .expect("compile multi-module wasm library");
+        let modules = emit_wasm_library_modules(&program);
+        let app = &modules[0].1;
+        let prelude = &modules[1].1;
+        assert!(app.contains("target triple = \"wasm32-unknown-unknown\""));
+        assert!(prelude.contains("target triple = \"wasm32-unknown-unknown\""));
+        assert!(!app.contains("define i32 @main()"));
+        assert!(!prelude.contains("define i32 @main()"));
+        assert!(app.contains("define i64 @picked()"));
+        assert!(app.contains("\"wasm-export-name\"=\"picked\""));
+        assert!(app.contains("@llvm.used = appending global"));
+        assert!(app.contains("@picked"));
+        assert!(!app.contains("@octo_fn_m7_prelude_max\""));
+        assert!(!prelude.contains("@llvm.used ="));
         assert!(prelude.contains("define i64 @octo_fn_m7_prelude_max("));
         assert!(!prelude.contains("define internal i64 @octo_fn_m7_prelude_max("));
         assert!(app.contains("define internal "));

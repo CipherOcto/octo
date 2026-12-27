@@ -10611,3 +10611,39 @@ Solution implemented in the driver/compiler:
   `git diff --check`, `octo-dev audit`, `octo-dev counts --check`,
   `octo-dev refresh --check`, `cargo test --workspace`, and
   `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).
+## D228 — Proof-lite literal-backed enum symbolic list reads — 2026-12-27 — accepted
+
+- **Slice scope:** Epic 9 S2 continuation following D227. Symbolic-index reads
+  on small literal-backed lists of known-variant enum/Option/Result values now
+  select exactly through conditional discriminant facts and cached payload
+  equalities, covering same-variant, mixed-variant, and nested-enum literal
+  lists. String/list elements and larger literals stay out of fragment; no
+  CLI, report-format, language, runtime, or codegen change.
+- **Semantics and soundness:** the result is a fresh unknown-variant enum
+  symbol whose discriminant is constrained per literal position by
+  `i == k => disc == variant[k]`. Payloads reuse the D145
+  `(disc, variant, field)` cache, and each position asserts
+  `i == k => payload == item.field` recursively through the shared conditional
+  equality helper, including nested enum payload discriminants. Non-trapping
+  index bounds guarantee some position matches, so later matches see exact
+  variants and payloads while unsupported payload shapes return `None`.
+- **Implementation:** `crates/compiler/src/prove.rs` extends
+  `literal_selectable` to known-variant selectable enums and adds recursive
+  enum handling to `conditional_symbol_equal`, removing the separate
+  top-level enum helper in favor of the shared path.
+- **Tests:** new compiler unit test
+  `models_symbolic_index_reads_on_enum_literal_lists`; new prove fixture
+  `literal_enum_index` (4 proved, 1 failed, 1 unknown). Derived counts: 232
+  compiler unit tests, 183 UI cases, 59 run cases, 73 oracle cases, 41 trace
+  cases, 212 prove cases, 32 wasm C exports.
+- **Canonical docs:** `docs/design.md` records recursive known-variant enum
+  literal selection and remaining out-of-fragment shapes; `docs/forward-design.md`
+  updates Epic 9 current state, S2 staging, and recorded gaps; `docs/plan.md`
+  adds the D228 milestone row and range; `docs/handover.md` updates current
+  state, suite version, proof-lite pitfalls, next-slice wording, and counts
+  block; `AGENTS.md` records the invariant/status; `README.md` updates the
+  decision range; `crates/devtool/tests/devtool.rs` updates count expectations.
+- **Verification (measured 2026-12-27):** `cargo fmt --all -- --check`,
+  `git diff --check`, `octo-dev audit`, `octo-dev counts --check`,
+  `octo-dev refresh --check`, `cargo test --workspace`, and
+  `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).

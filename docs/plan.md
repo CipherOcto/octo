@@ -331,8 +331,9 @@ here.
 | Post-M4 | Proof-lite conditional remainder bounds for unknown-sign dividends | D225 |
 | Post-M4 | Proof-lite literal-backed symbolic list reads | D226 |
 | Post-M4 | Proof-lite literal-backed structural symbolic list reads | D227 |
+| Post-M4 | Proof-lite literal-backed enum symbolic list reads | D228 |
 
-## Future goals — direction and roadmap (D106–D227)
+## Future goals — direction and roadmap (D106–D228)
 
 Current state and D106 guardrails are recorded in `docs/decisions.md` D106;
 the post-M4 direction review is D107; external surveys and LLVM backend
@@ -422,8 +423,10 @@ semantics, tests, and measurements.
      dividends when the divisor sign is proven; D226 models symbolic-index
      reads on small scalar literal-backed lists through conditional element
      equalities and non-trapping bounds; D227 extends exact symbolic selection
-     recursively to tuple/struct literal elements; interface-driven
-     cross-module linking and globs remain deferred.
+     recursively to tuple/struct literal elements; D228 extends it to
+     known-variant enum/Option/Result elements with conditional discriminant
+     and payload facts; interface-driven cross-module linking and globs remain
+     deferred.
 3. **User-defined generics and monomorphization (D106; first slice
    implemented in D111; generic methods/associated functions in D122;
    explicit call-site type arguments in D123; generic user structs/enums in

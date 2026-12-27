@@ -4439,13 +4439,14 @@ fn literal_symbolic_element(
             return None;
         }
         let condition = lin_equality_bf(index, &Lin::constant(position as i128))?;
-        conditional_symbol_equal(&result, item, &condition, bounds)?;
+        conditional_symbol_equal(&result, item, &condition, bounds, fresh)?;
     }
     Some(result)
 }
 
 /// Scalar and structural element shapes currently selected exactly for
-/// symbolic-index reads on literal-backed lists (D226/D227).
+/// symbolic-index reads on literal-backed lists (D226/D227/D228). Enums must
+/// be known-variant literals whose payloads are themselves selectable.
 fn literal_selectable(sym: &Sym) -> bool {
     match sym {
         Sym::Int(_) | Sym::Bool(_) => true,
@@ -4453,17 +4454,27 @@ fn literal_selectable(sym: &Sym) -> bool {
             .fields
             .iter()
             .all(|field| field.as_ref().is_some_and(literal_selectable)),
+        Sym::Enum(value) => {
+            value.variant.is_some()
+                && value
+                    .fields
+                    .iter()
+                    .all(|field| field.as_ref().is_some_and(literal_selectable))
+        }
         _ => false,
     }
 }
 
-/// Assert `condition => result == item` for modeled scalar/structural symbols
-/// by pushing conditional equality facts over their leaves (D226/D227).
+/// Assert `condition => result == item` for modeled scalar, structural, and
+/// enum symbols by pushing conditional equality facts over their leaves
+/// (D226/D227/D228). Enum discriminants and payloads use the D145 payload
+/// cache keyed by the result's discriminant so later matches see exact values.
 fn conditional_symbol_equal(
     result: &Sym,
     item: &Sym,
     condition: &BF,
     bounds: &mut Vec<BF>,
+    fresh: &mut Fresh,
 ) -> Option<()> {
     match (result, item) {
         (Sym::Int(r), Sym::Int(v)) => {
@@ -4486,11 +4497,35 @@ fn conditional_symbol_equal(
             for (r, i) in rs.fields.iter().zip(&is.fields) {
                 match (r, i) {
                     (Some(r), Some(i)) => {
-                        conditional_symbol_equal(r, i, condition, bounds)?;
+                        conditional_symbol_equal(r, i, condition, bounds, fresh)?;
                     }
                     (None, None) => {}
                     _ => return None,
                 }
+            }
+            Some(())
+        }
+        (Sym::Enum(re), Sym::Enum(ie)) => {
+            let variant = ie.variant?;
+            let disc = re.disc.as_ref()?.clone();
+            let variant_eq = disc_eq(&disc, variant)?;
+            bounds.push(bf_or(vec![bf_not(condition.clone()), variant_eq]));
+            for (field_index, field) in ie.fields.iter().enumerate() {
+                let field = field.as_ref()?;
+                if !literal_selectable(field) {
+                    return None;
+                }
+                let key = (disc.clone(), variant, field_index);
+                let payload = match fresh.enum_payloads.get(&key).cloned() {
+                    Some(Some(payload)) => payload,
+                    Some(None) => return None,
+                    None => {
+                        let payload = fresh.fresh_like(field);
+                        fresh.enum_payloads.insert(key, Some(payload.clone()));
+                        payload
+                    }
+                };
+                conditional_symbol_equal(&payload, field, condition, bounds, fresh)?;
             }
             Some(())
         }
@@ -9460,6 +9495,32 @@ mod tests {
         }
         assert_eq!(clause(&report, "lit_struct_wrong").verdict, Verdict::Failed);
         let unknown = clause(&report, "lit_named_unknown");
+        assert_eq!(unknown.verdict, Verdict::Unknown);
+        assert_eq!(
+            unknown.provenance.unknown_causes,
+            vec![UnknownCause::OutOfFragment]
+        );
+    }
+
+    #[test]
+    fn models_symbolic_index_reads_on_enum_literal_lists() {
+        let report = report_for(
+            "enum Wrap:\n    Has(Int)\n    Empty\n\ndef lit_option_same(i: Int) -> Int:\n    requires i >= 0 and i < 2\n    ensures result == 1\n    xs = [Some(1), Some(1)]\n    match xs[i]:\n        case Some(v):\n            return v\n        case None:\n            return 0\n\ndef lit_option_mixed(i: Int) -> Int:\n    requires i >= 0 and i < 2\n    ensures result >= 0 and result <= 2\n    xs = [Some(2), None]\n    match xs[i]:\n        case Some(v):\n            return v\n        case None:\n            return 0\n\ndef lit_wrap_mixed(i: Int) -> Int:\n    requires i >= 0 and i < 2\n    ensures result >= 10 and result <= 20\n    xs = [Wrap.Has(10), Wrap.Has(20)]\n    match xs[i]:\n        case Wrap.Has(v):\n            return v\n        case Wrap.Empty:\n            return 10\n\ndef lit_nested_option(i: Int) -> Int:\n    requires i >= 0 and i < 2\n    ensures result == 7\n    xs = [Some(Some(7)), Some(Some(7))]\n    match xs[i]:\n        case Some(inner):\n            match inner:\n                case Some(v):\n                    return v\n                case None:\n                    return 0\n        case None:\n            return 0\n\ndef lit_wrap_wrong(i: Int) -> Int:\n    requires i >= 0 and i < 2\n    ensures result >= 1\n    xs = [Wrap.Has(2), Wrap.Empty]\n    match xs[i]:\n        case Wrap.Has(v):\n            return v\n        case Wrap.Empty:\n            return 0\n\ndef lit_option_str_unknown(i: Int) -> Bool:\n    requires i >= 0 and i < 2\n    ensures result == True\n    xs = [Some(\"a\"), None]\n    match xs[i].clone():\n        case Some(s):\n            return len(s) == 1\n        case None:\n            return True\n\ndef main():\n    return\n",
+        );
+        for function in [
+            "lit_option_same",
+            "lit_option_mixed",
+            "lit_wrap_mixed",
+            "lit_nested_option",
+        ] {
+            assert_eq!(
+                clause(&report, function).verdict,
+                Verdict::Proved,
+                "{function} should prove"
+            );
+        }
+        assert_eq!(clause(&report, "lit_wrap_wrong").verdict, Verdict::Failed);
+        let unknown = clause(&report, "lit_option_str_unknown");
         assert_eq!(unknown.verdict, Verdict::Unknown);
         assert_eq!(
             unknown.provenance.unknown_causes,

@@ -1012,12 +1012,12 @@ def main():
   D082/D086/D088/D089/D090/D091/D092/D093/D094
   length/origin/congruence/cancellation/empty-literal reasoning, unmodeled
   symbolic list places/writes (literal-backed lists or alias-changing write
-  states), string/enum/list literal-backed symbolic reads, and paths outside
-  the D075 path bounds (or unmodeled out-of-range indices) are out of fragment
-  and yield `unknown`, while small invariant `Int`/`Bool`/struct/tuple
+  states), string/list literal-backed symbolic reads, and paths outside the
+  D075 path bounds (or unmodeled out-of-range indices) are out of fragment and
+  yield `unknown`, while small invariant `Int`/`Bool`/struct/tuple/known-enum
   literal-backed lists select exactly through conditional element and leaf
-  field equations for symbolic indices (D226/D227); obligations beyond the
-  solver's expansion/node limits or needing
+  field equations for symbolic indices (D226/D227/D228); obligations beyond
+  the solver's expansion/node limits or needing
   reasoning beyond single-row integer cuts also stay `unknown` (D077/D078).
   The solver is in-tree
   and deterministic (exact rational Fourier–Motzkin elimination plus

@@ -1,0 +1,70 @@
+enum Wrap:
+    Has(Int)
+    Empty
+
+def lit_option_same(i: Int) -> Int:
+    requires i >= 0 and i < 2
+    ensures result == 1
+    xs = [Some(1), Some(1)]
+    match xs[i]:
+        case Some(v):
+            return v
+        case None:
+            return 0
+
+def lit_option_mixed(i: Int) -> Int:
+    requires i >= 0 and i < 2
+    ensures result >= 0 and result <= 2
+    xs = [Some(2), None]
+    match xs[i]:
+        case Some(v):
+            return v
+        case None:
+            return 0
+
+def lit_wrap_mixed(i: Int) -> Int:
+    requires i >= 0 and i < 2
+    ensures result >= 10 and result <= 20
+    xs = [Wrap.Has(10), Wrap.Has(20)]
+    match xs[i]:
+        case Wrap.Has(v):
+            return v
+        case Wrap.Empty:
+            return 10
+
+def lit_nested_option(i: Int) -> Int:
+    requires i >= 0 and i < 2
+    ensures result == 7
+    xs = [Some(Some(7)), Some(Some(7))]
+    match xs[i]:
+        case Some(inner):
+            match inner:
+                case Some(v):
+                    return v
+                case None:
+                    return 0
+        case None:
+            return 0
+
+def lit_wrap_wrong(i: Int) -> Int:
+    requires i >= 0 and i < 2
+    ensures result >= 1
+    xs = [Wrap.Has(2), Wrap.Empty]
+    match xs[i]:
+        case Wrap.Has(v):
+            return v
+        case Wrap.Empty:
+            return 0
+
+def lit_option_str_unknown(i: Int) -> Bool:
+    requires i >= 0 and i < 2
+    ensures result == True
+    xs = [Some("a"), None]
+    match xs[i].clone():
+        case Some(s):
+            return len(s) == 1
+        case None:
+            return True
+
+def main():
+    return

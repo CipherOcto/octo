@@ -4179,9 +4179,18 @@ fn write_place_path(
                     list.writes.insert(*index, value);
                     return true;
                 }
+                // D183: an unwritten nested element on a fresh-shape list is
+                // synthesized from the element shape and marked tainted so
+                // counterexamples depending on its arbitrary parts stay
+                // unknown, while exact writes below the synthesized element
+                // remain tracked in its `writes` map.
                 let current = match list.writes.get(index) {
                     Some(existing) => Some(existing.clone()),
-                    None => fresh.read_list_element(list, *index),
+                    None => list.elem_shape.as_ref().and_then(|shape| {
+                        let element = fresh.fresh_for_shape(shape)?;
+                        fresh.taint_sym(&element);
+                        Some(element)
+                    }),
                 };
                 let Some(mut element) = current else {
                     return false;
@@ -7639,6 +7648,33 @@ mod tests {
         }
         assert_eq!(clause(&report, "wrong_value").verdict, Verdict::Failed);
         for function in ["unwritten_index", "other_key"] {
+            let unknown = clause(&report, function);
+            assert_eq!(unknown.verdict, Verdict::Unknown);
+            assert_eq!(
+                unknown.provenance.unknown_causes,
+                vec![UnknownCause::OutOfFragment],
+                "{function} should stay out of fragment"
+            );
+        }
+    }
+
+    #[test]
+    fn models_deeper_fresh_nested_list_writes() {
+        let report = report_for(
+            "def deeper_write(xs: List[List[List[Int]]], i: Int) -> Int:\n    requires i >= 0 and i < len(xs)\n    requires len(xs[i]) >= 1\n    requires len(xs[i][0]) >= 1\n    ensures result == 5\n    xs[i][0][1] = 5\n    return xs[i][0][1]\n\ndef deeper_two_writes(xs: List[List[List[Int]]], i: Int) -> Int:\n    requires i >= 0 and i < len(xs)\n    requires len(xs[i]) >= 1\n    requires len(xs[i][0]) >= 2\n    ensures result == 12\n    xs[i][0][0] = 5\n    xs[i][0][1] = 7\n    return xs[i][0][0] + xs[i][0][1]\n\ndef deeper_unwritten(xs: List[List[List[Int]]], i: Int) -> Int:\n    requires i >= 0 and i < len(xs)\n    requires len(xs[i]) >= 1\n    requires len(xs[i][0]) >= 1\n    ensures result == 5\n    xs[i][0][1] = 5\n    return xs[i][0][0]\n\ndef deeper_wrong_constant(xs: List[List[List[Int]]]) -> Int:\n    ensures result == 6\n    xs[0][0][0] = 5\n    return xs[0][0][0]\n\ndef deeper_wrong_symbolic(xs: List[List[List[Int]]], i: Int) -> Int:\n    requires i >= 0 and i < len(xs)\n    requires len(xs[i]) >= 1\n    requires len(xs[i][0]) >= 1\n    ensures result == 6\n    xs[i][0][0] = 5\n    return xs[i][0][0]\n\ndef main():\n    return\n",
+        );
+        for function in ["deeper_write", "deeper_two_writes"] {
+            assert_eq!(
+                clause(&report, function).verdict,
+                Verdict::Proved,
+                "{function} should prove"
+            );
+        }
+        assert_eq!(
+            clause(&report, "deeper_wrong_constant").verdict,
+            Verdict::Failed
+        );
+        for function in ["deeper_unwritten", "deeper_wrong_symbolic"] {
             let unknown = clause(&report, function);
             assert_eq!(unknown.verdict, Verdict::Unknown);
             assert_eq!(

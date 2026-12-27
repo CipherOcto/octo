@@ -1,0 +1,68 @@
+struct Cell:
+    x: Int
+
+def deeper_write(xs: List[List[List[Int]]], i: Int) -> Int:
+    requires i >= 0 and i < len(xs)
+    requires len(xs[i]) >= 1
+    requires len(xs[i][0]) >= 1
+    ensures result == 5
+    xs[i][0][1] = 5
+    return xs[i][0][1]
+
+def deeper_two_writes(xs: List[List[List[Int]]], i: Int) -> Int:
+    requires i >= 0 and i < len(xs)
+    requires len(xs[i]) >= 1
+    requires len(xs[i][0]) >= 2
+    ensures result == 12
+    xs[i][0][0] = 5
+    xs[i][0][1] = 7
+    return xs[i][0][0] + xs[i][0][1]
+
+def deeper_field_write(xs: List[List[Cell]], i: Int) -> Int:
+    requires i >= 0 and i < len(xs)
+    requires len(xs[i]) >= 1
+    ensures result == 7
+    xs[i][0].x = 7
+    return xs[i][0].x
+
+def deeper_compound(xs: List[List[List[Int]]], i: Int) -> Int:
+    requires i >= 0 and i < len(xs)
+    requires len(xs[i]) >= 1
+    requires len(xs[i][0]) >= 1
+    ensures result == 6
+    xs[i][0][0] = 5
+    xs[i][0][0] += 1
+    return xs[i][0][0]
+
+def deeper_unwritten(xs: List[List[List[Int]]], i: Int) -> Int:
+    requires i >= 0 and i < len(xs)
+    requires len(xs[i]) >= 1
+    requires len(xs[i][0]) >= 1
+    ensures result == 5
+    xs[i][0][1] = 5
+    return xs[i][0][0]
+
+def deeper_other_index(xs: List[List[List[Int]]], i: Int) -> Int:
+    requires i >= 0 and i < len(xs)
+    requires len(xs[i]) >= 2
+    requires len(xs[i][0]) >= 1
+    requires len(xs[i][1]) >= 1
+    ensures result == 5
+    xs[i][0][0] = 5
+    return xs[i][1][0]
+
+def deeper_wrong_constant(xs: List[List[List[Int]]]) -> Int:
+    ensures result == 6
+    xs[0][0][0] = 5
+    return xs[0][0][0]
+
+def deeper_wrong_symbolic(xs: List[List[List[Int]]], i: Int) -> Int:
+    requires i >= 0 and i < len(xs)
+    requires len(xs[i]) >= 1
+    requires len(xs[i][0]) >= 1
+    ensures result == 6
+    xs[i][0][0] = 5
+    return xs[i][0][0]
+
+def main():
+    return

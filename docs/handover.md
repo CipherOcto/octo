@@ -66,8 +66,8 @@ short-circuit side-effect gating (D175), deferred-operand local refresh
 (D176), failed literal-field mutation gating (D177), contract-clause mutation
 tracking (D178), list-literal item side-effect modeling (D179), and
 discarded expression-statement side effects (D180), nested place-chain
-index-read side effects (D181), and nested fresh-list constant-index writes
-(D182).
+index-read side effects (D181), nested fresh-list constant-index writes
+(D182), and deeper fresh-list constant-index writes (D183).
 
 The canonical pipeline is:
 
@@ -81,7 +81,7 @@ source(s) + imports/prelude (+ extern "C" declarations / export "C" defs)
 typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
 ```
 
-Measured on the current host (2026-12-27, current D182 suite):
+Measured on the current host (2026-12-27, current D183 suite):
 `cargo test --workspace` passes, `cargo fmt --all -- --check` is clean,
 `snake-dev audit`, `counts --check`, and `refresh --check` are clean, and the
 Clang matrix is green on Clang 19.1.7, 20.1.8, and 23.1.9 (see
@@ -101,12 +101,12 @@ the block by hand. `snake-dev audit` fails when it is stale.
 <!-- snake-dev counts begin -->
 | fact | count |
 |---|---|
-| compiler unit tests | 183 |
+| compiler unit tests | 184 |
 | UI cases | 166 |
 | run cases | 52 |
 | oracle cases | 66 |
 | trace cases | 38 |
-| prove cases | 177 |
+| prove cases | 178 |
 | wasm C exports | 32 |
 <!-- snake-dev counts end -->
 
@@ -437,7 +437,10 @@ exact constant-index writes and read-back on freshly modeled nested lists
 (fresh-shape lengths that are neither parameter nor path identities), keeping
 unwritten indices, other symbolic keys, deeper uncached paths, `failed`
 counterexamples for constant wrong values, and parameter-backed path-depth/
-index guards at their existing unknown boundaries. D143/D144 compute call summaries for same-program functions with value,
+index guards at their existing unknown boundaries. D183 synthesizes tainted
+intermediate elements from fresh-shape list element shapes so deeper
+constant-index writes and field/list updates remain exact while unwritten
+siblings, other outer keys, and tainted counterexamples stay unknown. D143/D144 compute call summaries for same-program functions with value,
 immutable `ref`, or `mut ref` parameters whose `ensures` clauses are proved in
 a monotone fixpoint; at value call sites the result is a fresh tainted
 arbitrary symbol and proved callee `ensures` clauses are assumed with
@@ -589,7 +592,9 @@ place-chain post-index reads for mutating index expressions, still rejecting
 nested earlier index locals mutated by a later index; D182 records exact
 constant-index writes into freshly modeled nested lists and reads the stored
 value back, while unwritten indices, other symbolic keys, deeper uncached
-paths, and parameter-backed path depth/index guards remain unknown. Do not
+paths, and parameter-backed path depth/index guards remain unknown; D183
+synthesizes tainted fresh-shape intermediate elements so deeper constant-index
+writes and field/list updates stay exact. Do not
 guess inconsistent effects, drop taint conservatism for arbitrary results, or
 bypass initial-field pairing/static-literal checks for unsupported aggregates.
 - **Imports:** per-file modules with direct `pub` imports (D109; no module
@@ -829,13 +834,13 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
 
 ## Immediate next slice
 
-D182 is the latest recorded slice; no further implementation slice is active.
+D183 is the latest recorded slice; no further implementation slice is active.
 Choose the next slice from the forward roadmap in `docs/plan.md`, using the
 researched staging and acceptance criteria in `docs/forward-design.md` as
 design input (for example remaining proof-lite enum/discriminant,
 loop-invariant, symbolic-list-write, or interface-backed summaries,
 tuples/destructuring in Epic 8 S3, or another gated epic), record a new
-decision (D183+) covering syntax/semantics,
+decision (D184+) covering syntax/semantics,
 tests, and measurements before implementation, then update the affected
 canonical documents and run the full gate. Keep deferred
 lists and per-decision rationale in `docs/plan.md` and `docs/decisions.md`; do

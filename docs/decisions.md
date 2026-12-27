@@ -8631,3 +8631,45 @@ Solution implemented in the driver/compiler:
   `git diff --check`, `snake-dev audit`, `snake-dev counts --check`,
   `snake-dev refresh --check`, `cargo test --workspace`, and
   `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).
+
+
+## D183 — Proof-lite deeper fresh-list constant-index writes — 2026-12-27 — accepted
+
+- **Slice scope:** Epic 9 S2 symbolic-write composition continuation after
+  D182. Constant-index writes whose path continues below a freshly modeled
+  nested list (for example `xs[i][0][1] = 5`, `xs[i][0].x = 7`, or a compound
+  update at depth three) previously stopped because the unwritten intermediate
+  element required a parameter/path-derived deterministic identity. The fresh
+  nested-element write path now synthesizes the intermediate element from the
+  list's `elem_shape` and records exact writes in the synthesized element's
+  `writes` map, while tainting the synthesized element so counterexamples that
+  depend on its arbitrary parts stay `unknown`. No CLI, report-format,
+  language, runtime, or codegen change.
+- **Semantics and soundness:** in `write_place_path`'s fresh-shape
+  constant-index branch, a missing `writes` entry is created with
+  `fresh_for_shape(elem_shape)` followed by `taint_sym`, then the recursive
+  write continues with normal bounds and per-step checks. Exact stored values
+  and field/list updates read back correctly, unwritten sibling indices and
+  other outer symbolic keys remain `unknown`, constant-index wrong values
+  remain `failed`, and symbolic-index counterexamples depending on the tainted
+  synthesized element remain `unknown`. Native and trace probes confirmed
+  depth-three writes produce the expected values (5) and update the target
+  nested slot.
+- **Implementation:** `crates/compiler/src/prove.rs` updates the
+  fresh-shape `PlaceStep::Index` write branch, adds unit test
+  `models_deeper_fresh_nested_list_writes`, adds prove fixture
+  `deeper_fresh_list_writes` (4 proved, 1 failed, 3 unknown), and updates
+  `nested_fresh_list_writes` (`deeper_write` now proves; 6 proved, 1 failed,
+  2 unknown). Derived counts: 184 compiler unit tests, 166 UI cases, 52 run
+  cases, 66 oracle cases, 38 trace cases, 178 prove cases, 32 wasm C exports.
+- **Canonical docs:** `docs/design.md` records deeper fresh-shape nested list
+  writes and their taint boundary; `docs/forward-design.md` updates Epic 9
+  current state and S4 staging; `docs/plan.md` adds the D183 milestone row
+  and range; `docs/handover.md` updates current state, suite version,
+  proof-lite pitfalls, next-slice wording, and counts block; `AGENTS.md`
+  records the invariant/status; `README.md` updates the decision range;
+  `crates/devtool/tests/devtool.rs` updates count expectations.
+- **Verification (measured 2026-12-27):** `cargo fmt --all -- --check`,
+  `git diff --check`, `snake-dev audit`, `snake-dev counts --check`,
+  `snake-dev refresh --check`, `cargo test --workspace`, and
+  `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).

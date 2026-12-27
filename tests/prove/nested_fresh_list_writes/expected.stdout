@@ -5,6 +5,6 @@ field_list_write: ensures `result == 7`: proved
 overwrite_list: ensures `result == 9`: proved
 unwritten_index: ensures `result == 5`: unknown
 other_key: ensures `result == 5`: unknown
-deeper_write: ensures `result == 5`: unknown
+deeper_write: ensures `result == 5`: proved
 wrong_value: ensures `result == 6`: failed
-summary: 5 proved, 1 failed, 3 unknown
+summary: 6 proved, 1 failed, 2 unknown

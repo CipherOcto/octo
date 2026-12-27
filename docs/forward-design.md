@@ -935,8 +935,10 @@ fragment (D177), contract-clause side-effect tracking across `requires`/
 `ensures` evaluation and call summaries (D178), list-literal item
 side-effect modeling with deferred copy-local refresh (D179), discarded
 expression-statement effect evaluation (D180), nested place-chain
-index-read side-effect modeling (D181), and constant-index writes on freshly
-modeled nested lists with read-back (D182).
+index-read side-effect modeling (D181), constant-index writes on freshly
+modeled nested lists with read-back (D182), and deeper constant-index writes
+through synthesized fresh-shape nested elements with taint conservatism
+(D183).
 Recorded gaps
 include aliasable/conflicting symbolic list keys, further symbolic-write
 composition, deeper paths, other variable/zero
@@ -1163,7 +1165,8 @@ is optional and cannot hide diagnostics. Every new fragment rule needs:
   index-mutation rejection; D182 records exact constant-index writes and
   read-back on freshly modeled nested lists while keeping unwritten indices,
   other symbolic keys, deeper uncached paths, and parameter-backed guards
-  unknown.
+  unknown; D183 synthesizes tainted fresh-shape intermediate elements so
+  deeper constant-index writes and field/list updates stay exact.
   Loop-invariant and
   interface-backed/effectful summaries remain open. Exit: summary assumption fixtures,
   cyclic/unknown fallbacks, invariant base/step fixtures, docs updated,

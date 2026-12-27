@@ -1,0 +1,9 @@
+deeper_write: ensures `result == 5`: proved
+deeper_two_writes: ensures `result == 12`: proved
+deeper_field_write: ensures `result == 7`: proved
+deeper_compound: ensures `result == 6`: proved
+deeper_unwritten: ensures `result == 5`: unknown
+deeper_other_index: ensures `result == 5`: unknown
+deeper_wrong_constant: ensures `result == 6`: failed
+deeper_wrong_symbolic: ensures `result == 6`: unknown
+summary: 4 proved, 1 failed, 3 unknown

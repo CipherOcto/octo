@@ -1,0 +1,18 @@
+enum Holder:
+    Has(Vector[Int, 4])
+    Empty
+
+def unsupported(h: Holder) -> Bool:
+    ensures result == True
+    match h:
+        case Holder.Has(v):
+            match h:
+                case Holder.Has(w):
+                    return (v == w).all()
+                case Holder.Empty:
+                    return True
+        case Holder.Empty:
+            return True
+
+def main():
+    print(unsupported(Holder.Empty))

@@ -103,8 +103,10 @@
 //!   without invariants makes the function `unknown`. `match` on a known
 //!   variant executes only that arm with its modeled payload; matching an
 //!   unknown-variant enum splits one path per arm with a discriminant
-//!   equality condition and arbitrary fresh modeled payload bindings. An
-//!   out-of-fragment scrutinee makes the state `unknown`.
+//!   equality condition and arbitrary fresh modeled payload bindings. Repeated
+//!   matches on the same enum value (same discriminant) reuse deterministic
+//!   payload symbols keyed by discriminant, variant, and field index (D145).
+//!   An out-of-fragment scrutinee makes the state `unknown`.
 //! - No external SMT solver and no floating point are used; constants and
 //!   coefficients use checked 128-bit integers and exact rationals. Top-level
 //!   boolean unit conjuncts are propagated to a fixed point before DNF
@@ -1087,6 +1089,10 @@ struct Fresh {
     symbolic_vars: BTreeSet<LinVar>,
     /// Proved contract summaries of callable functions (D143).
     summaries: BTreeMap<u32, FunctionSummary>,
+    /// Deterministic arbitrary payload symbols for unknown-variant matches,
+    /// keyed by `(discriminant, variant, field index)` so repeated matches on
+    /// the same enum value reuse payload symbols (D145).
+    enum_payloads: BTreeMap<(Lin, u32, usize), Option<Sym>>,
 }
 
 impl Fresh {
@@ -1104,6 +1110,7 @@ impl Fresh {
             symbolic_elems: BTreeMap::new(),
             symbolic_vars: BTreeSet::new(),
             summaries: BTreeMap::new(),
+            enum_payloads: BTreeMap::new(),
         }
     }
 
@@ -2618,19 +2625,39 @@ impl<'a> ExecCtx<'a> {
         self.fresh_for_ty(&ty)
     }
 
+    fn enum_payload(
+        &mut self,
+        disc: &Lin,
+        variant: u32,
+        index: usize,
+        binding: u32,
+    ) -> Option<Sym> {
+        let key = (disc.clone(), variant, index);
+        if let Some(cached) = self.fresh.enum_payloads.get(&key) {
+            return cached.clone();
+        }
+        let ty = self
+            .function
+            .locals
+            .get(binding as usize)
+            .map(|local| local.ty.clone());
+        let sym = ty.and_then(|ty| self.fresh_for_ty(&ty));
+        self.fresh.enum_payloads.insert(key, sym.clone());
+        sym
+    }
+
     fn bind_match_arm(
         &mut self,
         state: &mut State,
         arm: &crate::hir::MatchArm,
         payload: Option<&[Option<Sym>]>,
+        disc: Option<&Lin>,
     ) {
         for (index, &binding) in arm.bindings.iter().enumerate() {
-            let sym = match payload {
-                Some(fields) => fields.get(index).and_then(|field| field.clone()),
-                None => match self.function.locals.get(binding as usize) {
-                    Some(local) => self.fresh_for_ty(&local.ty),
-                    None => None,
-                },
+            let sym = match (payload, disc) {
+                (Some(fields), _) => fields.get(index).and_then(|field| field.clone()),
+                (None, Some(disc)) => self.enum_payload(disc, arm.variant, index, binding),
+                (None, None) => None,
             };
             match sym {
                 Some(sym) => {
@@ -2673,7 +2700,7 @@ impl<'a> ExecCtx<'a> {
                         continue;
                     };
                     let mut arm_state = state;
-                    self.bind_match_arm(&mut arm_state, arm, Some(&value.fields));
+                    self.bind_match_arm(&mut arm_state, arm, Some(&value.fields), None);
                     let flow = self.exec_stmts(&arm.body, vec![arm_state]);
                     normal.extend(flow.normal);
                     breaks.extend(flow.breaks);
@@ -2691,7 +2718,7 @@ impl<'a> ExecCtx<'a> {
                         };
                         let mut arm_state = state.clone();
                         arm_state.path = bf_and(vec![arm_state.path, eq]);
-                        self.bind_match_arm(&mut arm_state, arm, None);
+                        self.bind_match_arm(&mut arm_state, arm, None, Some(&disc));
                         let flow = self.exec_stmts(&arm.body, vec![arm_state]);
                         normal.extend(flow.normal);
                         breaks.extend(flow.breaks);
@@ -5115,6 +5142,33 @@ mod tests {
                 vec![UnknownCause::OutOfFragment]
             );
         }
+    }
+
+    #[test]
+    fn preserves_enum_payloads_across_repeated_matches() {
+        let report = report_for(
+            "enum Boxed:\n    Full(Int, Int)\n    Empty\n\nenum Holder:\n    Has(Vector[Int, 4])\n    Empty\n\ndef same_option(o: Option[Int]) -> Int:\n    ensures result == 0\n    match o:\n        case Some(v):\n            match o:\n                case Some(w):\n                    return v - w\n                case None:\n                    return 0\n        case None:\n            return 0\n\ndef same_boxed(b: Boxed) -> Int:\n    ensures result == 0\n    match b:\n        case Boxed.Full(x, y):\n            match b:\n                case Boxed.Full(u, v):\n                    return x - u + y - v\n                case Boxed.Empty:\n                    return 0\n        case Boxed.Empty:\n            return 0\n\ndef nested_option(o: Option[Option[Int]]) -> Int:\n    ensures result == 0\n    match o:\n        case Some(inner):\n            match inner:\n                case Some(v):\n                    match o:\n                        case Some(other):\n                            match other:\n                                case Some(w):\n                                    return v - w\n                                case None:\n                                    return 0\n                        case None:\n                            return 0\n                case None:\n                    return 0\n        case None:\n            return 0\n\ndef copied_option(o: Option[Int]) -> Int:\n    ensures result == 0\n    p = o\n    match o:\n        case Some(v):\n            match p:\n                case Some(w):\n                    return v - w\n                case None:\n                    return 0\n        case None:\n            return 0\n\ndef list_element_option(xs: List[Option[Int]]) -> Int:\n    ensures result == 0\n    match xs[0]:\n        case Some(v):\n            match xs[0]:\n                case Some(w):\n                    return v - w\n                case None:\n                    return 0\n        case None:\n            return 0\n\ndef str_clone(o: Option[Str]) -> Bool:\n    ensures result == True\n    p = o.clone()\n    match o:\n        case Some(s):\n            match p:\n                case Some(t):\n                    return s == t\n                case None:\n                    return True\n        case None:\n            return True\n\ndef unsupported(h: Holder) -> Bool:\n    ensures result == True\n    match h:\n        case Holder.Has(v):\n            match h:\n                case Holder.Has(w):\n                    return (v == w).all()\n                case Holder.Empty:\n                    return True\n        case Holder.Empty:\n            return True\n\ndef main():\n    return\n",
+        );
+        for function in [
+            "same_option",
+            "same_boxed",
+            "nested_option",
+            "copied_option",
+            "list_element_option",
+            "str_clone",
+        ] {
+            assert_eq!(
+                clause(&report, function).verdict,
+                Verdict::Proved,
+                "{function} should prove"
+            );
+        }
+        let unsupported = clause(&report, "unsupported");
+        assert_eq!(unsupported.verdict, Verdict::Unknown);
+        assert_eq!(
+            unsupported.provenance.unknown_causes,
+            vec![UnknownCause::OutOfFragment]
+        );
     }
 
     #[test]

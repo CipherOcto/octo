@@ -6900,3 +6900,50 @@ Solution implemented in the driver/compiler:
   `git diff --check`, `snake-dev audit`, `snake-dev counts --check`,
   `snake-dev refresh --check`, `cargo test --workspace`, and
   `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).
+
+## D145 — Proof-lite repeated-match enum payload preservation — 2026-12-26 — accepted
+
+- **Slice scope:** Epic 9 S3 enum/discriminant refinement slice. Repeated
+  matches on the same unknown-variant enum value now reuse deterministic
+  arbitrary payload symbols instead of allocating independent fresh symbols
+  per arm, preserving payload identity across nested, copied, cloned, and
+  list-element matches. No CLI, report-format, language, runtime, or codegen
+  change; broader enum equality and discriminant reasoning remain open.
+- **Payload identity:** `Fresh` records `enum_payloads` keyed by
+  `(discriminant Lin, variant, field index)`. For unknown-variant match arms,
+  `ExecCtx::enum_payload` builds (or returns the cached) modeled symbol for the
+  binding local type using the same `fresh_for_ty` construction as before, so
+  repeated matches on the same discriminant/variant/field alias while
+  different variants, fields, or enum values remain distinct. Known-variant
+  matches keep using their modeled literal payload fields. Unsupported payload
+  types (for example `Vector`) cache `None` and remain unmodeled.
+- **Semantics and soundness:** two matches on the same enum value (including
+  copies, clones, repeated list-element reads with deterministic
+  discriminants, and nested payload enums) observe the same arbitrary payload
+  on every modeled non-trapping path, matching runtime value semantics.
+  Arbitrary payloads are still arbitrary: a clause that can fail for some
+  payload value (such as negative `Some(v)` with `ensures result >= 0`)
+  remains `failed`, and unsupported payloads remain `unknown` rather than
+  being guessed.
+- **Implementation:** `crates/compiler/src/prove.rs` adds
+  `Fresh::enum_payloads`, `ExecCtx::enum_payload`, and a discriminant-aware
+  `bind_match_arm` parameter used by unknown-variant match splitting; adds
+  unit test `preserves_enum_payloads_across_repeated_matches`. New prove
+  fixtures `enum_payload_repeat_proved` (repeated Option/user-enum fields,
+  nested Option payloads, copied enum, parameter-list element, cloned Str
+  payload) and `enum_payload_repeat_unknown` (unsupported Vector payload).
+  Adds oracle fixture `enum_payload_repeat` for interpreter/native parity
+  (`same_option`, `same_boxed`, `nested_option` repeated matches). Derived
+  counts: 152 compiler unit tests, 166 UI cases, 52 run cases, 66 oracle
+  cases, 38 trace cases, 125 prove cases, 32 wasm C exports.
+- **Canonical docs:** `docs/design.md` records repeated-match payload reuse
+  and unsupported-payload fallback; `docs/forward-design.md` updates Epic 9
+  current state and S3 staging; `docs/plan.md` adds the D145 milestone row and
+  range; `docs/handover.md` updates current state, suite version, proof-lite
+  pitfalls, next-slice wording, and counts block; `AGENTS.md` records the
+  invariant/status; `README.md` updates the decision range;
+  `crates/devtool/tests/devtool.rs` updates count expectations.
+- **Verification (measured 2026-12-26):** `cargo fmt --all -- --check`,
+  `git diff --check`, `snake-dev audit`, `snake-dev counts --check`,
+  `snake-dev refresh --check`, `cargo test --workspace`, and
+  `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).

@@ -248,8 +248,9 @@ here.
 | Post-M4 | Proof-lite exact symbolic list-element writes | D142 |
 | Post-M4 | Proof-lite proved value-call summaries | D143 |
 | Post-M4 | Proof-lite immutable-ref and statement-call summaries | D144 |
+| Post-M4 | Proof-lite repeated-match enum payload preservation | D145 |
 
-## Future goals — direction and roadmap (D106–D144)
+## Future goals — direction and roadmap (D106–D145)
 
 Current state and D106 guardrails are recorded in `docs/decisions.md` D106;
 the post-M4 direction review is D107; external surveys and LLVM backend

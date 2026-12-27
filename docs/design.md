@@ -634,8 +634,12 @@ def main():
   shapes stay out of fragment. `match` on modeled
   enum/`Option`/`Result` values executes a known variant's arm with modeled
   payload bindings, or splits unknown-variant matches into one path per arm
-  with a discriminant equality condition and arbitrary fresh modeled payload
-  bindings (D054); out-of-fragment scrutinees yield `unknown`. Struct
+  with a discriminant equality condition and arbitrary modeled payload
+  bindings (D054); repeated matches on the same enum value (same
+  discriminant) reuse deterministic payload symbols keyed by discriminant,
+  variant, and field index, so repeated bindings alias while unsupported
+  payload types remain unmodeled (D145); out-of-fragment scrutinees yield
+  `unknown`. Struct
   literals, field reads, and field-chain place
   assignment/compound/swap/parallel targets on modeled fields are modeled
   with field-symbol structs (D055/D056); out-of-fragment fields and places

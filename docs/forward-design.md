@@ -884,11 +884,13 @@ unchanged (D139), variable-divisor proportional identities and single-
 variable constant path refinement (D140), bounded symbolic list-index reads
 with conservative abstraction fallback (D141), exact symbolic list-element
 writes with alias-havoc fallback (D142), intra-program proved value-call
-summaries (D143), and immutable-ref/return-`None`/statement-call summaries
-(D144). Recorded gaps include unmodeled symbolic list places/writes, deeper
-paths, other variable/zero divisors, `mut ref`/effectful or cross-module call
-summaries, loop invariants, some enum equality/discriminant reasoning, and
-other explicit out-of-fragment cases.
+summaries (D143), immutable-ref/return-`None`/statement-call summaries
+(D144), and deterministic repeated-match enum payload reuse keyed by
+discriminant/variant/field (D145). Recorded gaps include unmodeled symbolic
+list places/writes, deeper paths, other variable/zero divisors,
+`mut ref`/effectful or cross-module call summaries, loop invariants, remaining
+enum equality/discriminant reasoning beyond repeated-match payload identity,
+and other explicit out-of-fragment cases.
 
 ### Goals
 
@@ -999,8 +1001,12 @@ is optional and cannot hide diagnostics. Every new fragment rule needs:
   fixtures, interpreter/native trap parity, no regressions in existing
   verdicts.
 - **S3 — enum/discriminant/equality refinement.** Conservative tag modeling and
-  equality implications with negatives. Exit: prove fixtures plus differential
-  runtime cases; unknown cases stay unknown.
+  equality implications with negatives. D145 reuses deterministic arbitrary
+  payload symbols for repeated matches on the same unknown-variant enum value
+  (keyed by discriminant, variant, and field index), covering repeated/nested/
+  copy/clone/list-element matches while unsupported payload types stay
+  `unknown`; broader enum equality/discriminant refinement remains open. Exit:
+  prove fixtures plus differential runtime cases; unknown cases stay unknown.
 - **S4 — modular call summaries and loop invariants (D143 first slice).**
   Intra-module first, then interface-backed summaries once Epic 5 interfaces
   exist; explicit provenance/cycle handling. D143 adds a monotone summary

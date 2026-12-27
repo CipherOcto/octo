@@ -1,0 +1,93 @@
+enum Boxed:
+    Full(Int, Int)
+    Empty
+
+def same_option(o: Option[Int]) -> Int:
+    ensures result == 0
+    match o:
+        case Some(v):
+            match o:
+                case Some(w):
+                    return v - w
+                case None:
+                    return 0
+        case None:
+            return 0
+
+def same_boxed(b: Boxed) -> Int:
+    ensures result == 0
+    match b:
+        case Boxed.Full(x, y):
+            match b:
+                case Boxed.Full(u, v):
+                    return x - u + y - v
+                case Boxed.Empty:
+                    return 0
+        case Boxed.Empty:
+            return 0
+
+def nested_option(o: Option[Option[Int]]) -> Int:
+    ensures result == 0
+    match o:
+        case Some(inner):
+            match inner:
+                case Some(v):
+                    match o:
+                        case Some(other):
+                            match other:
+                                case Some(w):
+                                    return v - w
+                                case None:
+                                    return 0
+                        case None:
+                            return 0
+                case None:
+                    return 0
+        case None:
+            return 0
+
+def copied_option(o: Option[Int]) -> Int:
+    ensures result == 0
+    p = o
+    match o:
+        case Some(v):
+            match p:
+                case Some(w):
+                    return v - w
+                case None:
+                    return 0
+        case None:
+            return 0
+
+def list_element_option(xs: List[Option[Int]]) -> Int:
+    ensures result == 0
+    match xs[0]:
+        case Some(v):
+            match xs[0]:
+                case Some(w):
+                    return v - w
+                case None:
+                    return 0
+        case None:
+            return 0
+
+def str_clone(o: Option[Str]) -> Bool:
+    ensures result == True
+    p = o.clone()
+    match o:
+        case Some(s):
+            match p:
+                case Some(t):
+                    return s == t
+                case None:
+                    return True
+        case None:
+            return True
+
+def main():
+    print(same_option(Some(4)))
+    print(same_boxed(Boxed.Full(3, 5)))
+    print(nested_option(Some(Some(7))))
+    print(copied_option(None))
+    print(list_element_option([Some(2)]))
+    print(str_clone(Some("ok")))

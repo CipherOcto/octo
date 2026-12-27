@@ -1,0 +1,7 @@
+same_option: ensures `result == 0`: proved
+same_boxed: ensures `result == 0`: proved
+nested_option: ensures `result == 0`: proved
+copied_option: ensures `result == 0`: proved
+list_element_option: ensures `result == 0`: proved
+str_clone: ensures `result == true`: proved
+summary: 6 proved, 0 failed, 0 unknown

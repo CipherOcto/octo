@@ -1,0 +1,53 @@
+enum Boxed:
+    Full(Int, Int)
+    Empty
+
+def same_option(o: Option[Int]) -> Int:
+    match o:
+        case Some(v):
+            match o:
+                case Some(w):
+                    return v - w
+                case None:
+                    return 1
+        case None:
+            return 0
+
+def same_boxed(b: Boxed) -> Int:
+    match b:
+        case Boxed.Full(x, y):
+            match b:
+                case Boxed.Full(u, v):
+                    return (x - u) + (y - v)
+                case Boxed.Empty:
+                    return 1
+        case Boxed.Empty:
+            return 0
+
+def nested_option(o: Option[Option[Int]]) -> Int:
+    match o:
+        case Some(inner):
+            match inner:
+                case Some(v):
+                    match o:
+                        case Some(other):
+                            match other:
+                                case Some(w):
+                                    return v - w
+                                case None:
+                                    return 1
+                        case None:
+                            return 1
+                case None:
+                    return 2
+        case None:
+            return 0
+
+def main():
+    print(same_option(Some(4)))
+    print(same_option(None))
+    print(same_boxed(Boxed.Full(3, 5)))
+    print(same_boxed(Boxed.Empty))
+    print(nested_option(Some(Some(7))))
+    print(nested_option(Some(None)))
+    print(nested_option(None))

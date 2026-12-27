@@ -3693,6 +3693,30 @@ fn list_symbolic_base(len: &Lin) -> Option<LinVar> {
     Some(var_id & !LENGTH_VAR_TAG)
 }
 
+/// Freshly created list value from a modeled shape/parameter element whose
+/// length is an arbitrary fresh variable instead of a path/parameter identity
+/// (D182). Such lists cannot produce deterministic element symbols, but exact
+/// constant-index writes are representable in the `writes` map.
+fn fresh_shape_list(len: &Lin) -> bool {
+    if len.constant != 0 || len.coeffs.len() != 1 {
+        return false;
+    }
+    let Some((&var_id, &coef)) = len.coeffs.iter().next() else {
+        return false;
+    };
+    if coef != 1 || var_id & LENGTH_VAR_TAG == 0 {
+        return false;
+    }
+    let raw = var_id & !LENGTH_VAR_TAG;
+    if raw & PATH_VAR_TAG != 0 {
+        return false;
+    }
+    let Ok(raw) = u32::try_from(raw) else {
+        return false;
+    };
+    !(raw >= LIST_LEN_BASE && raw - LIST_LEN_BASE < LIST_PARAM_MAX)
+}
+
 fn list_symbolic_index_bounds(list: &ListVal, index: &Lin, bounds: &mut Vec<BF>) -> Option<()> {
     // On a non-trapping path evaluating `xs[index]` implies 0 <= index and
     // index + 1 <= len(xs).
@@ -4141,10 +4165,34 @@ fn write_place_path(
             if !list.symbolic_writes.is_empty() || list.symbolic_havoc {
                 return false;
             }
-            if fresh.read_list_element(list, *index).is_none() {
+            if list_index_bound(list, *index, bounds).is_none() {
                 return false;
             }
-            if list_index_bound(list, *index, bounds).is_none() {
+            // D182: an exact constant-index write only needs a bounded
+            // modeled list, so freshly created nested lists (whose length is
+            // an arbitrary variable rather than a parameter identity) can
+            // record the written element. Reads of other indices stay
+            // unknown because `read_list_element` still rejects them, and
+            // parameter-backed lists keep the path depth/index guards.
+            if fresh_shape_list(&list.len) {
+                if rest.is_empty() {
+                    list.writes.insert(*index, value);
+                    return true;
+                }
+                let current = match list.writes.get(index) {
+                    Some(existing) => Some(existing.clone()),
+                    None => fresh.read_list_element(list, *index),
+                };
+                let Some(mut element) = current else {
+                    return false;
+                };
+                if !write_place_path(&mut element, rest, value, bounds, fresh) {
+                    return false;
+                }
+                list.writes.insert(*index, element);
+                return true;
+            }
+            if fresh.read_list_element(list, *index).is_none() {
                 return false;
             }
             if rest.is_empty() {
@@ -7575,6 +7623,30 @@ mod tests {
             unknown.provenance.unknown_causes,
             vec![UnknownCause::OutOfFragment]
         );
+    }
+
+    #[test]
+    fn models_fresh_nested_list_writes() {
+        let report = report_for(
+            "def nested_write(xs: List[List[Int]], i: Int) -> Int:\n    requires i >= 0 and i < len(xs)\n    requires len(xs[i]) >= 1\n    ensures result == 5\n    xs[i][0] = 5\n    return xs[i][0]\n\ndef second_write(xs: List[List[Int]], i: Int) -> Int:\n    requires i >= 0 and i < len(xs)\n    requires len(xs[i]) >= 1\n    ensures result == 9\n    xs[i][0] = 5\n    xs[i][0] = 9\n    return xs[i][0]\n\ndef overwrite_list(xs: List[List[Int]], i: Int) -> Int:\n    requires i >= 0 and i < len(xs)\n    requires len(xs[i]) >= 1\n    ensures result == 9\n    xs[i][0] = 5\n    xs[i] = [9, 8]\n    return xs[i][0]\n\ndef unwritten_index(xs: List[List[Int]], i: Int) -> Int:\n    requires i >= 0 and i < len(xs)\n    requires len(xs[i]) >= 1\n    ensures result == 5\n    xs[i][0] = 5\n    return xs[i][1]\n\ndef other_key(xs: List[List[Int]], i: Int, j: Int) -> Int:\n    requires i >= 0 and i < len(xs)\n    requires j >= 0 and j < len(xs)\n    requires len(xs[i]) >= 1\n    ensures result == 5\n    xs[i][0] = 5\n    return xs[j][0]\n\ndef wrong_value(xs: List[List[Int]]) -> Int:\n    ensures result == 6\n    xs[0][0] = 5\n    return xs[0][0]\n\ndef main():\n    return\n",
+        );
+        for function in ["nested_write", "second_write", "overwrite_list"] {
+            assert_eq!(
+                clause(&report, function).verdict,
+                Verdict::Proved,
+                "{function} should prove"
+            );
+        }
+        assert_eq!(clause(&report, "wrong_value").verdict, Verdict::Failed);
+        for function in ["unwritten_index", "other_key"] {
+            let unknown = clause(&report, function);
+            assert_eq!(unknown.verdict, Verdict::Unknown);
+            assert_eq!(
+                unknown.provenance.unknown_causes,
+                vec![UnknownCause::OutOfFragment],
+                "{function} should stay out of fragment"
+            );
+        }
     }
 
     #[test]

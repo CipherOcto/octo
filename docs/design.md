@@ -663,7 +663,12 @@ def main():
   proof-lite builds the full nested place chain with D176 deferred-index rules
   and reads the final place from the post-index environment, so unrelated
   mutations in nested bases verify while a nested earlier plain-local index
-  mutated by a later index stays out of fragment (D181). Symbolic
+  mutated by a later index stays out of fragment (D181). Constant-index
+  writes on freshly modeled nested lists (arbitrary fresh-shape lengths that
+  are neither parameter nor path identities) record exact element values and
+  read them back, while unwritten indices, other symbolic keys, deeper
+  uncached paths, and parameter-backed path-depth/index guards stay out of
+  fragment (D182). Symbolic
   indices, paths deeper than four steps, per-step indices `>= 256`, base
   indices `>= 4096`, out-of-range literal reads, and recursive/over-budget
   shapes stay out of fragment. `match` on modeled
@@ -833,7 +838,7 @@ def main():
   element paths, unmapped string-origin effects, branching/unknown effects
   beyond the D168 tainted-havoc fallback, and unmodeled return shapes or call
   arguments stay out of fragment
-  (D148/D149/D150/D151/D152/D153/D154/D155/D156/D157/D158/D159/D160/D161/D162/D163/D164/D165/D166/D167/D168/D169/D170/D171/D172/D173/D174/D175/D176/D177/D178/D179/D180/D181). Functions with unmodeled return shapes, unmodeled call arguments,
+  (D148/D149/D150/D151/D152/D153/D154/D155/D156/D157/D158/D159/D160/D161/D162/D163/D164/D165/D166/D167/D168/D169/D170/D171/D172/D173/D174/D175/D176/D177/D178/D179/D180/D181/D182). Functions with unmodeled return shapes, unmodeled call arguments,
   recursive/cyclic summary dependencies, and out-of-fragment calls stay out of
   fragment. Loops without invariants, unmodeled calls,
   non-linear multiplication, other variable or zero `/`/`%` divisors

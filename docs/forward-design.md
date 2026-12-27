@@ -934,8 +934,9 @@ failed-literal-field mutation gating when field evaluation leaves the
 fragment (D177), contract-clause side-effect tracking across `requires`/
 `ensures` evaluation and call summaries (D178), list-literal item
 side-effect modeling with deferred copy-local refresh (D179), discarded
-expression-statement effect evaluation (D180), and nested place-chain
-index-read side-effect modeling (D181).
+expression-statement effect evaluation (D180), nested place-chain
+index-read side-effect modeling (D181), and constant-index writes on freshly
+modeled nested lists with read-back (D182).
 Recorded gaps
 include aliasable/conflicting symbolic list keys, further symbolic-write
 composition, deeper paths, other variable/zero
@@ -1159,7 +1160,10 @@ is optional and cannot hide diagnostics. Every new fragment rule needs:
   fragment; D180 evaluates discarded non-function expression statements for
   modeled side effects with failed-mutation gating; D181 reads nested
   mutating-index place chains from the post-index environment with deferred
-  index-mutation rejection.
+  index-mutation rejection; D182 records exact constant-index writes and
+  read-back on freshly modeled nested lists while keeping unwritten indices,
+  other symbolic keys, deeper uncached paths, and parameter-backed guards
+  unknown.
   Loop-invariant and
   interface-backed/effectful summaries remain open. Exit: summary assumption fixtures,
   cyclic/unknown fallbacks, invariant base/step fixtures, docs updated,

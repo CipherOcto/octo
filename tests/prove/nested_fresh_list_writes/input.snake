@@ -1,0 +1,71 @@
+struct Cell:
+    xs: List[Int]
+
+def nested_write(xs: List[List[Int]], i: Int) -> Int:
+    requires i >= 0 and i < len(xs)
+    requires len(xs[i]) >= 1
+    ensures result == 5
+    xs[i][0] = 5
+    return xs[i][0]
+
+def second_write(xs: List[List[Int]], i: Int) -> Int:
+    requires i >= 0 and i < len(xs)
+    requires len(xs[i]) >= 1
+    ensures result == 9
+    xs[i][0] = 5
+    xs[i][0] = 9
+    return xs[i][0]
+
+def compound_update(xs: List[List[Int]], i: Int) -> Int:
+    requires i >= 0 and i < len(xs)
+    requires len(xs[i]) >= 1
+    ensures result == 6
+    xs[i][0] = 5
+    xs[i][0] += 1
+    return xs[i][0]
+
+def field_list_write(ys: List[Cell], i: Int) -> Int:
+    requires i >= 0 and i < len(ys)
+    requires len(ys[i].xs) >= 1
+    ensures result == 7
+    ys[i].xs[0] = 7
+    return ys[i].xs[0]
+
+def overwrite_list(xs: List[List[Int]], i: Int) -> Int:
+    requires i >= 0 and i < len(xs)
+    requires len(xs[i]) >= 1
+    ensures result == 9
+    xs[i][0] = 5
+    xs[i] = [9, 8]
+    return xs[i][0]
+
+def unwritten_index(xs: List[List[Int]], i: Int) -> Int:
+    requires i >= 0 and i < len(xs)
+    requires len(xs[i]) >= 1
+    ensures result == 5
+    xs[i][0] = 5
+    return xs[i][1]
+
+def other_key(xs: List[List[Int]], i: Int, j: Int) -> Int:
+    requires i >= 0 and i < len(xs)
+    requires j >= 0 and j < len(xs)
+    requires len(xs[i]) >= 1
+    ensures result == 5
+    xs[i][0] = 5
+    return xs[j][0]
+
+def deeper_write(xs: List[List[List[Int]]], i: Int) -> Int:
+    requires i >= 0 and i < len(xs)
+    requires len(xs[i]) >= 1
+    requires len(xs[i][0]) >= 1
+    ensures result == 5
+    xs[i][0][1] = 5
+    return xs[i][0][1]
+
+def wrong_value(xs: List[List[Int]]) -> Int:
+    ensures result == 6
+    xs[0][0] = 5
+    return xs[0][0]
+
+def main():
+    return

@@ -8588,3 +8588,46 @@ Solution implemented in the driver/compiler:
   `git diff --check`, `snake-dev audit`, `snake-dev counts --check`,
   `snake-dev refresh --check`, `cargo test --workspace`, and
   `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).
+
+
+## D182 — Proof-lite nested fresh-list constant-index writes — 2026-12-27 — accepted
+
+- **Slice scope:** Epic 9 S2 symbolic-write composition continuation. Proof-lite
+  previously recorded constant-index writes (`xs[i][0] = 5`) only on lists
+  whose length carried a parameter or path identity, so freshly modeled nested
+  lists from `fresh_for_shape` fell out of fragment even when both the write
+  and its read-back were exact. Exact constant-index writes now record into
+  the `writes` map on arbitrary fresh-shape lists, and reads of written
+  indices read the stored value, while unwritten indices, other symbolic keys,
+  deeper uncached paths, and parameter-backed path-depth/index guards keep
+  their existing `unknown` results. No CLI, report-format, language, runtime,
+  or codegen change.
+- **Semantics and soundness:** `write_place_path` adds a `fresh_shape_list`
+  check for lists whose single length variable is a tagged length without a
+  path tag and outside the parameter length range. For such lists, a
+  constant-index write with no nested remainder stores the exact value in
+  `writes` after the non-trapping bounds check, and a nested remainder still
+  requires an existing modeled element. Parameter/path-backed lists keep the
+  previous `read_list_element` depth/index guards. Runtime probes confirmed
+  native and trace values of 5 and 12 for nested symbolic-key writes and
+  compound updates; proof proves write/read-back, same-key overwrite,
+  compound update, field-list writes, and list overwrite, reports `failed`
+  for a wrong constant-index value, and stays `unknown` for unwritten indices,
+  other keys, and deeper nested writes.
+- **Implementation:** `crates/compiler/src/prove.rs` updates the
+  `PlaceStep::Index` write path, adds the `fresh_shape_list` helper and unit
+  test `models_fresh_nested_list_writes`, and adds prove fixture
+  `nested_fresh_list_writes` (5 proved, 1 failed, 3 unknown). Derived counts:
+  183 compiler unit tests, 166 UI cases, 52 run cases, 66 oracle cases, 38
+  trace cases, 177 prove cases, 32 wasm C exports.
+- **Canonical docs:** `docs/design.md` records fresh-shape nested list writes
+  and their unwritten-index boundary; `docs/forward-design.md` updates Epic 9
+  current state and S4 staging; `docs/plan.md` adds the D182 milestone row
+  and range; `docs/handover.md` updates current state, suite version,
+  proof-lite pitfalls, next-slice wording, and counts block; `AGENTS.md`
+  records the invariant/status; `README.md` updates the decision range;
+  `crates/devtool/tests/devtool.rs` updates count expectations.
+- **Verification (measured 2026-12-27):** `cargo fmt --all -- --check`,
+  `git diff --check`, `snake-dev audit`, `snake-dev counts --check`,
+  `snake-dev refresh --check`, `cargo test --workspace`, and
+  `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).

@@ -1,0 +1,10 @@
+nested_write: ensures `result == 5`: proved
+second_write: ensures `result == 9`: proved
+compound_update: ensures `result == 6`: proved
+field_list_write: ensures `result == 7`: proved
+overwrite_list: ensures `result == 9`: proved
+unwritten_index: ensures `result == 5`: unknown
+other_key: ensures `result == 5`: unknown
+deeper_write: ensures `result == 5`: unknown
+wrong_value: ensures `result == 6`: failed
+summary: 5 proved, 1 failed, 3 unknown

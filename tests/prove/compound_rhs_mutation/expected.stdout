@@ -1,0 +1,3 @@
+stale: ensures `result == x + 10`: failed
+actual: ensures `result == x + 11`: proved
+summary: 1 proved, 1 failed, 0 unknown

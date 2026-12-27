@@ -4659,15 +4659,18 @@ impl<'a> ExecCtx<'a> {
                     }
                     if let ExprKind::Local(id) = &target.kind {
                         let id = *id as u32;
-                        let Some(old) = state.env.get(&id).cloned() else {
-                            state.env.remove(&id);
-                            normal.push(state.unknown());
-                            continue;
-                        };
+                        // D174: compound assignment evaluates the RHS before
+                        // reading the old target value, so a mutating RHS call
+                        // updates the target that the operation then reads.
                         let mut bounds = Vec::new();
                         let Some(rhs) =
                             eval_expr(value, &mut state.env, &mut bounds, &mut self.fresh)
                         else {
+                            state.env.remove(&id);
+                            normal.push(state.unknown());
+                            continue;
+                        };
+                        let Some(old) = state.env.get(&id).cloned() else {
                             state.env.remove(&id);
                             normal.push(state.unknown());
                             continue;
@@ -7289,6 +7292,23 @@ mod tests {
         assert_eq!(
             alias.provenance.unknown_causes,
             vec![UnknownCause::OutOfFragment]
+        );
+    }
+
+    #[test]
+    fn models_local_compound_rhs_mutation_order() {
+        let report = report_for(
+            "def bump(x: mut ref Int) -> Int:\n    x = x + 1\n    return 10\n\ndef stale(x: Int) -> Int:\n    ensures result == x + 10\n    y = x\n    y += bump(y)\n    return y\n\ndef actual(x: Int) -> Int:\n    ensures result == x + 11\n    y = x\n    y += bump(y)\n    return y\n\ndef main():\n    return\n",
+        );
+        assert_eq!(
+            clause(&report, "stale").verdict,
+            Verdict::Failed,
+            "local compound assignment must read the target after the mutating RHS"
+        );
+        assert_eq!(
+            clause(&report, "actual").verdict,
+            Verdict::Proved,
+            "local compound assignment must use the RHS-mutated target value"
         );
     }
 

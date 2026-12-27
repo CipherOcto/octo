@@ -8227,3 +8227,42 @@ Solution implemented in the driver/compiler:
   `git diff --check`, `snake-dev audit`, `snake-dev counts --check`,
   `snake-dev refresh --check`, `cargo test --workspace`, and
   `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).
+
+
+## D174 — Proof-lite compound-assignment RHS mutation order — 2026-12-27 — accepted
+
+- **Slice scope:** Soundness fix for proof-lite local compound assignment
+  evaluation order. `x += rhs` previously read the old target value before
+  evaluating `rhs`, while interpreter/native semantics evaluate the RHS first
+  and then read the possibly mutated target. With a summarized RHS call such
+  as `y += bump(y)` (where `bump` mutates `y`), proof-lite false-proved a
+  stale `y + 10` postcondition and false-failed the actual `y + 11` result.
+  Local compound assignment now evaluates the RHS first, then reads the old
+  target value from the updated environment, then applies the binary
+  operation and stores the result. No CLI, report-format, language, runtime,
+  or codegen change.
+- **Semantics and soundness:** The local-target branch of
+  `Stmt::CompoundAssign` evaluates the RHS through the shared mutable
+  environment, removes the target and reports `unknown` on failure, then
+  reads the current target symbol before `eval_binary`; field/list-element
+  place branches already evaluated the RHS and place indices before reading
+  the old place value. Existing non-mutating compound proofs are unchanged,
+  while mutating RHS calls now expose genuine failures and prove the actual
+  runtime value.
+- **Implementation:** `crates/compiler/src/prove.rs` reorders local
+  `Stmt::CompoundAssign` evaluation and adds unit test
+  `models_local_compound_rhs_mutation_order` plus prove fixture
+  `compound_rhs_mutation` (stale expectation fails, actual expectation
+  proves). Derived counts: 175 compiler unit tests, 166 UI cases, 52 run
+  cases, 66 oracle cases, 38 trace cases, 169 prove cases, 32 wasm C exports.
+- **Canonical docs:** `docs/design.md` records compound-assignment evaluation
+  order in proof-lite; `docs/forward-design.md` updates Epic 9 current state;
+  `docs/plan.md` adds the D174 milestone row and range; `docs/handover.md`
+  updates current state, suite version, proof-lite pitfalls, next-slice
+  wording, and counts block; `AGENTS.md` records the invariant/status;
+  `README.md` updates the decision range;
+  `crates/devtool/tests/devtool.rs` updates count expectations.
+- **Verification (measured 2026-12-27):** `cargo fmt --all -- --check`,
+  `git diff --check`, `snake-dev audit`, `snake-dev counts --check`,
+  `snake-dev refresh --check`, `cargo test --workspace`, and
+  `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).

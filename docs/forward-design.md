@@ -926,8 +926,9 @@ operands and contract-free, `mut ref`-free operator-method summaries while
 contract-bearing or effectful operator methods stay out of fragment (D171),
 and loop preservation havoc covering locals mutated by summarized or
 unmodeled calls and operators with `mut ref` arguments in conditions,
-invariants, and bodies (D172), and distinct constant-offset symbolic list
-write keys (D173).
+invariants, and bodies (D172), distinct constant-offset symbolic list write
+keys (D173), and compound-assignment RHS-before-target evaluation order
+(D174).
 Recorded gaps
 include aliasable/conflicting symbolic list keys, further symbolic-write
 composition, deeper paths, other variable/zero

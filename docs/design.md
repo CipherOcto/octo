@@ -522,7 +522,9 @@ def main():
   the old affine value after computing the new one, and then stores it; RHS
   operands are read non-moving. Proof-lite treats field/list-element compound
   assignment as out of fragment (`unknown`), while D048 models whole-local
-  built-in compound assignment in the linear fragment. For a user
+  built-in compound assignment in the linear fragment and evaluates the RHS
+  before reading the old local target so a mutating RHS call updates the
+  target value the operation then reads (D174). For a user
   struct/enum target, D046 instead dispatches
   `op_iadd`/`op_isub`/`op_imul`/`op_idiv`/`op_imod` with `self: mut ref T`
   returning `None`, mutating the target in place; local and field/list-element
@@ -801,7 +803,7 @@ def main():
   element paths, unmapped string-origin effects, branching/unknown effects
   beyond the D168 tainted-havoc fallback, and unmodeled return shapes or call
   arguments stay out of fragment
-  (D148/D149/D150/D151/D152/D153/D154/D155/D156/D157/D158/D159/D160/D161/D162/D163/D164/D165/D166/D167/D168/D169/D170/D171/D172/D173). Functions with unmodeled return shapes, unmodeled call arguments,
+  (D148/D149/D150/D151/D152/D153/D154/D155/D156/D157/D158/D159/D160/D161/D162/D163/D164/D165/D166/D167/D168/D169/D170/D171/D172/D173/D174). Functions with unmodeled return shapes, unmodeled call arguments,
   recursive/cyclic summary dependencies, and out-of-fragment calls stay out of
   fragment. Loops without invariants, unmodeled calls,
   non-linear multiplication, other variable or zero `/`/`%` divisors

@@ -893,11 +893,14 @@ effect transfer (D148), direct assignment/return mutating expression-call
 writeback (D149), struct/enum aggregate `mut ref` effect transfer over
 initial scalar-field pairings (D150), static string/list literal templates
 inside aggregate effects (D151), mutable symbolic-environment evaluation for
-nested/condition/argument mutating calls (D152), and parameter-backed list
-constant-index element write effects (D153). Recorded gaps include unmodeled
-symbolic list places/writes, deeper paths, other variable/zero divisors,
-parameter-backed changed strings/symbolic list writes/effectful or
-interface-backed separate-compilation summaries, loop invariants, remaining
+nested/condition/argument mutating calls (D152), parameter-backed list
+constant-index element write effects (D153), and single exact symbolic-index
+list element write effects on pristine caller lists (D154). Recorded gaps
+include unmodeled symbolic list places/writes (including conflicting symbolic
+keys and constant-plus-symbolic composition), deeper paths, other variable/zero
+divisors, parameter-backed changed strings/complex symbolic list
+writes/effectful or interface-backed separate-compilation summaries, loop
+invariants, remaining
 enum equality/discriminant reasoning beyond repeated-match payload identity,
 and other explicit out-of-fragment cases.
 
@@ -1041,8 +1044,11 @@ is optional and cannot hide diagnostics. Every new fragment rule needs:
   nested, condition, and argument mutating calls write back consistently with
   tainted-result conservatism; D153 adds parameter-backed list constant-index
   element write effects with length-variable substitution and caller
-  list-write/items composition, keeping symbolic-index and
-  initial-element-dependent writes unknown. Loop-invariant and
+  list-write/items composition; D154 adds a single exact symbolic-index list
+  write onto pristine parameter-backed caller lists with same-key symbolic
+  updates, keeping constant-plus-symbolic composition, literal symbolic
+  callers, conflicting keys, and initial-element-dependent writes unknown.
+  Loop-invariant and
   interface-backed/effectful summaries remain open. Exit: summary assumption fixtures,
   cyclic/unknown fallbacks, invariant base/step fixtures, docs updated,
   stripping tests confirm only proved checks can be removed.

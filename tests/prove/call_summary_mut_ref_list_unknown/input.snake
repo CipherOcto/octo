@@ -1,9 +1,25 @@
-def set_symbolic(xs: mut ref List[Int], i: Int):
-    xs[i] = 5
+def set_const(xs: mut ref List[Int]):
+    xs[0] = 1
 
-def after_symbolic(xs: List[Int], i: Int) -> Int:
+def set_sym(xs: mut ref List[Int], i: Int, v: Int):
+    xs[i] = v
+
+def after_const_then_sym(xs: List[Int], i: Int, v: Int) -> Int:
+    ensures result == v
+    set_const(xs)
+    set_sym(xs, i, v)
+    return xs[0]
+
+def after_literal_symbolic(v: Int) -> Int:
+    ensures result == 0
+    xs = [0, 0]
+    set_sym(xs, 0, v)
+    return xs[0]
+
+def after_conflicting_keys(xs: List[Int], i: Int, j: Int) -> Int:
     ensures result == 5
-    set_symbolic(xs, i)
+    set_sym(xs, i, 5)
+    set_sym(xs, j, 6)
     return xs[i]
 
 def set_from_elem(xs: mut ref List[Int]):

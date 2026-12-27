@@ -1733,8 +1733,30 @@ fn instantiate_list_template(
     let (Sym::List(ilist), Sym::List(clist)) = (initial, caller) else {
         return None;
     };
-    if !template.symbolic_writes.is_empty() || template.symbolic_havoc || template.len != ilist.len
-    {
+    if template.symbolic_havoc || template.len != ilist.len {
+        return None;
+    }
+    if !template.symbolic_writes.is_empty() {
+        // D154: a single exact symbolic-index write transfers only onto a
+        // pristine parameter-backed caller list, including an update of the
+        // same already-tracked symbolic key (D142). Constant writes, literal
+        // callers, or conflicting symbolic keys fall back to unknown.
+        if !template.writes.is_empty() || template.symbolic_writes.len() != 1 {
+            return None;
+        }
+        let (template_index, template_value) = template.symbolic_writes.iter().next()?;
+        if clist.items.is_some() || !clist.writes.is_empty() || clist.symbolic_havoc {
+            return None;
+        }
+        let index = instantiate_lin(template_index, int_sub)?;
+        let value = instantiate_new_sym(template_value, int_sub, bool_sub)?;
+        let mut out = clist.clone();
+        if out.symbolic_writes.is_empty()
+            || (out.symbolic_writes.len() == 1 && out.symbolic_writes.contains_key(&index))
+        {
+            out.symbolic_writes.insert(index, value);
+            return Some(Sym::List(out));
+        }
         return None;
     }
     if !clist.symbolic_writes.is_empty() || clist.symbolic_havoc {
@@ -5708,7 +5730,7 @@ mod tests {
     #[test]
     fn summarizes_mut_ref_list_element_effects() {
         let report = report_for(
-            "def set_zero(xs: mut ref List[Int]):\n    xs[0] = 0\n\ndef after_set_zero(xs: List[Int]) -> Int:\n    ensures result == 0\n    set_zero(xs)\n    return xs[0]\n\ndef set_param(xs: mut ref List[Int], v: Int):\n    xs[0] = v\n\ndef after_set_param(xs: List[Int], v: Int) -> Int:\n    ensures result == v\n    set_param(xs, v)\n    return xs[0]\n\ndef set_from_len(xs: mut ref List[Int]):\n    xs[0] = len(xs)\n\ndef after_set_len(xs: List[Int]) -> Int:\n    ensures result == len(xs)\n    set_from_len(xs)\n    return xs[0]\n\ndef twice_elem(xs: mut ref List[Int]):\n    xs[0] = 1\n    xs[1] = 2\n\ndef after_twice(xs: List[Int]) -> Int:\n    ensures result == 3\n    twice_elem(xs)\n    return xs[0] + xs[1]\n\ndef after_literal_preserve(v: Int) -> Int:\n    ensures result == 20\n    xs = [10, 20]\n    set_param(xs, v)\n    return xs[1]\n\ndef set_symbolic(xs: mut ref List[Int], i: Int):\n    xs[i] = 5\n\ndef after_symbolic(xs: List[Int], i: Int) -> Int:\n    ensures result == 5\n    set_symbolic(xs, i)\n    return xs[i]\n\ndef set_from_elem(xs: mut ref List[Int]):\n    xs[0] = xs[1]\n\ndef after_from_elem(xs: List[Int]) -> Int:\n    ensures result == xs[1]\n    set_from_elem(xs)\n    return xs[0]\n\ndef main():\n    return\n",
+            "def set_zero(xs: mut ref List[Int]):\n    xs[0] = 0\n\ndef after_set_zero(xs: List[Int]) -> Int:\n    ensures result == 0\n    set_zero(xs)\n    return xs[0]\n\ndef set_param(xs: mut ref List[Int], v: Int):\n    xs[0] = v\n\ndef after_set_param(xs: List[Int], v: Int) -> Int:\n    ensures result == v\n    set_param(xs, v)\n    return xs[0]\n\ndef set_from_len(xs: mut ref List[Int]):\n    xs[0] = len(xs)\n\ndef after_set_len(xs: List[Int]) -> Int:\n    ensures result == len(xs)\n    set_from_len(xs)\n    return xs[0]\n\ndef twice_elem(xs: mut ref List[Int]):\n    xs[0] = 1\n    xs[1] = 2\n\ndef after_twice(xs: List[Int]) -> Int:\n    ensures result == 3\n    twice_elem(xs)\n    return xs[0] + xs[1]\n\ndef after_literal_preserve(v: Int) -> Int:\n    ensures result == 20\n    xs = [10, 20]\n    set_param(xs, v)\n    return xs[1]\n\ndef set_symbolic(xs: mut ref List[Int], i: Int):\n    xs[i] = 5\n\ndef after_symbolic(xs: List[Int], i: Int) -> Int:\n    ensures result == 5\n    set_symbolic(xs, i)\n    return xs[i]\n\ndef set_sym(xs: mut ref List[Int], i: Int, v: Int):\n    xs[i] = v\n\ndef after_sym(xs: List[Int], i: Int, v: Int) -> Int:\n    ensures result == v\n    set_sym(xs, i, v)\n    return xs[i]\n\ndef after_sym_update(xs: List[Int], i: Int) -> Int:\n    ensures result == 6\n    set_sym(xs, i, 5)\n    set_sym(xs, i, 6)\n    return xs[i]\n\ndef set_const(xs: mut ref List[Int]):\n    xs[0] = 1\n\ndef after_const_then_sym(xs: List[Int], i: Int, v: Int) -> Int:\n    ensures result == v\n    set_const(xs)\n    set_sym(xs, i, v)\n    return xs[0]\n\ndef set_from_elem(xs: mut ref List[Int]):\n    xs[0] = xs[1]\n\ndef after_from_elem(xs: List[Int]) -> Int:\n    ensures result == xs[1]\n    set_from_elem(xs)\n    return xs[0]\n\ndef main():\n    return\n",
         );
         for function in [
             "after_set_zero",
@@ -5716,6 +5738,9 @@ mod tests {
             "after_set_len",
             "after_twice",
             "after_literal_preserve",
+            "after_symbolic",
+            "after_sym",
+            "after_sym_update",
         ] {
             assert_eq!(
                 clause(&report, function).verdict,
@@ -5723,7 +5748,7 @@ mod tests {
                 "{function} should prove"
             );
         }
-        for function in ["after_symbolic", "after_from_elem"] {
+        for function in ["after_const_then_sym", "after_from_elem"] {
             let clause = clause(&report, function);
             assert_eq!(
                 clause.verdict,

@@ -47,8 +47,8 @@ summaries with preserved parameters and scalar statement effect transfer
 (D149), and struct/enum `mut ref` aggregate effect transfer
 (D150), and static string/list literal templates inside aggregate effects
 (D151), and mutable symbolic-environment evaluation for nested mutating
-calls (D152), and parameter-backed list element-write effects
-(D153).
+calls (D152), parameter-backed list element-write effects (D153), and
+single symbolic-index list element-write effects (D154).
 
 The canonical pipeline is:
 
@@ -62,7 +62,7 @@ source(s) + imports/prelude (+ extern "C" declarations / export "C" defs)
 typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
 ```
 
-Measured on the current host (2026-12-26, current D153 suite):
+Measured on the current host (2026-12-26, current D154 suite):
 `cargo test --workspace` passes, `cargo fmt --all -- --check` is clean,
 `snake-dev audit`, `counts --check`, and `refresh --check` are clean, and the
 Clang matrix is green on Clang 19.1.7, 20.1.8, and 23.1.9 (see
@@ -428,7 +428,10 @@ mutating calls write back left-to-right and direct expression evaluation uses
 one path; tainted results still turn dependent counterexamples into `unknown`.
 D153 models parameter-backed list constant-index writes as summary effects,
 mapping the callee list length variable to the caller list length and composing
-writes into caller list writes/literal items; symbolic-index writes and
+writes into caller list writes/literal items; D154 models a single exact
+symbolic-index list write onto pristine parameter-backed caller lists with
+same-key symbolic updates (D142), while constant-plus-symbolic composition,
+symbolic writes onto literal callers or conflicting keys, and
 initial-element-dependent writes remain `unknown`. Do not guess inconsistent
 effects, drop taint conservatism, or bypass initial-field
 pairing/static-literal checks for unsupported aggregates.
@@ -669,7 +672,7 @@ pairing/static-literal checks for unsupported aggregates.
 
 ## Immediate next slice
 
-D153 is the latest recorded slice; no further implementation slice is active.
+D154 is the latest recorded slice; no further implementation slice is active.
 Choose the next slice from the forward roadmap in `docs/plan.md`, using the
 researched staging and acceptance criteria in `docs/forward-design.md` as
 design input (for example remaining proof-lite enum/discriminant, effectful

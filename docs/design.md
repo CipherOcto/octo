@@ -728,10 +728,13 @@ def main():
   so nested, condition, and call-argument mutating calls write back
   left-to-right; parameter-backed list constant-index element writes compose
   into caller list writes/items (including length-derived values and literal
-  callers), while symbolic-index writes, initial-element-dependent writes,
-  mutated parameter-backed strings, branching/unknown effects, and unmodeled
-  return shapes or call arguments stay out of fragment
-  (D148/D149/D150/D151/D152/D153). Functions with unmodeled return shapes, unmodeled call arguments,
+  callers), and a single exact symbolic-index write composes onto pristine
+  parameter-backed caller lists (including updating the same already-tracked
+  symbolic key), while constant-write plus symbolic composition, symbolic
+  writes onto literal callers or conflicting keys, initial-element-dependent
+  writes, mutated parameter-backed strings, branching/unknown effects, and
+  unmodeled return shapes or call arguments stay out of fragment
+  (D148/D149/D150/D151/D152/D153/D154). Functions with unmodeled return shapes, unmodeled call arguments,
   recursive/cyclic summary dependencies, and out-of-fragment calls stay out of
   fragment. Loops without invariants, unmodeled calls,
   non-linear multiplication, other variable or zero `/`/`%` divisors

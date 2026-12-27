@@ -3,4 +3,7 @@ after_set_param: ensures `result == v`: proved
 after_set_len: ensures `result == len(xs)`: proved
 after_twice: ensures `result == 3`: proved
 after_literal_preserve: ensures `result == 20`: proved
-summary: 5 proved, 0 failed, 0 unknown
+after_symbolic: ensures `result == 5`: proved
+after_sym: ensures `result == v`: proved
+after_sym_update: ensures `result == 6`: proved
+summary: 8 proved, 0 failed, 0 unknown

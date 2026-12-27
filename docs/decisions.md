@@ -7345,3 +7345,49 @@ Solution implemented in the driver/compiler:
   `git diff --check`, `snake-dev audit`, `snake-dev counts --check`,
   `snake-dev refresh --check`, `cargo test --workspace`, and
   `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).
+
+## D154 — Proof-lite mut-ref symbolic-index list element effects — 2026-12-26 — accepted
+
+- **Slice scope:** Epic 9 S4 continuation extending D153 list element write
+  templates to a single exact symbolic-index write (`xs[i] = value`) on a
+  `mut ref List` parameter. A callee template with unchanged length, no
+  constant writes, and one symbolic-write entry transfers onto pristine
+  parameter-backed caller lists by substituting the index and value through
+  callee scalar parameters and the caller list length, inserting the symbolic
+  override or updating the same already-tracked symbolic key (D142).
+  Constant-write/symbolic composition, literal caller lists, conflicting
+  symbolic keys, initial-element-dependent values, mutated strings, and other
+  changed container shapes remain `unknown`. No CLI, report-format, language,
+  runtime, or codegen change.
+- **Substitution and soundness:** `instantiate_list_template` gains a
+  symbolic branch requiring exactly one template symbolic write, empty
+  constant writes, unchanged structural length, and a caller list with no
+  literal items, constant writes, or symbolic havoc; the index is
+  instantiated with `instantiate_lin` and the value with
+  `instantiate_new_sym`, so unmapped callee locals or initial-element path
+  variables fail closed. The caller receives the symbolic write only when its
+  symbolic-write map is empty or contains exactly that same symbolic key;
+  any other caller state returns `None` and summary application stays
+  `unknown`. Constant-index templates retain the D153 path and literal list
+  templates retain the D151 static path.
+- **Implementation:** `crates/compiler/src/prove.rs` adds the symbolic branch
+  in `instantiate_list_template`, extends unit test
+  `summarizes_mut_ref_list_element_effects` with symbolic write,
+  parameter-derived value, same-key update, and constant-plus-symbolic
+  composition cases, and updates prove fixtures
+  `call_summary_mut_ref_list_proved` (symbolic write, parameter value,
+  same-key update) and `call_summary_mut_ref_list_unknown`
+  (constant+symbolic composition, literal symbolic caller, conflicting keys,
+  initial-element dependence). Derived counts are unchanged: 157 compiler unit
+  tests, 166 UI cases, 52 run cases, 66 oracle cases, 38 trace cases, 135 prove
+  cases, 32 wasm C exports.
+- **Canonical docs:** `docs/design.md` records symbolic-index list effect
+  composition and fallbacks; `docs/forward-design.md` updates Epic 9 current
+  state, gaps, and S4 staging; `docs/plan.md` adds the D154 milestone row and
+  range; `docs/handover.md` updates current state, suite version, proof-lite
+  pitfalls, next-slice wording, and counts block; `AGENTS.md` records the
+  invariant/status; `README.md` updates the decision range.
+- **Verification (measured 2026-12-26):** `cargo fmt --all -- --check`,
+  `git diff --check`, `snake-dev audit`, `snake-dev counts --check`,
+  `snake-dev refresh --check`, `cargo test --workspace`, and
+  `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).

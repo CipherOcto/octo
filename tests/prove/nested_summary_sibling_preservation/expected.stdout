@@ -1,0 +1,7 @@
+after_sibling: ensures `xs[i].x == 7 and xs[i].y == 3`: proved
+after_expr_sibling: ensures `xs[i].x == 4 and xs[i].y == 3`: proved
+after_sibling_cell: ensures `xs[i][0] == 5 and xs[i][1] == 4`: proved
+after_cell_param: ensures `xs[i][0] == v`: proved
+after_replace_sibling: ensures `xs[i].y == 4`: unknown
+after_replace_old: ensures `xs[i].y == 3`: unknown
+summary: 4 proved, 0 failed, 2 unknown

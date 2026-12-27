@@ -947,7 +947,9 @@ fresh-shape list-template materialization in `mut ref` symbolic summaries
 (D188), nested fresh-shape leaf-template materialization for multi-field
 struct elements (D189), shared synthetic identity for repeated internal leaf
 variables in one summary template (D190), and compatible aliasable symbolic
-writes with equal stored values (D191).
+writes with equal stored values (D191), and initial-element pairing that
+preserves untouched sibling facts across in-place nested summary updates
+(D192).
 Recorded gaps
 include conflicting aliasable symbolic list keys, further symbolic-write
 composition, deeper paths, other variable/zero
@@ -1071,7 +1073,9 @@ is optional and cannot hide diagnostics. Every new fragment rule needs:
   D190 shares one synthetic caller symbol per internal leaf variable within a
   template so copied/expression-derived field equalities prove; D191 tracks
   possibly aliasing symbolic write keys when their stored values agree and
-  keeps conflicting values/updates unknown;
+  keeps conflicting values/updates unknown; D192 pairs the template initial
+  element with the caller's current element so untouched sibling fields/cells
+  retain caller facts while whole-element replacements clear the metadata;
   D141 adds bounded
   symbolic list-index reads with non-trapping bounds, alias keys, and
   tainted-counterexample fallback; D142 adds exact symbolic list-element
@@ -1201,7 +1205,10 @@ is optional and cannot hide diagnostics. Every new fragment rule needs:
   for repeated internal leaf variables in one template, proving copied and
   expression-derived field equalities while cross-element copies stay unknown;
   D191 tracks compatible aliasable symbolic writes with equal values while
-  conflicting alias writes/updates stay unknown.
+  conflicting alias writes/updates stay unknown; D192 pairs template initial
+  elements with caller elements for in-place nested updates, preserving
+  untouched sibling fields/cells while whole-element replacements stay
+  conservative.
   Loop-invariant and
   interface-backed/effectful summaries remain open. Exit: summary assumption fixtures,
   cyclic/unknown fallbacks, invariant base/step fixtures, docs updated,

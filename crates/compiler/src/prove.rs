@@ -715,7 +715,7 @@ enum FieldShape {
     Struct(Vec<FieldShape>),
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug)]
 struct ListVal {
     /// Modeled list length.
     len: Lin,
@@ -735,6 +735,21 @@ struct ListVal {
     /// symbolic reads then fall back to a fresh arbitrary tainted element and
     /// constant-index reads/writes leave the fragment.
     symbolic_havoc: bool,
+    /// Initial arbitrary element template per symbolically written key, used
+    /// to pair caller element identity on summary transfer (D192). Not part of
+    /// value equality.
+    symbolic_initial: BTreeMap<Lin, Sym>,
+}
+
+impl PartialEq for ListVal {
+    fn eq(&self, other: &Self) -> bool {
+        self.len == other.len
+            && self.items == other.items
+            && self.elem_shape == other.elem_shape
+            && self.writes == other.writes
+            && self.symbolic_writes == other.symbolic_writes
+            && self.symbolic_havoc == other.symbolic_havoc
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -1278,6 +1293,7 @@ impl Fresh {
                 writes: BTreeMap::new(),
                 symbolic_writes: BTreeMap::new(),
                 symbolic_havoc: false,
+                symbolic_initial: BTreeMap::new(),
             })),
             FieldShape::Struct(fields) => {
                 let mut out = Vec::with_capacity(fields.len());
@@ -1360,6 +1376,7 @@ impl Fresh {
                 writes: BTreeMap::new(),
                 symbolic_writes: BTreeMap::new(),
                 symbolic_havoc: false,
+                symbolic_initial: BTreeMap::new(),
             }),
             Sym::Enum(_) => {
                 let id = self.next_id();
@@ -1694,6 +1711,7 @@ fn eval_expr(
                 writes: BTreeMap::new(),
                 symbolic_writes: BTreeMap::new(),
                 symbolic_havoc: false,
+                symbolic_initial: BTreeMap::new(),
             }))
         }
         ExprKind::Unary { op, expr } => {
@@ -2017,15 +2035,17 @@ fn eval_short_circuit_method(
 /// dependent counterexamples stay `unknown`.
 struct SyntheticVars<'a> {
     fresh: &'a mut Fresh,
+    bounds: &'a mut Vec<BF>,
     ints: BTreeMap<LinVar, Lin>,
     bools: BTreeMap<LinVar, BF>,
     atoms: BTreeMap<u64, StrOrigin>,
 }
 
 impl<'a> SyntheticVars<'a> {
-    fn new(fresh: &'a mut Fresh) -> Self {
+    fn new(fresh: &'a mut Fresh, bounds: &'a mut Vec<BF>) -> Self {
         Self {
             fresh,
+            bounds,
             ints: BTreeMap::new(),
             bools: BTreeMap::new(),
             atoms: BTreeMap::new(),
@@ -2037,7 +2057,11 @@ impl<'a> SyntheticVars<'a> {
             return mapped.clone();
         }
         let id = self.fresh.next_id();
-        let mapped = Lin::var(id);
+        let mapped = if var & LENGTH_VAR_TAG != 0 {
+            Lin::length_var(id)
+        } else {
+            Lin::var(id)
+        };
         self.ints.insert(var, mapped.clone());
         self.fresh.taint_sym(&Sym::Int(mapped.clone()));
         mapped
@@ -2065,6 +2089,110 @@ impl<'a> SyntheticVars<'a> {
     }
 }
 
+/// Pair template initial-element variables with the caller's current element
+/// symbols so in-place nested summary updates preserve untouched sibling
+/// fields/elements (D192).
+fn pair_synthetic_initial(template: &Sym, caller: &Sym, syn: &mut SyntheticVars<'_>) {
+    match (template, caller) {
+        (Sym::Int(tlin), Sym::Int(clin)) => pair_synthetic_lin(tlin, clin, syn),
+        (Sym::Bool(tbf), Sym::Bool(cbf)) => pair_synthetic_bf(tbf, cbf, syn),
+        (Sym::Str(ts), Sym::Str(cs)) => {
+            pair_synthetic_lin(&ts.len, &cs.len, syn);
+            if let (Some(to), Some(co)) = (&ts.origin, &cs.origin)
+                && let StrOrigin::Atom(atom) = to
+            {
+                syn.atoms.entry(*atom).or_insert_with(|| co.clone());
+            }
+        }
+        (Sym::Struct(ts), Sym::Struct(cs)) => {
+            for (tf, cf) in ts.fields.iter().zip(&cs.fields) {
+                if let (Some(tf), Some(cf)) = (tf, cf) {
+                    pair_synthetic_initial(tf, cf, syn);
+                }
+            }
+        }
+        (Sym::Enum(te), Sym::Enum(ce)) => {
+            if let (Some(td), Some(cd)) = (&te.disc, &ce.disc) {
+                pair_synthetic_lin(td, cd, syn);
+            }
+            if te.variant == ce.variant {
+                for (tf, cf) in te.fields.iter().zip(&ce.fields) {
+                    if let (Some(tf), Some(cf)) = (tf, cf) {
+                        pair_synthetic_initial(tf, cf, syn);
+                    }
+                }
+            }
+        }
+        (Sym::List(tl), Sym::List(cl)) => {
+            pair_synthetic_lin(&tl.len, &cl.len, syn);
+            if let (Some(titems), Some(citems)) = (&tl.items, &cl.items) {
+                for (ti, ci) in titems.iter().zip(citems) {
+                    if let (Some(ti), Some(ci)) = (ti, ci) {
+                        pair_synthetic_initial(ti, ci, syn);
+                    }
+                }
+            }
+            for (index, value) in &tl.writes {
+                if let Some(caller) = cl.writes.get(index) {
+                    pair_synthetic_initial(value, caller, syn);
+                }
+            }
+            for (index, value) in &tl.symbolic_writes {
+                if let Some(caller) = cl.symbolic_writes.get(index) {
+                    pair_synthetic_initial(value, caller, syn);
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+fn pair_synthetic_lin(template: &Lin, caller: &Lin, syn: &mut SyntheticVars<'_>) {
+    if let Some(var) = single_lin_var(template) {
+        syn.ints.entry(var).or_insert_with(|| caller.clone());
+    }
+}
+
+fn pair_synthetic_bf(template: &BF, caller: &BF, syn: &mut SyntheticVars<'_>) {
+    if let BF::Var(var) = template {
+        syn.bools.entry(*var).or_insert_with(|| caller.clone());
+    }
+}
+
+/// Current caller element symbol for a symbolic or constant index (D192).
+fn caller_synthetic_element(
+    list: &ListVal,
+    index: &Lin,
+    syn: &mut SyntheticVars<'_>,
+) -> Option<Sym> {
+    if let Some(constant) = index.constant_value() {
+        let slot = usize::try_from(constant).ok()?;
+        if let Some(value) = list.writes.get(&slot) {
+            return Some(value.clone());
+        }
+        return syn.fresh.read_list_element(list, slot);
+    }
+    let base = list_symbolic_base(&list.len)?;
+    let SyntheticVars { fresh, bounds, .. } = syn;
+    symbolic_element_current(list, base, index, bounds, fresh)
+}
+
+fn seed_symbolic_initial(
+    template: &ListVal,
+    template_index: &Lin,
+    caller: &ListVal,
+    index: &Lin,
+    syn: &mut SyntheticVars<'_>,
+) {
+    let Some(initial) = template.symbolic_initial.get(template_index) else {
+        return;
+    };
+    let Some(caller_element) = caller_synthetic_element(caller, index, syn) else {
+        return;
+    };
+    pair_synthetic_initial(initial, &caller_element, syn);
+}
+
 /// Substitute callee parameter locals and initial scalar field symbols in an
 /// effect template with caller argument symbols (D148/D150).
 fn instantiate_template(
@@ -2072,10 +2200,11 @@ fn instantiate_template(
     initial: &Sym,
     caller: &Sym,
     param_syms: &BTreeMap<u32, Sym>,
+    bounds: &mut Vec<BF>,
     fresh: &mut Fresh,
 ) -> Option<Sym> {
     let maps = build_template_maps(template, Some((initial, caller)), param_syms)?;
-    let mut syn = SyntheticVars::new(fresh);
+    let mut syn = SyntheticVars::new(fresh, bounds);
     instantiate_template_sym(
         template,
         initial,
@@ -2222,10 +2351,11 @@ fn build_template_maps(
 fn instantiate_value_template(
     template: &Sym,
     param_syms: &BTreeMap<u32, Sym>,
+    bounds: &mut Vec<BF>,
     fresh: &mut Fresh,
 ) -> Option<Sym> {
     let maps = build_template_maps(template, None, param_syms)?;
-    let mut syn = SyntheticVars::new(fresh);
+    let mut syn = SyntheticVars::new(fresh, bounds);
     instantiate_new_sym(
         template,
         &maps.int_sub,
@@ -3155,6 +3285,7 @@ fn instantiate_list_template(
         if template.symbolic_writes.len() == 1 {
             let (template_index, template_value) = template.symbolic_writes.iter().next()?;
             let index = instantiate_lin(template_index, int_sub)?;
+            seed_symbolic_initial(template, template_index, clist, &index, syn);
             let value =
                 instantiate_new_sym(template_value, int_sub, bool_sub, str_sub, sym_sub, syn)?;
             if let Some(constant) = index.constant_value() {
@@ -3181,6 +3312,7 @@ fn instantiate_list_template(
         let mut seen = BTreeSet::new();
         for (template_index, template_value) in &template.symbolic_writes {
             let index = instantiate_lin(template_index, int_sub)?;
+            seed_symbolic_initial(template, template_index, clist, &index, syn);
             let value =
                 instantiate_new_sym(template_value, int_sub, bool_sub, str_sub, sym_sub, syn)?;
             if !seen.insert(index.clone()) {
@@ -3278,17 +3410,17 @@ fn instantiate_list_value(
         Err(()) => return None,
         Ok(None) => {}
     }
-    let mut synthetic = false;
     let len = match instantiate_lin(&list.len, int_sub) {
         Some(len) => len,
-        // D188: a nested list template stored inside a callee `mut ref` effect
-        // can carry an internal fresh-shape identity (for example the inner
-        // list of `xs[i][0] = 5`). Materialize it as a fresh tainted caller
-        // list identity so its exact writes still transfer while arbitrary
-        // parts keep dependent counterexamples `unknown`.
+        // D188/D192: a nested list template stored inside a callee `mut ref`
+        // effect can carry an internal fresh-shape identity (for example the
+        // inner list of `xs[i][0] = 5`). Materialize it from the paired caller
+        // initial element identity when available, otherwise as a fresh
+        // tainted caller list identity, so exact writes transfer while
+        // arbitrary parts keep dependent counterexamples `unknown`.
         None if fresh_shape_list(&list.len) => {
-            synthetic = true;
-            Lin::length_var(syn.fresh.next_id())
+            let var = single_lin_var(&list.len)?;
+            syn.int_var(var)
         }
         None => return None,
     };
@@ -3323,10 +3455,8 @@ fn instantiate_list_value(
         writes,
         symbolic_writes,
         symbolic_havoc: false,
+        symbolic_initial: BTreeMap::new(),
     });
-    if synthetic {
-        syn.fresh.taint_sym(&sym);
-    }
     Some(sym)
 }
 
@@ -3363,6 +3493,7 @@ fn instantiate_static_list(
         writes: BTreeMap::new(),
         symbolic_writes: BTreeMap::new(),
         symbolic_havoc: false,
+        symbolic_initial: BTreeMap::new(),
     }))
 }
 
@@ -3611,7 +3742,7 @@ fn prepare_summary_call_with_args(
         let local = arg_locals.get(arg_index).copied().flatten()?;
         let value = match effect {
             Some(MutRefEffect::Template { template, initial }) => {
-                instantiate_template(template, initial, &caller, &pre_call, fresh)
+                instantiate_template(template, initial, &caller, &pre_call, bounds, fresh)
             }
             Some(MutRefEffect::Preserved) | None => None,
         };
@@ -3658,7 +3789,7 @@ fn prepare_summary_call_with_args(
         let result = match summary
             .ret_template
             .as_ref()
-            .and_then(|template| instantiate_value_template(template, &pre_call, fresh))
+            .and_then(|template| instantiate_value_template(template, &pre_call, bounds, fresh))
         {
             Some(result) => result,
             None => {
@@ -3819,6 +3950,7 @@ fn shape_value(shape: &FieldShape, path: LinVar) -> Option<Sym> {
             writes: BTreeMap::new(),
             symbolic_writes: BTreeMap::new(),
             symbolic_havoc: false,
+            symbolic_initial: BTreeMap::new(),
         })),
         FieldShape::Struct(fields) => {
             let mut out = Vec::with_capacity(fields.len());
@@ -3856,6 +3988,7 @@ fn deterministic_param_sym(
             writes: BTreeMap::new(),
             symbolic_writes: BTreeMap::new(),
             symbolic_havoc: false,
+            symbolic_initial: BTreeMap::new(),
         })),
         Ty::Option(_) | Ty::Result(_, _) | Ty::Enum(_) => leaf_symbol(ty, path),
         Ty::Struct(name) => {
@@ -4493,7 +4626,11 @@ fn write_place_path(
                 return false;
             };
             if rest.is_empty() {
-                return symbolic_list_store(list, index.clone(), value, bounds);
+                let stored = symbolic_list_store(list, index.clone(), value, bounds);
+                if stored {
+                    list.symbolic_initial.remove(index);
+                }
+                return stored;
             }
             let Some(base) = list_symbolic_base(&list.len) else {
                 return false;
@@ -4502,10 +4639,18 @@ fn write_place_path(
             else {
                 return false;
             };
+            let initial = element.clone();
+            let had_write = list.symbolic_writes.contains_key(index);
             if !write_place_path(&mut element, rest, value, bounds, fresh) {
                 return false;
             }
-            symbolic_list_store(list, index.clone(), element, bounds)
+            if !symbolic_list_store(list, index.clone(), element, bounds) {
+                return false;
+            }
+            if !had_write && !list.symbolic_initial.contains_key(index) {
+                list.symbolic_initial.insert(index.clone(), initial);
+            }
+            true
         }
     }
 }
@@ -4647,6 +4792,17 @@ fn substitute_sym(sym: &Sym, var: LinVar, replacement: &Lin) -> Option<Sym> {
                 out
             },
             symbolic_havoc: list.symbolic_havoc,
+            symbolic_initial: {
+                let mut out = BTreeMap::new();
+                for (key, sym) in &list.symbolic_initial {
+                    let key = key.substitute_lin_var(var, replacement)?;
+                    let sym = substitute_sym(sym, var, replacement)?;
+                    if out.insert(key, sym).is_some() {
+                        return None;
+                    }
+                }
+                out
+            },
         }),
         Sym::Struct(container) => Sym::Struct(StructVal {
             fields: container
@@ -4854,6 +5010,7 @@ impl<'a> ExecCtx<'a> {
                 writes: BTreeMap::new(),
                 symbolic_writes: BTreeMap::new(),
                 symbolic_havoc: false,
+                symbolic_initial: BTreeMap::new(),
             })),
             Ty::Option(_) | Ty::Result(_, _) | Ty::Enum(_) => Some(self.fresh_unknown_enum()),
             Ty::Str => {
@@ -6490,6 +6647,7 @@ fn analyze_function<'a>(
                         writes: BTreeMap::new(),
                         symbolic_writes: BTreeMap::new(),
                         symbolic_havoc: false,
+                        symbolic_initial: BTreeMap::new(),
                     }),
                 );
             }
@@ -6699,7 +6857,10 @@ fn analyze_function<'a>(
         }
         if same && let Some(sym) = first {
             let param_syms = identity_param_syms(function, defs);
-            if instantiate_value_template(&sym, &param_syms, &mut ctx.fresh).is_some() {
+            let mut result_bounds = Vec::new();
+            if instantiate_value_template(&sym, &param_syms, &mut result_bounds, &mut ctx.fresh)
+                .is_some()
+            {
                 result_template = Some(sym);
             }
         }
@@ -6777,6 +6938,7 @@ fn identity_param_syms(function: &Function, defs: TypeDefs<'_>) -> BTreeMap<u32,
                         writes: BTreeMap::new(),
                         symbolic_writes: BTreeMap::new(),
                         symbolic_havoc: false,
+                        symbolic_initial: BTreeMap::new(),
                     }),
                 );
             }
@@ -6818,7 +6980,16 @@ fn template_valid_for_function(
 ) -> bool {
     let param_syms = identity_param_syms(function, defs);
     let mut fresh = Fresh::new(0x6400_0000);
-    instantiate_template(template, initial, initial, &param_syms, &mut fresh).is_some()
+    let mut bounds = Vec::new();
+    instantiate_template(
+        template,
+        initial,
+        initial,
+        &param_syms,
+        &mut bounds,
+        &mut fresh,
+    )
+    .is_some()
 }
 
 fn bf_has_opaque(bf: &BF) -> bool {
@@ -8974,6 +9145,7 @@ def main():
             "after_neighbor_xs",
             "after_item_n",
             "after_copy_field",
+            "sibling_y",
         ] {
             assert_eq!(
                 clause(&report, function).verdict,
@@ -8985,12 +9157,6 @@ def main():
             clause(&report, "wrong_x").verdict,
             Verdict::Failed,
             "wrong_x should fail"
-        );
-        let clause = clause(&report, "sibling_y");
-        assert_eq!(clause.verdict, Verdict::Unknown);
-        assert_eq!(
-            clause.provenance.unknown_causes,
-            vec![UnknownCause::OutOfFragment]
         );
     }
 
@@ -9085,6 +9251,118 @@ def main():
             clause.provenance.unknown_causes,
             vec![UnknownCause::OutOfFragment]
         );
+    }
+
+    #[test]
+    fn preserves_sibling_facts_across_nested_summaries() {
+        let report = report_for(
+            "struct Point:
+    x: Int
+    y: Int
+
+def set_x(xs: mut ref List[Point], i: Int) -> Int:
+    requires i >= 0 and i < len(xs)
+    xs[i].x = 7
+    return 0
+
+def after_sibling(xs: List[Point], i: Int) -> Int:
+    requires i >= 0 and i < len(xs)
+    requires xs[i].y == 3
+    ensures xs[i].x == 7 and xs[i].y == 3
+    set_x(xs, i)
+    return 0
+
+def set_expr(xs: mut ref List[Point], i: Int) -> Int:
+    requires i >= 0 and i < len(xs)
+    xs[i].x = xs[i].y + 1
+    return 0
+
+def after_expr_sibling(xs: List[Point], i: Int) -> Int:
+    requires i >= 0 and i < len(xs)
+    requires xs[i].y == 3
+    ensures xs[i].x == 4 and xs[i].y == 3
+    set_expr(xs, i)
+    return 0
+
+def set_cell(xs: mut ref List[List[Int]], i: Int) -> Int:
+    requires i >= 0 and i < len(xs)
+    requires len(xs[i]) >= 2
+    xs[i][0] = 5
+    return 0
+
+def after_sibling_cell(xs: List[List[Int]], i: Int) -> Int:
+    requires i >= 0 and i < len(xs)
+    requires len(xs[i]) >= 2
+    requires xs[i][1] == 4
+    ensures xs[i][0] == 5 and xs[i][1] == 4
+    set_cell(xs, i)
+    return 0
+
+def set_cell_param(xs: mut ref List[List[Int]], i: Int, v: Int) -> Int:
+    requires i >= 0 and i < len(xs)
+    requires len(xs[i]) >= 1
+    xs[i][0] = v
+    return 0
+
+def after_cell_param(xs: List[List[Int]], i: Int, v: Int) -> Int:
+    requires i >= 0 and i < len(xs)
+    requires len(xs[i]) >= 1
+    ensures xs[i][0] == v
+    set_cell_param(xs, i, v)
+    return 0
+
+def set_replace(xs: mut ref List[Point], i: Int, j: Int) -> Int:
+    requires i >= 0 and i < len(xs)
+    requires j >= 0 and j < len(xs)
+    xs[i] = xs[j]
+    return 0
+
+def after_replace_sibling(xs: List[Point], i: Int, j: Int) -> Int:
+    requires i >= 0 and i < len(xs)
+    requires j >= 0 and j < len(xs)
+    requires xs[i].y == 3
+    requires xs[j].y == 4
+    ensures xs[i].y == 4
+    set_replace(xs, i, j)
+    return 0
+
+def after_replace_old(xs: List[Point], i: Int, j: Int) -> Int:
+    requires i >= 0 and i < len(xs)
+    requires j >= 0 and j < len(xs)
+    requires xs[i].y == 3
+    requires xs[j].y == 4
+    ensures xs[i].y == 3
+    set_replace(xs, i, j)
+    return 0
+
+def main():
+    return
+",
+        );
+        for function in [
+            "after_sibling",
+            "after_expr_sibling",
+            "after_sibling_cell",
+            "after_cell_param",
+        ] {
+            assert_eq!(
+                clause(&report, function).verdict,
+                Verdict::Proved,
+                "{function} should prove"
+            );
+        }
+        for function in ["after_replace_sibling", "after_replace_old"] {
+            let clause = clause(&report, function);
+            assert_eq!(
+                clause.verdict,
+                Verdict::Unknown,
+                "{function} should stay unknown"
+            );
+            assert_eq!(
+                clause.provenance.unknown_causes,
+                vec![UnknownCause::OutOfFragment]
+            );
+        }
     }
 
     #[test]

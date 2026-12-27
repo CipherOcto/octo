@@ -253,7 +253,10 @@ the handover counts block.
   symbol so copied/expression-derived field equalities prove while cross-element
   copies stay `unknown` (D190); compatible aliasable symbolic writes storing
   equal values are tracked while conflicting values/updates stay `unknown`
-  (D191); `mut ref` list
+  (D191); in-place nested summary updates pair the template initial element
+  with the caller's current element so untouched sibling fields/cells keep
+  caller facts while whole-element replacements stay conservative (D192);
+  `mut ref` list
   summaries transfer multiple symbolic-index
   writes onto pristine parameter-backed or literal caller lists under
   distinct/disjoint key rules while incompatible aliases, duplicates, mixed
@@ -550,7 +553,7 @@ the handover counts block.
   only after the language stabilizes.
 - **Generics, meta-programming, and acceleration status (D106, D107, D108,
   D109, D110, D111, D112, D113, D122, D123, D126, D127, D128, D129, D130,
-  D131, D132, D133, D134, D135, D136, D137, D138, D139, D140, D141, D142, D143, D144, D145, D146, D147, D148, D149, D150, D151, D152, D153, D154, D155, D156, D157, D158, D159, D160, D161, D162, D163, D164, D165, D166, D167, D168, D169, D170, D171, D172, D173, D174, D175, D176, D177, D178, D179, D180, D181, D182, D183, D184, D185, D186, D187, D188, D189, D190, D191):** built-in
+  D131, D132, D133, D134, D135, D136, D137, D138, D139, D140, D141, D142, D143, D144, D145, D146, D147, D148, D149, D150, D151, D152, D153, D154, D155, D156, D157, D158, D159, D160, D161, D162, D163, D164, D165, D166, D167, D168, D169, D170, D171, D172, D173, D174, D175, D176, D177, D178, D179, D180, D181, D182, D183, D184, D185, D186, D187, D188, D189, D190, D191, D192):** built-in
   `List[T]`/`Option[T]`/`Result[T, E]` generics, top-level generic functions
   and methods with monomorphization (D111/D122), explicit call-site type
   arguments (D123), user-declared generic structs/enums with concrete
@@ -596,8 +599,8 @@ the handover counts block.
   deterministic fresh nested-list element reads (D187), and nested
   fresh-shape list-template materialization in `mut ref` symbolic summaries
   (D188), nested fresh-shape leaf-template materialization (D189), and shared
-  synthetic template identity (D190), and compatible aliasable symbolic writes
-  (D191) exist;
+  synthetic template identity (D190), compatible aliasable symbolic writes
+  (D191), and nested summary sibling-fact preservation (D192) exist;
   traits/bounds and generic ABI/export signatures remain future work ordered
   after named
   modules/separate compilation (D107; named module/visibility/stable symbols

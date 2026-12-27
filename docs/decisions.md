@@ -9033,3 +9033,58 @@ Solution implemented in the driver/compiler:
   `git diff --check`, `snake-dev audit`, `snake-dev counts --check`,
   `snake-dev refresh --check`, `cargo test --workspace`, and
   `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).
+
+## D192 — Proof-lite nested summary sibling-fact preservation — 2026-12-27 — accepted
+
+- **Slice scope:** Epic 9 S2 symbolic-list-write continuation. In-place nested
+  `mut ref` summary updates such as `xs[i].x = 7`, `xs[i].x = xs[i].y + 1`,
+  and `xs[i][0] = 5` previously replaced the caller element with a fresh
+  tainted symbol, losing caller facts about untouched sibling fields,
+  nested cells, and inner lengths. `ListVal` now records
+  `symbolic_initial` (the initial arbitrary element template per symbolically
+  written key, excluded from value equality); `write_place_path` records it
+  for read-modify-write symbolic paths and clears it on whole-element
+  replacement. Summary transfer pairs that template with the caller's current
+  element (deterministic for constant indices, symbolic for symbolic indices),
+  preserving untouched sibling fields and cached fresh-shape elements. The
+  materialized nested list length also uses the paired identity, which fixes
+  D188's over-tainting of mapped parameter write values (for example
+  `xs[i][0] = v`). Whole-element replacements keep conservative unknown
+  results. No CLI, report-format, language, runtime, or codegen change.
+- **Semantics and soundness:** `SyntheticVars` now carries the caller bounds
+  vector so pairing a symbolic element uses the same non-trapping bounds and
+  fresh element cache as normal evaluation; it also distinguishes length-tag
+  variables so paired list lengths retain `LENGTH_VAR_TAG`. Pairing seeds
+  only absent synthetic mappings, preserving template-internal shared
+  identity and avoiding conflicting overwrites. `symbolic_initial` is
+  recorded only when the symbolic write had no prior entry for that key, so a
+  replacement followed by a nested mutation does not incorrectly pair with
+  the caller's old element; whole-element replacement removes the entry.
+  Value equality ignores the metadata and all result lists clear or retain
+  metadata only along valid paths. D189's
+  `nested_struct_symbolic_summary` fixture now proves `sibling_y` (6 proved,
+  1 failed, 0 unknown); new fixture
+  `nested_summary_sibling_preservation` proves sibling field, expression,
+  nested-cell, and parameter-value cases and keeps both whole-replacement
+  old/new sibling checks unknown.
+- **Implementation:** `crates/compiler/src/prove.rs` adds `ListVal`
+  `symbolic_initial` with manual `PartialEq`, records/clears it in
+  `write_place_path`, adds `pair_synthetic_initial`,
+  `caller_synthetic_element`, and `seed_symbolic_initial`, threads bounds into
+  `SyntheticVars`, and uses paired identity in `instantiate_list_value`; adds
+  unit test `preserves_sibling_facts_across_nested_summaries`, updates
+  `summarizes_nested_symbolic_struct_effects`, and adds prove fixture
+  `nested_summary_sibling_preservation` (4 proved, 0 failed, 2 unknown).
+  Derived counts: 193 compiler unit tests, 166 UI cases, 52 run cases, 66
+  oracle cases, 38 trace cases, 187 prove cases, 32 wasm C exports.
+- **Canonical docs:** `docs/design.md` records initial-element pairing for
+  nested summary updates; `docs/forward-design.md` updates Epic 9 current
+  state and S2/S4 staging; `docs/plan.md` adds the D192 milestone row and
+  range; `docs/handover.md` updates current state, suite version, proof-lite
+  pitfalls, next-slice wording, and counts block; `AGENTS.md` records the
+  invariant/status; `README.md` updates the decision range;
+  `crates/devtool/tests/devtool.rs` updates count expectations.
+- **Verification (measured 2026-12-27):** `cargo fmt --all -- --check`,
+  `git diff --check`, `snake-dev audit`, `snake-dev counts --check`,
+  `snake-dev refresh --check`, `cargo test --workspace`, and
+  `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).

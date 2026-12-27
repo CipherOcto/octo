@@ -293,8 +293,9 @@ here.
 | Post-M4 | Proof-lite deterministic fresh nested-list element reads | D187 |
 | Post-M4 | Proof-lite nested fresh-shape list summary transfer | D188 |
 | Post-M4 | Proof-lite nested fresh-shape leaf summary transfer | D189 |
+| Post-M4 | Proof-lite shared synthetic template identity | D190 |
 
-## Future goals — direction and roadmap (D106–D189)
+## Future goals — direction and roadmap (D106–D190)
 
 Current state and D106 guardrails are recorded in `docs/decisions.md` D106;
 the post-M4 direction review is D107; external surveys and LLVM backend

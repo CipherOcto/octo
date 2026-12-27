@@ -1,0 +1,73 @@
+struct Point:
+    x: Int
+    y: Int
+
+def set_expr(xs: mut ref List[Point], i: Int) -> Int:
+    requires i >= 0 and i < len(xs)
+    xs[i].x = xs[i].y + 1
+    return 0
+
+def after_expr(xs: List[Point], i: Int) -> Int:
+    requires i >= 0 and i < len(xs)
+    ensures xs[i].x == xs[i].y + 1
+    set_expr(xs, i)
+    return 0
+
+struct Flags:
+    on: Bool
+    other: Bool
+
+def set_flag(xs: mut ref List[Flags], i: Int) -> Int:
+    requires i >= 0 and i < len(xs)
+    xs[i].on = xs[i].other
+    return 0
+
+def after_flag(xs: List[Flags], i: Int) -> Int:
+    requires i >= 0 and i < len(xs)
+    ensures xs[i].on == xs[i].other
+    set_flag(xs, i)
+    return 0
+
+def set_not_flag(xs: mut ref List[Flags], i: Int) -> Int:
+    requires i >= 0 and i < len(xs)
+    xs[i].on = not xs[i].other
+    return 0
+
+def after_not_flag(xs: List[Flags], i: Int) -> Int:
+    requires i >= 0 and i < len(xs)
+    ensures xs[i].on != xs[i].other
+    set_not_flag(xs, i)
+    return 0
+
+struct Labels:
+    a: Str
+    b: Str
+
+def set_text(xs: mut ref List[Labels], i: Int) -> Int:
+    requires i >= 0 and i < len(xs)
+    xs[i].a = xs[i].b.clone()
+    return 0
+
+def after_text(xs: List[Labels], i: Int) -> Int:
+    requires i >= 0 and i < len(xs)
+    ensures xs[i].a == xs[i].b
+    set_text(xs, i)
+    return 0
+
+def cross_copy(xs: mut ref List[List[Int]], i: Int, j: Int) -> Int:
+    requires i >= 0 and i < len(xs)
+    requires j >= 0 and j < len(xs)
+    requires len(xs[i]) >= 1 and len(xs[j]) >= 1
+    xs[i][0] = xs[j][0]
+    return 0
+
+def after_cross_copy(xs: List[List[Int]], i: Int, j: Int) -> Int:
+    requires i >= 0 and i < len(xs)
+    requires j >= 0 and j < len(xs)
+    requires len(xs[i]) >= 1 and len(xs[j]) >= 1
+    ensures xs[i][0] == xs[j][0]
+    cross_copy(xs, i, j)
+    return 0
+
+def main():
+    return

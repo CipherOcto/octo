@@ -8941,3 +8941,49 @@ Solution implemented in the driver/compiler:
   `git diff --check`, `snake-dev audit`, `snake-dev counts --check`,
   `snake-dev refresh --check`, `cargo test --workspace`, and
   `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).
+
+## D190 — Proof-lite shared synthetic template identity — 2026-12-27 — accepted
+
+- **Slice scope:** Epic 9 S2 symbolic-list-write continuation. Repeated
+  callee-internal leaf variables in one `mut ref` effect template (for
+  example `xs[i].x = xs[i].y`, `xs[i].x = xs[i].y + 1`, boolean negation, or
+  cloned string fields) were materialized independently per occurrence, so
+  copied or expression-derived field equalities could not prove. A
+  per-instantiation `SyntheticVars` map now shares one fresh tainted caller
+  symbol per unmapped internal integer, boolean, string-origin atom, and enum
+  discriminant variable. Shared field copies, arithmetic relations, boolean
+  relations, and string copies prove; copies across distinct outer elements
+  or keys stay `unknown`; sibling preservation stays `unknown`. No CLI,
+  report-format, language, runtime, or codegen change.
+- **Semantics and soundness:** `SyntheticVars` allocates via the caller
+  `Fresh` allocator, caches each mapping within one top-level template
+  instantiation, and taints each newly allocated symbol. Synthetic helpers
+  instantiate linear, boolean, string, and enum templates using mapped caller
+  variables first and shared fresh variables for unmapped internal ones;
+  strict index/length instantiation remains unchanged. Separate
+  instantiations of different outer keys still allocate independent symbols,
+  so cross-element copies remain conservative, and every synthetic symbol
+  stays tainted so dependent counterexamples stay `unknown`. The D189
+  `nested_struct_symbolic_summary` fixture updates `after_copy_field` to
+  proved; proof covers copied/expression/bool/string field cases and keeps
+  cross-element copy unknown.
+- **Implementation:** `crates/compiler/src/prove.rs` adds `SyntheticVars`,
+  `instantiate_lin_synthetic`, `instantiate_bf_synthetic`, and shared string
+  and enum instantiation; adds unit test `shares_synthetic_template_identity`
+  and prove fixture `shared_template_identity` (4 proved, 0 failed, 1
+  unknown), and updates
+  `nested_struct_symbolic_summary` (`after_copy_field` now proved; 5 proved,
+  1 failed, 1 unknown). Derived counts: 191 compiler unit tests, 166 UI cases,
+  52 run cases, 66 oracle cases, 38 trace cases, 185 prove cases, 32 wasm C
+  exports.
+- **Canonical docs:** `docs/design.md` records shared synthetic template
+  identity; `docs/forward-design.md` updates Epic 9 current state and S2/S4
+  staging; `docs/plan.md` adds the D190 milestone row and range;
+  `docs/handover.md` updates current state, suite version, proof-lite
+  pitfalls, next-slice wording, and counts block; `AGENTS.md` records the
+  invariant/status; `README.md` updates the decision range;
+  `crates/devtool/tests/devtool.rs` updates count expectations.
+- **Verification (measured 2026-12-27):** `cargo fmt --all -- --check`,
+  `git diff --check`, `snake-dev audit`, `snake-dev counts --check`,
+  `snake-dev refresh --check`, `cargo test --workspace`, and
+  `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).

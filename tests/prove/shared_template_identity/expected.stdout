@@ -1,0 +1,6 @@
+after_expr: ensures `xs[i].x == xs[i].y + 1`: proved
+after_flag: ensures `xs[i].on == xs[i].other`: proved
+after_not_flag: ensures `xs[i].on != xs[i].other`: proved
+after_text: ensures `xs[i].a == xs[i].b`: proved
+after_cross_copy: ensures `xs[i][0] == xs[j][0]`: unknown
+summary: 4 proved, 0 failed, 1 unknown

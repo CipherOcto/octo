@@ -4,5 +4,5 @@ after_neighbor_xs: ensures `xs[i].x == 7 and xs[i + 1].x == 8`: proved
 after_item_n: ensures `xs[i].n == 5`: proved
 wrong_x: ensures `xs[i].x == 9`: failed
 sibling_y: ensures `xs[i].y == 3`: unknown
-after_copy_field: ensures `xs[i].x == xs[i].y`: unknown
-summary: 4 proved, 1 failed, 2 unknown
+after_copy_field: ensures `xs[i].x == xs[i].y`: proved
+summary: 5 proved, 1 failed, 1 unknown

@@ -1709,8 +1709,46 @@ fn instantiate_template_sym(
                 fields,
             }))
         }
-        Sym::Str(_) | Sym::List(_) => None,
+        Sym::Str(value) => instantiate_static_str(value),
+        Sym::List(list) => instantiate_static_list(list, int_sub, bool_sub),
     }
+}
+
+fn instantiate_static_str(value: &StrVal) -> Option<Sym> {
+    if value.origin.is_some() || value.content.is_none() || value.len.constant_value().is_none() {
+        return None;
+    }
+    Some(Sym::Str(value.clone()))
+}
+
+fn instantiate_static_list(
+    list: &ListVal,
+    int_sub: &BTreeMap<u32, Lin>,
+    bool_sub: &BTreeMap<u32, BF>,
+) -> Option<Sym> {
+    if !list.writes.is_empty() || !list.symbolic_writes.is_empty() || list.symbolic_havoc {
+        return None;
+    }
+    let items = list.items.as_ref()?;
+    if list.len.constant_value()? != items.len() as i128 {
+        return None;
+    }
+    let mut out = Vec::with_capacity(items.len());
+    for item in items {
+        out.push(Some(instantiate_new_sym(
+            item.as_ref()?,
+            int_sub,
+            bool_sub,
+        )?));
+    }
+    Some(Sym::List(ListVal {
+        len: Lin::constant(out.len() as i128),
+        items: Some(out),
+        elem_shape: None,
+        writes: BTreeMap::new(),
+        symbolic_writes: BTreeMap::new(),
+        symbolic_havoc: false,
+    }))
 }
 
 fn instantiate_new_sym(
@@ -1749,7 +1787,8 @@ fn instantiate_new_sym(
                 fields,
             }))
         }
-        Sym::Str(_) | Sym::List(_) => None,
+        Sym::Str(value) => instantiate_static_str(value),
+        Sym::List(list) => instantiate_static_list(list, int_sub, bool_sub),
     }
 }
 
@@ -5655,13 +5694,16 @@ mod tests {
     #[test]
     fn summarizes_mut_ref_aggregate_effects() {
         let report = report_for(
-            "struct Point:\n    x: Int\n    y: Int\n\nstruct Flag:\n    on: Bool\n    n: Int\n\nenum Shape:\n    Circle(Int)\n    Empty\n\ndef Point.bump(self: mut ref Point, dx: Int):\n    self.x = self.x + dx\n\ndef Point.shift(self: mut ref Point):\n    self.y = self.x + self.y\n\ndef Point.reset(self: mut ref Point, v: Int):\n    self = Point(v, v)\n\ndef Flag.refresh(self: mut ref Flag):\n    self.on = self.n > 0\n\ndef Shape.clear(self: mut ref Shape):\n    self = Shape.Empty\n\ndef after_bump(p: Point, dx: Int) -> Int:\n    ensures result == p.x + dx\n    q = p\n    q.bump(dx)\n    return q.x\n\ndef after_shift(p: Point) -> Int:\n    ensures result == p.x + p.y\n    q = p\n    q.shift()\n    return q.y\n\ndef after_reset(p: Point, v: Int) -> Int:\n    ensures result == v\n    q = p\n    q.reset(v)\n    return q.x + q.y - v\n\ndef after_refresh(f: Flag) -> Bool:\n    ensures result == (f.n > 0)\n    g = f\n    g.refresh()\n    return g.on\n\ndef after_clear(s: Shape) -> Int:\n    ensures result == 0\n    t = s\n    t.clear()\n    match t:\n        case Shape.Circle(r):\n            return r\n        case Shape.Empty:\n            return 0\n\ndef main():\n    return\n",
+            "struct Point:\n    x: Int\n    y: Int\n\nstruct Flag:\n    on: Bool\n    n: Int\n\nstruct Bag:\n    items: List[Int]\n    flag: Bool\n\nstruct Label:\n    text: Str\n\nstruct Wrapper:\n    inner: Point\n\nenum Shape:\n    Circle(Int)\n    Empty\n\ndef Point.bump(self: mut ref Point, dx: Int):\n    self.x = self.x + dx\n\ndef Point.shift(self: mut ref Point):\n    self.y = self.x + self.y\n\ndef Point.reset(self: mut ref Point, v: Int):\n    self = Point(v, v)\n\ndef Flag.refresh(self: mut ref Flag):\n    self.on = self.n > 0\n\ndef Bag.reset(self: mut ref Bag):\n    self.items = [1, 2]\n\ndef Label.clear(self: mut ref Label):\n    self.text = \"\"\n\ndef Wrapper.bump(self: mut ref Wrapper, dx: Int):\n    self.inner.x = self.inner.x + dx\n\ndef Shape.clear(self: mut ref Shape):\n    self = Shape.Empty\n\ndef after_bump(p: Point, dx: Int) -> Int:\n    ensures result == p.x + dx\n    q = p\n    q.bump(dx)\n    return q.x\n\ndef after_shift(p: Point) -> Int:\n    ensures result == p.x + p.y\n    q = p\n    q.shift()\n    return q.y\n\ndef after_reset(p: Point, v: Int) -> Int:\n    ensures result == v\n    q = p\n    q.reset(v)\n    return q.x + q.y - v\n\ndef after_refresh(f: Flag) -> Bool:\n    ensures result == (f.n > 0)\n    g = f\n    g.refresh()\n    return g.on\n\ndef after_bag_reset(b: Bag) -> Int:\n    ensures result == 2\n    c = b\n    c.reset()\n    return len(c.items)\n\ndef after_label_clear(l: Label) -> Int:\n    ensures result == 0\n    m = l\n    m.clear()\n    return len(m.text)\n\ndef after_wrapper_bump(w: Wrapper, dx: Int) -> Int:\n    ensures result == w.inner.x + dx\n    q = w\n    q.bump(dx)\n    return q.inner.x\n\ndef after_clear(s: Shape) -> Int:\n    ensures result == 0\n    t = s\n    t.clear()\n    match t:\n        case Shape.Circle(r):\n            return r\n        case Shape.Empty:\n            return 0\n\ndef main():\n    return\n",
         );
         for function in [
             "after_bump",
             "after_shift",
             "after_reset",
             "after_refresh",
+            "after_bag_reset",
+            "after_label_clear",
+            "after_wrapper_bump",
             "after_clear",
         ] {
             assert_eq!(

@@ -7211,3 +7211,46 @@ Solution implemented in the driver/compiler:
   `git diff --check`, `snake-dev audit`, `snake-dev counts --check`,
   `snake-dev refresh --check`, `cargo test --workspace`, and
   `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).
+
+## D151 — Proof-lite mut-ref static container templates — 2026-12-26 — accepted
+
+- **Slice scope:** Epic 9 S4 continuation allowing static string and list
+  literal templates inside `mut ref` effect transfer. Changed parameters whose
+  struct/enum fields are assigned literal strings (including literal
+  concatenations) or list literals of modeled elements now validate and
+  transfer; unchanged non-scalar subfields still pass through structurally.
+  Mutated parameter-backed lists/strings, list element writes, nested mutating
+  expressions, branching effects, and unmodeled shapes remain `unknown`. No
+  CLI, report-format, language, runtime, or codegen change.
+- **Template rules and soundness:** `instantiate_template_sym` and
+  `instantiate_new_sym` route `Sym::Str`/`Sym::List` templates through
+  `instantiate_static_str` and `instantiate_static_list`.
+  `instantiate_static_str` accepts only content-backed strings with no origin
+  and constant length (literal or literal-concat). `instantiate_static_list`
+  accepts only lists with modeled `items`, constant length equal to item
+  count, and no constant/symbolic writes or symbolic havoc; items are
+  recursively instantiated with the same scalar parameter/initial-field
+  substitutions, preserving caller-independent list literal semantics. Any
+  other changed container shape fails template validation/instantiation and
+  falls back to `unknown`, so parameter-backed mutation is never guessed.
+- **Implementation:** `crates/compiler/src/prove.rs` adds
+  `instantiate_static_str`, `instantiate_static_list`, and recursive
+  `Str`/`List` handling in the template instantiators; extends unit test
+  `summarizes_mut_ref_aggregate_effects` with list reset, string clear, and
+  nested struct field mutation; updates prove fixtures
+  `call_summary_mut_ref_aggregate_proved` (list/string literal resets and
+  nested wrapper field mutation) and
+  `call_summary_mut_ref_aggregate_unknown` (list element write and branching
+  field mutation fallbacks). Derived counts unchanged: 156 compiler unit
+  tests, 166 UI cases, 52 run cases, 66 oracle cases, 38 trace cases, 133
+  prove cases, 32 wasm C exports.
+- **Canonical docs:** `docs/design.md` records static container template
+  transfer and conservative fallbacks; `docs/forward-design.md` updates Epic 9
+  current state, gaps, and S4 staging; `docs/plan.md` adds the D151 milestone
+  row and range; `docs/handover.md` updates current state, suite version,
+  proof-lite pitfalls, and next-slice wording; `AGENTS.md` records the
+  invariant/status; `README.md` updates the decision range.
+- **Verification (measured 2026-12-26):** `cargo fmt --all -- --check`,
+  `git diff --check`, `snake-dev audit`, `snake-dev counts --check`,
+  `snake-dev refresh --check`, `cargo test --workspace`, and
+  `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).

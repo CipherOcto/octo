@@ -723,9 +723,10 @@ def main():
   initial scalar fields are transferred to the caller local by statement calls
   and by direct assignment/return expression calls, with post-call `ensures`
   evaluated under the transferred state; unchanged non-scalar subfields pass
-  through structurally, while changed strings/lists, nested expression calls
-  with mutations, branching/unknown effects, and unmodeled return shapes or
-  call arguments stay out of fragment (D148/D149/D150). Functions with unmodeled return shapes, unmodeled call arguments,
+  through structurally, static string/list literal templates transfer, while
+  mutated parameter-backed strings/lists, nested expression calls with
+  mutations, branching/unknown effects, and unmodeled return shapes or call
+  arguments stay out of fragment (D148/D149/D150/D151). Functions with unmodeled return shapes, unmodeled call arguments,
   recursive/cyclic summary dependencies, and out-of-fragment calls stay out of
   fragment. Loops without invariants, unmodeled calls,
   non-linear multiplication, other variable or zero `/`/`%` divisors

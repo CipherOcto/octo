@@ -890,13 +890,14 @@ discriminant/variant/field (D145), call-site `requires` assumptions with
 requires-only summary coverage (D146), clause-free summary coverage (D147),
 `mut ref` summary coverage with preserved parameters and scalar statement
 effect transfer (D148), direct assignment/return mutating expression-call
-writeback (D149), and struct/enum aggregate `mut ref` effect transfer over
-initial scalar-field pairings (D150). Recorded gaps include unmodeled symbolic
-list places/writes, deeper paths, other variable/zero divisors, nested or
-changed-string/list/effectful or interface-backed separate-compilation
-summaries, loop invariants, remaining enum equality/discriminant reasoning
-beyond repeated-match payload identity, and other explicit out-of-fragment
-cases.
+writeback (D149), struct/enum aggregate `mut ref` effect transfer over
+initial scalar-field pairings (D150), and static string/list literal templates
+inside aggregate effects (D151). Recorded gaps include unmodeled symbolic list
+places/writes, deeper paths, other variable/zero divisors, nested or
+parameter-backed changed-string/list/effectful or interface-backed
+separate-compilation summaries, loop invariants, remaining enum
+equality/discriminant reasoning beyond repeated-match payload identity, and
+other explicit out-of-fragment cases.
 
 ### Goals
 
@@ -1032,7 +1033,8 @@ is optional and cannot hide diagnostics. Every new fragment rule needs:
   unknown; D149 extends scalar effect writeback to direct assignment and
   return calls while nested mutating expressions stay unknown; D150 extends
   templates to struct/enum values with modeled scalar-field effects paired
-  against caller argument fields while changed strings/lists stay unknown.
+  against caller argument fields; D151 adds static string/list literal
+  templates while mutated parameter-backed containers stay unknown.
   Loop-invariant and interface-backed/effectful summaries remain open. Exit: summary assumption fixtures,
   cyclic/unknown fallbacks, invariant base/step fixtures, docs updated,
   stripping tests confirm only proved checks can be removed.

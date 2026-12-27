@@ -6,13 +6,13 @@ struct Bag:
     items: List[Int]
     flag: Bool
 
-def Bag.reset(self: mut ref Bag):
-    self.items = [1, 2]
+def Bag.write_zero(self: mut ref Bag):
+    self.items[0] = 0
 
-def after_bag_reset(b: Bag) -> Int:
-    ensures result == 2
-    b.reset()
-    return len(b.items)
+def after_bag_write(b: Bag) -> Int:
+    ensures result == 0
+    b.write_zero()
+    return b.items[0]
 
 def Point.maybe_bump(self: mut ref Point, c: Bool, dx: Int):
     if c:

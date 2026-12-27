@@ -2,5 +2,8 @@ after_bump: ensures `result == p.x + dx`: proved
 after_shift: ensures `result == p.x + p.y`: proved
 after_reset: ensures `result == v`: proved
 after_refresh: ensures `result == (f.n > 0)`: proved
+after_bag_reset: ensures `result == 2`: proved
+after_label_clear: ensures `result == 0`: proved
+after_wrapper_bump: ensures `result == w.inner.x + dx`: proved
 after_clear: ensures `result == 0`: proved
-summary: 5 proved, 0 failed, 0 unknown
+summary: 8 proved, 0 failed, 0 unknown

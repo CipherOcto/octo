@@ -6,6 +6,16 @@ struct Flag:
     on: Bool
     n: Int
 
+struct Bag:
+    items: List[Int]
+    flag: Bool
+
+struct Label:
+    text: Str
+
+struct Wrapper:
+    inner: Point
+
 enum Shape:
     Circle(Int)
     Empty
@@ -21,6 +31,15 @@ def Point.reset(self: mut ref Point, v: Int):
 
 def Flag.refresh(self: mut ref Flag):
     self.on = self.n > 0
+
+def Bag.reset(self: mut ref Bag):
+    self.items = [1, 2]
+
+def Label.clear(self: mut ref Label):
+    self.text = ""
+
+def Wrapper.bump(self: mut ref Wrapper, dx: Int):
+    self.inner.x = self.inner.x + dx
 
 def Shape.clear(self: mut ref Shape):
     self = Shape.Empty
@@ -48,6 +67,24 @@ def after_refresh(f: Flag) -> Bool:
     g = f
     g.refresh()
     return g.on
+
+def after_bag_reset(b: Bag) -> Int:
+    ensures result == 2
+    c = b
+    c.reset()
+    return len(c.items)
+
+def after_label_clear(l: Label) -> Int:
+    ensures result == 0
+    m = l
+    m.clear()
+    return len(m.text)
+
+def after_wrapper_bump(w: Wrapper, dx: Int) -> Int:
+    ensures result == w.inner.x + dx
+    q = w
+    q.bump(dx)
+    return q.inner.x
 
 def after_clear(s: Shape) -> Int:
     ensures result == 0

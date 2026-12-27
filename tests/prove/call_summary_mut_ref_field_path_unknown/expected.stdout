@@ -1,0 +1,2 @@
+after_copy_literal: ensures `result == 2`: unknown
+summary: 0 proved, 0 failed, 1 unknown

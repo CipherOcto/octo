@@ -1,0 +1,14 @@
+struct Bag:
+    items: List[Int]
+
+def Bag.copy_elem(self: mut ref Bag):
+    self.items[0] = self.items[1]
+
+def after_copy_literal() -> Int:
+    ensures result == 2
+    c = Bag([1, 2])
+    c.copy_elem()
+    return c.items[0]
+
+def main():
+    return

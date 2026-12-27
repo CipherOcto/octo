@@ -7653,3 +7653,42 @@ Solution implemented in the driver/compiler:
   `git diff --check`, `snake-dev audit`, `snake-dev counts --check`,
   `snake-dev refresh --check`, `cargo test --workspace`, and
   `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).
+
+## D161 — Proof-lite derived struct-field path substitution — 2026-12-26 — accepted
+
+- **Slice scope:** Epic 9 S4 continuation extending D160 struct-field path
+  symbols with derived path substitution. When an initial struct field/list
+  path base maps to a caller path base, template symbols extending that base
+  now substitute through the caller path: same-field element copies
+  (`self.items[0] = self.items[1]`), nested struct-field element copies, and
+  string-element copies (`self.texts[0] = self.texts[1].clone()`) prove.
+  Literal-backed struct callers and call-result element writes stay `unknown`.
+  No CLI, report-format, language, runtime, or codegen change.
+- **Substitution and soundness:** `add_derived_path_maps` scans existing
+  length/path substitution entries and derives mappings for template path
+  variables and string origin atoms whose decoded offset matches a mapped base
+  and whose steps extend that base's steps; it appends the suffix steps to the
+  mapped caller path within the four-step budget. Inserted mappings reuse the
+  existing `int_sub`/`str_sub` channels so downstream instantiation still fails
+  closed for unmapped bases, non-path literals, or over-budget paths.
+- **Implementation:** `crates/compiler/src/prove.rs` adds
+  `add_derived_path_maps` and calls it after list-parameter path mapping,
+  updates the struct-field list test and fixtures so element copies move from
+  unknown to proved, adds unit test `substitutes_struct_field_paths`, and adds
+  prove fixtures `call_summary_mut_ref_field_path_proved` (same-field element
+  copy, nested struct-field copy, string-element copy) and
+  `call_summary_mut_ref_field_path_unknown` (literal caller element copy);
+  `call_summary_mut_ref_field_list_unknown` now covers a fresh-result element
+  write. Derived counts: 164 compiler unit tests, 166 UI cases, 52 run cases,
+  66 oracle cases, 38 trace cases, 149 prove cases, 32 wasm C exports.
+- **Canonical docs:** `docs/design.md` records derived struct-field path
+  substitution and fallbacks; `docs/forward-design.md` updates Epic 9 current
+  state, gaps, and S2/S4 staging; `docs/plan.md` adds the D161 milestone row
+  and range; `docs/handover.md` updates current state, suite version,
+  proof-lite pitfalls, next-slice wording, and counts block; `AGENTS.md`
+  records the invariant/status; `README.md` updates the decision range;
+  `crates/devtool/tests/devtool.rs` updates count expectations.
+- **Verification (measured 2026-12-26):** `cargo fmt --all -- --check`,
+  `git diff --check`, `snake-dev audit`, `snake-dev counts --check`,
+  `snake-dev refresh --check`, `cargo test --workspace`, and
+  `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).

@@ -1,0 +1,38 @@
+struct Bag:
+    items: List[Int]
+
+struct Names:
+    texts: List[Str]
+
+struct Outer:
+    bag: Bag
+
+def Bag.copy_elem(self: mut ref Bag):
+    self.items[0] = self.items[1]
+
+def after_copy_elem(b: Bag) -> Int:
+    ensures result == b.items[1]
+    c = b.clone()
+    c.copy_elem()
+    return c.items[0]
+
+def Outer.copy_elem(self: mut ref Outer):
+    self.bag.items[0] = self.bag.items[1]
+
+def after_nested_copy(o: Outer) -> Int:
+    ensures result == o.bag.items[1]
+    c = o
+    c.copy_elem()
+    return c.bag.items[0]
+
+def Names.copy_text(self: mut ref Names):
+    self.texts[0] = self.texts[1].clone()
+
+def after_copy_text(n: Names) -> Bool:
+    ensures result == True
+    c = n.clone()
+    c.copy_text()
+    return c.texts[0] == n.texts[1]
+
+def main():
+    return

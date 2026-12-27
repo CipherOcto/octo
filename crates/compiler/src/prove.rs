@@ -1628,7 +1628,186 @@ fn instantiate_template(
     }
     collect_initial_scalar_maps(initial, caller, &mut int_sub, &mut bool_sub, &mut str_sub)?;
     add_template_path_maps(template, &list_bases, &mut int_sub, &mut str_sub)?;
+    add_derived_path_maps(template, &mut int_sub, &mut str_sub)?;
     instantiate_template_sym(template, initial, caller, &int_sub, &bool_sub, &str_sub)
+}
+
+/// Derive path substitutions for template symbols rooted at already-mapped
+/// initial field/list path bases (D161). When an initial field or list path
+/// base maps to a caller path base, any template path extending that base
+/// (such as `self.items[1]` or the origin atom of a copied string element)
+/// extends the mapped caller path by the same steps.
+fn add_derived_path_maps(
+    template: &Sym,
+    int_sub: &mut BTreeMap<LinVar, Lin>,
+    str_sub: &mut BTreeMap<u64, StrOrigin>,
+) -> Option<()> {
+    let mut vars = BTreeSet::new();
+    collect_sym_vars(template, &mut vars);
+    let int_bases: Vec<(LinVar, Lin)> = int_sub
+        .iter()
+        .filter(|(var, _)| **var & LENGTH_VAR_TAG != 0)
+        .map(|(var, target)| (*var, target.clone()))
+        .collect();
+    let mut int_additions = Vec::new();
+    for var in &vars {
+        if int_sub.contains_key(var) {
+            continue;
+        }
+        let is_len = *var & LENGTH_VAR_TAG != 0;
+        let raw = *var & !LENGTH_VAR_TAG;
+        if raw & PATH_VAR_TAG == 0 {
+            continue;
+        }
+        let Some((offset, steps)) = decode_path(raw) else {
+            continue;
+        };
+        for (base_var, target) in &int_bases {
+            let Some(base_raw) = decode_path(base_var & !LENGTH_VAR_TAG) else {
+                continue;
+            };
+            if base_raw.0 != offset || steps.len() <= base_raw.1.len() {
+                continue;
+            }
+            if !steps.starts_with(&base_raw.1) {
+                continue;
+            }
+            let Some(target_var) = single_lin_var(target) else {
+                continue;
+            };
+            let Some((target_offset, mut target_steps)) = decode_path(target_var & !LENGTH_VAR_TAG)
+            else {
+                continue;
+            };
+            let mut mapped = true;
+            for step in &steps[base_raw.1.len()..] {
+                match step {
+                    PathStep::Field(index) => target_steps.push(PathStep::Field(*index)),
+                    PathStep::Index(index) => target_steps.push(PathStep::Index(*index)),
+                }
+                mapped = mapped && target_steps.len() <= PATH_MAX_STEPS;
+            }
+            if !mapped {
+                continue;
+            }
+            let Some(path) = path_id(target_offset, &target_steps) else {
+                continue;
+            };
+            let mapped = if is_len {
+                Lin::length_var(path)
+            } else {
+                Lin::var(path)
+            };
+            int_additions.push((*var, mapped));
+            break;
+        }
+    }
+    for (var, mapped) in int_additions {
+        int_sub.insert(var, mapped);
+    }
+
+    let mut atoms = BTreeSet::new();
+    collect_sym_origin_atoms(template, &mut atoms);
+    let str_bases: Vec<(u64, StrOrigin)> = str_sub
+        .iter()
+        .map(|(atom, origin)| (*atom, origin.clone()))
+        .collect();
+    let mut str_additions = Vec::new();
+    for atom in &atoms {
+        if str_sub.contains_key(atom) || atom & PATH_VAR_TAG == 0 {
+            continue;
+        }
+        let Some((offset, steps)) = decode_path(*atom) else {
+            continue;
+        };
+        for (base_atom, target) in &str_bases {
+            if base_atom & PATH_VAR_TAG == 0 {
+                continue;
+            }
+            let Some((base_offset, base_steps)) = decode_path(*base_atom) else {
+                continue;
+            };
+            if base_offset != offset || steps.len() <= base_steps.len() {
+                continue;
+            }
+            if !steps.starts_with(&base_steps) {
+                continue;
+            }
+            let StrOrigin::Atom(target_atom) = target else {
+                continue;
+            };
+            if target_atom & PATH_VAR_TAG == 0 {
+                continue;
+            }
+            let Some((target_offset, mut target_steps)) = decode_path(*target_atom) else {
+                continue;
+            };
+            let mut mapped = true;
+            for step in &steps[base_steps.len()..] {
+                target_steps.push(*step);
+                mapped = mapped && target_steps.len() <= PATH_MAX_STEPS;
+            }
+            if !mapped {
+                continue;
+            }
+            let Some(path) = path_id(target_offset, &target_steps) else {
+                continue;
+            };
+            str_additions.push((*atom, StrOrigin::Atom(path)));
+            break;
+        }
+    }
+    // String elements of a mapped list field derive their origin from the
+    // mapped list-length path base (D161).
+    for atom in &atoms {
+        if str_sub.contains_key(atom)
+            || atom & PATH_VAR_TAG == 0
+            || str_additions.iter().any(|(mapped, _)| mapped == atom)
+        {
+            continue;
+        }
+        let Some((offset, steps)) = decode_path(*atom) else {
+            continue;
+        };
+        for (base_var, target) in &int_bases {
+            let Some((base_offset, base_steps)) = decode_path(base_var & !LENGTH_VAR_TAG) else {
+                continue;
+            };
+            if base_offset != offset || steps.len() <= base_steps.len() {
+                continue;
+            }
+            if !steps.starts_with(&base_steps) {
+                continue;
+            }
+            let Some(target_var) = single_lin_var(target) else {
+                continue;
+            };
+            if target_var & PATH_VAR_TAG == 0 {
+                continue;
+            }
+            let Some((target_offset, mut target_steps)) = decode_path(target_var & !LENGTH_VAR_TAG)
+            else {
+                continue;
+            };
+            let mut mapped = true;
+            for step in &steps[base_steps.len()..] {
+                target_steps.push(*step);
+                mapped = mapped && target_steps.len() <= PATH_MAX_STEPS;
+            }
+            if !mapped {
+                continue;
+            }
+            let Some(path) = path_id(target_offset, &target_steps) else {
+                continue;
+            };
+            str_additions.push((*atom, StrOrigin::Atom(path)));
+            break;
+        }
+    }
+    for (atom, origin) in str_additions {
+        insert_str_origin(str_sub, atom, origin)?;
+    }
+    Some(())
 }
 
 /// Substitute deterministic list/field path symbols derived from callee list
@@ -6254,6 +6433,7 @@ mod tests {
             "after_field_len",
             "after_field_literal",
             "after_nested_field",
+            "after_copy_elem",
         ] {
             assert_eq!(
                 clause(&report, function).verdict,
@@ -6261,7 +6441,21 @@ mod tests {
                 "{function} should prove"
             );
         }
-        let clause = clause(&report, "after_copy_elem");
+    }
+
+    #[test]
+    fn substitutes_struct_field_paths() {
+        let report = report_for(
+            "struct Bag:\n    items: List[Int]\n\nstruct Names:\n    texts: List[Str]\n\nstruct Outer:\n    bag: Bag\n\ndef Bag.copy_elem(self: mut ref Bag):\n    self.items[0] = self.items[1]\n\ndef after_copy_elem(b: Bag) -> Int:\n    ensures result == b.items[1]\n    c = b.clone()\n    c.copy_elem()\n    return c.items[0]\n\ndef after_copy_literal() -> Int:\n    ensures result == 2\n    c = Bag([1, 2])\n    c.copy_elem()\n    return c.items[0]\n\ndef Outer.copy_elem(self: mut ref Outer):\n    self.bag.items[0] = self.bag.items[1]\n\ndef after_nested_copy(o: Outer) -> Int:\n    ensures result == o.bag.items[1]\n    c = o\n    c.copy_elem()\n    return c.bag.items[0]\n\ndef Names.copy_text(self: mut ref Names):\n    self.texts[0] = self.texts[1].clone()\n\ndef after_copy_text(n: Names) -> Bool:\n    ensures result == True\n    c = n.clone()\n    c.copy_text()\n    return c.texts[0] == n.texts[1]\n\ndef main():\n    return\n",
+        );
+        for function in ["after_copy_elem", "after_nested_copy", "after_copy_text"] {
+            assert_eq!(
+                clause(&report, function).verdict,
+                Verdict::Proved,
+                "{function} should prove"
+            );
+        }
+        let clause = clause(&report, "after_copy_literal");
         assert_eq!(clause.verdict, Verdict::Unknown);
         assert_eq!(
             clause.provenance.unknown_causes,

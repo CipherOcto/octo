@@ -1,0 +1,48 @@
+import prelude
+
+enum Wrap:
+    Has(Int)
+    Empty
+
+def nested_exact(i: Int, j: Int) -> Int:
+    requires i >= 0 and i < 2 and j >= 0 and j < 2
+    ensures result == 1 or result == 3 or result == 0
+    xs = [[Wrap.Has(1), Wrap.Empty], [Wrap.Empty, Wrap.Has(3)]]
+    match xs[i][j]:
+        case Wrap.Has(v):
+            return v
+        case Wrap.Empty:
+            return 0
+
+def nested_constrained(i: Int, j: Int) -> Int:
+    requires i == 0 and j == 0
+    ensures result == 1
+    xs = [[Wrap.Has(1), Wrap.Empty], [Wrap.Empty, Wrap.Has(3)]]
+    match xs[i][j]:
+        case Wrap.Has(v):
+            return v
+        case Wrap.Empty:
+            return 0
+
+def nested_wrong_value(i: Int, j: Int) -> Int:
+    requires i >= 0 and i < 2 and j >= 0 and j < 2
+    ensures result == 2
+    xs = [[Wrap.Has(1), Wrap.Empty], [Wrap.Empty, Wrap.Has(3)]]
+    match xs[i][j]:
+        case Wrap.Has(v):
+            return v
+        case Wrap.Empty:
+            return 0
+
+def nested_wrong_claim(i: Int, j: Int) -> Int:
+    requires i == 0 and j == 1
+    ensures result == 1
+    xs = [[Wrap.Has(1), Wrap.Empty], [Wrap.Empty, Wrap.Has(3)]]
+    match xs[i][j]:
+        case Wrap.Has(v):
+            return v
+        case Wrap.Empty:
+            return 0
+
+def main():
+    return

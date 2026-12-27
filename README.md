@@ -172,7 +172,7 @@ measurements are in [docs/handover.md](docs/handover.md),
 3. [docs/design.md](docs/design.md) — language, pipeline, ABI, toolchain, and
    deliberate non-goals.
 4. [docs/decisions.md](docs/decisions.md) — decision rationale and audit trail
-   (D001–D240).
+   (D001–D241).
 5. [docs/plan.md](docs/plan.md) — milestone history, exit criteria, and
    forward roadmap.
 6. [docs/forward-design.md](docs/forward-design.md) — research-backed

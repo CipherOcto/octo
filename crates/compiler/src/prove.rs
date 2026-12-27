@@ -5093,7 +5093,7 @@ fn literal_selectable(sym: &Sym) -> bool {
             .iter()
             .all(|field| field.as_ref().is_some_and(literal_selectable)),
         Sym::Enum(value) => {
-            value.variant.is_some()
+            (value.variant.is_some() || value.fields.is_empty())
                 && value
                     .fields
                     .iter()
@@ -5135,13 +5135,16 @@ fn literal_shape(sym: &Sym) -> Option<LiteralShape> {
             Some(LiteralShape::Struct(shapes))
         }
         Sym::Enum(value) => {
-            let variant = value.variant?;
             let mut shapes = Vec::with_capacity(value.fields.len());
             for field in &value.fields {
                 shapes.push(literal_shape(field.as_ref()?)?);
             }
             let mut variants = BTreeMap::new();
-            variants.insert(variant, shapes);
+            if let Some(variant) = value.variant {
+                variants.insert(variant, shapes);
+            } else if !value.fields.is_empty() {
+                return None;
+            }
             Some(LiteralShape::Enum(variants))
         }
     }
@@ -5280,26 +5283,69 @@ fn conditional_symbol_equal(
             Some(())
         }
         (Sym::Enum(re), Sym::Enum(ie)) => {
-            let variant = ie.variant?;
             let disc = re.disc.as_ref()?.clone();
-            let variant_eq = disc_eq(&disc, variant)?;
-            bounds.push(bf_or(vec![bf_not(condition.clone()), variant_eq]));
-            for (field_index, field) in ie.fields.iter().enumerate() {
-                let field = field.as_ref()?;
-                if !literal_selectable(field) {
-                    return None;
+            if let Some(variant) = ie.variant {
+                let variant_eq = disc_eq(&disc, variant)?;
+                bounds.push(bf_or(vec![bf_not(condition.clone()), variant_eq]));
+                for (field_index, field) in ie.fields.iter().enumerate() {
+                    let field = field.as_ref()?;
+                    if !literal_selectable(field) {
+                        return None;
+                    }
+                    let key = (disc.clone(), variant, field_index);
+                    let payload = match fresh.enum_payloads.get(&key).cloned() {
+                        Some(Some(payload)) => payload,
+                        Some(None) => return None,
+                        None => {
+                            let payload = fresh.fresh_literal_like(field)?;
+                            fresh.enum_payloads.insert(key, Some(payload.clone()));
+                            payload
+                        }
+                    };
+                    conditional_symbol_equal(&payload, field, condition, bounds, fresh)?;
                 }
-                let key = (disc.clone(), variant, field_index);
-                let payload = match fresh.enum_payloads.get(&key).cloned() {
+                return Some(());
+            }
+            // D241: conditional equality between two opaque enum symbols
+            // produced by nested literal selection. Discriminants are related
+            // unconditionally under the selection condition, and the known
+            // variant payload entries of the source enum are transferred to
+            // the result payload cache under the combined condition.
+            let item_disc = ie.disc.as_ref()?.clone();
+            let disc_eq_bf = lin_equality_bf(&disc, &item_disc)?;
+            bounds.push(bf_or(vec![bf_not(condition.clone()), disc_eq_bf]));
+            let payload_keys: Vec<(LinVar, u32, usize)> = fresh
+                .enum_payloads
+                .keys()
+                .filter(|(entry_disc, _, _)| entry_disc == &item_disc)
+                .map(|(entry_disc, variant, index)| {
+                    let var = single_lin_var(entry_disc)?;
+                    Some((var, *variant, *index))
+                })
+                .collect::<Option<Vec<_>>>()?;
+            if payload_keys.is_empty() {
+                return None;
+            }
+            for (var, variant, field_index) in payload_keys {
+                let item_key = (Lin::var(var), variant, field_index);
+                let Some(Some(item_payload)) = fresh.enum_payloads.get(&item_key).cloned() else {
+                    return None;
+                };
+                let result_key = (disc.clone(), variant, field_index);
+                let result_payload = match fresh.enum_payloads.get(&result_key).cloned() {
                     Some(Some(payload)) => payload,
                     Some(None) => return None,
                     None => {
-                        let payload = fresh.fresh_literal_like(field)?;
-                        fresh.enum_payloads.insert(key, Some(payload.clone()));
+                        let payload = fresh.fresh_literal_like(&item_payload)?;
+                        fresh
+                            .enum_payloads
+                            .insert(result_key, Some(payload.clone()));
                         payload
                     }
                 };
-                conditional_symbol_equal(&payload, field, condition, bounds, fresh)?;
+                let variant_eq = disc_eq(&item_disc, variant)?;
+                let combined = bf_and(vec![condition.clone(), variant_eq]);
+                conditional_symbol_equal(&result_payload, &item_payload, &combined, bounds, fresh)?;
             }
             Some(())
         }
@@ -10651,6 +10697,7 @@ mod tests {
             "nested_struct",
             "nested_bag",
             "nested_depth3",
+            "nested_enum",
         ] {
             assert_eq!(
                 clause(&report, function).verdict,
@@ -10659,19 +10706,12 @@ mod tests {
             );
         }
         assert_eq!(clause(&report, "nested_wrong").verdict, Verdict::Failed);
-        for function in ["nested_enum", "nested_ragged"] {
-            let unknown = clause(&report, function);
-            assert_eq!(
-                unknown.verdict,
-                Verdict::Unknown,
-                "{function} should stay unknown"
-            );
-            assert_eq!(
-                unknown.provenance.unknown_causes,
-                vec![UnknownCause::OutOfFragment],
-                "{function} should stay out of fragment"
-            );
-        }
+        let ragged = clause(&report, "nested_ragged");
+        assert_eq!(ragged.verdict, Verdict::Unknown);
+        assert_eq!(
+            ragged.provenance.unknown_causes,
+            vec![UnknownCause::OutOfFragment]
+        );
     }
 
     #[test]
@@ -13187,6 +13227,27 @@ def main():
             symbolic.provenance.unknown_causes,
             vec![UnknownCause::OutOfFragment]
         );
+    }
+
+    #[test]
+    fn models_nested_enum_symbolic_index_reads() {
+        let report = report_for(
+            "import prelude\n\nenum Wrap:\n    Has(Int)\n    Empty\n\ndef nested_exact(i: Int, j: Int) -> Int:\n    requires i >= 0 and i < 2 and j >= 0 and j < 2\n    ensures result == 1 or result == 3 or result == 0\n    xs = [[Wrap.Has(1), Wrap.Empty], [Wrap.Empty, Wrap.Has(3)]]\n    match xs[i][j]:\n        case Wrap.Has(v):\n            return v\n        case Wrap.Empty:\n            return 0\n\ndef nested_constrained(i: Int, j: Int) -> Int:\n    requires i == 0 and j == 0\n    ensures result == 1\n    xs = [[Wrap.Has(1), Wrap.Empty], [Wrap.Empty, Wrap.Has(3)]]\n    match xs[i][j]:\n        case Wrap.Has(v):\n            return v\n        case Wrap.Empty:\n            return 0\n\ndef nested_wrong_value(i: Int, j: Int) -> Int:\n    requires i >= 0 and i < 2 and j >= 0 and j < 2\n    ensures result == 2\n    xs = [[Wrap.Has(1), Wrap.Empty], [Wrap.Empty, Wrap.Has(3)]]\n    match xs[i][j]:\n        case Wrap.Has(v):\n            return v\n        case Wrap.Empty:\n            return 0\n\ndef nested_wrong_claim(i: Int, j: Int) -> Int:\n    requires i == 0 and j == 1\n    ensures result == 1\n    xs = [[Wrap.Has(1), Wrap.Empty], [Wrap.Empty, Wrap.Has(3)]]\n    match xs[i][j]:\n        case Wrap.Has(v):\n            return v\n        case Wrap.Empty:\n            return 0\n\ndef main():\n    return\n",
+        );
+        for function in ["nested_exact", "nested_constrained"] {
+            assert_eq!(
+                clause(&report, function).verdict,
+                Verdict::Proved,
+                "{function} should prove"
+            );
+        }
+        for function in ["nested_wrong_value", "nested_wrong_claim"] {
+            assert_eq!(
+                clause(&report, function).verdict,
+                Verdict::Failed,
+                "{function} should fail"
+            );
+        }
     }
 
     #[test]

@@ -1043,10 +1043,10 @@ def main():
   symbolic writes/reads onto literal callers or conflicting keys,
   initial-element-dependent writes from unmapped bases, out-of-range literal
   element paths, unmapped string-origin effects, branching/unknown effects
-  beyond the D168 tainted-havoc fallback and D234/D235/D236/D237/D238/D239/D240 parameter-derived
+  beyond the D168 tainted-havoc fallback and D234/D235/D236/D237/D238/D239/D240/D241 parameter-derived
   cases, and unmodeled return shapes or call
   arguments stay out of fragment
-  (D148/D149/D150/D151/D152/D153/D154/D155/D156/D157/D158/D159/D160/D161/D162/D163/D164/D165/D166/D167/D168/D169/D170/D171/D172/D173/D174/D175/D176/D177/D178/D179/D180/D181/D182/D183/D184/D185/D186/D187/D188/D189/D190/D191/D192/D193/D233/D234/D235/D236/D237/D238/D239/D240). Functions with unmodeled return shapes, unmodeled call arguments,
+  (D148/D149/D150/D151/D152/D153/D154/D155/D156/D157/D158/D159/D160/D161/D162/D163/D164/D165/D166/D167/D168/D169/D170/D171/D172/D173/D174/D175/D176/D177/D178/D179/D180/D181/D182/D183/D184/D185/D186/D187/D188/D189/D190/D191/D192/D193/D233/D234/D235/D236/D237/D238/D239/D240/D241). Functions with unmodeled return shapes, unmodeled call arguments,
   recursive/cyclic summary dependencies, and out-of-fragment calls stay out of
   fragment. Loops without invariants, unmodeled calls,
   unknown-sign nonlinear multiplication beyond D200/D222 sign, lower-bound, and canonical monomial identities,
@@ -1057,12 +1057,13 @@ def main():
   length/origin/congruence/cancellation/empty-literal reasoning, unmodeled
   symbolic list places/writes (shape-incompatible nested literal-list symbolic
   writes or alias-changing write states), ragged or conflicting nested-list
-  literal shapes, nested-list enum elements, lists larger than the selection
+  literal shapes, nested-list enum writes, lists larger than the selection
   cap, and paths outside the D075 path bounds (or unmodeled out-of-range
   indices) are out of fragment and yield `unknown`, while small invariant
   `Int`/`Bool`/string/struct/tuple/known-enum literal-backed lists and
-  recursively uniform literal-backed nested-list shapes select exactly through
-  conditional element and leaf field equations for symbolic indices
+  recursively uniform literal-backed nested-list shapes (including nested enum
+  elements via D241 conditional discriminant/payload transfer) select exactly
+  through conditional element and leaf field equations for symbolic indices
   (D226/D227/D228/D229/D230), and direct symbolic-index writes into
   literal-backed lists, including nested place paths, rebuild fixed slots with
   conditional old/new equations so later constant and symbolic reads see exact

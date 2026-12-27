@@ -1,0 +1,5 @@
+nested_exact: ensures `result == 1 or result == 3 or result == 0`: proved
+nested_constrained: ensures `result == 1`: proved
+nested_wrong_value: ensures `result == 2`: failed
+nested_wrong_claim: ensures `result == 1`: failed
+summary: 2 proved, 2 failed, 0 unknown

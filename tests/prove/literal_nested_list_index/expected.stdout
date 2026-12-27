@@ -7,7 +7,7 @@ nested_str_len: ensures `result == 1`: proved
 nested_struct: ensures `result >= 1 and result <= 4`: proved
 nested_bag: ensures `result >= 1 and result <= 4`: proved
 nested_depth3: ensures `result >= 1 and result <= 8`: proved
-nested_enum: ensures `result >= 0 and result <= 3`: unknown
+nested_enum: ensures `result >= 0 and result <= 3`: proved
 nested_wrong: ensures `result == 2`: failed
 nested_ragged: ensures `result >= 1 and result <= 4`: unknown
-summary: 9 proved, 1 failed, 2 unknown
+summary: 10 proved, 1 failed, 1 unknown

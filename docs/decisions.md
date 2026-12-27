@@ -11228,3 +11228,45 @@ Solution implemented in the driver/compiler:
   `git diff --check`, `octo-dev audit`, `octo-dev counts --check`,
   `octo-dev refresh --check`, `cargo test --workspace`, and
   `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).
+
+## D241 — Proof-lite nested enum literal-list symbolic reads — 2026-12-27 — accepted
+
+- **Slice scope:** Epic 9 S2/S4 continuation following D240. Literal-backed
+  nested-list symbolic-index reads now support nested enum elements whose
+  selection result was previously an opaque enum symbol with conditional
+  discriminant/payload facts. Matching `xs[i][j]` on literal-backed nested
+  enum lists now proves known-result ranges, constrained exact results, and
+  genuine wrong postconditions, while ragged/conflicting shapes and
+  nested-list enum writes stay `unknown`. No CLI, report-format, language,
+  runtime, or codegen change.
+- **Semantics and soundness:** `literal_selectable` permits opaque enum
+  symbols with empty fields when produced by prior conditional selection;
+  `literal_shape` represents them with an empty variant map that merges with
+  known variant shapes. `conditional_symbol_equal` gains an opaque-enum pair
+  case that relates discriminants under the selection condition and transfers
+  each cached source variant payload entry to a result payload entry, adding
+  `condition AND item_disc == variant => payload equal`. If the source enum has
+  no cached payload entries, selection returns `None` and stays conservative.
+  Known-variant enum selection and payload cache keys are unchanged.
+- **Implementation:** `crates/compiler/src/prove.rs` updates
+  `literal_selectable`, `literal_shape`, and `conditional_symbol_equal`.
+- **Tests:** new compiler unit test `models_nested_enum_symbolic_index_reads`;
+  new prove fixture `nested_enum_symbolic_index` (2 proved, 2 failed) covering
+  constrained exact selection, allowed-result ranges, and wrong-constant/
+  wrong-claim failures. Updated stronger expectations in prove fixture
+  `literal_nested_list_index` (`nested_enum` now proved; 10 proved, 1 failed,
+  1 unknown) and unit test `models_symbolic_index_reads_on_nested_literal_lists`.
+  Derived counts: 246 compiler unit tests, 183 UI cases, 59 run cases, 73
+  oracle cases, 41 trace cases, 225 prove cases, 32 wasm C exports.
+- **Canonical docs:** `docs/design.md` records nested enum literal-list
+  selection for D226-D232/D241 and keeps nested enum writes out of fragment;
+  `docs/forward-design.md` updates Epic 9 current state, S2 staging, and
+  recorded gaps; `docs/plan.md` adds the D241 milestone row and range;
+  `docs/handover.md` updates current state, suite version, proof-lite pitfalls,
+  next-slice wording, and counts block; `AGENTS.md` records the
+  invariant/status; `README.md` updates the decision range;
+  `crates/devtool/tests/devtool.rs` updates count expectations.
+- **Verification (measured 2026-12-27):** `cargo fmt --all -- --check`,
+  `git diff --check`, `octo-dev audit`, `octo-dev counts --check`,
+  `octo-dev refresh --check`, `cargo test --workspace`, and
+  `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).

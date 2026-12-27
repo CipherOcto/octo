@@ -579,7 +579,8 @@ the handover counts block.
   elements with shared content for homogeneous lists and conditional
   length/equality implications otherwise (D229), and recursively uniform
   literal-backed nested lists with fixed-slot conditional element equations
-  (D230), and direct/nested symbolic-index writes into literal-backed lists
+  (D230), and nested enum elements through conditional discriminant/payload
+  transfer (D241), and direct/nested symbolic-index writes into literal-backed lists
   with conditional old/new slot equations (D231/D232), and branching pure
   return-expression case summaries with parameter-only path conditions and
   conditional `path_i => result == value_i` facts (D233), and branch-summary
@@ -662,7 +663,7 @@ the handover counts block.
   transferred state; expression evaluation threads a mutable symbolic
   environment so nested/condition/argument mutating calls write back
   left-to-right, while branching/unknown effects stay out of fragment except
-  D234/D235/D236/D237/D238/D239/D240 parameter-derived branch cases (D148/D149/D152/D234/D235/D236/D237/D238/D239/D240). Aggregate struct/enum templates
+  D234/D235/D236/D237/D238/D239/D240/D241 parameter-derived branch cases (D148/D149/D152/D234/D235/D236/D237/D238/D239/D240/D241). Aggregate struct/enum templates
   pair initial scalar field symbols with caller argument fields so modeled
   `Int`/`Bool` field mutations transfer, unchanged non-scalar subfields pass
   through, and static string/list literal templates transfer while mutated
@@ -713,10 +714,10 @@ the handover counts block.
   literal/list aliases) while branching/fallthrough/unmodeled returns keep
   fresh tainted arbitrary results (D167), and unknown or uninstantiable
   summarized `mut ref` effects conservatively havoc the affected caller
-  argument with a fresh tainted value unless captured as D234/D235/D236/D237/D238/D239/D240
+  argument with a fresh tainted value unless captured as D234/D235/D236/D237/D238/D239/D240/D241
   parameter-derived branch cases, skipping post-call `ensures`
   assumptions while allowing clauses independent of the mutated value to prove
-  and keeping dependent counterexamples `unknown` (D168/D234/D235/D236/D237/D238/D239/D240), and havocked lists
+  and keeping dependent counterexamples `unknown` (D168/D234/D235/D236/D237/D238/D239/D240/D241), and havocked lists
   use deterministic path bases from a bounded range disjoint from
   parameter-list/struct-parameter offsets so constant-index reads/writes
   survive loop and call-effect havoc while element reads under tainted bases
@@ -740,7 +741,7 @@ the handover counts block.
   only after the language stabilizes.
 - **Generics, meta-programming, and acceleration status (D106, D107, D108,
   D109, D110, D111, D112, D113, D122, D123, D126, D127, D128, D129, D130,
-  D131, D132, D133, D134, D135, D136, D137, D138, D139, D140, D141, D142, D143, D144, D145, D146, D147, D148, D149, D150, D151, D152, D153, D154, D155, D156, D157, D158, D159, D160, D161, D162, D163, D164, D165, D166, D167, D168, D169, D170, D171, D172, D173, D174, D175, D176, D177, D178, D179, D180, D181, D182, D183, D184, D185, D186, D187, D188, D189, D190, D191, D192, D193, D194, D195, D196, D197, D198, D199, D200, D201, D202, D203, D204, D205, D206, D207, D208, D209, D210, D211, D212, D213, D214, D215, D216, D217, D218, D219, D220, D221, D222, D223, D224, D225, D226, D227, D228, D229, D230, D231, D232, D233, D234, D235, D236, D237, D238, D239, D240):** built-in
+  D131, D132, D133, D134, D135, D136, D137, D138, D139, D140, D141, D142, D143, D144, D145, D146, D147, D148, D149, D150, D151, D152, D153, D154, D155, D156, D157, D158, D159, D160, D161, D162, D163, D164, D165, D166, D167, D168, D169, D170, D171, D172, D173, D174, D175, D176, D177, D178, D179, D180, D181, D182, D183, D184, D185, D186, D187, D188, D189, D190, D191, D192, D193, D194, D195, D196, D197, D198, D199, D200, D201, D202, D203, D204, D205, D206, D207, D208, D209, D210, D211, D212, D213, D214, D215, D216, D217, D218, D219, D220, D221, D222, D223, D224, D225, D226, D227, D228, D229, D230, D231, D232, D233, D234, D235, D236, D237, D238, D239, D240, D241):** built-in
   `List[T]`/`Option[T]`/`Result[T, E]` generics, top-level generic functions
   and methods with monomorphization (D111/D122), explicit call-site type
   arguments (D123), user-declared generic structs/enums with concrete
@@ -760,7 +761,8 @@ the handover counts block.
   instantiation (D237), struct-field/list-element string-condition predicate
   mapping (D238), direct enum-parameter payload template/condition mapping
   with unrefined summary guards (D239), nested enum payload mapping through
-  mapped enum paths (D240), and
+  mapped enum paths (D240), nested enum literal-list symbolic selection
+  (D241), and
   proof-lite proved value-call summaries (D143), immutable-ref/statement-
   call summaries (D144), repeated-match enum payload preservation (D145), and
   call-site precondition assumptions with requires-only summary coverage
@@ -785,7 +787,8 @@ the handover counts block.
   string-equality branch-condition predicates (D237), struct-field/
   list-element string-condition predicates (D238), enum payload
   template/condition mapping with unrefined summary guards (D239), nested
-  enum payload mapping through mapped enum paths (D240),
+  enum payload mapping through mapped enum paths (D240), nested enum
+  literal-list symbolic selection (D241),
   tainted-havoc fallback for unknown
   `mut ref` effects (D168), path-backed havoc lists with tainted element reads
   (D169), reverse operator call summaries (D170), short-circuit operator call

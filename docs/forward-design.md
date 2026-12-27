@@ -962,9 +962,10 @@ with conservative abstraction fallback (D141), exact symbolic list-element
 writes with alias-havoc fallback (D142), exact conditional scalar element
 selection for symbolic indices on literal-backed scalar, structural, and
 known-variant enum lists, known-origin string lists, recursively uniform
-literal-backed nested lists, direct symbolic-index writes into literal-backed
-lists, and nested symbolic-index writes into literal-backed nested lists
-(D226/D227/D228/D229/D230/D231/D232), branching pure return-expression case
+literal-backed nested lists including nested enum elements, direct
+symbolic-index writes into literal-backed lists, and nested symbolic-index
+writes into literal-backed nested lists
+(D226/D227/D228/D229/D230/D231/D232/D241), branching pure return-expression case
 summaries (D233), branching `mut ref` effect case summaries (D234), and
 branch-summary path conditions over struct/parameter fields (D235), enum/
 Option/Result discriminant condition mapping with exhaustive case disjunctions
@@ -1015,7 +1016,8 @@ case-condition disjunctions (D236), string-equality branch-condition
 predicate instantiation (D237), struct-field/list-element string-condition
 predicate mapping (D238), direct enum-parameter payload template/condition
 mapping (D239), nested enum payload mapping through mapped enum paths (D240),
-and a conservative tainted-havoc
+nested enum literal-list symbolic-index selection (D241), and a conservative
+tainted-havoc
 fallback for unknown or uninstantiable `mut ref` effects that proves clauses
 independent of the mutated value while dependent clauses stay `unknown`
 (D168), and path-backed havocked list identities preserving constant-index
@@ -1240,8 +1242,10 @@ is optional and cannot hide diagnostics. Every new fragment rule needs:
   literal-backed nested lists whose list/struct/enum payload shapes are
   mutually compatible (fresh fixed-slot list results with conditional element
   equations for constant and symbolic inner indices), while ragged/conflicting
-  literal-list shapes, nested-list enum elements, larger literals, and opaque
-  cross-literal string content stay out of fragment, and D231 models direct
+  literal-list shapes, nested-list enum writes, larger literals, and opaque
+  cross-literal string content stay out of fragment; D241 extends nested
+  literal selection to nested enum elements through conditional discriminant
+  and cached payload transfer, and D231 models direct
   symbolic-index writes into literal-backed lists by rebuilding every fixed
   slot as a fresh symbol with conditional
   `index == k => slot' == value` / `index != k => slot' == old slot` facts after
@@ -1265,10 +1269,11 @@ is optional and cannot hide diagnostics. Every new fragment rule needs:
   values agree, keeping conflicting keys unknown; D226 models symbolic-index
   reads on small literal-backed lists exactly through conditional element and
   leaf-field equalities for scalar, string, tuple/struct, and known-variant
-  enum shapes and recursively uniform nested literal-list shapes, while ragged
-  or conflicting list shapes, nested-list enum elements, larger lists, and
-  opaque cross-literal string content stay out of fragment
-  (D226/D227/D228/D229/D230), and D231 models direct symbolic-index writes into
+  enum shapes and recursively uniform nested literal-list shapes including
+  nested enum elements (D241), while ragged or conflicting list shapes,
+  nested-list enum writes, larger lists, and opaque cross-literal string
+  content stay out of fragment
+  (D226/D227/D228/D229/D230/D241), and D231 models direct symbolic-index writes into
   literal-backed lists through conditional old/new slot equations, so constant
   and symbolic reads observe updated values and multiple writes compose under
   context disjointness; D232 extends that to nested literal-list paths by

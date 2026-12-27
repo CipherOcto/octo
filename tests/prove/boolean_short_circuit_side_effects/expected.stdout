@@ -1,0 +1,6 @@
+skipped_mutation: ensures `y == 0`: failed
+skipped_preserves: ensures `y == 1`: proved
+always_runs: ensures `y == 0`: proved
+symbolic_rhs: ensures `y == 0`: unknown
+harmless: ensures `result == (c and y > 0)`: proved
+summary: 3 proved, 1 failed, 1 unknown

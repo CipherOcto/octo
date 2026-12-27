@@ -278,8 +278,9 @@ here.
 | Post-M4 | Proof-lite loop call-mutation havoc | D172 |
 | Post-M4 | Proof-lite distinct symbolic list write keys | D173 |
 | Post-M4 | Proof-lite compound-assignment RHS mutation order | D174 |
+| Post-M4 | Proof-lite built-in boolean short-circuit side-effect gating | D175 |
 
-## Future goals — direction and roadmap (D106–D174)
+## Future goals — direction and roadmap (D106–D175)
 
 Current state and D106 guardrails are recorded in `docs/decisions.md` D106;
 the post-M4 direction review is D107; external surveys and LLVM backend

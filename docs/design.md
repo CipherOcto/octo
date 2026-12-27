@@ -633,7 +633,11 @@ def main():
   assumes `index + 1 <= len(list)` on the path (expression reads, place
   chains, branches, loops, `print` arguments, `assert`, and clause/invariant
   evaluation), with `and`/`or` right-operand bounds conditional on the left
-  operand so short-circuited expressions add no assumption (D076). Symbolic
+  operand so short-circuited expressions add no assumption (D076); a decisive
+  constant left operand skips proof evaluation of the right expression
+  entirely, and a symbolic left operand whose right expression can mutate
+  caller locals through `mut ref` calls stays out of fragment rather than
+  applying side effects runtime may skip (D175). Symbolic
   indices, paths deeper than four steps, per-step indices `>= 256`, base
   indices `>= 4096`, out-of-range literal reads, and recursive/over-budget
   shapes stay out of fragment. `match` on modeled
@@ -803,7 +807,7 @@ def main():
   element paths, unmapped string-origin effects, branching/unknown effects
   beyond the D168 tainted-havoc fallback, and unmodeled return shapes or call
   arguments stay out of fragment
-  (D148/D149/D150/D151/D152/D153/D154/D155/D156/D157/D158/D159/D160/D161/D162/D163/D164/D165/D166/D167/D168/D169/D170/D171/D172/D173/D174). Functions with unmodeled return shapes, unmodeled call arguments,
+  (D148/D149/D150/D151/D152/D153/D154/D155/D156/D157/D158/D159/D160/D161/D162/D163/D164/D165/D166/D167/D168/D169/D170/D171/D172/D173/D174/D175). Functions with unmodeled return shapes, unmodeled call arguments,
   recursive/cyclic summary dependencies, and out-of-fragment calls stay out of
   fragment. Loops without invariants, unmodeled calls,
   non-linear multiplication, other variable or zero `/`/`%` divisors

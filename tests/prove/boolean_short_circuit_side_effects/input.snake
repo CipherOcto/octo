@@ -1,0 +1,35 @@
+def clear(y: mut ref Int) -> Bool:
+    y = 0
+    return True
+
+def skipped_mutation(y: mut ref Int) -> Bool:
+    requires y == 1
+    ensures y == 0
+    z = False and clear(y)
+    return True
+
+def skipped_preserves(y: mut ref Int) -> Bool:
+    requires y == 1
+    ensures y == 1
+    z = False and clear(y)
+    return True
+
+def always_runs(y: mut ref Int) -> Bool:
+    requires y == 1
+    ensures y == 0
+    z = True and clear(y)
+    return True
+
+def symbolic_rhs(y: mut ref Int, c: Bool) -> Bool:
+    requires y == 1
+    ensures y == 0
+    z = c and clear(y)
+    return True
+
+def harmless(y: Int, c: Bool) -> Bool:
+    requires y == 1
+    ensures result == (c and (y > 0))
+    return c and (y > 0)
+
+def main():
+    return

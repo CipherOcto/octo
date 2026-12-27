@@ -1654,6 +1654,25 @@ fn eval_expr(
                 let Sym::Bool(left_bf) = left else {
                     return None;
                 };
+                let decisive = matches!(
+                    (&op, &left_bf),
+                    (BinOp::And, BF::Const(false)) | (BinOp::Or, BF::Const(true))
+                );
+                if decisive {
+                    // D175: the decisive operand skips the right expression
+                    // entirely, so any side effects or traps there must not
+                    // affect the proof state.
+                    return Some(Sym::Bool(left_bf));
+                }
+                // D175: when the left operand is symbolic, the right operand
+                // runs only on the non-decisive path. Evaluating a mutating
+                // right expression unconditionally would apply side effects
+                // that runtime may skip, so such expressions stay out of
+                // fragment instead.
+                let always_runs = matches!(&left_bf, BF::Const(_));
+                if !always_runs && expr_may_mutate_locals(rhs, &fresh.mut_ref_sites) {
+                    return None;
+                }
                 let mut right_bounds = Vec::new();
                 let right = eval_expr(rhs, env, &mut right_bounds, fresh)?;
                 for bound in right_bounds {
@@ -5497,6 +5516,72 @@ fn disc_eq(disc: &Lin, variant: u32) -> Option<BF> {
     Some(bf_and(vec![bf_le(diff.clone()), bf_le(diff.neg()?)]))
 }
 
+/// True when evaluating `expr` may mutate caller locals through any call or
+/// operator whose callee takes a `mut ref` parameter bound to a variable
+/// (D175). Used to keep conditional short-circuit right operands sound.
+fn expr_may_mutate_locals(expr: &Expr, sites: &BTreeMap<u32, Vec<usize>>) -> bool {
+    let args_mutate = |callee: FunctionId, args: &[&Expr]| {
+        let Some(positions) = sites.get(&(callee as u32)) else {
+            return false;
+        };
+        positions.iter().any(|&position| {
+            matches!(
+                args.get(position).map(|arg| &arg.kind),
+                Some(ExprKind::Local(_))
+            )
+        })
+    };
+    match &expr.kind {
+        ExprKind::Call { callee, args, .. } => {
+            if let Callee::Function(id) = callee {
+                let refs: Vec<&Expr> = args.iter().collect();
+                if args_mutate(*id, &refs) {
+                    return true;
+                }
+            }
+            args.iter().any(|arg| expr_may_mutate_locals(arg, sites))
+        }
+        ExprKind::ReverseCall {
+            callee,
+            receiver,
+            operand,
+            ..
+        }
+        | ExprKind::ShortCircuitReverseCall {
+            callee,
+            receiver,
+            operand,
+            ..
+        }
+        | ExprKind::ShortCircuitForwardCall {
+            callee,
+            receiver,
+            operand,
+            ..
+        } => {
+            let args = [receiver.as_ref(), operand.as_ref()];
+            args_mutate(*callee, &args)
+                || expr_may_mutate_locals(receiver, sites)
+                || expr_may_mutate_locals(operand, sites)
+        }
+        ExprKind::Unary { expr, .. } | ExprKind::Clone { expr } => {
+            expr_may_mutate_locals(expr, sites)
+        }
+        ExprKind::Binary { lhs, rhs, .. } => {
+            expr_may_mutate_locals(lhs, sites) || expr_may_mutate_locals(rhs, sites)
+        }
+        ExprKind::Field { base, .. } => expr_may_mutate_locals(base, sites),
+        ExprKind::Index { base, index } => {
+            expr_may_mutate_locals(base, sites) || expr_may_mutate_locals(index, sites)
+        }
+        ExprKind::ListLit(items) => items.iter().any(|item| expr_may_mutate_locals(item, sites)),
+        ExprKind::StructLit { fields, .. } | ExprKind::EnumLit { fields, .. } => fields
+            .iter()
+            .any(|field| expr_may_mutate_locals(field, sites)),
+        ExprKind::Int(_) | ExprKind::Bool(_) | ExprKind::Str(_) | ExprKind::Local(_) => false,
+    }
+}
+
 fn expr_has_no_user_call(expr: &Expr) -> bool {
     match &expr.kind {
         ExprKind::Int(_) | ExprKind::Bool(_) | ExprKind::Str(_) | ExprKind::Local(_) => true,
@@ -7261,6 +7346,31 @@ mod tests {
         assert_eq!(unknown.verdict, Verdict::Unknown);
         assert_eq!(
             unknown.provenance.unknown_causes,
+            vec![UnknownCause::OutOfFragment]
+        );
+    }
+
+    #[test]
+    fn models_boolean_short_circuit_side_effects() {
+        let report = report_for(
+            "def clear(y: mut ref Int) -> Bool:\n    y = 0\n    return True\n\ndef skipped_mutation(y: mut ref Int) -> Bool:\n    requires y == 1\n    ensures y == 0\n    z = False and clear(y)\n    return True\n\ndef skipped_preserves(y: mut ref Int) -> Bool:\n    requires y == 1\n    ensures y == 1\n    z = False and clear(y)\n    return True\n\ndef always_runs(y: mut ref Int) -> Bool:\n    requires y == 1\n    ensures y == 0\n    z = True and clear(y)\n    return True\n\ndef symbolic_rhs(y: mut ref Int, c: Bool) -> Bool:\n    requires y == 1\n    ensures y == 0\n    z = c and clear(y)\n    return True\n\ndef harmless(y: Int, c: Bool) -> Bool:\n    requires y == 1\n    ensures result == (c and (y > 0))\n    return c and (y > 0)\n\ndef main():\n    return\n",
+        );
+        assert_eq!(
+            clause(&report, "skipped_mutation").verdict,
+            Verdict::Failed,
+            "a decisive short-circuit must not apply skipped RHS mutations"
+        );
+        for function in ["skipped_preserves", "always_runs", "harmless"] {
+            assert_eq!(
+                clause(&report, function).verdict,
+                Verdict::Proved,
+                "{function} should prove"
+            );
+        }
+        let symbolic = clause(&report, "symbolic_rhs");
+        assert_eq!(symbolic.verdict, Verdict::Unknown);
+        assert_eq!(
+            symbolic.provenance.unknown_causes,
             vec![UnknownCause::OutOfFragment]
         );
     }

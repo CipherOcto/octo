@@ -927,8 +927,8 @@ contract-bearing or effectful operator methods stay out of fragment (D171),
 and loop preservation havoc covering locals mutated by summarized or
 unmodeled calls and operators with `mut ref` arguments in conditions,
 invariants, and bodies (D172), distinct constant-offset symbolic list write
-keys (D173), and compound-assignment RHS-before-target evaluation order
-(D174).
+keys (D173), compound-assignment RHS-before-target evaluation order (D174),
+and built-in boolean short-circuit side-effect gating (D175).
 Recorded gaps
 include aliasable/conflicting symbolic list keys, further symbolic-write
 composition, deeper paths, other variable/zero
@@ -1137,7 +1137,10 @@ is optional and cannot hide diagnostics. Every new fragment rule needs:
   effectful methods conservatively; D172 expands loop-preservation havoc to
   locals mutated by calls/operators with `mut ref` arguments in conditions,
   invariants, and bodies, preventing stale pre-loop values from proving
-  invariants.
+  invariants; D173 tracks multiple symbolic list write keys by nonzero
+  constant offsets; D174 evaluates local compound-assignment RHS before
+  reading the old target; D175 skips decisive constant short-circuit right
+  operands and keeps symbolic-left mutating right operands out of fragment.
   Loop-invariant and
   interface-backed/effectful summaries remain open. Exit: summary assumption fixtures,
   cyclic/unknown fallbacks, invariant base/step fixtures, docs updated,

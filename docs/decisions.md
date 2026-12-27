@@ -8266,3 +8266,52 @@ Solution implemented in the driver/compiler:
   `git diff --check`, `snake-dev audit`, `snake-dev counts --check`,
   `snake-dev refresh --check`, `cargo test --workspace`, and
   `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).
+
+
+## D175 — Proof-lite built-in boolean short-circuit side-effect gating — 2026-12-27 — accepted
+
+- **Slice scope:** Soundness fix for proof-lite evaluation of built-in
+  `and`/`or` expressions. `eval_expr` previously evaluated both operands
+  unconditionally, so a right operand that mutated caller locals through a
+  summarized `mut ref` call applied those mutations to the proof state even
+  when a decisive left operand short-circuits and runtime skips the call. A
+  function `skipped_mutation` with `requires y == 1; ensures y == 0; z =
+  False and clear(y)` false-proved `y == 0`, while runtime short-circuits and
+  leaves `y == 1`. Built-in boolean short-circuit evaluation now skips
+  decisive constant right operands and keeps symbolic-left right operands
+  with potential `mut ref` call mutations out of fragment; bounds from
+  evaluated right operands remain conditional on the left operand as before
+  (D076). No CLI, report-format, language, runtime, or codegen change.
+- **Semantics and soundness:** For `BinOp::And`/`BinOp::Or`, `eval_expr`
+  evaluates the left operand first; when the left symbol is `BF::Const` and
+  decisive (`False` for `and`, `True` for `or`), it returns that constant
+  without evaluating the right expression, so skipped side effects and traps
+  do not affect the proof state. When the left symbol is symbolic and the
+  right expression may mutate caller locals (`expr_may_mutate_locals` scans
+  calls/operators whose `mut ref` parameter positions receive local
+  arguments, using the D172 `mut_ref_sites` map), evaluation returns `None`
+  (`unknown`, `OutOfFragment`) instead of applying conditional side effects.
+  Constant non-decisive left operands (`True and rhs`, `False or rhs`) always
+  evaluate the right expression because runtime always does. Non-mutating
+  right operands keep the existing conditional-bounds behavior, so existing
+  proofs remain unchanged.
+- **Implementation:** `crates/compiler/src/prove.rs` updates the
+  `BinOp::And`/`BinOp::Or` arm of `eval_expr`, adds
+  `expr_may_mutate_locals`, unit test
+  `models_boolean_short_circuit_side_effects`, and prove fixture
+  `boolean_short_circuit_side_effects` (skipped mutation fails, skipped
+  invariant proves, always-run proves, symbolic-left mutating RHS is unknown,
+  non-mutating symbolic RHS proves). Derived counts: 176 compiler unit tests,
+  166 UI cases, 52 run cases, 66 oracle cases, 38 trace cases, 170 prove
+  cases, 32 wasm C exports.
+- **Canonical docs:** `docs/design.md` records short-circuit side-effect
+  gating; `docs/forward-design.md` updates Epic 9 current state and S4
+  staging; `docs/plan.md` adds the D175 milestone row and range;
+  `docs/handover.md` updates current state, suite version, proof-lite
+  pitfalls, next-slice wording, and counts block; `AGENTS.md` records the
+  invariant/status; `README.md` updates the decision range;
+  `crates/devtool/tests/devtool.rs` updates count expectations.
+- **Verification (measured 2026-12-27):** `cargo fmt --all -- --check`,
+  `git diff --check`, `snake-dev audit`, `snake-dev counts --check`,
+  `snake-dev refresh --check`, `cargo test --workspace`, and
+  `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).

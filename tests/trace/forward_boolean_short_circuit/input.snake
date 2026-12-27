@@ -1,0 +1,107 @@
+struct Box:
+    label: Str
+
+def Box.op_and(self: Box, other: Bool) -> Bool:
+    print("BOX_AND")
+    return len(self.label) > 0 and other
+
+def Box.op_or(self: Box, other: Bool) -> Bool:
+    print("BOX_OR")
+    return len(self.label) > 0 or other
+
+struct RefGate:
+    label: Str
+
+def RefGate.op_and(self: ref RefGate, other: ref Bool) -> Bool:
+    print("REF_AND")
+    return other
+
+def RefGate.op_or(self: ref RefGate, other: ref Bool) -> Bool:
+    print("REF_OR")
+    return other
+
+struct MutGate:
+    count: Int
+
+def MutGate.op_and(self: mut ref MutGate, other: mut ref Bool) -> Bool:
+    print("MUT_AND")
+    self.count = self.count + 1
+    other = not other
+    return other
+
+struct Wrap[T]:
+    value: T
+
+def Wrap.op_and[T](self: ref Wrap[T], other: Bool) -> Bool:
+    print("GEN_AND")
+    return other
+
+def Wrap.op_or[T](self: ref Wrap[T], other: Bool) -> Bool:
+    print("GEN_OR")
+    return other
+
+enum Mode:
+    On
+    Off
+
+def Mode.op_and(self: ref Mode, other: Bool) -> Bool:
+    print("MODE_AND")
+    match self:
+        case Mode.On:
+            return other
+        case Mode.Off:
+            return False
+
+struct Num:
+    v: Int
+
+def Num.op_and(self: Num, other: Int) -> Bool:
+    print("INT_AND")
+    return self.v > other
+
+def make_box(label: Str) -> Box:
+    print("MAKE")
+    return Box(label)
+
+def right(v: Bool) -> Bool:
+    print("RIGHT")
+    return v
+
+def main():
+    print(make_box("a") and False)
+    print(make_box("b") and right(True))
+    print(make_box("c") or right(True))
+    print(make_box("d") or right(False))
+
+    gate = RefGate("r")
+    flag = False
+    print(gate and flag)
+    flag = True
+    print(gate and flag)
+    flag = True
+    print(gate or flag)
+    flag = False
+    print(gate or flag)
+
+    mg = MutGate(0)
+    mflag = False
+    print(mg and mflag)
+    print(mg.count)
+    mflag = True
+    print(mg and mflag)
+    print(mg.count)
+    print(mflag)
+
+    w = Wrap(7)
+    print(w and False)
+    print(w and True)
+    print(w or True)
+    print(w or False)
+
+    m = Mode.On
+    print(m and False)
+    print(m and True)
+
+    print(Num(5) and 2)
+    print(False and right(True))
+    print(True or right(False))

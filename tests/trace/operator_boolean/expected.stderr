@@ -5,17 +5,11 @@ assign f = Gate(false) | locals: g=Gate(true), f=Gate(false)
   print "AND"
   return true | locals: self=Gate(true), other=true
 print true
-  call Gate.op_and(Gate(true), false) | locals: self=Gate(true), other=false
-  print "AND"
-  return false | locals: self=Gate(true), other=false
 print false
   call Gate.op_or(Gate(true), false) | locals: self=Gate(true), other=false
   print "OR"
   return true | locals: self=Gate(true), other=false
 print true
-  call Gate.op_or(Gate(false), true) | locals: self=Gate(false), other=true
-  print "OR"
-  return true | locals: self=Gate(false), other=true
 print true
   call Gate.op_and(Gate(false), true) | locals: self=Gate(false), other=true
   print "AND"

@@ -668,6 +668,35 @@ impl Mono {
                     op,
                 }
             }
+            hir::ExprKind::ShortCircuitForwardCall {
+                callee,
+                type_args,
+                receiver,
+                operand,
+                op,
+            } => {
+                let mut explicit: Vec<Ty> = Vec::with_capacity(type_args.len());
+                for type_arg in type_args {
+                    explicit.push(self.instantiate_ty(&type_arg, subst, span)?);
+                }
+                let receiver = Box::new(self.rewrite_expr(*receiver, subst, depth)?);
+                let operand = Box::new(self.rewrite_expr(*operand, subst, depth)?);
+                let callee = self.rewrite_call_callee_function(
+                    callee,
+                    explicit,
+                    &[receiver.as_ref(), operand.as_ref()],
+                    &ty,
+                    span,
+                    depth,
+                )?;
+                hir::ExprKind::ShortCircuitForwardCall {
+                    callee,
+                    type_args: Vec::new(),
+                    receiver,
+                    operand,
+                    op,
+                }
+            }
             hir::ExprKind::Clone { expr } => hir::ExprKind::Clone {
                 expr: Box::new(self.rewrite_expr(*expr, subst, depth)?),
             },

@@ -571,11 +571,10 @@ impl Checker<'_> {
         }
     }
 
-    fn check_reverse_call(
+    fn check_operator_call(
         &mut self,
         callee: FunctionId,
-        receiver: &Expr,
-        operand: &Expr,
+        args: [(&Expr, usize); 2],
         state: &mut State,
     ) {
         let callee_fn = &self.program.functions[callee as usize];
@@ -588,8 +587,9 @@ impl Checker<'_> {
             })
             .collect();
         let mut borrowed = Vec::new();
-        // Source evaluation order is left operand first, then right receiver.
-        for (arg, (param_ty, param_kind)) in [(operand, &params[1]), (receiver, &params[0])] {
+        // Arguments are checked in source evaluation order.
+        for (arg, param_index) in args {
+            let (param_ty, param_kind) = &params[param_index];
             match param_kind {
                 LocalKind::ParamValue => {
                     let moving = !self.defs.is_copy(param_ty);
@@ -643,7 +643,19 @@ impl Checker<'_> {
                 operand,
                 ..
             } => {
-                self.check_reverse_call(*callee, receiver, operand, state);
+                // Source evaluation order is left operand first, then right
+                // receiver.
+                self.check_operator_call(*callee, [(operand, 1), (receiver, 0)], state);
+            }
+            ExprKind::ShortCircuitForwardCall {
+                callee,
+                receiver,
+                operand,
+                ..
+            } => {
+                // Source evaluation order is left receiver first, then right
+                // operand.
+                self.check_operator_call(*callee, [(receiver, 0), (operand, 1)], state);
             }
             ExprKind::Clone { expr } => {
                 self.check_expr(expr, state, false);

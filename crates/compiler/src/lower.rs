@@ -332,6 +332,13 @@ impl<'a> Lowerer<'a> {
                 op,
                 ..
             } => self.lower_short_circuit_reverse_call(*callee, receiver, operand, *op, expr, out),
+            ExprKind::ShortCircuitForwardCall {
+                callee,
+                receiver,
+                operand,
+                op,
+                ..
+            } => self.lower_short_circuit_forward_call(*callee, receiver, operand, *op, expr, out),
             ExprKind::Clone { expr: inner } => {
                 let place = self.lower_place(inner, out);
                 let ty = expr.ty.clone();
@@ -918,6 +925,83 @@ impl<'a> Lowerer<'a> {
             });
             self.lowered_from_temp(temp, &ty)
         }
+    }
+
+    fn lower_short_circuit_forward_call(
+        &mut self,
+        callee: FunctionId,
+        receiver: &Expr,
+        operand: &Expr,
+        op: BinOp,
+        expr: &Expr,
+        out: &mut Vec<Stmt>,
+    ) -> Lowered {
+        let callee_fn = &self.program.functions[callee as usize];
+        let params: Vec<(Ty, LocalKind)> = callee_fn
+            .params
+            .iter()
+            .map(|param| {
+                let local = &callee_fn.locals[*param as usize];
+                (local.ty.clone(), local.kind)
+            })
+            .collect();
+        // The left receiver is evaluated first (once), then the right Bool
+        // operand (once). When that Bool decides `and`/`or`, the method call
+        // is skipped and the deciding Bool returned (D138). A `ref`/`mut ref`
+        // operand parameter still receives a reference to its variable, not
+        // the copied decision temporary.
+        let result = self.scoped_temp(Ty::Bool, expr.span);
+        let initial = op == BinOp::Or;
+        out.push(Stmt::Assign {
+            local: result,
+            value: RValue::Copy(Operand::Bool(initial)),
+        });
+        let receiver_arg = self
+            .lower_function_arg(receiver, &params[0].0, params[0].1, out)
+            .expect("receiver parameter is not a local");
+        let operand_lowered = self.lower_expr(operand, out);
+        let operand_op = self.into_copy(operand_lowered);
+        let right_temp = self.scoped_temp(Ty::Bool, operand.span);
+        out.push(Stmt::Assign {
+            local: right_temp,
+            value: RValue::Copy(operand_op),
+        });
+        let operand_arg = match params[1].1 {
+            LocalKind::ParamValue => CallArg::Value(Operand::Local(right_temp)),
+            LocalKind::ParamRef { mutable } => {
+                let id = match &operand.kind {
+                    ExprKind::Local(id) => *id,
+                    _ => unreachable!("resolver requires a variable for ref params"),
+                };
+                CallArg::Ref { local: id, mutable }
+            }
+            LocalKind::Local => unreachable!("operand parameter is not a local"),
+        };
+        let mut branch = Vec::new();
+        self.push_raw_scope(Vec::new());
+        branch.push(Stmt::Assign {
+            local: result,
+            value: RValue::Call {
+                callee: Callee::Function(callee),
+                args: vec![receiver_arg, operand_arg],
+                ret_ty: Ty::Bool,
+            },
+        });
+        self.pop_scope_into(&mut branch);
+        if op == BinOp::And {
+            out.push(Stmt::If {
+                cond: Operand::Local(right_temp),
+                then_body: branch,
+                else_body: Vec::new(),
+            });
+        } else {
+            out.push(Stmt::If {
+                cond: Operand::Local(right_temp),
+                then_body: Vec::new(),
+                else_body: branch,
+            });
+        }
+        Lowered::Copy(Operand::Local(result))
     }
 
     fn lower_short_circuit_reverse_call(

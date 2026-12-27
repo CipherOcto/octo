@@ -723,8 +723,9 @@ custom indexing read and simple variable-target assignment methods
 `.clone()`, and compound/swap/parallel targets remain rejected;
 reverse in-place compound operator methods (`op_iradd`-style, D136) and
 overloaded compound targets for field/list elements (D137) exist; vector-lane
-overloaded compound targets remain rejected; forward user `and`/`or` do not
-short-circuit; reverse unary operators are absent; structured MIR remains the
+overloaded compound targets remain rejected; forward user `and`/`or` with a
+`Bool` right operand short-circuit (D138) while non-`Bool` operands stay
+eager; reverse unary operators are absent; structured MIR remains the
 executable form, with a
 derived validated CFG analysis view over control flow, checks, and trap sites
 (D130) and no analysis consumer migrated yet.
@@ -758,12 +759,14 @@ right-before-index evaluation and one-time index evaluation (D137): in-place
 methods receive a call-scoped `mut ref` place, binary fallbacks store through
 ordinary place assignment, affine by-value target moves are rejected, and
 vector-lane overload targets stay rejected. Forward short-circuit user
-`and`/`or` requires a control-flow desugaring:
-evaluate the left operand once, call the user method only on the decisive
-branch, and return a `Bool`; it must not lower to an eager ordinary call. That
-may introduce an HIR conditional-call/MIR branch form, so interpreter, native,
-trace events, and proof-lite must agree; proof-lite models the result as
-`Bool`/unknown where path conditions exceed the fragment. Reverse unary
+`and`/`or` (D138) uses a dedicated HIR `ShortCircuitForwardCall` lowered to
+the existing MIR `If`/call path: the left receiver evaluates once first, then
+the right Bool operand once; decisive `False`/`True` skips the method and
+returns the deciding Bool, otherwise the method receives `[receiver,
+operand]` with value or call-scoped `ref`/`mut ref` arguments. Non-`Bool`
+right operands remain eager ordinary calls, borrow/move checks stay
+conservative as if the call runs, and proof-lite reports `unknown`;
+interpreter, native, and trace events agree. Reverse unary
 operators are likely unnecessary (a unary operand is already the receiver, and
 forward `op_neg`/`op_not` dispatch on a user type); require a concrete use case
 in a decision before adding them. Built-in operator overloading stays rejected
@@ -837,10 +840,12 @@ interpreter parity, and proof updates.
   field/list-element compound targets (D136/D137). Exit: resolver/checker
   diagnostics, precedence fixtures, run/oracle/trace parity, proof-lite
   `unknown` behavior documented, no snapshot drift beyond new cases.
-- **S2 — short-circuit `and`/`or`.** Dedicated HIR/MIR control-flow form,
-  receiver evaluated once, return-Bool validation, interpreter/native/trace
-  parity. Exit: side-effect ordering tests, branch/trace fixtures, proof-lite
-  cases showing honest `unknown` where not modeled.
+- **S2 — short-circuit `and`/`or` (D138).** HIR `ShortCircuitForwardCall`
+  lowered through MIR `If`/calls: receiver evaluated once, right Bool operand
+  evaluated once, return-Bool validation, value/`ref`/`mut ref` operand modes,
+  interpreter/native/trace parity. Exit: side-effect ordering tests,
+  branch/trace fixtures, proof-lite cases showing honest `unknown` where not
+  modeled.
 - **S3 — tuples and destructuring.** Tuple types, parenthesized patterns,
   whole-value affine moves, match exhaustiveness/reachability. Exit: parser
   disambiguation fixtures covering D042/D043 forms, move/drop tests,

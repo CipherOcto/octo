@@ -637,6 +637,23 @@ pub enum ExprKind {
         operand: Box<Expr>,
         op: BinOp,
     },
+    /// Short-circuit forward boolean operator call `receiver op operand`
+    /// for `op_and`/`op_or` on a user left operand with a `Bool` right
+    /// operand (D138). The left receiver evaluates first (once), then the
+    /// right Bool operand (once); when that Bool decides the result (`False`
+    /// for `and`, `True` for `or`) the method call is skipped and the deciding
+    /// Bool returned, otherwise the method receives `[receiver, operand]`
+    /// (copy temp for value parameters or call-scoped reference for
+    /// `ref`/`mut ref` parameters).
+    ShortCircuitForwardCall {
+        callee: FunctionId,
+        /// Explicit call-site type arguments in declaration order; empty for
+        /// inferred calls. Consumed by monomorphization, empty afterwards.
+        type_args: Vec<Ty>,
+        receiver: Box<Expr>,
+        operand: Box<Expr>,
+        op: BinOp,
+    },
     Clone {
         expr: Box<Expr>,
     },

@@ -6227,12 +6227,28 @@ impl<'a> FnCtx<'a> {
             let operand_param = &sig.params[1];
             let operand_arg = self.resolve_direct_arg(rhs_ast, operand_param, &sig.name)?;
             let ret_ty = sig.ret_ty.clone();
-            return Some(hir::Expr {
-                kind: hir::ExprKind::Call {
+            let operand_short_circuits = operand_param.ty == Ty::Bool
+                && matches!(
+                    operand_param.mode,
+                    ParamMode::Value | ParamMode::Ref | ParamMode::MutRef
+                );
+            let kind = if matches!(op, BinOp::And | BinOp::Or) && operand_short_circuits {
+                hir::ExprKind::ShortCircuitForwardCall {
+                    callee: id,
+                    type_args: Vec::new(),
+                    receiver: Box::new(receiver_arg),
+                    operand: Box::new(operand_arg),
+                    op,
+                }
+            } else {
+                hir::ExprKind::Call {
                     callee: Callee::Function(id),
                     type_args: Vec::new(),
                     args: vec![receiver_arg, operand_arg],
-                },
+                }
+            };
+            return Some(hir::Expr {
+                kind,
                 ty: ret_ty,
                 span: op_span,
             });
@@ -6251,12 +6267,29 @@ impl<'a> FnCtx<'a> {
         let ret_ty =
             self.finish_generic_call(&sig, &subst, op_span, &sig.name, "operator method")?;
         let type_args = Self::operator_type_args(&sig, &subst);
-        Some(hir::Expr {
-            kind: hir::ExprKind::Call {
+        let operand_ty = sig.params[1].ty.substitute(&subst);
+        let operand_short_circuits = operand_ty == Ty::Bool
+            && matches!(
+                sig.params[1].mode,
+                ParamMode::Value | ParamMode::Ref | ParamMode::MutRef
+            );
+        let kind = if matches!(op, BinOp::And | BinOp::Or) && operand_short_circuits {
+            hir::ExprKind::ShortCircuitForwardCall {
+                callee: id,
+                type_args,
+                receiver: Box::new(receiver_arg),
+                operand: Box::new(operand_arg),
+                op,
+            }
+        } else {
+            hir::ExprKind::Call {
                 callee: Callee::Function(id),
                 type_args,
                 args: vec![receiver_arg, operand_arg],
-            },
+            }
+        };
+        Some(hir::Expr {
+            kind,
             ty: ret_ty,
             span: op_span,
         })
@@ -12475,6 +12508,9 @@ def secret() -> Int:
                     let own = matches!(callee, Callee::Function(_)) as usize;
                     own + args.iter().map(count_calls).sum::<usize>()
                 }
+                hir::ExprKind::ShortCircuitForwardCall {
+                    receiver, operand, ..
+                } => 1 + count_calls(receiver) + count_calls(operand),
                 hir::ExprKind::Unary { expr, .. } | hir::ExprKind::Clone { expr } => {
                     count_calls(expr)
                 }
@@ -12537,6 +12573,41 @@ def secret() -> Int:
         let main = hir.functions.iter().find(|f| f.name == "main").unwrap();
         assert_eq!(main_calls(&main.body), 2);
         assert_eq!(main_bool_binary(&main.body), 0);
+
+        let hir = resolve_str(
+            "struct Point:\n    x: Int\n\ndef Point.op_and(self: ref Point, other: Int) -> Bool:\n    return self.x > other\n\ndef main():\n    p = Point(1)\n    print(p and 2)\n",
+        )
+        .unwrap();
+        fn has_short_circuit(expr: &hir::Expr) -> bool {
+            match &expr.kind {
+                hir::ExprKind::ShortCircuitForwardCall { .. } => true,
+                hir::ExprKind::Call { args, .. } => args.iter().any(has_short_circuit),
+                hir::ExprKind::Unary { expr, .. } | hir::ExprKind::Clone { expr } => {
+                    has_short_circuit(expr)
+                }
+                hir::ExprKind::Binary { lhs, rhs, .. } => {
+                    has_short_circuit(lhs) || has_short_circuit(rhs)
+                }
+                hir::ExprKind::Field { base, .. } => has_short_circuit(base),
+                hir::ExprKind::Index { base, index } => {
+                    has_short_circuit(base) || has_short_circuit(index)
+                }
+                hir::ExprKind::ListLit(items) => items.iter().any(has_short_circuit),
+                hir::ExprKind::StructLit { fields, .. } | hir::ExprKind::EnumLit { fields, .. } => {
+                    fields.iter().any(has_short_circuit)
+                }
+                _ => false,
+            }
+        }
+        let main = hir.functions.iter().find(|f| f.name == "main").unwrap();
+        assert_eq!(main_calls(&main.body), 1);
+        assert!(
+            !main.body.iter().any(|stmt| match stmt {
+                hir::Stmt::Expr(expr) | hir::Stmt::Assign { expr, .. } => has_short_circuit(expr),
+                _ => false,
+            }),
+            "non-Bool operand keeps the eager call form"
+        );
 
         let diags = resolve_str(
             "struct Point:\n    x: Int\n\ndef main():\n    p = Point(1)\n    print(p and True)\n",

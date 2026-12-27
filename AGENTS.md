@@ -92,12 +92,17 @@ the handover counts block.
   the method exists; built-in Int/Bool/Str rules take precedence, binary
   methods take self plus one operand, unary methods take self only, and
   comparison and boolean (`and`/`or`) methods must return `Bool`. Overloaded
-  `and`/`or` lower to ordinary calls, so forward overloads do not
-  short-circuit (D050); reverse `op_rand`/`op_ror` handle a user right
-  operand with a `Bool` left operand (D053) and, when that operand parameter
-  is `Bool` in value, `ref`, or `mut ref` mode, short-circuit the receiver/
-  call for decisive `False and value` / `True or value` while reading the
-  Bool left once (D084/D087). Reverse
+  `and`/`or` with a `Bool` right operand parameter in value, `ref`, or
+  `mut ref` mode short-circuit forward (D138): the left receiver evaluates
+  once first, then the right Bool operand once; decisive `left and False` /
+  `left or True` skips the method and returns the deciding Bool, otherwise
+  the method receives `[receiver, operand]` (value move/copy or call-scoped
+  ref); non-`Bool` right operands stay eager ordinary calls (D050). Reverse
+  `op_rand`/`op_ror` handle a user right operand with a `Bool` left operand
+  (D053) and, when that operand parameter is `Bool` in value, `ref`, or
+  `mut ref` mode, short-circuit the receiver/call for decisive
+  `False and value` / `True or value` while reading the Bool left once
+  (D084/D087). Reverse
   instance methods `op_radd`, `op_rsub`, `op_rmul`, `op_rdiv`, `op_rmod`,
   `op_req`, `op_rne`, `op_rlt`, `op_rle`, `op_rgt`, `op_rge`, `op_rand`, and
   `op_ror` dispatch on
@@ -136,12 +141,15 @@ the handover counts block.
   with `OperatorCompoundPlace` rewriting type args and method argument order.
   Operators desugar to ordinary HIR calls on locals with receiver first;
   place targets add HIR `OperatorCompoundPlace` and MIR `CallArg::PlaceRef`
-  reusing LLVM place pointers and interpreter writeback (no new codegen path);
-  missing methods are `E0004` with a `def Type.op_name(...)` hint. Do not add
-  traits, closures, dynamic dispatch, vector-lane overloaded compound
-  targets, affine by-value place target moves, reverse unary operators,
-  short-circuit forward user `and`/`or`, or built-in operator overloading
-  without a new recorded decision and tests.
+  reusing LLVM place pointers and interpreter writeback (no new codegen path).
+  Forward boolean short-circuit HIR `ShortCircuitForwardCall` reuses MIR
+  `If`/call lowering, evaluates receiver then operand once, keeps borrow/move
+  checking conservative as if the call runs, and reports `unknown` in
+  proof-lite. Missing methods are `E0004` with a `def Type.op_name(...)` hint.
+  Do not add traits, closures, dynamic dispatch, vector-lane overloaded
+  compound targets, affine by-value place target moves, reverse unary
+  operators, eager lowering of short-circuiting Bool operands, or built-in
+  operator overloading without a new recorded decision and tests.
 - **Places and assignment (D038):** `target = value` accepts field and
   list-element place chains rooted in a local or reference parameter
   (`p.x`, `p.inner.x`, `xs[i]`, `b.nums[1]`, `xs[i].field`, `self.x`).
@@ -384,13 +392,14 @@ the handover counts block.
   only after the language stabilizes.
 - **Generics, meta-programming, and acceleration status (D106, D107, D108,
   D109, D110, D111, D112, D113, D122, D123, D126, D127, D128, D129, D130,
-  D131, D132, D133, D134, D135, D136, D137):** built-in
+  D131, D132, D133, D134, D135, D136, D137, D138):** built-in
   `List[T]`/`Option[T]`/`Result[T, E]` generics, top-level generic functions
   and methods with monomorphization (D111/D122), explicit call-site type
   arguments (D123), user-declared generic structs/enums with concrete
   monomorphization (D126), generic operator methods (D127), reverse
-  in-place compound operator methods (D136), and field/list-element
-  overloaded compound operator targets (D137) exist;
+  in-place compound operator methods (D136), field/list-element overloaded
+  compound operator targets (D137), and forward short-circuit boolean
+  operator calls (D138) exist;
   traits/bounds and generic ABI/export signatures remain future work ordered
   after named
   modules/separate compilation (D107; named module/visibility/stable symbols

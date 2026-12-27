@@ -1,0 +1,42 @@
+struct Box:
+    label: Str
+
+def Box.op_and(self: Box, other: Bool) -> Bool:
+    return len(self.label) > 0 and other
+
+def Box.op_or(self: Box, other: Bool) -> Bool:
+    return len(self.label) > 0 or other
+
+struct RefBox:
+    label: Str
+
+def RefBox.op_and(self: ref RefBox, other: ref Bool) -> Bool:
+    return other
+
+struct MutBox:
+    label: Str
+
+def MutBox.op_or(self: mut ref MutBox, other: mut ref Bool) -> Bool:
+    return other
+
+struct Num:
+    v: Int
+
+def Num.op_and(self: Num, other: Int) -> Bool:
+    return self.v > other
+
+def make_box(label: Str) -> Box:
+    return Box(label)
+
+def main():
+    b1 = Box("x")
+    b2 = Box("x")
+    print(b1 and False)
+    print(b2 or True)
+    print(make_box("y") and True)
+    flag = False
+    rb = RefBox("r")
+    print(rb and flag)
+    mb = MutBox("m")
+    print(mb or flag)
+    print(Num(3) and 1)

@@ -1,0 +1,84 @@
+call main() | locals: (none)
+  call make_box("a") | locals: label="a"
+  print "MAKE"
+  return Box("a") | locals: (none)
+print false
+  call make_box("b") | locals: label="b"
+  print "MAKE"
+  return Box("b") | locals: (none)
+  call right(true) | locals: v=true
+  print "RIGHT"
+  return true | locals: v=true
+  call Box.op_and(Box("b"), true) | locals: self=Box("b"), other=true
+  print "BOX_AND"
+  return true | locals: other=true
+print true
+  call make_box("c") | locals: label="c"
+  print "MAKE"
+  return Box("c") | locals: (none)
+  call right(true) | locals: v=true
+  print "RIGHT"
+  return true | locals: v=true
+print true
+  call make_box("d") | locals: label="d"
+  print "MAKE"
+  return Box("d") | locals: (none)
+  call right(false) | locals: v=false
+  print "RIGHT"
+  return false | locals: v=false
+  call Box.op_or(Box("d"), false) | locals: self=Box("d"), other=false
+  print "BOX_OR"
+  return true | locals: other=false
+print true
+assign gate = RefGate("r") | locals: gate=RefGate("r")
+assign flag = false | locals: gate=RefGate("r"), flag=false
+print false
+assign flag = true | locals: gate=RefGate("r"), flag=true
+  call RefGate.op_and(RefGate("r"), true) | locals: self=RefGate("r"), other=true
+  print "REF_AND"
+  return true | locals: self=RefGate("r"), other=true
+print true
+assign flag = true | locals: gate=RefGate("r"), flag=true
+print true
+assign flag = false | locals: gate=RefGate("r"), flag=false
+  call RefGate.op_or(RefGate("r"), false) | locals: self=RefGate("r"), other=false
+  print "REF_OR"
+  return false | locals: self=RefGate("r"), other=false
+print false
+assign mg = MutGate(0) | locals: gate=RefGate("r"), flag=false, mg=MutGate(0)
+assign mflag = false | locals: gate=RefGate("r"), flag=false, mg=MutGate(0), mflag=false
+print false
+print 0
+assign mflag = true | locals: gate=RefGate("r"), flag=false, mg=MutGate(0), mflag=true
+  call MutGate.op_and(MutGate(0), true) | locals: self=MutGate(0), other=true
+  print "MUT_AND"
+  assign self.count = 1 | locals: self=MutGate(1), other=true
+  assign other = false | locals: self=MutGate(1), other=false
+  return false | locals: self=MutGate(1), other=false
+print false
+print 1
+print false
+assign w = Wrap$I(7) | locals: gate=RefGate("r"), flag=false, mg=MutGate(1), mflag=false, w=Wrap$I(7)
+print false
+  call Wrap.op_and[Int](Wrap$I(7), true) | locals: self=Wrap$I(7), other=true
+  print "GEN_AND"
+  return true | locals: self=Wrap$I(7), other=true
+print true
+print true
+  call Wrap.op_or[Int](Wrap$I(7), false) | locals: self=Wrap$I(7), other=false
+  print "GEN_OR"
+  return false | locals: self=Wrap$I(7), other=false
+print false
+assign m = Mode.On | locals: gate=RefGate("r"), flag=false, mg=MutGate(1), mflag=false, w=Wrap$I(7), m=Mode.On
+print false
+  call Mode.op_and(Mode.On, true) | locals: self=Mode.On, other=true
+  print "MODE_AND"
+  return true | locals: self=Mode.On, other=true
+print true
+  call Num.op_and(Num(5), 2) | locals: self=Num(5), other=2
+  print "INT_AND"
+  return true | locals: self=Num(5), other=2
+print true
+print false
+print true
+return | locals: flag=false, mg=MutGate(1), mflag=false, w=Wrap$I(7), m=Mode.On

@@ -24,8 +24,8 @@ The prototype covers the M0–M4 language and toolchain slices:
   field/list-element place assignment, compound assignment, swap and parallel
   assignment, custom indexing methods (`op_index_get`/`op_index_set`), and
   user operator overloading (forward, reverse, in-place, reverse in-place,
-  boolean, generic operator methods, and field/list-element overloaded
-  compound targets).
+  boolean short-circuit, generic operator methods, and field/list-element
+  overloaded compound targets).
 - **Contracts and tooling:** `requires`/`ensures` runtime checks with clause
   text and source locations, loop `invariant` checks, `assert`, deterministic
   `test "name":` blocks (`snake test`), relative module imports with explicit
@@ -171,7 +171,7 @@ measurements are in [docs/handover.md](docs/handover.md),
 3. [docs/design.md](docs/design.md) — language, pipeline, ABI, toolchain, and
    deliberate non-goals.
 4. [docs/decisions.md](docs/decisions.md) — decision rationale and audit trail
-   (D001–D137).
+   (D001–D138).
 5. [docs/plan.md](docs/plan.md) — milestone history, exit criteria, and
    forward roadmap.
 6. [docs/forward-design.md](docs/forward-design.md) — research-backed

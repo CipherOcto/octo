@@ -6490,3 +6490,79 @@ Solution implemented in the driver/compiler:
   `git diff --check`, `snake-dev audit`, `snake-dev counts --check`,
   `snake-dev refresh --check`, `cargo test --workspace`, and
   `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).
+
+## D138 — Forward short-circuit boolean operator calls — 2026-12-26 — accepted
+
+- **Slice scope:** complete Epic 8 S2 by making forward user boolean operator
+  calls (`left and right`, `left or right` where `left` is a user struct/enum
+  with `op_and`/`op_or`) short-circuit when the method's right operand
+  parameter is `Bool` in value, `ref`, or `mut ref` mode, while keeping
+  built-in Int/Bool/Str/Vector rules unchanged and keeping forward
+  `op_and`/`op_or` with non-`Bool` right operands eager ordinary calls. No
+  reverse/unary/compound operator semantics or CLI surface changes.
+- **Semantics and evaluation order:** the left receiver is evaluated once
+  first, then the right Bool operand once. When that right Bool decides the
+  operator (`False` for `and`, `True` for `or`), the deciding Bool is returned
+  and the method call is skipped. Otherwise the method is invoked with
+  `[receiver, operand]`: a value receiver moves/copies into the call as
+  usual, a `ref`/`mut ref` receiver uses its variable reference, a value
+  operand receives a copy temporary of the once-read Bool, and a
+  `ref`/`mut ref` operand receives a call-scoped reference to its variable
+  while the branch decision uses the value read before the call (so a
+  mutating method observes the original variable and can update it). An
+  affine receiver temporary or moved local is dropped on the skipped path
+  through ordinary scoped/drop-flag behavior. Borrow/move checking stays
+  conservative as if the call may run, in source order (receiver then
+  operand), so a value receiver still counts as moved after the expression
+  and ref/mut-ref borrow conflicts report `E0006`. Resolver keeps existing
+  `op_and`/`op_or` signature validation and generic inference; concrete
+  substituted operand type selects short-circuit only when it is `Bool`.
+- **HIR/MIR/lowering:** resolver emits HIR
+  `ExprKind::ShortCircuitForwardCall { callee, type_args, receiver, operand,
+  op }` for the short-circuit case (remaining cases keep `ExprKind::Call`).
+  Monomorphization rewrites receiver/operand and instantiates the callee with
+  `[receiver, operand]` argument order plus concrete type arguments, leaving
+  no template placeholders downstream. Lowering
+  (`lower_short_circuit_forward_call`) reuses the existing MIR `Stmt::If` and
+  `RValue::Call` path without a new MIR opcode or LLVM backend path: it
+  initializes a result Bool temp to the deciding value (`False` for `and`,
+  `True` for `or`), evaluates the receiver argument first into the outer
+  scope, evaluates the right Bool once into a decision temp, and emits a call
+  body on the non-decisive branch (`then_body` for `and`, `else_body` for
+  `or`) using value/reference call arguments; the interpreter and LLVM see the
+  same branch and drop behavior. Borrow checking shares one
+  `check_operator_call` helper for forward/reverse source-order operator
+  arguments. Proof-lite reports this expression out of fragment (`unknown`)
+  instead of making an unsound assumption.
+- **Implementation:** `crates/compiler/src/{hir,resolve,mono,borrow,lower,prove}.rs`
+  add the HIR variant, resolver classification (non-generic and generic),
+  monomorphization rewrite, source-order operator-call borrow helper, forward
+  short-circuit lowering, and proof-lite exclusions.
+- **Tests (measured 2026-12-26):** updated resolver unit test
+  `resolves_boolean_operator_overloading_and_rejects_invalid_methods` to
+  count `ShortCircuitForwardCall` and added an eager non-`Bool` operand case.
+  Updated existing `operator_boolean` run/oracle/trace expectations and
+  `ir_operator_boolean` IR snapshot for skipped calls. Added run/oracle/trace
+  fixture `forward_boolean_short_circuit` (value receiver skip/call/drop with
+  affine `Str` field, evaluation order with side-effecting receiver and right
+  operand, `ref Bool` and `mut ref Bool` operand modes with mutation, generic
+  `op_and`/`op_or`, enum `ref` receiver, eager `Int` operand, and built-in
+  Bool short-circuit unchanged), UI IR snapshot
+  `ir_forward_boolean_short_circuit`, UI borrow fixture
+  `forward_boolean_short_circuit_borrow` (`E0006` conservative borrow), and
+  prove fixture `forward_boolean_short_circuit_unknown`. Derived counts: 142
+  compiler unit tests, 166 UI cases, 52 run cases, 65 oracle cases, 38 trace
+  cases, 111 prove cases, 32 wasm C exports.
+- **Canonical docs:** `docs/design.md` records forward short-circuit
+  semantics, evaluation/drop/borrow behavior, and HIR generic type-argument
+  note; `docs/forward-design.md` updates Epic 8 current state, operator
+  direction, and S2 staging; `docs/plan.md` adds the D138 milestone row and
+  range; `docs/handover.md` updates current state, suite version, operator/
+  generic pitfalls, next-slice wording, and counts block; `AGENTS.md` records
+  forward short-circuit invariants and status; `README.md` mentions boolean
+  short-circuit and updates the decision range;
+  `crates/devtool/tests/devtool.rs` updates count expectations.
+- **Verification (measured 2026-12-26):** `cargo fmt --all -- --check`,
+  `git diff --check`, `snake-dev audit`, `snake-dev counts --check`,
+  `snake-dev refresh --check`, `cargo test --workspace`, and
+  `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).

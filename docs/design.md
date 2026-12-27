@@ -186,13 +186,21 @@ def main():
   the right type (`4 * vec`, D045). `and`/`or` overload through `op_and`/
   `op_or` on a user left operand with a `Bool` return, and reverse `op_rand`/
   `op_ror` on a user right operand when the left is `Bool` (D050, D053).
-  Forward overloaded calls stay eager ordinary calls; reverse boolean calls
-  with a `Bool` left parameter (by value, `ref`, or `mut ref`) short-circuit
-  (D084/D087): the Bool left value is evaluated once, `False and value`/
-  `True or value` skip the right receiver and method call and return the
-  decided Bool, otherwise the right receiver evaluates and `op_rand`/`op_ror`
-  receives `[receiver, left]` (a temporary for value parameters, a
-  call-scoped reference to the variable for `ref`/`mut ref`).
+  Forward `op_and`/`op_or` calls with a `Bool` right parameter (by value,
+  `ref`, or `mut ref`) short-circuit (D138): the left receiver is evaluated
+  once first, then the right Bool operand once; `left and False`/`left or
+  True` skip the method call and return the deciding Bool, otherwise the
+  method receives `[receiver, operand]` (a moved/copied receiver value or a
+  call-scoped reference to its variable, and a temporary or call-scoped
+  reference for the operand). Forward `op_and`/`op_or` with a non-`Bool`
+  operand stay eager ordinary calls, and borrow/move checking stays
+  conservative as if the method call may run in source order. Reverse boolean
+  calls with a `Bool` left parameter (by value, `ref`, or `mut ref`)
+  short-circuit (D084/D087): the Bool left value is evaluated once,
+  `False and value`/`True or value` skip the right receiver and method call
+  and return the decided Bool, otherwise the right receiver evaluates and
+  `op_rand`/`op_ror` receives `[receiver, left]` (a temporary for value
+  parameters, a call-scoped reference to the variable for `ref`/`mut ref`).
   Built-in Int/Bool/Str rules take precedence, binary
   operator methods take self plus one operand, unary methods take self only,
   and comparison plus boolean operator methods must return `Bool`. Operator
@@ -333,8 +341,10 @@ def main():
   to generic operator methods (`op_*`, `op_r*`, `op_i*`): dispatch infers
   method type parameters from the receiver pattern, the other operand, and the
   expected result type, preserves reverse evaluation order and boolean
-  short-circuiting, and carries concrete type arguments on reverse-call HIR so
-  monomorphization emits ordinary concrete instances. Traits/bounds,
+  short-circuiting, and carries concrete type arguments on reverse-call and
+  short-circuit HIR (`ReverseCall`, `ShortCircuitReverseCall`,
+  `ShortCircuitForwardCall`) so monomorphization emits ordinary concrete
+  instances. Traits/bounds,
   generic exports/`main`/externs, and generic ABI signatures remain deferred;
   current status and forward-engineering guardrails are recorded in
   D106/D107/D126/D127, and the post-M4 order is in D107.

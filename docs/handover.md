@@ -31,8 +31,9 @@ visibility closure (D132), struct field visibility (D133), and
 content-addressed caching for native static-library archives, freestanding
 wasm library modules, and generated Rust crate archives (D134), semantic
 module interface identities in separate-compilation module object/executable
-cache keys (D135), reverse in-place compound operator methods (D136), and
-field/list-element overloaded compound targets (D137).
+cache keys (D135), reverse in-place compound operator methods (D136),
+field/list-element overloaded compound targets (D137), and forward
+short-circuit boolean operator calls (D138).
 
 The canonical pipeline is:
 
@@ -46,7 +47,7 @@ source(s) + imports/prelude (+ extern "C" declarations / export "C" defs)
 typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
 ```
 
-Measured on the current host (2026-12-26, current D137 suite):
+Measured on the current host (2026-12-26, current D138 suite):
 `cargo test --workspace` passes, `cargo fmt --all -- --check` is clean,
 `snake-dev audit`, `counts --check`, and `refresh --check` are clean, and the
 Clang matrix is green on Clang 19.1.7, 20.1.8, and 23.1.9 (see
@@ -67,11 +68,11 @@ the block by hand. `snake-dev audit` fails when it is stale.
 | fact | count |
 |---|---|
 | compiler unit tests | 142 |
-| UI cases | 164 |
-| run cases | 51 |
-| oracle cases | 64 |
-| trace cases | 37 |
-| prove cases | 110 |
+| UI cases | 166 |
+| run cases | 52 |
+| oracle cases | 65 |
+| trace cases | 38 |
+| prove cases | 111 |
 | wasm C exports | 32 |
 <!-- snake-dev counts end -->
 
@@ -301,12 +302,20 @@ are recorded in `docs/benchmarks.md`; matrix details are in
   targets `OperatorCompoundPlace` (D137) carry four shapes with method arg
   order and reject vector-lane overload targets plus affine by-value target
   move-outs. `and`/`or` overload via `op_and`/`op_or` (2 params, `Bool`
-  return, user left operand) as ordinary eager calls (D050), and reverse
+  return, user left operand); forward calls with a `Bool` right parameter
+  (value, `ref`, or `mut ref`) short-circuit via HIR
+  `ShortCircuitForwardCall` (D138): the left receiver evaluates once first,
+  then the right Bool operand once, a deciding `False`/`True` skips the
+  method and returns that Bool, and the call otherwise passes
+  `[receiver, operand]` with value or call-scoped `ref`/`mut ref` arguments;
+  non-`Bool` right operands stay eager ordinary calls (D050). Reverse
   `op_rand`/`op_ror` (user right operand) short-circuit with a `Bool` left
   parameter (value, `ref`, or `mut ref`) via HIR
-  `ShortCircuitReverseCall` (D053, D084, D087). Do not add vector-lane
-  overloaded compound targets, reverse unary operators, short-circuit
-  forward user `and`/`or`, or built-in overloading without a new decision.
+  `ShortCircuitReverseCall` (D053, D084, D087). Borrow/move checking is
+  conservative as if the call runs in source order, and proof-lite reports
+  `unknown`. Do not add vector-lane overloaded compound targets, reverse unary
+  operators, eager lowering of short-circuiting Bool operands, or built-in
+  overloading without a new decision.
 - **`.clone()` is place-only:** `x.clone()`, `obj.field.clone()`,
   `xs[i].clone()`. Literals/call results need a temporary variable. Moving an
   affine field/index requires `.clone()`; non-owning reads (print/len/
@@ -547,7 +556,8 @@ are recorded in `docs/benchmarks.md`; matrix details are in
   instantiate instead of leaking templates. Generic operator methods (D127)
   reuse the same receiver/operand/expected-result inference and monomorphize
   into ordinary operator method instances; HIR `ReverseCall`/
-  `ShortCircuitReverseCall` carry concrete `type_args` for mono (operator
+  `ShortCircuitReverseCall`/`ShortCircuitForwardCall` carry concrete
+  `type_args` for mono (operator
   expressions have no explicit `[...]` syntax), template arity/return/receiver
   checks run before substitution (comparison/boolean methods return `Bool`,
   in-place methods take `mut ref` and return `None`), and dispatch precedence,
@@ -564,11 +574,11 @@ are recorded in `docs/benchmarks.md`; matrix details are in
 
 ## Immediate next slice
 
-D137 is the latest recorded slice; no further implementation slice is active.
+D138 is the latest recorded slice; no further implementation slice is active.
 Choose the next slice from the forward roadmap in `docs/plan.md`, using the
 researched staging and acceptance criteria in `docs/forward-design.md` as
-design input (for example forward short-circuit user `and`/`or` in Epic 8 S2,
-generic traits/bounds, or another gated epic), record a new decision (D138+)
+design input (for example tuples/destructuring in Epic 8 S3, generic
+traits/bounds, or another gated epic), record a new decision (D139+)
 covering syntax/semantics, tests, and measurements before implementation, then
 update the affected canonical documents and run the full gate. Keep deferred
 lists and per-decision rationale in `docs/plan.md` and `docs/decisions.md`; do

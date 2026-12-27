@@ -682,7 +682,11 @@ def main():
   while preserving their exact constant/symbolic writes, so nested writes such
   as `xs[i][0] = 5`, multi-key outer writes, and deeper nested writes transfer
   through summaries while mismatched, aliasable, or copy-valued nested
-  postconditions stay `unknown` (D188). `mut ref` list
+  postconditions stay `unknown` (D188). Unmapped callee-internal leaf values
+  in nested struct/list summary templates (such as unmodified sibling fields)
+  materialize as fresh tainted caller symbols, so exact assigned struct fields
+  transfer while dependent sibling facts and copy-valued field writes stay
+  `unknown` (D189). `mut ref` list
   summaries transfer multiple symbolic-index writes onto pristine
   parameter-backed caller lists when instantiated keys are distinct and
   disjoint by nonzero constants (or all constant) and onto literal caller
@@ -862,7 +866,7 @@ def main():
   element paths, unmapped string-origin effects, branching/unknown effects
   beyond the D168 tainted-havoc fallback, and unmodeled return shapes or call
   arguments stay out of fragment
-  (D148/D149/D150/D151/D152/D153/D154/D155/D156/D157/D158/D159/D160/D161/D162/D163/D164/D165/D166/D167/D168/D169/D170/D171/D172/D173/D174/D175/D176/D177/D178/D179/D180/D181/D182/D183/D184/D185/D186/D187/D188). Functions with unmodeled return shapes, unmodeled call arguments,
+  (D148/D149/D150/D151/D152/D153/D154/D155/D156/D157/D158/D159/D160/D161/D162/D163/D164/D165/D166/D167/D168/D169/D170/D171/D172/D173/D174/D175/D176/D177/D178/D179/D180/D181/D182/D183/D184/D185/D186/D187/D188/D189). Functions with unmodeled return shapes, unmodeled call arguments,
   recursive/cyclic summary dependencies, and out-of-fragment calls stay out of
   fragment. Loops without invariants, unmodeled calls,
   non-linear multiplication, other variable or zero `/`/`%` divisors

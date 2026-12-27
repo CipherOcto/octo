@@ -944,7 +944,8 @@ equality path refinement with exact-coefficient division and chained
 substitution (D185/D186), deterministic arbitrary element reads for
 unwritten elements of freshly modeled nested lists (D187), and nested
 fresh-shape list-template materialization in `mut ref` symbolic summaries
-(D188).
+(D188), and nested fresh-shape leaf-template materialization for multi-field
+struct elements (D189).
 Recorded gaps
 include aliasable/conflicting symbolic list keys, further symbolic-write
 composition, deeper paths, other variable/zero
@@ -1062,7 +1063,9 @@ is optional and cannot hide diagnostics. Every new fragment rule needs:
   and chained substitutions; D187 adds deterministic fresh-shape element
   reads keyed by list length variable and index with taint conservatism;
   D188 materializes nested fresh-shape list templates as fresh tainted caller
-  identities so symbolic outer-index writes transfer their inner writes;
+  identities so symbolic outer-index writes transfer their inner writes; D189
+  materializes unmapped internal leaf values as fresh tainted caller symbols
+  so exact assigned struct fields transfer while sibling facts stay unknown;
   D141 adds bounded
   symbolic list-index reads with non-trapping bounds, alias keys, and
   tainted-counterexample fallback; D142 adds exact symbolic list-element
@@ -1184,7 +1187,10 @@ is optional and cannot hide diagnostics. Every new fragment rule needs:
   callers with distinct constant keys, rejecting duplicates, aliases, and
   mixed keys; D188 materializes nested fresh-shape list templates in
   symbolic summary writes as fresh tainted caller identities, preserving
-  exact inner constant writes across outer symbolic keys.
+  exact inner constant writes across outer symbolic keys; D189 materializes
+  unmapped internal leaf values in nested templates as fresh tainted caller
+  symbols, preserving exact assigned struct fields while sibling and
+  copy-valued field facts stay unknown.
   Loop-invariant and
   interface-backed/effectful summaries remain open. Exit: summary assumption fixtures,
   cyclic/unknown fallbacks, invariant base/step fixtures, docs updated,

@@ -3367,8 +3367,19 @@ fn instantiate_new_sym(
     fresh: &mut Fresh,
 ) -> Option<Sym> {
     match template {
-        Sym::Int(lin) => Some(Sym::Int(instantiate_lin(lin, int_sub)?)),
-        Sym::Bool(bf) => Some(Sym::Bool(instantiate_bf(bf, int_sub, bool_sub)?)),
+        Sym::Int(lin) => Some(match instantiate_lin(lin, int_sub) {
+            Some(lin) => Sym::Int(lin),
+            // D189: a multi-field element template carries unmodified sibling
+            // fields as callee-internal fresh symbols. Materialize them as
+            // tainted fresh caller symbols instead of rejecting the whole
+            // effect, so exact assigned fields still transfer while dependent
+            // sibling facts stay `unknown`.
+            None => materialize_fresh_leaf(template, fresh),
+        }),
+        Sym::Bool(bf) => Some(match instantiate_bf(bf, int_sub, bool_sub) {
+            Some(bf) => Sym::Bool(bf),
+            None => materialize_fresh_leaf(template, fresh),
+        }),
         Sym::Struct(ts) => {
             let mut fields = Vec::with_capacity(ts.fields.len());
             for field in &ts.fields {
@@ -3381,10 +3392,27 @@ fn instantiate_new_sym(
             }
             Some(Sym::Struct(StructVal { fields }))
         }
-        Sym::Enum(te) => instantiate_enum_value(te, int_sub, bool_sub, str_sub, sym_sub, fresh),
-        Sym::Str(value) => Some(Sym::Str(instantiate_str_value(value, int_sub, str_sub)?)),
+        Sym::Enum(te) => {
+            match instantiate_enum_value(te, int_sub, bool_sub, str_sub, sym_sub, fresh) {
+                Some(sym) => Some(sym),
+                None => Some(materialize_fresh_leaf(template, fresh)),
+            }
+        }
+        Sym::Str(value) => Some(match instantiate_str_value(value, int_sub, str_sub) {
+            Some(value) => Sym::Str(value),
+            None => materialize_fresh_leaf(template, fresh),
+        }),
         Sym::List(list) => instantiate_list_value(list, int_sub, bool_sub, str_sub, sym_sub, fresh),
     }
+}
+
+/// Materialize an unmapped callee-internal leaf value as a fresh arbitrary
+/// caller symbol and taint it so dependent counterexamples stay `unknown`
+/// (D189).
+fn materialize_fresh_leaf(template: &Sym, fresh: &mut Fresh) -> Sym {
+    let sym = fresh.fresh_like(template);
+    fresh.taint_sym(&sym);
+    sym
 }
 
 fn instantiate_lin(lin: &Lin, int_sub: &BTreeMap<LinVar, Lin>) -> Option<Lin> {
@@ -8638,6 +8666,118 @@ def main():
             );
         }
         for function in ["wrong_cell", "alias_outer_cells", "after_copy_cell"] {
+            let clause = clause(&report, function);
+            assert_eq!(
+                clause.verdict,
+                Verdict::Unknown,
+                "{function} should stay unknown"
+            );
+            assert_eq!(
+                clause.provenance.unknown_causes,
+                vec![UnknownCause::OutOfFragment]
+            );
+        }
+    }
+
+    #[test]
+    fn summarizes_nested_symbolic_struct_effects() {
+        let report = report_for(
+            "struct Point:
+    x: Int
+    y: Int
+
+struct Item:
+    n: Int
+    flag: Bool
+    text: Str
+
+def set_x(xs: mut ref List[Point], i: Int) -> Int:
+    requires i >= 0 and i < len(xs)
+    xs[i].x = 7
+    return 0
+
+def after_x(xs: List[Point], i: Int) -> Int:
+    requires i >= 0 and i < len(xs)
+    ensures xs[i].x == 7
+    set_x(xs, i)
+    return 0
+
+def set_xy(xs: mut ref List[Point], i: Int) -> Int:
+    requires i >= 0 and i < len(xs)
+    xs[i].x = 7
+    xs[i].y = 8
+    return 0
+
+def after_xy(xs: List[Point], i: Int) -> Int:
+    requires i >= 0 and i < len(xs)
+    ensures xs[i].x == 7 and xs[i].y == 8
+    set_xy(xs, i)
+    return 0
+
+def set_neighbor_xs(xs: mut ref List[Point], i: Int) -> Int:
+    requires i >= 0 and i + 1 < len(xs)
+    xs[i].x = 7
+    xs[i + 1].x = 8
+    return 0
+
+def after_neighbor_xs(xs: List[Point], i: Int) -> Int:
+    requires i >= 0 and i + 1 < len(xs)
+    ensures xs[i].x == 7 and xs[i + 1].x == 8
+    set_neighbor_xs(xs, i)
+    return 0
+
+def set_item_n(xs: mut ref List[Item], i: Int) -> Int:
+    requires i >= 0 and i < len(xs)
+    xs[i].n = 5
+    return 0
+
+def after_item_n(xs: List[Item], i: Int) -> Int:
+    requires i >= 0 and i < len(xs)
+    ensures xs[i].n == 5
+    set_item_n(xs, i)
+    return 0
+
+def wrong_x(xs: List[Point], i: Int) -> Int:
+    requires i >= 0 and i < len(xs)
+    ensures xs[i].x == 9
+    set_x(xs, i)
+    return 0
+
+def sibling_y(xs: List[Point], i: Int) -> Int:
+    requires i >= 0 and i < len(xs)
+    requires xs[i].y == 3
+    ensures xs[i].y == 3
+    set_x(xs, i)
+    return 0
+
+def copy_field(xs: mut ref List[Point], i: Int) -> Int:
+    requires i >= 0 and i < len(xs)
+    xs[i].x = xs[i].y
+    return 0
+
+def after_copy_field(xs: List[Point], i: Int) -> Int:
+    requires i >= 0 and i < len(xs)
+    ensures xs[i].x == xs[i].y
+    copy_field(xs, i)
+    return 0
+
+def main():
+    return
+",
+        );
+        for function in ["after_x", "after_xy", "after_neighbor_xs", "after_item_n"] {
+            assert_eq!(
+                clause(&report, function).verdict,
+                Verdict::Proved,
+                "{function} should prove"
+            );
+        }
+        assert_eq!(
+            clause(&report, "wrong_x").verdict,
+            Verdict::Failed,
+            "wrong_x should fail"
+        );
+        for function in ["sibling_y", "after_copy_field"] {
             let clause = clause(&report, function);
             assert_eq!(
                 clause.verdict,

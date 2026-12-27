@@ -8898,3 +8898,46 @@ Solution implemented in the driver/compiler:
   `git diff --check`, `snake-dev audit`, `snake-dev counts --check`,
   `snake-dev refresh --check`, `cargo test --workspace`, and
   `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).
+
+## D189 — Proof-lite nested fresh-shape leaf summary transfer — 2026-12-27 — accepted
+
+- **Slice scope:** Epic 9 S2 symbolic-list-write continuation. Nested
+  symbolic-index writes into multi-field struct elements of `mut ref` lists
+  (for example `xs[i].x = 7`) previously could not be instantiated because
+  unmodified sibling fields carry callee-internal fresh scalar identities.
+  `instantiate_new_sym` now materializes unmapped callee-internal leaf values
+  (`Int`, `Bool`, `Str`, `Enum`) as fresh tainted caller symbols through
+  `materialize_fresh_leaf`, so exact assigned fields transfer through the
+  summary while sibling facts and copy-valued field writes stay `unknown`.
+  Single-field, multi-field, multi-key outer, and mixed Bool/Str struct shapes
+  prove; wrong assigned constants fail; sibling preservation and field copies
+  remain unknown. No CLI, report-format, language, runtime, or codegen change.
+- **Semantics and soundness:** each unmapped leaf occurrence becomes an
+  independent fresh arbitrary symbol of the same category via
+  `Fresh::fresh_like`, then is tainted so dependent counterexamples stay
+  `unknown`; concrete assigned values and mapped parameters remain exact.
+  Struct fields recurse per field, lists retain D188 fresh-shape-list
+  materialization, and other unmapped list identities still fail
+  conservatively. Independent per-occurrence symbols intentionally drop
+  callee-internal copy equalities, keeping `xs[i].x = xs[i].y` unknown rather
+  than claiming an equality across distinct fresh symbols. Runtime probes
+  confirmed the nested field updates; proof verifies assigned fields, mixed
+  sibling shapes, and wrong-constant failure, while sibling preservation and
+  field copies stay tainted unknown.
+- **Implementation:** `crates/compiler/src/prove.rs` adds
+  `materialize_fresh_leaf` and leaf fallbacks in `instantiate_new_sym`; adds
+  unit test `summarizes_nested_symbolic_struct_effects` and prove fixture
+  `nested_struct_symbolic_summary` (4 proved, 1 failed, 2 unknown). Derived
+  counts: 190 compiler unit tests, 166 UI cases, 52 run cases, 66 oracle
+  cases, 38 trace cases, 184 prove cases, 32 wasm C exports.
+- **Canonical docs:** `docs/design.md` records nested fresh-shape leaf
+  materialization for summary templates; `docs/forward-design.md` updates
+  Epic 9 current state and S2/S4 staging; `docs/plan.md` adds the D189
+  milestone row and range; `docs/handover.md` updates current state, suite
+  version, proof-lite pitfalls, next-slice wording, and counts block;
+  `AGENTS.md` records the invariant/status; `README.md` updates the decision
+  range; `crates/devtool/tests/devtool.rs` updates count expectations.
+- **Verification (measured 2026-12-27):** `cargo fmt --all -- --check`,
+  `git diff --check`, `snake-dev audit`, `snake-dev counts --check`,
+  `snake-dev refresh --check`, `cargo test --workspace`, and
+  `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).

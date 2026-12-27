@@ -199,6 +199,21 @@ the handover counts block.
   targets, and swap/parallel targets are rejected. Keep protocol diagnostics
   and tests in sync; do not add custom-index place chains or value-returning
   setters without a new recorded decision and tests.
+- **Structural tuples (D204):** parenthesized structural tuple types
+  `(T1, T2, ...)` and tuple literals `(e1, e2, ...)` require at least two
+  elements with non-`None` value types and preserve left-to-right element
+  order; a tuple is `Copy` iff every element is `Copy`, and moves, clones,
+  and deterministic drops process elements left-to-right. Numeric field
+  access `value.0` requires a place base and participates in D038/D039/D042/
+  D043 place targets; numeric fields are not callable, non-numeric or
+  out-of-range fields are `E0003`, and single-expression parentheses remain
+  grouping. Tuples lower to structural MIR `RValue::TupleLit`, interpreter
+  `Value::Tuple`, and LLVM named aggregate `%T.T_<key>` types with
+  element-order drop/clone helpers; proof-lite evaluates tuple literal item
+  side effects and reports `unknown`, and ABI/const forms stay rejected. Do
+  not add tuple destructuring/patterns, tuple equality/ordering,
+  `print`/`len`, tuple `ref` elements, or tuple const/ABI/extern/export
+  forms without a new recorded decision and tests.
 - **Compound assignment (D039):** `target op= value` supports `+=`, `-=`,
   `*=`, `/=`, `%=` on locals and D038 place chains (`Int` all five, `Str`
   `+=` only). RHS is evaluated before target index expressions, target
@@ -594,7 +609,7 @@ the handover counts block.
   only after the language stabilizes.
 - **Generics, meta-programming, and acceleration status (D106, D107, D108,
   D109, D110, D111, D112, D113, D122, D123, D126, D127, D128, D129, D130,
-  D131, D132, D133, D134, D135, D136, D137, D138, D139, D140, D141, D142, D143, D144, D145, D146, D147, D148, D149, D150, D151, D152, D153, D154, D155, D156, D157, D158, D159, D160, D161, D162, D163, D164, D165, D166, D167, D168, D169, D170, D171, D172, D173, D174, D175, D176, D177, D178, D179, D180, D181, D182, D183, D184, D185, D186, D187, D188, D189, D190, D191, D192, D193, D194, D195, D196, D197, D198, D199, D200, D201, D202, D203):** built-in
+  D131, D132, D133, D134, D135, D136, D137, D138, D139, D140, D141, D142, D143, D144, D145, D146, D147, D148, D149, D150, D151, D152, D153, D154, D155, D156, D157, D158, D159, D160, D161, D162, D163, D164, D165, D166, D167, D168, D169, D170, D171, D172, D173, D174, D175, D176, D177, D178, D179, D180, D181, D182, D183, D184, D185, D186, D187, D188, D189, D190, D191, D192, D193, D194, D195, D196, D197, D198, D199, D200, D201, D202, D203, D204):** built-in
   `List[T]`/`Option[T]`/`Result[T, E]` generics, top-level generic functions
   and methods with monomorphization (D111/D122), explicit call-site type
   arguments (D123), user-declared generic structs/enums with concrete
@@ -648,8 +663,9 @@ the handover counts block.
   writes (D197), expression-call context propagation (D198),
   variable-divisor sign bounds (D199), nonlinear multiplication sign bounds
   (D200), small-dividend division/remainder identities (D201), and
-  nonzero-divisor remainder bounds (D202), and zero-dividend division/
-  remainder identities (D203) exist;
+  nonzero-divisor remainder bounds (D202), zero-dividend division/remainder
+  identities (D203), and structural tuple types/literals with numeric field
+  places (D204) exist;
   traits/bounds and generic ABI/export signatures remain future work ordered
   after named
   modules/separate compilation (D107; named module/visibility/stable symbols

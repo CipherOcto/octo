@@ -178,6 +178,7 @@ impl<'a> TypeDefs<'a> {
             Ty::Str | Ty::List(_) => false,
             Ty::Option(inner) => self.is_copy(inner),
             Ty::Result(ok, err) => self.is_copy(ok) && self.is_copy(err),
+            Ty::Tuple(elems) => elems.iter().all(|elem| self.is_copy(elem)),
             // A bare type parameter may be affine at instantiation; template
             // structural checks treat it conservatively as non-copy.
             Ty::Param(_) => false,
@@ -340,6 +341,8 @@ pub enum Ty {
     Result(Box<Ty>, Box<Ty>),
     /// Fixed-width SIMD vector `Vector[elem, lanes]` (D114).
     Vector(Box<Ty>, u32),
+    /// Structural tuple type with left-to-right element order (D204).
+    Tuple(Vec<Ty>),
     Struct(String),
     Enum(String),
     /// A user generic type application (`Box[Int]`, D126), valid only in
@@ -358,6 +361,7 @@ impl Ty {
             Ty::Param(_) => true,
             Ty::List(inner) | Ty::Option(inner) | Ty::Vector(inner, _) => inner.contains_param(),
             Ty::Result(ok, err) => ok.contains_param() || err.contains_param(),
+            Ty::Tuple(elems) => elems.iter().any(Ty::contains_param),
             Ty::Generic(_, args) => args.iter().any(Ty::contains_param),
             Ty::Int | Ty::Bool | Ty::Str | Ty::None | Ty::Struct(_) | Ty::Enum(_) => false,
         }
@@ -374,6 +378,9 @@ impl Ty {
                 Box::new(err.substitute(subst)),
             ),
             Ty::Vector(inner, lanes) => Ty::Vector(Box::new(inner.substitute(subst)), *lanes),
+            Ty::Tuple(elems) => {
+                Ty::Tuple(elems.iter().map(|elem| elem.substitute(subst)).collect())
+            }
             Ty::Generic(name, args) => Ty::Generic(
                 name.clone(),
                 args.iter().map(|arg| arg.substitute(subst)).collect(),
@@ -397,6 +404,15 @@ impl Ty {
                 format!("R{}_{}", ok.mangle_key(), err.mangle_key())
             }
             Ty::Vector(inner, lanes) => format!("V{}_{}", lanes, inner.mangle_key()),
+            Ty::Tuple(elems) => format!(
+                "T{}_{}",
+                elems.len(),
+                elems
+                    .iter()
+                    .map(Ty::mangle_key)
+                    .collect::<Vec<_>>()
+                    .join("$")
+            ),
             Ty::Struct(name) => format!("S{}_{name}", name.len()),
             Ty::Enum(name) => format!("E{}_{name}", name.len()),
             Ty::Generic(name, args) => format!(
@@ -422,6 +438,10 @@ impl Ty {
             Ty::Option(inner) => format!("Option[{}]", inner.display()),
             Ty::Result(ok, err) => format!("Result[{}, {}]", ok.display(), err.display()),
             Ty::Vector(inner, lanes) => format!("Vector[{}, {}]", inner.display(), lanes),
+            Ty::Tuple(elems) => format!(
+                "({})",
+                elems.iter().map(Ty::display).collect::<Vec<_>>().join(", ")
+            ),
             Ty::Generic(name, args) => format!(
                 "{}[{}]",
                 name,
@@ -666,6 +686,7 @@ pub enum ExprKind {
         index: Box<Expr>,
     },
     ListLit(Vec<Expr>),
+    TupleLit(Vec<Expr>),
     StructLit {
         struct_name: String,
         fields: Vec<Expr>,

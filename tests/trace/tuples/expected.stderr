@@ -1,0 +1,12 @@
+call main() | locals: (none)
+assign p = (2, true) | locals: p=(2, true)
+print 2
+assign p.0 = 5 | locals: p=(5, true)
+print true
+  call make(7) | locals: a=7
+  return (7, true) | locals: a=7
+assign q = (7, true) | locals: p=(5, true), q=(7, true)
+print 7
+assign s = ("a", 1) | locals: p=(5, true), q=(7, true), s=("a", 1)
+print "a"
+return | locals: p=(5, true), q=(7, true)

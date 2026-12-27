@@ -223,6 +223,9 @@ fn exposed_private_type(ty: &Ty, type_info: &HashMap<String, TypeInfo>) -> Optio
         Ty::Result(ok, err) => {
             exposed_private_type(ok, type_info).or_else(|| exposed_private_type(err, type_info))
         }
+        Ty::Tuple(elems) => elems
+            .iter()
+            .find_map(|elem| exposed_private_type(elem, type_info)),
         Ty::Generic(name, args) => type_info
             .get(name)
             .filter(|info| !info.public)
@@ -4265,7 +4268,85 @@ impl<'a> FnCtx<'a> {
                 self.resolve_list_index(base, base_hir, index, *span)
             }
             Expr::ListLit { items, span } => self.resolve_list_lit(items, *span, expected),
+            Expr::TupleLit { items, span } => self.resolve_tuple_lit(items, *span, expected),
         }
+    }
+
+    fn resolve_tuple_lit(
+        &mut self,
+        items: &[Expr],
+        span: Span,
+        expected: Option<&Ty>,
+    ) -> Option<hir::Expr> {
+        let expected_elems = match expected {
+            Some(Ty::Tuple(elems)) if elems.len() == items.len() => Some(elems.clone()),
+            Some(Ty::Tuple(elems)) => {
+                self.diags.push(
+                    Diagnostic::new(
+                        Code::Type,
+                        span,
+                        format!(
+                            "tuple literal has {} element(s), expected {}",
+                            items.len(),
+                            elems.len()
+                        ),
+                    )
+                    .with_hint("provide exactly one value per tuple element"),
+                );
+                None
+            }
+            _ => None,
+        };
+        let mut lowered = Vec::with_capacity(items.len());
+        let mut tys = Vec::with_capacity(items.len());
+        let mut ok = expected_elems.is_some() || !matches!(expected, Some(Ty::Tuple(_)));
+        for (index, item) in items.iter().enumerate() {
+            let expected_item = expected_elems.as_ref().map(|elems| &elems[index]);
+            let Some(expr) = self.resolve_expr(item, expected_item) else {
+                ok = false;
+                continue;
+            };
+            if expr.ty == Ty::None {
+                self.diags.push(
+                    Diagnostic::new(
+                        Code::Type,
+                        expr.span,
+                        "tuple elements cannot have type None",
+                    )
+                    .with_hint("use value elements"),
+                );
+                ok = false;
+                continue;
+            }
+            if let Some(elem_ty) = expected_item {
+                if expr.ty != *elem_ty {
+                    self.diags.push(
+                        Diagnostic::new(
+                            Code::Type,
+                            expr.span,
+                            format!(
+                                "tuple element has type `{}`, expected `{}`",
+                                expr.ty.display(),
+                                elem_ty.display()
+                            ),
+                        )
+                        .with_hint("tuple element types must match the annotation"),
+                    );
+                    ok = false;
+                    continue;
+                }
+            }
+            tys.push(expr.ty.clone());
+            lowered.push(expr);
+        }
+        if !ok || lowered.len() != items.len() {
+            return None;
+        }
+        Some(hir::Expr {
+            kind: hir::ExprKind::TupleLit(lowered),
+            ty: Ty::Tuple(tys),
+            span,
+        })
     }
 
     fn resolve_vector_lit(
@@ -4532,6 +4613,47 @@ impl<'a> FnCtx<'a> {
             return None;
         }
         let base_hir = self.resolve_expr(base, None)?;
+        if let Ty::Tuple(elems) = base_hir.ty.clone() {
+            let Some(index) = field.parse::<usize>().ok() else {
+                self.diags.push(
+                    Diagnostic::new(
+                        Code::Name,
+                        field_span,
+                        format!("tuple has no field `{field}`"),
+                    )
+                    .with_hint(format!(
+                        "tuple fields are numeric: `.0` through `.{}`",
+                        elems.len().saturating_sub(1)
+                    )),
+                );
+                return None;
+            };
+            let Some(field_ty) = elems.get(index).cloned() else {
+                self.diags.push(
+                    Diagnostic::new(
+                        Code::Name,
+                        field_span,
+                        format!(
+                            "tuple field `{index}` is out of range for `{}`",
+                            base_hir.ty.display()
+                        ),
+                    )
+                    .with_hint(format!(
+                        "valid tuple fields are `.0` through `.{}`",
+                        elems.len().saturating_sub(1)
+                    )),
+                );
+                return None;
+            };
+            return Some(hir::Expr {
+                kind: hir::ExprKind::Field {
+                    base: Box::new(base_hir),
+                    field: index,
+                },
+                ty: field_ty,
+                span,
+            });
+        }
         let (struct_name, field_args) = match &base_hir.ty {
             Ty::Struct(name) => (name.clone(), Vec::new()),
             Ty::Generic(name, args) if self.struct_names.contains(name) => {
@@ -9210,6 +9332,32 @@ fn resolve_type_ann(
                 Ty::Int
             }
         },
+        TypeAnnKind::Tuple { elems } => {
+            let mut resolved = Vec::with_capacity(elems.len());
+            for elem in elems {
+                let ty = resolve_type_ann(
+                    elem,
+                    false,
+                    struct_names,
+                    enum_names,
+                    type_arities,
+                    type_params,
+                    diags,
+                );
+                if ty == Ty::None {
+                    diags.push(
+                        Diagnostic::new(
+                            Code::Type,
+                            elem.span,
+                            "None cannot be a tuple element type",
+                        )
+                        .with_hint("use a value type"),
+                    );
+                }
+                resolved.push(ty);
+            }
+            Ty::Tuple(resolved)
+        }
         TypeAnnKind::Generic { name, args } => {
             let mut resolved = Vec::new();
             for arg in args {
@@ -9460,6 +9608,23 @@ fn check_type_cycles(
             | Ty::Param(_)
             | Ty::Vector(_, _)
             | Ty::List(_) => {}
+            Ty::Tuple(elems) => {
+                for elem in &elems {
+                    visit_ty(
+                        elem,
+                        &HashMap::new(),
+                        stack,
+                        done,
+                        reported,
+                        root,
+                        structs,
+                        enums,
+                        struct_spans,
+                        enum_spans,
+                        diags,
+                    );
+                }
+            }
             Ty::Option(inner) => visit_ty(
                 &inner,
                 &HashMap::new(),
@@ -9918,6 +10083,10 @@ fn format_ast_type_ann(ann: &TypeAnn) -> String {
         TypeAnnKind::Vector { elem, lanes } => {
             format!("Vector[{}, {lanes}]", format_ast_type_ann(elem))
         }
+        TypeAnnKind::Tuple { elems } => {
+            let elems: Vec<String> = elems.iter().map(format_ast_type_ann).collect();
+            format!("({})", elems.join(", "))
+        }
         TypeAnnKind::Ref { mutable, inner } => {
             if *mutable {
                 format!("mut ref {}", format_ast_type_ann(inner))
@@ -9999,6 +10168,10 @@ fn format_ast_expr(expr: &Expr, parent_prec: u8) -> String {
         Expr::ListLit { items, .. } => {
             let items: Vec<String> = items.iter().map(|item| format_ast_expr(item, 0)).collect();
             (format!("[{}]", items.join(", ")), 8)
+        }
+        Expr::TupleLit { items, .. } => {
+            let items: Vec<String> = items.iter().map(|item| format_ast_expr(item, 0)).collect();
+            (format!("({})", items.join(", ")), 8)
         }
     };
     if prec < parent_prec {
@@ -12403,7 +12576,9 @@ def secret() -> Int:
                     hir::ExprKind::Index { base, index, .. } => {
                         expr_calls(base) + expr_calls(index)
                     }
-                    hir::ExprKind::ListLit(items) => items.iter().map(expr_calls).sum(),
+                    hir::ExprKind::ListLit(items) | hir::ExprKind::TupleLit(items) => {
+                        items.iter().map(expr_calls).sum()
+                    }
                     hir::ExprKind::StructLit { fields, .. }
                     | hir::ExprKind::EnumLit { fields, .. } => fields.iter().map(expr_calls).sum(),
                     _ => 0,
@@ -12517,7 +12692,9 @@ def secret() -> Int:
                 hir::ExprKind::Binary { lhs, rhs, .. } => count_calls(lhs) + count_calls(rhs),
                 hir::ExprKind::Field { base, .. } => count_calls(base),
                 hir::ExprKind::Index { base, index, .. } => count_calls(base) + count_calls(index),
-                hir::ExprKind::ListLit(items) => items.iter().map(count_calls).sum(),
+                hir::ExprKind::ListLit(items) | hir::ExprKind::TupleLit(items) => {
+                    items.iter().map(count_calls).sum()
+                }
                 hir::ExprKind::StructLit { fields, .. } | hir::ExprKind::EnumLit { fields, .. } => {
                     fields.iter().map(count_calls).sum()
                 }
@@ -12539,7 +12716,9 @@ def secret() -> Int:
                 hir::ExprKind::Index { base, index, .. } => {
                     count_bool_binary(base) + count_bool_binary(index)
                 }
-                hir::ExprKind::ListLit(items) => items.iter().map(count_bool_binary).sum(),
+                hir::ExprKind::ListLit(items) | hir::ExprKind::TupleLit(items) => {
+                    items.iter().map(count_bool_binary).sum()
+                }
                 hir::ExprKind::StructLit { fields, .. } | hir::ExprKind::EnumLit { fields, .. } => {
                     fields.iter().map(count_bool_binary).sum()
                 }
@@ -12592,7 +12771,9 @@ def secret() -> Int:
                 hir::ExprKind::Index { base, index } => {
                     has_short_circuit(base) || has_short_circuit(index)
                 }
-                hir::ExprKind::ListLit(items) => items.iter().any(has_short_circuit),
+                hir::ExprKind::ListLit(items) | hir::ExprKind::TupleLit(items) => {
+                    items.iter().any(has_short_circuit)
+                }
                 hir::ExprKind::StructLit { fields, .. } | hir::ExprKind::EnumLit { fields, .. } => {
                     fields.iter().any(has_short_circuit)
                 }
@@ -12695,7 +12876,7 @@ def secret() -> Int:
                     let (b, bb) = count_expr(index);
                     (a + b, ab + bb)
                 }
-                hir::ExprKind::ListLit(items) => {
+                hir::ExprKind::ListLit(items) | hir::ExprKind::TupleLit(items) => {
                     let mut calls = 0;
                     let mut bools = 0;
                     for item in items {
@@ -12885,7 +13066,9 @@ def secret() -> Int:
                 hir::ExprKind::Index { base, index, .. } => {
                     count_reverse_in_expr(base) + count_reverse_in_expr(index)
                 }
-                hir::ExprKind::ListLit(items) => items.iter().map(count_reverse_in_expr).sum(),
+                hir::ExprKind::ListLit(items) | hir::ExprKind::TupleLit(items) => {
+                    items.iter().map(count_reverse_in_expr).sum()
+                }
                 hir::ExprKind::StructLit { fields, .. } | hir::ExprKind::EnumLit { fields, .. } => {
                     fields.iter().map(count_reverse_in_expr).sum()
                 }
@@ -13610,6 +13793,7 @@ def secret() -> Int:
                 Ty::List(inner) | Ty::Option(inner) | Ty::Vector(inner, _) => {
                     contains_template(inner)
                 }
+                Ty::Tuple(elems) => elems.iter().any(contains_template),
                 Ty::Result(ok, err) => contains_template(ok) || contains_template(err),
                 Ty::Int | Ty::Bool | Ty::Str | Ty::None | Ty::Struct(_) | Ty::Enum(_) => false,
             }
@@ -13746,6 +13930,58 @@ def secret() -> Int:
                 "struct A[T]:\n    b: B[List[T]]\n\nstruct B[U]:\n    a: A[U]\n\ndef main():\n    return\n",
                 Code::Type,
                 "recursive type `A` has infinite size",
+            ),
+        ];
+        for (source, code, message) in cases {
+            let diags = resolve_str(source).unwrap_err();
+            assert!(
+                diags
+                    .iter()
+                    .any(|diag| diag.code == code && diag.message.contains(message)),
+                "missing {code:?} containing `{message}` in {diags:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn resolves_tuple_types_literals_and_numeric_fields() {
+        let hir = resolve_str(
+            "def pair(a: Int, b: Str) -> (Int, Str):\n    return (a, b)\n\ndef main():\n    p: (Int, Str) = pair(1, \"x\" + \"\")\n    print(p.1)\n    p.0 = 4\n    c: (Int, Bool) = (2, True)\n    d = c\n    t: (Int, (Bool, Str)) = (5, (False, \"y\" + \"\"))\n    print(t.1.0)\n",
+        )
+        .unwrap();
+        let defs = hir.defs();
+        assert!(defs.is_copy(&Ty::Tuple(vec![Ty::Int, Ty::Bool])));
+        assert!(!defs.is_copy(&Ty::Tuple(vec![Ty::Int, Ty::Str])));
+        assert_eq!(hir.functions[0].ret_ty, Ty::Tuple(vec![Ty::Int, Ty::Str]));
+        let main = hir.functions.iter().find(|f| f.name == "main").unwrap();
+        assert!(
+            main.locals
+                .iter()
+                .any(|local| local.name == "p" && local.ty == Ty::Tuple(vec![Ty::Int, Ty::Str]))
+        );
+        assert!(main.locals.iter().any(|local| local.name == "t"
+            && local.ty == Ty::Tuple(vec![Ty::Int, Ty::Tuple(vec![Ty::Bool, Ty::Str]),])));
+
+        let cases: [(&str, Code, &str); 4] = [
+            (
+                "def main():\n    p: (Int, Str) = (1, \"x\" + \"\")\n    print(p.2)\n",
+                Code::Name,
+                "tuple field `2` is out of range",
+            ),
+            (
+                "def main():\n    p: (Int, Str) = (1, \"x\" + \"\")\n    print(p.name)\n",
+                Code::Name,
+                "tuple has no field `name`",
+            ),
+            (
+                "def main():\n    x: (Int, Bool) = (1, 2)\n",
+                Code::Type,
+                "tuple element has type `Int`, expected `Bool`",
+            ),
+            (
+                "def main():\n    x: (Int, Bool) = (1, True, 2)\n",
+                Code::Type,
+                "tuple literal has 3 element(s), expected 2",
             ),
         ];
         for (source, code, message) in cases {

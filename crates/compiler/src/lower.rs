@@ -435,6 +435,31 @@ impl<'a> Lowerer<'a> {
                 });
                 self.lowered_from_temp(temp, &ty)
             }
+            ExprKind::TupleLit(items) => {
+                let elem_tys = match &expr.ty {
+                    Ty::Tuple(elems) => elems.clone(),
+                    _ => Vec::new(),
+                };
+                let mut elems = Vec::with_capacity(items.len());
+                for (item, elem_ty) in items.iter().zip(elem_tys.iter()) {
+                    let lowered = self.lower_expr(item, out);
+                    if self.is_copy(elem_ty) {
+                        elems.push(Init::Copy(self.into_copy(lowered)));
+                    } else {
+                        elems.push(Init::Owned(self.into_owned(lowered)));
+                    }
+                }
+                let ty = expr.ty.clone();
+                let temp = self.scoped_temp(ty.clone(), span);
+                out.push(Stmt::Assign {
+                    local: temp,
+                    value: RValue::TupleLit {
+                        ty: ty.clone(),
+                        elems,
+                    },
+                });
+                self.lowered_from_temp(temp, &ty)
+            }
             ExprKind::StructLit {
                 struct_name,
                 fields,

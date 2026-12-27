@@ -189,6 +189,10 @@ pub enum TypeAnnKind {
         elem: Box<TypeAnn>,
         lanes: u32,
     },
+    /// Structural tuple type `(T1, T2, ...)` (D204).
+    Tuple {
+        elems: Vec<TypeAnn>,
+    },
     Ref {
         mutable: bool,
         inner: Box<TypeAnn>,
@@ -365,6 +369,11 @@ pub enum Expr {
         items: Vec<Expr>,
         span: Span,
     },
+    /// Structural tuple literal `(e1, e2, ...)` (D204).
+    TupleLit {
+        items: Vec<Expr>,
+        span: Span,
+    },
 }
 
 impl Expr {
@@ -380,7 +389,8 @@ impl Expr {
             Expr::MethodCall { span, .. }
             | Expr::Field { span, .. }
             | Expr::Index { span, .. }
-            | Expr::ListLit { span, .. } => *span,
+            | Expr::ListLit { span, .. }
+            | Expr::TupleLit { span, .. } => *span,
         }
     }
 

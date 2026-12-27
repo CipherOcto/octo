@@ -323,6 +323,10 @@ fn outline_type(ty: &TypeAnn) -> String {
         TypeAnnKind::Vector { elem, lanes } => {
             format!("Vector[{}, {lanes}]", outline_type(elem))
         }
+        TypeAnnKind::Tuple { elems } => {
+            let elems: Vec<String> = elems.iter().map(outline_type).collect();
+            format!("({})", elems.join(", "))
+        }
         TypeAnnKind::Ref { mutable, inner } => {
             if *mutable {
                 format!("mut ref {}", outline_type(inner))
@@ -442,6 +446,13 @@ fn outline_expr_prec(expr: &Expr, min_prec: u8) -> String {
                 .map(|item| outline_expr_prec(item, 0))
                 .collect();
             format!("[{}]", items.join(", "))
+        }
+        Expr::TupleLit { items, .. } => {
+            let items: Vec<String> = items
+                .iter()
+                .map(|item| outline_expr_prec(item, 0))
+                .collect();
+            format!("({})", items.join(", "))
         }
     }
 }

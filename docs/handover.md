@@ -80,8 +80,9 @@ propagation (D193), and compatible constant and symbolic list-write composition
 transfer (D196), caller-context summary writes (D197), expression-call
 context propagation (D198), variable-divisor sign bounds (D199), nonlinear
 multiplication sign bounds (D200), small-dividend division/remainder
-identities (D201), nonzero-divisor remainder bounds (D202), and zero-dividend
-division/remainder identities (D203).
+identities (D201), nonzero-divisor remainder bounds (D202), zero-dividend
+division/remainder identities (D203), and structural tuple types/literals with
+numeric field places (D204).
 
 The canonical pipeline is:
 
@@ -95,7 +96,7 @@ source(s) + imports/prelude (+ extern "C" declarations / export "C" defs)
 typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
 ```
 
-Measured on the current host (2026-12-27, current D203 suite):
+Measured on the current host (2026-12-27, current D204 suite):
 `cargo test --workspace` passes, `cargo fmt --all -- --check` is clean,
 `snake-dev audit`, `counts --check`, and `refresh --check` are clean, and the
 Clang matrix is green on Clang 19.1.7, 20.1.8, and 23.1.9 (see
@@ -115,11 +116,11 @@ the block by hand. `snake-dev audit` fails when it is stale.
 <!-- snake-dev counts begin -->
 | fact | count |
 |---|---|
-| compiler unit tests | 204 |
-| UI cases | 166 |
-| run cases | 52 |
-| oracle cases | 66 |
-| trace cases | 38 |
+| compiler unit tests | 206 |
+| UI cases | 169 |
+| run cases | 53 |
+| oracle cases | 67 |
+| trace cases | 39 |
 | prove cases | 198 |
 | wasm C exports | 32 |
 <!-- snake-dev counts end -->
@@ -146,6 +147,14 @@ are recorded in `docs/benchmarks.md`; matrix details are in
   after inspecting diffs; add new snapshots as fixtures under `tests/ui/`.
   Contract checks add `check_ok`/`check_fail` blocks and `.trap.N` strings
   before arithmetic traps in emission order.
+- **Tuples (D204):** tuple values are structural aggregates with
+  left-to-right fields; `Copy` iff all elements are `Copy`, and generated
+  LLVM drop/clone helpers process elements left-to-right. Numeric fields
+  (`tuple.0`) are places and reuse D038/D039/D042/D043 place lowering; tuple
+  patterns/destructuring, tuple equality/ordering, `print`/`len`, tuple `ref`
+  elements, and tuple const/ABI/extern/export forms remain rejected. Tuple
+  literals evaluate item side effects in proof-lite and then report `unknown`;
+  keep tuple IR keys/helpers deterministic if extending the slice.
 - **Runtime embedding:** both runtime archives are compiled by
   `crates/compiler/build.rs` and embedded with `include_bytes!`; do not turn
   `snake-runtime` into a normal Cargo dependency (test builds unwind and use
@@ -980,15 +989,16 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
 
 ## Immediate next slice
 
-D203 is the latest recorded slice; no further implementation slice is active.
-Choose the next slice from the forward roadmap in `docs/plan.md`, using the
-researched staging and acceptance criteria in `docs/forward-design.md` as
-design input (for example remaining proof-lite enum/discriminant,
-loop-invariant, symbolic-list-write, or interface-backed summaries,
-tuples/destructuring in Epic 8 S3, or another gated epic), record a new
-decision (D204+) covering syntax/semantics,
-tests, and measurements before implementation, then update the affected
-canonical documents and run the full gate. Keep deferred
+D204 is the latest recorded slice (structural tuples and numeric field
+access); no further implementation slice is active. Choose the next slice
+from the forward roadmap in `docs/plan.md`, using the researched staging and
+acceptance criteria in `docs/forward-design.md` as design input (for example
+remaining tuple destructuring/pattern slices in Epic 8 S3, remaining
+proof-lite enum/discriminant, loop-invariant, symbolic-list-write, or
+interface-backed summaries, or another gated epic), record a new decision
+(D205+) covering syntax/semantics, tests, and measurements before
+implementation, then update the affected canonical documents and run the full
+gate. Keep deferred
 lists and per-decision rationale in `docs/plan.md` and `docs/decisions.md`; do
 not expand this handover into a milestone archive.
 

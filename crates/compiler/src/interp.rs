@@ -24,6 +24,8 @@ pub enum Value {
     Bool(bool),
     Str(String),
     List(Vec<Value>),
+    /// Structural tuple value (D204).
+    Tuple(Vec<Value>),
     Struct {
         name: String,
         fields: Vec<Value>,
@@ -56,6 +58,10 @@ impl Value {
             Value::List(items) => {
                 let parts: Vec<String> = items.iter().map(|v| v.display_trace(defs)).collect();
                 format!("[{}]", parts.join(", "))
+            }
+            Value::Tuple(items) => {
+                let parts: Vec<String> = items.iter().map(|v| v.display_trace(defs)).collect();
+                format!("({})", parts.join(", "))
             }
             Value::Struct { name, fields } => {
                 let parts: Vec<String> = fields.iter().map(|v| v.display_trace(defs)).collect();
@@ -274,6 +280,7 @@ impl<'a> Interpreter<'a> {
                         .and_then(|def| def.fields.get(*field))
                         .map(|f| f.name.clone())
                         .unwrap_or_else(|| format!("?{field}")),
+                    Ty::Tuple(_) => field.to_string(),
                     _ => format!("?{field}"),
                 };
                 format!("{base_text}.{field_name}")
@@ -328,6 +335,10 @@ impl<'a> Interpreter<'a> {
                 let mut inner = |base_value: &mut Value| -> Result<(), Trap> {
                     match base_value {
                         Value::Struct { fields, .. } => match fields.get_mut(field) {
+                            Some(value) => f(value),
+                            None => Ok(()),
+                        },
+                        Value::Tuple(items) => match items.get_mut(field) {
                             Some(value) => f(value),
                             None => Ok(()),
                         },
@@ -765,6 +776,7 @@ impl<'a> Interpreter<'a> {
                     Value::Struct { fields, .. } => {
                         Ok(fields.get(*field).cloned().unwrap_or(Value::None))
                     }
+                    Value::Tuple(items) => Ok(items.get(*field).cloned().unwrap_or(Value::None)),
                     other => Ok(other),
                 }
             }
@@ -1233,6 +1245,13 @@ impl<'a> Interpreter<'a> {
                 }
                 Ok(Value::List(items))
             }
+            RValue::TupleLit { elems, .. } => {
+                let mut items = Vec::with_capacity(elems.len());
+                for init in elems {
+                    items.push(self.eval_init(init, env)?);
+                }
+                Ok(Value::Tuple(items))
+            }
             RValue::StructLit {
                 struct_name,
                 fields,
@@ -1267,6 +1286,7 @@ impl<'a> Interpreter<'a> {
                     Value::Struct { fields, .. } => {
                         Ok(fields.get(*field).cloned().unwrap_or(Value::None))
                     }
+                    Value::Tuple(items) => Ok(items.get(*field).cloned().unwrap_or(Value::None)),
                     other => Ok(other),
                 }
             }

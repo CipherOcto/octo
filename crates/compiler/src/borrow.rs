@@ -683,7 +683,7 @@ impl Checker<'_> {
                     );
                 }
             }
-            ExprKind::ListLit(items) => {
+            ExprKind::ListLit(items) | ExprKind::TupleLit(items) => {
                 for item in items {
                     let moving = !self.defs.is_copy(&item.ty);
                     self.check_expr(item, state, moving);

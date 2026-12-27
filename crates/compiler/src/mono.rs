@@ -36,6 +36,12 @@ pub(crate) fn unify_pattern(
         (Ty::List(pattern), Ty::List(actual)) | (Ty::Option(pattern), Ty::Option(actual)) => {
             unify_pattern(pattern, actual, subst)
         }
+        (Ty::Tuple(pattern), Ty::Tuple(actual)) if pattern.len() == actual.len() => {
+            for (pattern_elem, actual_elem) in pattern.iter().zip(actual) {
+                unify_pattern(pattern_elem, actual_elem, subst)?;
+            }
+            Ok(())
+        }
         (Ty::Result(pattern_ok, pattern_err), Ty::Result(actual_ok, actual_err)) => {
             unify_pattern(pattern_ok, actual_ok, subst)?;
             unify_pattern(pattern_err, actual_err, subst)
@@ -83,6 +89,12 @@ fn unify_instantiated(
         }
         (Ty::List(pattern), Ty::List(actual)) | (Ty::Option(pattern), Ty::Option(actual)) => {
             unify_instantiated(pattern, actual, subst, type_names)
+        }
+        (Ty::Tuple(pattern), Ty::Tuple(actual)) if pattern.len() == actual.len() => {
+            for (pattern_elem, actual_elem) in pattern.iter().zip(actual) {
+                unify_instantiated(pattern_elem, actual_elem, subst, type_names)?;
+            }
+            Ok(())
         }
         (Ty::Result(pattern_ok, pattern_err), Ty::Result(actual_ok, actual_err)) => {
             unify_instantiated(pattern_ok, actual_ok, subst, type_names)?;
@@ -715,6 +727,13 @@ impl Mono {
                 }
                 hir::ExprKind::ListLit(new_items)
             }
+            hir::ExprKind::TupleLit(items) => {
+                let mut new_items = Vec::with_capacity(items.len());
+                for item in items {
+                    new_items.push(self.rewrite_expr(item, subst, depth)?);
+                }
+                hir::ExprKind::TupleLit(new_items)
+            }
             hir::ExprKind::StructLit {
                 struct_name,
                 fields,
@@ -972,6 +991,13 @@ impl Mono {
                 Box::new(self.translate_ty(inner, span)?),
                 *lanes,
             )),
+            Ty::Tuple(elems) => {
+                let mut translated = Vec::with_capacity(elems.len());
+                for elem in elems {
+                    translated.push(self.translate_ty(elem, span)?);
+                }
+                Ok(Ty::Tuple(translated))
+            }
             other => Ok(other.clone()),
         }
     }

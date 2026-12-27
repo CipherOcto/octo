@@ -651,6 +651,7 @@ fn collect_rvalue_traps(value: &RValue, traps: &mut Vec<Trap>) {
         | RValue::Print { .. }
         | RValue::Len { .. }
         | RValue::ListLit { .. }
+        | RValue::TupleLit { .. }
         | RValue::StructLit { .. }
         | RValue::EnumLit { .. }
         | RValue::VectorLit { .. }

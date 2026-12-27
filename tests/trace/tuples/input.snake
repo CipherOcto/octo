@@ -1,0 +1,12 @@
+def make(a: Int) -> (Int, Bool):
+    return (a, a > 0)
+
+def main():
+    p: (Int, Bool) = (2, True)
+    print(p.0)
+    p.0 = 5
+    print(p.1)
+    q = make(7)
+    print(q.0)
+    s: (Str, Int) = ("a" + "", 1)
+    print(s.0)

@@ -1,0 +1,23 @@
+def make(a: Int, b: Str) -> (Int, Str):
+    return (a, b)
+
+def main():
+    a: (Str, Int) = ("hello" + "", 9)
+    b = a.clone()
+    print(b.0)
+    print(b.1)
+    print(a.0)
+    a.0 = "bye" + ""
+    print(a.0)
+    print(a.1)
+    p = make(3, "k" + "")
+    print(p.0)
+    print(p.1)
+    xs: ((Str, Int), Bool) = (("nested" + "", 1), True)
+    print(xs.0.0)
+    print(xs.0.1)
+    print(xs.1)
+    c: (Int, Bool) = (4, False)
+    d = c
+    print(d.0)
+    print(d.1)

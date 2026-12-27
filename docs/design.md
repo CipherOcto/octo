@@ -267,9 +267,9 @@ def main():
   assignment (D043) accepts `p1, p2, ... = e1, e2, ...` on existing locals and
   place chains; all RHS expressions are evaluated first into hidden temps,
   then target indices are evaluated left-to-right, then stores run
-  left-to-right with ordinary drop/move semantics. Tuple/pattern
-  destructuring, closures, traits, and dynamic dispatch are deferred beyond
-  M3.
+  left-to-right with ordinary drop/move semantics. Structural tuple values and
+  numeric field places exist (D204), while tuple/pattern destructuring,
+  closures, traits, and dynamic dispatch are deferred beyond M3.
 - Custom indexing (D128): for user struct/enum values with no built-in
   List/Vector rule, `value[index]` desugars to the ordinary instance method
   call `value.op_index_get(index)` (2 parameters, non-`None` return, receiver
@@ -348,6 +348,18 @@ def main():
   generic exports/`main`/externs, and generic ABI signatures remain deferred;
   current status and forward-engineering guardrails are recorded in
   D106/D107/D126/D127, and the post-M4 order is in D107.
+- Structural tuples (D204): parenthesized `(T1, T2, ...)` tuple types with at
+  least two elements and left-to-right element order; tuple literals
+  `(e1, e2, ...)` require a non-`None` value type per element and may nest.
+  Tuples are `Copy` iff every element is `Copy`; moves, clones, and
+  deterministic drops process elements left-to-right. Numeric field access
+  `value.0` requires a place base (local, field, list element, or reference
+  root) and participates in D038/D039/D042/D043 place targets; non-numeric or
+  out-of-range fields are `E0003`, numeric fields are not callable, and
+  single-expression parentheses remain grouping while one-element tuples are
+  syntax errors. `.clone()` clones affine elements; tuple destructuring and
+  patterns, equality/ordering, `print`/`len`, tuple `ref` elements, and
+  tuple const/ABI/extern/export forms remain deferred.
 - Fixed-width SIMD vectors (D114): `Vector[T, N]` with element type `Int` or
   `Bool` and literal lane count `1 <= N <= 16` (invalid element types/lane
   counts are `E0004`). Vectors are `Copy` inline values, usable in locals,
@@ -1576,7 +1588,8 @@ path in trap strings) and snapshotted exactly.
   overloadable built-in types, reverse unary operator methods,
   vector-lane targets for overloaded compound operators,
   tuple/pattern destructuring, and custom-index projections or
-  compound/swap/parallel targets. Language-level floats,
+  compound/swap/parallel targets (D204 implements bounded structural tuples
+  and numeric field access without destructuring). Language-level floats,
   tensors, threads/parallel runtime APIs beyond D115's structured
   `parallel_map`, shared mutable state/atomics, and GPU/AI features remain out
   of scope for the prototype; D112 establishes a staged acceleration direction

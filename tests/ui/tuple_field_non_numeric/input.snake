@@ -1,0 +1,3 @@
+def main():
+    p: (Int, Str) = (1, "x" + "")
+    print(p.name)

@@ -1,0 +1,20 @@
+def make(a: Int, b: Str) -> (Int, Str):
+    return (a, b)
+
+def main():
+    p: (Int, Str) = (1, "hi" + "")
+    print(p.0)
+    print(p.1)
+    q = make(2, "yo" + "")
+    print(q.0)
+    print(q.1)
+    q.0 = 7
+    print(q.0)
+    c: (Int, Bool) = (3, True)
+    d = c
+    print(d.0)
+    print(c.1)
+    nested: ((Int, Bool), Str) = ((1, True), "x" + "")
+    print(nested.0.0)
+    print(nested.0.1)
+    print(nested.1)

@@ -690,6 +690,11 @@ fn collect_ty(ty: &Ty, defs: TypeDefs<'_>, set: &mut HashSet<Ty>) {
             collect_ty(ok, defs, set);
             collect_ty(err, defs, set);
         }
+        Ty::Tuple(elems) => {
+            for elem in elems {
+                collect_ty(elem, defs, set);
+            }
+        }
         Ty::Struct(name) => {
             if let Some(def) = defs.struct_def(name) {
                 for field in &def.fields {
@@ -735,6 +740,7 @@ fn order_type(
         Ty::Param(name) => unreachable!("type parameter `{name}` escaped monomorphization"),
         Ty::Option(inner) => vec![(**inner).clone()],
         Ty::Result(ok, err) => vec![(**ok).clone(), (**err).clone()],
+        Ty::Tuple(elems) => elems.clone(),
         Ty::Struct(name) => defs
             .struct_def(name)
             .map(|d| d.fields.iter().map(|f| f.ty.clone()).collect())
@@ -808,6 +814,10 @@ fn emit_type_defs(registry: &Registry, defs: TypeDefs<'_>, out: &mut Vec<NamedTy
                         Type::named(format!("%T.P_{key}_1")),
                     ]),
                 ));
+            }
+            Ty::Tuple(elems) => {
+                let fields = elems.iter().map(snake_type).collect::<Vec<_>>();
+                out.push(NamedType::new(llvm_ty_name(ty), Type::Struct(fields)));
             }
             Ty::Struct(name) => {
                 let fields = defs
@@ -1040,6 +1050,27 @@ fn emit_drop_helper(ty: &Ty, defs: TypeDefs<'_>, internal: bool) -> ir::Function
                 ));
                 b.ins(ir::Instruction::ret(ir::Type::Void, None));
             }
+        }
+        Ty::Tuple(elems) => {
+            for (index, field_ty) in elems.iter().enumerate() {
+                if !defs.is_copy(field_ty) {
+                    let field_ll = snake_type(field_ty);
+                    let fv = b.temp();
+                    b.ins(ir::Instruction::extract_value(
+                        fv.clone(),
+                        ty_ll.clone(),
+                        Value::local("%v"),
+                        index as u32,
+                    ));
+                    b.ins(ir::Instruction::call(
+                        None,
+                        ir::RetType::plain(ir::Type::Void),
+                        Value::global(format!("@snake_drop_{}", ty_key(field_ty))),
+                        vec![ir::CallArg::new(field_ll, fv)],
+                    ));
+                }
+            }
+            b.ins(ir::Instruction::ret(ir::Type::Void, None));
         }
         Ty::Struct(name) => {
             if let Some(def) = defs.struct_def(name) {
@@ -1332,14 +1363,18 @@ fn emit_clone_helper(ty: &Ty, defs: TypeDefs<'_>, internal: bool) -> ir::Functio
             ));
             b.ins(ir::Instruction::ret(ty_ll.clone(), Some(Value::from(r1))));
         }
-        Ty::Struct(name) => {
-            let fields = defs
-                .struct_def(name)
-                .map(|d| d.fields.clone())
-                .unwrap_or_default();
+        Ty::Struct(_) | Ty::Tuple(_) => {
+            let fields: Vec<Ty> = match ty {
+                Ty::Struct(name) => defs
+                    .struct_def(name)
+                    .map(|d| d.fields.iter().map(|f| f.ty.clone()).collect())
+                    .unwrap_or_default(),
+                Ty::Tuple(elems) => elems.clone(),
+                _ => unreachable!(),
+            };
             let mut current: Option<String> = None;
-            for (index, field) in fields.iter().enumerate() {
-                let field_ll = snake_type(&field.ty);
+            for (index, field_ty) in fields.iter().enumerate() {
+                let field_ll = snake_type(field_ty);
                 let fv = b.temp();
                 b.ins(ir::Instruction::extract_value(
                     fv.clone(),
@@ -1347,14 +1382,14 @@ fn emit_clone_helper(ty: &Ty, defs: TypeDefs<'_>, internal: bool) -> ir::Functio
                     Value::local("%v"),
                     index as u32,
                 ));
-                let cloned = if defs.is_copy(&field.ty) {
+                let cloned = if defs.is_copy(field_ty) {
                     fv
                 } else {
                     let c = b.temp();
                     b.ins(ir::Instruction::call(
                         Some(c.clone()),
                         ir::RetType::plain(field_ll.clone()),
-                        Value::global(format!("@snake_clone_{}", ty_key(&field.ty))),
+                        Value::global(format!("@snake_clone_{}", ty_key(field_ty))),
                         vec![ir::CallArg::new(field_ll.clone(), fv)],
                     ));
                     c
@@ -1531,6 +1566,11 @@ fn ty_key(ty: &Ty) -> String {
         Ty::Option(inner) => format!("O_{}", ty_key(inner)),
         Ty::Result(ok, err) => format!("R_{}_{}", ty_key(ok), ty_key(err)),
         Ty::Vector(inner, lanes) => format!("V{lanes}_{}", ty_key(inner)),
+        Ty::Tuple(elems) => format!(
+            "T_{}_{}",
+            elems.len(),
+            elems.iter().map(ty_key).collect::<Vec<_>>().join("__")
+        ),
         Ty::Struct(name) => format!("S_{name}"),
         Ty::Enum(name) => format!("E_{name}"),
         Ty::Generic(name, _) => unreachable!("generic type `{name}` escaped monomorphization"),
@@ -1563,6 +1603,10 @@ fn llvm_ty_name(ty: &Ty) -> String {
                 _ => unreachable!("resolver restricts vector element types"),
             };
             format!("<{lanes} x {elem}>")
+        }
+        Ty::Tuple(_) => {
+            let key = ty_key(ty);
+            format!("%T.T_{}", key.strip_prefix("T_").unwrap_or(&key))
         }
         Ty::Struct(name) => format!("%T.S_{name}"),
         Ty::Enum(name) => format!("%T.E_{name}"),
@@ -5706,6 +5750,7 @@ impl Codegen<'_> {
             RValue::ListLit { elem_ty, elems } => {
                 Some(self.emit_list_lit(elem_ty, elems, function))
             }
+            RValue::TupleLit { ty, elems } => Some(self.emit_tuple_lit(ty, elems, function)),
             RValue::StructLit {
                 struct_name,
                 fields,
@@ -6354,6 +6399,37 @@ impl Codegen<'_> {
         }
     }
 
+    fn emit_tuple_lit(&mut self, ty: &Ty, elems: &[Init], function: &mir::Function) -> Val {
+        let elem_tys = match ty {
+            Ty::Tuple(elems) => elems.clone(),
+            _ => Vec::new(),
+        };
+        let ll = llvm_ty(ty);
+        let mut current: Option<String> = None;
+        for (index, (init, elem_ty)) in elems.iter().zip(elem_tys.iter()).enumerate() {
+            let value = self.emit_init(init, elem_ty, function);
+            let elem_ll = llvm_ty(elem_ty);
+            let next = self.new_temp();
+            let aggregate = current
+                .clone()
+                .map(Value::from)
+                .unwrap_or(Value::from("undef"));
+            self.ins(Instruction::insert_value(
+                next.clone(),
+                Type::from(ll.clone()),
+                aggregate,
+                Type::from(elem_ll.clone()),
+                Value::from(value.value.clone()),
+                index as u32,
+            ));
+            current = Some(next);
+        }
+        Val {
+            ty: ty.clone(),
+            value: current.unwrap_or_else(|| "undef".to_string()),
+        }
+    }
+
     fn emit_struct_lit(
         &mut self,
         struct_name: &str,
@@ -6731,6 +6807,7 @@ impl Codegen<'_> {
                         .and_then(|d| d.fields.get(*field))
                         .map(|f| f.ty.clone())
                         .unwrap_or(Ty::Int),
+                    Ty::Tuple(elems) => elems.get(*field).cloned().unwrap_or(Ty::Int),
                     _ => Ty::Int,
                 };
                 let temp = self.new_temp();
@@ -7362,6 +7439,9 @@ mod tests {
             ty_key(&Ty::Result(Box::new(Ty::Int), Box::new(Ty::Str))),
             "R_Int_Str"
         );
+        let tuple = Ty::Tuple(vec![Ty::Int, Ty::Str]);
+        assert_eq!(ty_key(&tuple), "T_2_Int__Str");
+        assert_eq!(llvm_ty_name(&tuple), "%T.T_2_Int__Str");
     }
 
     #[test]

@@ -9583,3 +9583,61 @@ Solution implemented in the driver/compiler:
   `git diff --check`, `snake-dev audit`, `snake-dev counts --check`,
   `snake-dev refresh --check`, `cargo test --workspace`, and
   `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).
+
+## D204 — Structural tuples and numeric field access — 2026-12-27 — accepted
+
+- **Slice scope:** Epic 8 S3 first bounded tuple slice. Adds structural tuple
+  types `(T1, T2, ...)` with at least two elements, parenthesized tuple
+  literals `(e1, e2, ...)`, numeric field reads/writes `tuple.0`, and
+  whole-value copy/move/clone/drop behavior. Tuple fields participate in D038
+  place assignment chains, D039 compound targets, D042 swaps, and D043
+  parallel targets through the existing place path. Parenthesized
+  destructuring, tuple function/parameter patterns, match patterns and
+  exhaustiveness, tuple equality/ordering operators, tuple `print`/`len`,
+  tuple `ref` elements, tuple const/ABI/extern/export forms, and tuple generic
+  pattern syntax remain deferred. No CLI, report-format, or existing snapshot
+  change beyond new cases.
+- **Semantics and ownership:** tuple types preserve left-to-right element
+  order and identity; literals require at least two elements, non-`None`
+  element types, and exact element types when an expected tuple annotation is
+  present. A tuple is `Copy` iff every element is `Copy`; moves, clones, and
+  deterministic drops process elements left-to-right. Numeric field access
+  requires a place base, parses nonnegative literal indices after `.`, cannot
+  be called, and reports non-numeric or out-of-range fields as `E0003`.
+  Single-expression parentheses remain grouping and one-element tuple literals
+  or types are syntax errors. `.clone()` clones affine elements in order;
+  tuple values remain outside built-in operators and proof-lite's modeled
+  fragment (tuple literals evaluate item side effects and report `unknown`).
+- **Implementation:** `ast.rs` adds `TypeAnnKind::Tuple` and `Expr::TupleLit`;
+  `parser.rs` parses tuple types/literals and numeric postfix fields while
+  preserving D042/D043 unparenthesized forms; `hir.rs` adds `Ty::Tuple` and
+  `ExprKind::TupleLit` with copy/mangle/display/substitution support;
+  `resolve.rs` resolves tuple annotations/literals, numeric field places,
+  diagnostics, cycle/exposure/private checks, and formatter rendering;
+  `mono.rs` rewrites/unifies/translates tuples; `borrow.rs` checks elements
+  left-to-right; `mir.rs`/`lower.rs` add `RValue::TupleLit` with ordered
+  element initializers and scoped drop temps; `interp.rs` adds
+  `Value::Tuple`, trace rendering, field places, and literal evaluation;
+  `llvm_ir.rs` emits structural `%T.T_<key>` aggregates with deterministic
+  keys, element-order drop/clone helpers, literal insertion, and field
+  extraction/GEP places; `prove.rs` and `cfg.rs` handle the new form
+  conservatively; `crates/devtool/src/lib.rs` renders tuple outline syntax.
+- **Tests:** parser unit test `parses_tuple_types_literals_and_numeric_fields`;
+  resolver unit test `resolves_tuple_types_literals_and_numeric_fields` and
+  diagnostics; LLVM type-key unit assertions; fixtures `tests/run/tuples`,
+  `tests/oracle/tuples`, `tests/trace/tuples`,
+  `tests/ui/tuple_field_out_of_range`, `tests/ui/tuple_field_non_numeric`,
+  and `tests/ui/ir_tuple`. Derived counts: 206 compiler unit tests, 169 UI
+  cases, 53 run cases, 67 oracle cases, 39 trace cases, 198 prove cases, 32
+  wasm C exports.
+- **Canonical docs:** `docs/design.md` records tuple semantics and non-goals;
+  `docs/forward-design.md` updates Epic 8 current state, S3 staging, and open
+  questions; `docs/plan.md` adds the D204 milestone row and range;
+  `docs/handover.md` updates current state, suite version, pitfalls,
+  next-slice wording, and counts block; `AGENTS.md` records the
+  invariant/status; `README.md` updates the decision range;
+  `crates/devtool/tests/devtool.rs` updates count expectations.
+- **Verification (measured 2026-12-27):** `cargo fmt --all -- --check`,
+  `git diff --check`, `snake-dev audit`, `snake-dev counts --check`,
+  `snake-dev refresh --check`, `cargo test --workspace`, and
+  `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).

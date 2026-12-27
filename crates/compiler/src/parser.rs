@@ -819,6 +819,37 @@ impl<'a> Parser<'a> {
                 });
             }
         }
+        if self.at(&TokenKind::LParen) {
+            let tuple_span = self.bump().span;
+            let first = self.parse_type()?;
+            if !self.at(&TokenKind::Comma) {
+                self.expect_kind(TokenKind::RParen, "`)` after parenthesized type")
+                    .map_err(|d| d.with_hint("write a tuple type `(Int, Bool)`"))?;
+                return Ok(first);
+            }
+            let mut elems = vec![first];
+            while self.at(&TokenKind::Comma) {
+                self.bump();
+                if self.at(&TokenKind::RParen) {
+                    break;
+                }
+                elems.push(self.parse_type()?);
+            }
+            self.expect_kind(TokenKind::RParen, "`)` to close tuple type")
+                .map_err(|d| d.with_hint("separate tuple element types with `,`"))?;
+            if elems.len() < 2 {
+                return Err(Diagnostic::new(
+                    Code::Syntax,
+                    tuple_span,
+                    "tuple type requires at least two element types",
+                )
+                .with_hint("write `(Int, Bool)` or use the single type directly"));
+            }
+            return Ok(TypeAnn {
+                kind: TypeAnnKind::Tuple { elems },
+                span: tuple_span,
+            });
+        }
         let (name, name_span) = self
             .expect_ident("type")
             .map_err(|d| d.with_hint("expected a type such as `Int`, `Str`, or `List[Int]`"))?;
@@ -1421,9 +1452,38 @@ impl<'a> Parser<'a> {
         loop {
             if self.at(&TokenKind::Dot) {
                 self.bump();
-                let (member, member_span) = self
-                    .expect_ident("field or method name after `.`")
-                    .map_err(|d| d.with_hint("write `value.field` or `value.clone()`"))?;
+                let (member, member_span, numeric) = match &self.peek().kind {
+                    TokenKind::Int(value) if *value >= 0 => {
+                        let value = *value;
+                        let span = self.bump().span;
+                        (value.to_string(), span, true)
+                    }
+                    _ => {
+                        let (name, span) = self
+                            .expect_ident("field or method name after `.`")
+                            .map_err(|d| {
+                                d.with_hint("write `value.field`, `value.clone()`, or `tuple.0`")
+                            })?;
+                        (name, span, false)
+                    }
+                };
+                if numeric {
+                    if self.at(&TokenKind::LParen) {
+                        return Err(Diagnostic::new(
+                            Code::Syntax,
+                            member_span,
+                            format!("tuple field `{member}` is not callable"),
+                        )
+                        .with_hint("tuple fields are accessed with `tuple.0`, not called"));
+                    }
+                    expr = Expr::Field {
+                        base: Box::new(expr),
+                        field: member,
+                        field_span: member_span,
+                        span: member_span,
+                    };
+                    continue;
+                }
                 if self.at(&TokenKind::LParen) {
                     let args = self.parse_call_args()?;
                     expr = Expr::MethodCall {
@@ -1538,15 +1598,40 @@ impl<'a> Parser<'a> {
                 Ok(Expr::ListLit { items, span })
             }
             TokenKind::LParen => {
-                self.bump();
-                let expr = self.parse_expr()?;
+                let span = self.bump().span;
+                let first = self.parse_expr()?;
+                if self.at(&TokenKind::Comma) {
+                    let mut items = vec![first];
+                    while self.at(&TokenKind::Comma) {
+                        self.bump();
+                        if self.at(&TokenKind::RParen) {
+                            break;
+                        }
+                        items.push(self.parse_expr()?);
+                    }
+                    if !self.at(&TokenKind::RParen) {
+                        return Err(self
+                            .unexpected("`)` to close tuple literal")
+                            .with_hint("separate tuple items with `,`"));
+                    }
+                    self.bump();
+                    if items.len() < 2 {
+                        return Err(Diagnostic::new(
+                            Code::Syntax,
+                            span,
+                            "tuple literal requires at least two elements",
+                        )
+                        .with_hint("write `(a, b)` or use the single expression directly"));
+                    }
+                    return Ok(Expr::TupleLit { items, span });
+                }
                 if !self.at(&TokenKind::RParen) {
                     return Err(self
                         .unexpected("`)` to close parenthesized expression")
                         .with_hint("add `)`"));
                 }
                 self.bump();
-                Ok(expr)
+                Ok(first)
             }
             _ => Err(self.unexpected("expression")),
         }
@@ -2032,6 +2117,72 @@ mod tests {
         }
         assert_eq!(program.tests.len(), 1);
         assert_eq!(program.tests[0].name, "works");
+    }
+
+    #[test]
+    fn parses_tuple_types_literals_and_numeric_fields() {
+        let program = parse_str(
+            "def pair(a: Int, b: Str) -> (Int, Str):\n    return (a, b)\n\ndef main():\n    p: (Int, Str) = (1, \"x\" + \"\")\n    print(p.0)\n    q = (2, True)\n",
+        )
+        .unwrap();
+        match &program.functions[0].ret {
+            Some(TypeAnn {
+                kind: TypeAnnKind::Tuple { elems },
+                ..
+            }) => assert_eq!(elems.len(), 2),
+            other => panic!("expected tuple return type, found {other:?}"),
+        }
+        match &program.functions[0].body[0] {
+            Stmt::Return {
+                value: Some(Expr::TupleLit { items, .. }),
+                ..
+            } => {
+                assert_eq!(items.len(), 2)
+            }
+            other => panic!("expected tuple literal return, found {other:?}"),
+        }
+        match &program.functions[1].body[0] {
+            Stmt::Assign {
+                annotation:
+                    Some(TypeAnn {
+                        kind: TypeAnnKind::Tuple { elems },
+                        ..
+                    }),
+                value: Expr::TupleLit { items, .. },
+                ..
+            } => {
+                assert_eq!(elems.len(), 2);
+                assert_eq!(items.len(), 2);
+            }
+            other => panic!("expected annotated tuple assignment, found {other:?}"),
+        }
+        match &program.functions[1].body[1] {
+            Stmt::Expr(Expr::Call(call)) => match &call.args[0] {
+                Expr::Field { field, .. } => assert_eq!(field, "0"),
+                other => panic!("expected numeric tuple field, found {other:?}"),
+            },
+            other => panic!("expected print call, found {other:?}"),
+        }
+
+        // Parenthesized expressions remain grouping, not one-element tuples.
+        let program = parse_str("def main():\n    x = (1 + 2) * 3\n").unwrap();
+        assert!(matches!(
+            &program.functions[0].body[0],
+            Stmt::Assign {
+                value: Expr::Binary { .. },
+                ..
+            }
+        ));
+        let err = parse_str("def main():\n    x = (1,)\n").unwrap_err();
+        assert_eq!(err.code, Code::Syntax);
+        assert!(err.message.contains("tuple literal requires at least two"));
+        let err = parse_str("def main():\n    x: (Int,) = 1\n").unwrap_err();
+        assert_eq!(err.code, Code::Syntax);
+        assert!(err.message.contains("tuple type requires at least two"));
+        let err =
+            parse_str("def main():\n    p: (Int, Bool) = (1, True)\n    p.0()\n").unwrap_err();
+        assert_eq!(err.code, Code::Syntax);
+        assert!(err.message.contains("tuple field `0` is not callable"));
     }
 
     #[test]

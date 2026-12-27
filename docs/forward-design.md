@@ -716,8 +716,10 @@ the concrete linkage choice must be validated for native and wasm toolchains.
 
 ## 8. Epic — Closures, patterns, custom indexing, and CFG view
 
-Current state: no closures, tuples, or general destructuring; patterns are
-match/let forms for existing types (enum matching rules in D037/D109);
+Current state: no closures or general destructuring; patterns are
+match/let forms for existing types (enum matching rules in D037/D109), while
+structural tuple types, parenthesized tuple literals, and numeric tuple field
+access (`tuple.0`, D204) exist;
 custom indexing read and simple variable-target assignment methods
 (`op_index_get`/`op_index_set`) exist (D128), while custom-index projections,
 `.clone()`, and compound/swap/parallel targets remain rejected;
@@ -777,14 +779,17 @@ left-to-right field order, `Copy` iff all fields are `Copy`, and left-to-right
 drop order. To avoid grammar conflicts with D043's parallel assignment
 `p1, p2 = e1, e2` and D042 swaps, require parenthesized tuple syntax/patterns
 in the first slice and preserve existing unparenthesized forms byte-for-byte.
-Start with irrefutable destructuring in `let`/function parameters and tuple
-construction/returns; affine elements are moved as a whole initially (partial
-moves rejected with a clear diagnostic) so drop-state tracking stays simple.
-Then extend `match` patterns with tuples, wildcard, literals, and existing
-struct/enum variant patterns; define exhaustiveness and reachability over the
-finite pattern matrix, with matrix-level diagnostics before lowering.
-Reference patterns/`ref` bindings are deferred unless borrow-check semantics
-and non-escaping behavior are specified.
+D204 implements that bounded first slice for tuple types/literals, numeric
+field reads and places, whole-value copy/move/clone/drop, interpreter/native
+parity, and diagnostics; tuple values remain whole-value affine (no partial
+moves). Irrefutable destructuring in `let`/function parameters and tuple
+patterns remain the next S3 slice: affine elements are moved as a whole
+initially (partial moves rejected with a clear diagnostic) so drop-state
+tracking stays simple. Then extend `match` patterns with tuples, wildcard,
+literals, and existing struct/enum variant patterns; define exhaustiveness
+and reachability over the finite pattern matrix, with matrix-level
+diagnostics before lowering. Reference patterns/`ref` bindings are deferred
+unless borrow-check semantics and non-escaping behavior are specified.
 
 **Custom indexing.** Model indexing as explicit desugaring through ordinary
 methods, not a new place form first. For reads, `x[i]` may desugar to a
@@ -846,8 +851,11 @@ interpreter parity, and proof updates.
   interpreter/native/trace parity. Exit: side-effect ordering tests,
   branch/trace fixtures, proof-lite cases showing honest `unknown` where not
   modeled.
-- **S3 — tuples and destructuring.** Tuple types, parenthesized patterns,
-  whole-value affine moves, match exhaustiveness/reachability. Exit: parser
+- **S3 — tuples and destructuring.** D204 delivers the bounded tuple base
+  (structural tuple types/literals, numeric field places, whole-value
+  copy/move/clone/drop, parser disambiguation, UI/run/oracle/trace fixtures,
+  and outline support). Remaining work: parenthesized destructuring patterns,
+  tuple match patterns, and match exhaustiveness/reachability. Exit: parser
   disambiguation fixtures covering D042/D043 forms, move/drop tests,
   UI diagnostics, run, oracle, and trace fixtures, formatter/outline support.
 - **S4 — custom indexing read/write.** Explicit method protocol, evaluation
@@ -864,8 +872,8 @@ interpreter parity, and proof updates.
 
 ### Open questions requiring a decision
 
-- Whether tuples use parenthesized syntax everywhere or only in patterns/type
-  annotations to avoid ambiguity.
+- Tuple destructuring syntax and whether tuple patterns reuse the
+  parenthesized forms fixed by D204 for types, literals, and numeric fields.
 - Exact custom-indexing method names/signatures and whether setter desugaring
   returns `None`.
 - Closure capture syntax and whether closures can capture `ref` parameters

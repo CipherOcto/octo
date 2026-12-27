@@ -222,6 +222,10 @@ pub enum RValue {
         elem_ty: Ty,
         elems: Vec<Init>,
     },
+    TupleLit {
+        ty: Ty,
+        elems: Vec<Init>,
+    },
     StructLit {
         struct_name: String,
         fields: Vec<Init>,

@@ -1,0 +1,13 @@
+def pair(a: Int, b: Str) -> (Int, Str):
+    return (a, b)
+
+def main():
+    p: (Int, Str) = pair(1, "hi" + "")
+    print(p.0)
+    print(p.1)
+    p.0 = 2
+    c: (Int, Bool) = (1, True)
+    d = c
+    print(d.1)
+    nested: ((Int, Bool), Str) = ((3, False), "z" + "")
+    print(nested.0.0)

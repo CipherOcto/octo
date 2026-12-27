@@ -1716,6 +1716,15 @@ fn eval_expr(
                 symbolic_initial: BTreeMap::new(),
             }))
         }
+        ExprKind::TupleLit(items) => {
+            for item in items {
+                let sym = eval_expr(item, env, bounds, fresh, context);
+                if sym.is_none() && expr_may_mutate_locals(item, &fresh.mut_ref_sites) {
+                    return None;
+                }
+            }
+            None
+        }
         ExprKind::Unary { op, expr } => {
             let inner = eval_expr(expr, env, bounds, fresh, context)?;
             match (op, inner) {
@@ -4000,7 +4009,9 @@ fn expr_mentions_local(expr: &Expr, id: u32) -> bool {
         ExprKind::Index { base, index } => {
             expr_mentions_local(base, id) || expr_mentions_local(index, id)
         }
-        ExprKind::ListLit(items) => items.iter().any(|item| expr_mentions_local(item, id)),
+        ExprKind::ListLit(items) | ExprKind::TupleLit(items) => {
+            items.iter().any(|item| expr_mentions_local(item, id))
+        }
         ExprKind::StructLit { fields, .. } | ExprKind::EnumLit { fields, .. } => {
             fields.iter().any(|field| expr_mentions_local(field, id))
         }
@@ -6858,7 +6869,7 @@ fn collect_mutated_locals(expr: &Expr, sites: &BTreeMap<u32, Vec<usize>>, out: &
             collect_mutated_locals(base, sites, out);
             collect_mutated_locals(index, sites, out);
         }
-        ExprKind::ListLit(items) => {
+        ExprKind::ListLit(items) | ExprKind::TupleLit(items) => {
             for item in items {
                 collect_mutated_locals(item, sites, out);
             }
@@ -6932,7 +6943,9 @@ fn expr_has_no_user_call(expr: &Expr) -> bool {
         ExprKind::Index { base, index } => {
             expr_has_no_user_call(base) && expr_has_no_user_call(index)
         }
-        ExprKind::ListLit(items) => items.iter().all(expr_has_no_user_call),
+        ExprKind::ListLit(items) | ExprKind::TupleLit(items) => {
+            items.iter().all(expr_has_no_user_call)
+        }
         ExprKind::StructLit { fields, .. } | ExprKind::EnumLit { fields, .. } => {
             fields.iter().all(expr_has_no_user_call)
         }
@@ -7028,7 +7041,7 @@ fn collect_mutated_expr(expr: &Expr, sites: &BTreeMap<u32, Vec<usize>>, out: &mu
             collect_mutated_expr(base, sites, out);
             collect_mutated_expr(index, sites, out);
         }
-        ExprKind::ListLit(items) => {
+        ExprKind::ListLit(items) | ExprKind::TupleLit(items) => {
             for item in items {
                 collect_mutated_expr(item, sites, out);
             }

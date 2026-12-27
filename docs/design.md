@@ -677,9 +677,15 @@ def main():
   when DNF expansion exceeds the cube cap, a bounded deterministic DPLL-style
   fallback branches on the smallest Boolean variable and recomputes DNF per
   branch, reporting `Sat`/`Unsat` only when the explored assignments decide
-  the formula and `Unknown` at its depth/node limits (D099). Loops
-  without invariants, calls, non-linear multiplication, variable or zero
-  `/`/`%` divisors (D066/D077), unknown-content string equality beyond
+  the formula and `Unknown` at its depth/node limits (D099). A non-constant
+  divisor `d` is modeled for `/` and `%` when the dividend is an exact linear
+  constant multiple `k * d` (including `0` and the same linear expression),
+  giving quotient `k` and remainder `0` on non-trapping paths where `d` is
+  nonzero; single-variable constant equalities implied by `requires`, an
+  `if`/`else` branch, or an `assert` substitute that constant into later
+  environment expressions and path conditions (D140). Loops
+  without invariants, calls, non-linear multiplication, other variable or
+  zero `/`/`%` divisors (D066/D077/D140), unknown-content string equality beyond
   D082/D086/D088/D089/D090/D091/D092/D093/D094
   length/origin/congruence/cancellation/empty-literal reasoning, symbolic list
   indexing, and paths outside the D075 path bounds (or unmodeled out-of-range

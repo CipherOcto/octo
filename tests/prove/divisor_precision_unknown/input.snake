@@ -1,0 +1,28 @@
+def div_var(x: Int, d: Int) -> Int:
+    ensures result >= 0
+    return x / d
+
+def mod_var(x: Int, d: Int) -> Int:
+    ensures result >= 0
+    return x % d
+
+def div_offset(x: Int, d: Int) -> Int:
+    ensures result >= 0
+    return (d + 1) / d
+
+def div_zero_literal(x: Int) -> Int:
+    ensures result >= 0
+    return x / 0
+
+def div_unknown_branch(x: Int, d: Int) -> Int:
+    ensures result == x / 3
+    if d != 3:
+        return x / d
+    return x / 3
+
+def main():
+    print(div_var(4, 2))
+    print(mod_var(5, 2))
+    print(div_offset(5, 2))
+    print(div_zero_literal(4))
+    print(div_unknown_branch(6, 3))

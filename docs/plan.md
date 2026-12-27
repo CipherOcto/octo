@@ -243,8 +243,9 @@ here.
 | Post-M4 | Field/list-element overloaded compound targets | D137 |
 | Post-M4 | Forward short-circuit boolean operator calls | D138 |
 | Post-M4 | Proof-lite provenance and deterministic unknown/budget causes | D139 |
+| Post-M4 | Proof-lite divisor precision and constant path refinement | D140 |
 
-## Future goals — direction and roadmap (D106–D139)
+## Future goals — direction and roadmap (D106–D140)
 
 Current state and D106 guardrails are recorded in `docs/decisions.md` D106;
 the post-M4 direction review is D107; external surveys and LLVM backend

@@ -6623,3 +6623,55 @@ Solution implemented in the driver/compiler:
   `git diff --check`, `snake-dev audit`, `snake-dev counts --check`,
   `snake-dev refresh --check`, `cargo test --workspace`, and
   `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).
+
+## D140 — Proof-lite divisor precision and constant path refinement — 2026-12-26 — accepted
+
+- **Slice scope:** first Epic 9 S2 slice. Proof-lite now models division and
+  remainder by a non-constant divisor when the dividend is an exact linear
+  constant multiple of that divisor, and refines single-variable constant
+  equalities implied by `requires`, `if`/`else` branches, or `assert` into the
+  symbolic environment and path. No CLI/report format change, no new syntax,
+  no runtime/interpreter/codegen change, and no new prove-fixture verdicts
+  outside the new cases.
+- **Divisor semantics:** `eval_divmod` recognizes `dividend == k * divisor`
+  for symbolically non-constant `divisor` via `divisible_multiple` (exact
+  coefficient/constant proportionality with checked arithmetic) and emits
+  quotient `k` and remainder `0`. This covers `x / x == 1`, `x % x == 0`,
+  `(k * d) / d == k`, `(k * d) % d == 0`, and `0 / d == 0` on non-trapping
+  paths; a zero divisor traps, and proof-lite's `proved` semantics already
+  exclude trapping executions. Constant divisors keep the existing D066/D077
+  quotient/remainder modeling; other variable divisors and literal zero
+  divisors remain out of fragment (`unknown`).
+- **Constant refinement:** `collect_refinements` extracts
+  `variable == constant` facts from linear-integer equalities under branch
+  truth (`Eq` true, `Ne` false, `And` true, `Or` false, `Not` inverted),
+  only when the linear difference has exactly one variable with an exactly
+  divisible constant. `refine_state` substitutes those constants through
+  `Sym` expressions and path formulas; `requires` refinements apply to the
+  initial symbolic environment, and `if`/`else`/`assert` refinements apply to
+  the corresponding branch state. Refinement is a logical consequence of the
+  path condition and never guesses from disjunctions, multi-variable
+  equalities, or non-linear expressions.
+- **Implementation:** `crates/compiler/src/prove.rs` adds `Lin::substitute_var`,
+  `bf_substitute_var`, `divisible_multiple`, `eval_linear_int`,
+  `collect_refinements`, `substitute_sym`, and `refine_state`, hooks them into
+  `eval_divmod`, requires setup, `Stmt::If`, and `Stmt::Assert`, and adds unit
+  test `models_proportional_variable_divisors_and_refines_constant_paths`.
+  New prove fixtures `divisor_precision_proved` (self, scaled, negative
+  scaled, zero-dividend quotient/remainder, `requires`/branch/`assert`/else
+  refinement) and `divisor_precision_unknown` (unrelated variable divisor,
+  offset dividend, literal zero divisor, unknown branch). Derived counts: 147
+  compiler unit tests, 166 UI cases, 52 run cases, 65 oracle cases, 38 trace
+  cases, 113 prove cases, 32 wasm C exports.
+- **Canonical docs:** `docs/design.md` records proportional variable-divisor
+  modeling and constant path refinement and narrows the out-of-fragment
+  divisor wording; `docs/forward-design.md` updates Epic 9 current state and
+  S2 staging; `docs/plan.md` adds the D140 milestone row and range;
+  `docs/handover.md` updates current state, suite version, proof-lite
+  pitfalls, next-slice wording, and counts block; `AGENTS.md` records the
+  invariant/status; `README.md` updates the decision range;
+  `crates/devtool/tests/devtool.rs` updates count expectations.
+- **Verification (measured 2026-12-26):** `cargo fmt --all -- --check`,
+  `git diff --check`, `snake-dev audit`, `snake-dev counts --check`,
+  `snake-dev refresh --check`, `cargo test --workspace`, and
+  `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).

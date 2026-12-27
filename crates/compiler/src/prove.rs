@@ -560,6 +560,14 @@ impl Lin {
             None
         }
     }
+
+    fn substitute_var(&self, var: LinVar, value: i128) -> Option<Self> {
+        let mut out = self.clone();
+        if let Some(coef) = out.coeffs.remove(&var) {
+            out.constant = out.constant.checked_add(coef.checked_mul(value)?)?;
+        }
+        Some(out)
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -624,6 +632,26 @@ fn bf_le(lin: Lin) -> BF {
     } else {
         BF::Le(lin)
     }
+}
+
+fn bf_substitute_var(value: &BF, var: LinVar, constant: i128) -> Option<BF> {
+    Some(match value {
+        BF::Const(_) | BF::Var(_) => value.clone(),
+        BF::Le(lin) => bf_le(lin.substitute_var(var, constant)?),
+        BF::And(values) => bf_and(
+            values
+                .iter()
+                .map(|item| bf_substitute_var(item, var, constant))
+                .collect::<Option<Vec<_>>>()?,
+        ),
+        BF::Or(values) => bf_or(
+            values
+                .iter()
+                .map(|item| bf_substitute_var(item, var, constant))
+                .collect::<Option<Vec<_>>>()?,
+        ),
+        BF::Not(inner) => bf_not(bf_substitute_var(inner, var, constant)?),
+    })
 }
 
 /// Symbolic variable ids for list lengths of parameters use ids in this range
@@ -1467,6 +1495,40 @@ fn list_param_elem_var(len: &Lin, index: usize) -> Option<LinVar> {
     path_id(offset, &[])
 }
 
+/// If `dividend` is an exact constant multiple of a non-constant `divisor`
+/// (`dividend == k * divisor`), return `k`. Used to model exact quotient and
+/// zero remainder for variable divisors on non-trapping paths (D140).
+fn divisible_multiple(dividend: &Lin, divisor: &Lin) -> Option<i128> {
+    if divisor.coeffs.is_empty() {
+        return None;
+    }
+    let first = *divisor.coeffs.keys().next()?;
+    let div_coef = *divisor.coeffs.get(&first)?;
+    let num_coef = dividend.coeffs.get(&first).copied().unwrap_or(0);
+    if num_coef % div_coef != 0 {
+        return None;
+    }
+    let factor = num_coef / div_coef;
+    let mut keys: BTreeSet<LinVar> = dividend.coeffs.keys().copied().collect();
+    keys.extend(divisor.coeffs.keys().copied());
+    for key in keys {
+        let lhs = dividend.coeffs.get(&key).copied().unwrap_or(0);
+        let rhs = divisor
+            .coeffs
+            .get(&key)
+            .copied()
+            .unwrap_or(0)
+            .checked_mul(factor)?;
+        if lhs != rhs {
+            return None;
+        }
+    }
+    if dividend.constant != divisor.constant.checked_mul(factor)? {
+        return None;
+    }
+    Some(factor)
+}
+
 fn eval_divmod(
     dividend: Lin,
     divisor: Lin,
@@ -1474,6 +1536,15 @@ fn eval_divmod(
     bounds: &mut Vec<BF>,
     fresh: &mut Fresh,
 ) -> Option<Lin> {
+    if let Some(factor) = divisible_multiple(&dividend, &divisor) {
+        // A zero divisor traps and is excluded from non-trapping proof paths;
+        // otherwise dividend == factor * divisor divides exactly.
+        return Some(if quotient {
+            Lin::constant(factor)
+        } else {
+            Lin::constant(0)
+        });
+    }
     let divisor = divisor.constant_value()?;
     if divisor == 0 {
         return None;
@@ -1781,6 +1852,173 @@ fn write_place_path(
             }
             list.writes.insert(*index, element);
             true
+        }
+    }
+}
+
+fn eval_linear_int(expr: &Expr, env: &BTreeMap<u32, Sym>) -> Option<Lin> {
+    match &expr.kind {
+        ExprKind::Int(value) => Some(Lin::constant(*value as i128)),
+        ExprKind::Local(id) => match env.get(&(*id as u32))? {
+            Sym::Int(lin) => Some(lin.clone()),
+            _ => None,
+        },
+        ExprKind::Unary {
+            op: UnaryOp::Neg,
+            expr,
+        } => eval_linear_int(expr, env)?.neg(),
+        ExprKind::Binary { op, lhs, rhs } => {
+            let left = eval_linear_int(lhs, env)?;
+            let right = eval_linear_int(rhs, env)?;
+            match op {
+                BinOp::Add => left.add(&right),
+                BinOp::Sub => left.sub(&right),
+                BinOp::Mul => {
+                    if let Some(factor) = left.constant_value() {
+                        right.scale(factor)
+                    } else if let Some(factor) = right.constant_value() {
+                        left.scale(factor)
+                    } else {
+                        None
+                    }
+                }
+                _ => None,
+            }
+        }
+        _ => None,
+    }
+}
+
+/// Collect `variable == constant` facts implied when `expr` has truth value
+/// `truth` on the current path (D140). Only single-variable linear equalities
+/// with an exactly divisible constant are used; every reported fact is a
+/// logical consequence of the branch condition, so substitution is sound.
+fn collect_refinements(
+    expr: &Expr,
+    truth: bool,
+    env: &BTreeMap<u32, Sym>,
+    out: &mut Vec<(LinVar, i128)>,
+) {
+    match &expr.kind {
+        ExprKind::Unary {
+            op: UnaryOp::Not,
+            expr,
+        } => collect_refinements(expr, !truth, env, out),
+        ExprKind::Binary { op, lhs, rhs } => match op {
+            BinOp::Eq | BinOp::Ne => {
+                let implies_equality = match op {
+                    BinOp::Eq => truth,
+                    BinOp::Ne => !truth,
+                    _ => false,
+                };
+                if !implies_equality {
+                    return;
+                }
+                let (Some(left), Some(right)) =
+                    (eval_linear_int(lhs, env), eval_linear_int(rhs, env))
+                else {
+                    return;
+                };
+                let Some(diff) = left.sub(&right) else {
+                    return;
+                };
+                if diff.coeffs.len() != 1 {
+                    return;
+                }
+                let (&var, &coef) = diff.coeffs.iter().next().expect("one coefficient");
+                if coef == 0 {
+                    return;
+                }
+                let Some(neg_const) = diff.constant.checked_neg() else {
+                    return;
+                };
+                if neg_const % coef == 0 {
+                    out.push((var, neg_const / coef));
+                }
+            }
+            BinOp::And if truth => {
+                collect_refinements(lhs, true, env, out);
+                collect_refinements(rhs, true, env, out);
+            }
+            BinOp::Or if !truth => {
+                collect_refinements(lhs, false, env, out);
+                collect_refinements(rhs, false, env, out);
+            }
+            _ => {}
+        },
+        _ => {}
+    }
+}
+
+fn substitute_sym(sym: &Sym, var: LinVar, replacement: i128) -> Option<Sym> {
+    Some(match sym {
+        Sym::Int(lin) => Sym::Int(lin.substitute_var(var, replacement)?),
+        Sym::Bool(bf) => Sym::Bool(bf_substitute_var(bf, var, replacement)?),
+        Sym::Str(value) => Sym::Str(StrVal {
+            len: value.len.substitute_var(var, replacement)?,
+            content: value.content.clone(),
+            origin: value.origin.clone(),
+        }),
+        Sym::List(list) => Sym::List(ListVal {
+            len: list.len.substitute_var(var, replacement)?,
+            items: match &list.items {
+                Some(items) => Some(
+                    items
+                        .iter()
+                        .map(|item| {
+                            item.as_ref()
+                                .map(|sym| substitute_sym(sym, var, replacement))
+                        })
+                        .collect::<Option<Vec<_>>>()?,
+                ),
+                None => None,
+            },
+            elem_shape: list.elem_shape.clone(),
+            writes: list
+                .writes
+                .iter()
+                .map(|(index, sym)| Some((*index, substitute_sym(sym, var, replacement)?)))
+                .collect::<Option<BTreeMap<_, _>>>()?,
+        }),
+        Sym::Struct(container) => Sym::Struct(StructVal {
+            fields: container
+                .fields
+                .iter()
+                .map(|field| {
+                    field
+                        .as_ref()
+                        .map(|sym| substitute_sym(sym, var, replacement))
+                })
+                .collect::<Option<Vec<_>>>()?,
+        }),
+        Sym::Enum(value) => Sym::Enum(EnumVal {
+            variant: value.variant,
+            disc: match &value.disc {
+                Some(disc) => Some(disc.substitute_var(var, replacement)?),
+                None => None,
+            },
+            fields: value
+                .fields
+                .iter()
+                .map(|field| {
+                    field
+                        .as_ref()
+                        .map(|sym| substitute_sym(sym, var, replacement))
+                })
+                .collect::<Option<Vec<_>>>()?,
+        }),
+    })
+}
+
+fn refine_state(state: &mut State, refinements: &[(LinVar, i128)]) {
+    for &(var, value) in refinements {
+        for sym in state.env.values_mut() {
+            if let Some(updated) = substitute_sym(sym, var, value) {
+                *sym = updated;
+            }
+        }
+        if let Some(path) = bf_substitute_var(&state.path, var, value) {
+            state.path = path;
         }
     }
 }
@@ -2529,10 +2767,16 @@ impl<'a> ExecCtx<'a> {
                         Some(Sym::Bool(bf)) => {
                             let mut base = state;
                             apply_bounds(&mut base, bounds);
+                            let mut then_refinements = Vec::new();
+                            let mut else_refinements = Vec::new();
+                            collect_refinements(cond, true, &base.env, &mut then_refinements);
+                            collect_refinements(cond, false, &base.env, &mut else_refinements);
                             let mut then_state = base.clone();
                             then_state.path = bf_and(vec![then_state.path, bf.clone()]);
+                            refine_state(&mut then_state, &then_refinements);
                             let mut else_state = base;
                             else_state.path = bf_and(vec![else_state.path, bf_not(bf)]);
+                            refine_state(&mut else_state, &else_refinements);
                             then_states.push(then_state);
                             else_states.push(else_state);
                         }
@@ -2715,6 +2959,9 @@ impl<'a> ExecCtx<'a> {
                         Some(Sym::Bool(bf)) => {
                             apply_bounds(&mut state, bounds);
                             state.path = bf_and(vec![state.path, bf]);
+                            let mut refinements = Vec::new();
+                            collect_refinements(cond, true, &state.env, &mut refinements);
+                            refine_state(&mut state, &refinements);
                             normal.push(state);
                         }
                         _ => normal.push(state.unknown()),
@@ -3138,6 +3385,7 @@ fn analyze_function<'a>(function: &'a Function, defs: TypeDefs<'a>) -> FunctionA
     }
 
     let mut assumptions = BF::Const(true);
+    let mut initial_refinements = Vec::new();
     for clause in &function.requires {
         let mut bounds = Vec::new();
         if let Some(Sym::Bool(bf)) =
@@ -3148,8 +3396,16 @@ fn analyze_function<'a>(function: &'a Function, defs: TypeDefs<'a>) -> FunctionA
                 assumptions = bf_and(vec![assumptions, bf_and(bounds)]);
             }
         }
+        collect_refinements(&clause.expr, true, &initial_env, &mut initial_refinements);
     }
     ctx.requires_assumptions = assumptions.clone();
+    for var in initial_env.values_mut() {
+        for &(id, value) in &initial_refinements {
+            if let Some(updated) = substitute_sym(var, id, value) {
+                *var = updated;
+            }
+        }
+    }
     let mut initial_states = Vec::new();
     // Initialize any directly declared root locals? They are unset until
     // assigned; symbolic reads of unset locals are out of fragment.
@@ -4249,6 +4505,26 @@ mod tests {
         assert_eq!(
             fresh.unknown_causes(),
             vec![UnknownCause::StringOriginBudget]
+        );
+    }
+
+    #[test]
+    fn models_proportional_variable_divisors_and_refines_constant_paths() {
+        let report = report_for(
+            "def identity(x: Int) -> Int:\n    requires x != 0\n    ensures result == 1\n    return x / x\n\ndef scaled(x: Int, d: Int) -> Int:\n    requires d != 0\n    ensures result == 3\n    return (3 * d) / d\n\ndef refined(x: Int, d: Int) -> Int:\n    requires d == 2\n    ensures result == x / 2\n    return x / d\n\ndef branch(x: Int, d: Int) -> Int:\n    ensures result == x / 2\n    if d == 2:\n        return x / d\n    return x / 2\n\ndef unknown(x: Int, d: Int) -> Int:\n    ensures result == 0\n    return (d + 1) / d\n\ndef main():\n    return\n",
+        );
+        for function in ["identity", "scaled", "refined", "branch"] {
+            assert_eq!(
+                clause(&report, function).verdict,
+                Verdict::Proved,
+                "{function} should prove"
+            );
+        }
+        let unknown = clause(&report, "unknown");
+        assert_eq!(unknown.verdict, Verdict::Unknown);
+        assert_eq!(
+            unknown.provenance.unknown_causes,
+            vec![UnknownCause::OutOfFragment]
         );
     }
 

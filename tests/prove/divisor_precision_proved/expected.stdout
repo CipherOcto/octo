@@ -1,0 +1,12 @@
+div_self: ensures `result == 1`: proved
+mod_self: ensures `result == 0`: proved
+div_scaled: ensures `result == 3`: proved
+mod_scaled: ensures `result == 0`: proved
+div_scaled_negative: ensures `result == -2`: proved
+div_zero_dividend: ensures `result == 0`: proved
+mod_zero_dividend: ensures `result == 0`: proved
+div_requires_refined: ensures `result == x / 2`: proved
+div_branch_refined: ensures `result == x / 2`: proved
+div_assert_refined: ensures `result == x / 4`: proved
+div_else_refined: ensures `result == x / 2`: proved
+summary: 11 proved, 0 failed, 0 unknown

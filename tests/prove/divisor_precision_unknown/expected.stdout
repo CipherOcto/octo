@@ -1,0 +1,6 @@
+div_var: ensures `result >= 0`: unknown
+mod_var: ensures `result >= 0`: unknown
+div_offset: ensures `result >= 0`: unknown
+div_zero_literal: ensures `result >= 0`: unknown
+div_unknown_branch: ensures `result == x / 3`: unknown
+summary: 0 proved, 0 failed, 5 unknown

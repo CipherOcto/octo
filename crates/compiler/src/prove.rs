@@ -1621,22 +1621,34 @@ fn eval_expr(
             None
         }
         ExprKind::ListLit(items) => {
-            if items.iter().all(expr_has_no_user_call) {
-                let mut values = Vec::with_capacity(items.len());
-                for item in items {
-                    values.push(eval_expr(item, env, bounds, fresh));
-                }
-                Some(Sym::List(ListVal {
-                    len: Lin::constant(items.len() as i128),
-                    items: Some(values),
-                    elem_shape: None,
-                    writes: BTreeMap::new(),
-                    symbolic_writes: BTreeMap::new(),
-                    symbolic_havoc: false,
-                }))
-            } else {
-                None
+            if matches!(expr.ty, Ty::Vector(_, _)) {
+                return None;
             }
+            // D179: items evaluate left to right with their side effects, and
+            // plain copy-local items are read at the final literal instruction
+            // after later sibling items may mutate them (D176 refresh).
+            let mut values = Vec::with_capacity(items.len());
+            for item in items {
+                let sym = eval_expr(item, env, bounds, fresh);
+                if sym.is_none() && expr_may_mutate_locals(item, &fresh.mut_ref_sites) {
+                    return None;
+                }
+                values.push(sym);
+            }
+            let suffix = suffix_mutated_locals(items, &fresh.mut_ref_sites);
+            for (index, item) in items.iter().enumerate() {
+                if let Some(sym) = values[index].clone() {
+                    values[index] = Some(refresh_deferred_local(item, &suffix[index], env, sym)?);
+                }
+            }
+            Some(Sym::List(ListVal {
+                len: Lin::constant(items.len() as i128),
+                items: Some(values),
+                elem_shape: None,
+                writes: BTreeMap::new(),
+                symbolic_writes: BTreeMap::new(),
+                symbolic_havoc: false,
+            }))
         }
         ExprKind::Unary { op, expr } => {
             let inner = eval_expr(expr, env, bounds, fresh)?;
@@ -7554,6 +7566,33 @@ mod tests {
         assert_eq!(clause(&report, "store").verdict, Verdict::Proved);
         assert_eq!(clause(&report, "wrong").verdict, Verdict::Failed);
         let unknown = clause(&report, "two_keys");
+        assert_eq!(unknown.verdict, Verdict::Unknown);
+        assert_eq!(
+            unknown.provenance.unknown_causes,
+            vec![UnknownCause::OutOfFragment]
+        );
+    }
+
+    #[test]
+    fn models_list_literal_side_effects() {
+        let report = report_for(
+            "def bump_ret(x: mut ref Int) -> Int:\n    x = x + 1\n    return 7\n\ndef make_vec(v: Int) -> Vector[Int, 2]:\n    return [v, v]\n\ndef list_deferred_wrong(x: Int) -> Int:\n    requires x == 1\n    ensures result == 17\n    ys = [x, bump_ret(x)]\n    return ys[0] * 10 + ys[1]\n\ndef list_after_wrong(x: Int) -> Int:\n    requires x == 1\n    ensures result == 22\n    ys = [bump_ret(x), x]\n    return ys[0] * 10 + ys[1]\n\ndef sum_two(ys: List[Int]) -> Int:\n    ensures result == ys[0] * 10 + ys[1]\n    return ys[0] * 10 + ys[1]\n\ndef list_passed(x: Int) -> Int:\n    requires x == 1\n    ensures result == 27\n    return sum_two([x, bump_ret(x)])\n\ndef list_unmodeled_mutation(x: Int) -> Bool:\n    requires x == 1\n    ensures x == 1\n    ys = [make_vec(bump_ret(x)), make_vec(x)]\n    return len(ys) == 2\n\ndef list_partial_non_mutating(x: Int, v: Vector[Int, 2]) -> Int:\n    requires x == 1\n    ensures result == 17\n    ys = [x, 7, len(v)]\n    return ys[0] * 10 + ys[1]\n\ndef main():\n    return\n",
+        );
+        for function in ["list_passed", "sum_two", "list_partial_non_mutating"] {
+            assert_eq!(
+                clause(&report, function).verdict,
+                Verdict::Proved,
+                "{function} should prove"
+            );
+        }
+        for function in ["list_deferred_wrong", "list_after_wrong"] {
+            assert_eq!(
+                clause(&report, function).verdict,
+                Verdict::Failed,
+                "{function} must see the mutated list item"
+            );
+        }
+        let unknown = clause(&report, "list_unmodeled_mutation");
         assert_eq!(unknown.verdict, Verdict::Unknown);
         assert_eq!(
             unknown.provenance.unknown_causes,

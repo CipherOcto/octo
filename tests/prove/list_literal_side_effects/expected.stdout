@@ -1,0 +1,7 @@
+list_deferred_wrong: ensures `result == 17`: failed
+list_after_wrong: ensures `result == 22`: failed
+sum_two: ensures `result == ys[0] * 10 + ys[1]`: proved
+list_passed: ensures `result == 27`: proved
+list_unmodeled_mutation: ensures `x == 1`: unknown
+list_partial_non_mutating: ensures `result == 17`: proved
+summary: 3 proved, 2 failed, 1 unknown

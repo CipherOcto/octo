@@ -931,8 +931,9 @@ keys (D173), compound-assignment RHS-before-target evaluation order (D174),
 built-in boolean short-circuit side-effect gating (D175), deferred-
 operand copy-local refresh matching lowering evaluation order (D176), and
 failed-literal-field mutation gating when field evaluation leaves the
-fragment (D177), and contract-clause side-effect tracking across `requires`/
-`ensures` evaluation and call summaries (D178).
+fragment (D177), contract-clause side-effect tracking across `requires`/
+`ensures` evaluation and call summaries (D178), and list-literal item
+side-effect modeling with deferred copy-local refresh (D179).
 Recorded gaps
 include aliasable/conflicting symbolic list keys, further symbolic-write
 composition, deeper paths, other variable/zero
@@ -1150,7 +1151,10 @@ is optional and cannot hide diagnostics. Every new fragment rule needs:
   state when a failed struct/enum literal field expression may have skipped
   `mut ref` mutations; D178 tracks sequential contract-clause mutations,
   compares `mut ref` effects against pre-call values, and rejects/poisons
-  failed mutating clauses in function analysis and summaries.
+  failed mutating clauses in function analysis and summaries; D179 models
+  list literals with user-call items, deferred plain copy-local item refresh,
+  and failed-mutating-item gating while keeping vector literals out of
+  fragment.
   Loop-invariant and
   interface-backed/effectful summaries remain open. Exit: summary assumption fixtures,
   cyclic/unknown fallbacks, invariant base/step fixtures, docs updated,

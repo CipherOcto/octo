@@ -8462,3 +8462,46 @@ Solution implemented in the driver/compiler:
   `git diff --check`, `snake-dev audit`, `snake-dev counts --check`,
   `snake-dev refresh --check`, `cargo test --workspace`, and
   `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).
+
+
+## D179 — Proof-lite list-literal item side effects — 2026-12-27 — accepted
+
+- **Slice scope:** Epic 9 S2 precision continuation for list literals. Proof-lite
+  previously modeled a list literal only when every item was free of user
+  calls, so `[x, bump_ret(x)]` or `[compute()]` fell out of fragment even when
+  the calls had summaries. Lowering evaluates items left to right into the
+  final `ListLit` instruction, keeping plain copy-local items as deferred
+  operands whose reads happen after later items may mutate them. Proof-lite now
+  evaluates list-literal items sequentially with summaries and side effects,
+  refreshes deferred plain copy-local items from the post-item environment,
+  gates failed items that may mutate locals through `mut ref` calls, keeps
+  non-mutating unknown items and the literal length, and leaves vector
+  literals out of fragment. No CLI, report-format, language, runtime, or
+  codegen change.
+- **Semantics and soundness:** `ExprKind::ListLit` returns `None` for vector
+  literal types; otherwise it evaluates every item with `eval_expr`, returns
+  `None` when an item fails while `expr_may_mutate_locals` reports potential
+  mutation (the D177 gating rule), computes `suffix_mutated_locals`, and
+  refreshes plain copy-local items via `refresh_deferred_local`. Runtime probes
+  confirmed `[x, bump_ret(x)]` yields `27` and `[bump_ret(x), x]` yields `72`
+  for `x * 10` combination from `x = 1`; stale expectations fail, actual
+  expectations prove, and passing the literal to a summarized function proves
+  the composed value. Existing fixture `list_element_unknown/call_elem`
+  (`[compute()]`) now proves as a genuine precision improvement.
+- **Implementation:** `crates/compiler/src/prove.rs` updates the `ListLit`
+  arm, adds unit test `models_list_literal_side_effects`, adds prove fixture
+  `list_literal_side_effects` (3 proved, 2 failed, 1 unknown), and updates
+  fixture `list_element_unknown` (`call_elem` proved; 1 proved, 0 failed, 4
+  unknown). Derived counts: 180 compiler unit tests, 166 UI cases, 52 run
+  cases, 66 oracle cases, 38 trace cases, 174 prove cases, 32 wasm C exports.
+- **Canonical docs:** `docs/design.md` records list-literal item evaluation;
+  `docs/forward-design.md` updates Epic 9 current state and S4 staging;
+  `docs/plan.md` adds the D179 milestone row and range; `docs/handover.md`
+  updates current state, suite version, proof-lite pitfalls, next-slice
+  wording, and counts block; `AGENTS.md` records the invariant/status;
+  `README.md` updates the decision range;
+  `crates/devtool/tests/devtool.rs` updates count expectations.
+- **Verification (measured 2026-12-27):** `cargo fmt --all -- --check`,
+  `git diff --check`, `snake-dev audit`, `snake-dev counts --check`,
+  `snake-dev refresh --check`, `cargo test --workspace`, and
+  `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).

@@ -3325,18 +3325,19 @@ fn prepare_summary_call_with_args(
         return None;
     }
     let args_tainted = arg_syms.iter().any(|sym| fresh.sym_tainted(sym));
-    let mut pre_callee: BTreeMap<u32, Sym> = summary
+    let pre_call: BTreeMap<u32, Sym> = summary
         .params
         .iter()
         .copied()
         .zip(arg_syms.iter().cloned())
         .collect();
-    let mut post_callee = pre_callee.clone();
+    let mut requires_env = pre_call.clone();
+    let mut post_callee = pre_call.clone();
     let mut updates: Vec<(u32, Sym)> = Vec::new();
     let mut exact_effects = true;
     for param in &summary.mut_ref_params {
         let arg_index = summary.params.iter().position(|id| id == param)?;
-        let caller = pre_callee.get(param)?.clone();
+        let caller = pre_call.get(param)?.clone();
         let effect = summary.mut_effects.get(param);
         if matches!(effect, Some(MutRefEffect::Preserved)) {
             continue;
@@ -3344,7 +3345,7 @@ fn prepare_summary_call_with_args(
         let local = arg_locals.get(arg_index).copied().flatten()?;
         let value = match effect {
             Some(MutRefEffect::Template { template, initial }) => {
-                instantiate_template(template, initial, &caller, &mut pre_callee)
+                instantiate_template(template, initial, &caller, &pre_call)
             }
             Some(MutRefEffect::Preserved) | None => None,
         };
@@ -3371,16 +3372,27 @@ fn prepare_summary_call_with_args(
     }
     for clause in &summary.requires {
         let mut clause_bounds = Vec::new();
-        if let Some(Sym::Bool(bf)) = eval_expr(clause, &mut pre_callee, &mut clause_bounds, fresh) {
-            bounds.extend(clause_bounds);
-            bounds.push(bf);
+        let may_mutate = expr_may_mutate_locals(clause, &fresh.mut_ref_sites);
+        match eval_expr(clause, &mut requires_env, &mut clause_bounds, fresh) {
+            Some(Sym::Bool(bf)) => {
+                bounds.extend(clause_bounds);
+                bounds.push(bf);
+            }
+            _ => {
+                // D178: requires side effects at call sites are part of the
+                // callee effect summary; a failed mutating clause must not be
+                // ignored against a stale environment.
+                if may_mutate {
+                    return None;
+                }
+            }
         }
     }
     let result = if want_result {
         let result = match summary
             .ret_template
             .as_ref()
-            .and_then(|template| instantiate_value_template(template, &pre_callee))
+            .and_then(|template| instantiate_value_template(template, &pre_call))
         {
             Some(result) => result,
             None => {
@@ -3413,10 +3425,17 @@ fn prepare_summary_call_with_args(
             continue;
         }
         let mut clause_bounds = Vec::new();
-        if let Some(Sym::Bool(bf)) = eval_expr(clause, &mut post_callee, &mut clause_bounds, fresh)
-        {
-            bounds.extend(clause_bounds);
-            bounds.push(bf);
+        let may_mutate = expr_may_mutate_locals(clause, &fresh.mut_ref_sites);
+        match eval_expr(clause, &mut post_callee, &mut clause_bounds, fresh) {
+            Some(Sym::Bool(bf)) => {
+                bounds.extend(clause_bounds);
+                bounds.push(bf);
+            }
+            _ => {
+                if may_mutate {
+                    return None;
+                }
+            }
         }
     }
     Some(PreparedCall { result, updates })
@@ -6163,33 +6182,6 @@ fn analyze_function<'a>(
         }
     }
 
-    let mut assumptions = BF::Const(true);
-    let mut initial_refinements = Vec::new();
-    for clause in &function.requires {
-        let mut bounds = Vec::new();
-        if let Some(Sym::Bool(bf)) =
-            eval_expr(&clause.expr, &mut initial_env, &mut bounds, &mut ctx.fresh)
-        {
-            assumptions = bf_and(vec![assumptions, bf]);
-            if !bounds.is_empty() {
-                assumptions = bf_and(vec![assumptions, bf_and(bounds)]);
-            }
-        }
-        collect_refinements(
-            &clause.expr,
-            true,
-            &mut initial_env,
-            &mut initial_refinements,
-        );
-    }
-    ctx.requires_assumptions = assumptions.clone();
-    for var in initial_env.values_mut() {
-        for &(id, value) in &initial_refinements {
-            if let Some(updated) = substitute_sym(var, id, value) {
-                *var = updated;
-            }
-        }
-    }
     let mut_ref_params: Vec<u32> = function
         .params
         .iter()
@@ -6201,19 +6193,65 @@ fn analyze_function<'a>(
         })
         .map(|param| *param as u32)
         .collect();
+    // D178: mut ref effects compare post-requires/body/ensures values against
+    // the pre-call parameter values, before any requires clause can mutate
+    // them.
     let initial_mut: BTreeMap<u32, Sym> = mut_ref_params
         .iter()
         .filter_map(|&param| initial_env.get(&param).map(|sym| (param, sym.clone())))
         .collect();
+    let mut assumptions = BF::Const(true);
+    let mut initial_refinements = Vec::new();
+    let mut poisoned_requires = false;
+    for clause in &function.requires {
+        let mut bounds = Vec::new();
+        match eval_expr(&clause.expr, &mut initial_env, &mut bounds, &mut ctx.fresh) {
+            Some(Sym::Bool(bf)) => {
+                assumptions = bf_and(vec![assumptions, bf]);
+                if !bounds.is_empty() {
+                    assumptions = bf_and(vec![assumptions, bf_and(bounds)]);
+                }
+            }
+            _ => {
+                // D178: a failed requires expression that may mutate locals
+                // may have skipped `mut ref` side effects; do not keep the
+                // pre-requires environment for the body or effects.
+                if expr_may_mutate_locals(&clause.expr, &ctx.fresh.mut_ref_sites) {
+                    poisoned_requires = true;
+                    break;
+                }
+            }
+        }
+        collect_refinements(
+            &clause.expr,
+            true,
+            &mut initial_env,
+            &mut initial_refinements,
+        );
+    }
+    ctx.requires_assumptions = assumptions.clone();
+    if !poisoned_requires {
+        for var in initial_env.values_mut() {
+            for &(id, value) in &initial_refinements {
+                if let Some(updated) = substitute_sym(var, id, value) {
+                    *var = updated;
+                }
+            }
+        }
+    }
     let mut initial_states = Vec::new();
     // Initialize any directly declared root locals? They are unset until
     // assigned; symbolic reads of unset locals are out of fragment.
-    initial_states.push(State {
+    let mut initial_state = State {
         env: initial_env,
         path: BF::Const(true),
         ok: true,
         unknown_causes: Vec::new(),
-    });
+    };
+    if poisoned_requires {
+        initial_state = initial_state.unknown();
+    }
+    initial_states.push(initial_state);
     let flow = ctx.exec_stmts(&function.body, initial_states);
     let fell_through = !flow.normal.is_empty();
     let return_value_symbols = ctx.return_values;
@@ -6236,6 +6274,7 @@ fn analyze_function<'a>(
                 }
                 continue;
             }
+            let may_mutate = expr_may_mutate_locals(&clause.expr, &ctx.fresh.mut_ref_sites);
             let mut bounds = Vec::new();
             match eval_expr(&clause.expr, &mut state.env, &mut bounds, &mut ctx.fresh) {
                 Some(Sym::Bool(bf)) => {
@@ -6251,6 +6290,12 @@ fn analyze_function<'a>(
                 }
                 _ => {
                     unknown_causes.insert(UnknownCause::OutOfFragment);
+                    if may_mutate {
+                        // D178: later ensures clauses and mut ref effects must
+                        // not observe a stale pre-mutation state.
+                        state.ok = false;
+                        state.unknown_causes = vec![UnknownCause::OutOfFragment];
+                    }
                 }
             }
         }
@@ -7514,6 +7559,51 @@ mod tests {
             unknown.provenance.unknown_causes,
             vec![UnknownCause::OutOfFragment]
         );
+    }
+
+    #[test]
+    fn models_contract_clause_side_effects() {
+        let report = report_for(
+            "def bump(x: mut ref Int) -> Int:\n    x = x + 1\n    return 1\n\ndef bump_bool(x: mut ref Int) -> Bool:\n    x = x + 1\n    return True\n\ndef bump_vec(x: mut ref Int) -> Vector[Int, 2]:\n    x = x + 1\n    return [1, 2]\n\ndef via_requires(x: mut ref Int) -> Int:\n    requires bump(x) == 1\n    ensures result == 0\n    return x - x\n\ndef caller_requires_stale(y: Int) -> Int:\n    requires y == 1\n    ensures y == 1\n    z = via_requires(y)\n    return y\n\ndef caller_requires_actual(y: Int) -> Int:\n    requires y == 1\n    ensures y == 2\n    z = via_requires(y)\n    return y\n\ndef requires_sequence_stale(x: Int) -> Int:\n    requires x == 1\n    requires len(bump_vec(x)) == 2\n    ensures x == 1\n    return x\n\ndef via_ensures_unmodeled(x: mut ref Int) -> Int:\n    ensures len(bump_vec(x)) == 2\n    return 0\n\ndef caller_unmodeled_ensures(y: Int) -> Int:\n    requires y == 1\n    ensures y == 1\n    z = via_ensures_unmodeled(y)\n    return y\n\ndef via_ensures_modeled(x: mut ref Int) -> Int:\n    ensures bump_bool(x)\n    return 0\n\ndef caller_ensures_stale(y: Int) -> Int:\n    requires y == 1\n    ensures y == 1\n    z = via_ensures_modeled(y)\n    return y\n\ndef caller_ensures_actual(y: Int) -> Int:\n    requires y == 1\n    ensures y == 2\n    z = via_ensures_modeled(y)\n    return y\n\ndef return_template_requires(x: mut ref Int) -> Int:\n    requires bump(x) == 1\n    return x\n\ndef caller_template(y: Int) -> Int:\n    requires y == 1\n    ensures result == 2\n    return return_template_requires(y)\n\ndef two_ensures(x: Int) -> Int:\n    requires x == 1\n    ensures bump_bool(x)\n    ensures x == 2\n    return 0\n\ndef main():\n    return\n",
+        );
+        for function in [
+            "via_requires",
+            "caller_requires_actual",
+            "caller_ensures_actual",
+            "caller_template",
+        ] {
+            assert_eq!(
+                clause(&report, function).verdict,
+                Verdict::Proved,
+                "{function} should prove"
+            );
+        }
+        for function in ["caller_requires_stale", "caller_ensures_stale"] {
+            assert_eq!(
+                clause(&report, function).verdict,
+                Verdict::Failed,
+                "{function} must see the callee's contract-clause mutation"
+            );
+        }
+        for function in ["requires_sequence_stale", "caller_unmodeled_ensures"] {
+            let clause = clause(&report, function);
+            assert_eq!(
+                clause.verdict,
+                Verdict::Unknown,
+                "{function} must not keep stale locals after a failed mutating clause"
+            );
+            assert_eq!(
+                clause.provenance.unknown_causes,
+                vec![UnknownCause::OutOfFragment]
+            );
+        }
+        let two: Vec<_> = report
+            .clauses
+            .iter()
+            .filter(|clause| clause.function == "two_ensures")
+            .collect();
+        assert_eq!(two.len(), 2);
+        assert!(two.iter().all(|clause| clause.verdict == Verdict::Proved));
     }
 
     #[test]

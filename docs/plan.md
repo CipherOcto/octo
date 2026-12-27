@@ -281,8 +281,9 @@ here.
 | Post-M4 | Proof-lite built-in boolean short-circuit side-effect gating | D175 |
 | Post-M4 | Proof-lite deferred operand local reads | D176 |
 | Post-M4 | Proof-lite failed literal-field mutation gating | D177 |
+| Post-M4 | Proof-lite contract-clause mutation tracking | D178 |
 
-## Future goals — direction and roadmap (D106–D177)
+## Future goals — direction and roadmap (D106–D178)
 
 Current state and D106 guardrails are recorded in `docs/decisions.md` D106;
 the post-M4 direction review is D107; external surveys and LLVM backend

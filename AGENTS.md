@@ -222,7 +222,11 @@ the handover counts block.
   index reads, and place assignment RHS values, while nested deferred-index
   place steps stay out of fragment (D176); a struct/enum literal field expression
   that fails to evaluate and may mutate caller locals through `mut ref` calls
-  invalidates the proof state instead of preserving stale locals (D177). User struct/enum targets use D046 in-place
+  invalidates the proof state instead of preserving stale locals (D177);
+  contract-clause evaluation tracks sequential `requires`/`ensures` mutations,
+  compares `mut ref` effects against pre-call values, and poisons states or
+  summary calls when a failed clause may have skipped `mut ref` side effects
+  (D178). User struct/enum targets use D046 in-place
   `op_i*` methods or D047 binary-method fallback plus assignment; local
   targets use ordinary calls/`Stmt::Assign`, while field/list-element targets
   use D137 `OperatorCompoundPlace` with one-time place computation and
@@ -510,7 +514,7 @@ the handover counts block.
   only after the language stabilizes.
 - **Generics, meta-programming, and acceleration status (D106, D107, D108,
   D109, D110, D111, D112, D113, D122, D123, D126, D127, D128, D129, D130,
-  D131, D132, D133, D134, D135, D136, D137, D138, D139, D140, D141, D142, D143, D144, D145, D146, D147, D148, D149, D150, D151, D152, D153, D154, D155, D156, D157, D158, D159, D160, D161, D162, D163, D164, D165, D166, D167, D168, D169, D170, D171, D172, D173, D174, D175, D176, D177):** built-in
+  D131, D132, D133, D134, D135, D136, D137, D138, D139, D140, D141, D142, D143, D144, D145, D146, D147, D148, D149, D150, D151, D152, D153, D154, D155, D156, D157, D158, D159, D160, D161, D162, D163, D164, D165, D166, D167, D168, D169, D170, D171, D172, D173, D174, D175, D176, D177, D178):** built-in
   `List[T]`/`Option[T]`/`Result[T, E]` generics, top-level generic functions
   and methods with monomorphization (D111/D122), explicit call-site type
   arguments (D123), user-declared generic structs/enums with concrete
@@ -545,8 +549,9 @@ the handover counts block.
   summaries (D171), loop call-mutation havoc (D172), distinct
   constant-offset symbolic list write keys (D173), compound-assignment
   RHS-before-target evaluation order (D174), built-in boolean short-circuit
-  side-effect gating (D175), deferred-operand local refresh (D176), and
-  failed-mutating-literal-field gating (D177) exist;
+  side-effect gating (D175), deferred-operand local refresh (D176),
+  failed-mutating-literal-field gating (D177), and contract-clause mutation
+  tracking (D178) exist;
   traits/bounds and generic ABI/export signatures remain future work ordered
   after named
   modules/separate compilation (D107; named module/visibility/stable symbols

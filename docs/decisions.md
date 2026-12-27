@@ -8410,3 +8410,55 @@ Solution implemented in the driver/compiler:
   `git diff --check`, `snake-dev audit`, `snake-dev counts --check`,
   `snake-dev refresh --check`, `cargo test --workspace`, and
   `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).
+
+
+## D178 — Proof-lite contract-clause mutation tracking — 2026-12-27 — accepted
+
+- **Slice scope:** Soundness fix for proof-lite treatment of side effects in
+  `requires`/`ensures` clauses. Three confirmed false proofs were fixed:
+  (1) function `mut ref` effect summaries compared post-body values against a
+  snapshot taken after `requires` evaluation, so a callee whose `requires`
+  mutated a `mut ref` parameter reported `Preserved` and the caller kept a
+  stale value (`caller` proved `y == 1` while runtime left `y == 2`);
+  (2) a failed `requires`/`ensures` expression that could mutate locals
+  (for example an unmodeled vector-returning `mut ref` call) left the modeled
+  environment stale, so later contract clauses and caller summaries used
+  pre-mutation values (`requires x == 1; requires len(bump_vec(x)) == 2;
+  ensures x == 1` proved, and a callee with unmodeled mutating `ensures`
+  reported `Preserved` to its caller); (3) call-site summary evaluation
+  mutated the pre-call argument environment with `requires` effects before
+  instantiating return templates, and ignored failed mutating `requires`/
+  `ensures` assumptions. No CLI, report-format, language, runtime, or codegen
+  change.
+- **Semantics and soundness:** `analyze_function` captures `initial_mut`
+  values from `initial_env` before evaluating `requires`, evaluates
+  `requires` clauses sequentially on the mutable environment, and marks the
+  initial state unknown when a failed clause expression may mutate locals via
+  `mut_ref_sites` (skipping stale refinements). The `ensures` loop evaluates
+  clauses sequentially on each return state and marks a state unknown when a
+  failed clause may have skipped mutations, so later clauses, return
+  templates, and `mut ref` effects cannot use stale values. Summary evaluation
+  (`prepare_summary_call_with_args`) snapshots `pre_call` arguments for
+  effect-template and return-template instantiation, evaluates `requires`
+  assumptions sequentially in a separate `requires_env`, and returns
+  out-of-fragment when a failed `requires` or `ensures` assumption may mutate
+  locals; modeled `requires`/`ensures` mutations still transfer through
+  effect templates to caller locals. Runtime probes confirmed caller values
+  of 2 for both `requires` and `ensures` mutation cases.
+- **Implementation:** `crates/compiler/src/prove.rs` updates
+  `analyze_function` and `prepare_summary_call_with_args`, adds unit test
+  `models_contract_clause_side_effects`, and adds prove fixture
+  `contract_clause_mutations` (7 proved, 2 failed, 3 unknown). Derived counts:
+  179 compiler unit tests, 166 UI cases, 52 run cases, 66 oracle cases, 38
+  trace cases, 173 prove cases, 32 wasm C exports.
+- **Canonical docs:** `docs/design.md` records contract-clause mutation
+  tracking; `docs/forward-design.md` updates Epic 9 current state and S4
+  staging; `docs/plan.md` adds the D178 milestone row and range;
+  `docs/handover.md` updates current state, suite version, proof-lite
+  pitfalls, next-slice wording, and counts block; `AGENTS.md` records the
+  invariant/status; `README.md` updates the decision range;
+  `crates/devtool/tests/devtool.rs` updates count expectations.
+- **Verification (measured 2026-12-27):** `cargo fmt --all -- --check`,
+  `git diff --check`, `snake-dev audit`, `snake-dev counts --check`,
+  `snake-dev refresh --check`, `cargo test --workspace`, and
+  `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).

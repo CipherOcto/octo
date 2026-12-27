@@ -1,0 +1,13 @@
+via_requires: ensures `result == 0`: proved
+caller_requires_stale: ensures `y == 1`: failed
+caller_requires_actual: ensures `y == 2`: proved
+requires_sequence_stale: ensures `x == 1`: unknown
+via_ensures_unmodeled: ensures `len(bump_vec(x)) == 2`: unknown
+caller_unmodeled_ensures: ensures `y == 1`: unknown
+via_ensures_modeled: ensures `bump_bool(x)`: proved
+caller_ensures_stale: ensures `y == 1`: failed
+caller_ensures_actual: ensures `y == 2`: proved
+caller_template: ensures `result == 2`: proved
+two_ensures: ensures `bump_bool(x)`: proved
+two_ensures: ensures `x == 2`: proved
+summary: 7 proved, 2 failed, 3 unknown

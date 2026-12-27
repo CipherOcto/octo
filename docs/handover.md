@@ -63,7 +63,8 @@ summaries (D171), loop call-mutation havoc for invariant preservation (D172),
 distinct constant-offset symbolic list write keys (D173), compound-
 assignment RHS-before-target evaluation order (D174), built-in boolean
 short-circuit side-effect gating (D175), deferred-operand local refresh
-(D176), and failed literal-field mutation gating (D177).
+(D176), failed literal-field mutation gating (D177), and contract-clause
+mutation tracking (D178).
 
 The canonical pipeline is:
 
@@ -77,7 +78,7 @@ source(s) + imports/prelude (+ extern "C" declarations / export "C" defs)
 typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
 ```
 
-Measured on the current host (2026-12-27, current D177 suite):
+Measured on the current host (2026-12-27, current D178 suite):
 `cargo test --workspace` passes, `cargo fmt --all -- --check` is clean,
 `snake-dev audit`, `counts --check`, and `refresh --check` are clean, and the
 Clang matrix is green on Clang 19.1.7, 20.1.8, and 23.1.9 (see
@@ -97,12 +98,12 @@ the block by hand. `snake-dev audit` fails when it is stale.
 <!-- snake-dev counts begin -->
 | fact | count |
 |---|---|
-| compiler unit tests | 178 |
+| compiler unit tests | 179 |
 | UI cases | 166 |
 | run cases | 52 |
 | oracle cases | 66 |
 | trace cases | 38 |
-| prove cases | 172 |
+| prove cases | 173 |
 | wasm C exports | 32 |
 <!-- snake-dev counts end -->
 
@@ -413,7 +414,13 @@ D177 invalidates the proof state when a struct/enum literal field expression
 evaluates out of fragment while able to mutate caller locals through `mut ref`
 calls, so an unmodeled vector-returning call in a literal field cannot retain
 stale locals; non-mutating failed field values still preserve other fields'
-facts. D143/D144 compute call summaries for same-program functions with value,
+facts. D178 captures pre-call `mut ref` parameter values before `requires`,
+poisons function states when a failed `requires`/`ensures` clause may have
+skipped `mut ref` mutations, keeps pre-call arguments for summary effect and
+return-template instantiation, evaluates call-site `requires` assumptions
+sequentially, and rejects failed mutating `requires`/`ensures` assumptions in
+summaries; modeled clause mutations transfer into caller locals and dependent
+stale assertions report `failed`. D143/D144 compute call summaries for same-program functions with value,
 immutable `ref`, or `mut ref` parameters whose `ensures` clauses are proved in
 a monotone fixpoint; at value call sites the result is a fresh tainted
 arbitrary symbol and proved callee `ensures` clauses are assumed with
@@ -553,7 +560,10 @@ right operands and keeps symbolic-left mutating right operands out of
 fragment; D176 refreshes deferred plain copy-local operands after later
 sibling mutations so proof reads match lowered instruction-time reads; D177
 rejects struct/enum literal field evaluation that fails while potentially
-mutating locals through `mut ref` arguments instead of keeping stale state. Do not
+mutating locals through `mut ref` arguments instead of keeping stale state;
+D178 compares `mut ref` effects against pre-call values, applies sequential
+`requires`/`ensures` mutations, and poisons states/summary calls on failed
+mutating clauses instead of dropping their side effects. Do not
 guess inconsistent effects, drop taint conservatism for arbitrary results, or
 bypass initial-field pairing/static-literal checks for unsupported aggregates.
 - **Imports:** per-file modules with direct `pub` imports (D109; no module
@@ -793,13 +803,13 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
 
 ## Immediate next slice
 
-D177 is the latest recorded slice; no further implementation slice is active.
+D178 is the latest recorded slice; no further implementation slice is active.
 Choose the next slice from the forward roadmap in `docs/plan.md`, using the
 researched staging and acceptance criteria in `docs/forward-design.md` as
 design input (for example remaining proof-lite enum/discriminant,
 loop-invariant, symbolic-list-write, or interface-backed summaries,
 tuples/destructuring in Epic 8 S3, or another gated epic), record a new
-decision (D177+) covering syntax/semantics,
+decision (D178+) covering syntax/semantics,
 tests, and measurements before implementation, then update the affected
 canonical documents and run the full gate. Keep deferred
 lists and per-decision rationale in `docs/plan.md` and `docs/decisions.md`; do

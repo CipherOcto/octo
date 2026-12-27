@@ -645,7 +645,13 @@ def main():
   later index expression stay out of fragment (D176). A struct/enum literal
   field expression that evaluates out of fragment while able to mutate caller
   locals through `mut ref` calls invalidates the modeled environment instead
-  of retaining stale locals (D177). Symbolic
+  of retaining stale locals (D177). Contract clauses evaluate in order with
+  their `mut ref` side effects: function analysis captures pre-call parameter
+  values before `requires` and poisons the state when a failed `requires` or
+  `ensures` clause may have skipped mutations; call-summary evaluation keeps
+  pre-call arguments for effect/result instantiation while evaluating
+  `requires` assumptions sequentially and rejecting failed mutating `requires`
+  or `ensures` assumptions (D178). Symbolic
   indices, paths deeper than four steps, per-step indices `>= 256`, base
   indices `>= 4096`, out-of-range literal reads, and recursive/over-budget
   shapes stay out of fragment. `match` on modeled
@@ -815,7 +821,7 @@ def main():
   element paths, unmapped string-origin effects, branching/unknown effects
   beyond the D168 tainted-havoc fallback, and unmodeled return shapes or call
   arguments stay out of fragment
-  (D148/D149/D150/D151/D152/D153/D154/D155/D156/D157/D158/D159/D160/D161/D162/D163/D164/D165/D166/D167/D168/D169/D170/D171/D172/D173/D174/D175/D176/D177). Functions with unmodeled return shapes, unmodeled call arguments,
+  (D148/D149/D150/D151/D152/D153/D154/D155/D156/D157/D158/D159/D160/D161/D162/D163/D164/D165/D166/D167/D168/D169/D170/D171/D172/D173/D174/D175/D176/D177/D178). Functions with unmodeled return shapes, unmodeled call arguments,
   recursive/cyclic summary dependencies, and out-of-fragment calls stay out of
   fragment. Loops without invariants, unmodeled calls,
   non-linear multiplication, other variable or zero `/`/`%` divisors

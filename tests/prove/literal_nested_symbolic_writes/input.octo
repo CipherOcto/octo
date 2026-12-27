@@ -52,6 +52,46 @@ def nested_write_two(i: Int, j: Int) -> Int:
     xs[i][j] = 7
     return xs[i][j]
 
+def nested_write_three(i: Int, j: Int) -> Int:
+    requires i >= 0 and i < 2 and j >= 0 and j < 2
+    ensures result == 9
+    xs = [[1, 2], [3, 4]]
+    xs[i][j] = 5
+    xs[i][j] = 7
+    xs[i][j] = 9
+    return xs[i][j]
+
+def nested_write_two_wrong(i: Int, j: Int) -> Int:
+    requires i >= 0 and i < 2 and j >= 0 and j < 2
+    ensures result == 5
+    xs = [[1, 2], [3, 4]]
+    xs[i][j] = 5
+    xs[i][j] = 7
+    return xs[i][j]
+
+def nested_write_distinct_inner(i: Int, j: Int, k: Int) -> Int:
+    requires i >= 0 and i < 2 and j >= 0 and j < 2 and k >= 0 and k < 2 and j != k
+    ensures result == 5
+    xs = [[1, 2], [3, 4]]
+    xs[i][j] = 5
+    xs[i][k] = 7
+    return xs[i][j]
+
+def nested_write_may_alias_inner(i: Int, j: Int, k: Int) -> Int:
+    requires i >= 0 and i < 2 and j >= 0 and j < 2 and k >= 0 and k < 2
+    ensures result == 5
+    xs = [[1, 2], [3, 4]]
+    xs[i][j] = 5
+    xs[i][k] = 7
+    return xs[i][j]
+
+def nested_write_depth3(i: Int, j: Int, k: Int) -> Int:
+    requires i >= 0 and i < 2 and j >= 0 and j < 2 and k >= 0 and k < 2
+    ensures result == 7
+    xs = [[[1, 2], [3, 4]], [[5, 6], [7, 8]]]
+    xs[i][j][k] = 7
+    return xs[i][j][k]
+
 def nested_write_wrong(i: Int) -> Int:
     requires i >= 0 and i < 2
     ensures result == 5

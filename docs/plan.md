@@ -348,8 +348,9 @@ here.
 | Post-M4 | Proof-lite ragged nested literal-list symbolic reads | D242 |
 | Post-M4 | Proof-lite payload-free opaque enum conditional discriminants | D243 |
 | Post-M4 | Proof-lite unknown-sign nonzero divisor quotient bounds | D244 |
+| Post-M4 | Proof-lite DNF cube subsumption for repeated nested writes | D245 |
 
-## Future goals — direction and roadmap (D106–D244)
+## Future goals — direction and roadmap (D106–D245)
 
 Current state and D106 guardrails are recorded in `docs/decisions.md` D106;
 the post-M4 direction review is D107; external surveys and LLVM backend
@@ -479,6 +480,9 @@ semantics, tests, and measurements.
      widest-alternative union results and conditional length/slot equations;
      D243 relates payload-free opaque enum discriminants under selection and
      summary-case conditions while leaving un-cached payload access unknown;
+     D245 normalizes DNF cubes and prunes subsumed stronger cubes so repeated
+     conditional nested symbolic-index writes stay within the deterministic
+     cube cap;
      interface-driven cross-module linking and
      globs remain
      deferred.

@@ -11409,3 +11409,50 @@ Solution implemented in the driver/compiler:
   `git diff --check`, `octo-dev audit`, `octo-dev counts --check`,
   `octo-dev refresh --check`, `cargo test --workspace`, and
   `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).
+
+## D245 — Proof-lite DNF cube normalization and subsumption for repeated nested writes — 2026-12-27 — accepted
+
+- **Slice scope:** Epic 9 S2 continuation following D244. DNF cube expansion
+  normalizes cube constraints (sorted and deduplicated linear rows) and keeps
+  only minimal cubes in disjunctions: a cube whose constraints are a subset of
+  another cube's covers every model of the stronger cube, so the stronger cube
+  is redundant and dropped. This collapses duplicate and stronger encodings of
+  the same conditional case (for example `i <= 0` versus `i == 0` under
+  `0 <= i`) produced by repeated conditional facts from chained nested
+  symbolic-index writes, keeping the deterministic cube cap a measure of
+  distinct minimal disjuncts. The raw pair pre-check allows up to `8 * cap`
+  pairs so pruning can shrink the result back under the cap; exceeding either
+  bound still reports `DnfBudget` deterministically. No CLI, report-format,
+  language, runtime, or codegen change.
+- **Semantics and soundness:** reordering or deduplicating identical linear
+  constraints does not change a cube's model set, and dropping a cube whose
+  constraints are a superset of another cube's constraints preserves the
+  disjunction's model set (the weaker cube covers all its models). Stronger
+  subsumed cubes are removed only; conflicting overwrites and
+  possible-alias cases still produce genuine failed counterexamples, and
+  shape-changing or unsupported nested writes stay out of fragment.
+- **Implementation:** `crates/compiler/src/prove.rs` adds `Cube::normalize`,
+  `cube_subsumes`, and `insert_cube`, and routes `product_cubes` and the
+  `Nnf::Or` branch through subsumption pruning with the `8 * cap` raw-pair
+  work bound.
+- **Tests:** new compiler unit test
+  `dnf_cube_subsumption_prunes_redundant_disjuncts`; extended prove fixture
+  `literal_nested_symbolic_writes` (10 proved, 3 failed, 1 unknown) and unit
+  test `models_nested_symbolic_index_writes_into_literal_lists` with
+  `nested_write_two` now proved plus repeated three-write, depth-3, and
+  context-disjoint inner-write proving cases and genuine
+  conflicting-overwrite/possible-alias counterexamples. Derived counts: 250
+  compiler unit tests, 183 UI cases, 59 run cases, 73 oracle cases, 41 trace
+  cases, 228 prove cases, 32 wasm C exports.
+- **Canonical docs:** `docs/design.md` records DNF cube normalization and
+  subsumption for repeated nested symbolic-index writes (D245);
+  `docs/forward-design.md` updates Epic 9 current state, S2 staging, and
+  recorded gaps; `docs/plan.md` adds the D245 milestone row and range;
+  `docs/handover.md` updates current state, suite version, proof-lite
+  pitfalls, next-slice wording, and counts block; `AGENTS.md` records the
+  invariant/status; `README.md` updates the decision range;
+  `crates/devtool/tests/devtool.rs` updates count expectations.
+- **Verification (measured 2026-12-27):** `cargo fmt --all -- --check`,
+  `git diff --check`, `octo-dev audit`, `octo-dev counts --check`,
+  `octo-dev refresh --check`, `cargo test --workspace`, and
+  `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).

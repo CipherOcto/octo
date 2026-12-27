@@ -964,8 +964,9 @@ selection for symbolic indices on literal-backed scalar, structural, and
 known-variant enum lists, known-origin string lists, recursively uniform and
 ragged literal-backed nested lists including nested enum elements, direct
 symbolic-index writes into literal-backed lists, and nested symbolic-index
-writes into literal-backed nested lists
-(D226/D227/D228/D229/D230/D231/D232/D241/D242/D243), branching pure return-expression case
+writes into literal-backed nested lists with DNF cube normalization and
+subsumption keeping repeated conditional writes within the deterministic cap
+(D226/D227/D228/D229/D230/D231/D232/D241/D242/D243/D245), branching pure return-expression case
 summaries (D233), branching `mut ref` effect case summaries (D234), and
 branch-summary path conditions over struct/parameter fields (D235), enum/
 Option/Result discriminant condition mapping with exhaustive case disjunctions
@@ -1081,8 +1082,8 @@ include conflicting aliasable symbolic list keys, further symbolic-write
 composition, deeper paths, unknown-sign or zero
 divisors with unknown sign and general nonlinear quotient/remainder/product identities, unmapped
 string-origin effects/complex symbolic list
-writes/shape-incompatible nested literal-list symbolic writes, budget-limited
-repeated nested symbolic writes, conflicting or shape-incompatible nested
+writes/shape-incompatible nested literal-list symbolic writes, repeated nested
+symbolic writes beyond the subsumption cube representation, conflicting or shape-incompatible nested
 literal-list shapes, ragged shape-changing writes, and opaque cross-literal
 string content/effectful or interface-backed
 separate-compilation summaries, loop
@@ -1265,8 +1266,12 @@ is optional and cannot hide diagnostics. Every new fragment rule needs:
   the nested path and conditionally selecting the updated slot, covering
   constant/symbolic inner indices, struct-field list paths, and repeated writes
   at constant inner indices while shape-changing nested writes stay out of
-  fragment and repeated writes at two symbolic index levels can exhaust the
-  deterministic DNF budget; D208
+  fragment; D245 normalizes DNF cubes and prunes stronger cubes subsumed by
+  weaker ones so repeated conditional facts from chained nested symbolic-index
+  writes stay within the deterministic cube cap, enabling repeated two-level
+  writes, depth-3 writes, and context-disjoint inner write keys while
+  conflicting overwrites and possible aliases remain genuine failed
+  counterexamples and shape-changing writes stay out of fragment; D208
   models structural tuples
   (parameters, literals, fields, nested shapes, destructuring bindings, and
   tuple matches) through the shared symbolic field/path machinery while
@@ -1336,7 +1341,10 @@ is optional and cannot hide diagnostics. Every new fragment rule needs:
   conditional equality without cached payload entries so discriminant facts
   still transfer while payload access stays conservative, enabling
   payload-free nested selections and strengthening D233/D234 summary case
-  instantiation over opaque enum fields.
+  instantiation over opaque enum fields. D245 adds DNF cube normalization and
+  subsumption pruning for repeated conditional nested symbolic-index writes,
+  keeping the cube cap a measure of distinct minimal disjuncts while
+  shape-changing writes and unsupported shapes stay unknown.
   Remaining
   deeper-place/write precision stays open. Exit: new positive/negative prove
   fixtures, interpreter/native trap parity, no regressions in existing

@@ -9677,8 +9677,39 @@ struct Cube {
     lins: Vec<Lin>,
 }
 
+impl Cube {
+    fn normalize(&mut self) {
+        self.lins.sort();
+        self.lins.dedup();
+    }
+}
+
+/// A cube with a subset of another cube's constraints covers every model of
+/// the stronger cube, so the stronger cube is redundant in a disjunction.
+/// Keeping only minimal cubes collapses duplicate and weaker/stronger
+/// encodings of the same case (for example `i <= 0` versus `i == 0` under
+/// `0 <= i`), which repeated conditional nested-write facts otherwise
+/// multiply past the DNF cube cap (D245).
+fn cube_subsumes(weaker: &Cube, stronger: &Cube) -> bool {
+    weaker
+        .bools
+        .iter()
+        .all(|(id, value)| stronger.bools.get(id) == Some(value))
+        && weaker.lins.iter().all(|lin| stronger.lins.contains(lin))
+}
+
+fn insert_cube(out: &mut Vec<Cube>, cube: Cube) {
+    if out.iter().any(|existing| cube_subsumes(existing, &cube)) {
+        return;
+    }
+    out.retain(|existing| !cube_subsumes(&cube, existing));
+    out.push(cube);
+}
+
 fn product_cubes(left: Vec<Cube>, right: Vec<Cube>, cap: usize) -> Option<Vec<Cube>> {
-    if left.len().saturating_mul(right.len()) > cap {
+    // Allow a bounded raw pair count above the cube cap so subsumption and
+    // feasibility pruning can shrink the result back under it (D245).
+    if left.len().saturating_mul(right.len()) > cap.saturating_mul(8) {
         return None;
     }
     let mut out = Vec::new();
@@ -9713,7 +9744,8 @@ fn product_cubes(left: Vec<Cube>, right: Vec<Cube>, cap: usize) -> Option<Vec<Cu
                     continue;
                 }
             }
-            out.push(cube);
+            cube.normalize();
+            insert_cube(&mut out, cube);
             if out.len() > cap {
                 return None;
             }
@@ -9761,9 +9793,12 @@ fn dnf(nnf: &Nnf, cap: usize) -> Option<Vec<Cube>> {
             let mut cubes = Vec::new();
             for part in parts {
                 let mut part_cubes = dnf(part, cap)?;
-                cubes.append(&mut part_cubes);
-                if cubes.len() > cap {
-                    return None;
+                for mut cube in part_cubes.drain(..) {
+                    cube.normalize();
+                    insert_cube(&mut cubes, cube);
+                    if cubes.len() > cap {
+                        return None;
+                    }
                 }
             }
             Some(cubes)
@@ -9906,6 +9941,10 @@ fn sat_bf_limited(bf: &BF, depth: u32, nodes: &mut u32) -> SatResult {
     let mut vars = BTreeSet::new();
     collect_bool_vars(&bf, &mut vars);
     let Some(&var) = vars.iter().next() else {
+        eprintln!(
+            "DNF budget with no bool vars, depth={} nodes={}",
+            depth, *nodes
+        );
         return SatResult::Unknown(UnknownCause::DnfBudget);
     };
     let when_true = bf_and(vec![bf.clone(), BF::Var(var)]);
@@ -10609,6 +10648,38 @@ mod tests {
     }
 
     #[test]
+    fn dnf_cube_subsumption_prunes_redundant_disjuncts() {
+        let i = Lin::var(1u64);
+        let le_zero = i.clone();
+        let ge_zero = i.neg().expect("negatable");
+        let stronger = Cube {
+            bools: BTreeMap::new(),
+            lins: vec![le_zero.clone(), ge_zero.clone()],
+        };
+        let weaker = Cube {
+            bools: BTreeMap::new(),
+            lins: vec![le_zero.clone()],
+        };
+        assert!(cube_subsumes(&weaker, &stronger));
+        assert!(!cube_subsumes(&stronger, &weaker));
+        let mut cubes = Vec::new();
+        insert_cube(&mut cubes, stronger.clone());
+        insert_cube(&mut cubes, weaker.clone());
+        assert_eq!(cubes.len(), 1);
+        assert!(cubes[0].bools.is_empty());
+        assert_eq!(cubes[0].lins, vec![le_zero.clone()]);
+
+        let nnf = Nnf::Or(vec![
+            Nnf::Le(le_zero.clone()),
+            Nnf::Le(ge_zero.clone()),
+            Nnf::Le(le_zero.clone()),
+            Nnf::And(vec![Nnf::Le(le_zero.clone()), Nnf::Le(ge_zero)]),
+        ]);
+        let cubes = dnf(&nnf, CUBE_CAP).expect("within cap");
+        assert_eq!(cubes.len(), 2);
+    }
+
+    #[test]
     fn models_proportional_variable_divisors_and_refines_constant_paths() {
         let report = report_for(
             "def identity(x: Int) -> Int:\n    requires x != 0\n    ensures result == 1\n    return x / x\n\ndef scaled(x: Int, d: Int) -> Int:\n    requires d != 0\n    ensures result == 3\n    return (3 * d) / d\n\ndef refined(x: Int, d: Int) -> Int:\n    requires d == 2\n    ensures result == x / 2\n    return x / d\n\ndef branch(x: Int, d: Int) -> Int:\n    ensures result == x / 2\n    if d == 2:\n        return x / d\n    return x / 2\n\ndef unknown(x: Int, d: Int) -> Int:\n    ensures result == 0\n    return (d + 1) / d\n\ndef main():\n    return\n",
@@ -10981,7 +11052,7 @@ mod tests {
     #[test]
     fn models_nested_symbolic_index_writes_into_literal_lists() {
         let report = report_for(
-            "struct Bag:\n    items: List[Int]\n\ndef nested_write(i: Int) -> Int:\n    requires i >= 0 and i < 2\n    ensures result == 5\n    xs = [[1], [2]]\n    xs[i][0] = 5\n    return xs[i][0]\n\ndef nested_write_symbolic(i: Int, j: Int) -> Int:\n    requires i >= 0 and i < 2 and j >= 0 and j < 2\n    ensures result == 5\n    xs = [[1, 2], [3, 4]]\n    xs[i][j] = 5\n    return xs[i][j]\n\ndef nested_write_constant(i: Int, j: Int) -> Int:\n    requires i == 0 and j == 1\n    ensures result == 5\n    xs = [[1, 2], [3, 4]]\n    xs[i][j] = 5\n    return xs[0][1]\n\ndef nested_write_read_other(i: Int) -> Int:\n    requires i >= 0 and i < 2\n    ensures result == 1\n    xs = [[1, 2], [3, 4]]\n    xs[i][1] = 9\n    return xs[0][0]\n\ndef nested_write_struct(i: Int) -> Int:\n    requires i >= 0 and i < 2\n    ensures result == 5\n    xs = [Bag([1, 2]), Bag([3, 4])]\n    xs[i].items[1] = 5\n    return xs[i].items[1]\n\ndef nested_write_two_const(i: Int) -> Int:\n    requires i >= 0 and i < 2\n    ensures result == 7\n    xs = [[1, 2], [3, 4]]\n    xs[i][0] = 5\n    xs[i][0] = 7\n    return xs[i][0]\n\ndef nested_write_two(i: Int, j: Int) -> Int:\n    requires i >= 0 and i < 2 and j >= 0 and j < 2\n    ensures result == 7\n    xs = [[1, 2], [3, 4]]\n    xs[i][j] = 5\n    xs[i][j] = 7\n    return xs[i][j]\n\ndef nested_write_wrong(i: Int) -> Int:\n    requires i >= 0 and i < 2\n    ensures result == 5\n    xs = [[1, 2], [3, 4]]\n    xs[i][0] = 5\n    return xs[1][0]\n\ndef nested_write_shape_change(i: Int) -> Int:\n    requires i >= 0 and i < 2\n    ensures result == 4\n    xs = [[[1]], [[2]]]\n    xs[i][0] = [3, 4]\n    return xs[i][0][1]\n\ndef main():\n    return\n",
+            "struct Bag:\n    items: List[Int]\n\ndef nested_write(i: Int) -> Int:\n    requires i >= 0 and i < 2\n    ensures result == 5\n    xs = [[1], [2]]\n    xs[i][0] = 5\n    return xs[i][0]\n\ndef nested_write_symbolic(i: Int, j: Int) -> Int:\n    requires i >= 0 and i < 2 and j >= 0 and j < 2\n    ensures result == 5\n    xs = [[1, 2], [3, 4]]\n    xs[i][j] = 5\n    return xs[i][j]\n\ndef nested_write_constant(i: Int, j: Int) -> Int:\n    requires i == 0 and j == 1\n    ensures result == 5\n    xs = [[1, 2], [3, 4]]\n    xs[i][j] = 5\n    return xs[0][1]\n\ndef nested_write_read_other(i: Int) -> Int:\n    requires i >= 0 and i < 2\n    ensures result == 1\n    xs = [[1, 2], [3, 4]]\n    xs[i][1] = 9\n    return xs[0][0]\n\ndef nested_write_struct(i: Int) -> Int:\n    requires i >= 0 and i < 2\n    ensures result == 5\n    xs = [Bag([1, 2]), Bag([3, 4])]\n    xs[i].items[1] = 5\n    return xs[i].items[1]\n\ndef nested_write_two_const(i: Int) -> Int:\n    requires i >= 0 and i < 2\n    ensures result == 7\n    xs = [[1, 2], [3, 4]]\n    xs[i][0] = 5\n    xs[i][0] = 7\n    return xs[i][0]\n\ndef nested_write_two(i: Int, j: Int) -> Int:\n    requires i >= 0 and i < 2 and j >= 0 and j < 2\n    ensures result == 7\n    xs = [[1, 2], [3, 4]]\n    xs[i][j] = 5\n    xs[i][j] = 7\n    return xs[i][j]\n\ndef nested_write_three(i: Int, j: Int) -> Int:\n    requires i >= 0 and i < 2 and j >= 0 and j < 2\n    ensures result == 9\n    xs = [[1, 2], [3, 4]]\n    xs[i][j] = 5\n    xs[i][j] = 7\n    xs[i][j] = 9\n    return xs[i][j]\n\ndef nested_write_two_wrong(i: Int, j: Int) -> Int:\n    requires i >= 0 and i < 2 and j >= 0 and j < 2\n    ensures result == 5\n    xs = [[1, 2], [3, 4]]\n    xs[i][j] = 5\n    xs[i][j] = 7\n    return xs[i][j]\n\ndef nested_write_distinct_inner(i: Int, j: Int, k: Int) -> Int:\n    requires i >= 0 and i < 2 and j >= 0 and j < 2 and k >= 0 and k < 2 and j != k\n    ensures result == 5\n    xs = [[1, 2], [3, 4]]\n    xs[i][j] = 5\n    xs[i][k] = 7\n    return xs[i][j]\n\ndef nested_write_may_alias_inner(i: Int, j: Int, k: Int) -> Int:\n    requires i >= 0 and i < 2 and j >= 0 and j < 2 and k >= 0 and k < 2\n    ensures result == 5\n    xs = [[1, 2], [3, 4]]\n    xs[i][j] = 5\n    xs[i][k] = 7\n    return xs[i][j]\n\ndef nested_write_depth3(i: Int, j: Int, k: Int) -> Int:\n    requires i >= 0 and i < 2 and j >= 0 and j < 2 and k >= 0 and k < 2\n    ensures result == 7\n    xs = [[[1, 2], [3, 4]], [[5, 6], [7, 8]]]\n    xs[i][j][k] = 7\n    return xs[i][j][k]\n\ndef nested_write_wrong(i: Int) -> Int:\n    requires i >= 0 and i < 2\n    ensures result == 5\n    xs = [[1, 2], [3, 4]]\n    xs[i][0] = 5\n    return xs[1][0]\n\ndef nested_write_shape_change(i: Int) -> Int:\n    requires i >= 0 and i < 2\n    ensures result == 4\n    xs = [[[1]], [[2]]]\n    xs[i][0] = [3, 4]\n    return xs[i][0][1]\n\ndef main():\n    return\n",
         );
         for function in [
             "nested_write",
@@ -10990,6 +11061,10 @@ mod tests {
             "nested_write_read_other",
             "nested_write_struct",
             "nested_write_two_const",
+            "nested_write_two",
+            "nested_write_three",
+            "nested_write_distinct_inner",
+            "nested_write_depth3",
         ] {
             assert_eq!(
                 clause(&report, function).verdict,
@@ -10997,13 +11072,17 @@ mod tests {
                 "{function} should prove"
             );
         }
-        let two = clause(&report, "nested_write_two");
-        assert_eq!(two.verdict, Verdict::Unknown);
-        assert_eq!(two.provenance.unknown_causes, vec![UnknownCause::DnfBudget]);
-        assert_eq!(
-            clause(&report, "nested_write_wrong").verdict,
-            Verdict::Failed
-        );
+        for function in [
+            "nested_write_two_wrong",
+            "nested_write_may_alias_inner",
+            "nested_write_wrong",
+        ] {
+            assert_eq!(
+                clause(&report, function).verdict,
+                Verdict::Failed,
+                "{function} should have a counterexample"
+            );
+        }
         for function in ["nested_write_shape_change"] {
             let unknown = clause(&report, function);
             assert_eq!(unknown.verdict, Verdict::Unknown);

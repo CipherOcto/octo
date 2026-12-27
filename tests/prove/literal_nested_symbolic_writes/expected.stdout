@@ -4,7 +4,12 @@ nested_write_constant: ensures `result == 5`: proved
 nested_write_read_other: ensures `result == 1`: proved
 nested_write_struct: ensures `result == 5`: proved
 nested_write_two_const: ensures `result == 7`: proved
-nested_write_two: ensures `result == 7`: unknown
+nested_write_two: ensures `result == 7`: proved
+nested_write_three: ensures `result == 9`: proved
+nested_write_two_wrong: ensures `result == 5`: failed
+nested_write_distinct_inner: ensures `result == 5`: proved
+nested_write_may_alias_inner: ensures `result == 5`: failed
+nested_write_depth3: ensures `result == 7`: proved
 nested_write_wrong: ensures `result == 5`: failed
 nested_write_shape_change: ensures `result == 4`: unknown
-summary: 6 proved, 1 failed, 2 unknown
+summary: 10 proved, 3 failed, 1 unknown

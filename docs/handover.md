@@ -82,7 +82,8 @@ transfer (D196), caller-context summary writes (D197), expression-call
 context propagation (D198), variable-divisor sign bounds (D199), nonlinear
 multiplication sign bounds (D200), small-dividend division/remainder
 identities (D201), nonzero-divisor remainder bounds (D202), unknown-sign
-nonzero-divisor quotient magnitude bounds (D244), zero-dividend
+nonzero-divisor quotient magnitude bounds (D244), DNF cube
+normalization/subsumption for repeated nested symbolic writes (D245), zero-dividend
 division/remainder identities (D203), structural tuple types/literals with numeric field places
 (D204), the Octo 🐙 rebrand (`octo` CLI/tooling, `.octo` sources,
 `octo_*` runtime/IR symbols, and `octo.toml` manifests, D205), and
@@ -115,7 +116,8 @@ with unrefined summary guards (D239), and nested enum payload mapping through
 mapped struct/tuple fields and literal list elements (D240), nested enum
 literal-list symbolic selection (D241), and ragged nested literal-list
 symbolic selection (D242), and payload-free opaque enum conditional
-discriminant relation (D243).
+discriminant relation (D243), and DNF cube normalization/subsumption for
+repeated conditional nested symbolic writes (D245).
 
 The canonical pipeline is:
 
@@ -129,7 +131,7 @@ source(s) + imports/prelude (+ extern "C" declarations / export "C" defs)
 typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
 ```
 
-Measured on the current host (2026-12-27, current D244 suite):
+Measured on the current host (2026-12-27, current D245 suite):
 `cargo test --workspace` passes, `cargo fmt --all -- --check` is clean,
 `octo-dev audit`, `counts --check`, and `refresh --check` are clean, and the
 Clang matrix is green on Clang 19.1.7, 20.1.8, and 23.1.9 (see
@@ -149,7 +151,7 @@ the block by hand. `octo-dev audit` fails when it is stale.
 <!-- octo-dev counts begin -->
 | fact | count |
 |---|---|
-| compiler unit tests | 249 |
+| compiler unit tests | 250 |
 | UI cases | 183 |
 | run cases | 59 |
 | oracle cases | 73 |
@@ -572,8 +574,13 @@ are recorded in `docs/benchmarks.md`; matrix details are in
   struct-field list paths) by updating a clone of every candidate slot through
   the nested write path and conditionally selecting the updated slot; constant
   and symbolic inner indices and repeated constant-inner writes prove, while
-  shape-changing nested writes stay out of fragment and repeated writes with
-  both indices symbolic can exhaust the deterministic DNF budget (`unknown`).
+  shape-changing nested writes stay out of fragment. D245 normalizes DNF
+  cubes and prunes stronger cubes subsumed by weaker ones so repeated
+  conditional facts from chained nested symbolic-index writes stay within the
+  deterministic cube cap; repeated two-level writes, depth-3 writes, and
+  context-disjoint inner write keys prove while conflicting overwrites and
+  possible aliases remain genuine failed counterexamples and shape-changing
+  writes stay `unknown`.
   D233 extends clause-free pure call summaries to branching explicit returns:
   when every return path is modeled and both its path condition and return
   template are strictly parameter-derived, the call result carries
@@ -629,7 +636,12 @@ are recorded in `docs/benchmarks.md`; matrix details are in
   equality without cached payload entries to relate discriminants while
   skipping payload transfer, enabling nested selections over payload-free
   variants and strengthening D233/D234 summary case instantiation; payload
-  access for un-cached variants stays arbitrary/unknown.
+  access for un-cached variants stays arbitrary/unknown. D245 normalizes DNF
+  cubes and prunes stronger cubes subsumed by weaker ones so repeated
+  conditional facts from chained nested symbolic-index writes stay within the
+  deterministic cube cap (repeated two-level/depth-3 writes and
+  context-disjoint inner keys prove; conflicting overwrites and possible
+  aliases stay failed; shape-changing writes stay unknown).
   Do not claim a failure from the parameter-list abstraction. D142 models symbolic list-element writes only on a pristine
   parameter-backed list (no constant/other symbolic writes) or as updates to
   the same already-tracked symbolic key, adding the same non-trapping bounds;
@@ -1205,13 +1217,14 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
 
 ## Immediate next slice
 
-D244 is the latest recorded slice (proof-lite unknown-sign nonzero divisor
-quotient magnitude bounds); no further implementation slice is active. Choose
+D245 is the latest recorded slice (proof-lite DNF cube normalization and
+subsumption for repeated conditional nested symbolic writes); no further
+implementation slice is active. Choose
 the next slice from the forward roadmap in `docs/plan.md`, using the
 researched staging and acceptance criteria in `docs/forward-design.md` as
 design input (for example remaining proof-lite enum/discriminant or
 interface-backed summaries, CFG dataflow-consumer migration or closures in
-Epic 8, or another gated epic), record a new decision (D244+) covering
+Epic 8, or another gated epic), record a new decision (D246+) covering
 syntax/semantics, tests,
 and measurements before implementation, then update the affected canonical
 documents and run the full gate. Keep deferred

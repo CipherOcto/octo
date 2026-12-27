@@ -26,7 +26,7 @@ operator methods over the forward/reverse/unary/in-place families (D127),
 and custom indexing read/simple-assignment methods (D128), and the canonical
 in-memory module interface/fingerprint foundation (D129), the derived
 typed CFG analysis view over structured MIR (D130) with dominance analysis
-queries (D209), qualified module
+queries (D209) and block-level liveness (D210), qualified module
 access with import aliases (D131), explicit `pub import` re-exports with
 visibility closure (D132), struct field visibility (D133), and
 content-addressed caching for native static-library archives, freestanding
@@ -87,7 +87,7 @@ division/remainder identities (D203), structural tuple types/literals with numer
 `octo_*` runtime/IR symbols, and `octo.toml` manifests, D205), and
 parenthesized tuple destructuring statements (D206), tuple match patterns
 with pattern-matrix reachability/exhaustiveness (D207), and proof-lite
-structural tuple modeling (D208).
+structural tuple modeling (D208), and CFG block liveness analysis (D210).
 
 The canonical pipeline is:
 
@@ -101,7 +101,7 @@ source(s) + imports/prelude (+ extern "C" declarations / export "C" defs)
 typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
 ```
 
-Measured on the current host (2026-12-27, current D209 suite):
+Measured on the current host (2026-12-27, current D210 suite):
 `cargo test --workspace` passes, `cargo fmt --all -- --check` is clean,
 `octo-dev audit`, `counts --check`, and `refresh --check` are clean, and the
 Clang matrix is green on Clang 19.1.7, 20.1.8, and 23.1.9 (see
@@ -121,7 +121,7 @@ the block by hand. `octo-dev audit` fails when it is stale.
 <!-- octo-dev counts begin -->
 | fact | count |
 |---|---|
-| compiler unit tests | 213 |
+| compiler unit tests | 214 |
 | UI cases | 178 |
 | run cases | 55 |
 | oracle cases | 69 |
@@ -321,7 +321,9 @@ are recorded in `docs/benchmarks.md`; matrix details are in
   `successors`/`reachable`/`predecessors`/`trap_sites` expose queries, and
   D209 adds deterministic `dominators`, `immediate_dominators`,
   `dominance_frontier`, and `back_edges` over reachable blocks (unreachable
-  blocks have empty dominator sets) with differential simple-path tests.
+  blocks have empty dominator sets) with differential simple-path tests; D210
+  adds `liveness()` returning per-block `live_in`/`live_out` local sets with
+  match-arm bindings and loop variables treated as entry definitions.
   Structured MIR remains executable; the CFG view is analysis-only, calls are
   opaque for interprocedural traps, unreachable MIR continuations may form
   disconnected blocks, and no dataflow consumer or codegen/interpreter path
@@ -1020,8 +1022,8 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
 
 ## Immediate next slice
 
-D209 is the latest recorded slice (CFG predecessor, dominance, frontier, and
-back-edge analyses); no further implementation slice is active. Choose the
+D210 is the latest recorded slice (CFG block liveness analysis); no further
+implementation slice is active. Choose the
 next slice from the forward roadmap in `docs/plan.md`, using the researched
 staging and acceptance criteria in `docs/forward-design.md` as design input
 (for example remaining proof-lite enum/discriminant or interface-backed

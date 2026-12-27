@@ -735,7 +735,8 @@ executable form, with a
 derived validated CFG analysis view over control flow, checks, and trap sites
 (D130), with deterministic predecessor/dominator/immediate-dominator/
 dominance-frontier/back-edge analyses and differential path-enumeration tests
-(D209), while no dataflow consumer is migrated yet.
+(D209), plus deterministic block-boundary liveness (D210), while no dataflow
+consumer is migrated yet.
 
 ### Goals
 
@@ -885,10 +886,12 @@ interpreter parity, and proof updates.
 - **S6 — CFG analysis view.** D130 delivers the typed CFG builder/validator;
   D209 adds deterministic predecessor, dominator, immediate-dominator,
   dominance-frontier, and back-edge analyses with differential simple-path
-  agreement tests over branch/loop/check/trap control flow. Remaining work:
-  migrate a dataflow consumer (liveness/move-drop/dominance-driven refinement)
-  onto the view with parity tests. Exit: CFG unit tests, agreement tests across
-  branch/loop/check/trap fixtures, no change to default IR/interpreter output.
+  agreement tests over branch/loop/check/trap control flow; D210 adds
+  block-boundary liveness with match-arm bindings and loop variables as entry
+  definitions. Remaining work: migrate a dataflow consumer
+  (move-drop/dominance-driven refinement) onto the view with parity tests.
+  Exit: CFG unit tests, agreement tests across branch/loop/check/trap
+  fixtures, no change to default IR/interpreter output.
 
 ### Open questions requiring a decision
 

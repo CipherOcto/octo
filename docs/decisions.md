@@ -9866,3 +9866,46 @@ Solution implemented in the driver/compiler:
   `git diff --check`, `octo-dev audit`, `octo-dev counts --check`,
   `octo-dev refresh --check`, `cargo test --workspace`, and
   `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).
+
+
+## D210 — CFG block liveness analysis — 2026-12-27 — accepted
+
+- **Slice scope:** Epic 8 S6 analysis-adoption slice on the derived CFG view.
+  Adds deterministic block-boundary liveness (`live_in`/`live_out` sets of MIR
+  `LocalId`s) while preserving the analysis-only contract: no codegen,
+  interpreter, MIR, IR, proof, or default-output change. Also corrects the
+  D209 `back_edges` dominance direction so a reported `(tail, head)` pair is
+  emitted only when `head` dominates `tail` as documented, and updates the
+  D209 unit assertion to match.
+- **Semantics:** per-block uses and definitions are computed from MIR
+  statements and terminators using the existing `cfg` views. Incoming
+  definitions are match-arm bindings (`Terminator::Match` arm bindings defined
+  at arm block entry) and `ForRange`/`ForList` loop variables defined at loop
+  body entry. Liveness iterates backward over block ids using terminator
+  successors until a fixed point; unreachable blocks still get computed sets
+  from the same equations. Return blocks have empty `live_out` because their
+  terminator has no successors. Dead stores are not live anywhere.
+- **Implementation:** `crates/compiler/src/cfg.rs` adds `Liveness`
+  (`live_in`, `live_out`), `Cfg::liveness()`, `MatchEdge::bindings` populated
+  from match arm bindings, and `LivenessEffects` helpers covering all MIR
+  statements/rvalues/operands/init/places/terminators. No consumer is
+  migrated and no new MIR or CFG node shape is introduced.
+- **Tests:** cfg.rs unit test `computes_block_liveness_with_match_bindings_and_loops`
+  checks parameter liveness at entry, absence of dead assigned-only locals,
+  loop-header live-in for loop variables, return-block empty `live_out`, and
+  match-arm bindings defined at arm entry rather than live before the arm;
+  the D209 dominance/back-edge test and differential path-enumeration test
+  continue to pass. Derived counts: 214 compiler unit tests, 178 UI cases, 55
+  run cases, 69 oracle cases, 41 trace cases, 201 prove cases, 32 wasm C
+  exports.
+- **Canonical docs:** `docs/design.md` adds liveness to the derived CFG
+  description; `docs/forward-design.md` updates Epic 8 current state and S6
+  staging; `docs/plan.md` adds the D210 milestone row and range;
+  `docs/handover.md` updates current state, suite version, pitfalls, and
+  next-slice wording; `AGENTS.md` records the CFG query surface; `README.md`
+  updates the decision range; `crates/devtool/tests/devtool.rs` updates count
+  expectations.
+- **Verification (measured 2026-12-27):** `cargo fmt --all -- --check`,
+  `git diff --check`, `octo-dev audit`, `octo-dev counts --check`,
+  `octo-dev refresh --check`, `cargo test --workspace`, and
+  `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).

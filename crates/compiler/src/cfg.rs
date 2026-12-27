@@ -11,7 +11,7 @@ use std::collections::{BTreeSet, VecDeque};
 
 use crate::diag::Span;
 use crate::hir::{BinOp, LocalId, Ty};
-use crate::mir::{self, Check, Operand, Place, RValue, Stmt};
+use crate::mir::{self, CallArg, Check, Init, Operand, OwnedVal, Place, RValue, Stmt};
 use crate::trap::Trap;
 
 pub type BlockId = usize;
@@ -23,6 +23,13 @@ pub struct Cfg {
     pub symbol: String,
     pub entry: BlockId,
     pub blocks: Vec<BasicBlock>,
+}
+
+/// Block-boundary liveness sets over MIR locals (D210).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Liveness {
+    pub live_in: Vec<BTreeSet<LocalId>>,
+    pub live_out: Vec<BTreeSet<LocalId>>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -38,6 +45,8 @@ pub struct BasicBlock {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MatchEdge {
     pub variant: u32,
+    /// Binding locals defined when entering the arm target (D210).
+    pub bindings: Vec<LocalId>,
     pub target: BlockId,
 }
 
@@ -326,12 +335,81 @@ impl Cfg {
                 continue;
             }
             for target in block.terminator.successors() {
-                if target < self.blocks.len() && dom[target].contains(&id) && target != id {
+                if target < self.blocks.len() && dom[id].contains(&target) && target != id {
                     out.push((id, target));
                 }
             }
         }
         out
+    }
+
+    /// Block-boundary liveness for MIR locals over all blocks (D210).
+    /// Match-edge bindings and range/list loop variables are treated as
+    /// definitions at the start of their target/body blocks. `live_in` and
+    /// `live_out` are indexed by `BlockId`; deterministic fixed point over
+    /// block ids.
+    pub fn liveness(&self) -> Liveness {
+        let n = self.blocks.len();
+        let mut incoming_defs: Vec<BTreeSet<LocalId>> = vec![BTreeSet::new(); n];
+        for block in &self.blocks {
+            match &block.terminator {
+                Terminator::Match { arms, .. } => {
+                    for arm in arms {
+                        if let Some(target) = incoming_defs.get_mut(arm.target) {
+                            target.extend(arm.bindings.iter().copied());
+                        }
+                    }
+                }
+                Terminator::ForRange { var, body, .. } | Terminator::ForList { var, body, .. } => {
+                    if let Some(target) = incoming_defs.get_mut(*body) {
+                        target.insert(*var);
+                    }
+                }
+                _ => {}
+            }
+        }
+        let effects: Vec<LivenessEffects> = self
+            .blocks
+            .iter()
+            .enumerate()
+            .map(|(id, block)| {
+                let mut effects = LivenessEffects::default();
+                for local in &incoming_defs[id] {
+                    effects.define(*local);
+                }
+                for stmt in &block.stmts {
+                    statement_liveness(stmt, &mut effects);
+                }
+                terminator_liveness(&block.terminator, &mut effects);
+                effects
+            })
+            .collect();
+        let mut live_in: Vec<BTreeSet<LocalId>> = vec![BTreeSet::new(); n];
+        let mut live_out: Vec<BTreeSet<LocalId>> = vec![BTreeSet::new(); n];
+        let mut changed = true;
+        while changed {
+            changed = false;
+            for id in (0..n).rev() {
+                let mut out = BTreeSet::new();
+                for target in self.blocks[id].terminator.successors() {
+                    if target < n {
+                        out.extend(live_in[target].iter().copied());
+                    }
+                }
+                let mut input = effects[id].uses.clone();
+                for local in &out {
+                    if !effects[id].defs.contains(local) {
+                        input.insert(*local);
+                    }
+                }
+                if out != live_out[id] || input != live_in[id] {
+                    live_out[id] = out;
+                    live_in[id] = input;
+                    changed = true;
+                }
+            }
+        }
+        Liveness { live_in, live_out }
     }
 
     /// All trap sites recorded in trap exit blocks, in block order.
@@ -622,6 +700,7 @@ impl Builder {
                     .zip(&arm_blocks)
                     .map(|(arm, target)| MatchEdge {
                         variant: arm.variant,
+                        bindings: arm.bindings.clone(),
                         target: *target,
                     })
                     .collect();
@@ -851,6 +930,288 @@ fn collect_rvalue_traps(value: &RValue, traps: &mut Vec<Trap>) {
         RValue::VectorReduceAdd { span, .. } => {
             traps.push(Trap::new(TrapKind::OverflowAdd, *span));
         }
+    }
+}
+
+#[derive(Default)]
+struct LivenessEffects {
+    uses: BTreeSet<LocalId>,
+    defs: BTreeSet<LocalId>,
+}
+
+impl LivenessEffects {
+    fn read(&mut self, local: LocalId) {
+        if !self.defs.contains(&local) {
+            self.uses.insert(local);
+        }
+    }
+
+    fn define(&mut self, local: LocalId) {
+        self.defs.insert(local);
+    }
+
+    fn read_place(&mut self, place: &Place) {
+        match place {
+            Place::Local(local) => self.read(*local),
+            Place::Field { base, .. } => self.read_place(base),
+            Place::Index { base, index, .. } | Place::Lane { base, index, .. } => {
+                self.read_place(base);
+                self.read_operand(index);
+            }
+        }
+    }
+
+    fn define_place(&mut self, place: &Place) {
+        match place {
+            Place::Local(local) => self.define(*local),
+            Place::Field { base, .. } => self.define_place(base),
+            Place::Index { base, .. } | Place::Lane { base, .. } => self.define_place(base),
+        }
+    }
+
+    fn read_operand(&mut self, operand: &Operand) {
+        if let Operand::Local(local) = operand {
+            self.read(*local);
+        }
+    }
+
+    fn read_init(&mut self, init: &Init) {
+        match init {
+            Init::Copy(operand) => self.read_operand(operand),
+            Init::Owned(OwnedVal::Local(local)) => self.read(*local),
+            Init::Owned(OwnedVal::StrLit(_)) => {}
+        }
+    }
+
+    fn read_rvalue(&mut self, value: &RValue) {
+        match value {
+            RValue::Copy(operand) | RValue::Unary { operand, .. } => self.read_operand(operand),
+            RValue::StrLit(_) => {}
+            RValue::MoveLocal(local) => self.read(*local),
+            RValue::Clone { place, .. } => self.read_place(place),
+            RValue::Binary { lhs, rhs, .. } => {
+                self.read_operand(lhs);
+                self.read_operand(rhs);
+            }
+            RValue::Call { args, .. } => {
+                let mut mutable_refs = Vec::new();
+                for arg in args {
+                    match arg {
+                        CallArg::Value(operand) => self.read_operand(operand),
+                        CallArg::Owned(OwnedVal::Local(local)) => self.read(*local),
+                        CallArg::Owned(OwnedVal::StrLit(_)) => {}
+                        CallArg::Ref { local, mutable } => {
+                            self.read(*local);
+                            if *mutable {
+                                mutable_refs.push(*local);
+                            }
+                        }
+                        CallArg::PlaceRef { place, mutable } => {
+                            self.read_place(place);
+                            if *mutable {
+                                let mut root = None;
+                                place_root_local(place, &mut root);
+                                if let Some(root) = root {
+                                    mutable_refs.push(root);
+                                }
+                            }
+                        }
+                    }
+                }
+                for local in mutable_refs {
+                    self.define(local);
+                }
+            }
+            RValue::Print { arg } | RValue::Len { operand: arg } => self.read_operand(arg),
+            RValue::ParallelMap { count, context, .. } => {
+                self.read_operand(count);
+                if let Some(context) = context {
+                    self.read_operand(context);
+                }
+            }
+            RValue::ListLit { elems, .. }
+            | RValue::TupleLit { elems, .. }
+            | RValue::StructLit { fields: elems, .. }
+            | RValue::EnumLit { fields: elems, .. } => {
+                for elem in elems {
+                    self.read_init(elem);
+                }
+            }
+            RValue::Field { base, .. } => self.read_place(base),
+            RValue::Index { base, index, .. } => {
+                self.read_place(base);
+                self.read_operand(index);
+            }
+            RValue::VectorLit { elems, .. } => {
+                for elem in elems {
+                    self.read_operand(elem);
+                }
+            }
+            RValue::VectorSplat { value, .. } => self.read_operand(value),
+            RValue::LaneExtract { vector, index, .. } => {
+                self.read_operand(vector);
+                self.read_operand(index);
+            }
+            RValue::LaneInsert {
+                vector,
+                index,
+                value,
+                ..
+            } => {
+                self.read_operand(vector);
+                self.read_operand(index);
+                self.read_operand(value);
+            }
+            RValue::VectorSelect {
+                mask,
+                if_true,
+                if_false,
+                ..
+            } => {
+                self.read_operand(mask);
+                self.read_operand(if_true);
+                self.read_operand(if_false);
+            }
+            RValue::VectorAny { mask, .. }
+            | RValue::VectorAll { mask, .. }
+            | RValue::VectorReduceAdd { vector: mask, .. }
+            | RValue::VectorReduceMin { vector: mask, .. }
+            | RValue::VectorReduceMax { vector: mask, .. }
+            | RValue::VectorReverse { vector: mask, .. } => self.read_operand(mask),
+            RValue::VectorMin { lhs, rhs, .. } | RValue::VectorMax { lhs, rhs, .. } => {
+                self.read_operand(lhs);
+                self.read_operand(rhs);
+            }
+        }
+    }
+}
+
+fn place_root_local(place: &Place, out: &mut Option<LocalId>) {
+    match place {
+        Place::Local(local) => *out = Some(*local),
+        Place::Field { base, .. } | Place::Index { base, .. } | Place::Lane { base, .. } => {
+            place_root_local(base, out)
+        }
+    }
+}
+
+fn statement_liveness(stmt: &Stmt, effects: &mut LivenessEffects) {
+    match stmt {
+        Stmt::Assign { local, value } => {
+            effects.read_rvalue(value);
+            effects.define(*local);
+        }
+        Stmt::AssignPlace { place, value, .. } => {
+            effects.read_rvalue(value);
+            effects.read_place(place);
+            effects.define_place(place);
+        }
+        Stmt::CompoundAssign { place, value, .. } => {
+            effects.read_rvalue(value);
+            effects.read_place(place);
+            effects.define_place(place);
+        }
+        Stmt::Swap { left, right, .. } => {
+            effects.read_place(left);
+            effects.read_place(right);
+            effects.define_place(left);
+            effects.define_place(right);
+        }
+        Stmt::Destructure { value, targets, .. } => {
+            effects.read_rvalue(value);
+            for target in targets {
+                if let Some(local) = target.local {
+                    effects.define(local);
+                }
+            }
+        }
+        Stmt::Expr(value) => effects.read_rvalue(value),
+        Stmt::Drop(local) => effects.read(*local),
+        Stmt::Return { value, .. } => {
+            if let Some(value) = value {
+                effects.read_operand(value);
+            }
+        }
+        Stmt::If {
+            cond,
+            then_body,
+            else_body,
+        } => {
+            effects.read_operand(cond);
+            for stmt in then_body {
+                statement_liveness(stmt, effects);
+            }
+            for stmt in else_body {
+                statement_liveness(stmt, effects);
+            }
+        }
+        Stmt::Loop { body } => {
+            for stmt in body {
+                statement_liveness(stmt, effects);
+            }
+        }
+        Stmt::ForRange {
+            var,
+            start,
+            end,
+            body,
+            ..
+        } => {
+            effects.read_operand(start);
+            effects.read_operand(end);
+            effects.define(*var);
+            for stmt in body {
+                statement_liveness(stmt, effects);
+            }
+        }
+        Stmt::ForList {
+            var, list, body, ..
+        } => {
+            effects.read(*list);
+            effects.define(*var);
+            for stmt in body {
+                statement_liveness(stmt, effects);
+            }
+        }
+        Stmt::Match {
+            scrutinee, arms, ..
+        } => {
+            effects.read(*scrutinee);
+            for arm in arms {
+                for stmt in &arm.body {
+                    statement_liveness(stmt, effects);
+                }
+            }
+        }
+        Stmt::Break(_) | Stmt::Continue(_) => {}
+        Stmt::Check(check) => effects.read_operand(&check.cond),
+    }
+}
+
+fn terminator_liveness(terminator: &Terminator, effects: &mut LivenessEffects) {
+    match terminator {
+        Terminator::Goto(_) | Terminator::Trap { .. } => {}
+        Terminator::Branch { cond, .. } => effects.read_operand(cond),
+        Terminator::Match { scrutinee, .. } => effects.read(*scrutinee),
+        Terminator::Fallible { .. } => {}
+        Terminator::Check { check, .. } => effects.read_operand(&check.cond),
+        Terminator::ForRange {
+            var, start, end, ..
+        } => {
+            effects.read_operand(start);
+            effects.read_operand(end);
+            effects.define(*var);
+        }
+        Terminator::ForList { var, list, .. } => {
+            effects.read(*list);
+            effects.define(*var);
+        }
+        Terminator::Return { value, .. } => {
+            if let Some(value) = value {
+                effects.read_operand(value);
+            }
+        }
+        Terminator::Break { .. } | Terminator::Continue { .. } => {}
     }
 }
 
@@ -1222,7 +1583,7 @@ def main():
         assert!(!backs.is_empty(), "loop CFG should have a back edge");
         let loop_dom = loop_cfg.dominators();
         for (tail, head) in &backs {
-            assert!(loop_dom[*head].contains(tail));
+            assert!(loop_dom[*tail].contains(head));
         }
     }
 
@@ -1258,5 +1619,91 @@ def main():
                 }
             }
         }
+    }
+    fn cfg_locals_for(
+        source: &str,
+        name: &str,
+    ) -> (Cfg, std::collections::BTreeMap<String, LocalId>) {
+        let mir = crate::compile_to_mir(source, "cfg_test.octo").expect("source compiles");
+        let function = mir
+            .functions
+            .iter()
+            .find(|function| function.name == name)
+            .expect("function exists");
+        let locals = function
+            .locals
+            .iter()
+            .enumerate()
+            .map(|(id, local)| (local.name.clone(), id as LocalId))
+            .collect();
+        (build_function_cfg(function), locals)
+    }
+
+    #[test]
+    fn computes_block_liveness_with_match_bindings_and_loops() {
+        let source = r#"enum E:
+    A(Int)
+    B
+
+def flow(x: Int, y: Int) -> Int:
+    total = x
+    if y > 0:
+        total = total + y
+    else:
+        dead = y + 1
+    i = 0
+    while i < total:
+        i = i + 1
+    z = 7
+    return total + i
+
+def pick(e: E) -> Int:
+    match e:
+        case E.A(v):
+            return v + 1
+        case E.B:
+            return 0
+
+def main():
+    print(flow(1, 2))
+    print(pick(E.A(3)))
+"#;
+        let (flow_cfg, flow_locals) = cfg_locals_for(source, "flow");
+        flow_cfg.validate().expect("flow CFG validates");
+        let flow_live = flow_cfg.liveness();
+        assert_eq!(flow_live.live_in.len(), flow_cfg.blocks.len());
+        assert_eq!(flow_live.live_out.len(), flow_cfg.blocks.len());
+        assert!(flow_live.live_in[flow_cfg.entry].contains(&flow_locals["x"]));
+        assert!(flow_live.live_in[flow_cfg.entry].contains(&flow_locals["y"]));
+        for local in ["dead", "z"] {
+            let id = flow_locals[local];
+            assert!(
+                flow_live.live_in.iter().all(|set| !set.contains(&id))
+                    && flow_live.live_out.iter().all(|set| !set.contains(&id)),
+                "{local} is only assigned and must never be live"
+            );
+        }
+        let backs = flow_cfg.back_edges();
+        assert!(!backs.is_empty(), "flow CFG has a loop back edge");
+        let header = backs[0].1;
+        assert!(flow_live.live_in[header].contains(&flow_locals["total"]));
+        assert!(flow_live.live_in[header].contains(&flow_locals["i"]));
+        for (id, block) in flow_cfg.blocks.iter().enumerate() {
+            if matches!(block.terminator, Terminator::Return { .. }) {
+                assert!(flow_live.live_out[id].is_empty());
+            }
+        }
+
+        let (pick_cfg, pick_locals) = cfg_locals_for(source, "pick");
+        pick_cfg.validate().expect("pick CFG validates");
+        let pick_live = pick_cfg.liveness();
+        let e = pick_locals["e"];
+        let v = pick_locals["v"];
+        assert!(pick_live.live_in[pick_cfg.entry].contains(&e));
+        assert!(
+            pick_live.live_in.iter().all(|set| !set.contains(&v))
+                && pick_live.live_out.iter().all(|set| !set.contains(&v)),
+            "match arm binding v is defined at arm entry, not live before it"
+        );
     }
 }

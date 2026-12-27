@@ -705,6 +705,10 @@ def main():
   optional proof context built from evaluable callee `requires` clauses plus
   caller argument/statement bounds, so path-disjoint defined effects transfer
   through summaries while satisfiable-alias effects stay conservative (D196).
+  Statement calls additionally feed caller `requires` assumptions and the
+  current path into summary compatibility, so disjoint earlier caller writes
+  compose with summarized `mut ref` effects while unconstrained possible
+  aliases stay conservative (D197).
   Unmapped
   callee-internal leaf values
   in nested struct/list summary templates (such as unmodified sibling fields)

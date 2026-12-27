@@ -1,0 +1,5 @@
+caller_const_before: ensures `xs[0] == 6 and xs[i] == 5`: proved
+caller_sym_before: ensures `xs[i] == 6 and xs[j] == 5`: proved
+caller_maybe_alias: ensures `xs[0] == 6 and xs[i] == 5`: unknown
+caller_wrong: ensures `xs[0] == 5`: failed
+summary: 2 proved, 1 failed, 1 unknown

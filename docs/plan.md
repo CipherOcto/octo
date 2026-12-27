@@ -300,8 +300,9 @@ here.
 | Post-M4 | Proof-lite compatible constant and symbolic list writes | D194 |
 | Post-M4 | Proof-lite path-disjoint list write keys | D195 |
 | Post-M4 | Proof-lite path-disjoint summary write transfer | D196 |
+| Post-M4 | Proof-lite caller-context summary writes | D197 |
 
-## Future goals — direction and roadmap (D106–D196)
+## Future goals — direction and roadmap (D106–D197)
 
 Current state and D106 guardrails are recorded in `docs/decisions.md` D106;
 the post-M4 direction review is D107; external surveys and LLVM backend

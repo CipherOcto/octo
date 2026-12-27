@@ -9287,3 +9287,49 @@ Solution implemented in the driver/compiler:
   `git diff --check`, `snake-dev audit`, `snake-dev counts --check`,
   `snake-dev refresh --check`, `cargo test --workspace`, and
   `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).
+
+## D197 — Proof-lite caller-context summary writes — 2026-12-27 — accepted
+
+- **Slice scope:** Epic 9 S2/S4 continuation. D196 gave summary effect transfer
+  the callee's `requires` context, but a caller `mut ref` call statement whose
+  write composes with earlier caller writes under the caller's own `requires`
+  or branch conditions still stayed `unknown` because the caller's statement
+  proof context was not passed into summary preparation. Statement calls now
+  supply `requires` assumptions plus the current state path as additional
+  compatibility context; expression calls and operator summaries continue with
+  no caller context. Caller constant-before-symbolic and symbolic-before-
+  symbolic disjoint writes prove, while unconstrained possibly-aliasing caller
+  writes stay `unknown` and wrong postconditions remain `failed`. No CLI,
+  report-format, language, runtime, or codegen change.
+- **Semantics and soundness:** `prepare_summary_call` and
+  `prepare_summary_call_with_args` accept an optional caller context;
+  `eval_statement_call` passes the state's combined `requires_assumptions` and
+  `path`, and `prepare_summary_call_with_args` conjoins it with evaluated
+  callee `requires`/argument bounds before effect/result template
+  instantiation. All context facts hold on non-trapping proof paths: caller
+  requires and accumulated path conditions are assumed, and callee requires are
+  assumed at call sites under the existing D146 non-trapping rule. Missing
+  context (expression/operator calls) leaves previous compatibility behavior.
+  New fixture `caller_context_summary_writes` proves constant and symbolic
+  caller writes composing with a disjoint summarized `mut ref` write, fails a
+  wrong value expectation, and keeps an unconstrained possibly-aliasing caller
+  write `unknown`.
+- **Implementation:** `crates/compiler/src/prove.rs` adds optional context
+  parameters through `prepare_summary_call`, `prepare_summary_call_with_args`,
+  and `eval_statement_call`, combines caller context into `effect_context`, and
+  supplies `requires_assumptions` plus `state.path` at the statement-call
+  handler. Adds unit test `transfers_caller_context_into_summary_writes` and
+  prove fixture `caller_context_summary_writes` (2 proved, 1 failed, 1
+  unknown). Derived counts: 198 compiler unit tests, 166 UI cases, 52 run
+  cases, 66 oracle cases, 38 trace cases, 192 prove cases, 32 wasm C exports.
+- **Canonical docs:** `docs/design.md` records caller-context summary write
+  composition; `docs/forward-design.md` updates Epic 9 current state and S2
+  staging; `docs/plan.md` adds the D197 milestone row and range;
+  `docs/handover.md` updates current state, suite version, proof-lite pitfalls,
+  next-slice wording, and counts block; `AGENTS.md` records the
+  invariant/status; `README.md` updates the decision range;
+  `crates/devtool/tests/devtool.rs` updates count expectations.
+- **Verification (measured 2026-12-27):** `cargo fmt --all -- --check`,
+  `git diff --check`, `snake-dev audit`, `snake-dev counts --check`,
+  `snake-dev refresh --check`, `cargo test --workspace`, and
+  `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).

@@ -1675,7 +1675,8 @@ fn eval_expr(
             }
             if let Callee::Function(id) = callee {
                 let summary = fresh.summaries.get(&(*id as u32))?.clone();
-                let prepared = prepare_summary_call(&summary, args, env, bounds, fresh, true)?;
+                let prepared =
+                    prepare_summary_call(&summary, args, env, bounds, fresh, true, None)?;
                 for (local, value) in prepared.updates {
                     env.insert(local, value);
                 }
@@ -1906,6 +1907,7 @@ fn eval_expr(
                 bounds,
                 fresh,
                 true,
+                None,
             )?;
             for (local, value) in prepared.updates {
                 env.insert(local, value);
@@ -2016,8 +2018,15 @@ fn eval_short_circuit_method(
     };
     let arg_syms = [receiver_sym, operand_sym];
     let arg_locals = [local_id(receiver), local_id(operand)];
-    let prepared =
-        prepare_summary_call_with_args(&summary, &arg_syms, &arg_locals, bounds, fresh, true)?;
+    let prepared = prepare_summary_call_with_args(
+        &summary,
+        &arg_syms,
+        &arg_locals,
+        bounds,
+        fresh,
+        true,
+        None,
+    )?;
     if !prepared.updates.is_empty() {
         return None;
     }
@@ -3753,6 +3762,7 @@ fn prepare_summary_call(
     bounds: &mut Vec<BF>,
     fresh: &mut Fresh,
     want_result: bool,
+    context: Option<&BF>,
 ) -> Option<PreparedCall> {
     if args.len() != summary.params.len() {
         return None;
@@ -3773,7 +3783,15 @@ fn prepare_summary_call(
             _ => None,
         })
         .collect();
-    prepare_summary_call_with_args(summary, &arg_syms, &arg_locals, bounds, fresh, want_result)
+    prepare_summary_call_with_args(
+        summary,
+        &arg_syms,
+        &arg_locals,
+        bounds,
+        fresh,
+        want_result,
+        context,
+    )
 }
 
 /// Call-summary evaluation over already-evaluated argument symbols (D170);
@@ -3787,6 +3805,7 @@ fn prepare_summary_call_with_args(
     bounds: &mut Vec<BF>,
     fresh: &mut Fresh,
     want_result: bool,
+    caller_context: Option<&BF>,
 ) -> Option<PreparedCall> {
     if arg_syms.len() != summary.params.len() || arg_locals.len() != summary.params.len() {
         return None;
@@ -3823,7 +3842,14 @@ fn prepare_summary_call_with_args(
             }
         }
     }
-    let effect_context = bf_and(vec![bf_and(bounds.clone())]);
+    let mut context_parts = Vec::new();
+    if let Some(caller_context) = caller_context {
+        context_parts.push(caller_context.clone());
+    }
+    if !bounds.is_empty() {
+        context_parts.push(bf_and(bounds.clone()));
+    }
+    let effect_context = bf_and(context_parts);
     for param in &summary.mut_ref_params {
         let arg_index = summary.params.iter().position(|id| id == param)?;
         let caller = pre_call.get(param)?.clone();
@@ -3927,9 +3953,10 @@ fn eval_statement_call(
     env: &mut BTreeMap<u32, Sym>,
     bounds: &mut Vec<BF>,
     fresh: &mut Fresh,
+    context: Option<&BF>,
 ) -> Option<()> {
     let summary = fresh.summaries.get(&(id as u32))?.clone();
-    let prepared = prepare_summary_call(&summary, args, env, bounds, fresh, false)?;
+    let prepared = prepare_summary_call(&summary, args, env, bounds, fresh, false, context)?;
     for (local, value) in prepared.updates {
         env.insert(local, value);
     }
@@ -5771,12 +5798,15 @@ impl<'a> ExecCtx<'a> {
                             continue;
                         }
                         let mut bounds = Vec::new();
+                        let context =
+                            bf_and(vec![self.requires_assumptions.clone(), state.path.clone()]);
                         if eval_statement_call(
                             *id,
                             args,
                             &mut state.env,
                             &mut bounds,
                             &mut self.fresh,
+                            Some(&context),
                         )
                         .is_some()
                         {
@@ -8812,6 +8842,62 @@ def main():
         }
         assert_eq!(clause(&report, "caller_wrong").verdict, Verdict::Failed);
         let unknown = clause(&report, "caller_alias_maybe");
+        assert_eq!(unknown.verdict, Verdict::Unknown);
+        assert_eq!(
+            unknown.provenance.unknown_causes,
+            vec![UnknownCause::OutOfFragment]
+        );
+    }
+
+    #[test]
+    fn transfers_caller_context_into_summary_writes() {
+        let report = report_for(
+            "def set_at(xs: mut ref List[Int], i: Int) -> Int:
+    requires i >= 0 and i < len(xs)
+    xs[i] = 5
+    return 0
+
+def caller_const_before(xs: List[Int], i: Int) -> Int:
+    requires i >= 1 and i < len(xs)
+    ensures xs[0] == 6 and xs[i] == 5
+    xs[0] = 6
+    set_at(xs, i)
+    return 0
+
+def caller_sym_before(xs: List[Int], i: Int, j: Int) -> Int:
+    requires i >= 0 and j >= 0 and i < j and j < len(xs)
+    ensures xs[i] == 6 and xs[j] == 5
+    xs[i] = 6
+    set_at(xs, j)
+    return 0
+
+def caller_maybe_alias(xs: List[Int], i: Int) -> Int:
+    requires i >= 0 and i < len(xs)
+    ensures xs[0] == 6 and xs[i] == 5
+    xs[0] = 6
+    set_at(xs, i)
+    return 0
+
+def caller_wrong(xs: List[Int], i: Int) -> Int:
+    requires i >= 1 and i < len(xs)
+    ensures xs[0] == 5
+    xs[0] = 6
+    set_at(xs, i)
+    return 0
+
+def main():
+    return
+",
+        );
+        for function in ["caller_const_before", "caller_sym_before"] {
+            assert_eq!(
+                clause(&report, function).verdict,
+                Verdict::Proved,
+                "{function} should prove"
+            );
+        }
+        assert_eq!(clause(&report, "caller_wrong").verdict, Verdict::Failed);
+        let unknown = clause(&report, "caller_maybe_alias");
         assert_eq!(unknown.verdict, Verdict::Unknown);
         assert_eq!(
             unknown.provenance.unknown_causes,

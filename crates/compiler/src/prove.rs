@@ -4429,33 +4429,70 @@ fn literal_symbolic_element(
     }
     list_symbolic_index_bounds(list, index, bounds)?;
     let first = items.first()?.as_ref()?;
-    match first {
-        Sym::Int(_) => {
-            let result = Lin::var(fresh.next_id());
-            for (position, item) in items.iter().enumerate() {
-                let Sym::Int(value) = item.as_ref()? else {
-                    return None;
-                };
-                let condition = lin_equality_bf(index, &Lin::constant(position as i128))?;
-                let equal = lin_equality_bf(&result, value)?;
-                bounds.push(bf_or(vec![bf_not(condition), equal]));
-            }
-            Some(Sym::Int(result))
+    if !literal_selectable(first) {
+        return None;
+    }
+    let result = fresh.fresh_like(first);
+    for (position, item) in items.iter().enumerate() {
+        let item = item.as_ref()?;
+        if !literal_selectable(item) {
+            return None;
         }
-        Sym::Bool(_) => {
-            let result = BF::Var(fresh.next_id());
-            for (position, item) in items.iter().enumerate() {
-                let Sym::Bool(value) = item.as_ref()? else {
-                    return None;
-                };
-                let condition = lin_equality_bf(index, &Lin::constant(position as i128))?;
-                let equal = bf_or(vec![
-                    bf_and(vec![result.clone(), value.clone()]),
-                    bf_and(vec![bf_not(result.clone()), bf_not(value.clone())]),
-                ]);
-                bounds.push(bf_or(vec![bf_not(condition), equal]));
+        let condition = lin_equality_bf(index, &Lin::constant(position as i128))?;
+        conditional_symbol_equal(&result, item, &condition, bounds)?;
+    }
+    Some(result)
+}
+
+/// Scalar and structural element shapes currently selected exactly for
+/// symbolic-index reads on literal-backed lists (D226/D227).
+fn literal_selectable(sym: &Sym) -> bool {
+    match sym {
+        Sym::Int(_) | Sym::Bool(_) => true,
+        Sym::Struct(value) => value
+            .fields
+            .iter()
+            .all(|field| field.as_ref().is_some_and(literal_selectable)),
+        _ => false,
+    }
+}
+
+/// Assert `condition => result == item` for modeled scalar/structural symbols
+/// by pushing conditional equality facts over their leaves (D226/D227).
+fn conditional_symbol_equal(
+    result: &Sym,
+    item: &Sym,
+    condition: &BF,
+    bounds: &mut Vec<BF>,
+) -> Option<()> {
+    match (result, item) {
+        (Sym::Int(r), Sym::Int(v)) => {
+            let equal = lin_equality_bf(r, v)?;
+            bounds.push(bf_or(vec![bf_not(condition.clone()), equal]));
+            Some(())
+        }
+        (Sym::Bool(r), Sym::Bool(v)) => {
+            let equal = bf_or(vec![
+                bf_and(vec![r.clone(), v.clone()]),
+                bf_and(vec![bf_not(r.clone()), bf_not(v.clone())]),
+            ]);
+            bounds.push(bf_or(vec![bf_not(condition.clone()), equal]));
+            Some(())
+        }
+        (Sym::Struct(rs), Sym::Struct(is)) => {
+            if rs.fields.len() != is.fields.len() {
+                return None;
             }
-            Some(Sym::Bool(result))
+            for (r, i) in rs.fields.iter().zip(&is.fields) {
+                match (r, i) {
+                    (Some(r), Some(i)) => {
+                        conditional_symbol_equal(r, i, condition, bounds)?;
+                    }
+                    (None, None) => {}
+                    _ => return None,
+                }
+            }
+            Some(())
         }
         _ => None,
     }
@@ -9396,6 +9433,33 @@ mod tests {
         }
         assert_eq!(clause(&report, "lit_int_wrong").verdict, Verdict::Failed);
         let unknown = clause(&report, "str_elem");
+        assert_eq!(unknown.verdict, Verdict::Unknown);
+        assert_eq!(
+            unknown.provenance.unknown_causes,
+            vec![UnknownCause::OutOfFragment]
+        );
+    }
+
+    #[test]
+    fn models_symbolic_index_reads_on_structural_literal_lists() {
+        let report = report_for(
+            "struct Point:\n    x: Int\n    y: Int\n\nstruct Named:\n    text: Str\n\ndef lit_struct_field(i: Int) -> Int:\n    requires i >= 0 and i < 2\n    ensures result >= 1 and result <= 4\n    xs = [Point(1, 2), Point(3, 4)]\n    return xs[i].x\n\ndef lit_struct_sum_range(i: Int) -> Int:\n    requires i >= 0 and i < 2\n    ensures result >= 3 and result <= 7\n    xs = [Point(1, 2), Point(3, 4)]\n    return xs[i].x + xs[i].y\n\ndef lit_tuple(i: Int) -> Int:\n    requires i >= 0 and i < 2\n    ensures result >= 1 and result <= 3\n    xs = [(1, 2), (3, 4)]\n    return xs[i].0\n\ndef lit_nested_tuple(i: Int) -> Int:\n    requires i >= 0 and i < 2\n    ensures result >= 2 and result <= 6\n    xs = [(1, (2, 3)), (4, (5, 6))]\n    return xs[i].1.0\n\ndef lit_struct_same(i: Int) -> Bool:\n    requires i >= 0 and i < 2\n    ensures result == True\n    xs = [Point(1, 2), Point(3, 4)]\n    p = xs[i]\n    return p.x == xs[i].x\n\ndef lit_struct_wrong(i: Int) -> Int:\n    requires i >= 0 and i < 2\n    ensures result == 3\n    xs = [Point(1, 2), Point(3, 4)]\n    return xs[i].x + xs[i].y\n\ndef lit_named_unknown(i: Int) -> Bool:\n    requires i >= 0 and i < 2\n    ensures result == True\n    xs = [Named(\"a\"), Named(\"b\")]\n    return len(xs[i].text) == 1\n\ndef main():\n    return\n",
+        );
+        for function in [
+            "lit_struct_field",
+            "lit_struct_sum_range",
+            "lit_tuple",
+            "lit_nested_tuple",
+            "lit_struct_same",
+        ] {
+            assert_eq!(
+                clause(&report, function).verdict,
+                Verdict::Proved,
+                "{function} should prove"
+            );
+        }
+        assert_eq!(clause(&report, "lit_struct_wrong").verdict, Verdict::Failed);
+        let unknown = clause(&report, "lit_named_unknown");
         assert_eq!(unknown.verdict, Verdict::Unknown);
         assert_eq!(
             unknown.provenance.unknown_causes,

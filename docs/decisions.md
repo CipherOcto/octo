@@ -10576,3 +10576,38 @@ Solution implemented in the driver/compiler:
   `git diff --check`, `octo-dev audit`, `octo-dev counts --check`,
   `octo-dev refresh --check`, `cargo test --workspace`, and
   `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).
+## D227 — Proof-lite literal-backed structural symbolic list reads — 2026-12-27 — accepted
+
+- **Slice scope:** Epic 9 S2 continuation following D226. Symbolic-index reads
+  on small literal-backed lists of tuple/struct elements built recursively
+  from `Int`/`Bool` (directly or as struct/tuple fields) now select exactly
+  through conditional leaf-field equations, so `xs[i].x` bounds, cross-field
+  sums, nested tuple fields, and repeated structural reads prove. String/
+  enum/list elements and larger literals stay out of fragment; no CLI,
+  report-format, language, runtime, or codegen change.
+- **Semantics and soundness:** the result takes a fresh structural shape from
+  the first item via `fresh_like`, then for every literal position `k` adds
+  `i == k => result == items[k]` recursively over scalar leaves (linear
+  equalities for `Int`, iff facts for `Bool`). Non-trapping index bounds force
+  some position to match, so the conditional facts are exact; wrong claims
+  depend on actual item values and report `failed`, while unsupported shapes
+  return `None` and stay `unknown`.
+- **Implementation:** `crates/compiler/src/prove.rs` generalizes
+  `literal_symbolic_element` with `literal_selectable` and
+  `conditional_symbol_equal`, replacing the scalar-only construction.
+- **Tests:** new compiler unit test
+  `models_symbolic_index_reads_on_structural_literal_lists`; new prove fixture
+  `literal_structural_index` (5 proved, 1 failed, 1 unknown). Derived counts:
+  231 compiler unit tests, 183 UI cases, 59 run cases, 73 oracle cases, 41
+  trace cases, 211 prove cases, 32 wasm C exports.
+- **Canonical docs:** `docs/design.md` records recursive structural literal
+  selection and remaining out-of-fragment shapes; `docs/forward-design.md`
+  updates Epic 9 current state, S2 staging, and recorded gaps; `docs/plan.md`
+  adds the D227 milestone row and range; `docs/handover.md` updates current
+  state, suite version, proof-lite pitfalls, next-slice wording, and counts
+  block; `AGENTS.md` records the invariant/status; `README.md` updates the
+  decision range; `crates/devtool/tests/devtool.rs` updates count expectations.
+- **Verification (measured 2026-12-27):** `cargo fmt --all -- --check`,
+  `git diff --check`, `octo-dev audit`, `octo-dev counts --check`,
+  `octo-dev refresh --check`, `cargo test --workspace`, and
+  `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).

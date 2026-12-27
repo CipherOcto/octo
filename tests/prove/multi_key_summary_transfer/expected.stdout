@@ -1,0 +1,10 @@
+caller_two: ensures `xs[i] == 5 and xs[i + 1] == 6`: proved
+caller_three: ensures `xs[i] == 5 and xs[i + 1] == 6 and xs[i + 2] == 7`: proved
+overlapping_calls: ensures `xs[i] == 5 and xs[i + 1] == 5 and xs[i + 2] == 6`: proved
+param_const_caller: ensures `xs[0] == 5 and xs[1] == 6`: proved
+caller_literal: ensures `result == 6`: proved
+param_const_wrong: ensures `xs[1] == 5`: failed
+caller_literal_wrong: ensures `result == 5`: failed
+wrong_value: ensures `xs[i] == 9`: failed
+alias_keys: ensures `xs[i] == 5`: unknown
+summary: 5 proved, 3 failed, 1 unknown

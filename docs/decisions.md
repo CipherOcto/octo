@@ -8673,3 +8673,49 @@ Solution implemented in the driver/compiler:
   `git diff --check`, `snake-dev audit`, `snake-dev counts --check`,
   `snake-dev refresh --check`, `cargo test --workspace`, and
   `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).
+
+
+## D184 — Proof-lite multi-key symbolic-list summary transfer — 2026-12-27 — accepted
+
+- **Slice scope:** Epic 9 S2/S4 symbolic-write summary continuation. `mut ref`
+  list summaries previously transferred only a single symbolic-index write
+  onto a pristine parameter-backed caller list (D154/D165), leaving callees
+  that write multiple constant-offset symbolic keys (`xs[i] = 5; xs[i + 1] =
+  6`) unknown at call sites even when the writes were disjoint. Multi-key
+  symbolic writes now compose onto pristine parameter-backed caller lists when
+  instantiated keys are all non-constant, distinct, and disjoint from tracked
+  caller keys by nonzero constant offsets (or all constant, applied as exact
+  distinct writes). Literal caller lists likewise accept multiple symbolic
+  template writes when every instantiated index is a distinct in-range
+  non-negative constant. Mixed constant/symbolic instantiated keys, duplicate
+  instantiated keys, aliasable keys, and non-pristine caller lists stay out of
+  fragment. No CLI, report-format, language, runtime, or codegen change.
+- **Semantics and soundness:** `instantiate_list_template` instantiates every
+  template symbolic write (rejecting duplicate instantiated keys), branches
+  all-constant instantiations through exact `apply_constant_list_write`
+  updates, and for all-symbolic instantiations merges keys only when each new
+  key equals an existing tracked key or differs from every tracked key by a
+  nonzero constant; `instantiate_literal_list` applies multiple constant-
+  instantiated keys to literal items with duplicate/out-of-range/negative
+  checks. Runtime probes confirmed caller values of 5/6 for the two-key
+  summary and literal-caller execution; proof proves two/three-key transfer,
+  overlapping repeated calls with latest-value semantics, and parameter/
+  literal constant callers, reports `failed` for wrong-value expectations,
+  and keeps aliasable two-call keys unknown.
+- **Implementation:** `crates/compiler/src/prove.rs` updates
+  `instantiate_list_template` and `instantiate_literal_list`, adds unit test
+  `transfers_multi_key_symbolic_list_summaries`, and adds prove fixture
+  `multi_key_summary_transfer` (5 proved, 3 failed, 1 unknown). Derived
+  counts: 185 compiler unit tests, 166 UI cases, 52 run cases, 66 oracle
+  cases, 38 trace cases, 179 prove cases, 32 wasm C exports.
+- **Canonical docs:** `docs/design.md` records multi-key symbolic summary
+  transfer and its alias/mixed-key boundaries; `docs/forward-design.md`
+  updates Epic 9 current state and S4 staging; `docs/plan.md` adds the D184
+  milestone row and range; `docs/handover.md` updates current state, suite
+  version, proof-lite pitfalls, next-slice wording, and counts block;
+  `AGENTS.md` records the invariant/status; `README.md` updates the decision
+  range; `crates/devtool/tests/devtool.rs` updates count expectations.
+- **Verification (measured 2026-12-27):** `cargo fmt --all -- --check`,
+  `git diff --check`, `snake-dev audit`, `snake-dev counts --check`,
+  `snake-dev refresh --check`, `cargo test --workspace`, and
+  `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).

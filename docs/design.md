@@ -671,7 +671,13 @@ def main():
   fragment (D182). Unwritten intermediate elements of those fresh-shape lists
   are synthesized from the element shape and tainted for counterexample
   purposes, so deeper constant-index writes and field/list updates remain
-  exact while arbitrary parts stay `unknown` (D183). Symbolic
+  exact while arbitrary parts stay `unknown` (D183). `mut ref` list
+  summaries transfer multiple symbolic-index writes onto pristine
+  parameter-backed caller lists when instantiated keys are distinct and
+  disjoint by nonzero constants (or all constant) and onto literal caller
+  lists when all instantiate to distinct in-range non-negative constants;
+  mixed constant/symbolic keys, duplicate keys, aliasable keys, and
+  non-pristine callers stay out of fragment (D184). Symbolic
   indices, paths deeper than four steps, per-step indices `>= 256`, base
   indices `>= 4096`, out-of-range literal reads, and recursive/over-budget
   shapes stay out of fragment. `match` on modeled
@@ -841,7 +847,7 @@ def main():
   element paths, unmapped string-origin effects, branching/unknown effects
   beyond the D168 tainted-havoc fallback, and unmodeled return shapes or call
   arguments stay out of fragment
-  (D148/D149/D150/D151/D152/D153/D154/D155/D156/D157/D158/D159/D160/D161/D162/D163/D164/D165/D166/D167/D168/D169/D170/D171/D172/D173/D174/D175/D176/D177/D178/D179/D180/D181/D182/D183). Functions with unmodeled return shapes, unmodeled call arguments,
+  (D148/D149/D150/D151/D152/D153/D154/D155/D156/D157/D158/D159/D160/D161/D162/D163/D164/D165/D166/D167/D168/D169/D170/D171/D172/D173/D174/D175/D176/D177/D178/D179/D180/D181/D182/D183/D184). Functions with unmodeled return shapes, unmodeled call arguments,
   recursive/cyclic summary dependencies, and out-of-fragment calls stay out of
   fragment. Loops without invariants, unmodeled calls,
   non-linear multiplication, other variable or zero `/`/`%` divisors

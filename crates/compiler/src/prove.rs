@@ -2946,23 +2946,31 @@ fn instantiate_literal_list(
     };
     let mut out = base.clone();
     if !list.symbolic_writes.is_empty() {
-        if list.symbolic_havoc || !list.writes.is_empty() || list.symbolic_writes.len() != 1 {
+        // D184: multiple symbolic-index writes transfer onto a literal caller
+        // list only when every instantiated index is a distinct non-negative
+        // constant within the literal items.
+        if list.symbolic_havoc || !list.writes.is_empty() {
             return Err(());
         }
-        let (template_index, template_value) = list.symbolic_writes.iter().next().ok_or(())?;
-        let index = instantiate_lin(template_index, int_sub).ok_or(())?;
-        let value =
-            instantiate_new_sym(template_value, int_sub, bool_sub, str_sub, sym_sub).ok_or(())?;
-        let Some(constant) = index.constant_value() else {
-            return Err(());
-        };
-        if constant < 0 {
-            return Err(());
+        let mut seen = BTreeSet::new();
+        for (template_index, template_value) in &list.symbolic_writes {
+            let index = instantiate_lin(template_index, int_sub).ok_or(())?;
+            let value = instantiate_new_sym(template_value, int_sub, bool_sub, str_sub, sym_sub)
+                .ok_or(())?;
+            let Some(constant) = index.constant_value() else {
+                return Err(());
+            };
+            if constant < 0 {
+                return Err(());
+            }
+            let index = usize::try_from(constant).map_err(|_| ())?;
+            if !seen.insert(index) {
+                return Err(());
+            }
+            let items = out.items.as_mut().ok_or(())?;
+            let slot = items.get_mut(index).ok_or(())?;
+            *slot = Some(value);
         }
-        let index = usize::try_from(constant).map_err(|_| ())?;
-        let items = out.items.as_mut().ok_or(())?;
-        let slot = items.get_mut(index).ok_or(())?;
-        *slot = Some(value);
         return Ok(Some(Sym::List(out)));
     }
     if list.symbolic_havoc {
@@ -3012,31 +3020,86 @@ fn instantiate_list_template(
         // pristine parameter-backed caller list, including an update of the
         // same already-tracked symbolic key (D142). D165: when substitution
         // makes the index constant, it becomes an ordinary constant write on a
-        // pristine caller list (literal or parameter-backed).
-        if !template.writes.is_empty() || template.symbolic_writes.len() != 1 {
+        // pristine caller list (literal or parameter-backed). D184 transfers
+        // multiple symbolic-index writes when all instantiated keys are
+        // non-constant, pairwise distinct, and disjoint from previously
+        // tracked caller keys by nonzero constant offsets.
+        if !template.writes.is_empty() {
             return None;
         }
-        let (template_index, template_value) = template.symbolic_writes.iter().next()?;
-        let index = instantiate_lin(template_index, int_sub)?;
-        let value = instantiate_new_sym(template_value, int_sub, bool_sub, str_sub, sym_sub)?;
-        if let Some(constant) = index.constant_value() {
-            if constant < 0 {
+        if template.symbolic_writes.len() == 1 {
+            let (template_index, template_value) = template.symbolic_writes.iter().next()?;
+            let index = instantiate_lin(template_index, int_sub)?;
+            let value = instantiate_new_sym(template_value, int_sub, bool_sub, str_sub, sym_sub)?;
+            if let Some(constant) = index.constant_value() {
+                if constant < 0 {
+                    return None;
+                }
+                let index = usize::try_from(constant).ok()?;
+                return apply_constant_list_write(clist, index, value);
+            }
+            if clist.items.is_some() || !clist.writes.is_empty() || clist.symbolic_havoc {
                 return None;
             }
-            let index = usize::try_from(constant).ok()?;
-            return apply_constant_list_write(clist, index, value);
+            let mut out = clist.clone();
+            if out.symbolic_writes.is_empty()
+                || (out.symbolic_writes.len() == 1 && out.symbolic_writes.contains_key(&index))
+            {
+                out.symbolic_writes.insert(index, value);
+                return Some(Sym::List(out));
+            }
+            return None;
         }
         if clist.items.is_some() || !clist.writes.is_empty() || clist.symbolic_havoc {
             return None;
         }
-        let mut out = clist.clone();
-        if out.symbolic_writes.is_empty()
-            || (out.symbolic_writes.len() == 1 && out.symbolic_writes.contains_key(&index))
-        {
-            out.symbolic_writes.insert(index, value);
-            return Some(Sym::List(out));
+        let mut instantiated = Vec::with_capacity(template.symbolic_writes.len());
+        let mut seen = BTreeSet::new();
+        for (template_index, template_value) in &template.symbolic_writes {
+            let index = instantiate_lin(template_index, int_sub)?;
+            let value = instantiate_new_sym(template_value, int_sub, bool_sub, str_sub, sym_sub)?;
+            if !seen.insert(index.clone()) {
+                return None;
+            }
+            instantiated.push((index, value));
         }
-        return None;
+        if instantiated
+            .iter()
+            .all(|(index, _)| index.constant_value().is_some())
+        {
+            let mut current = Sym::List(clist.clone());
+            for (index, value) in instantiated {
+                let constant = index.constant_value()?;
+                if constant < 0 {
+                    return None;
+                }
+                let index = usize::try_from(constant).ok()?;
+                let Sym::List(list) = current else {
+                    return None;
+                };
+                current = apply_constant_list_write(&list, index, value)?;
+            }
+            return Some(current);
+        }
+        if instantiated
+            .iter()
+            .any(|(index, _)| index.constant_value().is_some())
+        {
+            return None;
+        }
+        let mut out = clist.clone();
+        for (index, value) in instantiated {
+            if !out.symbolic_writes.contains_key(&index)
+                && !out
+                    .symbolic_writes
+                    .keys()
+                    .all(|existing| symbolic_keys_disjoint(existing, &index))
+            {
+                return None;
+            }
+            out.symbolic_writes.insert(index, value);
+        }
+        return Some(Sym::List(out));
     }
     if !clist.symbolic_writes.is_empty() || clist.symbolic_havoc {
         return None;
@@ -7683,6 +7746,35 @@ mod tests {
                 "{function} should stay out of fragment"
             );
         }
+    }
+
+    #[test]
+    fn transfers_multi_key_symbolic_list_summaries() {
+        let report = report_for(
+            "def set_one(xs: mut ref List[Int], i: Int) -> Int:\n    requires i >= 0 and i < len(xs)\n    xs[i] = 5\n    return 0\n\ndef set_two(xs: mut ref List[Int], i: Int) -> Int:\n    requires i >= 0 and i + 1 < len(xs)\n    xs[i] = 5\n    xs[i + 1] = 6\n    return 0\n\ndef caller_two(xs: List[Int], i: Int) -> Int:\n    requires i >= 0 and i + 1 < len(xs)\n    ensures xs[i] == 5 and xs[i + 1] == 6\n    set_two(xs, i)\n    return 0\n\ndef overlapping_calls(xs: List[Int], i: Int) -> Int:\n    requires i >= 0 and i + 2 < len(xs)\n    ensures xs[i] == 5 and xs[i + 1] == 5 and xs[i + 2] == 6\n    set_two(xs, i)\n    set_two(xs, i + 1)\n    return 0\n\ndef param_const_caller(xs: List[Int]) -> Int:\n    requires len(xs) >= 3\n    ensures xs[0] == 5 and xs[1] == 6\n    set_two(xs, 0)\n    return 0\n\ndef caller_literal() -> Int:\n    ensures result == 6\n    xs = [1, 2, 3]\n    set_two(xs, 0)\n    return xs[1]\n\ndef param_const_wrong(xs: List[Int]) -> Int:\n    requires len(xs) >= 3\n    ensures xs[1] == 5\n    set_two(xs, 0)\n    return 0\n\ndef alias_keys(xs: List[Int], i: Int, j: Int) -> Int:\n    requires i >= 0 and i < len(xs)\n    requires j >= 0 and j < len(xs)\n    ensures xs[i] == 5\n    set_one(xs, i)\n    set_one(xs, j)\n    return 0\n\ndef main():\n    return\n",
+        );
+        for function in [
+            "caller_two",
+            "overlapping_calls",
+            "param_const_caller",
+            "caller_literal",
+        ] {
+            assert_eq!(
+                clause(&report, function).verdict,
+                Verdict::Proved,
+                "{function} should prove"
+            );
+        }
+        assert_eq!(
+            clause(&report, "param_const_wrong").verdict,
+            Verdict::Failed
+        );
+        let unknown = clause(&report, "alias_keys");
+        assert_eq!(unknown.verdict, Verdict::Unknown);
+        assert_eq!(
+            unknown.provenance.unknown_causes,
+            vec![UnknownCause::OutOfFragment]
+        );
     }
 
     #[test]

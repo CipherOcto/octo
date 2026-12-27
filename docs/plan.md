@@ -287,8 +287,9 @@ here.
 | Post-M4 | Proof-lite nested index-read side effects | D181 |
 | Post-M4 | Proof-lite nested fresh-list constant-index writes | D182 |
 | Post-M4 | Proof-lite deeper fresh-list constant-index writes | D183 |
+| Post-M4 | Proof-lite multi-key symbolic-list summary transfer | D184 |
 
-## Future goals — direction and roadmap (D106–D183)
+## Future goals — direction and roadmap (D106–D184)
 
 Current state and D106 guardrails are recorded in `docs/decisions.md` D106;
 the post-M4 direction review is D107; external surveys and LLVM backend

@@ -1595,6 +1595,7 @@ fn instantiate_template(
 ) -> Option<Sym> {
     let mut int_sub = BTreeMap::new();
     let mut bool_sub = BTreeMap::new();
+    let mut str_sub = BTreeMap::new();
     for (&id, sym) in param_syms {
         match sym {
             Sym::Int(lin) => {
@@ -1603,11 +1604,31 @@ fn instantiate_template(
             Sym::Bool(bf) => {
                 bool_sub.insert(id as LinVar, bf.clone());
             }
+            Sym::Str(value) => {
+                let param_id = STR_LEN_BASE + id;
+                int_sub.insert(LENGTH_VAR_TAG | param_id as LinVar, value.len.clone());
+                let origin = str_origin(value)?;
+                insert_str_origin(&mut str_sub, param_id as u64, origin)?;
+            }
             _ => {}
         }
     }
-    collect_initial_scalar_maps(initial, caller, &mut int_sub, &mut bool_sub)?;
-    instantiate_template_sym(template, initial, caller, &int_sub, &bool_sub)
+    collect_initial_scalar_maps(initial, caller, &mut int_sub, &mut bool_sub, &mut str_sub)?;
+    instantiate_template_sym(template, initial, caller, &int_sub, &bool_sub, &str_sub)
+}
+
+fn insert_str_origin(
+    str_sub: &mut BTreeMap<u64, StrOrigin>,
+    atom: u64,
+    origin: StrOrigin,
+) -> Option<()> {
+    if let Some(previous) = str_sub.get(&atom)
+        && previous != &origin
+    {
+        return None;
+    }
+    str_sub.insert(atom, origin);
+    Some(())
 }
 
 fn single_lin_var(lin: &Lin) -> Option<LinVar> {
@@ -1623,6 +1644,7 @@ fn collect_initial_scalar_maps(
     caller: &Sym,
     int_sub: &mut BTreeMap<LinVar, Lin>,
     bool_sub: &mut BTreeMap<LinVar, BF>,
+    str_sub: &mut BTreeMap<u64, StrOrigin>,
 ) -> Option<()> {
     match (initial, caller) {
         (Sym::Int(ilin), Sym::Int(clin)) => {
@@ -1647,6 +1669,7 @@ fn collect_initial_scalar_maps(
                             caller_field,
                             int_sub,
                             bool_sub,
+                            str_sub,
                         )?;
                     }
                     (None, None) => {}
@@ -1659,7 +1682,17 @@ fn collect_initial_scalar_maps(
                 int_sub.insert(var, clist.len.clone());
             }
         }
-        (Sym::Str(_), Sym::Str(_)) | (Sym::Enum(_), Sym::Enum(_)) => {}
+        (Sym::Str(istr), Sym::Str(cstr)) => {
+            if let Some(var) = single_lin_var(&istr.len) {
+                int_sub.insert(var, cstr.len.clone());
+            }
+            let initial_origin = str_origin(istr)?;
+            if let StrOrigin::Atom(atom) = initial_origin {
+                let caller_origin = str_origin(cstr)?;
+                insert_str_origin(str_sub, atom, caller_origin)?;
+            }
+        }
+        (Sym::Enum(_), Sym::Enum(_)) => {}
         _ => return None,
     }
     Some(())
@@ -1671,6 +1704,7 @@ fn instantiate_template_sym(
     caller: &Sym,
     int_sub: &BTreeMap<LinVar, Lin>,
     bool_sub: &BTreeMap<LinVar, BF>,
+    str_sub: &BTreeMap<u64, StrOrigin>,
 ) -> Option<Sym> {
     if template == initial {
         return Some(caller.clone());
@@ -1690,7 +1724,7 @@ fn instantiate_template_sym(
                 match (tf, inf, cf) {
                     (None, _, _) => fields.push(None),
                     (Some(tf), Some(inf), Some(cf)) => fields.push(Some(instantiate_template_sym(
-                        tf, inf, cf, int_sub, bool_sub,
+                        tf, inf, cf, int_sub, bool_sub, str_sub,
                     )?)),
                     _ => return None,
                 }
@@ -1715,8 +1749,77 @@ fn instantiate_template_sym(
                 fields,
             }))
         }
-        Sym::Str(value) => instantiate_static_str(value),
+        Sym::Str(value) => {
+            let (Sym::Str(initial_str), Sym::Str(caller_str)) = (initial, caller) else {
+                return None;
+            };
+            Some(Sym::Str(instantiate_str_template(
+                value,
+                initial_str,
+                caller_str,
+                int_sub,
+                str_sub,
+            )?))
+        }
         Sym::List(list) => instantiate_list_template(list, initial, caller, int_sub, bool_sub),
+    }
+}
+
+fn instantiate_str_template(
+    template: &StrVal,
+    initial: &StrVal,
+    caller: &StrVal,
+    int_sub: &BTreeMap<LinVar, Lin>,
+    str_sub: &BTreeMap<u64, StrOrigin>,
+) -> Option<StrVal> {
+    if template == initial {
+        return Some(caller.clone());
+    }
+    if template.content.is_some() {
+        if template.origin.is_some() || template.len.constant_value().is_none() {
+            return None;
+        }
+        return Some(template.clone());
+    }
+    let origin = template.origin.as_ref()?;
+    let len = instantiate_lin(&template.len, int_sub)?;
+    let origin = instantiate_str_origin(origin, str_sub)?;
+    Some(str_val_from_origin(len, origin))
+}
+
+fn instantiate_str_origin(
+    origin: &StrOrigin,
+    str_sub: &BTreeMap<u64, StrOrigin>,
+) -> Option<StrOrigin> {
+    match origin {
+        StrOrigin::Atom(atom) => str_sub.get(atom).cloned(),
+        StrOrigin::Lit(text) => Some(StrOrigin::Lit(text.clone())),
+        StrOrigin::Concat(parts) => {
+            let mut out = Vec::new();
+            for part in parts {
+                let part = instantiate_str_origin(part, str_sub)?;
+                push_str_origin(&mut out, part);
+            }
+            Some(origin_from_pieces(&out))
+        }
+    }
+}
+
+fn str_val_from_origin(len: Lin, origin: StrOrigin) -> StrVal {
+    if let StrOrigin::Lit(text) = &origin
+        && len.constant_value() == Some(text.len() as i128)
+        && text.len() <= STR_CONTENT_CAP
+    {
+        return StrVal {
+            len,
+            content: Some(text.clone()),
+            origin: None,
+        };
+    }
+    StrVal {
+        len,
+        content: None,
+        origin: Some(origin),
     }
 }
 
@@ -4432,6 +4535,17 @@ fn template_valid_for_function(template: &Sym, initial: &Sym, function: &Functio
             Ty::Bool => {
                 param_syms.insert(param as u32, Sym::Bool(BF::Var(param as LinVar)));
             }
+            Ty::Str => {
+                let id = STR_LEN_BASE + param as u32;
+                param_syms.insert(
+                    param as u32,
+                    Sym::Str(StrVal {
+                        len: Lin::length_var(id),
+                        content: None,
+                        origin: Some(StrOrigin::Atom(id as u64)),
+                    }),
+                );
+            }
             _ => {}
         }
     }
@@ -5749,6 +5863,39 @@ mod tests {
             );
         }
         for function in ["after_const_then_sym", "after_from_elem"] {
+            let clause = clause(&report, function);
+            assert_eq!(
+                clause.verdict,
+                Verdict::Unknown,
+                "{function} should stay unknown"
+            );
+            assert_eq!(
+                clause.provenance.unknown_causes,
+                vec![UnknownCause::OutOfFragment]
+            );
+        }
+    }
+
+    #[test]
+    fn summarizes_mut_ref_string_effects() {
+        let report = report_for(
+            "struct Label:\n    text: Str\n\nstruct PairStr:\n    a: Str\n    b: Str\n\ndef add_bang(s: mut ref Str):\n    s += \"!\"\n\ndef after_append(s: Str) -> Bool:\n    ensures result == True\n    before = len(s)\n    add_bang(s)\n    return len(s) == before + 1\n\ndef after_literal_append() -> Bool:\n    ensures result == True\n    s = \"ab\"\n    add_bang(s)\n    return len(s) == 3 and s == \"ab!\"\n\ndef copy_str(s: mut ref Str, t: Str):\n    s = t\n\ndef after_copy(s: Str, t: Str) -> Bool:\n    ensures result == True\n    copy_str(s, t.clone())\n    return s == t\n\ndef copy_append(s: mut ref Str, t: Str):\n    s = t + \"!\"\n\ndef after_copy_append(s: Str, t: Str) -> Bool:\n    ensures result == True\n    copy_append(s, t.clone())\n    return len(s) == len(t) + 1\n\ndef Label.add_bang(self: mut ref Label):\n    self.text += \"!\"\n\ndef after_label(l: Label) -> Bool:\n    ensures result == True\n    m = l.clone()\n    m.add_bang()\n    return len(m.text) == len(l.text) + 1\n\ndef PairStr.copy_both(self: mut ref PairStr):\n    self.a = self.a + self.b\n\ndef after_pair(p: PairStr) -> Bool:\n    ensures result == True\n    q = p.clone()\n    q.copy_both()\n    return len(q.a) == len(p.a) + len(p.b)\n\ndef fresh_str() -> Str:\n    return \"?\"\n\ndef set_from_fresh(s: mut ref Str):\n    s = fresh_str()\n\ndef after_fresh(s: Str) -> Bool:\n    ensures result == True\n    set_from_fresh(s)\n    return len(s) == len(s)\n\ndef maybe_append(s: mut ref Str, c: Bool):\n    if c:\n        s += \"!\"\n\ndef after_maybe(s: Str, c: Bool) -> Bool:\n    ensures result == True\n    maybe_append(s, c)\n    return len(s) == len(s)\n\ndef main():\n    return\n",
+        );
+        for function in [
+            "after_append",
+            "after_literal_append",
+            "after_copy",
+            "after_copy_append",
+            "after_label",
+            "after_pair",
+        ] {
+            assert_eq!(
+                clause(&report, function).verdict,
+                Verdict::Proved,
+                "{function} should prove"
+            );
+        }
+        for function in ["after_fresh", "after_maybe"] {
             let clause = clause(&report, function);
             assert_eq!(
                 clause.verdict,

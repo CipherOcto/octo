@@ -894,11 +894,13 @@ writeback (D149), struct/enum aggregate `mut ref` effect transfer over
 initial scalar-field pairings (D150), static string/list literal templates
 inside aggregate effects (D151), mutable symbolic-environment evaluation for
 nested/condition/argument mutating calls (D152), parameter-backed list
-constant-index element write effects (D153), and single exact symbolic-index
-list element write effects on pristine caller lists (D154). Recorded gaps
+constant-index element write effects (D153), single exact symbolic-index
+list element write effects on pristine caller lists (D154), and
+parameter-backed string length/origin effect templates for `mut ref Str` and
+struct string fields (D155). Recorded gaps
 include unmodeled symbolic list places/writes (including conflicting symbolic
 keys and constant-plus-symbolic composition), deeper paths, other variable/zero
-divisors, parameter-backed changed strings/complex symbolic list
+divisors, unmapped string-origin effects/complex symbolic list
 writes/effectful or interface-backed separate-compilation summaries, loop
 invariants, remaining
 enum equality/discriminant reasoning beyond repeated-match payload identity,
@@ -1047,7 +1049,11 @@ is optional and cannot hide diagnostics. Every new fragment rule needs:
   list-write/items composition; D154 adds a single exact symbolic-index list
   write onto pristine parameter-backed caller lists with same-key symbolic
   updates, keeping constant-plus-symbolic composition, literal symbolic
-  callers, conflicting keys, and initial-element-dependent writes unknown.
+  callers, conflicting keys, and initial-element-dependent writes unknown;
+  D155 adds parameter-backed string length/origin effect templates for
+  `mut ref Str` parameters and struct string fields, including literal and
+  string-parameter concatenation, keeping fresh-result strings, branching
+  effects, and unmapped origins unknown.
   Loop-invariant and
   interface-backed/effectful summaries remain open. Exit: summary assumption fixtures,
   cyclic/unknown fallbacks, invariant base/step fixtures, docs updated,

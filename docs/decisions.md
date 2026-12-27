@@ -7391,3 +7391,51 @@ Solution implemented in the driver/compiler:
   `git diff --check`, `snake-dev audit`, `snake-dev counts --check`,
   `snake-dev refresh --check`, `cargo test --workspace`, and
   `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).
+
+## D155 — Proof-lite mut-ref parameter-backed string effects — 2026-12-26 — accepted
+
+- **Slice scope:** Epic 9 S4 continuation adding parameter-backed string
+  effects to `mut ref` summaries. A summarized callee whose `mut ref Str`
+  parameter, or struct string field, changes through assignment or `+=`
+  concatenation produces a string template whose length linear expression and
+  structural content origin are instantiated at call sites: callee string
+  parameter/initial-field lengths and origins substitute with caller argument
+  lengths and origins, literal segments stay literal, and concatenations
+  normalize through the existing origin machinery. Literal caller strings,
+  string parameters copied across call sites, and struct string fields
+  (including concatenating two initial string fields) transfer; strings
+  produced by fresh/tainted call results, branching effects, and unmapped
+  origins stay `unknown`. No CLI, report-format, language, runtime, or codegen
+  change.
+- **Substitution and soundness:** template instantiation adds a `str_sub`
+  origin map keyed by origin atoms alongside the linear and boolean maps.
+  `collect_initial_scalar_maps` pairs initial/caller string lengths and origin
+  atoms (including within struct fields), scalar `Str` parameters contribute
+  their symbolic length variable and origin atom through `param_syms`, and
+  `template_valid_for_function` validates `Str` parameters with identity
+  symbols. `instantiate_str_template` accepts static literal templates or
+  fully substituted origin templates and converts a substituted single literal
+  origin back to literal content only when the length matches and the content
+  cap is respected; any unmapped origin atom, conflicting map entry, or
+  non-literal template with missing origin falls back to `unknown`.
+- **Implementation:** `crates/compiler/src/prove.rs` threads the origin map
+  through template instantiation, adds `instantiate_str_template`,
+  `instantiate_str_origin`, `str_val_from_origin`, and `insert_str_origin`,
+  extends `collect_initial_scalar_maps` and `template_valid_for_function` for
+  strings, adds unit test `summarizes_mut_ref_string_effects`, and adds prove
+  fixtures `call_summary_mut_ref_string_proved` (append, literal caller,
+  parameter copy/concatenation, struct field and cross-field concatenation) and
+  `call_summary_mut_ref_string_unknown` (fresh-result string and branching
+  append). Derived counts: 158 compiler unit tests, 166 UI cases, 52 run cases,
+  66 oracle cases, 38 trace cases, 137 prove cases, 32 wasm C exports.
+- **Canonical docs:** `docs/design.md` records parameter-backed string effect
+  composition and fallbacks; `docs/forward-design.md` updates Epic 9 current
+  state, gaps, and S4 staging; `docs/plan.md` adds the D155 milestone row and
+  range; `docs/handover.md` updates current state, suite version, proof-lite
+  pitfalls, next-slice wording, and counts block; `AGENTS.md` records the
+  invariant/status; `README.md` updates the decision range;
+  `crates/devtool/tests/devtool.rs` updates count expectations.
+- **Verification (measured 2026-12-26):** `cargo fmt --all -- --check`,
+  `git diff --check`, `snake-dev audit`, `snake-dev counts --check`,
+  `snake-dev refresh --check`, `cargo test --workspace`, and
+  `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).

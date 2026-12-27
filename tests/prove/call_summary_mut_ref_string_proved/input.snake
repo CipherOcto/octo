@@ -1,0 +1,58 @@
+struct Label:
+    text: Str
+
+struct PairStr:
+    a: Str
+    b: Str
+
+def add_bang(s: mut ref Str):
+    s += "!"
+
+def after_append(s: Str) -> Bool:
+    ensures result == True
+    before = len(s)
+    add_bang(s)
+    return len(s) == before + 1
+
+def after_literal_append() -> Bool:
+    ensures result == True
+    s = "ab"
+    add_bang(s)
+    return len(s) == 3 and s == "ab!"
+
+def copy_str(s: mut ref Str, t: Str):
+    s = t
+
+def after_copy(s: Str, t: Str) -> Bool:
+    ensures result == True
+    copy_str(s, t.clone())
+    return s == t
+
+def copy_append(s: mut ref Str, t: Str):
+    s = t + "!"
+
+def after_copy_append(s: Str, t: Str) -> Bool:
+    ensures result == True
+    copy_append(s, t.clone())
+    return len(s) == len(t) + 1
+
+def Label.add_bang(self: mut ref Label):
+    self.text += "!"
+
+def after_label(l: Label) -> Bool:
+    ensures result == True
+    m = l.clone()
+    m.add_bang()
+    return len(m.text) == len(l.text) + 1
+
+def PairStr.copy_both(self: mut ref PairStr):
+    self.a = self.a + self.b
+
+def after_pair(p: PairStr) -> Bool:
+    ensures result == True
+    q = p.clone()
+    q.copy_both()
+    return len(q.a) == len(p.a) + len(p.b)
+
+def main():
+    return

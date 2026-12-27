@@ -1,0 +1,7 @@
+after_append: ensures `result == true`: proved
+after_literal_append: ensures `result == true`: proved
+after_copy: ensures `result == true`: proved
+after_copy_append: ensures `result == true`: proved
+after_label: ensures `result == true`: proved
+after_pair: ensures `result == true`: proved
+summary: 6 proved, 0 failed, 0 unknown

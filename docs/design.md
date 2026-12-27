@@ -730,11 +730,14 @@ def main():
   into caller list writes/items (including length-derived values and literal
   callers), and a single exact symbolic-index write composes onto pristine
   parameter-backed caller lists (including updating the same already-tracked
-  symbolic key), while constant-write plus symbolic composition, symbolic
-  writes onto literal callers or conflicting keys, initial-element-dependent
-  writes, mutated parameter-backed strings, branching/unknown effects, and
-  unmodeled return shapes or call arguments stay out of fragment
-  (D148/D149/D150/D151/D152/D153/D154). Functions with unmodeled return shapes, unmodeled call arguments,
+  symbolic key), and parameter-backed string effects compose string lengths
+  and structural origins for `mut ref Str` parameters and struct string fields
+  (including concatenation with literals and other string parameters), while
+  constant-write plus symbolic composition, symbolic writes onto literal
+  callers or conflicting keys, initial-element-dependent writes, unmapped
+  string-origin effects, branching/unknown effects, and unmodeled return
+  shapes or call arguments stay out of fragment
+  (D148/D149/D150/D151/D152/D153/D154/D155). Functions with unmodeled return shapes, unmodeled call arguments,
   recursive/cyclic summary dependencies, and out-of-fragment calls stay out of
   fragment. Loops without invariants, unmodeled calls,
   non-linear multiplication, other variable or zero `/`/`%` divisors

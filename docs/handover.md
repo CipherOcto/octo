@@ -99,7 +99,7 @@ multi-module generated Rust crate module-archive reuse (D221), and canonical
 nonlinear monomial identities in proof-lite (D222), and exact variable-divisor
 quotient/remainder relations (D223), and unknown-dividend-sign relation
 extensions (D224), and conditional remainder bounds for unknown-sign dividends
-(D225).
+(D225), and literal-backed symbolic list reads (D226).
 
 The canonical pipeline is:
 
@@ -113,7 +113,7 @@ source(s) + imports/prelude (+ extern "C" declarations / export "C" defs)
 typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
 ```
 
-Measured on the current host (2026-12-27, current D225 suite):
+Measured on the current host (2026-12-27, current D226 suite):
 `cargo test --workspace` passes, `cargo fmt --all -- --check` is clean,
 `octo-dev audit`, `counts --check`, and `refresh --check` are clean, and the
 Clang matrix is green on Clang 19.1.7, 20.1.8, and 23.1.9 (see
@@ -133,12 +133,12 @@ the block by hand. `octo-dev audit` fails when it is stale.
 <!-- octo-dev counts begin -->
 | fact | count |
 |---|---|
-| compiler unit tests | 229 |
+| compiler unit tests | 230 |
 | UI cases | 183 |
 | run cases | 59 |
 | oracle cases | 73 |
 | trace cases | 41 |
-| prove cases | 209 |
+| prove cases | 210 |
 | wasm C exports | 32 |
 <!-- octo-dev counts end -->
 
@@ -525,9 +525,12 @@ are recorded in `docs/benchmarks.md`; matrix details are in
   len(list)`) and using a deterministic arbitrary element keyed by list
   identity plus index expression; repeated identical reads alias, while a
   counterexample depending on such an arbitrary element is reported `unknown`
-  rather than `failed`. Symbolic list writes/places and literal-backed
-  symbolic reads remain out of fragment; do not claim a failure from the
-  abstraction. D142 models symbolic list-element writes only on a pristine
+  rather than `failed`. D226 models symbolic-index reads on small scalar
+  (`Int`/`Bool`, up to 64 elements) literal-backed lists through conditional
+  element equality equations and the same non-trapping bounds; larger lists
+  and string/aggregate elements stay out of fragment. Symbolic list
+  writes/places remain out of fragment; do not claim a failure from the
+  parameter-list abstraction. D142 models symbolic list-element writes only on a pristine
   parameter-backed list (no constant/other symbolic writes) or as updates to
   the same already-tracked symbolic key, adding the same non-trapping bounds;
   reads at that exact `(list, index)` key return the stored value while
@@ -1098,13 +1101,13 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
 
 ## Immediate next slice
 
-D225 is the latest recorded slice (proof-lite conditional remainder bounds for
-unknown-sign dividends); no further implementation slice is active. Choose the
+D226 is the latest recorded slice (proof-lite literal-backed symbolic list
+reads); no further implementation slice is active. Choose the
 next slice from the forward roadmap in `docs/plan.md`, using the researched
 staging and acceptance criteria in `docs/forward-design.md` as design input
 (for example remaining proof-lite enum/discriminant or interface-backed
 summaries, CFG dataflow-consumer migration or closures in Epic 8, or another
-gated epic), record a new decision (D226+) covering syntax/semantics, tests,
+gated epic), record a new decision (D227+) covering syntax/semantics, tests,
 and measurements before implementation, then update the affected canonical
 documents and run the full gate. Keep deferred
 lists and per-decision rationale in `docs/plan.md` and `docs/decisions.md`; do

@@ -1,0 +1,8 @@
+lit_int_inrange: ensures `result >= 10 and result <= 20`: proved
+lit_int_same: ensures `result == true`: proved
+lit_bool_true: ensures `result == true`: proved
+lit_bool_cond: ensures `result == true`: proved
+from_params: ensures `result >= 0`: proved
+lit_int_wrong: ensures `result == 5`: failed
+str_elem: ensures `result == true`: unknown
+summary: 5 proved, 1 failed, 1 unknown

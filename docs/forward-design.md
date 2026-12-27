@@ -959,7 +959,8 @@ deterministic budget/unknown causes while the user-facing report format stays
 unchanged (D139), variable-divisor proportional identities and single-
 variable constant path refinement (D140), bounded symbolic list-index reads
 with conservative abstraction fallback (D141), exact symbolic list-element
-writes with alias-havoc fallback (D142), intra-program proved value-call
+writes with alias-havoc fallback (D142), exact conditional scalar element
+selection for symbolic indices on literal-backed lists (D226), intra-program proved value-call
 summaries (D143), immutable-ref/return-`None`/statement-call summaries
 (D144), deterministic repeated-match enum payload reuse keyed by
 discriminant/variant/field (D145), call-site `requires` assumptions with
@@ -1049,7 +1050,7 @@ include conflicting aliasable symbolic list keys, further symbolic-write
 composition, deeper paths, unknown-sign or zero
 divisors with unknown sign and general nonlinear quotient/remainder/product identities, unmapped
 string-origin effects/complex symbolic list
-writes/effectful or interface-backed separate-compilation summaries, loop
+writes/string or aggregate literal-backed symbolic reads/effectful or interface-backed separate-compilation summaries, loop
 invariants, remaining
 enum equality/discriminant reasoning beyond repeated-match payload identity,
 and other explicit out-of-fragment cases.
@@ -1199,7 +1200,10 @@ is optional and cannot hide diagnostics. Every new fragment rule needs:
   quotient bounds to unknown-sign dividends when the divisor sign is proven,
   keeping the product tainted conservatively; D225 adds conditional remainder
   sign/magnitude bounds for unknown-sign dividends when the divisor sign is
-  proven; D208 models structural tuples
+  proven; D226 selects scalar `Int`/`Bool` literal-list elements for symbolic
+  indices through conditional equality equations and non-trapping bounds while
+  larger literals and string/aggregate elements stay out of fragment; D208
+  models structural tuples
   (parameters, literals, fields, nested shapes, destructuring bindings, and
   tuple matches) through the shared symbolic field/path machinery while
   out-of-fragment elements stay unknown;
@@ -1209,7 +1213,10 @@ is optional and cannot hide diagnostics. Every new fragment rule needs:
   writes for pristine/same-key cases with alias-havoc fallback; D173 tracks
   multiple symbolic keys when each new key differs from every existing key by
   a nonzero constant, and D191 allows possibly aliasing keys when stored
-  values agree, keeping conflicting keys unknown. Remaining
+  values agree, keeping conflicting keys unknown; D226 models symbolic-index
+  reads on small scalar literal-backed lists exactly through conditional
+  element equalities, while string/aggregate elements and larger lists stay
+  out of fragment. Remaining
   deeper-place/write precision stays open. Exit: new positive/negative prove
   fixtures, interpreter/native trap parity, no regressions in existing
   verdicts.

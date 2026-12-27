@@ -10536,3 +10536,43 @@ Solution implemented in the driver/compiler:
   `git diff --check`, `octo-dev audit`, `octo-dev counts --check`,
   `octo-dev refresh --check`, `cargo test --workspace`, and
   `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).
+## D226 — Proof-lite literal-backed symbolic list reads — 2026-12-27 — accepted
+
+- **Slice scope:** Epic 9 S2 continuation. Symbolic-index reads on
+  literal-backed lists previously stayed out of fragment because symbolic
+  reads only handled parameter-backed element shapes. For scalar `Int`/`Bool`
+  literal-backed lists of at most 64 elements, `xs[i]` now adds non-trapping
+  index bounds and relates a fresh result symbol to each element through
+  conditional equalities (`i == k => result == items[k]`), making in-range
+  symbolic reads exact. String/aggregate elements, larger literals, and
+  symbolic writes to literal-backed lists stay out of fragment; no CLI,
+  report-format, language, runtime, or codegen change.
+- **Semantics and soundness:** the conditional equations hold for every
+  in-range index because the non-trapping bounds force the index into the
+  literal length; unmatched positions are vacuous. Repeated reads on the same
+  literal and index therefore agree, branch/requires context can narrow the
+  index and object bounds, and genuinely wrong claims now report `failed`
+  instead of `unknown`. Literal list items are updated by constant-index
+  writes first, so writes feed the read model consistently.
+- **Implementation:** `crates/compiler/src/prove.rs` adds
+  `LITERAL_SYMBOLIC_READ_MAX`, `literal_symbolic_element`, and the
+  literal-backed branch in `ExprKind::Index` before parameter-list symbolic
+  reads.
+- **Tests:** new compiler unit test
+  `models_symbolic_index_reads_on_literal_lists`; new prove fixture
+  `literal_symbolic_index` (5 proved, 1 failed, 1 unknown). The existing
+  `list_element_unknown` fixture now reports its negative literal-index
+  counterexample as `failed` rather than `unknown` because the read is exact.
+  Derived counts: 230 compiler unit tests, 183 UI cases, 59 run cases, 73
+  oracle cases, 41 trace cases, 210 prove cases, 32 wasm C exports.
+- **Canonical docs:** `docs/design.md` records exact scalar literal-backed
+  symbolic reads and remaining out-of-fragment shapes; `docs/forward-design.md`
+  updates Epic 9 current state, S2 staging, and recorded gaps; `docs/plan.md`
+  adds the D226 milestone row and range; `docs/handover.md` updates current
+  state, suite version, proof-lite pitfalls, next-slice wording, and counts
+  block; `AGENTS.md` records the invariant/status; `README.md` updates the
+  decision range; `crates/devtool/tests/devtool.rs` updates count expectations.
+- **Verification (measured 2026-12-27):** `cargo fmt --all -- --check`,
+  `git diff --check`, `octo-dev audit`, `octo-dev counts --check`,
+  `octo-dev refresh --check`, `cargo test --workspace`, and
+  `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).

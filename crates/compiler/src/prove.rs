@@ -1985,6 +1985,11 @@ fn eval_expr(
                 return None;
             };
             let Some(index) = value.constant_value() else {
+                if let Some(items) = &list.items {
+                    // Symbolic index read on a literal-backed list (D226):
+                    // select exactly through conditional element equations.
+                    return literal_symbolic_element(items, &list, &value, bounds, fresh);
+                }
                 // Symbolic index read on a modeled parameter-backed list
                 // (D141/D142): add the non-trapping bounds and use an exact
                 // symbolic write or a deterministic arbitrary element symbol.
@@ -4401,6 +4406,59 @@ fn fresh_shape_list(len: &Lin) -> bool {
         return false;
     };
     !(raw >= LIST_LEN_BASE && raw - LIST_LEN_BASE < LIST_PARAM_MAX)
+}
+
+/// Largest literal-backed list for which symbolic-index reads build explicit
+/// conditional element equations (D226); larger literals stay out of fragment.
+const LITERAL_SYMBOLIC_READ_MAX: usize = 64;
+
+/// Exact symbolic-index read on a modeled literal-backed list (D226). The
+/// non-trapping index bounds are added, then scalar `Int`/`Bool` elements are
+/// related to a fresh result symbol by conditional equalities
+/// `index == k => result == item[k]`, which keeps the model exact for any
+/// in-range symbolic index without asserting a single chosen element.
+fn literal_symbolic_element(
+    items: &[Option<Sym>],
+    list: &ListVal,
+    index: &Lin,
+    bounds: &mut Vec<BF>,
+    fresh: &mut Fresh,
+) -> Option<Sym> {
+    if items.is_empty() || items.len() > LITERAL_SYMBOLIC_READ_MAX {
+        return None;
+    }
+    list_symbolic_index_bounds(list, index, bounds)?;
+    let first = items.first()?.as_ref()?;
+    match first {
+        Sym::Int(_) => {
+            let result = Lin::var(fresh.next_id());
+            for (position, item) in items.iter().enumerate() {
+                let Sym::Int(value) = item.as_ref()? else {
+                    return None;
+                };
+                let condition = lin_equality_bf(index, &Lin::constant(position as i128))?;
+                let equal = lin_equality_bf(&result, value)?;
+                bounds.push(bf_or(vec![bf_not(condition), equal]));
+            }
+            Some(Sym::Int(result))
+        }
+        Sym::Bool(_) => {
+            let result = BF::Var(fresh.next_id());
+            for (position, item) in items.iter().enumerate() {
+                let Sym::Bool(value) = item.as_ref()? else {
+                    return None;
+                };
+                let condition = lin_equality_bf(index, &Lin::constant(position as i128))?;
+                let equal = bf_or(vec![
+                    bf_and(vec![result.clone(), value.clone()]),
+                    bf_and(vec![bf_not(result.clone()), bf_not(value.clone())]),
+                ]);
+                bounds.push(bf_or(vec![bf_not(condition), equal]));
+            }
+            Some(Sym::Bool(result))
+        }
+        _ => None,
+    }
 }
 
 fn list_symbolic_index_bounds(list: &ListVal, index: &Lin, bounds: &mut Vec<BF>) -> Option<()> {
@@ -9311,6 +9369,33 @@ mod tests {
             );
         }
         let unknown = clause(&report, "mod_unknown_sign_unguarded");
+        assert_eq!(unknown.verdict, Verdict::Unknown);
+        assert_eq!(
+            unknown.provenance.unknown_causes,
+            vec![UnknownCause::OutOfFragment]
+        );
+    }
+
+    #[test]
+    fn models_symbolic_index_reads_on_literal_lists() {
+        let report = report_for(
+            "def lit_int_inrange(i: Int) -> Int:\n    requires i >= 0 and i < 2\n    ensures result >= 10 and result <= 20\n    xs = [10, 20]\n    return xs[i]\n\ndef lit_int_same(i: Int) -> Bool:\n    requires i >= 0 and i < 2\n    ensures result == True\n    xs = [10, 20]\n    return xs[i] == xs[i]\n\ndef lit_bool_true(i: Int) -> Bool:\n    requires i >= 0 and i < 2\n    ensures result == True\n    xs = [True, True]\n    return xs[i]\n\ndef lit_bool_cond(i: Int) -> Bool:\n    requires i >= 0 and i < 2\n    ensures result == True\n    xs = [True, False]\n    return xs[i] == (i == 0)\n\ndef from_params(a: Int, b: Int, i: Int) -> Int:\n    requires i >= 0 and i < 2 and a >= 0 and b >= 0\n    ensures result >= 0\n    xs = [a, b]\n    return xs[i]\n\ndef lit_int_wrong(i: Int) -> Int:\n    requires i >= 0 and i < 2\n    ensures result == 5\n    xs = [10, 20]\n    return xs[i]\n\ndef str_elem(i: Int) -> Bool:\n    requires i >= 0 and i < 2\n    ensures result == True\n    xs = [\"a\", \"b\"]\n    return xs[i] == \"a\"\n\ndef main():\n    return\n",
+        );
+        for function in [
+            "lit_int_inrange",
+            "lit_int_same",
+            "lit_bool_true",
+            "lit_bool_cond",
+            "from_params",
+        ] {
+            assert_eq!(
+                clause(&report, function).verdict,
+                Verdict::Proved,
+                "{function} should prove"
+            );
+        }
+        assert_eq!(clause(&report, "lit_int_wrong").verdict, Verdict::Failed);
+        let unknown = clause(&report, "str_elem");
         assert_eq!(unknown.verdict, Verdict::Unknown);
         assert_eq!(
             unknown.provenance.unknown_causes,

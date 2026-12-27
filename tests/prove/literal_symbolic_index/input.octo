@@ -1,0 +1,44 @@
+def lit_int_inrange(i: Int) -> Int:
+    requires i >= 0 and i < 2
+    ensures result >= 10 and result <= 20
+    xs = [10, 20]
+    return xs[i]
+
+def lit_int_same(i: Int) -> Bool:
+    requires i >= 0 and i < 2
+    ensures result == True
+    xs = [10, 20]
+    return xs[i] == xs[i]
+
+def lit_bool_true(i: Int) -> Bool:
+    requires i >= 0 and i < 2
+    ensures result == True
+    xs = [True, True]
+    return xs[i]
+
+def lit_bool_cond(i: Int) -> Bool:
+    requires i >= 0 and i < 2
+    ensures result == True
+    xs = [True, False]
+    return xs[i] == (i == 0)
+
+def from_params(a: Int, b: Int, i: Int) -> Int:
+    requires i >= 0 and i < 2 and a >= 0 and b >= 0
+    ensures result >= 0
+    xs = [a, b]
+    return xs[i]
+
+def lit_int_wrong(i: Int) -> Int:
+    requires i >= 0 and i < 2
+    ensures result == 5
+    xs = [10, 20]
+    return xs[i]
+
+def str_elem(i: Int) -> Bool:
+    requires i >= 0 and i < 2
+    ensures result == True
+    xs = ["a", "b"]
+    return xs[i] == "a"
+
+def main():
+    return

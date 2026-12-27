@@ -950,8 +950,10 @@ variables in one summary template (D190), and compatible aliasable symbolic
 writes with equal stored values (D191), and initial-element pairing that
 preserves untouched sibling facts across in-place nested summary updates
 (D192), and propagation of paired initial-element metadata through chained
-summary transfers (D193), and compatible constant/symbolic list-write
-composition for direct lists, reads, and summary transfers (D194).
+summary transfers (D193), compatible constant/symbolic list-write
+composition for direct lists, reads, and summary transfers (D194), and
+proof-context-disjoint constant/symbolic write keys such as `i >= 1` or
+`i < j` (D195).
 Recorded gaps
 include conflicting aliasable symbolic list keys, further symbolic-write
 composition, deeper paths, other variable/zero
@@ -1082,7 +1084,9 @@ is optional and cannot hide diagnostics. Every new fragment rule needs:
   pairing survives chained wrapper summaries; D194 composes constant-index and
   symbolic-index writes (and reads/summary transfers) when every possibly
   aliasing entry stores the same value while keeping conflicting values and
-  untracked constant reads unknown;
+  untracked constant reads unknown; D195 proves linear constant/symbolic
+  write keys disjoint when equality is infeasible under the current proof
+  context (requires, path, statement bounds);
   D141 adds bounded
   symbolic list-index reads with non-trapping bounds, alias keys, and
   tainted-counterexample fallback; D142 adds exact symbolic list-element
@@ -1219,7 +1223,9 @@ is optional and cannot hide diagnostics. Every new fragment rule needs:
   written keys so sibling facts survive chained wrapper summaries while
   replacement chains stay conservative; D194 composes compatible constant and
   symbolic writes/reads and mixed summary transfers while conflicting values
-  and untracked constant reads stay unknown.
+  and untracked constant reads stay unknown; D195 uses current proof context
+  to prove differing constant/symbolic write keys disjoint under constraints
+  such as `i >= 1` or `i < j` while aliasing-equal contexts stay unknown.
   Loop-invariant and
   interface-backed/effectful summaries remain open. Exit: summary assumption fixtures,
   cyclic/unknown fallbacks, invariant base/step fixtures, docs updated,

@@ -696,7 +696,12 @@ def main():
   and symbolic-index writes on the same list compose when every possibly
   aliasing entry stores the same value, so reads of exact constant-written
   slots and compatible mixed summary transfers stay exact while conflicting
-  values or untracked constant reads stay `unknown` (D194). Unmapped
+  values or untracked constant reads stay `unknown` (D194). Write keys are
+  also disjoint when equality of their linear indices is infeasible under
+  the current proof context (requires assumptions, path, and statement
+  bounds), so constrained constant/symbolic writes with differing values
+  compose exactly while satisfiable-equal contexts stay conservative
+  (D195). Unmapped
   callee-internal leaf values
   in nested struct/list summary templates (such as unmodified sibling fields)
   materialize as fresh tainted caller symbols, so exact assigned struct fields
@@ -790,11 +795,13 @@ def main():
   tracked when every possibly aliasing existing key stores the same value,
   and an exact-key overwrite is allowed unless another possibly aliasing key
   stores a conflicting value (D191); a constant write and a symbolic write may
-  coexist when every possibly aliasing entry stores the same value, so
-  exact constant reads and compatible mixed summary transfers remain exact
-  while an incompatible aliasable distinct symbolic write, a conflicting
-  constant write, or an untracked constant read while symbolic writes exist
-  leaves the modeled state (`unknown`), and
+  coexist when every possibly aliasing entry stores the same value, and
+  differing values are allowed when the current proof context proves the
+  linear keys can never be equal (D194/D195); exact constant reads and
+  compatible mixed summary transfers remain exact while an aliasable
+  distinct symbolic write that may equal, a conflicting constant write, or
+  an untracked constant read while symbolic writes exist leaves the modeled
+  state (`unknown`), and
   symbolic reads at unrelated keys use fresh arbitrary tainted elements whose
   counterexamples stay `unknown` (D142). For a call to a same-program function
   whose parameters are value, immutable `ref`, or `mut ref` parameters and

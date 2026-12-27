@@ -9184,3 +9184,53 @@ Solution implemented in the driver/compiler:
   `git diff --check`, `snake-dev audit`, `snake-dev counts --check`,
   `snake-dev refresh --check`, `cargo test --workspace`, and
   `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).
+
+## D195 — Proof-lite path-disjoint list write keys — 2026-12-27 — accepted
+
+- **Slice scope:** Epic 9 S2 symbolic-list-write continuation. D194 composed
+  constant and symbolic writes only when possibly aliasing entries stored the
+  same value, and D173/D191 recognized disjoint symbolic keys only by a
+  nonzero constant offset. Proof-lite now uses the current proof context
+  (function `requires` assumptions, state path conditions, and current
+  statement bounds) to prove that two linear write keys cannot be equal, so
+  writes under constraints such as `requires i >= 1` or `requires i < j`
+  track different constant and symbolic values exactly. Conflicting writes
+  under unconstrained or satisfiable-equal contexts remain `unknown`. No CLI,
+  report-format, language, runtime, or codegen change.
+- **Semantics and soundness:** `symbolic_keys_disjoint` first keeps the
+  syntactic nonzero-constant-difference check and then declares keys disjoint
+  only when the equality formula `left - right == 0` conjoined with the proof
+  context is solver-`Unsat`; solver `Sat` or `Unknown` leaves keys potentially
+  aliasing. Constant-key compatibility checks each symbolic entry for the same
+  provable disjointness before rejecting a differing value, and symbolic-key
+  compatibility does the same for each constant slot and each differing
+  symbolic entry. Context includes `requires` assumptions, the current state
+  path, and bounds accumulated by the current statement, all valid on
+  non-trapping analysis paths; summary-template transfers without a caller
+  context keep the syntactic rules. New fixture `path_disjoint_list_writes`
+  proves constant-before-symbolic, symbolic-before-constant, and both symbolic
+  key orders under inequality constraints, fails a branch where refinement
+  makes keys equal before overwriting, and keeps an unconstrained differing
+  alias write `unknown`.
+- **Implementation:** `crates/compiler/src/prove.rs` adds `lin_equality_bf` and
+  `context_with_bounds`, extends `symbolic_keys_disjoint`,
+  `constant_key_compatible`, `symbolic_key_compatible`,
+  `symbolic_list_store`, and `write_place_path` with optional context, threads
+  `requires_assumptions` plus each statement's state path into assignment,
+  compound-assignment, swap, and parallel-assignment writes, and updates
+  summary calls to pass no context. Adds unit test
+  `uses_path_context_to_disprove_list_key_aliases` and prove fixture
+  `path_disjoint_list_writes` (4 proved, 1 failed, 1 unknown). Derived counts:
+  196 compiler unit tests, 166 UI cases, 52 run cases, 66 oracle cases, 38
+  trace cases, 190 prove cases, 32 wasm C exports.
+- **Canonical docs:** `docs/design.md` records context-proved disjoint write
+  keys; `docs/forward-design.md` updates Epic 9 current state and S2 staging;
+  `docs/plan.md` adds the D195 milestone row and range; `docs/handover.md`
+  updates current state, suite version, proof-lite pitfalls, next-slice
+  wording, and counts block; `AGENTS.md` records the invariant/status;
+  `README.md` updates the decision range; `crates/devtool/tests/devtool.rs`
+  updates count expectations.
+- **Verification (measured 2026-12-27):** `cargo fmt --all -- --check`,
+  `git diff --check`, `snake-dev audit`, `snake-dev counts --check`,
+  `snake-dev refresh --check`, `cargo test --workspace`, and
+  `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).

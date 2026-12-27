@@ -1,0 +1,45 @@
+def direct_disjoint_const_sym(xs: List[Int], i: Int) -> Int:
+    requires i >= 1 and i < len(xs)
+    ensures xs[0] == 5 and xs[i] == 6
+    xs[0] = 5
+    xs[i] = 6
+    return 0
+
+def direct_disjoint_sym_const(xs: List[Int], i: Int) -> Int:
+    requires i >= 1 and i < len(xs)
+    ensures xs[i] == 6 and xs[0] == 5
+    xs[i] = 6
+    xs[0] = 5
+    return 0
+
+def direct_disjoint_sym_keys(xs: List[Int], i: Int, j: Int) -> Int:
+    requires i >= 0 and j >= 0 and i < j and j < len(xs)
+    ensures xs[i] == 5 and xs[j] == 6
+    xs[i] = 5
+    xs[j] = 6
+    return 0
+
+def direct_disjoint_sym_keys_rev(xs: List[Int], i: Int, j: Int) -> Int:
+    requires i >= 0 and j >= 0 and i < j and j < len(xs)
+    ensures xs[j] == 6 and xs[i] == 5
+    xs[j] = 6
+    xs[i] = 5
+    return 0
+
+def direct_maybe_alias_conflict(xs: List[Int], i: Int) -> Int:
+    requires i >= 0 and i < len(xs)
+    ensures xs[0] == 5
+    xs[0] = 5
+    xs[i] = 6
+    return 0
+
+def direct_known_alias_branch(xs: List[Int], i: Int, j: Int) -> Int:
+    requires i >= 0 and j >= 0 and i < j and j < len(xs)
+    ensures xs[i] == 5
+    xs[i] = 5
+    if i == j:
+        xs[j] = 6
+    return 0
+
+def main():
+    return

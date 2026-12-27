@@ -3171,7 +3171,7 @@ fn literal_list_base<'a>(
 /// or the constant writes map (D165). D194 allows mixed constant and symbolic
 /// writes when every possibly aliasing entry stores the same value.
 fn apply_constant_list_write(list: &ListVal, index: usize, value: Sym) -> Option<Sym> {
-    if list.symbolic_havoc || !constant_key_compatible(list, &value) {
+    if list.symbolic_havoc || !constant_key_compatible(list, index, &value, None) {
         return None;
     }
     let mut out = list.clone();
@@ -3297,7 +3297,7 @@ fn instantiate_list_template(
                 let slot = items.get_mut(index)?;
                 *slot = Some(new_value);
             } else {
-                if !constant_key_compatible(&base_caller, &new_value) {
+                if !constant_key_compatible(&base_caller, index, &new_value, None) {
                     return None;
                 }
                 base_caller.writes.insert(index, new_value);
@@ -3318,7 +3318,7 @@ fn instantiate_list_template(
                 let slot = items.get_mut(index)?;
                 *slot = Some(new_value);
             } else {
-                if !constant_key_compatible(&base_caller, &new_value) {
+                if !constant_key_compatible(&base_caller, index, &new_value, None) {
                     return None;
                 }
                 base_caller.writes.insert(index, new_value);
@@ -3351,7 +3351,7 @@ fn instantiate_list_template(
         }
         let mut out = clist.clone();
         let had_write = out.symbolic_writes.contains_key(&index);
-        if !symbolic_key_compatible(&out, &index, &value) {
+        if !symbolic_key_compatible(&out, &index, &value, None) {
             return None;
         }
         out.symbolic_writes.insert(index.clone(), value);
@@ -3404,7 +3404,7 @@ fn instantiate_list_template(
     let mut out = clist.clone();
     for (index, value, caller_initial) in instantiated {
         let had_write = out.symbolic_writes.contains_key(&index);
-        if !symbolic_key_compatible(&out, &index, &value) {
+        if !symbolic_key_compatible(&out, &index, &value, None) {
             return None;
         }
         out.symbolic_writes.insert(index.clone(), value);
@@ -4220,40 +4220,91 @@ fn symbolic_element_current(
 /// value, so any possible alias remains consistent and leaves the modeled
 /// state sound; incompatible aliases fail the write so the caller reports
 /// `unknown`.
-fn symbolic_list_store(list: &mut ListVal, index: Lin, value: Sym, bounds: &mut Vec<BF>) -> bool {
+fn symbolic_list_store(
+    list: &mut ListVal,
+    index: Lin,
+    value: Sym,
+    bounds: &mut Vec<BF>,
+    context: Option<&BF>,
+) -> bool {
     if list.items.is_some() || list.symbolic_havoc {
         return false;
     }
     if list_symbolic_index_bounds(list, &index, bounds).is_none() {
         return false;
     }
-    if symbolic_key_compatible(list, &index, &value) {
+    let context = context_with_bounds(context, bounds);
+    if symbolic_key_compatible(list, &index, &value, context.as_ref()) {
         list.symbolic_writes.insert(index, value);
         return true;
     }
     false
 }
 
-fn symbolic_keys_disjoint(left: &Lin, right: &Lin) -> bool {
-    left.sub(right)
+fn lin_equality_bf(left: &Lin, right: &Lin) -> Option<BF> {
+    let diff = left.sub(right)?;
+    Some(bf_and(vec![bf_le(diff.clone()), bf_le(diff.neg()?)]))
+}
+
+/// Two linear keys are structurally disjoint when their difference is a
+/// nonzero constant. D195 additionally proves them disjoint when their
+/// equality is infeasible under the current proof context (path, assumptions,
+/// and statement bounds), so `requires i < j` or `i >= 1` exposes disjoint
+/// symbolic/constant write keys.
+fn symbolic_keys_disjoint(left: &Lin, right: &Lin, context: Option<&BF>) -> bool {
+    if left
+        .sub(right)
         .and_then(|diff| diff.constant_value())
         .is_some_and(|value| value != 0)
+    {
+        return true;
+    }
+    let Some(context) = context else {
+        return false;
+    };
+    let Some(equal) = lin_equality_bf(left, right) else {
+        return false;
+    };
+    matches!(
+        sat_bf(&bf_and(vec![context.clone(), equal])),
+        SatResult::Unsat
+    )
+}
+
+fn context_with_bounds(context: Option<&BF>, bounds: &[BF]) -> Option<BF> {
+    let context = context?;
+    let mut parts = vec![context.clone()];
+    if !bounds.is_empty() {
+        parts.push(bf_and(bounds.to_vec()));
+    }
+    Some(bf_and(parts))
 }
 
 /// A constant-index write is safe when every possibly aliasing symbolic entry
-/// stores the same value (D194). A constant index can only alias the same
-/// slot; any symbolic key may alias an arbitrary constant slot.
-fn constant_key_compatible(list: &ListVal, value: &Sym) -> bool {
+/// stores the same value or is provably disjoint under the current proof
+/// context (D194/D195). A constant index can only alias the same slot; any
+/// symbolic key may alias an arbitrary constant slot unless the context
+/// proves inequality.
+fn constant_key_compatible(
+    list: &ListVal,
+    index: usize,
+    value: &Sym,
+    context: Option<&BF>,
+) -> bool {
+    let slot = Lin::constant(index as i128);
     list.symbolic_writes
-        .values()
-        .all(|existing_value| existing_value == value)
+        .iter()
+        .all(|(existing, existing_value)| {
+            existing_value == value || symbolic_keys_disjoint(existing, &slot, context)
+        })
 }
 
 /// A symbolic write entry is safe to add or overwrite when every existing key
-/// that could alias it stores the same value (D191/D194). Exact-key overwrites
-/// are allowed unless another still-aliasable key stores a conflicting value;
-/// constant writes may alias a non-constant symbolic index.
-fn symbolic_key_compatible(list: &ListVal, index: &Lin, value: &Sym) -> bool {
+/// that could alias it stores the same value or is provably disjoint under the
+/// current proof context (D191/D194/D195). Exact-key overwrites are allowed
+/// unless another still-aliasable key stores a conflicting value; constant
+/// writes may alias a non-constant symbolic index.
+fn symbolic_key_compatible(list: &ListVal, index: &Lin, value: &Sym, context: Option<&BF>) -> bool {
     if let Some(constant) = index.constant_value() {
         if let Ok(slot) = usize::try_from(constant)
             && let Some(existing) = list.writes.get(&slot)
@@ -4261,14 +4312,16 @@ fn symbolic_key_compatible(list: &ListVal, index: &Lin, value: &Sym) -> bool {
         {
             return false;
         }
-    } else if list.writes.values().any(|existing| existing != value) {
+    } else if list.writes.iter().any(|(slot, existing)| {
+        existing != value && !symbolic_keys_disjoint(index, &Lin::constant(*slot as i128), context)
+    }) {
         return false;
     }
     list.symbolic_writes
         .iter()
         .filter(|(existing, _)| *existing != index)
         .all(|(existing, existing_value)| {
-            symbolic_keys_disjoint(existing, index) || existing_value == value
+            existing_value == value || symbolic_keys_disjoint(existing, index, context)
         })
 }
 
@@ -4620,6 +4673,7 @@ fn write_place_path(
     value: Sym,
     bounds: &mut Vec<BF>,
     fresh: &mut Fresh,
+    context: Option<&BF>,
 ) -> bool {
     let Some((step, rest)) = path.split_first() else {
         *sym = value;
@@ -4636,7 +4690,7 @@ fn write_place_path(
             let Some(inner) = slot else {
                 return false;
             };
-            write_place_path(inner, rest, value, bounds, fresh)
+            write_place_path(inner, rest, value, bounds, fresh, context)
         }
         PlaceStep::Index(index) => {
             let Sym::List(list) = sym else {
@@ -4649,7 +4703,7 @@ fn write_place_path(
                 let Some(inner) = slot else {
                     return false;
                 };
-                return write_place_path(inner, rest, value, bounds, fresh);
+                return write_place_path(inner, rest, value, bounds, fresh, context);
             }
             if list.symbolic_havoc {
                 return false;
@@ -4665,7 +4719,12 @@ fn write_place_path(
             // parameter-backed lists keep the path depth/index guards.
             if fresh_shape_list(&list.len) {
                 if rest.is_empty() {
-                    if !constant_key_compatible(list, &value) {
+                    if !constant_key_compatible(
+                        list,
+                        *index,
+                        &value,
+                        context_with_bounds(context, bounds).as_ref(),
+                    ) {
                         return false;
                     }
                     list.writes.insert(*index, value);
@@ -4682,10 +4741,15 @@ fn write_place_path(
                 else {
                     return false;
                 };
-                if !write_place_path(&mut element, rest, value, bounds, fresh) {
+                if !write_place_path(&mut element, rest, value, bounds, fresh, context) {
                     return false;
                 }
-                if !constant_key_compatible(list, &element) {
+                if !constant_key_compatible(
+                    list,
+                    *index,
+                    &element,
+                    context_with_bounds(context, bounds).as_ref(),
+                ) {
                     return false;
                 }
                 list.writes.insert(*index, element);
@@ -4695,7 +4759,12 @@ fn write_place_path(
                 return false;
             }
             if rest.is_empty() {
-                if !constant_key_compatible(list, &value) {
+                if !constant_key_compatible(
+                    list,
+                    *index,
+                    &value,
+                    context_with_bounds(context, bounds).as_ref(),
+                ) {
                     return false;
                 }
                 list.writes.insert(*index, value);
@@ -4708,10 +4777,15 @@ fn write_place_path(
             let Some(mut element) = current else {
                 return false;
             };
-            if !write_place_path(&mut element, rest, value, bounds, fresh) {
+            if !write_place_path(&mut element, rest, value, bounds, fresh, context) {
                 return false;
             }
-            if !constant_key_compatible(list, &element) {
+            if !constant_key_compatible(
+                list,
+                *index,
+                &element,
+                context_with_bounds(context, bounds).as_ref(),
+            ) {
                 return false;
             }
             list.writes.insert(*index, element);
@@ -4722,7 +4796,7 @@ fn write_place_path(
                 return false;
             };
             if rest.is_empty() {
-                let stored = symbolic_list_store(list, index.clone(), value, bounds);
+                let stored = symbolic_list_store(list, index.clone(), value, bounds, context);
                 if stored {
                     list.symbolic_initial.remove(index);
                 }
@@ -4737,10 +4811,10 @@ fn write_place_path(
             };
             let initial = element.clone();
             let had_write = list.symbolic_writes.contains_key(index);
-            if !write_place_path(&mut element, rest, value, bounds, fresh) {
+            if !write_place_path(&mut element, rest, value, bounds, fresh, context) {
                 return false;
             }
-            if !symbolic_list_store(list, index.clone(), element, bounds) {
+            if !symbolic_list_store(list, index.clone(), element, bounds, context) {
                 return false;
             }
             if !had_write && !list.symbolic_initial.contains_key(index) {
@@ -5346,9 +5420,18 @@ impl<'a> ExecCtx<'a> {
                         normal.push(state.unknown());
                         continue;
                     };
+                    let context =
+                        bf_and(vec![self.requires_assumptions.clone(), state.path.clone()]);
                     let updated = state.env.get(&root).cloned().and_then(|mut base| {
-                        write_place_path(&mut base, &path, value_sym, &mut bounds, &mut self.fresh)
-                            .then_some(base)
+                        write_place_path(
+                            &mut base,
+                            &path,
+                            value_sym,
+                            &mut bounds,
+                            &mut self.fresh,
+                            Some(&context),
+                        )
+                        .then_some(base)
                     });
                     match updated {
                         Some(base) => {
@@ -5440,11 +5523,20 @@ impl<'a> ExecCtx<'a> {
                         normal.push(state.unknown());
                         continue;
                     };
+                    let context =
+                        bf_and(vec![self.requires_assumptions.clone(), state.path.clone()]);
                     let updated = state.env.get(&root).cloned().and_then(|mut base| {
                         let old = read_place_path(&base, &path, &mut bounds, &mut self.fresh)?;
                         let result = eval_binary(*op, old, rhs, &mut bounds, &mut self.fresh)?;
-                        write_place_path(&mut base, &path, result, &mut bounds, &mut self.fresh)
-                            .then_some(base)
+                        write_place_path(
+                            &mut base,
+                            &path,
+                            result,
+                            &mut bounds,
+                            &mut self.fresh,
+                            Some(&context),
+                        )
+                        .then_some(base)
                     });
                     match updated {
                         Some(base) => {
@@ -5524,6 +5616,8 @@ impl<'a> ExecCtx<'a> {
                         normal.push(state.unknown());
                         continue;
                     };
+                    let context =
+                        bf_and(vec![self.requires_assumptions.clone(), state.path.clone()]);
                     let mut ok = true;
                     for (root, path, value) in [
                         (root_a, &path_a, right.clone()),
@@ -5533,7 +5627,14 @@ impl<'a> ExecCtx<'a> {
                             ok = false;
                             break;
                         };
-                        if !write_place_path(&mut base, path, value, &mut bounds, &mut self.fresh) {
+                        if !write_place_path(
+                            &mut base,
+                            path,
+                            value,
+                            &mut bounds,
+                            &mut self.fresh,
+                            Some(&context),
+                        ) {
                             ok = false;
                             break;
                         }
@@ -5601,13 +5702,22 @@ impl<'a> ExecCtx<'a> {
                         normal.push(state.unknown());
                         continue;
                     }
+                    let context =
+                        bf_and(vec![self.requires_assumptions.clone(), state.path.clone()]);
                     let mut ok = true;
                     for ((root, path), sym) in places.into_iter().zip(results) {
                         let Some(mut base) = state.env.get(&root).cloned() else {
                             ok = false;
                             break;
                         };
-                        if !write_place_path(&mut base, &path, sym, &mut bounds, &mut self.fresh) {
+                        if !write_place_path(
+                            &mut base,
+                            &path,
+                            sym,
+                            &mut bounds,
+                            &mut self.fresh,
+                            Some(&context),
+                        ) {
                             ok = false;
                             break;
                         }
@@ -8503,6 +8613,80 @@ def main():
                 vec![UnknownCause::OutOfFragment]
             );
         }
+    }
+
+    #[test]
+    fn uses_path_context_to_disprove_list_key_aliases() {
+        let report = report_for(
+            "def direct_disjoint_const_sym(xs: List[Int], i: Int) -> Int:
+    requires i >= 1 and i < len(xs)
+    ensures xs[0] == 5 and xs[i] == 6
+    xs[0] = 5
+    xs[i] = 6
+    return 0
+
+def direct_disjoint_sym_const(xs: List[Int], i: Int) -> Int:
+    requires i >= 1 and i < len(xs)
+    ensures xs[i] == 6 and xs[0] == 5
+    xs[i] = 6
+    xs[0] = 5
+    return 0
+
+def direct_disjoint_sym_keys(xs: List[Int], i: Int, j: Int) -> Int:
+    requires i >= 0 and j >= 0 and i < j and j < len(xs)
+    ensures xs[i] == 5 and xs[j] == 6
+    xs[i] = 5
+    xs[j] = 6
+    return 0
+
+def direct_disjoint_sym_keys_rev(xs: List[Int], i: Int, j: Int) -> Int:
+    requires i >= 0 and j >= 0 and i < j and j < len(xs)
+    ensures xs[j] == 6 and xs[i] == 5
+    xs[j] = 6
+    xs[i] = 5
+    return 0
+
+def direct_maybe_alias_conflict(xs: List[Int], i: Int) -> Int:
+    requires i >= 0 and i < len(xs)
+    ensures xs[0] == 5
+    xs[0] = 5
+    xs[i] = 6
+    return 0
+
+def direct_known_alias_branch(xs: List[Int], i: Int, j: Int) -> Int:
+    requires i >= 0 and j >= 0 and i < j and j < len(xs)
+    ensures xs[i] == 5
+    xs[i] = 5
+    if i == j:
+        xs[j] = 6
+    return 0
+
+def main():
+    return
+",
+        );
+        for function in [
+            "direct_disjoint_const_sym",
+            "direct_disjoint_sym_const",
+            "direct_disjoint_sym_keys",
+            "direct_disjoint_sym_keys_rev",
+        ] {
+            assert_eq!(
+                clause(&report, function).verdict,
+                Verdict::Proved,
+                "{function} should prove"
+            );
+        }
+        assert_eq!(
+            clause(&report, "direct_known_alias_branch").verdict,
+            Verdict::Failed
+        );
+        let unknown = clause(&report, "direct_maybe_alias_conflict");
+        assert_eq!(unknown.verdict, Verdict::Unknown);
+        assert_eq!(
+            unknown.provenance.unknown_causes,
+            vec![UnknownCause::OutOfFragment]
+        );
     }
 
     #[test]

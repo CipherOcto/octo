@@ -9131,3 +9131,56 @@ Solution implemented in the driver/compiler:
   `git diff --check`, `snake-dev audit`, `snake-dev counts --check`,
   `snake-dev refresh --check`, `cargo test --workspace`, and
   `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).
+
+## D194 — Proof-lite compatible constant and symbolic list writes — 2026-12-27 — accepted
+
+- **Slice scope:** Epic 9 S2 symbolic-list-write continuation. A modeled list
+  could previously hold either constant-index writes or symbolic-index writes,
+  never both, so writes such as `xs[0] = 5; xs[i] = 5` (and the summary
+  transfers and reads that follow) stayed `unknown`. Constant-index and
+  symbolic-index writes now compose when every possibly aliasing entry stores
+  the same value: a symbolic key may alias any constant slot, and a constant
+  index can only alias the same slot; compatible mixed lists track both maps,
+  read back exactly written constant slots and exact symbolic keys, and
+  transfer mixed constant/symbolic summary templates (including compatible
+  writes onto callers that already hold constant or symbolic entries).
+  Conflicting values and untracked constant reads after symbolic writes remain
+  `unknown`. No CLI, report-format, language, runtime, or codegen change.
+- **Semantics and soundness:** `constant_key_compatible` requires every
+  symbolic entry to equal the new constant value; `symbolic_key_compatible`
+  also checks constant entries (all constants for a non-constant symbolic
+  index, the exact slot for a constant index). Writes that could alias with
+  different values are rejected so the statement and proof state become
+  `unknown`. Constant reads return an exact constant-written slot value even
+  when compatible symbolic writes are present, and still reject untracked
+  constant slots while symbolic writes exist; symbolic reads keep their exact
+  key value or tainted arbitrary fallback. Summary template transfer applies
+  template constant writes compatibly before symbolic writes, preserves
+  literal-list and parameter-backed paths, rejects nested initial pairing for
+  mixed templates conservatively, and checks instantiated list values for
+  constant/symbolic value consistency. New fixture
+  `compatible_constant_symbolic_writes` proves direct and summary compositions
+  in both orders (5 proved), fails a wrong symbolic value (1 failed), and
+  keeps both conflict directions, untracked constant reads, and conflicting
+  summary transfers `unknown` (4 unknown).
+- **Implementation:** `crates/compiler/src/prove.rs` updates
+  `instantiate_literal_list`, `instantiate_list_template`,
+  `instantiate_list_value`, `apply_constant_list_write`,
+  `symbolic_list_store`, `constant_key_compatible`,
+  `symbolic_key_compatible`, `eval_expr` constant reads, and
+  `read_place_path`/`write_place_path`; adds unit test
+  `supports_compatible_constant_and_symbolic_list_writes` and prove fixture
+  `compatible_constant_symbolic_writes` (5 proved, 1 failed, 4 unknown).
+  Derived counts: 195 compiler unit tests, 166 UI cases, 52 run cases, 66
+  oracle cases, 38 trace cases, 189 prove cases, 32 wasm C exports.
+- **Canonical docs:** `docs/design.md` records compatible constant/symbolic
+  list-write composition and read/summary rules; `docs/forward-design.md`
+  updates Epic 9 current state, recorded gaps, and S2 staging; `docs/plan.md`
+  adds the D194 milestone row and range; `docs/handover.md` updates current
+  state, suite version, proof-lite pitfalls, next-slice wording, and counts
+  block; `AGENTS.md` records the invariant/status; `README.md` updates the
+  decision range; `crates/devtool/tests/devtool.rs` updates count expectations.
+- **Verification (measured 2026-12-27):** `cargo fmt --all -- --check`,
+  `git diff --check`, `snake-dev audit`, `snake-dev counts --check`,
+  `snake-dev refresh --check`, `cargo test --workspace`, and
+  `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).

@@ -1847,7 +1847,7 @@ fn eval_expr(
             if index < 0 {
                 return None;
             }
-            if !list.symbolic_writes.is_empty() || list.symbolic_havoc {
+            if list.symbolic_havoc {
                 return None;
             }
             let index = usize::try_from(index).ok()?;
@@ -1859,6 +1859,9 @@ fn eval_expr(
             if let Some(value) = list.writes.get(&index) {
                 list_index_bound(&list, index, bounds)?;
                 return Some(value.clone());
+            }
+            if !list.symbolic_writes.is_empty() {
+                return None;
             }
             let sym = fresh
                 .read_list_element(&list, index)
@@ -3165,9 +3168,10 @@ fn literal_list_base<'a>(
 }
 
 /// Apply one constant-index write to a modeled list, updating literal items
-/// or the constant writes map (D165).
+/// or the constant writes map (D165). D194 allows mixed constant and symbolic
+/// writes when every possibly aliasing entry stores the same value.
 fn apply_constant_list_write(list: &ListVal, index: usize, value: Sym) -> Option<Sym> {
-    if list.symbolic_havoc || !list.symbolic_writes.is_empty() {
+    if list.symbolic_havoc || !constant_key_compatible(list, &value) {
         return None;
     }
     let mut out = list.clone();
@@ -3197,9 +3201,19 @@ fn instantiate_literal_list(
     if !list.symbolic_writes.is_empty() {
         // D184: multiple symbolic-index writes transfer onto a literal caller
         // list only when every instantiated index is a distinct non-negative
-        // constant within the literal items.
-        if list.symbolic_havoc || !list.writes.is_empty() {
+        // constant within the literal items. D194 also applies compatible
+        // constant writes from the same template.
+        if list.symbolic_havoc {
             return Err(());
+        }
+        let mut written = BTreeMap::new();
+        for (&index, value) in &list.writes {
+            let value =
+                instantiate_new_sym(value, int_sub, bool_sub, str_sub, sym_sub, syn).ok_or(())?;
+            let items = out.items.as_mut().ok_or(())?;
+            let slot = items.get_mut(index).ok_or(())?;
+            *slot = Some(value.clone());
+            written.insert(index, value);
         }
         let mut seen = BTreeSet::new();
         for (template_index, template_value) in &list.symbolic_writes {
@@ -3214,12 +3228,17 @@ fn instantiate_literal_list(
                 return Err(());
             }
             let index = usize::try_from(constant).map_err(|_| ())?;
-            if !seen.insert(index) {
+            if let Some(existing) = written.get(&index) {
+                if existing != &value {
+                    return Err(());
+                }
+            } else if !seen.insert(index) {
                 return Err(());
             }
             let items = out.items.as_mut().ok_or(())?;
             let slot = items.get_mut(index).ok_or(())?;
-            *slot = Some(value);
+            *slot = Some(value.clone());
+            written.insert(index, value);
         }
         return Ok(Some(Sym::List(out)));
     }
@@ -3267,116 +3286,133 @@ fn instantiate_list_template(
         // the caller's original list.
         return instantiate_list_value(template, int_sub, bool_sub, str_sub, sym_sub, syn);
     }
-    if !template.symbolic_writes.is_empty() {
-        // D154: a single exact symbolic-index write transfers only onto a
-        // pristine parameter-backed caller list, including an update of the
-        // same already-tracked symbolic key (D142). D165: when substitution
-        // makes the index constant, it becomes an ordinary constant write on a
-        // pristine caller list (literal or parameter-backed). D184 transfers
-        // multiple symbolic-index writes when all instantiated keys are
-        // non-constant, pairwise distinct, and disjoint from previously
-        // tracked caller keys by nonzero constant offsets.
-        if !template.writes.is_empty() {
+    let mut base_caller = clist.clone();
+    if template.symbolic_writes.is_empty() {
+        if base_caller.symbolic_havoc {
             return None;
         }
-        if template.symbolic_writes.len() == 1 {
-            let (template_index, template_value) = template.symbolic_writes.iter().next()?;
-            let index = instantiate_lin(template_index, int_sub)?;
-            let caller_initial =
-                seed_symbolic_initial(template, template_index, clist, &index, syn);
-            let value =
-                instantiate_new_sym(template_value, int_sub, bool_sub, str_sub, sym_sub, syn)?;
-            if let Some(constant) = index.constant_value() {
-                if constant < 0 {
+        for (&index, value) in &template.writes {
+            let new_value = instantiate_new_sym(value, int_sub, bool_sub, str_sub, sym_sub, syn)?;
+            if let Some(items) = &mut base_caller.items {
+                let slot = items.get_mut(index)?;
+                *slot = Some(new_value);
+            } else {
+                if !constant_key_compatible(&base_caller, &new_value) {
                     return None;
                 }
-                let index = usize::try_from(constant).ok()?;
-                return apply_constant_list_write(clist, index, value);
+                base_caller.writes.insert(index, new_value);
             }
-            if clist.items.is_some() || !clist.writes.is_empty() || clist.symbolic_havoc {
-                return None;
-            }
-            let mut out = clist.clone();
-            let had_write = out.symbolic_writes.contains_key(&index);
-            if !symbolic_key_compatible(&out, &index, &value) {
-                return None;
-            }
-            out.symbolic_writes.insert(index.clone(), value);
-            if !had_write
-                && !out.symbolic_initial.contains_key(&index)
-                && let Some(initial) = caller_initial
-            {
-                out.symbolic_initial.insert(index, initial);
-            }
-            return Some(Sym::List(out));
         }
-        if clist.items.is_some() || !clist.writes.is_empty() || clist.symbolic_havoc {
+        return Some(Sym::List(base_caller));
+    }
+    // D194: a mixed template may also carry constant writes alongside
+    // compatible symbolic writes. Nested initial-element pairing remains
+    // conservative for mixed templates.
+    if !template.writes.is_empty() {
+        if !template.symbolic_initial.is_empty() || base_caller.symbolic_havoc {
             return None;
         }
-        let mut instantiated = Vec::with_capacity(template.symbolic_writes.len());
-        let mut seen = BTreeSet::new();
-        for (template_index, template_value) in &template.symbolic_writes {
-            let index = instantiate_lin(template_index, int_sub)?;
-            let caller_initial =
-                seed_symbolic_initial(template, template_index, clist, &index, syn);
-            let value =
-                instantiate_new_sym(template_value, int_sub, bool_sub, str_sub, sym_sub, syn)?;
-            if !seen.insert(index.clone()) {
-                return None;
-            }
-            instantiated.push((index, value, caller_initial));
-        }
-        if instantiated
-            .iter()
-            .all(|(index, _, _)| index.constant_value().is_some())
-        {
-            let mut current = Sym::List(clist.clone());
-            for (index, value, _) in instantiated {
-                let constant = index.constant_value()?;
-                if constant < 0 {
+        for (&index, value) in &template.writes {
+            let new_value = instantiate_new_sym(value, int_sub, bool_sub, str_sub, sym_sub, syn)?;
+            if let Some(items) = &mut base_caller.items {
+                let slot = items.get_mut(index)?;
+                *slot = Some(new_value);
+            } else {
+                if !constant_key_compatible(&base_caller, &new_value) {
                     return None;
                 }
-                let index = usize::try_from(constant).ok()?;
-                let Sym::List(list) = current else {
-                    return None;
-                };
-                current = apply_constant_list_write(&list, index, value)?;
+                base_caller.writes.insert(index, new_value);
             }
-            return Some(current);
         }
-        if instantiated
-            .iter()
-            .any(|(index, _, _)| index.constant_value().is_some())
-        {
+    }
+    let clist = &base_caller;
+    // D154: a single exact symbolic-index write transfers only onto a
+    // parameter-backed caller list, including an update of the
+    // same already-tracked symbolic key (D142). D165: when substitution
+    // makes the index constant, it becomes an ordinary constant write on a
+    // caller list (literal or parameter-backed). D184 transfers
+    // multiple symbolic-index writes when all instantiated keys are
+    // non-constant, pairwise distinct, and disjoint from previously
+    // tracked caller keys by nonzero constant offsets.
+    if template.symbolic_writes.len() == 1 {
+        let (template_index, template_value) = template.symbolic_writes.iter().next()?;
+        let index = instantiate_lin(template_index, int_sub)?;
+        let caller_initial = seed_symbolic_initial(template, template_index, clist, &index, syn);
+        let value = instantiate_new_sym(template_value, int_sub, bool_sub, str_sub, sym_sub, syn)?;
+        if let Some(constant) = index.constant_value() {
+            if constant < 0 {
+                return None;
+            }
+            let index = usize::try_from(constant).ok()?;
+            return apply_constant_list_write(clist, index, value);
+        }
+        if clist.items.is_some() || clist.symbolic_havoc {
             return None;
         }
         let mut out = clist.clone();
-        for (index, value, caller_initial) in instantiated {
-            let had_write = out.symbolic_writes.contains_key(&index);
-            if !symbolic_key_compatible(&out, &index, &value) {
-                return None;
-            }
-            out.symbolic_writes.insert(index.clone(), value);
-            if !had_write
-                && !out.symbolic_initial.contains_key(&index)
-                && let Some(initial) = caller_initial
-            {
-                out.symbolic_initial.insert(index, initial);
-            }
+        let had_write = out.symbolic_writes.contains_key(&index);
+        if !symbolic_key_compatible(&out, &index, &value) {
+            return None;
+        }
+        out.symbolic_writes.insert(index.clone(), value);
+        if !had_write
+            && !out.symbolic_initial.contains_key(&index)
+            && let Some(initial) = caller_initial
+        {
+            out.symbolic_initial.insert(index, initial);
         }
         return Some(Sym::List(out));
     }
-    if !clist.symbolic_writes.is_empty() || clist.symbolic_havoc {
+    if clist.items.is_some() || clist.symbolic_havoc {
+        return None;
+    }
+    let mut instantiated = Vec::with_capacity(template.symbolic_writes.len());
+    let mut seen = BTreeSet::new();
+    for (template_index, template_value) in &template.symbolic_writes {
+        let index = instantiate_lin(template_index, int_sub)?;
+        let caller_initial = seed_symbolic_initial(template, template_index, clist, &index, syn);
+        let value = instantiate_new_sym(template_value, int_sub, bool_sub, str_sub, sym_sub, syn)?;
+        if !seen.insert(index.clone()) {
+            return None;
+        }
+        instantiated.push((index, value, caller_initial));
+    }
+    if instantiated
+        .iter()
+        .all(|(index, _, _)| index.constant_value().is_some())
+    {
+        let mut current = Sym::List(clist.clone());
+        for (index, value, _) in instantiated {
+            let constant = index.constant_value()?;
+            if constant < 0 {
+                return None;
+            }
+            let index = usize::try_from(constant).ok()?;
+            let Sym::List(list) = current else {
+                return None;
+            };
+            current = apply_constant_list_write(&list, index, value)?;
+        }
+        return Some(current);
+    }
+    if instantiated
+        .iter()
+        .any(|(index, _, _)| index.constant_value().is_some())
+    {
         return None;
     }
     let mut out = clist.clone();
-    for (&index, value) in &template.writes {
-        let new_value = instantiate_new_sym(value, int_sub, bool_sub, str_sub, sym_sub, syn)?;
-        if let Some(items) = &mut out.items {
-            let slot = items.get_mut(index)?;
-            *slot = Some(new_value);
-        } else {
-            out.writes.insert(index, new_value);
+    for (index, value, caller_initial) in instantiated {
+        let had_write = out.symbolic_writes.contains_key(&index);
+        if !symbolic_key_compatible(&out, &index, &value) {
+            return None;
+        }
+        out.symbolic_writes.insert(index.clone(), value);
+        if !had_write
+            && !out.symbolic_initial.contains_key(&index)
+            && let Some(initial) = caller_initial
+        {
+            out.symbolic_initial.insert(index, initial);
         }
     }
     Some(Sym::List(out))
@@ -3453,13 +3489,25 @@ fn instantiate_list_value(
                 return None;
             }
             let slot = usize::try_from(constant).ok()?;
-            if writes.contains_key(&slot) {
-                return None;
+            if let Some(existing) = writes.get(&slot) {
+                if existing != &value {
+                    return None;
+                }
+            } else {
+                writes.insert(slot, value);
             }
-            writes.insert(slot, value);
         } else if symbolic_writes.insert(index, value).is_some() {
             return None;
         }
+    }
+    if !writes.is_empty()
+        && !symbolic_writes.is_empty()
+        && (writes
+            .values()
+            .chain(symbolic_writes.values())
+            .any(|value| symbolic_writes.values().any(|existing| existing != value)))
+    {
+        return None;
     }
     let sym = Sym::List(ListVal {
         len,
@@ -4166,14 +4214,14 @@ fn symbolic_element_current(
     Some(sym)
 }
 
-/// Store an exact symbolic-index element value (D142/D173). Only a pristine
-/// list (no constant writes) can be updated; an existing tracked key is
-/// overwritten, and a new key is added only when its linear index is provably
-/// distinct from every tracked key (a nonzero constant difference), so any
-/// possible alias leaves the modeled state unchanged and fails the write so
-/// the caller reports `unknown`.
+/// Store an exact symbolic-index element value (D142/D173/D191/D194). An
+/// existing tracked key is overwritten, and a new key is added only when every
+/// possibly aliasing existing key (symbolic or constant) stores the same
+/// value, so any possible alias remains consistent and leaves the modeled
+/// state sound; incompatible aliases fail the write so the caller reports
+/// `unknown`.
 fn symbolic_list_store(list: &mut ListVal, index: Lin, value: Sym, bounds: &mut Vec<BF>) -> bool {
-    if list.items.is_some() || list.symbolic_havoc || !list.writes.is_empty() {
+    if list.items.is_some() || list.symbolic_havoc {
         return false;
     }
     if list_symbolic_index_bounds(list, &index, bounds).is_none() {
@@ -4192,10 +4240,30 @@ fn symbolic_keys_disjoint(left: &Lin, right: &Lin) -> bool {
         .is_some_and(|value| value != 0)
 }
 
+/// A constant-index write is safe when every possibly aliasing symbolic entry
+/// stores the same value (D194). A constant index can only alias the same
+/// slot; any symbolic key may alias an arbitrary constant slot.
+fn constant_key_compatible(list: &ListVal, value: &Sym) -> bool {
+    list.symbolic_writes
+        .values()
+        .all(|existing_value| existing_value == value)
+}
+
 /// A symbolic write entry is safe to add or overwrite when every existing key
-/// that could alias it stores the same value (D191). Exact-key overwrites are
-/// allowed unless another still-aliasable key stores a conflicting value.
+/// that could alias it stores the same value (D191/D194). Exact-key overwrites
+/// are allowed unless another still-aliasable key stores a conflicting value;
+/// constant writes may alias a non-constant symbolic index.
 fn symbolic_key_compatible(list: &ListVal, index: &Lin, value: &Sym) -> bool {
+    if let Some(constant) = index.constant_value() {
+        if let Ok(slot) = usize::try_from(constant)
+            && let Some(existing) = list.writes.get(&slot)
+            && existing != value
+        {
+            return false;
+        }
+    } else if list.writes.values().any(|existing| existing != value) {
+        return false;
+    }
     list.symbolic_writes
         .iter()
         .filter(|(existing, _)| *existing != index)
@@ -4519,12 +4587,15 @@ fn read_place_path(
                 list_index_bound(list, *index, bounds)?;
                 return read_place_path(&item, rest, bounds, fresh);
             }
-            if !list.symbolic_writes.is_empty() || list.symbolic_havoc {
+            if list.symbolic_havoc {
                 return None;
             }
             if let Some(value) = list.writes.get(index) {
                 list_index_bound(list, *index, bounds)?;
                 return read_place_path(value, rest, bounds, fresh);
+            }
+            if !list.symbolic_writes.is_empty() {
+                return None;
             }
             let element = fresh
                 .read_list_element(list, *index)
@@ -4580,7 +4651,7 @@ fn write_place_path(
                 };
                 return write_place_path(inner, rest, value, bounds, fresh);
             }
-            if !list.symbolic_writes.is_empty() || list.symbolic_havoc {
+            if list.symbolic_havoc {
                 return false;
             }
             if list_index_bound(list, *index, bounds).is_none() {
@@ -4594,6 +4665,9 @@ fn write_place_path(
             // parameter-backed lists keep the path depth/index guards.
             if fresh_shape_list(&list.len) {
                 if rest.is_empty() {
+                    if !constant_key_compatible(list, &value) {
+                        return false;
+                    }
                     list.writes.insert(*index, value);
                     return true;
                 }
@@ -4611,6 +4685,9 @@ fn write_place_path(
                 if !write_place_path(&mut element, rest, value, bounds, fresh) {
                     return false;
                 }
+                if !constant_key_compatible(list, &element) {
+                    return false;
+                }
                 list.writes.insert(*index, element);
                 return true;
             }
@@ -4618,6 +4695,9 @@ fn write_place_path(
                 return false;
             }
             if rest.is_empty() {
+                if !constant_key_compatible(list, &value) {
+                    return false;
+                }
                 list.writes.insert(*index, value);
                 return true;
             }
@@ -4629,6 +4709,9 @@ fn write_place_path(
                 return false;
             };
             if !write_place_path(&mut element, rest, value, bounds, fresh) {
+                return false;
+            }
+            if !constant_key_compatible(list, &element) {
                 return false;
             }
             list.writes.insert(*index, element);
@@ -8277,6 +8360,138 @@ def main():
         }
         assert_eq!(clause(&report, "direct_wrong").verdict, Verdict::Failed);
         for function in ["direct_conflict", "after_two_calls_diff", "after_both_diff"] {
+            let clause = clause(&report, function);
+            assert_eq!(
+                clause.verdict,
+                Verdict::Unknown,
+                "{function} should stay unknown"
+            );
+            assert_eq!(
+                clause.provenance.unknown_causes,
+                vec![UnknownCause::OutOfFragment]
+            );
+        }
+    }
+
+    #[test]
+    fn supports_compatible_constant_and_symbolic_list_writes() {
+        let report = report_for(
+            "def direct_const_then_symbolic(xs: List[Int], i: Int) -> Int:
+    requires i >= 0 and i < len(xs)
+    ensures xs[i] == 5 and xs[0] == 5
+    xs[0] = 5
+    xs[i] = 5
+    return 0
+
+def direct_symbolic_then_const(xs: List[Int], i: Int) -> Int:
+    requires i >= 0 and i < len(xs)
+    ensures xs[i] == 5 and xs[0] == 5
+    xs[i] = 5
+    xs[0] = 5
+    return 0
+
+def direct_const_symbolic_wrong(xs: List[Int], i: Int) -> Int:
+    requires i >= 0 and i < len(xs)
+    ensures xs[i] == 6
+    xs[0] = 5
+    xs[i] = 5
+    return 0
+
+def direct_const_symbolic_conflict(xs: List[Int], i: Int) -> Int:
+    requires i >= 0 and i < len(xs)
+    ensures xs[0] == 5
+    xs[0] = 5
+    xs[i] = 8
+    return 0
+
+def direct_symbolic_const_conflict(xs: List[Int], i: Int) -> Int:
+    requires i >= 0 and i < len(xs)
+    ensures xs[i] == 5
+    xs[i] = 5
+    xs[0] = 8
+    return 0
+
+def direct_untracked_constant(xs: List[Int], i: Int) -> Int:
+    requires i >= 0 and i < len(xs)
+    ensures xs[0] == 5
+    xs[i] = 5
+    return 0
+
+def set_both(xs: mut ref List[Int], i: Int) -> Int:
+    requires i >= 0 and i < len(xs)
+    xs[0] = 5
+    xs[i] = 5
+    return 0
+
+def after_set_both(xs: List[Int], i: Int) -> Int:
+    requires i >= 0 and i < len(xs)
+    ensures xs[i] == 5 and xs[0] == 5
+    set_both(xs, i)
+    return 0
+
+def set_at(xs: mut ref List[Int], i: Int) -> Int:
+    requires i >= 0 and i < len(xs)
+    xs[i] = 5
+    return 0
+
+def caller_const_then_symbolic(xs: List[Int], i: Int) -> Int:
+    requires i >= 0 and i < len(xs)
+    ensures xs[i] == 5 and xs[0] == 5
+    xs[0] = 5
+    set_at(xs, i)
+    return 0
+
+def set_first(xs: mut ref List[Int]) -> Int:
+    requires len(xs) >= 1
+    xs[0] = 5
+    return 0
+
+def caller_symbolic_then_const(xs: List[Int], i: Int) -> Int:
+    requires i >= 0 and i < len(xs)
+    ensures xs[i] == 5 and xs[0] == 5
+    xs[i] = 5
+    set_first(xs)
+    return 0
+
+def set_first_eight(xs: mut ref List[Int]) -> Int:
+    requires len(xs) >= 1
+    xs[0] = 8
+    return 0
+
+def caller_symbolic_const_conflict(xs: List[Int], i: Int) -> Int:
+    requires i >= 0 and i < len(xs)
+    ensures xs[i] == 5
+    xs[i] = 5
+    set_first_eight(xs)
+    return 0
+
+def main():
+    return
+",
+        );
+        for function in [
+            "direct_const_then_symbolic",
+            "direct_symbolic_then_const",
+            "after_set_both",
+            "caller_const_then_symbolic",
+            "caller_symbolic_then_const",
+        ] {
+            assert_eq!(
+                clause(&report, function).verdict,
+                Verdict::Proved,
+                "{function} should prove"
+            );
+        }
+        assert_eq!(
+            clause(&report, "direct_const_symbolic_wrong").verdict,
+            Verdict::Failed
+        );
+        for function in [
+            "direct_const_symbolic_conflict",
+            "direct_symbolic_const_conflict",
+            "direct_untracked_constant",
+            "caller_symbolic_const_conflict",
+        ] {
             let clause = clause(&report, function);
             assert_eq!(
                 clause.verdict,

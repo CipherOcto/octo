@@ -258,12 +258,17 @@ the handover counts block.
   caller facts while whole-element replacements stay conservative (D192);
   summary transfers propagate paired initial-element metadata for newly
   written keys so pairing survives chained wrappers while replacement chains
-  stay conservative (D193); `mut ref` list
+  stay conservative (D193); constant-index and symbolic-index list writes
+  compose when every possibly aliasing entry stores the same value, keeping
+  exact constant reads and compatible mixed summary transfers while
+  conflicting values or untracked constant reads stay `unknown` (D194);
+  `mut ref` list
   summaries transfer multiple symbolic-index
-  writes onto pristine parameter-backed or literal caller lists under
-  distinct/disjoint key rules while incompatible aliases, duplicates, mixed
-  constant/symbolic keys, and non-pristine callers stay out of fragment
-  (D184); compatible equal-value aliasable keys are tracked (D191). User struct/enum targets use D046 in-place
+  writes onto parameter-backed or literal caller lists under
+  distinct/disjoint key rules; incompatible aliases, duplicates, conflicting
+  mixed constant/symbolic keys, and incompatible non-pristine callers stay out
+  of fragment (D184, with compatible mixed writes in D194); compatible
+  equal-value aliasable keys are tracked (D191). User struct/enum targets use D046 in-place
   `op_i*` methods or D047 binary-method fallback plus assignment; local
   targets use ordinary calls/`Stmt::Assign`, while field/list-element targets
   use D137 `OperatorCompoundPlace` with one-time place computation and
@@ -555,7 +560,7 @@ the handover counts block.
   only after the language stabilizes.
 - **Generics, meta-programming, and acceleration status (D106, D107, D108,
   D109, D110, D111, D112, D113, D122, D123, D126, D127, D128, D129, D130,
-  D131, D132, D133, D134, D135, D136, D137, D138, D139, D140, D141, D142, D143, D144, D145, D146, D147, D148, D149, D150, D151, D152, D153, D154, D155, D156, D157, D158, D159, D160, D161, D162, D163, D164, D165, D166, D167, D168, D169, D170, D171, D172, D173, D174, D175, D176, D177, D178, D179, D180, D181, D182, D183, D184, D185, D186, D187, D188, D189, D190, D191, D192, D193):** built-in
+  D131, D132, D133, D134, D135, D136, D137, D138, D139, D140, D141, D142, D143, D144, D145, D146, D147, D148, D149, D150, D151, D152, D153, D154, D155, D156, D157, D158, D159, D160, D161, D162, D163, D164, D165, D166, D167, D168, D169, D170, D171, D172, D173, D174, D175, D176, D177, D178, D179, D180, D181, D182, D183, D184, D185, D186, D187, D188, D189, D190, D191, D192, D193, D194):** built-in
   `List[T]`/`Option[T]`/`Result[T, E]` generics, top-level generic functions
   and methods with monomorphization (D111/D122), explicit call-site type
   arguments (D123), user-declared generic structs/enums with concrete
@@ -602,8 +607,9 @@ the handover counts block.
   fresh-shape list-template materialization in `mut ref` symbolic summaries
   (D188), nested fresh-shape leaf-template materialization (D189), and shared
   synthetic template identity (D190), compatible aliasable symbolic writes
-  (D191), nested summary sibling-fact preservation (D192), and summary
-  pairing-metadata propagation (D193) exist;
+  (D191), nested summary sibling-fact preservation (D192), summary
+  pairing-metadata propagation (D193), and compatible constant/symbolic
+  list-write composition (D194) exist;
   traits/bounds and generic ABI/export signatures remain future work ordered
   after named
   modules/separate compilation (D107; named module/visibility/stable symbols

@@ -1,0 +1,91 @@
+def direct_const_then_symbolic(xs: List[Int], i: Int) -> Int:
+    requires i >= 0 and i < len(xs)
+    ensures xs[i] == 5 and xs[0] == 5
+    xs[0] = 5
+    xs[i] = 5
+    return 0
+
+def direct_symbolic_then_const(xs: List[Int], i: Int) -> Int:
+    requires i >= 0 and i < len(xs)
+    ensures xs[i] == 5 and xs[0] == 5
+    xs[i] = 5
+    xs[0] = 5
+    return 0
+
+def direct_const_symbolic_wrong(xs: List[Int], i: Int) -> Int:
+    requires i >= 0 and i < len(xs)
+    ensures xs[i] == 6
+    xs[0] = 5
+    xs[i] = 5
+    return 0
+
+def direct_const_symbolic_conflict(xs: List[Int], i: Int) -> Int:
+    requires i >= 0 and i < len(xs)
+    ensures xs[0] == 5
+    xs[0] = 5
+    xs[i] = 8
+    return 0
+
+def direct_symbolic_const_conflict(xs: List[Int], i: Int) -> Int:
+    requires i >= 0 and i < len(xs)
+    ensures xs[i] == 5
+    xs[i] = 5
+    xs[0] = 8
+    return 0
+
+def direct_untracked_constant(xs: List[Int], i: Int) -> Int:
+    requires i >= 0 and i < len(xs)
+    ensures xs[0] == 5
+    xs[i] = 5
+    return 0
+
+def set_both(xs: mut ref List[Int], i: Int) -> Int:
+    requires i >= 0 and i < len(xs)
+    xs[0] = 5
+    xs[i] = 5
+    return 0
+
+def after_set_both(xs: List[Int], i: Int) -> Int:
+    requires i >= 0 and i < len(xs)
+    ensures xs[i] == 5 and xs[0] == 5
+    set_both(xs, i)
+    return 0
+
+def set_at(xs: mut ref List[Int], i: Int) -> Int:
+    requires i >= 0 and i < len(xs)
+    xs[i] = 5
+    return 0
+
+def caller_const_then_symbolic(xs: List[Int], i: Int) -> Int:
+    requires i >= 0 and i < len(xs)
+    ensures xs[i] == 5 and xs[0] == 5
+    xs[0] = 5
+    set_at(xs, i)
+    return 0
+
+def set_first(xs: mut ref List[Int]) -> Int:
+    requires len(xs) >= 1
+    xs[0] = 5
+    return 0
+
+def caller_symbolic_then_const(xs: List[Int], i: Int) -> Int:
+    requires i >= 0 and i < len(xs)
+    ensures xs[i] == 5 and xs[0] == 5
+    xs[i] = 5
+    set_first(xs)
+    return 0
+
+def set_first_eight(xs: mut ref List[Int]) -> Int:
+    requires len(xs) >= 1
+    xs[0] = 8
+    return 0
+
+def caller_symbolic_const_conflict(xs: List[Int], i: Int) -> Int:
+    requires i >= 0 and i < len(xs)
+    ensures xs[i] == 5
+    xs[i] = 5
+    set_first_eight(xs)
+    return 0
+
+def main():
+    return

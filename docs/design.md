@@ -692,7 +692,11 @@ def main():
   metadata and stay conservative (D192). Summary transfers that add a new
   symbolically written key propagate the paired caller element as the result
   template's initial element metadata, so pairing survives chained wrapper
-  summaries while replacement chains stay conservative (D193). Unmapped
+  summaries while replacement chains stay conservative (D193). Constant-index
+  and symbolic-index writes on the same list compose when every possibly
+  aliasing entry stores the same value, so reads of exact constant-written
+  slots and compatible mixed summary transfers stay exact while conflicting
+  values or untracked constant reads stay `unknown` (D194). Unmapped
   callee-internal leaf values
   in nested struct/list summary templates (such as unmodified sibling fields)
   materialize as fresh tainted caller symbols, so exact assigned struct fields
@@ -785,10 +789,12 @@ def main():
   `xs[i + 1]` compose exactly (D173); a possibly aliasing new key is also
   tracked when every possibly aliasing existing key stores the same value,
   and an exact-key overwrite is allowed unless another possibly aliasing key
-  stores a conflicting value (D191); encountering an incompatible aliasable
-  distinct symbolic write, a constant write after a symbolic write, or a
-  constant read while symbolic writes exist leaves the modeled state
-  (`unknown`), and
+  stores a conflicting value (D191); a constant write and a symbolic write may
+  coexist when every possibly aliasing entry stores the same value, so
+  exact constant reads and compatible mixed summary transfers remain exact
+  while an incompatible aliasable distinct symbolic write, a conflicting
+  constant write, or an untracked constant read while symbolic writes exist
+  leaves the modeled state (`unknown`), and
   symbolic reads at unrelated keys use fresh arbitrary tainted elements whose
   counterexamples stay `unknown` (D142). For a call to a same-program function
   whose parameters are value, immutable `ref`, or `mut ref` parameters and

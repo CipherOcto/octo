@@ -75,7 +75,8 @@ list-template materialization in `mut ref` symbolic summaries (D188),
 nested fresh-shape leaf-template materialization (D189), shared synthetic
 template identity (D190), compatible aliasable symbolic writes (D191), and
 nested summary sibling-fact preservation (D192), and summary pairing-metadata
-propagation (D193).
+propagation (D193), and compatible constant and symbolic list-write composition
+(D194).
 
 The canonical pipeline is:
 
@@ -89,7 +90,7 @@ source(s) + imports/prelude (+ extern "C" declarations / export "C" defs)
 typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
 ```
 
-Measured on the current host (2026-12-27, current D193 suite):
+Measured on the current host (2026-12-27, current D194 suite):
 `cargo test --workspace` passes, `cargo fmt --all -- --check` is clean,
 `snake-dev audit`, `counts --check`, and `refresh --check` are clean, and the
 Clang matrix is green on Clang 19.1.7, 20.1.8, and 23.1.9 (see
@@ -109,12 +110,12 @@ the block by hand. `snake-dev audit` fails when it is stale.
 <!-- snake-dev counts begin -->
 | fact | count |
 |---|---|
-| compiler unit tests | 194 |
+| compiler unit tests | 195 |
 | UI cases | 166 |
 | run cases | 52 |
 | oracle cases | 66 |
 | trace cases | 38 |
-| prove cases | 188 |
+| prove cases | 189 |
 | wasm C exports | 32 |
 <!-- snake-dev counts end -->
 
@@ -456,8 +457,9 @@ siblings, other outer keys, and tainted counterexamples stay unknown. D184
 transfers multiple symbolic-index writes from `mut ref` list summaries onto
 pristine parameter-backed caller lists (all-symbolic disjoint-by-constant
 keys or all-constant keys) and literal caller lists (distinct constant
-keys), keeping duplicate, aliasable, mixed constant/symbolic, and
-non-pristine callers unknown. D185 generalizes path refinement from
+keys), keeping duplicate, incompatible aliasable, conflicting mixed
+constant/symbolic, and incompatible non-pristine callers unknown (D194 adds
+compatible mixed composition). D185 generalizes path refinement from
 single-variable constants to multi-variable linear equalities with a `±1`
 variable coefficient, updating later pending replacements for chained
 equalities; equalities such as `b == a + 1` now make local symbolic keys
@@ -492,7 +494,11 @@ during summary transfer, so untouched sibling fields and nested cells retain
 caller facts; whole-element replacements clear the pairing metadata and stay
 conservative. D193 propagates paired initial-element metadata when a summary
 transfer adds a new symbolically written key, so sibling facts survive chained
-wrapper summaries while replacement chains stay conservative. D143/D144
+wrapper summaries while replacement chains stay conservative. D194 composes
+constant-index and symbolic-index list writes when every possibly aliasing
+entry stores the same value, so exact constant reads and compatible mixed
+summary transfers prove while conflicting values and untracked constant
+reads stay unknown. D143/D144
 compute call summaries for same-program functions with value,
 immutable `ref`, or `mut ref` parameters whose `ensures` clauses are proved in
 a monotone fixpoint; at value call sites the result is a fresh tainted
@@ -649,8 +655,9 @@ paths, and parameter-backed path depth/index guards remain unknown; D183
 synthesizes tainted fresh-shape intermediate elements so deeper constant-index
 writes and field/list updates stay exact; D184 transfers multiple
 symbolic-index writes from `mut ref` list summaries under distinct/disjoint
-key rules, keeping incompatible aliases, duplicates, mixed keys, and
-non-pristine callers unknown; D191 tracks compatible equal-value aliasable
+key rules, keeping incompatible aliases, duplicates, conflicting mixed keys,
+and incompatible non-pristine callers unknown (compatible mixed writes
+compose in D194); D191 tracks compatible equal-value aliasable
 symbolic writes while conflicting alias values/updates stay unknown; D192
 pairs template initial elements with caller elements so sibling fields/cells
 retain caller facts across in-place nested updates while replacements stay
@@ -672,7 +679,10 @@ D192 pairs template initial elements with the caller's current element so
 untouched sibling fields/cells retain caller facts across in-place nested
 updates, while whole-element replacements clear the pairing metadata; D193
 propagates that metadata for newly written symbolic keys so pairing survives
-chained wrapper summaries while replacement chains stay conservative. Do not
+chained wrapper summaries while replacement chains stay conservative; D194
+composes compatible constant and symbolic list writes/reads and mixed
+summary transfers while conflicting values and untracked constant reads stay
+unknown. Do not
 guess inconsistent effects, drop taint conservatism for arbitrary results, or
 bypass initial-field pairing/static-literal checks for unsupported aggregates.
 - **Imports:** per-file modules with direct `pub` imports (D109; no module
@@ -912,13 +922,13 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
 
 ## Immediate next slice
 
-D193 is the latest recorded slice; no further implementation slice is active.
+D194 is the latest recorded slice; no further implementation slice is active.
 Choose the next slice from the forward roadmap in `docs/plan.md`, using the
 researched staging and acceptance criteria in `docs/forward-design.md` as
 design input (for example remaining proof-lite enum/discriminant,
 loop-invariant, symbolic-list-write, or interface-backed summaries,
 tuples/destructuring in Epic 8 S3, or another gated epic), record a new
-decision (D194+) covering syntax/semantics,
+decision (D195+) covering syntax/semantics,
 tests, and measurements before implementation, then update the affected
 canonical documents and run the full gate. Keep deferred
 lists and per-decision rationale in `docs/plan.md` and `docs/decisions.md`; do

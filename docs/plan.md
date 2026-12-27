@@ -297,8 +297,9 @@ here.
 | Post-M4 | Proof-lite compatible aliasable symbolic writes | D191 |
 | Post-M4 | Proof-lite nested summary sibling preservation | D192 |
 | Post-M4 | Proof-lite summary pairing metadata propagation | D193 |
+| Post-M4 | Proof-lite compatible constant and symbolic list writes | D194 |
 
-## Future goals — direction and roadmap (D106–D193)
+## Future goals — direction and roadmap (D106–D194)
 
 Current state and D106 guardrails are recorded in `docs/decisions.md` D106;
 the post-M4 direction review is D107; external surveys and LLVM backend

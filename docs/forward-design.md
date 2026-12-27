@@ -950,7 +950,8 @@ variables in one summary template (D190), and compatible aliasable symbolic
 writes with equal stored values (D191), and initial-element pairing that
 preserves untouched sibling facts across in-place nested summary updates
 (D192), and propagation of paired initial-element metadata through chained
-summary transfers (D193).
+summary transfers (D193), and compatible constant/symbolic list-write
+composition for direct lists, reads, and summary transfers (D194).
 Recorded gaps
 include conflicting aliasable symbolic list keys, further symbolic-write
 composition, deeper paths, other variable/zero
@@ -1078,7 +1079,10 @@ is optional and cannot hide diagnostics. Every new fragment rule needs:
   element with the caller's current element so untouched sibling fields/cells
   retain caller facts while whole-element replacements clear the metadata;
   D193 propagates paired initial-element metadata for newly written keys so
-  pairing survives chained wrapper summaries;
+  pairing survives chained wrapper summaries; D194 composes constant-index and
+  symbolic-index writes (and reads/summary transfers) when every possibly
+  aliasing entry stores the same value while keeping conflicting values and
+  untracked constant reads unknown;
   D141 adds bounded
   symbolic list-index reads with non-trapping bounds, alias keys, and
   tainted-counterexample fallback; D142 adds exact symbolic list-element
@@ -1213,7 +1217,9 @@ is optional and cannot hide diagnostics. Every new fragment rule needs:
   untouched sibling fields/cells while whole-element replacements stay
   conservative; D193 propagates paired initial-element metadata for newly
   written keys so sibling facts survive chained wrapper summaries while
-  replacement chains stay conservative.
+  replacement chains stay conservative; D194 composes compatible constant and
+  symbolic writes/reads and mixed summary transfers while conflicting values
+  and untracked constant reads stay unknown.
   Loop-invariant and
   interface-backed/effectful summaries remain open. Exit: summary assumption fixtures,
   cyclic/unknown fallbacks, invariant base/step fixtures, docs updated,

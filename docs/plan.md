@@ -341,8 +341,9 @@ here.
 | Post-M4 | Proof-lite branch-summary path conditions over struct fields | D235 |
 | Post-M4 | Proof-lite branch-summary enum discriminant conditions | D236 |
 | Post-M4 | Proof-lite branch-summary string equality conditions | D237 |
+| Post-M4 | Proof-lite branch-summary string field conditions | D238 |
 
-## Future goals — direction and roadmap (D106–D237)
+## Future goals — direction and roadmap (D106–D238)
 
 Current state and D106 guardrails are recorded in `docs/decisions.md` D106;
 the post-M4 direction review is D107; external surveys and LLVM backend
@@ -457,7 +458,8 @@ semantics, tests, and measurements.
      known variant constants and records the exhaustive case-condition
      disjunction at call sites; D237 carries opaque string-content equality
      predicates in branch conditions and rebuilds them against caller string
-     origins; interface-driven cross-module linking and
+     origins; D238 maps those condition predicate origins through struct-field
+     and list-element path substitutions; interface-driven cross-module linking and
      globs remain
      deferred.
 3. **User-defined generics and monomorphization (D106; first slice

@@ -1,0 +1,72 @@
+import prelude
+
+struct Box:
+    name: Str
+    n: Int
+
+def pick_box(b: Box) -> Int:
+    if b.name == "a":
+        return 1
+    return 2
+
+def pick_box_req(b: Box) -> Int:
+    requires b.name == "a"
+    ensures result == 1
+    return pick_box(b.clone())
+
+def pick_box_lit() -> Int:
+    ensures result == 1
+    b = Box("a", 0)
+    return pick_box(b)
+
+def pick_box_wrong(b: Box) -> Int:
+    ensures result == 1
+    return pick_box(b.clone())
+
+def pick_box_wrong_lit() -> Int:
+    ensures result == 1
+    b = Box("b", 0)
+    return pick_box(b)
+
+def pick_first(xs: List[Str]) -> Int:
+    if xs[0] == "a":
+        return 1
+    return 2
+
+def pick_first_req(xs: List[Str]) -> Int:
+    requires len(xs) >= 1 and xs[0] == "a"
+    ensures result == 1
+    return pick_first(xs.clone())
+
+def pick_first_lit() -> Int:
+    ensures result == 1
+    xs = ["a", "b"]
+    return pick_first(xs)
+
+def pick_first_wrong_lit() -> Int:
+    ensures result == 1
+    xs = ["b", "a"]
+    return pick_first(xs)
+
+def bump_box(b: mut ref Box, x: mut ref Int):
+    if b.name == "a":
+        x = x + 1
+
+def bump_box_req(b: Box, x: Int) -> Int:
+    requires b.name == "a" and x < 100
+    ensures result == x + 1
+    y = x
+    c = b.clone()
+    bump_box(c, y)
+    return y
+
+def bump_box_lit(x: Int) -> Int:
+    requires x < 100
+    ensures result == x + 1
+    y = x
+    b = Box("a", 0)
+    bump_box(b, y)
+    return y
+
+def main():
+    return

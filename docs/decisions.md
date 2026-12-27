@@ -11075,3 +11075,49 @@ Solution implemented in the driver/compiler:
   `git diff --check`, `octo-dev audit`, `octo-dev counts --check`,
   `octo-dev refresh --check`, `cargo test --workspace`, and
   `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).
+
+## D238 — Proof-lite branch-summary string field conditions — 2026-12-27 — accepted
+
+- **Slice scope:** Epic 9 S4 continuation following D237. Branch-summary path
+  conditions (D233 return cases and D234 `mut ref` effect cases) that compare
+  `Str` struct fields or list elements against literals now map their interned
+  opaque string-content equality predicate origins through the same
+  struct-field and literal/list-element path substitutions as the case
+  template. This proves string-branch helpers over `Box.name` and
+  `List[Str]` elements for `requires`-guarded and literal callers, matching
+  caller predicates, and balanced `mut ref` branches, while unconstrained
+  content-dependent mismatches stay `unknown` and known-literal impossible
+  postconditions report `failed`. No CLI, report-format, language, runtime,
+  or codegen change.
+- **Semantics and soundness:** `build_condition_template_maps` now threads the
+  summary's `opaque_predicates` origin-pair map into `build_summary_maps`.
+  For each opaque predicate variable appearing in a condition, both string
+  origins are mapped through `add_template_path_maps`,
+  `add_derived_path_maps`, and `add_literal_path_maps` using a synthetic
+  `Sym::Str` origin carrier, extending D235/D237 path substitution to opaque
+  condition predicates. Unmapped origins still reject the case and keep the
+  D233/D234 conservative fallbacks.
+- **Implementation:** `crates/compiler/src/prove.rs` extends
+  `build_summary_maps`/`build_condition_template_maps` with optional opaque
+  predicate origins, builds the predicate map before return/effect case
+  capture in `analyze_function`, and passes it through
+  `instantiate_return_cases` and `instantiate_mut_ref_cases`.
+- **Tests:** new compiler unit test
+  `models_string_field_branch_conditions_in_summaries`; new prove fixture
+  `string_field_branch_conditions` (6 proved, 2 failed, 1 unknown) covering
+  struct-field and list-element string conditions for `requires`-guarded,
+  literal, and `mut ref` callers plus conservative unknown/failed cases.
+  Derived counts: 242 compiler unit tests, 183 UI cases, 59 run cases, 73
+  oracle cases, 41 trace cases, 222 prove cases, 32 wasm C exports.
+- **Canonical docs:** `docs/design.md` records string-field/list-element
+  branch predicate mapping for D233/D234/D238; `docs/forward-design.md`
+  updates Epic 9 current state, S4 staging, and recorded gaps; `docs/plan.md`
+  adds the D238 milestone row and range; `docs/handover.md` updates current
+  state, suite version, proof-lite pitfalls, next-slice wording, and counts
+  block; `AGENTS.md` records the invariant/status; `README.md` updates the
+  decision range; `crates/devtool/tests/devtool.rs` updates count
+  expectations.
+- **Verification (measured 2026-12-27):** `cargo fmt --all -- --check`,
+  `git diff --check`, `octo-dev audit`, `octo-dev counts --check`,
+  `octo-dev refresh --check`, `cargo test --workspace`, and
+  `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).

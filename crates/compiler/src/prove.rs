@@ -2468,24 +2468,33 @@ fn build_template_maps(
     pair: Option<(&Sym, &Sym)>,
     param_syms: &BTreeMap<u32, Sym>,
 ) -> Option<TemplateMaps> {
-    build_summary_maps(template, None, pair, param_syms)
+    build_summary_maps(template, None, None, pair, param_syms)
 }
 
 /// Build substitutions for both a return/effect template and its guarding
 /// path condition (D235), so conditions over struct fields or literal parameter
-/// paths resolve through the same parameter mappings.
+/// paths resolve through the same parameter mappings. Opaque string-content
+/// predicate origins in the condition are mapped the same way (D238).
 fn build_condition_template_maps(
     template: &Sym,
     condition: &BF,
+    opaque_predicates: &BTreeMap<LinVar, (StrOrigin, StrOrigin)>,
     pair: Option<(&Sym, &Sym)>,
     param_syms: &BTreeMap<u32, Sym>,
 ) -> Option<TemplateMaps> {
-    build_summary_maps(template, Some(condition), pair, param_syms)
+    build_summary_maps(
+        template,
+        Some(condition),
+        Some(opaque_predicates),
+        pair,
+        param_syms,
+    )
 }
 
 fn build_summary_maps(
     template: &Sym,
     condition: Option<&BF>,
+    opaque_predicates: Option<&BTreeMap<LinVar, (StrOrigin, StrOrigin)>>,
     pair: Option<(&Sym, &Sym)>,
     param_syms: &BTreeMap<u32, Sym>,
 ) -> Option<TemplateMaps> {
@@ -2615,6 +2624,41 @@ fn build_summary_maps(
             &mut str_sub,
             &mut sym_sub,
         )?;
+        if let Some(opaque_predicates) = opaque_predicates {
+            let mut condition_vars = BTreeSet::new();
+            collect_bf_vars(condition, &mut condition_vars);
+            for id in condition_vars {
+                if id & OPAQUE_VAR_TAG == 0 {
+                    continue;
+                }
+                let Some((left, right)) = opaque_predicates.get(&id) else {
+                    continue;
+                };
+                for origin in [left, right] {
+                    let origin_sym = Sym::Str(StrVal {
+                        len: Lin::constant(0),
+                        content: None,
+                        origin: Some(origin.clone()),
+                    });
+                    add_template_path_maps(
+                        &origin_sym,
+                        &list_bases,
+                        &mut int_sub,
+                        &mut bool_sub,
+                        &mut str_sub,
+                    )?;
+                    add_derived_path_maps(&origin_sym, &mut int_sub, &mut bool_sub, &mut str_sub)?;
+                    add_literal_path_maps(
+                        &origin_sym,
+                        &literal_bases,
+                        &mut int_sub,
+                        &mut bool_sub,
+                        &mut str_sub,
+                        &mut sym_sub,
+                    )?;
+                }
+            }
+        }
     }
     Some(TemplateMaps {
         int_sub,
@@ -4124,6 +4168,7 @@ fn instantiate_mut_ref_cases(
         let maps = build_condition_template_maps(
             &case.template,
             &case.condition,
+            opaque_predicates,
             Some((initial, caller)),
             param_syms,
         )?;
@@ -4193,8 +4238,13 @@ fn instantiate_return_cases(
     let mut staged_bounds = Vec::new();
     let mut conditions = Vec::with_capacity(summary.ret_cases.len());
     for case in &summary.ret_cases {
-        let maps =
-            build_condition_template_maps(&case.template, &case.condition, None, param_syms)?;
+        let maps = build_condition_template_maps(
+            &case.template,
+            &case.condition,
+            &summary.opaque_predicates,
+            None,
+            param_syms,
+        )?;
         let condition = instantiate_bf_with_fresh(
             &case.condition,
             &maps.int_sub,
@@ -8763,7 +8813,13 @@ fn analyze_function<'a>(
     // D237: conditions may mention interned opaque string-content predicates;
     // capture their origin pairs so callers can rebuild them against caller
     // string origins.
-    let opaque_ids: BTreeSet<LinVar> = ctx.fresh.opaque.values().copied().collect();
+    let opaque_predicates: BTreeMap<LinVar, (StrOrigin, StrOrigin)> = ctx
+        .fresh
+        .opaque
+        .iter()
+        .map(|(pair, &id)| (id, pair.clone()))
+        .collect();
+    let opaque_ids: BTreeSet<LinVar> = opaque_predicates.keys().copied().collect();
     let mut return_cases = Vec::new();
     if result_template.is_none()
         && function.ret_ty != Ty::None
@@ -8780,9 +8836,13 @@ fn analyze_function<'a>(
                 valid = false;
                 break;
             };
-            let Some(maps) =
-                build_condition_template_maps(template, &state.path, None, &param_syms)
-            else {
+            let Some(maps) = build_condition_template_maps(
+                template,
+                &state.path,
+                &opaque_predicates,
+                None,
+                &param_syms,
+            ) else {
                 valid = false;
                 break;
             };
@@ -8843,6 +8903,7 @@ fn analyze_function<'a>(
                 let Some(maps) = build_condition_template_maps(
                     template,
                     &state.path,
+                    &opaque_predicates,
                     Some((initial, initial)),
                     &effect_param_syms,
                 ) else {
@@ -12795,6 +12856,38 @@ def main():
                 vec![UnknownCause::OpaqueStringContent]
             );
         }
+    }
+
+    #[test]
+    fn models_string_field_branch_conditions_in_summaries() {
+        let report = report_for(
+            "import prelude\n\nstruct Box:\n    name: Str\n    n: Int\n\ndef pick_box(b: Box) -> Int:\n    if b.name == \"a\":\n        return 1\n    return 2\n\ndef pick_box_req(b: Box) -> Int:\n    requires b.name == \"a\"\n    ensures result == 1\n    return pick_box(b.clone())\n\ndef pick_box_lit() -> Int:\n    ensures result == 1\n    b = Box(\"a\", 0)\n    return pick_box(b)\n\ndef pick_box_wrong(b: Box) -> Int:\n    ensures result == 1\n    return pick_box(b.clone())\n\ndef pick_box_wrong_lit() -> Int:\n    ensures result == 1\n    b = Box(\"b\", 0)\n    return pick_box(b)\n\ndef pick_first(xs: List[Str]) -> Int:\n    if xs[0] == \"a\":\n        return 1\n    return 2\n\ndef pick_first_req(xs: List[Str]) -> Int:\n    requires len(xs) >= 1 and xs[0] == \"a\"\n    ensures result == 1\n    return pick_first(xs.clone())\n\ndef pick_first_lit() -> Int:\n    ensures result == 1\n    xs = [\"a\", \"b\"]\n    return pick_first(xs)\n\ndef pick_first_wrong_lit() -> Int:\n    ensures result == 1\n    xs = [\"b\", \"a\"]\n    return pick_first(xs)\n\ndef bump_box(b: mut ref Box, x: mut ref Int):\n    if b.name == \"a\":\n        x = x + 1\n\ndef bump_box_req(b: Box, x: Int) -> Int:\n    requires b.name == \"a\" and x < 100\n    ensures result == x + 1\n    y = x\n    c = b.clone()\n    bump_box(c, y)\n    return y\n\ndef bump_box_lit(x: Int) -> Int:\n    requires x < 100\n    ensures result == x + 1\n    y = x\n    b = Box(\"a\", 0)\n    bump_box(b, y)\n    return y\n\ndef main():\n    return\n",
+        );
+        for function in [
+            "pick_box_req",
+            "pick_box_lit",
+            "pick_first_req",
+            "pick_first_lit",
+            "bump_box_req",
+            "bump_box_lit",
+        ] {
+            assert_eq!(
+                clause(&report, function).verdict,
+                Verdict::Proved,
+                "{function} should prove"
+            );
+        }
+        for function in ["pick_box_wrong_lit", "pick_first_wrong_lit"] {
+            let wrong = clause(&report, function);
+            assert_eq!(wrong.verdict, Verdict::Failed);
+            assert_eq!(wrong.provenance.rules, vec![ProofRule::LinearIntBoolSolver]);
+        }
+        let unknown = clause(&report, "pick_box_wrong");
+        assert_eq!(unknown.verdict, Verdict::Unknown);
+        assert_eq!(
+            unknown.provenance.unknown_causes,
+            vec![UnknownCause::OpaqueStringContent]
+        );
     }
 
     #[test]

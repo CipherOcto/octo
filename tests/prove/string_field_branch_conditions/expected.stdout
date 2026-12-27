@@ -1,0 +1,10 @@
+pick_box_req: ensures `result == 1`: proved
+pick_box_lit: ensures `result == 1`: proved
+pick_box_wrong: ensures `result == 1`: unknown
+pick_box_wrong_lit: ensures `result == 1`: failed
+pick_first_req: ensures `result == 1`: proved
+pick_first_lit: ensures `result == 1`: proved
+pick_first_wrong_lit: ensures `result == 1`: failed
+bump_box_req: ensures `result == x + 1`: proved
+bump_box_lit: ensures `result == x + 1`: proved
+summary: 6 proved, 2 failed, 1 unknown

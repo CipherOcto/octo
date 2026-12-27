@@ -969,6 +969,7 @@ summaries (D233), branching `mut ref` effect case summaries (D234), and
 branch-summary path conditions over struct/parameter fields (D235), enum/
 Option/Result discriminant condition mapping with exhaustive case disjunctions
 (D236), string-equality branch-condition predicate instantiation (D237),
+and struct-field/list-element string-condition predicate mapping (D238),
 intra-program proved value-call
 summaries (D143), immutable-ref/return-`None`/statement-call summaries
 (D144), deterministic repeated-match enum payload reuse keyed by
@@ -1009,7 +1010,8 @@ the tainted havoc fallback (D234), branch-summary path conditions resolving
 struct-field and literal parameter paths through shared parameter mappings
 (D235), enum/Option/Result discriminant condition mapping with exhaustive
 case-condition disjunctions (D236), string-equality branch-condition
-predicate instantiation (D237), and a conservative tainted-havoc
+predicate instantiation (D237), struct-field/list-element string-condition
+predicate mapping (D238), and a conservative tainted-havoc
 fallback for unknown or uninstantiable `mut ref` effects that proves clauses
 independent of the mutated value while dependent clauses stay `unknown`
 (D168), and path-backed havocked list identities preserving constant-index
@@ -1292,6 +1294,10 @@ is optional and cannot hide diagnostics. Every new fragment rule needs:
   (including concatenation origins), proving string-equality branches for
   literal callers, matching caller-path/`requires` predicates, and balanced
   `mut ref` branches, while unconstrained content mismatches stay `unknown`.
+  D238 maps opaque string-content condition predicate origins through the
+  same struct-field and list-element path substitutions as their templates,
+  proving string-field and list-element branch helpers for `requires`-guarded
+  and literal callers while unmapped origins stay `unknown`.
   Remaining
   deeper-place/write precision stays open. Exit: new positive/negative prove
   fixtures, interpreter/native trap parity, no regressions in existing

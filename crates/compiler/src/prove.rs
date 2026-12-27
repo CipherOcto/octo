@@ -5063,13 +5063,6 @@ impl<'a> ExecCtx<'a> {
             }
             Stmt::Expr(expr) => {
                 let mut normal = Vec::new();
-                let harmless = match &expr.kind {
-                    ExprKind::Call { callee, args, .. } => {
-                        matches!(callee, Callee::Print | Callee::Len)
-                            && args.iter().all(expr_has_no_user_call)
-                    }
-                    _ => false,
-                };
                 for mut state in states {
                     if let ExprKind::Call {
                         callee: Callee::Function(id),
@@ -5098,13 +5091,41 @@ impl<'a> ExecCtx<'a> {
                         }
                         continue;
                     }
-                    if harmless {
-                        if let ExprKind::Call { args, .. } = &expr.kind {
-                            let mut bounds = Vec::new();
+                    if !state.ok {
+                        normal.push(state);
+                        continue;
+                    }
+                    // D180: discarded non-function expressions (print/len/
+                    // other calls and literals) apply modeled argument and
+                    // operand effects; a failed expression that may mutate
+                    // locals stays out of fragment, while a failed
+                    // side-effect-free expression leaves locals unchanged.
+                    let may_mutate = expr_may_mutate_locals(expr, &self.fresh.mut_ref_sites);
+                    let mut bounds = Vec::new();
+                    let result = match &expr.kind {
+                        ExprKind::Call {
+                            callee: Callee::Print,
+                            args,
+                            ..
+                        } => {
+                            let mut ok = true;
                             for arg in args {
-                                let _ =
-                                    eval_expr(arg, &mut state.env, &mut bounds, &mut self.fresh);
+                                if eval_expr(arg, &mut state.env, &mut bounds, &mut self.fresh)
+                                    .is_none()
+                                    && expr_may_mutate_locals(arg, &self.fresh.mut_ref_sites)
+                                {
+                                    ok = false;
+                                    break;
+                                }
                             }
+                            ok
+                        }
+                        _ => {
+                            eval_expr(expr, &mut state.env, &mut bounds, &mut self.fresh).is_some()
+                        }
+                    };
+                    if result || !may_mutate {
+                        if result {
                             apply_bounds(&mut state, bounds);
                         }
                         normal.push(state);
@@ -7566,6 +7587,35 @@ mod tests {
         assert_eq!(clause(&report, "store").verdict, Verdict::Proved);
         assert_eq!(clause(&report, "wrong").verdict, Verdict::Failed);
         let unknown = clause(&report, "two_keys");
+        assert_eq!(unknown.verdict, Verdict::Unknown);
+        assert_eq!(
+            unknown.provenance.unknown_causes,
+            vec![UnknownCause::OutOfFragment]
+        );
+    }
+
+    #[test]
+    fn models_discarded_expression_side_effects() {
+        let report = report_for(
+            "def bump_list(xs: mut ref List[Int]) -> List[Int]:\n    xs[0] = 5\n    return xs.clone()\n\ndef len_stmt_effect(xs: List[Int]) -> Int:\n    requires len(xs) == 1 and xs[0] == 1\n    ensures xs[0] == 5\n    z = len(xs)\n    w = len(bump_list(xs))\n    return 0\n\ndef print_wrong(x: Int) -> Int:\n    requires x == 1\n    ensures x == 1\n    print(bump_ret_helper(x))\n    return x\n\ndef bump_ret_helper(x: mut ref Int) -> Int:\n    x = x + 1\n    return 7\n\ndef mutating_failed_expr(x: Int) -> Int:\n    requires x == 1\n    ensures x == 1\n    make_vec(bump_ret_helper(x))\n    return x\n\ndef make_vec(v: Int) -> Vector[Int, 2]:\n    return [v, v]\n\ndef non_mutating_failed_expr(x: Int) -> Int:\n    requires x == 1\n    ensures x == 1\n    len([1, 2])\n    return x\n\ndef print_then_use(x: Int) -> Int:\n    requires x == 1\n    ensures x == 2\n    print(bump_ret_helper(x))\n    return x\n\ndef main():\n    return\n",
+        );
+        for function in [
+            "len_stmt_effect",
+            "non_mutating_failed_expr",
+            "print_then_use",
+        ] {
+            assert_eq!(
+                clause(&report, function).verdict,
+                Verdict::Proved,
+                "{function} should prove"
+            );
+        }
+        assert_eq!(
+            clause(&report, "print_wrong").verdict,
+            Verdict::Failed,
+            "a discarded print argument must apply its mutating call"
+        );
+        let unknown = clause(&report, "mutating_failed_expr");
         assert_eq!(unknown.verdict, Verdict::Unknown);
         assert_eq!(
             unknown.provenance.unknown_causes,

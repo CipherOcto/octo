@@ -8505,3 +8505,45 @@ Solution implemented in the driver/compiler:
   `git diff --check`, `snake-dev audit`, `snake-dev counts --check`,
   `snake-dev refresh --check`, `cargo test --workspace`, and
   `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).
+
+
+## D180 — Proof-lite discarded expression-statement side effects — 2026-12-27 — accepted
+
+- **Slice scope:** Epic 9 S2/S4 precision continuation for discarded expression
+  statements. Proof-lite previously handled only function-call expression
+  statements through summaries and a narrow side-effect-free `print`/`len`
+  case; other non-function expression statements (for example
+  `print(bump_ret(x))`, `len(bump_list(xs))`, or a mutating call whose value
+  is discarded) fell out of fragment even when their argument effects were
+  modeled. The statement path now evaluates non-function expressions through
+  `eval_expr` (including modeled `print` argument evaluation), applies
+  modeled side effects and bounds, gates failed expressions that may mutate
+  locals out of fragment, and leaves locals unchanged for failed
+  side-effect-free expressions. No CLI, report-format, language, runtime, or
+  codegen change.
+- **Semantics and soundness:** `Stmt::Expr` keeps the existing
+  `Callee::Function` summary path (with result-discard ensure filtering) and
+  for other expressions computes `expr_may_mutate_locals` (D175/D176),
+  evaluates `print` arguments with the same per-argument mutation gate, and
+  otherwise calls `eval_expr` on the discarded expression. A successful or
+  side-effect-free failed evaluation preserves the modeled state and bounds;
+  a failed evaluation that may mutate locals marks the state unknown
+  (`OutOfFragment`). Runtime probe confirmed discarded print and mutating
+  `len` argument effects; stale expectations fail, actual expectations prove,
+  and unmodeled mutating discarded calls stay unknown.
+- **Implementation:** `crates/compiler/src/prove.rs` updates the `Stmt::Expr`
+  handling, adds unit test `models_discarded_expression_side_effects`, and
+  adds prove fixture `discarded_expression_effects` (3 proved, 1 failed, 1
+  unknown). Derived counts: 181 compiler unit tests, 166 UI cases, 52 run
+  cases, 66 oracle cases, 38 trace cases, 175 prove cases, 32 wasm C exports.
+- **Canonical docs:** `docs/design.md` records discarded expression-statement
+  evaluation; `docs/forward-design.md` updates Epic 9 current state and S4
+  staging; `docs/plan.md` adds the D180 milestone row and range;
+  `docs/handover.md` updates current state, suite version, proof-lite
+  pitfalls, next-slice wording, and counts block; `AGENTS.md` records the
+  invariant/status; `README.md` updates the decision range;
+  `crates/devtool/tests/devtool.rs` updates count expectations.
+- **Verification (measured 2026-12-27):** `cargo fmt --all -- --check`,
+  `git diff --check`, `snake-dev audit`, `snake-dev counts --check`,
+  `snake-dev refresh --check`, `cargo test --workspace`, and
+  `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).

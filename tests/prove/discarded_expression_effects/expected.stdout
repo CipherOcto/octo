@@ -1,0 +1,6 @@
+len_stmt_effect: ensures `xs[0] == 5`: proved
+print_wrong: ensures `x == 1`: failed
+mutating_failed_expr: ensures `x == 1`: unknown
+non_mutating_failed_expr: ensures `x == 1`: proved
+print_then_use: ensures `x == 2`: proved
+summary: 3 proved, 1 failed, 1 unknown

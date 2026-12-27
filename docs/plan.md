@@ -283,8 +283,9 @@ here.
 | Post-M4 | Proof-lite failed literal-field mutation gating | D177 |
 | Post-M4 | Proof-lite contract-clause mutation tracking | D178 |
 | Post-M4 | Proof-lite list-literal item side effects | D179 |
+| Post-M4 | Proof-lite discarded expression-statement side effects | D180 |
 
-## Future goals — direction and roadmap (D106–D179)
+## Future goals — direction and roadmap (D106–D180)
 
 Current state and D106 guardrails are recorded in `docs/decisions.md` D106;
 the post-M4 direction review is D107; external surveys and LLVM backend

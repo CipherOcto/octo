@@ -43,7 +43,8 @@ statement-call summaries (D144), repeated-match enum payload preservation
 (D145), call-site `requires` assumptions with requires-only summary coverage
 (D146), clause-free call summary coverage (D147), and `mut ref` call
 summaries with preserved parameters and scalar statement effect transfer
-(D148).
+(D148), and direct assignment/return mutating expression-call writeback
+(D149).
 
 The canonical pipeline is:
 
@@ -57,7 +58,7 @@ source(s) + imports/prelude (+ extern "C" declarations / export "C" defs)
 typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
 ```
 
-Measured on the current host (2026-12-26, current D148 suite):
+Measured on the current host (2026-12-26, current D149 suite):
 `cargo test --workspace` passes, `cargo fmt --all -- --check` is clean,
 `snake-dev audit`, `counts --check`, and `refresh --check` are clean, and the
 Clang matrix is green on Clang 19.1.7, 20.1.8, and 23.1.9 (see
@@ -408,8 +409,10 @@ effects: unchanged parameters are preserved, and straight-line scalar
 `Int`/`Bool` final values expressed solely in callee parameter locals transfer
 to caller locals on statement calls (with post-call `ensures` evaluated under
 transferred state). Expression calls with scalar mutations and
-branching/unknown effects remain `unknown`; do not write back effects from
-expression calls or guess inconsistent effects.
+branching/unknown effects remain `unknown`; direct assignment and `return`
+call expressions transfer scalar effects into caller locals while nested
+mutating expressions stay `unknown` (D149). Do not write back effects from
+nested expressions or guess inconsistent effects.
 - **Imports:** per-file modules with direct `pub` imports (D109; no module
   qualifier syntax yet); deterministic DFS load order; repeated normalized
   paths load once; missing/absolute/empty/cycle/duplicate-module-name paths
@@ -647,13 +650,13 @@ expression calls or guess inconsistent effects.
 
 ## Immediate next slice
 
-D148 is the latest recorded slice; no further implementation slice is active.
+D149 is the latest recorded slice; no further implementation slice is active.
 Choose the next slice from the forward roadmap in `docs/plan.md`, using the
 researched staging and acceptance criteria in `docs/forward-design.md` as
 design input (for example remaining proof-lite enum/discriminant, effectful
 expression-call, loop-invariant, or interface-backed summaries,
 tuples/destructuring in Epic 8 S3, or another gated epic), record a new
-decision (D149+) covering syntax/semantics,
+decision (D150+) covering syntax/semantics,
 tests, and measurements before implementation, then update the affected
 canonical documents and run the full gate. Keep deferred
 lists and per-decision rationale in `docs/plan.md` and `docs/decisions.md`; do

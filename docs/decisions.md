@@ -7117,3 +7117,46 @@ Solution implemented in the driver/compiler:
   `git diff --check`, `snake-dev audit`, `snake-dev counts --check`,
   `snake-dev refresh --check`, `cargo test --workspace`, and
   `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).
+
+## D149 — Proof-lite mut-ref expression-call writeback — 2026-12-26 — accepted
+
+- **Slice scope:** Epic 9 S4 continuation enabling summarized calls with
+  scalar `mut ref` effects to write back into the caller environment when used
+  directly as the value expression of a local assignment or `return`. Nested
+  mutating expressions (for example inside a binary operation or argument)
+  remain `unknown`. No CLI, report-format, language, runtime, or codegen
+  change.
+- **Evaluation and soundness:** a shared `prepare_summary_call` helper
+  evaluates argument symbols left-to-right, builds the pre-call callee
+  environment, instantiates scalar effect templates against those pre-call
+  symbols, assumes callee `requires` clauses on the pre-call state, creates
+  and taints the fresh result when the value is used, evaluates `ensures`
+  clauses on the post-call environment (with `result` inserted for value
+  calls; result-dependent clauses skipped for discarded statement calls), and
+  returns caller-local updates applied only after all clause evaluation
+  succeeds. `eval_value_expr` uses this for direct function-call values in
+  `Stmt::Assign` and `Stmt::Return`; `eval_summary_call` in nested evaluation
+  still rejects non-preserved `mut ref` effects, and tainted results continue
+  to turn dependent false counterexamples into `unknown`. Statement calls and
+  expression calls with preserved effects behave as before.
+- **Implementation:** `crates/compiler/src/prove.rs` refactors the D148 call
+  path into `PreparedCall`/`prepare_summary_call`, adds `eval_value_expr` and
+  routes direct assignment and return expression evaluation through it, and
+  updates the unit test `summarizes_mut_ref_calls_and_scalar_effects` to cover
+  direct assignment/return positive proofs, nested-mutating expression
+  fallback, tainted-result conservative `unknown`, and branching effects.
+  Updates prove fixtures `call_summary_mut_ref_proved` (direct assignment and
+  return writeback proofs) and `call_summary_mut_ref_unknown` (tainted/nested/
+  branching fallbacks). Derived counts unchanged: 155 compiler unit tests, 166
+  UI cases, 52 run cases, 66 oracle cases, 38 trace cases, 131 prove cases, 32
+  wasm C exports.
+- **Canonical docs:** `docs/design.md` records direct expression-call
+  writeback and nested fallback; `docs/forward-design.md` updates Epic 9
+  current state, gaps, and S4 staging; `docs/plan.md` adds the D149 milestone
+  row and range; `docs/handover.md` updates current state, suite version,
+  proof-lite pitfalls, and next-slice wording; `AGENTS.md` records the
+  invariant/status; `README.md` updates the decision range.
+- **Verification (measured 2026-12-26):** `cargo fmt --all -- --check`,
+  `git diff --check`, `snake-dev audit`, `snake-dev counts --check`,
+  `snake-dev refresh --check`, `cargo test --workspace`, and
+  `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).

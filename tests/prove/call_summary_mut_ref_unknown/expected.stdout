@@ -1,3 +1,5 @@
-after_mut_expr: ensures `result == x`: unknown
+bump_inc_expr: ensures `result == x`: proved
+after_mut_expr_wrong: ensures `result == x`: unknown
+after_nested_mut: ensures `result == x`: unknown
 after_branch_mut: ensures `result == x`: unknown
-summary: 0 proved, 0 failed, 2 unknown
+summary: 1 proved, 0 failed, 3 unknown

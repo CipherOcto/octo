@@ -1640,77 +1640,28 @@ fn instantiate_bf(
     })
 }
 
-fn eval_summary_call(
-    id: FunctionId,
+struct PreparedCall {
+    result: Option<Sym>,
+    updates: Vec<(u32, Sym)>,
+}
+
+/// Evaluate a summarized call's argument symbols, `requires` clauses on the
+/// pre-call state, scalar `mut ref` effects, optional tainted result, and
+/// `ensures` clauses on the post-call state (D148/D149).
+fn prepare_summary_call(
+    summary: &FunctionSummary,
     args: &[Expr],
     env: &BTreeMap<u32, Sym>,
     bounds: &mut Vec<BF>,
     fresh: &mut Fresh,
-) -> Option<Sym> {
-    let summary = fresh.summaries.get(&(id as u32))?.clone();
+    want_result: bool,
+) -> Option<PreparedCall> {
     if args.len() != summary.params.len() {
         return None;
-    }
-    for param in &summary.mut_ref_params {
-        if !matches!(
-            summary.mut_effects.get(param),
-            Some(MutRefEffect::Preserved)
-        ) {
-            // Expression calls cannot write mutated `mut ref` arguments back
-            // into the caller environment, so only preserved effects apply
-            // (D148).
-            return None;
-        }
     }
     let mut arg_syms = Vec::with_capacity(args.len());
     for arg in args {
         arg_syms.push(eval_expr(arg, env, bounds, fresh)?);
-    }
-    let result = fresh.fresh_for_shape(summary.ret_shape.as_ref()?)?;
-    fresh.taint_sym(&result);
-    let mut callee_env = BTreeMap::new();
-    for (param_local, sym) in summary.params.iter().zip(arg_syms) {
-        callee_env.insert(*param_local, sym);
-    }
-    for clause in &summary.requires {
-        let mut clause_bounds = Vec::new();
-        if let Some(Sym::Bool(bf)) = eval_expr(clause, &callee_env, &mut clause_bounds, fresh) {
-            bounds.extend(clause_bounds);
-            bounds.push(bf);
-        }
-    }
-    if let Some(result_local) = summary.result_local {
-        callee_env.insert(result_local, result.clone());
-    }
-    for clause in &summary.ensures {
-        let mut clause_bounds = Vec::new();
-        if let Some(Sym::Bool(bf)) = eval_expr(clause, &callee_env, &mut clause_bounds, fresh) {
-            bounds.extend(clause_bounds);
-            bounds.push(bf);
-        }
-    }
-    Some(result)
-}
-
-/// Evaluate a function-call expression statement through its call summary
-/// (D144/D146). Caller-visible state is preserved because summarized callees
-/// take only value/immutable-`ref` parameters; callee `requires` are assumed
-/// on non-trapping paths, and clauses that mention the discarded result are
-/// skipped so the ignored result cannot taint later proofs.
-fn eval_statement_call(
-    id: FunctionId,
-    args: &[Expr],
-    env: &mut BTreeMap<u32, Sym>,
-    bounds: &mut Vec<BF>,
-    fresh: &mut Fresh,
-) -> Option<()> {
-    let summary = fresh.summaries.get(&(id as u32))?.clone();
-    if args.len() != summary.params.len() {
-        return None;
-    }
-    let mut arg_syms = Vec::with_capacity(args.len());
-    for arg in args {
-        arg_syms.push(eval_expr(arg, &*env, bounds, fresh)?);
     }
     let pre_callee: BTreeMap<u32, Sym> = summary
         .params
@@ -1742,10 +1693,21 @@ fn eval_statement_call(
             bounds.push(bf);
         }
     }
+    let result = if want_result {
+        let result = fresh.fresh_for_shape(summary.ret_shape.as_ref()?)?;
+        fresh.taint_sym(&result);
+        if let Some(result_local) = summary.result_local {
+            post_callee.insert(result_local, result.clone());
+        }
+        Some(result)
+    } else {
+        None
+    };
     for clause in &summary.ensures {
-        if summary
-            .result_local
-            .is_some_and(|result| expr_mentions_local(clause, result))
+        if !want_result
+            && summary
+                .result_local
+                .is_some_and(|result| expr_mentions_local(clause, result))
         {
             continue;
         }
@@ -1755,7 +1717,72 @@ fn eval_statement_call(
             bounds.push(bf);
         }
     }
-    for (local, value) in updates {
+    Some(PreparedCall { result, updates })
+}
+
+fn eval_summary_call(
+    id: FunctionId,
+    args: &[Expr],
+    env: &BTreeMap<u32, Sym>,
+    bounds: &mut Vec<BF>,
+    fresh: &mut Fresh,
+) -> Option<Sym> {
+    let summary = fresh.summaries.get(&(id as u32))?.clone();
+    for param in &summary.mut_ref_params {
+        if !matches!(
+            summary.mut_effects.get(param),
+            Some(MutRefEffect::Preserved)
+        ) {
+            // Nested expression evaluation has no caller-env writeback, so
+            // only preserved effects apply here; direct assignment/return
+            // expressions use `eval_value_expr` (D148/D149).
+            return None;
+        }
+    }
+    let prepared = prepare_summary_call(&summary, args, env, bounds, fresh, true)?;
+    prepared.result
+}
+
+/// Evaluate a value expression; a direct summarized function call may transfer
+/// scalar `mut ref` effects back into `env` (D149). Nested mutating calls stay
+/// out of fragment through `eval_expr`/`eval_summary_call`.
+fn eval_value_expr(
+    expr: &Expr,
+    env: &mut BTreeMap<u32, Sym>,
+    bounds: &mut Vec<BF>,
+    fresh: &mut Fresh,
+) -> Option<Sym> {
+    if let ExprKind::Call {
+        callee: Callee::Function(id),
+        args,
+        ..
+    } = &expr.kind
+    {
+        let summary = fresh.summaries.get(&(*id as u32))?.clone();
+        let prepared = prepare_summary_call(&summary, args, &*env, bounds, fresh, true)?;
+        for (local, value) in prepared.updates {
+            env.insert(local, value);
+        }
+        return prepared.result;
+    }
+    eval_expr(expr, &*env, bounds, fresh)
+}
+
+/// Evaluate a function-call expression statement through its call summary
+/// (D144/D146/D148). Callee `requires` are assumed on non-trapping paths,
+/// scalar `mut ref` effects update caller locals, and clauses that mention the
+/// discarded result are skipped so the ignored result cannot taint later
+/// proofs.
+fn eval_statement_call(
+    id: FunctionId,
+    args: &[Expr],
+    env: &mut BTreeMap<u32, Sym>,
+    bounds: &mut Vec<BF>,
+    fresh: &mut Fresh,
+) -> Option<()> {
+    let summary = fresh.summaries.get(&(id as u32))?.clone();
+    let prepared = prepare_summary_call(&summary, args, &*env, bounds, fresh, false)?;
+    for (local, value) in prepared.updates {
         env.insert(local, value);
     }
     Some(())
@@ -2911,7 +2938,7 @@ impl<'a> ExecCtx<'a> {
                         continue;
                     }
                     let mut bounds = Vec::new();
-                    match eval_expr(expr, &state.env, &mut bounds, &mut self.fresh) {
+                    match eval_value_expr(expr, &mut state.env, &mut bounds, &mut self.fresh) {
                         Some(sym) => {
                             apply_bounds(&mut state, bounds);
                             state.env.insert(*local as u32, sym);
@@ -3291,7 +3318,12 @@ impl<'a> ExecCtx<'a> {
                     if let Some(expr) = value {
                         if state.ok {
                             let mut bounds = Vec::new();
-                            match eval_expr(expr, &state.env, &mut bounds, &mut self.fresh) {
+                            match eval_value_expr(
+                                expr,
+                                &mut state.env,
+                                &mut bounds,
+                                &mut self.fresh,
+                            ) {
                                 Some(sym) => {
                                     apply_bounds(&mut state, bounds);
                                     if let Some(result_local) = self.function.result_local {
@@ -5369,7 +5401,7 @@ mod tests {
     #[test]
     fn summarizes_mut_ref_calls_and_scalar_effects() {
         let report = report_for(
-            "def need_pos(x: mut ref Int) -> None:\n    requires x >= 0\n    return\n\ndef after_mut_require(x: Int) -> Int:\n    ensures x >= 0\n    y = x\n    need_pos(y)\n    return 0\n\ndef touch_len(xs: mut ref List[Int]) -> None:\n    requires len(xs) >= 1\n    return\n\ndef after_touch_len(xs: List[Int]) -> Int:\n    ensures len(xs) >= 1\n    touch_len(xs)\n    return len(xs)\n\ndef bump(x: mut ref Int):\n    x = x + 1\n\ndef post_bump(x: Int) -> Int:\n    ensures result == x + 1\n    y = x\n    bump(y)\n    return y\n\ndef post_bump_twice(x: Int) -> Int:\n    ensures result == x + 2\n    y = x\n    bump(y)\n    bump(y)\n    return y\n\ndef bump_call(x: mut ref Int):\n    bump(x)\n\ndef post_bump_call(x: Int) -> Int:\n    ensures result == x + 2\n    y = x\n    bump_call(y)\n    bump(y)\n    return y\n\ndef bump_inc_expr(x: mut ref Int) -> Int:\n    x = x + 1\n    return x\n\ndef after_mut_expr(x: Int) -> Int:\n    ensures result == x\n    y = x\n    z = bump_inc_expr(y)\n    return y\n\ndef branch_mut(x: mut ref Int, c: Bool):\n    if c:\n        x = x + 1\n    else:\n        x = x + 2\n\ndef after_branch_mut(x: Int, c: Bool) -> Int:\n    ensures result == x\n    y = x\n    branch_mut(y, c)\n    return y\n\ndef flip(x: mut ref Bool):\n    x = not x\n\ndef after_flip(c: Bool) -> Bool:\n    ensures result != c\n    b = c\n    flip(b)\n    return b\n\ndef main():\n    return\n",
+            "def need_pos(x: mut ref Int) -> None:\n    requires x >= 0\n    return\n\ndef after_mut_require(x: Int) -> Int:\n    ensures x >= 0\n    y = x\n    need_pos(y)\n    return 0\n\ndef touch_len(xs: mut ref List[Int]) -> None:\n    requires len(xs) >= 1\n    return\n\ndef after_touch_len(xs: List[Int]) -> Int:\n    ensures len(xs) >= 1\n    touch_len(xs)\n    return len(xs)\n\ndef bump(x: mut ref Int):\n    x = x + 1\n\ndef post_bump(x: Int) -> Int:\n    ensures result == x + 1\n    y = x\n    bump(y)\n    return y\n\ndef post_bump_twice(x: Int) -> Int:\n    ensures result == x + 2\n    y = x\n    bump(y)\n    bump(y)\n    return y\n\ndef bump_call(x: mut ref Int):\n    bump(x)\n\ndef post_bump_call(x: Int) -> Int:\n    ensures result == x + 2\n    y = x\n    bump_call(y)\n    bump(y)\n    return y\n\ndef bump_inc_expr(x: mut ref Int) -> Int:\n    ensures result == x\n    x = x + 1\n    return x\n\ndef after_mut_expr(x: Int) -> Int:\n    ensures result == x + 1\n    y = x\n    z = bump_inc_expr(y)\n    return y\n\ndef after_mut_return(x: Int) -> Int:\n    ensures result == x + 1\n    y = x\n    return bump_inc_expr(y)\n\ndef after_mut_expr_wrong(x: Int) -> Int:\n    ensures result == x\n    y = x\n    z = bump_inc_expr(y)\n    return y\n\ndef after_nested_mut(x: Int) -> Int:\n    ensures result == x\n    y = x\n    z = bump_inc_expr(y) + 0\n    return y\n\ndef branch_mut(x: mut ref Int, c: Bool):\n    if c:\n        x = x + 1\n    else:\n        x = x + 2\n\ndef after_branch_mut(x: Int, c: Bool) -> Int:\n    ensures result == x\n    y = x\n    branch_mut(y, c)\n    return y\n\ndef flip(x: mut ref Bool):\n    x = not x\n\ndef after_flip(c: Bool) -> Bool:\n    ensures result != c\n    b = c\n    flip(b)\n    return b\n\ndef main():\n    return\n",
         );
         for function in [
             "after_mut_require",
@@ -5377,6 +5409,8 @@ mod tests {
             "post_bump",
             "post_bump_twice",
             "post_bump_call",
+            "after_mut_expr",
+            "after_mut_return",
             "after_flip",
         ] {
             assert_eq!(
@@ -5385,7 +5419,11 @@ mod tests {
                 "{function} should prove"
             );
         }
-        for function in ["after_mut_expr", "after_branch_mut"] {
+        for function in [
+            "after_mut_expr_wrong",
+            "after_nested_mut",
+            "after_branch_mut",
+        ] {
             let clause = clause(&report, function);
             assert_eq!(
                 clause.verdict,

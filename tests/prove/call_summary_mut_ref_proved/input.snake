@@ -36,6 +36,22 @@ def post_bump_call(x: Int) -> Int:
     bump(y)
     return y
 
+def bump_inc_expr(x: mut ref Int) -> Int:
+    ensures result == x
+    x = x + 1
+    return x
+
+def after_mut_expr(x: Int) -> Int:
+    ensures result == x + 1
+    y = x
+    z = bump_inc_expr(y)
+    return y
+
+def after_mut_return(x: Int) -> Int:
+    ensures result == x + 1
+    y = x
+    return bump_inc_expr(y)
+
 def flip(x: mut ref Bool):
     x = not x
 

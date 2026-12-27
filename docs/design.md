@@ -720,10 +720,10 @@ def main():
   summaries track a per-parameter effect: unchanged parameters are preserved
   and scalar `Int`/`Bool` parameters assigned a straight-line template over
   callee parameter locals are transferred to the caller local by statement
-  calls, with post-call `ensures` evaluated under the transferred state;
-  expression calls with scalar mutations, branching/unknown effects, and
-  unmodeled return shapes or call arguments stay out of fragment
-  (D148). Functions with unmodeled return shapes, unmodeled call arguments,
+  calls and by direct assignment/return expression calls, with post-call
+  `ensures` evaluated under the transferred state; nested expression calls
+  with scalar mutations, branching/unknown effects, and unmodeled return
+  shapes or call arguments stay out of fragment (D148/D149). Functions with unmodeled return shapes, unmodeled call arguments,
   recursive/cyclic summary dependencies, and out-of-fragment calls stay out of
   fragment. Loops without invariants, unmodeled calls,
   non-linear multiplication, other variable or zero `/`/`%` divisors

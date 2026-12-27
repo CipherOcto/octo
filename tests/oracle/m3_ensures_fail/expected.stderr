@@ -1,1 +1,1 @@
-tests/oracle/m3_ensures_fail/input.snake:2:5: runtime error: ensures clause `result > 0` failed in function `keep_positive`
+tests/oracle/m3_ensures_fail/input.octo:2:5: runtime error: ensures clause `result > 0` failed in function `keep_positive`

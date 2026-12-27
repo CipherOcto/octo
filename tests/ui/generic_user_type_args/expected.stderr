@@ -1,3 +1,3 @@
 error[E0004]: type `Box` does not take type arguments
-  --> tests/ui/generic_user_type_args/input.snake:4:13
+  --> tests/ui/generic_user_type_args/input.octo:4:13
   help: remove the `[...]`

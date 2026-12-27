@@ -1,24 +1,24 @@
 error[E0004]: method `any` requires `Vector[Bool, N]`, found `Vector[Int, 4]`
-  --> tests/ui/vector_bad_method/input.snake:4:11
+  --> tests/ui/vector_bad_method/input.octo:4:11
   help: call `any`/`all` on a Bool vector mask
 error[E0004]: method `reduce_add` requires `Vector[Int, N]`, found `Vector[Bool, 4]`
-  --> tests/ui/vector_bad_method/input.snake:5:11
+  --> tests/ui/vector_bad_method/input.octo:5:11
   help: call `reduce_add` on an Int vector
 error[E0004]: method `reduce_min` requires `Vector[Int, N]`, found `Vector[Bool, 4]`
-  --> tests/ui/vector_bad_method/input.snake:6:11
+  --> tests/ui/vector_bad_method/input.octo:6:11
   help: call `reduce_min` on an Int vector
 error[E0004]: method `reduce_max` takes no arguments, found 1
-  --> tests/ui/vector_bad_method/input.snake:7:13
+  --> tests/ui/vector_bad_method/input.octo:7:13
   help: write `v.reduce_max()`
 error[E0004]: method `len` takes no arguments, found 1
-  --> tests/ui/vector_bad_method/input.snake:8:13
+  --> tests/ui/vector_bad_method/input.octo:8:13
   help: write `v.len()`
 error[E0004]: `len` expects a List, Str, or Vector, found `Int`
-  --> tests/ui/vector_bad_method/input.snake:9:15
+  --> tests/ui/vector_bad_method/input.octo:9:15
   help: `len` supports `List[T]`, `Str`, and `Vector[T, N]`
 error[E0003]: type `Vector[Int, 4]` has no method `bogus`
-  --> tests/ui/vector_bad_method/input.snake:10:13
+  --> tests/ui/vector_bad_method/input.octo:10:13
   help: vector methods are `lane`, `with_lane`, `select`, `any`, `all`, `reduce_add`, `reduce_min`, `reduce_max`, `min`, `max`, `reverse`, and `len`
 error[E0003]: type `Vector` has no associated function `nope`
-  --> tests/ui/vector_bad_method/input.snake:11:18
+  --> tests/ui/vector_bad_method/input.octo:11:18
   help: write `Vector.splat(x)` to build a vector from a scalar

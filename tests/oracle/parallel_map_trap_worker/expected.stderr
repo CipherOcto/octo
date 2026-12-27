@@ -1,1 +1,1 @@
-tests/oracle/parallel_map_trap_worker/input.snake:3:36: runtime error: integer overflow in `+`
+tests/oracle/parallel_map_trap_worker/input.octo:3:36: runtime error: integer overflow in `+`

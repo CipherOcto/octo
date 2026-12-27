@@ -1,0 +1,11 @@
+module app
+import "lib/util.octo"
+
+def helper(x: Int) -> Int:
+    return x + 1
+
+def main():
+    p = Pair(4, 5)
+    print(helper(4))
+    print(p.total())
+    print(triple(2))

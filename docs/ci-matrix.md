@@ -3,8 +3,8 @@
 > **Canonical role:** Clang/LLVM gate command, supported environments, and current measured matrix (no per-slice diary or duplicated suite totals).
 
 The IR snapshot suite, end-to-end run/wasm/Rust-interop tests, and formatter
-fixture sweep run under each matrix Clang through `SNAKE_CLANG`. Every test
-harness honors `SNAKE_CLANG` (unset, the compiler resolves `clang-19`), so the
+fixture sweep run under each matrix Clang through `OCTO_CLANG`. Every test
+harness honors `OCTO_CLANG` (unset, the compiler resolves `clang-19`), so the
 same workspace suite genuinely exercises the selected compiler. Per-slice
 historical verification belongs in `docs/decisions.md`; suite totals belong in
 the generated counts block in `docs/handover.md`.
@@ -17,7 +17,7 @@ the generated counts block in `docs/handover.md`.
 ```
 
 The script runs `cargo fmt --all -- --check` once, then
-`SNAKE_CLANG=<clang> cargo test --workspace` for each executable and prints
+`OCTO_CLANG=<clang> cargo test --workspace` for each executable and prints
 one summary line per leg. The workspace run includes the compiler `llvm_ir`
 unit tests, the `m0.rs` UI IR snapshots and run goldens, interop/wasm tests,
 devtool audits, and the formatter fixture sweep.

@@ -1,0 +1,4 @@
+import "a.octo"
+
+def b() -> Int:
+    return 2

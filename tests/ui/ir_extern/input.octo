@@ -1,0 +1,9 @@
+extern "C":
+    def rs_add(a: Int, b: Int) -> Int
+    def rs_not(flag: Bool) -> Bool
+    def rs_greet(name: Str) -> Str
+
+def main():
+    x = rs_add(2, 3)
+    print(rs_not(x == 5))
+    print(rs_greet("octo"))

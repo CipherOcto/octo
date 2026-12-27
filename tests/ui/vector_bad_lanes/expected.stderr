@@ -1,6 +1,6 @@
 error[E0004]: vector lane count must be between 1 and 16, found 0
-  --> tests/ui/vector_bad_lanes/input.snake:1:10
+  --> tests/ui/vector_bad_lanes/input.octo:1:10
   help: use `Vector[Int, 4]` with 1 to 16 lanes
 error[E0004]: vector lane count must be between 1 and 16, found 17
-  --> tests/ui/vector_bad_lanes/input.snake:4:10
+  --> tests/ui/vector_bad_lanes/input.octo:4:10
   help: use `Vector[Int, 4]` with 1 to 16 lanes

@@ -1,9 +1,9 @@
 error[E0009]: extern parameter `v` has unsupported C ABI type `Vector[Int, 4]`
-  --> tests/ui/vector_abi/input.snake:2:18
+  --> tests/ui/vector_abi/input.octo:2:18
   help: supported C ABI types are `Int`, `Bool`, `Str`, `Option[Int]`, `Option[Bool]`, `Option[Str]`, `Option[List[T]]`, `Result[T, E]` with `Int`/`Bool` payloads or `Result[Str, Str]`, and nested `List[T]` of the scalar/string types
 error[E0009]: exported parameter `v` has unsupported C ABI type `Vector[Int, 4]`
-  --> tests/ui/vector_abi/input.snake:4:25
+  --> tests/ui/vector_abi/input.octo:4:25
   help: supported C ABI types are `Int`, `Bool`, `Str`, `Option[Int]`, `Option[Bool]`, `Option[Str]`, `Option[List[T]]`, `Result[T, E]` with `Int`/`Bool` payloads or `Result[Str, Str]`, and nested `List[T]` of the scalar/string types
 error[E0009]: export return type `Vector[Int, 4]` is not supported by the C ABI bridge
-  --> tests/ui/vector_abi/input.snake:7:29
+  --> tests/ui/vector_abi/input.octo:7:29
   help: supported C ABI types are `Int`, `Bool`, `Str`, `Option[Int]`, `Option[Bool]`, `Option[Str]`, `Option[List[T]]`, `Result[T, E]` with `Int`/`Bool` payloads or `Result[Str, Str]`, and nested `List[T]` of the scalar/string types

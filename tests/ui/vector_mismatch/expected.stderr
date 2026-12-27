@@ -1,9 +1,9 @@
 error[E0004]: operator `+` requires matching Vector operand types, found `Vector[Int, 4]` and `Vector[Int, 2]`
-  --> tests/ui/vector_mismatch/input.snake:4:27
+  --> tests/ui/vector_mismatch/input.octo:4:27
   help: both operands must be `Vector[T, N]` with the same element type and lane count; no implicit conversions between vectors and scalars
 error[E0004]: operator `+` is not defined for `Vector[Bool, 4]` and `Vector[Bool, 4]`
-  --> tests/ui/vector_mismatch/input.snake:6:28
+  --> tests/ui/vector_mismatch/input.octo:6:28
   help: arithmetic on vectors requires `Vector[Int, N]`
 error[E0004]: operator `<` requires matching Vector operand types, found `Vector[Int, 4]` and `Int`
-  --> tests/ui/vector_mismatch/input.snake:7:17
+  --> tests/ui/vector_mismatch/input.octo:7:17
   help: both operands must be `Vector[T, N]` with the same element type and lane count; no implicit conversions between vectors and scalars

@@ -1,20 +1,20 @@
-//! Build script: compile the `snake-runtime` crate source into two embedded
-//! archives placed in OUT_DIR so `snake-compiler` can embed them.
+//! Build script: compile the `octo-runtime` crate source into two embedded
+//! archives placed in OUT_DIR so `octo-compiler` can embed them.
 //!
-//! - `libsnake_runtime.a`: the full `#![no_std]` staticlib with a panic
-//!   handler and `rust_eh_personality` shim, linked by Clang into snake
-//!   executables and snake->Rust `cdylib` bridges.
-//! - `libsnake_runtime_host.a`: the same `snake_*` C ABI compiled from
+//! - `libocto_runtime.a`: the full `#![no_std]` staticlib with a panic
+//!   handler and `rust_eh_personality` shim, linked by Clang into octo
+//!   executables and octo->Rust `cdylib` bridges.
+//! - `libocto_runtime_host.a`: the same `octo_*` C ABI compiled from
 //!   `host.rs` without the panic handler/personality shim, for Rust `std`
-//!   hosts that link snake static libraries (D022).
-//! - `snake_runtime_wasm.o`: the freestanding `wasm32-unknown-unknown`
+//!   hosts that link octo static libraries (D022).
+//! - `octo_runtime_wasm.o`: the freestanding `wasm32-unknown-unknown`
 //!   runtime (D029), requiring the `wasm32-unknown-unknown` rustup target.
 //!
 //! The runtime is `#![no_std]` with `panic = "abort"`, so it cannot be built
 //! as a normal Rust library dependency under `cargo test` (the test profile
 //! forces unwinding and links `std`). Compiling it here with `rustc` produces
-//! the same artifacts as `cargo build -p snake-runtime` while keeping
-//! `cargo test` and `cargo run -p snake-cli` self-contained.
+//! the same artifacts as `cargo build -p octo-runtime` while keeping
+//! `cargo test` and `cargo run -p octo-cli` self-contained.
 
 use std::collections::hash_map::DefaultHasher;
 use std::env;
@@ -37,8 +37,8 @@ fn cache_digest(parts: &[&[u8]]) -> String {
     }
     format!(
         "{:016x}{:016x}",
-        pass("snake-exe-cache-a", parts),
-        pass("snake-exe-cache-b", parts)
+        pass("octo-exe-cache-a", parts),
+        pass("octo-exe-cache-b", parts)
     )
 }
 
@@ -64,10 +64,10 @@ fn main() {
     let core_src = runtime_dir.join("runtime_core.rs");
     let out_dir = PathBuf::from(env::var("OUT_DIR").expect("OUT_DIR"));
     let wasm_src = runtime_dir.join("wasm.rs");
-    let archive = out_dir.join("libsnake_runtime.a");
-    let host_archive = out_dir.join("libsnake_runtime_host.a");
-    let host_object = out_dir.join("snake_runtime_host.o");
-    let wasm_object = out_dir.join("snake_runtime_wasm.o");
+    let archive = out_dir.join("libocto_runtime.a");
+    let host_archive = out_dir.join("libocto_runtime_host.a");
+    let host_object = out_dir.join("octo_runtime_host.o");
+    let wasm_object = out_dir.join("octo_runtime_wasm.o");
 
     println!("cargo:rerun-if-changed={}", lib_src.display());
     println!("cargo:rerun-if-changed={}", host_src.display());
@@ -80,26 +80,26 @@ fn main() {
 
     let mut full = Command::new(&rustc);
     full.args(RUNTIME_FLAGS)
-        .args(["--crate-name=snake_runtime", "--crate-type=staticlib"])
+        .args(["--crate-name=octo_runtime", "--crate-type=staticlib"])
         .arg(&lib_src)
         .arg("-o")
         .arg(&archive);
-    run(full, "full snake-runtime staticlib");
+    run(full, "full octo-runtime staticlib");
     let runtime_bytes = std::fs::read(&archive).expect("read embedded runtime archive");
     let runtime_digest = cache_digest(&[b"embedded-runtime", runtime_bytes.as_slice()]);
-    println!("cargo:rustc-env=SNAKE_RUNTIME_DIGEST={runtime_digest}");
+    println!("cargo:rustc-env=OCTO_RUNTIME_DIGEST={runtime_digest}");
 
     let mut host = Command::new(&rustc);
     host.args(RUNTIME_FLAGS)
         .args([
-            "--crate-name=snake_runtime_host",
+            "--crate-name=octo_runtime_host",
             "--crate-type=rlib",
             "--emit=obj",
         ])
         .arg(&host_src)
         .arg("-o")
         .arg(&host_object);
-    run(host, "host-compatible snake runtime object");
+    run(host, "host-compatible octo runtime object");
 
     let ar = env::var("AR").unwrap_or_else(|_| "ar".to_string());
     let mut archive_host = Command::new(&ar);
@@ -107,7 +107,7 @@ fn main() {
         .args(["rcs"])
         .arg(&host_archive)
         .arg(&host_object);
-    run(archive_host, "host-compatible snake runtime archive");
+    run(archive_host, "host-compatible octo runtime archive");
 
     // Freestanding `wasm32-unknown-unknown` runtime object (D029). This is an
     // `rlib` object only; the wasm target must be installed (`rustup target
@@ -117,7 +117,7 @@ fn main() {
     wasm.args(RUNTIME_FLAGS)
         .args([
             "--target=wasm32-unknown-unknown",
-            "--crate-name=snake_runtime_wasm",
+            "--crate-name=octo_runtime_wasm",
             "--crate-type=rlib",
             "--emit=obj",
         ])
@@ -125,17 +125,17 @@ fn main() {
         .arg("-o")
         .arg(&wasm_object);
     let status = wasm.status().unwrap_or_else(|error| {
-        panic!("failed to run `{rustc}` for the freestanding wasm32 snake runtime: {error}")
+        panic!("failed to run `{rustc}` for the freestanding wasm32 octo runtime: {error}")
     });
     if !status.success() {
         panic!(
-            "freestanding wasm32 snake runtime failed with status {status}; \
+            "freestanding wasm32 octo runtime failed with status {status}; \
              install the `wasm32-unknown-unknown` rustup target"
         );
     }
     let wasm_bytes = std::fs::read(&wasm_object).expect("read embedded wasm runtime object");
     let wasm_digest = cache_digest(&[b"embedded-wasm-runtime", wasm_bytes.as_slice()]);
-    println!("cargo:rustc-env=SNAKE_WASM_RUNTIME_DIGEST={wasm_digest}");
+    println!("cargo:rustc-env=OCTO_WASM_RUNTIME_DIGEST={wasm_digest}");
 }
 
 fn run(mut command: Command, what: &str) {

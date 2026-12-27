@@ -2,7 +2,7 @@
 
 Source: `https://claude.ai/artifact/AuyGFf5W4aFznZHchiu7a6#8afd12d5-4386`
 Retrieved: 2026-12-26, via an isolated logged-in `site-login`/cloakbrowser profile.
-Status: external survey input for later review; not a Snake decision. No code
+Status: external survey input for later review; not a Octo decision. No code
 or proposal here is adopted. Compare against D106 before deciding anything.
 
 ## Captured content

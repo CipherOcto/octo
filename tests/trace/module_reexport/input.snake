@@ -1,5 +1,0 @@
-module app
-import "lib/mid.snake"
-
-def main():
-    print(add_base(4))

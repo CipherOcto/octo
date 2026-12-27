@@ -1,9 +1,9 @@
 error[E0003]: cannot infer type parameter `T` for generic associated function `Box.only`
-  --> tests/ui/generic_method_bad/input.snake:18:13
+  --> tests/ui/generic_method_bad/input.octo:18:13
   help: pass an argument whose type determines `T`, annotate the result type, or pass explicit `[...]` type arguments
 error[E0003]: cannot infer type parameter `T` for generic method `Box.count`
-  --> tests/ui/generic_method_bad/input.snake:19:13
+  --> tests/ui/generic_method_bad/input.octo:19:13
   help: pass an argument whose type determines `T`, annotate the result type, or pass explicit `[...]` type arguments
 error[E0004]: argument of `Box.same` must be `Int`, found `Bool`
-  --> tests/ui/generic_method_bad/input.snake:20:21
+  --> tests/ui/generic_method_bad/input.octo:20:21
   help: no implicit conversions

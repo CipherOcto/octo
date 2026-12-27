@@ -33,7 +33,7 @@ Every future slice that uses a direction here must record a decision with:
    source-located spans and stable messages.
 4. **Stage effects:** lexer/parser/AST, resolver/HIR, borrow/owner lowering,
    structured MIR, LLVM IR/ABI/linker, interpreter, proof-lite, formatter,
-   `snake-dev outline`/`audit`, caches, and docs.
+   `octo-dev outline`/`audit`, caches, and docs.
 5. **Budgets and determinism:** recursion/instance/node/step/cap limits,
    canonical ordering, cache keys, and whether interpreter and native behavior
    stay observationally equivalent.
@@ -60,7 +60,7 @@ Every future slice that uses a direction here must record a decision with:
 
 - One canonical pipeline: tokens → AST → resolve/types → typed HIR → borrow →
   owner lowering → structured MIR with contract checks → typed textual LLVM IR
-  → `clang-19` (or `SNAKE_CLANG`) → executable. Wasm reuses the same textual
+  → `clang-19` (or `OCTO_CLANG`) → executable. Wasm reuses the same textual
   path and `#![no_std]` runtime.
 - Downstream stages consume concrete typed forms; `Ty::Param` is a
   resolver-stage template artifact, not a representation for borrow, MIR,
@@ -77,7 +77,7 @@ Every future slice that uses a direction here must record a decision with:
 - Proof-lite reports only `proved`, `unknown`, or `failed`; stripping stays
   explicit and never removes unproved or failed checks.
 - No unimplemented CLI flags in `--help`; no hidden source rewriting.
-- Canonical document roles and `snake-dev audit` remain enforced.
+- Canonical document roles and `octo-dev audit` remain enforced.
 
 ## 2. Architecture invariants and extension points
 
@@ -123,7 +123,7 @@ Research was read-only across the sibling repositories and existing surveys.
 No source code was copied; findings are architectural ideas only, and any
 future direct reuse requires a license check first.
 
-| Source | Findings that inform Snake | Adopt as direction | Reject or guard against |
+| Source | Findings that inform Octo | Adopt as direction | Reject or guard against |
 | --- | --- | --- | --- |
 | Blood (`docs/guide/language.md`, `docs/guide/ownership.md`, `docs/guide/concurrency.md`, `docs/guide/effects.md`, `compiler/comptime/`, `compiler/check/traits_tests.blood`, `compiler/own/thread_crossing_tests.blood`, `compiler/derive/`) | Generic functions and traits with operator traits; affine `Discard`-style bounds; second-class closures; `@derive` as sole AST extension; nominal origin tracking without surface lifetimes; capability-mediated effects; scoped tasks with `par_map`/`par_for` and disjoint chunk mutation; `Atomic`/`Mutex`/`Shared`/`Channel`; `Shareable`/`Portable`; deterministic engine; pure budgeted compile-time VM with cached keys and sealed derives; thread-crossing/capture evidence | Staged nominal generics and traits; second-class closures first; structured parallel regions with checked disjointness; capability-checked runtime services; pure budgeted meta evaluator; derive expansions as ordinary declarations | Do not copy the whole trait/effect system at once; no unsafe or unchecked thread crossings; no implicit task escape; no unbounded compile-time execution |
 | Ahsare (`docs/DESIGN_V15.md`, `docs/SPECIFICATION.md`, `ROADMAP.md`) | Path-sensitive proof over a symbolic interpreter; modular call summaries; loop invariants; bounded solver/budgeting/caching; four explicit safe-stripping rules; declared-type trust boundary; false-proved bug and fuzz methodology; no cross-file proof yet | Bounded modular proof with explicit assumptions and provenance; deterministic budgets; soundness regressions for every new rule; conservative cross-module summaries | No unbounded solver, no proof from timeout, no implied trust in unproved callee contracts, no silent stripping |
@@ -136,7 +136,7 @@ future direct reuse requires a license check first.
 ### Research conclusions that shape all epics
 
 1. **Keep extensions inside the pipeline.** The sibling designs that scale
-   separate front-end types from lowering, analyses, and codegen; Snake's typed
+   separate front-end types from lowering, analyses, and codegen; Octo's typed
    IR, centralized ABI table, and concrete-HIR boundary are the right seams.
 2. **Make budgets and determinism explicit early.** Monomorphization limits,
    meta fuel, proof budgets, and parallel scheduling all need fixed semantics
@@ -286,7 +286,7 @@ mangling/instantiation policy before parallel compilation is attempted.
 ## 5. Epic — Higher meta-programming (levels 2–4)
 
 Current state: D113 implements Level 1 pure scalar constants in the resolver,
-prelude-as-source, and repository-only `snake-dev outline`. Higher levels are
+prelude-as-source, and repository-only `octo-dev outline`. Higher levels are
 gated by D107 prerequisites: typed syntax values with hygiene/provenance,
 deterministic budgets/capabilities, inspectable expansions, caching, and a
 measurement gate.
@@ -294,7 +294,7 @@ measurement gate.
 ### Goals
 
 - Declarative reflection/derive over declarations whose output is ordinary
-  Snake declarations, never hidden codegen hooks.
+  Octo declarations, never hidden codegen hooks.
 - Typed quote/splice in the same language, with hygienic binding and explicit
   provenance, evaluated by a pure deterministic compile-time evaluator.
 - Delimited syntax forms parsed into typed syntax values without turning the
@@ -311,8 +311,8 @@ measurement gate.
   evaluation.
 - Reflection into private function bodies or private declarations outside the
   explicit visibility/meta capability grant.
-- Adding public `snake` CLI flags before a dedicated UX decision; repository
-  tools stay under `snake-dev`.
+- Adding public `octo` CLI flags before a dedicated UX decision; repository
+  tools stay under `octo-dev`.
 
 ### Proposed direction
 
@@ -365,7 +365,7 @@ constants unless a decision defines wider meta arithmetic.
   with provenance.
 
 **Inspection and caching.** Provide a repository-side expansion view through
-`snake-dev` (name/flags to be decided only when the slice is recorded) and
+`octo-dev` (name/flags to be decided only when the slice is recorded) and
 emit a deterministic expansion manifest usable in tests. Cache compiled meta
 evaluations keyed by source/compiler/ABI/prelude/evaluator version and
 capability configuration; cache entries are never required for correctness and
@@ -610,7 +610,7 @@ non-transitive and type names stay program-global.
 - Arbitrary binary serialization formats or unstable on-disk formats that are
   not covered by versioned tests.
 - Implicit upward manifest discovery or dependency resolution beyond current
-  `snake.toml`.
+  `octo.toml`.
 - Splitting the compiler into a query engine or full incremental compiler
   without a measured need.
 
@@ -671,7 +671,7 @@ the concrete linkage choice must be validated for native and wasm toolchains.
   static-library and wasm32 builds and generated Rust crates only where
   deterministic linking and toolchain identity are testable; keep whole-program
   fallback when disabled or unsupported. Exit: cache-hit/miss oracle tests with
-  isolated `SNAKE_CACHE_DIR`, byte-identical behavior, `--link`/manifest rules
+  isolated `OCTO_CACHE_DIR`, byte-identical behavior, `--link`/manifest rules
   preserved, path-sensitive IR key tests.
 - **S3 — qualified module access and aliases.** Add explicit module aliases and
   qualified resolution for module-scoped values/constants/functions/constructors
@@ -1317,7 +1317,7 @@ future decisions must respect:
   `docs/decisions.md` for rationale/verification, `docs/handover.md` for
   current state/pitfalls, and `docs/plan.md` for milestone outcome; this
   document is updated when a proposed direction changes.
-- `snake-dev audit`, `counts --check`, `refresh --check`, `cargo fmt --all --
+- `octo-dev audit`, `counts --check`, `refresh --check`, `cargo fmt --all --
   --check`, and the Clang 19/20/23 workspace matrix are the exit gate for
   implementation slices.
 

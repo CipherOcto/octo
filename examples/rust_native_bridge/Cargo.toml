@@ -1,14 +1,14 @@
 [package]
-name = "snake-native-bridge"
+name = "octo-native-bridge"
 version = "0.0.1"
 edition = "2024"
 
 [lib]
-name = "snake_native_bridge"
+name = "octo_native_bridge"
 crate-type = ["cdylib"]
 
 [profile.release]
 panic = "abort"
 
-# This example is intentionally outside the snake compiler workspace.
+# This example is intentionally outside the octo compiler workspace.
 [workspace]

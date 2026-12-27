@@ -1,1 +1,1 @@
-tests/oracle/m3_import_contract_fail/lib/helper.snake:2:5: runtime error: requires clause `x > 0` failed in function `positive`
+tests/oracle/m3_import_contract_fail/lib/helper.octo:2:5: runtime error: requires clause `x > 0` failed in function `positive`

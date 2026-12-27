@@ -1,1 +1,1 @@
-tests/oracle/overflow_add/input.snake:4:13: runtime error: integer overflow in `+`
+tests/oracle/overflow_add/input.octo:4:13: runtime error: integer overflow in `+`

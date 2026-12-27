@@ -1,0 +1,19 @@
+# Freestanding wasm32 library example (D029).
+#
+# Build a zero-import WebAssembly module:
+#   cargo run -q -p octo-cli -- build examples/wasm_library.octo \
+#     --library --target wasm32-unknown-unknown -o /tmp/wasm_library.wasm
+# Run the Node host:
+#   node examples/wasm_host.mjs /tmp/wasm_library.wasm
+
+export "C" def add(a: Int, b: Int) -> Int:
+    return a + b
+
+export "C" def flip(flag: Bool) -> Bool:
+    return not flag
+
+export "C" def sum_ints(xs: List[Int]) -> Int:
+    total = 0
+    for x in xs:
+        total = total + x
+    return total

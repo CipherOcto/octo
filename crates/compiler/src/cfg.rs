@@ -714,7 +714,7 @@ mod tests {
     use super::*;
 
     fn cfgs_for(source: &str) -> Vec<Cfg> {
-        let mir = crate::compile_to_mir(source, "cfg_test.snake").expect("source compiles");
+        let mir = crate::compile_to_mir(source, "cfg_test.octo").expect("source compiles");
         build_program_cfgs(&mir)
     }
 

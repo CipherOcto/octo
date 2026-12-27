@@ -16,10 +16,10 @@ fn repo_root() -> PathBuf {
         .expect("repo root exists")
 }
 
-fn snake() -> Command {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_snake"));
+fn octo() -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_octo"));
     command.current_dir(repo_root());
-    command.env_remove("SNAKE_RUNTIME");
+    command.env_remove("OCTO_RUNTIME");
     command
 }
 
@@ -31,7 +31,7 @@ impl TempDir {
     fn new(label: &str) -> Self {
         let counter = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
         let path = std::env::temp_dir().join(format!(
-            "snake-parallel-{label}-{}-{counter}",
+            "octo-parallel-{label}-{}-{counter}",
             std::process::id()
         ));
         fs::create_dir_all(&path).expect("create temp dir");
@@ -52,7 +52,7 @@ impl Drop for TempDir {
 #[test]
 fn native_parallel_map_orders_results_and_serializes_prints() {
     let dir = TempDir::new("native");
-    let source = dir.path().join("parallel.snake");
+    let source = dir.path().join("parallel.octo");
     fs::write(
         &source,
         "def emit(i: Int) -> Int:\n    print(i)\n    return i + 100\n\ndef main():\n    xs: List[Int] = parallel_map(emit, 32)\n    total = 0\n    for x in xs:\n        total += x\n    print(total)\n",
@@ -60,13 +60,13 @@ fn native_parallel_map_orders_results_and_serializes_prints() {
     .expect("write parallel program");
     let cache = dir.path().join("cache");
     for args in [vec!["run"], vec!["run", "--opt", "2", "--cpu", "x86-64-v3"]] {
-        let output = snake()
-            .env("SNAKE_CACHE_DIR", &cache)
+        let output = octo()
+            .env("OCTO_CACHE_DIR", &cache)
             .arg(&args[0])
             .arg(&source)
             .args(&args[1..])
             .output()
-            .expect("snake run starts");
+            .expect("octo run starts");
         assert!(
             output.status.success(),
             "parallel run {args:?} failed:\n{}",
@@ -101,7 +101,7 @@ fn native_parallel_map_orders_results_and_serializes_prints() {
 #[test]
 fn native_parallel_map_context_orders_results_and_serializes_prints() {
     let dir = TempDir::new("native-ctx");
-    let source = dir.path().join("parallel_ctx.snake");
+    let source = dir.path().join("parallel_ctx.octo");
     fs::write(
         &source,
         "def scale(i: Int, factor: Int) -> Int:\n    print(i)\n    return i * factor\n\ndef main():\n    xs: List[Int] = parallel_map(scale, 16, 3)\n    total = 0\n    for x in xs:\n        total += x\n    print(total)\n",
@@ -109,13 +109,13 @@ fn native_parallel_map_context_orders_results_and_serializes_prints() {
     .expect("write parallel context program");
     let cache = dir.path().join("cache");
     for args in [vec!["run"], vec!["run", "--opt", "2", "--cpu", "x86-64-v3"]] {
-        let output = snake()
-            .env("SNAKE_CACHE_DIR", &cache)
+        let output = octo()
+            .env("OCTO_CACHE_DIR", &cache)
             .arg(&args[0])
             .arg(&source)
             .args(&args[1..])
             .output()
-            .expect("snake run starts");
+            .expect("octo run starts");
         assert!(
             output.status.success(),
             "parallel context run {args:?} failed:\n{}",
@@ -155,7 +155,7 @@ fn wasm_parallel_map_runs_sequentially_in_node() {
         return;
     }
     let dir = TempDir::new("wasm");
-    let source = dir.path().join("parallel_lib.snake");
+    let source = dir.path().join("parallel_lib.octo");
     fs::write(
         &source,
         "def bump(i: Int) -> Int:\n    return i + 1\n\ndef scale(i: Int, factor: Int) -> Int:\n    return i + factor\n\nexport \"C\" def sum_bump(n: Int) -> Int:\n    xs: List[Int] = parallel_map(bump, n)\n    total = 0\n    for x in xs:\n        total += x\n    return total\n\nexport \"C\" def sum_scaled(n: Int, factor: Int) -> Int:\n    xs: List[Int] = parallel_map(scale, n, factor)\n    total = 0\n    for x in xs:\n        total += x\n    return total\n",
@@ -172,14 +172,14 @@ fn wasm_parallel_map_runs_sequentially_in_node() {
         ("simd128", vec!["--cpu", "wasm-simd128"]),
     ] {
         let out = dir.path().join(format!("parallel-{label}.wasm"));
-        let build = snake()
+        let build = octo()
             .args(["build", "--library", "--target", "wasm32-unknown-unknown"])
             .arg(&source)
             .args(&extra)
             .arg("-o")
             .arg(&out)
             .output()
-            .expect("snake wasm build starts");
+            .expect("octo wasm build starts");
         assert!(
             build.status.success() && build.stderr.is_empty(),
             "wasm parallel build {label} failed:\n{}",

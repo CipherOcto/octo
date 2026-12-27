@@ -1,7 +1,7 @@
 [package]
-name = "snake-dev"
+name = "octo-dev"
 version.workspace = true
 edition.workspace = true
 
 [dependencies]
-snake-compiler.workspace = true
+octo-compiler.workspace = true

@@ -523,7 +523,7 @@ impl Checker<'_> {
                 // Scalars copy and `Str` crosses as a borrowed view. C-ABI list
                 // arguments (D036/D095), affine options (Option[Str] D101,
                 // Option[List[...]] D102), and affine `Result[Str, Str]` (D104)
-                // transfer ownership to the bridge (snake's move semantics), so
+                // transfer ownership to the bridge (octo's move semantics), so
                 // the local is moved.
                 let params = self.program.externs[*extern_id as usize].params.clone();
                 for (arg, param_ty) in args.iter().zip(params.iter()) {

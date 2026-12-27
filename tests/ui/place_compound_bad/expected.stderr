@@ -1,21 +1,21 @@
 error[E0004]: operator `+=` is not defined for `Point`
-  --> tests/ui/place_compound_bad/input.snake:28:13
+  --> tests/ui/place_compound_bad/input.octo:28:13
   help: define `def Point.op_iadd(self: mut ref Point, other: ...):` or `def Point.op_add(self: ..., other: ...):` or write `target = target + value`
 error[E0006]: cannot assign to `o`: it is an immutable reference
-  --> tests/ui/place_compound_bad/input.snake:31:5
+  --> tests/ui/place_compound_bad/input.octo:31:5
   help: declare the parameter as `mut ref T`
 error[E0004]: overloaded compound assignment `+=` cannot target a vector lane
-  --> tests/ui/place_compound_bad/input.snake:36:9
+  --> tests/ui/place_compound_bad/input.octo:36:9
   help: bind the lane value to a variable, mutate it, and assign it back
 error[E0004]: compound assignment result `Str` does not match target type `Int`
-  --> tests/ui/place_compound_bad/input.snake:41:9
+  --> tests/ui/place_compound_bad/input.octo:41:9
   help: compound assignment must keep the target type
 error[E0004]: operator `+=` method `BadForward.op_iadd` must take `self` as `mut ref BadForward`
-  --> tests/ui/place_compound_bad/input.snake:55:9
+  --> tests/ui/place_compound_bad/input.octo:55:9
   help: in-place operator methods mutate the target in place
 error[E0004]: operator `+=` method `BadReverse.op_iradd` must take its target as `mut ref`
-  --> tests/ui/place_compound_bad/input.snake:66:9
+  --> tests/ui/place_compound_bad/input.octo:66:9
   help: reverse in-place operator methods mutate the left target through a `mut ref` parameter
 error[E0004]: operator `+=` method `BadReverseArity.op_iradd` must take 2 parameters (self and one target), found 1
-  --> tests/ui/place_compound_bad/input.snake:77:9
+  --> tests/ui/place_compound_bad/input.octo:77:9
   help: define `def BadReverseArity.op_iradd(self: ..., target: mut ref Int):`

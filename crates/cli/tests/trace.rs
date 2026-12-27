@@ -1,6 +1,6 @@
-//! Trace-mode golden tests (`snake trace <file>`).
+//! Trace-mode golden tests (`octo trace <file>`).
 //!
-//! Each `tests/trace/<name>/` contains `input.snake`, `expected.stdout`,
+//! Each `tests/trace/<name>/` contains `input.octo`, `expected.stdout`,
 //! `expected.stderr` (trace events plus any trap line), and `expected.exit`.
 //! Program output stays on stdout; trace events and runtime errors go to
 //! stderr.
@@ -16,10 +16,10 @@ fn repo_root() -> PathBuf {
         .expect("repo root exists")
 }
 
-fn snake() -> Command {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_snake"));
+fn octo() -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_octo"));
     command.current_dir(repo_root());
-    command.env_remove("SNAKE_RUNTIME");
+    command.env_remove("OCTO_RUNTIME");
     command
 }
 
@@ -43,11 +43,11 @@ fn trace_suite_matches_expected_events_and_output() {
 
     for name in names {
         let dir = trace_root.join(&name);
-        let relative = format!("tests/trace/{name}/input.snake");
-        let output = snake()
+        let relative = format!("tests/trace/{name}/input.octo");
+        let output = octo()
             .args(["trace", &relative])
             .output()
-            .expect("snake trace starts");
+            .expect("octo trace starts");
 
         let expected_stdout = fs::read_to_string(dir.join("expected.stdout")).unwrap_or_default();
         let expected_stderr = fs::read_to_string(dir.join("expected.stderr")).unwrap_or_default();

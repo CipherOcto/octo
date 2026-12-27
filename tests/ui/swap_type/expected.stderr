@@ -1,3 +1,3 @@
 error[E0004]: cannot swap values of types `Int` and `Str`
-  --> tests/ui/swap_type/input.snake:4:8
+  --> tests/ui/swap_type/input.octo:4:8
   help: both swap targets must have the same type

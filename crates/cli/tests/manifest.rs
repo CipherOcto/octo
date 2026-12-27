@@ -1,4 +1,4 @@
-//! Minimal `snake.toml` package manifest tests (D033).
+//! Minimal `octo.toml` package manifest tests (D033).
 //!
 //! A manifest supplies `[package] name` and `entry`; when `<file>` is omitted,
 //! `check`/`build`/`run`/`trace`/`test`/`prove`/`emit` use `entry` and
@@ -19,7 +19,7 @@ impl TempDir {
     fn new() -> Self {
         let counter = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
         let path =
-            std::env::temp_dir().join(format!("snake-manifest-{}-{counter}", std::process::id()));
+            std::env::temp_dir().join(format!("octo-manifest-{}-{counter}", std::process::id()));
         fs::create_dir_all(&path).expect("create temp dir");
         Self { path }
     }
@@ -31,16 +31,16 @@ impl Drop for TempDir {
     }
 }
 
-fn snake_in(dir: &Path) -> Command {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_snake"));
+fn octo_in(dir: &Path) -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_octo"));
     command.current_dir(dir);
-    command.env_remove("SNAKE_RUNTIME");
-    command.env("SNAKE_CACHE", "0");
+    command.env_remove("OCTO_RUNTIME");
+    command.env("OCTO_CACHE", "0");
     command
 }
 
 fn run_in(dir: &Path, args: &[&str]) -> Output {
-    snake_in(dir).args(args).output().expect("snake starts")
+    octo_in(dir).args(args).output().expect("octo starts")
 }
 
 fn stdout(output: &Output) -> String {
@@ -52,7 +52,7 @@ fn stderr(output: &Output) -> String {
 }
 
 fn write_manifest(dir: &Path, contents: &str) {
-    fs::write(dir.join("snake.toml"), contents).expect("write manifest");
+    fs::write(dir.join("octo.toml"), contents).expect("write manifest");
 }
 
 #[test]
@@ -61,10 +61,10 @@ fn manifest_entry_drives_all_commands() {
     fs::create_dir_all(dir.path.join("src")).expect("create src dir");
     write_manifest(
         &dir.path,
-        "# demo package\n[package]\nname = \"demo_pkg\" # output name\nentry = \"src/main.snake\"\n",
+        "# demo package\n[package]\nname = \"demo_pkg\" # output name\nentry = \"src/main.octo\"\n",
     );
     fs::write(
-        dir.path.join("src/main.snake"),
+        dir.path.join("src/main.octo"),
         "def main():\n    print(\"from manifest\")\n\ntest \"demo\":\n    assert 1 == 1\n",
     )
     .expect("write source");
@@ -96,8 +96,8 @@ fn manifest_entry_drives_all_commands() {
     assert_eq!(emit.status.code(), Some(0), "stderr: {}", stderr(&emit));
     assert_eq!(stderr(&emit), "");
     let ir = stdout(&emit);
-    assert!(ir.contains("snake_fn_main"), "IR: {ir}");
-    assert!(ir.contains("src/main.snake"), "IR: {ir}");
+    assert!(ir.contains("octo_fn_main"), "IR: {ir}");
+    assert!(ir.contains("src/main.octo"), "IR: {ir}");
 
     let test = run_in(&dir.path, &["test"]);
     assert_eq!(test.status.code(), Some(0), "stderr: {}", stderr(&test));
@@ -126,10 +126,10 @@ fn manifest_name_names_library_and_wasm_default_outputs() {
     let dir = TempDir::new();
     write_manifest(
         &dir.path,
-        "[package]\nname = \"demo_lib\"\nentry = \"lib.snake\"\n",
+        "[package]\nname = \"demo_lib\"\nentry = \"lib.octo\"\n",
     );
     fs::write(
-        dir.path.join("lib.snake"),
+        dir.path.join("lib.octo"),
         "export \"C\" def add_one(x: Int) -> Int:\n    return x + 1\n",
     )
     .expect("write source");
@@ -165,17 +165,17 @@ fn explicit_file_ignores_manifest() {
     let dir = TempDir::new();
     write_manifest(&dir.path, "this is not a valid manifest\n");
     fs::write(
-        dir.path.join("other.snake"),
+        dir.path.join("other.octo"),
         "def main():\n    print(\"explicit\")\n",
     )
     .expect("write source");
 
-    let run = run_in(&dir.path, &["run", "other.snake"]);
+    let run = run_in(&dir.path, &["run", "other.octo"]);
     assert_eq!(run.status.code(), Some(0), "stderr: {}", stderr(&run));
     assert_eq!(stdout(&run), "explicit\n");
     assert_eq!(stderr(&run), "");
 
-    let build = run_in(&dir.path, &["build", "other.snake"]);
+    let build = run_in(&dir.path, &["build", "other.octo"]);
     assert_eq!(build.status.code(), Some(0), "stderr: {}", stderr(&build));
     assert!(dir.path.join("a.out").is_file());
     assert!(!dir.path.join("demo_pkg").exists());
@@ -201,7 +201,7 @@ fn missing_manifest_or_file_is_a_usage_error() {
         let err = stderr(&output);
         assert!(
             err.contains(
-                "requires a source file or a snake.toml with `[package] name` and `entry`"
+                "requires a source file or an octo.toml with `[package] name` and `entry`"
             ),
             "args {args:?}: {err}"
         );
@@ -212,7 +212,7 @@ fn missing_manifest_or_file_is_a_usage_error() {
 fn invalid_manifest_errors_are_line_located() {
     let cases = [
         (
-            "name = \"demo\"\nentry = \"main.snake\"\n",
+            "name = \"demo\"\nentry = \"main.octo\"\n",
             "key `name` appears outside the `[package]` section",
         ),
         (
@@ -220,28 +220,28 @@ fn invalid_manifest_errors_are_line_located() {
             "missing `entry` in `[package]`",
         ),
         (
-            "[package]\nentry = \"main.snake\"\n",
+            "[package]\nentry = \"main.octo\"\n",
             "missing `name` in `[package]`",
         ),
         (
-            "[package]\nname = \"demo\"\nentry = \"main.snake\"\nname = \"other\"\n",
+            "[package]\nname = \"demo\"\nentry = \"main.octo\"\nname = \"other\"\n",
             "duplicate key `name`",
         ),
         (
-            "[package]\nname = \"bad name\"\nentry = \"main.snake\"\n",
+            "[package]\nname = \"bad name\"\nentry = \"main.octo\"\n",
             "`name` must be a non-empty ASCII package name",
         ),
         (
-            "[package]\nname = demo\nentry = \"main.snake\"\n",
+            "[package]\nname = demo\nentry = \"main.octo\"\n",
             "`name` must be a double-quoted string",
         ),
         (
-            "[package]\nname = \"demo\"\nentry = \"main.snake\"\nextra = \"x\"\n",
+            "[package]\nname = \"demo\"\nentry = \"main.octo\"\nextra = \"x\"\n",
             "unknown key `extra`",
         ),
         ("[deps]\nfoo = \"bar\"\n", "unknown section `[deps]`"),
         (
-            "[package]\nname = \"de\\qmo\"\nentry = \"main.snake\"\n",
+            "[package]\nname = \"de\\qmo\"\nentry = \"main.octo\"\n",
             "unsupported escape in `name`",
         ),
         ("[package\n", "unterminated section header"),
@@ -250,7 +250,7 @@ fn invalid_manifest_errors_are_line_located() {
             "unterminated string for `entry`",
         ),
         (
-            "[package]\nname = \"demo\"\nentry = \"main.snake\" trailing\n",
+            "[package]\nname = \"demo\"\nentry = \"main.octo\" trailing\n",
             "unexpected trailing characters after `entry` value",
         ),
     ];
@@ -262,7 +262,7 @@ fn invalid_manifest_errors_are_line_located() {
         assert_eq!(stdout(&output), "");
         let err = stderr(&output);
         assert!(
-            err.starts_with("error: snake.toml:"),
+            err.starts_with("error: octo.toml:"),
             "manifest {contents:?} stderr: {err}"
         );
         assert!(

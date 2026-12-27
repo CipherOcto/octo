@@ -1,4 +1,4 @@
-//! `snake` command-line driver for the M3 prototype.
+//! 🐙 `octo` command-line driver for the M3 prototype.
 
 mod manifest;
 
@@ -6,26 +6,26 @@ use std::path::PathBuf;
 use std::process::{Command, ExitCode};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use snake_compiler::borrow;
-use snake_compiler::driver;
-use snake_compiler::formatter;
-use snake_compiler::interp;
-use snake_compiler::mir::Program;
-use snake_compiler::prove;
-use snake_compiler::target::{CpuProfile, OptLevel, TargetKind, TargetProfile};
-use snake_compiler::{
+use octo_compiler::borrow;
+use octo_compiler::driver;
+use octo_compiler::formatter;
+use octo_compiler::interp;
+use octo_compiler::mir::Program;
+use octo_compiler::prove;
+use octo_compiler::target::{CpuProfile, OptLevel, TargetKind, TargetProfile};
+use octo_compiler::{
     StripChecksMode, code_module_names, compile_to_hir, compile_to_mir, compile_to_mir_stripping,
     emit_library_ll, emit_ll, emit_modules_ll, emit_wasm_library_ll, generate_rust_crate,
 };
 
 const HELP: &str = "\
-snake — Python-ish systems language prototype (M3 + Rust interop)
+octo 🐙 — Python-ish systems language prototype (M3 + Rust interop)
 
 Usage:
-  snake <command> [options]
+  octo <command> [options]
 
 Commands:
-  check <file>              Parse and type-check a .snake file
+  check <file>              Parse and type-check a .octo file
   build <file> [-o <path>] [--strip-checks <mode>] [--opt <level>] [--cpu <profile>]  Compile a native executable (default output: a.out)
   run <file> [--strip-checks <mode>] [--opt <level>] [--cpu <profile>]  Compile and run a native executable
   trace <file>              Run the MIR interpreter; trace events go to stderr
@@ -33,12 +33,12 @@ Commands:
   prove <file>              Report proof-lite verdicts for contracts
   emit <file> --emit=ll [--strip-checks <mode>]  Print LLVM IR text and stop
   fmt [--check] [<file>]    Format a source file in place (canonical style)
-  runtime --host -o <path>  Write the host-compatible snake runtime archive
+  runtime --host -o <path>  Write the host-compatible octo runtime archive
 
 Options:
   -o <path>       Output path for `build` and `runtime`
   --link <library>  Link a static archive or shared library into `build`/`run` (repeatable)
-  --library       With `build`/`emit`: library mode (no main, internal snake symbols,
+  --library       With `build`/`emit`: library mode (no main, internal octo symbols,
                   only explicit `export` functions global; default output lib<stem>.a)
   --rust-crate <dir>  With `build`: emit a native Rust crate (implies `--library`;
                   binds `export \"Rust\"` functions; no `-o`/`--link`)
@@ -64,16 +64,16 @@ Options:
   -h, --help      Show this help
 
 If <file> is omitted, `check`, `build`, `run`, `trace`, `test`, `prove`,
-`emit`, and `fmt` read `name` and `entry` from `snake.toml` in the current
+`emit`, and `fmt` read `name` and `entry` from `octo.toml` in the current
 directory
 (`[package]` section; `name` also names default build outputs).
 
 Environment:
-  SNAKE_CLANG     Clang executable to use (default: clang-19)
-  SNAKE_RUNTIME   Path to libsnake_runtime.a for executable links
-  SNAKE_CACHE     Set to 0 to disable the native executable cache
-  SNAKE_CACHE_DIR Directory for cached executables (default:
-                  $XDG_CACHE_HOME/snake or $HOME/.cache/snake)
+  OCTO_CLANG     Clang executable to use (default: clang-19)
+  OCTO_RUNTIME   Path to libocto_runtime.a for executable links
+  OCTO_CACHE     Set to 0 to disable the native executable cache
+  OCTO_CACHE_DIR Directory for cached executables (default:
+                  $XDG_CACHE_HOME/octo or $HOME/.cache/octo)
 ";
 
 static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
@@ -307,7 +307,7 @@ fn cmd_fmt(args: &[String]) -> ExitCode {
         return ExitCode::SUCCESS;
     }
     if check {
-        eprintln!("error: `{path}` is not formatted; run `snake fmt {path}`");
+        eprintln!("error: `{path}` is not formatted; run `octo fmt {path}`");
         return ExitCode::from(1);
     }
     if let Err(error) = std::fs::write(&path, formatted) {
@@ -444,7 +444,7 @@ fn cmd_test(args: &[String]) -> ExitCode {
         Ok(program) => program,
         Err(code) => return code,
     };
-    let selected: Vec<&snake_compiler::mir::TestDef> = program
+    let selected: Vec<&octo_compiler::mir::TestDef> = program
         .tests
         .iter()
         .filter(|test| filter.is_none_or(|text| test.name.contains(text)))
@@ -685,7 +685,7 @@ fn cmd_build(args: &[String]) -> ExitCode {
     }
     if library && !links.is_empty() {
         eprintln!(
-            "error: `--library` cannot be combined with `--link`; link snake libraries and the host runtime into the Rust host instead"
+            "error: `--library` cannot be combined with `--link`; link octo libraries and the host runtime into the Rust host instead"
         );
         return ExitCode::from(2);
     }
@@ -694,7 +694,7 @@ fn cmd_build(args: &[String]) -> ExitCode {
         None => std::path::Path::new(&path)
             .file_stem()
             .map(|stem| stem.to_string_lossy().into_owned())
-            .unwrap_or_else(|| "snake".to_string()),
+            .unwrap_or_else(|| "octo".to_string()),
     };
     let output = match output {
         Some(output) => output,
@@ -782,7 +782,7 @@ fn build_rust_crate(
         eprintln!("error: {message}");
         return ExitCode::from(1);
     }
-    if let Err(message) = driver::write_host_runtime(&lib_dir.join("libsnake_runtime_host.a")) {
+    if let Err(message) = driver::write_host_runtime(&lib_dir.join("libocto_runtime_host.a")) {
         eprintln!("error: {message}");
         return ExitCode::from(1);
     }
@@ -1032,7 +1032,7 @@ fn single_optional_file_arg<'a>(
 }
 
 /// Resolve an explicit `<file>` or, when omitted, the `entry` from
-/// `snake.toml` in the current directory (D033).
+/// `octo.toml` in the current directory (D033).
 fn resolve_source_file(
     command: &str,
     file: Option<&str>,
@@ -1044,7 +1044,7 @@ fn resolve_source_file(
         Ok(Some(manifest)) => Ok((manifest.entry.clone(), Some(manifest))),
         Ok(None) => {
             eprintln!(
-                "error: `{command}` requires a source file or a snake.toml with `[package] name` and `entry` in the current directory"
+                "error: `{command}` requires a source file or an octo.toml with `[package] name` and `entry` in the current directory"
             );
             Err(ExitCode::from(2))
         }
@@ -1083,5 +1083,5 @@ fn load_and_check_stripping(
 
 fn temp_exe_path() -> PathBuf {
     let counter = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
-    std::env::temp_dir().join(format!("snake-run-{}-{counter}", std::process::id()))
+    std::env::temp_dir().join(format!("octo-run-{}-{counter}", std::process::id()))
 }

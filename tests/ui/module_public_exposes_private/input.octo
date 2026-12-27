@@ -1,0 +1,4 @@
+import "lib/api.octo"
+
+def main():
+    print(1)

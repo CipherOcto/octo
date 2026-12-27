@@ -11,15 +11,15 @@ entries; do not rewrite old ones except to mark `superseded by DNNN`.
 
 ## D001 — Working name and extension — 2026-12-24 — provisional
 
-Kept `snake` as the language/repo name, `.snake` as the file extension, and
-`snake` as the CLI binary. Renaming is still a mechanical change (no
+Kept `octo` as the language/repo name, `.octo` as the file extension, and
+`octo` as the CLI binary. Renaming is still a mechanical change (no
 compatibility promise yet), but nothing in M0 depends on the name.
 
 ## D002 — `print` is a builtin intrinsic — 2026-12-24 — accepted
 
 `print` is resolved by the checker as a compiler builtin, not a prelude
 function. M0 signature: exactly one `Str` argument; the runtime function
-`snake_print(ptr, i64)` writes the bytes followed by a single newline (`\n`) to
+`octo_print(ptr, i64)` writes the bytes followed by a single newline (`\n`) to
 stdout. `print` cannot be redefined by a user function (`E0003`).
 
 Evidence: M0 has no modules or prelude file, so a prelude function would
@@ -31,7 +31,7 @@ Revisit when the minimal prelude arrives in M3.
 Host: Ubuntu 20.04.6, Rust 1.96.0, `/usr/bin/clang-19` 19.1.7.
 
 - The working link command on this host is:
-  `clang-19 -O0 -g <module.ll> <libsnake_runtime.a> -o <output>`.
+  `clang-19 -O0 -g <module.ll> <libocto_runtime.a> -o <output>`.
   No extra link flags or libraries are needed; the runtime's only unresolved
   symbols are libc `write` and `_exit`, resolved by Clang's default libc link.
 - Emitted IR uses `target triple = "x86_64-pc-linux-gnu"`, the host Clang
@@ -48,18 +48,18 @@ Host: Ubuntu 20.04.6, Rust 1.96.0, `/usr/bin/clang-19` 19.1.7.
   `crates/runtime/src/lib.rs` with `rustc` (`--edition=2024`,
   `--crate-type=staticlib`, `-C panic=abort`, `-C opt-level=2`,
   `-C debuginfo=0`, `-C overflow-checks=off`, `-C debug-assertions=off`) into
-  `OUT_DIR`, and `snake-compiler` embeds the archive with `include_bytes!`.
+  `OUT_DIR`, and `octo-compiler` embeds the archive with `include_bytes!`.
   At build/run time the driver writes the archive to a unique temporary file,
-  links, and deletes it. `SNAKE_RUNTIME=<path>` overrides the embedded archive.
-- Why not a Cargo dependency on `snake-runtime`: `cargo test` builds test
+  links, and deletes it. `OCTO_RUNTIME=<path>` overrides the embedded archive.
+- Why not a Cargo dependency on `octo-runtime`: `cargo test` builds test
   dependencies with unwinding and `std`, which conflicts with the runtime's
   `#![no_std]` panic handler (`E0152: duplicate lang item panic_impl` and
   `unwinding panics are not supported without std`). The runtime crate is
-  still a workspace member (`cargo build -p snake-runtime` produces the same
+  still a workspace member (`cargo build -p octo-runtime` produces the same
   staticlib); it sets `test = false`, `doctest = false` because it has no Rust
   test harness and is exercised by native run/build tests instead.
-- `snake` binary is self-contained for linking (except for `clang-19` at run
-  time): `cargo run -p snake-cli -- run ...` works without a prior build of
+- `octo` binary is self-contained for linking (except for `clang-19` at run
+  time): `cargo run -p octo-cli -- run ...` works without a prior build of
   the runtime crate.
 
 ## D004 — Diagnostic format and codes — 2026-12-24 — accepted
@@ -97,16 +97,16 @@ and sorts them by source span, then code.
 Tests are file-based directories under `tests/`; there are no directive
 comments in source files.
 
-- `tests/run/<name>/input.snake` plus `expected.stdout`, `expected.exit`, and
-  optional `expected.stderr`: run with `snake run input.snake` from the repo
+- `tests/run/<name>/input.octo` plus `expected.stdout`, `expected.exit`, and
+  optional `expected.stderr`: run with `octo run input.octo` from the repo
   root, compare stdout, stderr, and exit code.
-- `tests/ui/<name>/input.snake` plus `expected.stderr`: run with
-  `snake check input.snake` from the repo root, expect exit code 1, empty
+- `tests/ui/<name>/input.octo` plus `expected.stderr`: run with
+  `octo check input.octo` from the repo root, expect exit code 1, empty
   stdout, and exact stderr.
-- `tests/ui/<name>/input.snake` plus `expected.ll`: run with
-  `snake emit input.snake --emit=ll`, expect exit 0, empty stderr, and exact
+- `tests/ui/<name>/input.octo` plus `expected.ll`: run with
+  `octo emit input.octo --emit=ll`, expect exit 0, empty stderr, and exact
   stdout. There is no normalization: the IR snapshot is exact, including the
-  fixed `source_filename = "snake"` and `target triple`. A different Clang/LLVM
+  fixed `source_filename = "octo"` and `target triple`. A different Clang/LLVM
   or codegen change that alters text must update the snapshot explicitly.
 
 The M0 harness lives in `crates/cli/tests/m0.rs` and uses only the standard
@@ -121,7 +121,7 @@ library. Unit tests live next to lexer/parser/resolver/IR code.
   `ret void`. Statements after a `return` in the same M0 function are not
   emitted (there are no basic blocks yet, and instructions after a terminator
   are invalid IR).
-- Non-main snake functions are emitted as `@snake_fn_<name>` with `void`
+- Non-main octo functions are emitted as `@octo_fn_<name>` with `void`
   return; `main` is emitted as `@main`.
 - `print` takes one `Str`; the only `Str` expression in M0 is a string literal.
 - Indentation: spaces-only or tabs-only indentation are both accepted; mixing
@@ -134,10 +134,10 @@ library. Unit tests live next to lexer/parser/resolver/IR code.
   other stages are rejected with exit code 2 and are not advertised in
   `--help`. No `--trace`, `--emit=ast|hir|mir`, `fmt`, or other unimplemented
   flags are listed.
-- Environment: `SNAKE_CLANG` selects the Clang executable (checked with
-  `--version`; never falls back to `clang` 10); `SNAKE_RUNTIME` overrides the
+- Environment: `OCTO_CLANG` selects the Clang executable (checked with
+  `--version`; never falls back to `clang` 10); `OCTO_RUNTIME` overrides the
   embedded runtime archive.
-- Runtime failure paths: `snake_abort(ptr, i64)` writes a message to stderr and
+- Runtime failure paths: `octo_abort(ptr, i64)` writes a message to stderr and
   exits 1; M0 generated code declares it but emits no runtime failure path yet
   (bounds/overflow/contracts arrive in later milestones).
 
@@ -183,7 +183,7 @@ library. Unit tests live next to lexer/parser/resolver/IR code.
 
 - The interpreter module (`interp.rs`) consumes the same typed HIR as LLVM
   codegen and enforces the same runtime traps/messages via `trap.rs`.
-- CLI: `snake trace <file>` runs the typed-HIR interpreter. Program stdout goes
+- CLI: `octo trace <file>` runs the typed-HIR interpreter. Program stdout goes
   to stdout; trace events and runtime error lines go to stderr. Exit code is 0
   on success and 1 on trap. The `--trace` flag spelling was not adopted; the
   trace mode is the explicit `trace` subcommand (matching the design layout's
@@ -205,14 +205,14 @@ library. Unit tests live next to lexer/parser/resolver/IR code.
 
 - LLVM value mapping: `Int` -> `i64`, `Bool` -> `i1`, `Str` ->
   `%Str = type { ptr, i64 }`, `None` -> no value. User functions are
-  `@snake_fn_<name>` with their declared LLVM return type; `main` remains
+  `@octo_fn_<name>` with their declared LLVM return type; `main` remains
   `i32 @main`. Parameters and locals are SSA args stored in entry-block
   `alloca`s; loop iteration counters use hidden `%for<loop_id>` allocas.
-- Runtime C ABI added in M1: `snake_print_int(i64)`,
-  `snake_print_bool(i8)` (IR zero-extends `i1` to `i8`, nonzero = true),
-  `snake_str_concat(ptr, i64, ptr, i64) -> ptr`,
-  `snake_str_eq(ptr, i64, ptr, i64) -> i8` (1 equal, 0 unequal; IR compares
-  against 0). `snake_print(ptr, i64)` remains the `Str` print.
+- Runtime C ABI added in M1: `octo_print_int(i64)`,
+  `octo_print_bool(i8)` (IR zero-extends `i1` to `i8`, nonzero = true),
+  `octo_str_concat(ptr, i64, ptr, i64) -> ptr`,
+  `octo_str_eq(ptr, i64, ptr, i64) -> i8` (1 equal, 0 unequal; IR compares
+  against 0). `octo_print(ptr, i64)` remains the `Str` print.
 - String concatenation allocates with libc `malloc` (IR computes the total
   length and inserts it into the `%Str` value; runtime returns the byte
   pointer). M1 intentionally does not free these allocations; deterministic
@@ -226,7 +226,7 @@ library. Unit tests live next to lexer/parser/resolver/IR code.
   `integer overflow in \`+\``, `integer overflow in \`-\``,
   `integer overflow in \`*\``, `integer overflow in unary \`-\``,
   `division by zero`, `remainder by zero`, `integer overflow in \`/\``,
-  `integer overflow in \`%\``. Native `snake_abort` adds a newline and exits 1;
+  `integer overflow in \`%\``. Native `octo_abort` adds a newline and exits 1;
   the interpreter produces the same line and exit status.
 
 ## D010 — M1 diagnostics, oracle/trace tests, and IR snapshots — 2026-12-24 — accepted
@@ -234,16 +234,16 @@ library. Unit tests live next to lexer/parser/resolver/IR code.
 - `E0005` (control-flow placement) is added to the stable code list in D004;
   type errors remain `E0004` with spans at the offending operator/operand/name
   or function name.
-- Oracle tests: `tests/oracle/<name>/` has `input.snake`, `expected.stdout`,
+- Oracle tests: `tests/oracle/<name>/` has `input.octo`, `expected.stdout`,
   `expected.exit`, optional `expected.stderr`. `crates/cli/tests/oracle.rs`
-  compiles once to HIR, runs `interp::run`, and runs native `snake run` from
+  compiles once to HIR, runs `interp::run`, and runs native `octo run` from
   the repo root; both must match the expected stdout/stderr/exit exactly (so
   trap description and `path:line:col` must agree). M1 cases: `fib`,
   `fizzbuzz`, `control_flow`, `overflow_add`, `div_zero`, `div_overflow`,
   `neg_overflow`.
-- Trace tests: `tests/trace/<name>/` has `input.snake`, `expected.stdout`,
+- Trace tests: `tests/trace/<name>/` has `input.octo`, `expected.stdout`,
   `expected.stderr`, `expected.exit`; `crates/cli/tests/trace.rs` runs
-  `snake trace` and compares all three exactly. M1 cases: `basic`, `trap`.
+  `octo trace` and compares all three exactly. M1 cases: `basic`, `trap`.
   Trace events and traps share stderr, with traps last.
 - UI tests add `type_error` (E0004 span) and `ir_arith` (exact LLVM snapshot
   showing overflow intrinsic blocks and `if` control flow). IR snapshots are
@@ -330,20 +330,20 @@ library. Unit tests live next to lexer/parser/resolver/IR code.
 - **Representation and runtime:** `Str` is `%T.Str = { ptr, i64, i1 }`; the
   `i1` flag marks whether the buffer is owned. String literals are static
   with `owned = false`; concatenation and `.clone()` allocate through
-  `snake_alloc` (via `snake_str_concat`/`snake_str_clone`) with
-  `owned = true`. `List[T]` is `{ ptr, i64 }` over a `snake_alloc` buffer,
-  including zero-length lists, freed by `snake_free`. Structs are LLVM
+  `octo_alloc` (via `octo_str_concat`/`octo_str_clone`) with
+  `owned = true`. `List[T]` is `{ ptr, i64 }` over a `octo_alloc` buffer,
+  including zero-length lists, freed by `octo_free`. Structs are LLVM
   aggregates; enums are `{ i64 tag, payload0, ... }` with one identified
   payload struct per variant and no heap payload. Drop/clone recursively
   release/copy `Str`, list buffers, and aggregate fields; there are no
   user-defined destructors.
-- **Runtime ABI/checks:** added `snake_alloc(i64) -> ptr`,
-  `snake_free(ptr)`, `snake_str_clone(ptr, i64) -> ptr`, and
-  `snake_runtime_finish()`. The runtime tracks live allocations with an
-  atomic counter (`snake_str_concat` is tracked too), ignores null frees,
+- **Runtime ABI/checks:** added `octo_alloc(i64) -> ptr`,
+  `octo_free(ptr)`, `octo_str_clone(ptr, i64) -> ptr`, and
+  `octo_runtime_finish()`. The runtime tracks live allocations with an
+  atomic counter (`octo_str_concat` is tracked too), ignores null frees,
   and aborts on negative allocation size, double free, or any leak reported
-  by `snake_runtime_finish` after the user `main` returns normally
-  (`snake runtime: memory leak detected`). List indexing traps with
+  by `octo_runtime_finish` after the user `main` returns normally
+  (`octo runtime: memory leak detected`). List indexing traps with
   `IndexOutOfBounds` (`list index out of bounds`) when the span covers the `[`
   token and the index is `< 0` or `>= len`; native and interpreter use the
   shared trap formatter. Traps abort before the leak check runs.
@@ -363,12 +363,12 @@ library. Unit tests live next to lexer/parser/resolver/IR code.
 - **LLVM IR:** type definitions use `%T.Str`, `%T.L_<key>` for lists,
   `%T.S_<name>` for structs, `%T.E_<name>` plus `%T.P_<key>_<variant>` for
   enums/Option/Result. Each non-Copy type gets generated
-  `@snake_drop_<key>`/`@snake_clone_<key>` helpers. Drop flags are hidden
+  `@octo_drop_<key>`/`@octo_clone_<key>` helpers. Drop flags are hidden
   `%d<id>` i1 allocas; loop counters are `%fl<loop_id>` allocas for both
-  range and list loops. User functions stay `@snake_fn_<name>`; `@main`
-  calls the user main body, then `@snake_runtime_finish`, and returns 0.
+  range and list loops. User functions stay `@octo_fn_<name>`; `@main`
+  calls the user main body, then `@octo_runtime_finish`, and returns 0.
   Bounds checks compare against list length and branch to a source-located
-  `snake_abort` trap block.
+  `octo_abort` trap block.
 - **Trace:** hidden compiler/pattern temps are excluded from trace `locals`
   and `assign` events, preserving the M1 `basic`/`trap` goldens. New M2
   values render as `Point(1, 2)`, `[1, 2]`, `Some(7)`, `None`, `Ok(1)`,
@@ -380,7 +380,7 @@ library. Unit tests live next to lexer/parser/resolver/IR code.
   `ownership_move`, `ownership_borrow`, `ownership_move_field`,
   `match_non_exhaustive` (diagnostic goldens) and `ir_m2` (IR snapshot);
   `ir_hello`/`ir_arith` snapshots were deliberately updated for the M2
-  module header, `@snake_fn_main` wrapper, and temporaries. New oracle cases:
+  module header, `@octo_fn_main` wrapper, and temporaries. New oracle cases:
   `m2_data`, `m2_drops`, `m2_bounds`; new trace case: `move`. Heap cases
   exit 0 under the runtime leak counter, satisfying the M2 leak-free
   criterion without valgrind/ASan. No performance timings were recorded.
@@ -407,13 +407,13 @@ library. Unit tests live next to lexer/parser/resolver/IR code.
   output.
 - **Assertions/tests:** `assert expr` is a statement (`Bool` required).
   Top-level `test "name":` blocks resolve to hidden synthetic functions
-  `__snake_test_N` appended after user functions; duplicate test names are
+  `__octo_test_N` appended after user functions; duplicate test names are
   `E0003`. Tests are not callable from user code. A program with tests and no
   `main` gets a synthetic empty `main`, relaxing the M1 missing-`main` error
   only for test-bearing files.
-- **Imports/prelude:** `import "relative/path.snake"` loads files relative to
+- **Imports/prelude:** `import "relative/path.octo"` loads files relative to
   the importing source path; `import prelude` loads the compiler-embedded
-  prelude written in snake (`min`, `max`, `abs`, source name `<prelude>`).
+  prelude written in octo (`min`, `max`, `abs`, source name `<prelude>`).
   Imported declarations merge into one flat namespace in deterministic order
   (root declarations first, then imports depth-first in declaration order);
   repeated normalized paths are loaded once. Missing files, empty/absolute
@@ -457,10 +457,10 @@ library. Unit tests live next to lexer/parser/resolver/IR code.
   execution in the fragment makes the clause false; `failed` means the solver
   found a satisfying counterexample model under the path/`requires`
   assumptions.
-- **CLI:** `snake prove <file>` prints one line per `ensures` clause
+- **CLI:** `octo prove <file>` prints one line per `ensures` clause
   `<function>: ensures `<text>`: <proved|failed|unknown>` plus
   `summary: N proved, N failed, N unknown`; exit 0 for proved/unknown only,
-  exit 1 if any `failed`, stderr empty on valid programs. `snake test <file>`
+  exit 1 if any `failed`, stderr empty on valid programs. `octo test <file>`
   runs declared test blocks in order on the MIR interpreter, prints
   `test <name> ... ok` or `test <name> ... FAILED: <runtime message>` plus
   `N tests, P passed, F failed`, discards test stdout, exits 1 on failure, and
@@ -489,21 +489,21 @@ library. Unit tests live next to lexer/parser/resolver/IR code.
 
 ## D016 — Rust interop boundary: stable C ABI only — 2026-12-25 — accepted
 
-- The first Rust integration slice is deliberately **snake calling Rust**
+- The first Rust integration slice is deliberately **octo calling Rust**
   through a stable C ABI. Rust's `#[repr(Rust)]` layout and `extern "Rust"`
   calling convention are not stable ABI promises, so they are not used across
   the boundary. Rust code exposes C-ABI wrappers with
-  `#[unsafe(no_mangle)] pub extern "C" fn ...`; snake declarations name those
+  `#[unsafe(no_mangle)] pub extern "C" fn ...`; octo declarations name those
   symbols verbatim.
 - No unwinding or exceptions cross the boundary. Rust bridges are built with
-  `panic = "abort"` (and must not unwind across `extern "C"`); snake traps abort
+  `panic = "abort"` (and must not unwind across `extern "C"`); octo traps abort
   as before. Calls are synchronous on the generated program's main thread; no
   callbacks, threads, longjmp, or foreign error objects are part of this slice.
 - Inspiration from the sibling Rust tree: stable `repr(C)`/`extern "C"` and
   the `CString`/`CStr` C-ABI string caveats informed the separate borrowed and
   owned string rules. `rustc_public` was not used or vendored; no Rust source
   was copied.
-- Reverse direction (Rust calling exported snake functions) is deferred, as
+- Reverse direction (Rust calling exported octo functions) is deferred, as
   are fallible `Result`/status conventions, callbacks, and thread integration.
   This is a recorded scope boundary, not an implemented feature.
 
@@ -517,47 +517,47 @@ library. Unit tests live next to lexer/parser/resolver/IR code.
 - New diagnostic code `E0009` (extern/FFI error), appended to D004, covers an
   unsupported ABI, a reference parameter, or an unsupported ABI type. `main`
   cannot be declared extern, and extern names may not use the reserved
-  `snake_` prefix (which would collide with runtime symbols).
+  `octo_` prefix (which would collide with runtime symbols).
 - Supported value mapping:
   - `Int` <-> `int64_t` / LLVM `i64`;
   - `Bool` <-> C `bool` / LLVM `i1 zeroext` (both parameters and return);
   - `Str` parameter <-> borrowed `{ptr, len}` view (`%T.CStr`), no ownership
-    transfer and no move of the snake owner; the caller keeps its value and
+    transfer and no move of the octo owner; the caller keeps its value and
     drops it normally;
   - `Str` return <-> owned `{ptr, len}` view (`%T.CStr`), converted to
-    `%T.Str { ptr, len, owned = true }` so snake releases it with `snake_free`;
-    the Rust bridge must allocate that buffer through `snake_alloc`;
+    `%T.Str { ptr, len, owned = true }` so octo releases it with `octo_free`;
+    the Rust bridge must allocate that buffer through `octo_alloc`;
   - omitted/`None` return <-> `void`.
   `List[T]`, structs, enums, `Option`, `Result`, and `ref`/`mut ref`
   parameters are rejected with `E0009` in this slice. `Bool` uses the measured
   Rust `extern "C"` `zeroext i1` signature; `Int`/`Bool` arguments are copies.
 - Extern declarations have no bodies, contracts, or proof obligations.
   Calls to externs are out of the proof-lite fragment and therefore make
-  affected clauses `unknown`; runtime checks in snake remain unchanged and
+  affected clauses `unknown`; runtime checks in octo remain unchanged and
   are never stripped. Runtime failures inside Rust are the bridge's own
-  concern; only snake's own traps/leaks are reported in snake's format.
+  concern; only octo's own traps/leaks are reported in octo's format.
 
 ## D018 — Linking model: `--link` and Rust library kind — 2026-12-25 — accepted, measured
 
-- `snake build <file> -o <out> --link <library>` and
-  `snake run <file> --link <library>` (repeatable, also accepted before/after
-  the source file) pass libraries to Clang. Link order is: emitted snake
-  object, user libraries in argument order, then the snake runtime archive, so
-  a bridge may call `snake_alloc`/`snake_free`/`snake_abort`. Link paths are
+- `octo build <file> -o <out> --link <library>` and
+  `octo run <file> --link <library>` (repeatable, also accepted before/after
+  the source file) pass libraries to Clang. Link order is: emitted octo
+  object, user libraries in argument order, then the octo runtime archive, so
+  a bridge may call `octo_alloc`/`octo_free`/`octo_abort`. Link paths are
   validated and canonicalized before invocation; missing paths fail with a
   clear error before Clang runs.
 - A shared library (`.so`, the primary recipe for Rust crates using `std`) is
   linked with `-Wl,--export-dynamic` and an rpath for its directory, so the
-  library can resolve snake runtime symbols and the built executable works
+  library can resolve octo runtime symbols and the built executable works
   from another working directory. Measured on this host: a Rust 1.96.0
   `cdylib` built from `examples/rust_bridge/src/lib.rs` with
   `panic = "abort"` links, runs `rs_add`/`rs_is_even`/`rs_not`/`rs_greet`/
-  `rs_len`, returns `Str` buffers through `snake_alloc`, and exits 0 under the
+  `rs_len`, returns `Str` buffers through `octo_alloc`, and exits 0 under the
   runtime leak counter.
 - A normal Rust `staticlib` that includes `std` is **not** a supported recipe
   in this slice: measured attempts with `rustc --crate-type=staticlib
   -C panic=abort` produced duplicate `rust_begin_unwind` and
-  `rust_eh_personality` definitions against the snake runtime and unresolved
+  `rust_eh_personality` definitions against the octo runtime and unresolved
   `pthread_*`/`dlsym` symbols. Static archives are still accepted by
   `--link` for self-contained/`#![no_std]` bridges; that path is not exercised
   by the current test suite.
@@ -573,10 +573,10 @@ library. Unit tests live next to lexer/parser/resolver/IR code.
   and then fails with
   ``<source>:<line>:<col>: runtime error: external function `<name>` cannot be
   called by the interpreter; use native execution``, using the extern
-  declaration's name span. `snake trace` and `snake test` therefore report the
+  declaration's name span. `octo trace` and `octo test` therefore report the
   boundary explicitly; they do not invent fake return values or execute a
   second Rust path.
-- `snake check` accepts valid extern declarations silently; `snake emit
+- `octo check` accepts valid extern declarations silently; `octo emit
   --emit=ll` prints `%T.CStr` plus declarations only when externs are present,
   preserving every pre-existing IR snapshot. A new exact snapshot
   `tests/ui/ir_extern` covers `Int`/`Bool`/`Str` declarations and calls; the
@@ -592,18 +592,18 @@ library. Unit tests live next to lexer/parser/resolver/IR code.
 
 - Committed example: `examples/rust_bridge/` is a standalone Cargo package
   (not a workspace member) with `crate-type = ["cdylib"]`, `panic = "abort"`,
-  and a small `SnakeStr`/`snake_alloc` shim; `examples/rust_interop.snake`
+  and a small `OctoStr`/`octo_alloc` shim; `examples/rust_interop.octo`
   declares and calls it. The documented workflow is
   `cargo build --release --manifest-path examples/rust_bridge/Cargo.toml` then
-  `snake run examples/rust_interop.snake --link
-  examples/rust_bridge/target/release/libsnake_bridge.so`. The test harness
+  `octo run examples/rust_interop.octo --link
+  examples/rust_bridge/target/release/libocto_bridge.so`. The test harness
   compiles the same `src/lib.rs` directly with `rustc` to avoid a nested Cargo
   target/lockfile dependency during `cargo test`, and the Cargo build was
   also verified manually with an isolated target directory.
 - Deferred, explicitly not implemented: a published/first-party Rust support
-  crate for the ABI shim, automatic Cargo invocation or `snake.toml` library
+  crate for the ABI shim, automatic Cargo invocation or `octo.toml` library
   discovery, generated wrapper/bridge code, `List[T]`/struct/enum ABI
-  mappings, fallible result/error conventions, reverse Rust->snake exports,
+  mappings, fallible result/error conventions, reverse Rust->octo exports,
   callbacks, and thread/async crossing. Any future extension must preserve the
   stable-C-ABI rule and record its ownership/lifetime contract in a
   superseding decision plus tests.
@@ -618,141 +618,141 @@ library. Unit tests live next to lexer/parser/resolver/IR code.
   remain 4. `cargo fmt --all -- --check` is clean. No performance timings are
   recorded.
 
-## D021 — Rust -> snake exports: surface syntax, C ABI, and ownership — 2026-12-25 — accepted
+## D021 — Rust -> octo exports: surface syntax, C ABI, and ownership — 2026-12-25 — accepted
 
-- Surface syntax is `export "C" def name(params) -> Type:` with a normal snake
+- Surface syntax is `export "C" def name(params) -> Type:` with a normal octo
   body. Only `"C"` is accepted; `export "C"` is a top-level item. `E0009`
   (D004/D017) covers an unsupported export ABI, `main` as an export, and any
-  export name beginning with `snake_` (reserved for runtime symbols). Export
+  export name beginning with `octo_` (reserved for runtime symbols). Export
   functions share the single top-level namespace with ordinary functions,
   structs, and enums; duplicate names remain `E0003`.
 - Supported export ABI types are the same as D017: `Int` <-> `i64`, `Bool`
   <-> `zeroext i1`, `Str` <-> `%T.CStr = { ptr, i64 }`, and no/`None` return
   <-> `void`. Reference parameters (`ref`/`mut ref`) and `List`, structs,
   enums, `Option`, and `Result` are rejected with `E0009`. Exports have no
-  separate contract or proof rule; their bodies are ordinary snake functions
+  separate contract or proof rule; their bodies are ordinary octo functions
   whose runtime checks and traps remain in force.
 - Ownership contract:
   - A `Str` export parameter is a borrowed `{ptr, len}` view. The wrapper
-    builds a non-owned snake `%T.Str` (`owned = false`), so snake never frees
+    builds a non-owned octo `%T.Str` (`owned = false`), so octo never frees
     the Rust caller's buffer; the view is valid only for the call.
   - A `Str` export return is always caller-owned and allocated through the
-    snake runtime. The wrapper returns an already-owned snake `Str` buffer
+    octo runtime. The wrapper returns an already-owned octo `Str` buffer
     directly and clones a non-owned one (for example a string literal) with
-    `snake_str_clone` first. The Rust host must release every returned buffer
-    with `snake_free`; buffers are never static literals from the host's point
-    of view. `snake_runtime_finish` can be called after freeing all returns to
-    check for snake leaks.
+    `octo_str_clone` first. The Rust host must release every returned buffer
+    with `octo_free`; buffers are never static literals from the host's point
+    of view. `octo_runtime_finish` can be called after freeing all returns to
+    check for octo leaks.
   - `Int` and `Bool` are copied values; host buffers never cross.
 - Files that contain exports but no `main` receive the same hidden empty
   `main` as test-only files, so `check`/`emit` work; library artifacts omit
   `@main` entirely (D022). Exported symbols use the function name verbatim as
   a raw linker symbol; names must not collide with host/libc symbols (only
-  `main` and `snake_`-prefixed names are reserved by the compiler).
+  `main` and `octo_`-prefixed names are reserved by the compiler).
 - A normal executable build of a file with `export "C"` functions still
   defines `@main` and emits the export wrappers alongside it; unused symbolic
   warnings from Clang do not fail the build.
 
 ## D022 — Symbol-clash avoidance: internal linkage, static archives, one host runtime — 2026-12-25 — accepted, measured
 
-Problem: Rust -> snake calls need snake code linked into a Rust `std` host,
-possibly with several snake libraries. Three symbol families would otherwise
-collide: (a) snake's internal `@snake_fn_<name>`, drop/clone, string, and trap
-symbols across libraries; (b) the full snake runtime's panic handler and
+Problem: Rust -> octo calls need octo code linked into a Rust `std` host,
+possibly with several octo libraries. Three symbol families would otherwise
+collide: (a) octo's internal `@octo_fn_<name>`, drop/clone, string, and trap
+symbols across libraries; (b) the full octo runtime's panic handler and
 `rust_eh_personality` shim against Rust's own `std`/`core` runtime; and (c)
-duplicate copies of `snake_*` runtime symbols if each library bundled a
+duplicate copies of `octo_*` runtime symbols if each library bundled a
 runtime.
 
 Solution implemented in the driver/compiler:
 
 - **Library mode IR** (`llvm_ir::Mode::Library`, `emit_library`): no `@main`;
-  every snake function (`@snake_fn_*`) and generated `@snake_drop_*`/
-  `@snake_clone_*` helper is emitted with LLVM `internal` linkage; string and
+  every octo function (`@octo_fn_*`) and generated `@octo_drop_*`/
+  `@octo_clone_*` helper is emitted with LLVM `internal` linkage; string and
   trap constants remain `private`; only explicit `export "C"` wrappers keep
   default external linkage. Exported wrappers call the internal function and
-  are the entire public snake symbol surface (plus the runtime C ABI).
-- **Library artifact**: `snake build --library` compiles library-mode IR with
+  are the entire public octo symbol surface (plus the runtime C ABI).
+- **Library artifact**: `octo build --library` compiles library-mode IR with
   `clang-19 -O0 -g -fPIC -c` and archives it with `ar rcs`. The archive holds
-  only the snake object (deterministic member name `snake.o`; no runtime
+  only the octo object (deterministic member name `octo.o`; no runtime
   objects bundled), so each library can be linked with others and with one
   runtime copy. The build uses a unique temporary directory and copies the
   final archive to the requested output, which also works across filesystems.
 - **Host-compatible runtime**: `crates/runtime/src/runtime_core.rs` holds the
-  shared `#![no_std]` `snake_*` implementation. `lib.rs` wraps it with the
-  panic handler and `rust_eh_personality` shim for snake executables and
-  snake->Rust `cdylib` bridges. `host.rs` exposes the same `snake_*` C ABI
+  shared `#![no_std]` `octo_*` implementation. `lib.rs` wraps it with the
+  panic handler and `rust_eh_personality` shim for octo executables and
+  octo->Rust `cdylib` bridges. `host.rs` exposes the same `octo_*` C ABI
   without those two symbols; `build.rs` compiles it with
   `rustc --crate-type=rlib --emit=obj` and archives it as
-  `libsnake_runtime_host.a`, embedded in the compiler. `snake runtime --host
-  -o <path>` writes that archive. A Rust `std` host links its snake library
+  `libocto_runtime_host.a`, embedded in the compiler. `octo runtime --host
+  -o <path>` writes that archive. A Rust `std` host links its octo library
   archives first and the host runtime archive last, exactly once:
-  `rustc host.rs -L native=<dir> -l static=<lib> ... -l static=snake_runtime_host`.
+  `rustc host.rs -L native=<dir> -l static=<lib> ... -l static=octo_runtime_host`.
   The host's own `std` supplies `rust_begin_unwind`/`rust_eh_personality`.
 - **Measured on this host (2026-12-25):** `nm -g --defined-only
-  libsnake_runtime_host.a` lists only `snake_abort`, `snake_alloc`,
-  `snake_free`, `snake_print`, `snake_print_bool`, `snake_print_int`,
-  `snake_runtime_finish`, `snake_str_clone`, `snake_str_concat`, and
-  `snake_str_eq` — no `rust_begin_unwind` or `rust_eh_personality`. The full
-  `libsnake_runtime.a` still defines `rust_eh_personality` for standalone
-  snake executables. Two snake libraries that both define an internal
+  libocto_runtime_host.a` lists only `octo_abort`, `octo_alloc`,
+  `octo_free`, `octo_print`, `octo_print_bool`, `octo_print_int`,
+  `octo_runtime_finish`, `octo_str_clone`, `octo_str_concat`, and
+  `octo_str_eq` — no `rust_begin_unwind` or `rust_eh_personality`. The full
+  `libocto_runtime.a` still defines `rust_eh_personality` for standalone
+  octo executables. Two octo libraries that both define an internal
   `helper`, both use `Str` drop/clone helpers and string literals, and both
   export distinct C functions link into one Rust `std` host without duplicate
   symbols; the host passes under both the default unwinding profile and
-  `-C panic=abort`, runs to exit 0, and `snake_runtime_finish` succeeds after
-  the host frees returned strings. A scratched host that skipped `snake_free`
-  aborted with `snake runtime: memory leak detected`, confirming one shared
+  `-C panic=abort`, runs to exit 0, and `octo_runtime_finish` succeeds after
+  the host frees returned strings. A scratched host that skipped `octo_free`
+  aborted with `octo runtime: memory leak detected`, confirming one shared
   runtime leak counter across libraries. `nm -g --defined-only` on a library
   archive shows only its explicit export wrappers.
 - Rejected alternatives: bundling the full runtime in each library duplicates
-  `snake_*` and collides with Rust `std`; embedding the no-panic-handler
-  runtime into every library still duplicates `snake_*` across libraries and
-  breaks the single leak counter; exporting snake internals with unique
+  `octo_*` and collides with Rust `std`; embedding the no-panic-handler
+  runtime into every library still duplicates `octo_*` across libraries and
+  breaks the single leak counter; exporting octo internals with unique
   per-library prefixes would hide collisions but leave dead global symbols and
-  complicate host linking; compiling snake libraries as shared objects was
+  complicate host linking; compiling octo libraries as shared objects was
   unnecessary for the static-archive host recipe and adds runtime interposition
   questions. The archive + internal-linkage + one host runtime design is the
   smallest auditable option.
 
 ## D023 — Library CLI and driver surface — 2026-12-25 — accepted
 
-- `snake build <file> --library [-o <path>]` emits library-mode IR and writes
+- `octo build <file> --library [-o <path>]` emits library-mode IR and writes
   a static archive. Default output is `lib<stem>.a` in the current directory.
   `--library` cannot be combined with `--link` (usage error exit 2): the Rust
-  host links snake archives and the host runtime, not the snake build.
-- `snake emit <file> --emit=ll --library` prints the exact library-mode IR for
+  host links octo archives and the host runtime, not the octo build.
+- `octo emit <file> --emit=ll --library` prints the exact library-mode IR for
   inspection and snapshot tests. Without `--library`, `emit` keeps the
   executable IR shape (including `@main`).
-- `snake runtime --host -o <path>` writes the embedded host-compatible runtime
+- `octo runtime --host -o <path>` writes the embedded host-compatible runtime
   archive. `--host` and `-o` are required; missing/duplicate options are usage
   errors (exit 2). No other runtime artifact is advertised.
 - `--help` lists `--library` and `runtime --host`; `--library` is not accepted
   by `check`, `run`, `trace`, `test`, or `prove`. The driver resolves Clang as
-  before (`SNAKE_CLANG`, then `clang-19`), uses `ar` (or `$AR`) for archives,
+  before (`OCTO_CLANG`, then `clang-19`), uses `ar` (or `$AR`) for archives,
   and reports missing output directories and tool failures clearly. No Cargo
   invocation or manifest discovery is added (still D020-deferred).
 
 ## D024 — Reverse-interop tests, examples, and measured verification — 2026-12-25 — accepted, measured
 
 - Fixtures/examples:
-  - `examples/rust_library.snake` exports `example_add`, `example_not`,
+  - `examples/rust_library.octo` exports `example_add`, `example_not`,
     `example_greet`, and `example_literal`, with an internal `helper`.
   - `examples/rust_host.rs` is a standalone Rust `std` host with the
-    `SnakeStr` shim, borrowed-parameter/owned-return rules, `snake_free`, and
-    `snake_runtime_finish`; its build/link recipe is documented in the file and
+    `OctoStr` shim, borrowed-parameter/owned-return rules, `octo_free`, and
+    `octo_runtime_finish`; its build/link recipe is documented in the file and
     README and was verified manually on this host (`rust host: ok`, exit 0).
-  - `tests/rust_to_snake/{a.snake,b.snake,host.rs,expected.stdout}` exercise
+  - `tests/rust_to_octo/{a.octo,b.octo,host.rs,expected.stdout}` exercise
     two libraries with colliding internal names, exported `Int`/`Bool`/`Str`
     (including literal and concatenated returns), leak checking, and default
     `--library` output naming.
-  - `tests/rust_to_snake/expected.ll` is the exact library-mode IR snapshot
-    for `a.snake` (internal linkage, no `@main`, export wrappers with borrowed
+  - `tests/rust_to_octo/expected.ll` is the exact library-mode IR snapshot
+    for `a.octo` (internal linkage, no `@main`, export wrappers with borrowed
     param / owned-return conversion).
   - UI diagnostics: `tests/ui/export_abi` (unsupported export ABI),
-    `tests/ui/export_reserved` (`main` and `snake_` prefix),
+    `tests/ui/export_reserved` (`main` and `octo_` prefix),
     `tests/ui/export_types` (ref parameter, unsupported param/return types).
   - Unit tests in `parser.rs`/`resolve.rs` cover export parsing, export-only
     synthetic main, and invalid export diagnostics.
-  - `crates/cli/tests/rust_to_snake.rs` covers native Rust-host linking under
+  - `crates/cli/tests/rust_to_octo.rs` covers native Rust-host linking under
     unwind and abort profiles, archive member naming, the library IR snapshot,
     and `--library`/`runtime` usage errors. `m0.rs` help expectations now list
     `--library` and `runtime --host`.
@@ -762,59 +762,59 @@ Solution implemented in the driver/compiler:
   types are the same three as D017; no struct/enum/list mapping exists.
 - Measured test/fixture counts on this host (2026-12-25): `cargo test
   --workspace` passes 41 compiler unit tests, 3 `interop.rs` tests, 2
-  `rust_to_snake.rs` tests, 7 `m0.rs` tests, 1 oracle suite (16 cases), 1
+  `rust_to_octo.rs` tests, 7 `m0.rs` tests, 1 oracle suite (16 cases), 1
   trace suite (4 cases), 1 prove suite (6 cases), and 1 test-runner suite
   (2 cases); UI cases are 20, run cases remain 4, native interop goldens are
-  1 (snake->Rust) plus the Rust->snake host/IR fixtures. `cargo fmt --all --
+  1 (octo->Rust) plus the Rust->octo host/IR fixtures. `cargo fmt --all --
   --check` is clean. No performance timings are recorded.
 
-## D025 — snake -> Rust dynamic export surface and multi-cdylib hygiene — 2026-12-25 — accepted, measured
+## D025 — octo -> Rust dynamic export surface and multi-cdylib hygiene — 2026-12-25 — accepted, measured
 
-- Audit of the snake -> Rust direction found that `--export-dynamic` alone
-  makes the snake executable export every global symbol into its dynamic
-  symbol table: snake internals (`snake_fn_*`, `snake_drop_*`,
-  `snake_clone_*`), `rust_eh_personality`, and many Rust `core` monomorphized
+- Audit of the octo -> Rust direction found that `--export-dynamic` alone
+  makes the octo executable export every global symbol into its dynamic
+  symbol table: octo internals (`octo_fn_*`, `octo_drop_*`,
+  `octo_clone_*`), `rust_eh_personality`, and many Rust `core` monomorphized
   symbols. Current Rust `cdylib` libraries keep their internal Rust symbols
   local/hidden, so the existing bridge did not crash, but the executable's
   process-wide surface was unnecessarily large and could interpose on future
   shared libraries or host symbols.
 - Fix: when any `.so` is linked, the driver still passes `--export-dynamic`
   but also generates a temporary GNU ld version script listing exactly the ten
-  runtime C ABI symbols (`snake_print`, `snake_print_int`, `snake_print_bool`,
-  `snake_str_concat`, `snake_str_eq`, `snake_str_clone`, `snake_alloc`,
-  `snake_free`, `snake_abort`, `snake_runtime_finish`) as `global` and marks
+  runtime C ABI symbols (`octo_print`, `octo_print_int`, `octo_print_bool`,
+  `octo_str_concat`, `octo_str_eq`, `octo_str_clone`, `octo_alloc`,
+  `octo_free`, `octo_abort`, `octo_runtime_finish`) as `global` and marks
   everything else `local: *`. The list is the constant
   `RUNTIME_EXPORT_SYMBOLS` in `driver.rs`, kept in sync with
   `runtime_core.rs` and the LLVM declarations. The version script is written
   to a temporary file and removed after the link, like the `.ll` and runtime
   archive.
 - Measured on this host (2026-12-25): after linking
-  `tests/interop/input.snake` with the Rust bridge, `nm -D --defined-only`
-  on the executable lists only those ten runtime symbols — no snake
+  `tests/interop/input.octo` with the Rust bridge, `nm -D --defined-only`
+  on the executable lists only those ten runtime symbols — no octo
   internals, no `rust_eh_personality`, no `rust_begin_unwind`, and no `core`
   symbols. The executable still runs the existing bridge fixture with
   unchanged output. Two Rust `cdylib` bridges with distinct export names but
-  intentionally identical private helper/type names both link into one snake
+  intentionally identical private helper/type names both link into one octo
   executable and produce the expected output under
   `tests/interop/two_bridges/`.
 - Tests: `crates/cli/tests/interop.rs` gains two tests (exact executable
   dynamic export set; two-cdylib linking) plus the fixture
   `tests/interop/second_bridge.rs` and `tests/interop/two_bridges/`. Measured
-  suite counts become 5 `interop.rs` tests, 2 `rust_to_snake.rs` tests, 41
+  suite counts become 5 `interop.rs` tests, 2 `rust_to_octo.rs` tests, 41
   compiler unit tests, 7 `m0.rs` tests, 1 oracle suite (16 cases), 1 trace
   suite (4 cases), 1 prove suite (6 cases), and 1 test-runner suite (2
   cases); UI cases remain 20, run cases remain 4. `cargo fmt --all --
   --check` is clean. No performance timings are recorded.
-- Boundary preserved: the supported snake -> Rust recipe is still a Rust
+- Boundary preserved: the supported octo -> Rust recipe is still a Rust
   `cdylib` shared library built with `panic = "abort"` and passed via
   `--link`; this decision narrows the executable's dynamic export surface, it
-  does not add a new ABI or change `snake_*` runtime semantics.
+  does not add a new ABI or change `octo_*` runtime semantics.
 
 ## D026 — Native Rust ABI mode: research findings and contract — 2026-12-25 — accepted, measured
 
-- Question: can snake and Rust interoperate through Rust's native calling
+- Question: can octo and Rust interoperate through Rust's native calling
   convention and plain Rust types without going through `extern "C"` /
-  `#[repr(C)]` / `SnakeStr` shims, in both directions?
+  `#[repr(C)]` / `OctoStr` shims, in both directions?
 - Measured on the pinned host (Rust 1.96.0 `ac68faa20`, 2026-05-25, LLVM
   22.1.2, `x86_64-unknown-linux-gnu`; Clang 19.1.7): with
   `#[unsafe(no_mangle)] pub fn` (default Rust ABI) rustc emits unmangled
@@ -832,20 +832,20 @@ Solution implemented in the driver/compiler:
   passed as `ptr align 8`, 16-byte returns used `ptr sret([16 x i8]) align 8`,
   `String` is 24 bytes, and `Option<i64>`/`Result<i64,i64>` are 16 bytes.
   `String` ownership also depends on the Rust global allocator. Mapping
-  aggregates or owned Rust strings would couple snake to unstable layout and
+  aggregates or owned Rust strings would couple octo to unstable layout and
   allocator internals, so they are not in this slice.
 - Native Rust ABI contract (pinned profile
   `rust-1.96.0-x86_64-unknown-linux-gnu`, recorded in generated crates as
-  `SNAKE_NATIVE_ABI`):
+  `OCTO_NATIVE_ABI`):
   - `Int` <-> `i64`; `Bool` <-> `bool` with `zeroext i1`;
   - `Str` is supported only as a borrowed parameter and maps to Rust `&str`,
     lowered as two LLVM arguments `(ptr, i64)` in declaration/call/wrapper
-    signatures; a non-owned snake `%T.Str` is built from the borrowed view;
+    signatures; a non-owned octo `%T.Str` is built from the borrowed view;
   - return types are `Int`, `Bool`, or omitted/`None` (`()`); owned `Str`
     returns are rejected with `E0009` ("use `export \"C\"`/`extern \"C\"` for
     owned `Str` returns");
   - `ref`/`mut ref` parameters and `List`, structs, enums, `Option`, `Result`
-    are rejected with `E0009`; `main`/`snake_`-prefixed export names remain
+    are rejected with `E0009`; `main`/`octo_`-prefixed export names remain
     reserved. `export "Rust"` names that are Rust keywords are rejected so the
     generated Rust crate has valid item names;
   - Rust ABI declarations emit `declare ... @name(ptr, i64)` and calls pass
@@ -857,36 +857,36 @@ Solution implemented in the driver/compiler:
   `export "Rust" def name(...):` functions alongside the C forms. `"C"` and
   `"Rust"` are the only accepted ABIs; an unsupported ABI remains `E0009`
   (fixtures `extern_abi`/`export_abi` now use `"System"`). No `unsafe` is
-  introduced in snake programs beyond this declaration/export bridge.
+  introduced in octo programs beyond this declaration/export bridge.
 - Honest boundary: Rust's native ABI is not a stable cross-compiler ABI.
   This mode is pinned to the measured host profile, not claimed stable across
   rustc versions or targets. The C ABI (D016–D025) remains the stable,
   version-independent recipe and the only path for owned `Str` returns.
 
-## D027 — `--rust-crate`: generated native Rust crate for snake exports — 2026-12-25 — accepted
+## D027 — `--rust-crate`: generated native Rust crate for octo exports — 2026-12-25 — accepted
 
-- `snake build <file> --rust-crate <dir>` (implies `--library`) emits a
+- `octo build <file> --rust-crate <dir>` (implies `--library`) emits a
   self-contained native Rust package in `<dir>`:
-  - `Cargo.toml`: package `snake_<sanitized-stem>` (lowercase ASCII letters,
-    digits, `_`; always `snake_` prefixed), edition 2024, `rust-version =
+  - `Cargo.toml`: package `octo_<sanitized-stem>` (lowercase ASCII letters,
+    digits, `_`; always `octo_` prefixed), edition 2024, `rust-version =
     "1.96"`, standalone `[workspace]`;
-  - `build.rs`: links `static=<package>` and `static=snake_runtime_host` from
+  - `build.rs`: links `static=<package>` and `static=octo_runtime_host` from
     `<crate>/lib/`;
   - `src/lib.rs`: one `unsafe extern "Rust"` block with `#[link_name = "..."]`
-    declarations for the unmangled snake export symbols, public `#[inline]`
+    declarations for the unmangled octo export symbols, public `#[inline]`
     `pub fn` wrappers with plain Rust types (`i64`, `bool`, `&str`, `()`), and
-    `pub const SNAKE_NATIVE_ABI = "rust-1.96.0-x86_64-unknown-linux-gnu"`;
-  - `lib/lib<package>.a`: the library-mode snake archive (deterministic
-    `snake.o` member, internal snake symbols, D022) and
-    `lib/libsnake_runtime_host.a`: the host-compatible runtime archive.
+    `pub const OCTO_NATIVE_ABI = "rust-1.96.0-x86_64-unknown-linux-gnu"`;
+  - `lib/lib<package>.a`: the library-mode octo archive (deterministic
+    `octo.o` member, internal octo symbols, D022) and
+    `lib/libocto_runtime_host.a`: the host-compatible runtime archive.
 - Consumers use the generated crate like any Rust library:
-  `snake_library = { path = "..." }`, then
-  `snake_library::native_add(20, 22)`. There is no `extern "C"` or
+  `octo_library = { path = "..." }`, then
+  `octo_library::native_add(20, 22)`. There is no `extern "C"` or
   `#[repr(C)]` shim in generated code. Two generated crates with colliding
-  internal snake helpers both link into one Cargo host without symbol
+  internal octo helpers both link into one Cargo host without symbol
   clashes; each crate carries the same host runtime archive, and the linker
-  extracts the single runtime object once (measured with `library.snake` and
-  `library_b.snake` in one host: `native-rust-ok`, exit 0).
+  extracts the single runtime object once (measured with `library.octo` and
+  `library_b.octo` in one host: `native-rust-ok`, exit 0).
 - Usage errors are explicit: `--rust-crate` cannot be combined with `-o` or
   `--link` (exit 2); missing directory value is a usage error (exit 2); a file
   with no `export "Rust"` functions fails with exit 1 and does not create the
@@ -895,25 +895,25 @@ Solution implemented in the driver/compiler:
   The compiler does not invoke Cargo or discover manifests (`--rust-crate` only
   writes files); the test suite invokes `cargo` explicitly to validate the
   generated package as a real path dependency.
-- Snake -> Rust native workflow: ordinary Rust functions annotated
+- Octo -> Rust native workflow: ordinary Rust functions annotated
   `#[unsafe(no_mangle)]` with the Rust ABI are built as a `cdylib` with
-  `panic = "abort"` and passed to `snake build`/`run --link`; snake declares
+  `panic = "abort"` and passed to `octo build`/`run --link`; octo declares
   them in `extern "Rust":`. Existing link/symbol hygiene (D018/D025) applies
   unchanged: the executable exports only the runtime C ABI to the shared
   library.
 
 ## D028 — Native Rust ABI tests, examples, and measured verification — 2026-12-25 — accepted, measured
 
-- Examples: `examples/rust_native_library.snake` + `examples/rust_native_host/`
+- Examples: `examples/rust_native_library.octo` + `examples/rust_native_host/`
   (Cargo host depending on `../rust_native_crate`, generated by
-  `snake build --rust-crate`; `examples/rust_native_crate/` is git-ignored);
+  `octo build --rust-crate`; `examples/rust_native_crate/` is git-ignored);
   `examples/rust_native_bridge/` (standalone Cargo `cdylib` with plain
-  `#[unsafe(no_mangle)] pub fn` items) + `examples/rust_native_interop.snake`
+  `#[unsafe(no_mangle)] pub fn` items) + `examples/rust_native_interop.octo`
   (`extern "Rust":`).
 - Fixtures/tests:
-  - `tests/rust_native/{library.snake,library_b.snake,extern_input.snake,
+  - `tests/rust_native/{library.octo,library_b.octo,extern_input.octo,
     bridge.rs,expected.ll,extern_expected.ll,extern_expected.stdout}`;
-  - `crates/cli/tests/rust_native.rs`: snake calling the native Rust cdylib
+  - `crates/cli/tests/rust_native.rs`: octo calling the native Rust cdylib
     (`run`, `build` + run from another directory, interpreter boundary),
     generated crate consumed by a Cargo host depending on two generated
     crates, exact library/extern IR snapshots (no `%T.CStr`), and
@@ -925,11 +925,11 @@ Solution implemented in the driver/compiler:
     existing `extern_abi`/`export_abi` fixtures now use `"System"` as the
     unsupported ABI. `m0.rs` help expectations include `--rust-crate <dir>`.
 - Measured on this host (2026-12-25): `cargo test --workspace` passes 45
-  compiler unit tests, 5 `interop.rs` tests, 2 `rust_to_snake.rs` tests, 3
+  compiler unit tests, 5 `interop.rs` tests, 2 `rust_to_octo.rs` tests, 3
   `rust_native.rs` tests, 7 `m0.rs` tests, 1 oracle suite (16 cases), 1 trace
   suite (4 cases), 1 prove suite (6 cases), and 1 test-runner suite (2 cases);
   UI cases are 22, run cases remain 4. Both native examples were run manually
-  (`42 / true / 11` from snake calling Rust; `native rust host: ok` from the
+  (`42 / true / 11` from octo calling Rust; `native rust host: ok` from the
   Cargo host consuming a generated crate). `cargo fmt --all -- --check` is
   clean. No performance timings are recorded.
 - Still deferred: aggregates/enums/`Option`/`Result` in the native ABI,
@@ -939,10 +939,10 @@ Solution implemented in the driver/compiler:
 ## D029 — Freestanding wasm32 exporter (`--target wasm32-unknown-unknown`) — 2026-12-25 — accepted, measured
 
 - **Scope:** the first WASM slice is a *freestanding library module* target:
-  `snake build <file> --library --target wasm32-unknown-unknown` (alias
+  `octo build <file> --library --target wasm32-unknown-unknown` (alias
   `wasm32`) produces a `.wasm` with **zero imports** and exports every
-  `export "C"` function plus `memory`, `snake_alloc`, `snake_free`, and
-  `snake_runtime_finish`. `snake emit <file> --emit=ll --library --target
+  `export "C"` function plus `memory`, `octo_alloc`, `octo_free`, and
+  `octo_runtime_finish`. `octo emit <file> --emit=ll --library --target
   wasm32-unknown-unknown` prints the same textual LLVM IR that is compiled.
   `--target` is accepted only on `build` and `emit`; both require `--library`
   (no standalone wasm executable/`run`, no WASI, no host imports yet).
@@ -958,7 +958,7 @@ Solution implemented in the driver/compiler:
   and no `target datalayout` (Clang supplies the pinned target layout;
   measured clang-19 default:
   `e-m:e-p:32:32-p10:8:8-p20:8:8-i64:64-n32:64-S128-ni:1:10:20`, which
-  differs from the LLVM 22/23 layout used by blood, so snake does not hardcode
+  differs from the LLVM 22/23 layout used by blood, so octo does not hardcode
   it). `export "C"` wrappers get a `"wasm-export-name"="<name>"` attribute and
   are anchored in
   `@llvm.used = appending global [N x ptr] [...], section "llvm.metadata"`,
@@ -971,46 +971,46 @@ Solution implemented in the driver/compiler:
   parameter is passed byval and flattened by the wasm backend to two wasm
   arguments `(ptr i32, len i64)`; a `Str` return uses a caller-provided
   16-byte sret out buffer (pointer at offset 0, length `i64` at offset 8).
-  Returned `Str` buffers remain caller-owned (`snake_free`), as in the native
+  Returned `Str` buffers remain caller-owned (`octo_free`), as in the native
   C ABI. Multi-value returns are not used; `blood` keeps the same C ABI and
   host-allocator model, while rustc `wasm32-unknown-unknown` `cdylib` exports
   raw `#[no_mangle] pub extern "C"` scalars with zero imports.
 - **Runtime:** `crates/runtime/src/wasm.rs` is a new `#![no_std]` runtime
   compiled by `crates/compiler/build.rs` with
   `rustc --target wasm32-unknown-unknown -C panic=abort -C opt-level=2
-  --crate-type=rlib --emit=obj` and embedded as `snake_runtime_wasm.o`
+  --crate-type=rlib --emit=obj` and embedded as `octo_runtime_wasm.o`
   (requires the `wasm32-unknown-unknown` rustup target; a missing target fails
   the build with an explicit hint). It is a bump allocator starting at
   `@__heap_base`, growing linear memory with `memory.grow` in 64 KiB pages,
-  8-byte aligned, capped below 2 GiB; `snake_free` only decrements the live
-  allocation counter and traps on underflow; `snake_runtime_finish` traps when
+  8-byte aligned, capped below 2 GiB; `octo_free` only decrements the live
+  allocation counter and traps on underflow; `octo_runtime_finish` traps when
   any allocation is still live. Exported runtime C ABI lengths are `i64` to
   match the compiler's IR declarations exactly — using wasm32 `usize` (u32)
   makes wasm-ld warn about a function-signature mismatch (measured).
-  Traps (`snake_abort`, overflow/bounds checks, `panic_handler`) use the
+  Traps (`octo_abort`, overflow/bounds checks, `panic_handler`) use the
   WebAssembly `unreachable` instruction: no message text is available in a
-  freestanding module. `snake_print*` also traps because freestanding wasm has
+  freestanding module. `octo_print*` also traps because freestanding wasm has
   no stdout; this is honest (no silent no-op) and documented.
 - **Driver:** `driver::compile_ll_to_wasm_library` invokes the resolved
   `clang-19` with `--target=wasm32-unknown-unknown -O0 -nostdlib`, the `.ll`,
   the embedded runtime object, `-Wl,--no-entry`, `-Wl,--export-memory`, and
-  `-Wl,--export=snake_alloc|snake_free|snake_runtime_finish`. Clang drives
+  `-Wl,--export=octo_alloc|octo_free|octo_runtime_finish`. Clang drives
   `wasm-ld` itself; no `--allow-undefined` is passed, so unresolved symbols
   fail the link (zero-import guarantee). Temporary IR/object files are removed
   after the invocation.
 - **Measured verification (2026-12-25):** `cargo test --workspace` passes 45
   compiler unit tests, 5 `interop.rs`, 7 `m0.rs`, 3 `rust_native.rs`, 2
-  `rust_to_snake.rs`, 3 `wasm.rs`, 1 oracle (16 cases), 1 trace (4 cases), 1
+  `rust_to_octo.rs`, 3 `wasm.rs`, 1 oracle (16 cases), 1 trace (4 cases), 1
   prove (6 cases), and 1 test-runner (2 cases); `cargo fmt --all -- --check`
   clean. `tests/wasm/host.mjs` (Node 22.22.3) instantiates
-  `tests/wasm/library.snake` with zero imports (asserted via
+  `tests/wasm/library.octo` with zero imports (asserted via
   `WebAssembly.Module.imports`), checks `wasm_add(20,22)=43` (BigInt),
-  `wasm_flag(1)=0`/`wasm_flag(0)=1`, `wasm_greet("snake")="hello snake"` via
+  `wasm_flag(1)=0`/`wasm_flag(0)=1`, `wasm_greet("octo")="hello octo"` via
   the flat CStr ABI and sret out buffer, `wasm_lit()="literal"`,
-  `wasm_eq` equal/unequal over two `Str` params, a 1 MiB `snake_alloc` that
-  grows linear memory and is writable, `snake_runtime_finish` after freeing all
+  `wasm_eq` equal/unequal over two `Str` params, a 1 MiB `octo_alloc` that
+  grows linear memory and is writable, `octo_runtime_finish` after freeing all
   buffers, and an `Int` overflow export trapping as `WebAssembly.RuntimeError`.
-  `examples/wasm_library.snake` + `examples/wasm_host.mjs` run manually
+  `examples/wasm_library.octo` + `examples/wasm_host.mjs` run manually
   (`add=42`, `flip=01`). Exact IR snapshot: `tests/wasm/expected.ll`.
 - **Deferred:** WASI, standalone wasm executables/`@main`/stdout, imported
   host functions or wasm-bindgen-style JS glue, multi-value returns, SIMD/LTO/
@@ -1021,16 +1021,16 @@ Solution implemented in the driver/compiler:
 
 - **Motivation (Blood-inspired):** Blood's development loop advertises a warm
   store/object cache (`BLOOD_OBJ_CACHE=0` escape hatch) so repeated builds and
-  runs avoid re-invoking the LLVM backend. Snake's measured cold native
-  `build`/`run` on `examples/fib.snake` were ~82 ms while `check` was ~1 ms
+  runs avoid re-invoking the LLVM backend. Octo's measured cold native
+  `build`/`run` on `examples/fib.octo` were ~82 ms while `check` was ~1 ms
   and `emit --emit=ll` ~1 ms, so almost all loop latency was `clang-19`
   invocation and linking. A warm executable cache removes that repeated work
   without changing language semantics or the textual-IR pipeline.
-- **Scope:** built-in cache for native executables produced by `snake build`
-  and `snake run` **without `--link`**. Cache entries are keyed by a
+- **Scope:** built-in cache for native executables produced by `octo build`
+  and `octo run` **without `--link`**. Cache entries are keyed by a
   deterministic 128-bit digest (two independent `DefaultHasher`/SipHash passes,
   a cache filename only, not a security boundary) over: cache format version
-  `snake-exe-cache-v1` (bump on layout/flag/key changes), the exact emitted
+  `octo-exe-cache-v1` (bump on layout/flag/key changes), the exact emitted
   textual LLVM IR, the resolved Clang executable path and its `--version`
   output, the runtime identity, and `CLANG_COMPILE_FLAGS`. Cache entries are
   written atomically (temp file + rename) under the cache root; on a hit the
@@ -1038,40 +1038,40 @@ Solution implemented in the driver/compiler:
   directly (`run`). Linked builds (`--link`), library builds, wasm targets,
   and `--rust-crate` bypass the cache. No package/manifest or module-object
   cache is added yet.
-- **Runtime identity:** hashing the embedded 7.3 MB `libsnake_runtime.a` on
+- **Runtime identity:** hashing the embedded 7.3 MB `libocto_runtime.a` on
   every lookup cost roughly the same order as the warm path saved, so
   `crates/compiler/build.rs` computes the same two-pass digest of the embedded
   runtime bytes once at build time and exposes it via
-  `cargo:rustc-env=SNAKE_RUNTIME_DIGEST`; `driver::runtime_cache_identity()`
-  uses that value. When `SNAKE_RUNTIME` overrides the archive, the driver
+  `cargo:rustc-env=OCTO_RUNTIME_DIGEST`; `driver::runtime_cache_identity()`
+  uses that value. When `OCTO_RUNTIME` overrides the archive, the driver
   digests the external file's bytes so a different runtime still gets a fresh
   key. `build.rs` duplicates the small digest helper; a comment keeps the two
   implementations in sync (the key is local cache hygiene, not a protocol).
-- **Environment controls:** `SNAKE_CACHE=0` (also `off`/`false`,
+- **Environment controls:** `OCTO_CACHE=0` (also `off`/`false`,
   case-insensitive) disables the cache so builds always compile; any other
-  value leaves it enabled (documented switch is `0`). `SNAKE_CACHE_DIR`
-  overrides the cache directory; an empty `SNAKE_CACHE_DIR` is an explicit
+  value leaves it enabled (documented switch is `0`). `OCTO_CACHE_DIR`
+  overrides the cache directory; an empty `OCTO_CACHE_DIR` is an explicit
   error (exit 1) rather than silently falling back. Default root is
-  `$XDG_CACHE_HOME/snake` when `XDG_CACHE_HOME` is non-empty, else
-  `$HOME/.cache/snake`; if neither is available caching is skipped (build
-  still succeeds). `--help` lists `SNAKE_CACHE` and `SNAKE_CACHE_DIR`.
+  `$XDG_CACHE_HOME/octo` when `XDG_CACHE_HOME` is non-empty, else
+  `$HOME/.cache/octo`; if neither is available caching is skipped (build
+  still succeeds). `--help` lists `OCTO_CACHE` and `OCTO_CACHE_DIR`.
 - **Failure behavior:** a cache directory that cannot be created or an entry
   that cannot be stored is reported as an error (exit 1), not silently
   ignored; if a rename race leaves another process's valid entry at the
   target path, that entry is accepted. Compilation failures never leave a
   partial entry (temporary file removed). The key includes the Clang version
-  string, so changing `SNAKE_CLANG` or upgrading Clang naturally misses old
+  string, so changing `OCTO_CLANG` or upgrading Clang naturally misses old
   entries.
 - **Performance baseline harness:** `crates/cli/tests/baseline.rs` is an
   `#[ignore]`d test (no timing assertions and no CI budget) that spawns the
-  built binary on `examples/fib.snake` for 9 samples each of `check`,
-  `emit-ir`, `build-cold` (`SNAKE_CACHE=0`), `build-warm`, `run-cold`, and
+  built binary on `examples/fib.octo` for 9 samples each of `check`,
+  `emit-ir`, `build-cold` (`OCTO_CACHE=0`), `build-warm`, `run-cold`, and
   `run-warm`, printing min/median/mean wall times. Run with
-  `cargo test -p snake-cli --test baseline -- --ignored --nocapture`.
+  `cargo test -p octo-cli --test baseline -- --ignored --nocapture`.
   Recorded results live in `docs/benchmarks.md` with host, date, and
   reproduce command.
 - **Measured (2026-12-25, host Ubuntu 20.04 x86-64, clang-19 19.1.7, debug
-  `snake` binary, fresh temp cache; 9 samples, ms):** check 0.95/0.99/1.01,
+  `octo` binary, fresh temp cache; 9 samples, ms):** check 0.95/0.99/1.01,
   emit-ir 1.02/1.06/1.06, build-cold 79.92/81.06/81.22, build-warm
   17.59/18.05/18.04, run-cold 80.75/82.68/82.47, run-warm 17.35/17.58/17.70
   (min/median/mean). Warm `build`/`run` improves ~4.5x over cold. The remaining
@@ -1080,25 +1080,25 @@ Solution implemented in the driver/compiler:
   further optimization is claimed. Before the build-time runtime digest fix
   warm builds were ~74 ms, confirming the digest change was necessary.
 - **Tests:** new `crates/cli/tests/cache.rs` (5 tests) uses a logging wrapper
-  around `clang-19` (the wrapper appends its args to `SNAKE_CLANG_LOG`) to
+  around `clang-19` (the wrapper appends its args to `OCTO_CLANG_LOG`) to
   prove: cold `build` + warm `build`/`run` invoke only
-  `clang-19 --version` on hits; `SNAKE_CACHE=0` recompiles and leaves the
+  `clang-19 --version` on hits; `OCTO_CACHE=0` recompiles and leaves the
   cache empty; changing the source produces a new cache entry; empty
-  `SNAKE_CACHE_DIR` is an exit-1 error; `--link` builds bypass the cache.
+  `OCTO_CACHE_DIR` is an exit-1 error; `--link` builds bypass the cache.
   `m0.rs` help test checks the new env lines. All measured green.
 - **Deferred:** package manifests, incremental/module object caches, a
   self-cleaning cache size policy, hashing a persistent file digest instead of
   the `--version` probe, and cross-machine/shared caches (identity is
   host-local).
 
-## D031 — Filtered test selection and test listing (`snake test -k`, `--list`) — 2026-12-25 — accepted, measured
+## D031 — Filtered test selection and test listing (`octo test -k`, `--list`) — 2026-12-25 — accepted, measured
 
 - **Motivation (Blood-inspired):** Blood's test runner exposes `-k TEXT` and
   `--list` so a developer can focus a subset of tests and enumerate names
-  without running them. Snake already had deterministic declaration-order
-  `test "name":` blocks on the MIR interpreter (`snake test`); adding the same
+  without running them. Octo already had deterministic declaration-order
+  `test "name":` blocks on the MIR interpreter (`octo test`); adding the same
   two ergonomics needs no parser, HIR, MIR, or runtime change.
-- **Syntax/CLI:** `snake test <file> [-k <text>] [--list]`, with options
+- **Syntax/CLI:** `octo test <file> [-k <text>] [--list]`, with options
   accepted before or after `<file>`. `-k <text>` keeps only test blocks whose
   declared name contains `<text>` as a **case-sensitive substring** (no
   regex, no tags yet). `--list` prints the selected test names one per line in
@@ -1167,17 +1167,17 @@ Solution implemented in the driver/compiler:
 - **Cache interaction:** stripped IR differs from the unstripped IR, so the
   D030 executable cache keys separate entries automatically; linked builds
   still bypass the cache.
-- **Compiler API:** `snake_compiler::StripChecksMode` and
+- **Compiler API:** `octo_compiler::StripChecksMode` and
   `compile_to_mir_stripping` return the MIR plus the removed count;
   `prove::strip_proved_checks` matches MIR checks to proved HIR clauses by
   function name and clause span; `strip_all_checks` is a plain recursive MIR
   walker that also traverses `if`/loop/`for`/`match` bodies.
 - **Measured verification (2026-12-25):** new `crates/cli/tests/strip.rs` (6
-  tests) plus fixtures `tests/strip/{checks,asserts,bounds}.snake`:
+  tests) plus fixtures `tests/strip/{checks,asserts,bounds}.octo`:
   `emit --strip-checks proved` removes the proved `ensures` message and note
   reports 2 removed while keeping unknown `ensures`, `requires`, and
   `assert` messages; `emit --strip-checks all` removes all check messages and
-  notes 7 removed while keeping `integer overflow` traps and `@snake_abort`
+  notes 7 removed while keeping `integer overflow` traps and `@octo_abort`
   calls; `run --strip-checks proved` still aborts on a failing `requires`
   (exit 1, stdout `2\n9\n`); `run --strip-checks all` lets an assert fixture
   print `after` (exit 0) while a list-bounds fixture still aborts (exit 1);
@@ -1189,14 +1189,14 @@ Solution implemented in the driver/compiler:
   strip attributes, a manifest/profile setting, and any automatic proof-driven
   stripping (still forbidden by design).
 
-## D033 — Minimal package manifest (`snake.toml`) — 2026-12-25 — accepted, measured
+## D033 — Minimal package manifest (`octo.toml`) — 2026-12-25 — accepted, measured
 
-- **Motivation:** M4 lists a package manifest and module/object caching. Snake
+- **Motivation:** M4 lists a package manifest and module/object caching. Octo
   has relative imports and one compilation unit per entry file, so module
   object caching has no separate module boundary yet and D030 already caches
   whole native executables; a small manifest that names the package and entry
   is the useful, reversible first step.
-- **Format:** `snake.toml` in the current working directory only (no upward
+- **Format:** `octo.toml` in the current working directory only (no upward
   search, no environment override, no CLI flag yet). Dependency-free parser.
   Only one `[package]` section with exactly two keys:
   `name = "<ascii>"` and `entry = "<path>"`, both double-quoted strings
@@ -1206,19 +1206,19 @@ Solution implemented in the driver/compiler:
   Blank lines and `#` comments (full-line or trailing outside strings) are
   allowed. Unknown sections/keys, duplicate sections/keys, malformed lines or
   strings, invalid names, and missing fields are errors, never ignored:
-  `error: snake.toml:<line>: <message>` on stderr, exit 1. A present but
-  unreadable manifest is also exit 1 (`error: cannot read \`snake.toml\`: ...`).
+  `error: octo.toml:<line>: <message>` on stderr, exit 1. A present but
+  unreadable manifest is also exit 1 (`error: cannot read \`octo.toml\`: ...`).
   The manifest is not an allowlist: relative `import` paths in the entry file
   keep working as before.
 - **Resolution rules:** when `<file>` is omitted, `check`, `build`, `run`,
-  `trace`, `test`, `prove`, and `emit` read `entry` from `snake.toml`; options
+  `trace`, `test`, `prove`, and `emit` read `entry` from `octo.toml`; options
   such as `test -k`/`--list`, `build -o/--library/--target/--strip-checks`,
   `run --link/--strip-checks`, and `emit --emit=ll/--library/--target/
   --strip-checks` still parse normally without a file. When no file and no
   manifest exist, the command is a usage error (exit 2):
-  `error: \`<command>\` requires a source file or a snake.toml with
+  `error: \`<command>\` requires a source file or an octo.toml with
   \`[package] name\` and \`entry\` in the current directory`.
-  When an explicit `<file>` is given, `snake.toml` is not read at all (even an
+  When an explicit `<file>` is given, `octo.toml` is not read at all (even an
   invalid manifest is ignored) and all previous defaults are unchanged.
 - **Default output names:** when a manifest supplied the entry (`build`
   without `<file>`), the default output uses `name` instead of the entry
@@ -1232,18 +1232,18 @@ Solution implemented in the driver/compiler:
   executable cache are unchanged.
 - **Measured verification (2026-12-25):** new `crates/cli/tests/manifest.rs`
   (5 tests) creates temp directories and checks: with comments/inline comment
-  in `snake.toml`, `check`/`run`/`build`/`emit`/`test`/`test -k --list`/
+  in `octo.toml`, `check`/`run`/`build`/`emit`/`test`/`test -k --list`/
   `prove`/`trace` all work without a file; `build` creates `<name>` (not
   `a.out`) and the binary prints the expected output; `emit` IR contains the
   entry path; library and wasm builds create `lib<name>.a` and `<name>.wasm`
   while `-o` overrides; an explicit file works even with an invalid manifest
   and keeps `a.out`; missing manifest+file exits 2 for all seven commands (`fmt`
   joined the manifest-fallback commands in D034); a
-  12-case invalid-manifest matrix exits 1 with line-located `snake.toml:`
-  errors. `m0.rs` help test checks `snake.toml`. `cargo fmt --all -- --check`
+  12-case invalid-manifest matrix exits 1 with line-located `octo.toml:`
+  errors. `m0.rs` help test checks `octo.toml`. `cargo fmt --all -- --check`
   clean; full workspace suite green.
 
-## D034 — Canonical formatter (`snake fmt`) — 2026-12-25 — accepted, measured
+## D034 — Canonical formatter (`octo fmt`) — 2026-12-25 — accepted, measured
 
 - **Motivation:** M4 lists `fmt` once the grammar is stable. The parser accepts
   exactly one statement/declaration header per physical line (no multi-line
@@ -1251,14 +1251,14 @@ Solution implemented in the driver/compiler:
   indentation and token spacing while preserving every comment and every code
   line's token sequence, without inventing AST reflow rules or dropping
   trivia.
-- **CLI:** `snake fmt [--check] [<file>]`. Like the other source commands,
-  omitting `<file>` resolves `entry` from `snake.toml` in the current directory
+- **CLI:** `octo fmt [--check] [<file>]`. Like the other source commands,
+  omitting `<file>` resolves `entry` from `octo.toml` in the current directory
   (extends D033's resolution list to `fmt`). Unknown options, duplicate
   `--check`, extra positionals, and missing file+manifest are exit-2 usage
   errors. Default mode rewrites the file in place only when the formatted text
   differs, and is silent on success. `--check` never writes: it exits 0
   silently when already formatted, and exits 1 with
-  `error: \`<path>\` is not formatted; run \`snake fmt <path>\`` on stderr
+  `error: \`<path>\` is not formatted; run \`octo fmt <path>\`` on stderr
   (empty stdout) when formatting would change the file. Input is validated by
   the real lexer and parser first; invalid sources print the normal
   line-located `error[E0001]`/`error[E0002]` diagnostic, exit 1, and leave the
@@ -1296,7 +1296,7 @@ Solution implemented in the driver/compiler:
   `crates/cli/tests/fmt.rs` (7 tests) covers in-place rewrite + silent second
   run, `--check` exit 0/1 without writing, invalid source left untouched,
   comment/string/token preservation, manifest fallback, usage errors, and a
-  sweep over every `*.snake` fixture under `examples/` and `tests/`: every
+  sweep over every `*.octo` fixture under `examples/` and `tests/`: every
   parseable fixture (plus `PRELUDE_SOURCE`) formats idempotently with an
   unchanged token-kind stream, and every rejected fixture really fails lex or
   parse. `m0.rs` help test checks `fmt [--check] [<file>]` (removed from the
@@ -1307,13 +1307,13 @@ Solution implemented in the driver/compiler:
 ## D035 — Clang/LLVM CI matrix — 2026-12-25 — accepted, measured
 
 - **Motivation:** M4 requires a CI matrix over Clang 19 and newer packaged
-  LLVM, with IR tests as the gate. Snake emits textual LLVM IR, so a newer
+  LLVM, with IR tests as the gate. Octo emits textual LLVM IR, so a newer
   LLVM is a driver/flag test, not a compiler rewrite; the gate must actually
-  run the workspace suite (including `snake emit --emit=ll` snapshots, run
+  run the workspace suite (including `octo emit --emit=ll` snapshots, run
   goldens, wasm host tests, and Rust interop) under each matrix Clang.
 - **Gate script:** `scripts/ci.sh [clang ...]` (default `clang-19`) runs
   `cargo fmt --all -- --check`, then for each Clang executes
-  `SNAKE_CLANG=<clang> cargo test --workspace`, checking the executable exists
+  `OCTO_CLANG=<clang> cargo test --workspace`, checking the executable exists
   and printing its `--version` line and a final `matrix: ok` summary. IR
   snapshots are part of the workspace suite (`llvm_ir` unit tests and
   `m0.rs` UI snapshots), so each leg is the gate.
@@ -1325,15 +1325,15 @@ Solution implemented in the driver/compiler:
   the local gate. Validated with `actionlint 1.7.7`; not executed on GitHub
   from this local-only repository (no remote) — see measured evidence below.
 - **Test-harness portability fix:** previously every CLI integration test
-  helper removed `SNAKE_CLANG`, so setting `SNAKE_CLANG` for a matrix leg
+  helper removed `OCTO_CLANG`, so setting `OCTO_CLANG` for a matrix leg
   would not exercise that compiler. All helpers (`m0.rs`, `cache.rs`,
   `baseline.rs`, `strip.rs`, `manifest.rs`, `fmt.rs`, `wasm.rs`, `interop.rs`,
-  `oracle.rs`, `trace.rs`, `prove.rs`, `runner.rs`, `rust_to_snake.rs`,
-  `rust_native.rs`) now leave `SNAKE_CLANG` inherited: unset it resolves the
+  `oracle.rs`, `trace.rs`, `prove.rs`, `runner.rs`, `rust_to_octo.rs`,
+  `rust_native.rs`) now leave `OCTO_CLANG` inherited: unset it resolves the
   documented default `clang-19`; set it exercises that compiler. `cache.rs`'s
   logging wrapper delegates to the selected Clang (from the test environment
   or `clang-19`), and its dummy shared library is built with that same Clang.
-  `SNAKE_RUNTIME` is still removed by helpers to keep the embedded runtime
+  `OCTO_RUNTIME` is still removed by helpers to keep the embedded runtime
   deterministic.
 - **Measured verification (2026-12-25):**
   - Host Ubuntu 20.04, `clang-19` 19.1.7, Rust 1.96.0:
@@ -1368,24 +1368,24 @@ Solution implemented in the driver/compiler:
   unchanged otherwise). `Int` elements are contiguous `i64`/`int64_t`; `Bool`
   elements are one byte each with values `0`/`1` (LLVM `i1` in memory, Rust
   `u8`/C `_Bool`). Unlike `Str`'s borrowed view, list **parameters and returns
-  transfer ownership**, matching snake's move semantics:
-  - snake -> Rust: passing a `List` to `extern "C"` moves the local in the
+  transfer ownership**, matching octo's move semantics:
+  - octo -> Rust: passing a `List` to `extern "C"` moves the local in the
     borrow checker, lowers as `CallArg::Owned` (clearing the drop flag), and
     passes the `{ptr, len}` view in `%T.CList`. The bridge must copy/use the
-    elements and release the buffer with `snake_free`. A bridge returning a
-    list must allocate it with `snake_alloc`; snake receives an owning list
+    elements and release the buffer with `octo_free`. A bridge returning a
+    list must allocate it with `octo_alloc`; octo receives an owning list
     and frees it.
-  - Rust -> snake: an `export "C"` list parameter builds an owning snake list
-    from the incoming view, so snake drops/frees the buffer at normal scope
+  - Rust -> octo: an `export "C"` list parameter builds an owning octo list
+    from the incoming view, so octo drops/frees the buffer at normal scope
     exit; the host transfers ownership and allocates non-empty buffers with
-    `snake_alloc` (an empty list may be `{null, 0}`; `snake_free` ignores null).
+    `octo_alloc` (an empty list may be `{null, 0}`; `octo_free` ignores null).
     An exported list return is already caller-owned; the host frees it with
-    `snake_free` and may call `snake_runtime_finish` after freeing all returns.
+    `octo_free` and may call `octo_runtime_finish` after freeing all returns.
 - **WebAssembly:** the same C-ABI wrappers apply to freestanding wasm32
   `export "C"` functions. On wasm32 `%T.CList` parameters flatten like
   `%T.CStr` to `(ptr i32, len i64)` and returns use a 16-byte sret out buffer;
-  JS hosts allocate through the exported `snake_alloc` and free returned
-  buffers with `snake_free`.
+  JS hosts allocate through the exported `octo_alloc` and free returned
+  buffers with `octo_free`.
 - **Interpreter/proof:** unchanged: extern calls remain native-only (the
   interpreter evaluates arguments then traps at the extern boundary), and
   extern calls stay outside the proof-lite fragment.
@@ -1395,17 +1395,17 @@ Solution implemented in the driver/compiler:
     extern_types` and `export_types` diagnostics updated; new UI fixture
     `extern_list_move` verifies the move error; new exact IR snapshot
     `tests/ui/ir_cabi_list`.
-  - `tests/interop/input.snake` + `examples/rust_bridge/src/lib.rs` exercise
+  - `tests/interop/input.octo` + `examples/rust_bridge/src/lib.rs` exercise
     `List[Int]` sum/doubling and `List[Bool]` counting/inversion in the
-    snake->Rust direction (with leak-checked frees).
-  - `tests/rust_to_snake/{a.snake,b.snake,host.rs,expected.ll}` and
-    `examples/rust_library.snake` + `examples/rust_host.rs` exercise both
+    octo->Rust direction (with leak-checked frees).
+  - `tests/rust_to_octo/{a.octo,b.octo,host.rs,expected.ll}` and
+    `examples/rust_library.octo` + `examples/rust_host.rs` exercise both
     directions for `List[Int]` and `List[Bool]`, including empty/null lists.
-  - `tests/wasm/library.snake` + `tests/wasm/host.mjs` +
+  - `tests/wasm/library.octo` + `tests/wasm/host.mjs` +
     `tests/wasm/expected.ll`/`expected.stdout` exercise wasm32 list exports
     (`wasm_sum`, `wasm_twice`, `wasm_count_true`, `wasm_invert`).
   - Full workspace tests pass (51 compiler unit tests, 24 UI cases, 5
-    interop, 2 `rust_to_snake`, 3 wasm, etc.); `./scripts/ci.sh` re-measured
+    interop, 2 `rust_to_octo`, 3 wasm, etc.); `./scripts/ci.sh` re-measured
     green on host `clang-19` 19.1.7 and Debian container `clang-20` 20.1.8 /
     `clang-23` 23.1.9 with Node 22.24.0 after the change (see
     `docs/ci-matrix.md`).
@@ -1427,7 +1427,7 @@ Solution implemented in the driver/compiler:
 - **Desugaring and semantics:** a method call resolves to an ordinary HIR
   `Callee::Function` call with the receiver passed as the first argument. The
   method's HIR name is `Type.method` (LLVM symbol
-  `@snake_fn_Type.method`), so diagnostics, contracts, trace output, and
+  `@octo_fn_Type.method`), so diagnostics, contracts, trace output, and
   proof-lite use the qualified name. Receiver modes reuse the existing
   value/reference rules: a value receiver accepts any expression and
   copies/moves it like a normal argument; a `ref`/`mut ref` receiver requires
@@ -1552,7 +1552,7 @@ Solution implemented in the driver/compiler:
   methods cannot be exported, `.clone()` is reserved, duplicate methods per
   enum are rejected, and the owner must be a declared struct or enum.
   `value.method(args)` desugars to an ordinary function call with the receiver
-  first (HIR `Enum.method`, LLVM `@snake_fn_Enum.method`); value receivers
+  first (HIR `Enum.method`, LLVM `@octo_fn_Enum.method`); value receivers
   copy/move like normal arguments, while `ref`/`mut ref` receivers require a
   variable or reference parameter and reuse call-scoped borrowing. A `mut ref`
   receiver may reassign `self`. `Type.Variant(args)` remains variant
@@ -1594,7 +1594,7 @@ Solution implemented in the driver/compiler:
   type-as-value diagnostic; arguments use the normal value/ref/mut-ref rules
   via the shared direct-argument path. The call lowers to an ordinary
   `Callee::Function` with no receiver (HIR `Type.name`, LLVM
-  `@snake_fn_Type.name`); contracts, trace, proof-lite, drops, and the
+  `@octo_fn_Type.name`); contracts, trace, proof-lite, drops, and the
   interpreter are shared with functions. Calling an instance method through
   the type name reports `requires a receiver; call it on a value`; missing
   members report `struct ... has no associated function ...` or
@@ -1712,7 +1712,7 @@ Solution implemented in the driver/compiler:
   value receivers/operands copy or move, while `ref`/`mut ref` require a
   variable and use call-scoped borrowing.
 - **Resolution/lowering:** the resolver desugars the operator to a normal HIR
-  `Callee::Function` call with the receiver first (`@snake_fn_Type.op_name` in
+  `Callee::Function` call with the receiver first (`@octo_fn_Type.op_name` in
   LLVM); no MIR, codegen, interpreter, or proof-lite changes are needed.
   `op_*` methods remain directly callable. Missing methods on a user LHS are
   `E0004` `operator `+` is not defined for `Point`` with a `def
@@ -2762,7 +2762,7 @@ Solution implemented in the driver/compiler:
   import resolution stays deterministic.
 - **Implementation:** test-only change; no compiler behavior, diagnostics, or
   output changes. No new dependencies or randomness sources.
-- **Tests (measured 2026-12-25):** `cargo test -q -p snake-compiler` passes
+- **Tests (measured 2026-12-25):** `cargo test -q -p octo-compiler` passes
   73 unit tests; full workspace suite and `cargo fmt --all -- --check` pass
   (host `clang-19`: 73 compiler unit tests, 92 UI cases, 17 run cases,
   32 oracle cases, 16 trace cases, 85 prove cases).
@@ -3612,56 +3612,56 @@ Solution implemented in the driver/compiler:
 - **Motivation:** D036 mapped `List[Int]`/`List[Bool]` across the stable C ABI
   but deferred `List[Str]`, even though internal `List[Str]` values already
   have owned `%T.Str` elements, drop/clone helpers, and the runtime already
-  provides `snake_alloc`/`snake_free`/`snake_str_clone` on native and wasm.
+  provides `octo_alloc`/`octo_free`/`octo_str_clone` on native and wasm.
   String lists are the common interop aggregate left out of the bridge.
 - **C ABI design:** `List[Str]` uses the existing `%T.CList { ptr, i64 }`
   container, emitted only when used, with element array entries of
   `%T.CStr { ptr, i64 }` (`ptr` + `i64` length, 16-byte stride on wasm32).
   Ownership of both the element array and every string buffer transfers with
-  the list, matching snake's list move semantics:
-  - snake -> Rust extern parameter: the local moves, owned `%T.Str` buffers
+  the list, matching octo's list move semantics:
+  - octo -> Rust extern parameter: the local moves, owned `%T.Str` buffers
     transfer their pointer, non-owned elements (literals and borrowed `Str`
-    parameters) are cloned with `snake_str_clone` into `snake_alloc` buffers,
-    and the old internal `%T.Str` element array is freed with `snake_free`;
+    parameters) are cloned with `octo_str_clone` into `octo_alloc` buffers,
+    and the old internal `%T.Str` element array is freed with `octo_free`;
     the bridge frees every element buffer and the array.
-  - Rust -> snake extern return: the bridge allocates the `%T.CStr` array and
-    each string buffer with `snake_alloc`; snake moves each buffer into an
+  - Rust -> octo extern return: the bridge allocates the `%T.CStr` array and
+    each string buffer with `octo_alloc`; octo moves each buffer into an
     owning `%T.Str` element and frees the incoming C array, then drops the
     list normally at scope exit.
-  - Rust -> snake `export "C"` parameter: each incoming `%T.CStr` buffer
+  - Rust -> octo `export "C"` parameter: each incoming `%T.CStr` buffer
     becomes an owning `%T.Str` element, the incoming C array is freed, and
-    snake frees every string and the internal array at scope exit.
-  - snake -> Rust `export "C"` return: the snake list is converted to owned
+    octo frees every string and the internal array at scope exit.
+  - octo -> Rust `export "C"` return: the octo list is converted to owned
     `%T.CStr` elements (owned buffers transferred, non-owned cloned) and the
     internal array is freed; the host frees every string buffer and the array
-    with `snake_free`.
+    with `octo_free`.
   Empty input lists may be `{null, 0}`; wrapper conversions allocate zero-size
-  buffers through `snake_alloc` (which returns a non-null allocation) and free
-  incoming null/empty arrays safely (`snake_free` ignores null). Borrowed
+  buffers through `octo_alloc` (which returns a non-null allocation) and free
+  incoming null/empty arrays safely (`octo_free` ignores null). Borrowed
   `Str` parameters remain borrowed/not moved; when placed in a returned list
   the boundary clones them so the returned list is fully owned. Nested lists
   and other element types remain `E0009`, the native Rust ABI still rejects
   all list types, and no new runtime ABI symbols are introduced. The same
   wrappers apply to freestanding wasm32 C exports (flattened `(ptr, len)` param
   and 16-byte sret return; JS hosts allocate CStr element arrays with 16-byte
-  stride and free each returned buffer/array with `snake_free`).
+  stride and free each returned buffer/array with `octo_free`).
 - **Implementation:** `crates/compiler/src/resolve.rs` extends `is_c_abi_type`
   to accept `List[Str]` and updates the `E0009` help text; `tests/ui/
   extern_types` and `export_types` now use `List[List[Int]]` for rejection
   diagnostics. `crates/compiler/src/llvm_ir.rs` adds
-  `emit_cabi_list_from_snake` and `emit_snake_list_from_cabi` (SSA `phi`
+  `emit_cabi_list_from_octo` and `emit_octo_list_from_cabi` (SSA `phi`
   loop indices, no per-call stack allocation) and wires them into export
   wrappers, extern argument lowering, and extern return lowering; scalar
   lists keep their existing buffer-reuse path. Borrow checking still moves
   any `List[_]` passed to `extern "C"`.
 - **Tests (measured 2026-12-26):** resolver unit test
-  `resolves_c_abi_string_lists`; `tests/interop/input.snake` +
-  `examples/rust_bridge/src/lib.rs` cover snake->Rust `List[Str]` join/reverse,
+  `resolves_c_abi_string_lists`; `tests/interop/input.octo` +
+  `examples/rust_bridge/src/lib.rs` cover octo->Rust `List[Str]` join/reverse,
   literals, empty and empty-element lists, and roundtrips with leak-checked
-  frees; `tests/rust_to_snake/{a.snake,b.snake,host.rs,expected.ll}` covers
-  Rust->snake exports (`join`, echo, literal+borrowed-parameter list, empty
-  list, cross-library swap) with `snake_runtime_finish` leak checking;
-  `tests/wasm/{library.snake,host.mjs,expected.ll,expected.stdout}` covers
+  frees; `tests/rust_to_octo/{a.octo,b.octo,host.rs,expected.ll}` covers
+  Rust->octo exports (`join`, echo, literal+borrowed-parameter list, empty
+  list, cross-library swap) with `octo_runtime_finish` leak checking;
+  `tests/wasm/{library.octo,host.mjs,expected.ll,expected.stdout}` covers
   wasm32 `List[Str]` join/echo/make/empty with 13 exports; snapshots
   regenerated. Full gate `./scripts/ci.sh clang-19` and
   `cargo fmt --all -- --check` pass (host `clang-19`: 76 compiler unit tests,
@@ -3744,16 +3744,16 @@ Solution implemented in the driver/compiler:
   elements for `List[Str]`, and `i64`/one-byte `_Bool` elements for scalar
   lists (unchanged). Ownership transfers recursively: on every list level the
   element array and (for `Str` leaves) every string buffer belong to the
-  callee after the call. snake->Rust arguments move the local; every owned
+  callee after the call. octo->Rust arguments move the local; every owned
   leaf buffer is transferred, non-owned `Str` elements (literals and borrowed
-  `Str` parameters) are cloned with `snake_str_clone`, each converted
-  `%T.CList` array is allocated with `snake_alloc`, and each replaced
-  internal element array is freed. Rust->snake returns and export-parameter
+  `Str` parameters) are cloned with `octo_str_clone`, each converted
+  `%T.CList` array is allocated with `octo_alloc`, and each replaced
+  internal element array is freed. Rust->octo returns and export-parameter
   wrappers move each incoming `%T.CList` into internal lists before freeing
   the incoming outer C element array; incoming CStr buffers become owning
-  snake strings. Hosts must release every returned nested array and string
-  buffer with `snake_free` (`snake_free(null)` is a no-op, and zero-size
-  allocations go through `snake_alloc` so the leak counter balances).
+  octo strings. Hosts must release every returned nested array and string
+  buffer with `octo_free` (`octo_free(null)` is a no-op, and zero-size
+  allocations go through `octo_alloc` so the leak counter balances).
   Conversion loops use SSA `phi` indices and never allocate stack per call.
   The same wrappers apply to freestanding wasm32 C exports (flattened
   `(ptr, len)` parameters, 16-byte sret returns, 16-byte stride for nested
@@ -3766,20 +3766,20 @@ Solution implemented in the driver/compiler:
 - **Implementation:** `crates/compiler/src/resolve.rs` makes `is_c_abi_type`
   recursive, updates the `E0009` help text, and updates/extends resolver
   tests (rejection fixtures now use `List[Box]`); `crates/compiler/src/
-  llvm_ir.rs` generalizes `emit_cabi_list_from_snake` and
-  `emit_snake_list_from_cabi` to recurse on the element type and fixes
+  llvm_ir.rs` generalizes `emit_cabi_list_from_octo` and
+  `emit_octo_list_from_cabi` to recurse on the element type and fixes
   `llvm_ty_name` prefix stripping. No HIR/MIR/interpreter/proof changes;
   extern calls remain outside the interpreter and proof-lite fragment.
 - **Tests (measured 2026-12-26):** resolver unit tests
   `resolves_c_abi_nested_lists` (positive nested signatures, native Rust ABI
   rejection, struct-element rejection) and updated `resolves_c_abi_*` tests;
   `tests/ui/extern_types` and `export_types` use `List[Box]` and carry the
-  new help text; `tests/interop/input.snake` + `examples/rust_bridge/src/
+  new help text; `tests/interop/input.octo` + `examples/rust_bridge/src/
   lib.rs` cover nested `Int` sum/roundtrip and nested `Str` join/wrap with
   empty lists and leak-checked frees (all bridge ABI structs derive
-  `Clone, Copy`); `tests/rust_to_snake/{a.snake,b.snake,host.rs,expected.ll}`
+  `Clone, Copy`); `tests/rust_to_octo/{a.octo,b.octo,host.rs,expected.ll}`
   cover nested echo/make/length/join/empty-list exports and host-owned nested
-  allocation/free with `snake_runtime_finish`; `tests/wasm/{library.snake,
+  allocation/free with `octo_runtime_finish`; `tests/wasm/{library.octo,
   host.mjs,expected.ll,expected.stdout}` cover nested wasm32 sum/make/str-make
   /str-join with 17 exports and regenerated snapshots. Full gate
   `./scripts/ci.sh clang-19` and `cargo fmt --all -- --check` pass (host
@@ -3906,7 +3906,7 @@ Solution implemented in the driver/compiler:
   C-ABI declaration/wrapper uses a scalar option. Tag `0` is `Some` and tag `1`
   is `None`; the payload slot is `i64` for `Option[Int]`, the zero-extended
   `0`/`1` `Bool` for `Option[Bool]`, and `0` for `None`. Conversion helpers
-  (`emit_cabi_option_from_snake`, `emit_snake_option_from_cabi`) map between
+  (`emit_cabi_option_from_octo`, `emit_octo_option_from_cabi`) map between
   the internal `{i64, %T.P_key_0, %T.P_key_1}` option aggregate and
   `%T.COption`, normalizing non-zero incoming tags to `None` and normalizing
   outgoing payloads to `0` for `None`. Scalar options are copy values, so no
@@ -3924,11 +3924,11 @@ Solution implemented in the driver/compiler:
   `resolves_c_abi_scalar_options` (positive both payloads plus
   `Option[Str]`/`List[Option[Int]]`/`Option[List[Int]]`/native Rust ABI
   rejections); updated UI `extern_types`/`export_types` help text;
-  `tests/interop/input.snake` + `examples/rust_bridge/src/lib.rs` cover
-  snake->Rust `Option[Int]`/`Option[Bool]` `Some`/`None` roundtrips through
-  `rs_opt_inc`/`rs_opt_not`; `tests/rust_to_snake/{a.snake,b.snake,host.rs,
-  expected.ll}` cover Rust->snake option conversion in both directions and
-  cross-library `lib_b_opt_is_some`; `tests/wasm/{library.snake,host.mjs,
+  `tests/interop/input.octo` + `examples/rust_bridge/src/lib.rs` cover
+  octo->Rust `Option[Int]`/`Option[Bool]` `Some`/`None` roundtrips through
+  `rs_opt_inc`/`rs_opt_not`; `tests/rust_to_octo/{a.octo,b.octo,host.rs,
+  expected.ll}` cover Rust->octo option conversion in both directions and
+  cross-library `lib_b_opt_is_some`; `tests/wasm/{library.octo,host.mjs,
   expected.ll,expected.stdout}` cover wasm32 `wasm_opt_inc`/`wasm_opt_not`
   `Some`/`None` with 19 exports and regenerated snapshots. Full gate
   `./scripts/ci.sh clang-19` and `cargo fmt --all -- --check` pass (host
@@ -3959,14 +3959,14 @@ Solution implemented in the driver/compiler:
   emitted only when a C-ABI declaration/wrapper uses an `Option[Str]`. Tag `0`
   is `Some` and tag `1` is `None`; the payload is `%T.CStr { ptr, i64 }`
   (`ptr` is 32-bit on wasm32). The option is affine: an extern parameter moves
-  the snake local, transfers an owned internal `%T.Str` buffer, and clones a
-  non-owned string (literal or borrowed parameter) with `snake_str_clone`;
+  the octo local, transfers an owned internal `%T.Str` buffer, and clones a
+  non-owned string (literal or borrowed parameter) with `octo_str_clone`;
   bridge-returned `Some` buffers transfer into an owning `%T.Str`
-  (`owned = true`) and are freed by snake's drop, while `None` normalizes the
+  (`owned = true`) and are freed by octo's drop, while `None` normalizes the
   payload slot to `{null, 0}`. Export `"C"` wrappers take parameter ownership
-  into snake (snake frees the buffer at scope exit) and return caller-owned
+  into octo (octo frees the buffer at scope exit) and return caller-owned
   buffers (non-owned internal strings are cloned), which hosts free with
-  `snake_free`. Borrow/move checking and lowering reuse the existing D036
+  `octo_free`. Borrow/move checking and lowering reuse the existing D036
   list-ownership treatment rather than introducing a new MIR path; the
   interpreter/proof boundary is unchanged (extern calls trap in the
   interpreter and are out of proof-lite).
@@ -3984,19 +3984,19 @@ Solution implemented in the driver/compiler:
   `Option[Str]` extern arguments as ownership-transferring; `llvm_ir.rs` adds
   `is_c_abi_scalar_option_type`/`is_c_abi_str_option_type`/
   `cabi_option_llvm`, emits `%T.COptionStr`, adds
-  `emit_cabi_str_option_from_snake`/`emit_snake_str_option_from_cabi`, and
+  `emit_cabi_str_option_from_octo`/`emit_octo_str_option_from_cabi`, and
   wires sret/byval declarations, call slots, and export wrappers by target.
-  `examples/rust_bridge/src/lib.rs` adds the `SnakeOptionStr` ABI struct with
+  `examples/rust_bridge/src/lib.rs` adds the `OctoOptionStr` ABI struct with
   `rs_opt_str_len`/`rs_opt_str_wrap`.
 - **Tests (measured 2026-12-26):** resolver unit test
   `resolves_c_abi_scalar_options` (positive `Option[Str]` plus
   `Option[Result[Int, Str]]`/`List[Option[Int]]`/`Option[List[Int]]`/native
   Rust ABI rejections); updated UI `extern_types`/`export_types` help text;
-  `tests/interop/input.snake` covers literal/non-owned and owned string
+  `tests/interop/input.octo` covers literal/non-owned and owned string
   options plus `None` through `rs_opt_str_len`/`rs_opt_str_wrap`;
-  `tests/rust_to_snake/{a.snake,b.snake,host.rs,expected.ll}` cover Rust->snake
+  `tests/rust_to_octo/{a.octo,b.octo,host.rs,expected.ll}` cover Rust->octo
   `Option[Str]` parameters/returns, literals, empty strings, and `None` with
-  leak-checked frees; `tests/wasm/{library.snake,host.mjs,expected.ll,
+  leak-checked frees; `tests/wasm/{library.octo,host.mjs,expected.ll,
   expected.stdout}` cover wasm32 `Option[Str]` `Some`/`None` and literal
   returns (22 C exports). Snapshots regenerated. Full gate
   `./scripts/ci.sh clang-19` and `cargo fmt --all -- --check` pass (host
@@ -4025,11 +4025,11 @@ Solution implemented in the driver/compiler:
 - **Representation and ownership:** `%T.COptionList = type { i64, %T.CList }`
   is emitted only when used (and pulls in `%T.CList`). Tag `0` is `Some` and
   tag `1` is `None`. The affine option transfers list ownership recursively
-  through the existing D036/D095/D097 list conversion: a snake->Rust
+  through the existing D036/D095/D097 list conversion: an octo->Rust
   parameter moves the local and transfers owned buffers/clones non-owned
   strings before the bridge frees the list; a bridge-returned `Some` list
-  moves into an owning snake list while `None` normalizes the payload to a
-  null list; Rust->snake export parameters take ownership into snake and
+  moves into an owning octo list while `None` normalizes the payload to a
+  null list; Rust->octo export parameters take ownership into octo and
   exported `Some` returns are caller-owned with non-owned strings cloned.
   Empty `Some` lists convert through the existing zero-size list path.
 - **ABI lowering:** Native SysV uses hidden `ptr sret(%T.COptionList) align 8`
@@ -4044,20 +4044,20 @@ Solution implemented in the driver/compiler:
   `Option[List[...]]` extern arguments as ownership-transferring;
   `crates/compiler/src/llvm_ir.rs` adds `is_c_abi_list_option_type`/
   `is_c_abi_large_option_type`, emits `%T.COptionList`, adds
-  `emit_cabi_list_option_from_snake`/
-  `emit_snake_list_option_from_cabi` (tracking the current LLVM block for
+  `emit_cabi_list_option_from_octo`/
+  `emit_octo_list_option_from_cabi` (tracking the current LLVM block for
   conversion-loop phis), and generalizes large-option `sret`/`byval`/slot
-  handling. `examples/rust_bridge/src/lib.rs` adds `SnakeOptionList`,
+  handling. `examples/rust_bridge/src/lib.rs` adds `OctoOptionList`,
   `rs_opt_list_sum`, and `rs_opt_list_double`.
 - **Tests (measured 2026-12-26):** resolver unit test
   `resolves_c_abi_scalar_options` (positive `Option[List[Int]]`/
   `Option[List[Str]]` plus `Option[Option[Int]]`/`Option[List[Option[Int]]]`
-  rejections); updated UI help text; snake->Rust `Option[List[Int]]`
+  rejections); updated UI help text; octo->Rust `Option[List[Int]]`
   sum/double/empty/`None` through `rs_opt_list_*`;
-  `tests/rust_to_snake/{a.snake,b.snake,host.rs,expected.ll}` cover
+  `tests/rust_to_octo/{a.octo,b.octo,host.rs,expected.ll}` cover
   `Option[List[Int]]` and `Option[List[Str]]` parameters/returns,
   empty/`None` cases, and cross-library `lib_b_opt_list_is_some` with
-  leak-checked frees; `tests/wasm/{library.snake,host.mjs,expected.ll,
+  leak-checked frees; `tests/wasm/{library.octo,host.mjs,expected.ll,
   expected.stdout}` cover wasm32 `Option[List[Int]]` and
   `Option[List[Str]]` sum/make/none/len (26 C exports). Snapshots regenerated.
   Full gate `./scripts/ci.sh clang-19` and `cargo fmt --all -- --check` pass
@@ -4086,7 +4086,7 @@ Solution implemented in the driver/compiler:
   (`0`/`1`). Both payloads are copy values, so `Result[ok, err]` is a copy
   type under the existing ownership rules: no borrow, move-flag, drop, or
   clone changes apply. Non-zero incoming tags normalize to `Err`; `Bool`
-  payloads normalize to `i1` on conversion back into snake.
+  payloads normalize to `i1` on conversion back into octo.
 - **ABI lowering:** The 16-byte aggregate behaves like D100 scalar `Option`:
   native SysV passes/returns `%T.CResult` directly (no `sret`/`byval`), and
   wasm32 flattens `(i64 tag, i64 payload)` parameters with a 16-byte sret
@@ -4096,20 +4096,20 @@ Solution implemented in the driver/compiler:
   `is_c_abi_type`, help text, and adds unit test
   `resolves_c_abi_scalar_results`; `crates/compiler/src/llvm_ir.rs` adds
   `is_c_abi_scalar_result_type`, emits `%T.CResult`, adds
-  `emit_cabi_result_from_snake`/`emit_snake_result_from_cabi`, and wires
+  `emit_cabi_result_from_octo`/`emit_octo_result_from_cabi`, and wires
   `Ty::Result` through extern declarations/calls, C export wrappers, and type
-  collection. `examples/rust_bridge/src/lib.rs` adds `SnakeResult`,
+  collection. `examples/rust_bridge/src/lib.rs` adds `OctoResult`,
   `rs_result_inc`, `rs_result_not`, and `rs_result_swap`.
 - **Tests (measured 2026-12-26):** resolver unit test
   `resolves_c_abi_scalar_results` (positive `Result[Int, Int]`/
   `Result[Bool, Bool]`/`Result[Int, Bool]` plus non-scalar payload,
   list/option element, and native Rust ABI rejections); updated UI
-  `extern_types`/`export_types` help text; snake->Rust
+  `extern_types`/`export_types` help text; octo->Rust
   `Result[Int, Int]`/`Result[Bool, Bool]` increment/flip/swap roundtrips
-  through `rs_result_*`; `tests/rust_to_snake/{a.snake,b.snake,host.rs,
+  through `rs_result_*`; `tests/rust_to_octo/{a.octo,b.octo,host.rs,
   expected.ll}` cover `Result[Int, Int]`, mixed `Result[Int, Bool]`, and
   `Result[Bool, Bool]` parameters/returns with Bool payload normalization;
-  `tests/wasm/{library.snake,host.mjs,expected.ll,expected.stdout}` cover
+  `tests/wasm/{library.octo,host.mjs,expected.ll,expected.stdout}` cover
   wasm32 `Result[Int, Int]`/`Result[Int, Bool]`/`Result[Bool, Bool]`
   (29 C exports). Snapshots regenerated. Full gate
   `./scripts/ci.sh clang-19` and `cargo fmt --all -- --check` pass (host
@@ -4137,12 +4137,12 @@ Solution implemented in the driver/compiler:
 - **Representation and ownership:** `%T.CResultStr = type { i64, %T.CStr }` is
   emitted only when used. Tag `0` is `Ok` and tag `1` is `Err`; the `%T.CStr`
   payload holds the active variant's string buffer and transfers ownership in
-  both directions like D101 `Option[Str]`: a snake->Rust argument moves the
+  both directions like D101 `Option[Str]`: an octo->Rust argument moves the
   local, transfers an owned buffer, or clones a non-owned string
-  (literal/borrowed) with `snake_str_clone`; a bridge-returned result's active
-  buffer becomes an owning snake `Str` and the inactive payload normalizes to
-  an empty non-owned string; a Rust->snake export parameter transfers its
-  buffer to snake; an exported result return is caller-owned with non-owned
+  (literal/borrowed) with `octo_str_clone`; a bridge-returned result's active
+  buffer becomes an owning octo `Str` and the inactive payload normalizes to
+  an empty non-owned string; a Rust->octo export parameter transfers its
+  buffer to octo; an exported result return is caller-owned with non-owned
   strings cloned. Inactive payloads are never dropped (the drop helper is
   tag-directed).
 - **ABI lowering:** Native SysV uses hidden `ptr sret(%T.CResultStr) align 8`
@@ -4158,18 +4158,18 @@ Solution implemented in the driver/compiler:
   ownership-transferring; `crates/compiler/src/llvm_ir.rs` adds
   `is_c_abi_str_result_type`/`is_c_abi_large_result_type`/
   `is_c_abi_result_type`/`cabi_result_llvm`/`cabi_large_value_llvm`, emits
-  `%T.CResultStr`, adds `emit_cabi_str_result_from_snake`/
-  `emit_snake_str_result_from_cabi`, and generalizes native large-aggregate
+  `%T.CResultStr`, adds `emit_cabi_str_result_from_octo`/
+  `emit_octo_str_result_from_cabi`, and generalizes native large-aggregate
   `sret`/`byval` handling and slot preallocation. `examples/rust_bridge/src/
-  lib.rs` adds `SnakeResultStr`, `rs_resstr_len`, and `rs_resstr_wrap`.
+  lib.rs` adds `OctoResultStr`, `rs_resstr_len`, and `rs_resstr_wrap`.
 - **Tests (measured 2026-12-26):** resolver unit test
   `resolves_c_abi_string_results` (positive `Result[Str, Str]` plus
   mixed-payload, list/option element, and native Rust ABI rejections); updated
-  UI `extern_types`/`export_types` help text; snake->Rust `Result[Str, Str]`
+  UI `extern_types`/`export_types` help text; octo->Rust `Result[Str, Str]`
   len/wrap/literal/owned/`Ok`/`Err` roundtrips through `rs_resstr_*`;
-  `tests/rust_to_snake/{a.snake,b.snake,host.rs,expected.ll}` cover
+  `tests/rust_to_octo/{a.octo,b.octo,host.rs,expected.ll}` cover
   `Result[Str, Str]` wrap/len/flip parameters and returns with leak-checked
-  frees; `tests/wasm/{library.snake,host.mjs,expected.ll,expected.stdout}`
+  frees; `tests/wasm/{library.octo,host.mjs,expected.ll,expected.stdout}`
   cover wasm32 `Result[Str, Str]` len/wrap/empty/flip (32 C exports).
   Snapshots regenerated. Full gate `./scripts/ci.sh clang-19` and
   `cargo fmt --all -- --check` pass (host `clang-19` 19.1.7: 80 compiler unit
@@ -4181,31 +4181,31 @@ Solution implemented in the driver/compiler:
   nested options, owned `Str` returns on the native ABI, fallible error
   conventions, and the existing language/ABI/CI/WASM deferrals.
 
-## D105 — Repository development tool `snake-dev` — 2026-12-26 — accepted, measured
+## D105 — Repository development tool `octo-dev` — 2026-12-26 — accepted, measured
 
 - **Motivation:** the craftkit survey showed that repository-side meta tooling
   cuts machine time by removing hand-maintained invariants, while keeping
-  handwritten Rust and fixtures readable. Snake has exact IR/diagnostic
+  handwritten Rust and fixtures readable. Octo has exact IR/diagnostic
   snapshots, derived fixture/export counts, and documentation cross-references
   that were previously refreshed by hand and could drift silently.
 - **Surface:** a new std-only workspace member `crates/devtool` builds the
-  binary `snake-dev` with `refresh [--check]`,
+  binary `octo-dev` with `refresh [--check]`,
   `counts [--check|--write]`, and `audit`; `-h/--help` prints usage and usage
-  errors exit 2. It adds no dependencies (`std` + `snake-compiler` only), no
-  public `snake` CLI flags, and no language syntax. It reads the repository
+  errors exit 2. It adds no dependencies (`std` + `octo-compiler` only), no
+  public `octo` CLI flags, and no language syntax. It reads the repository
   and compiler library directly; `find_root` walks up for the workspace root.
 - **`refresh`:** regenerates UI `expected.ll` via `emit_ll`, UI
   `expected.stderr` via `compile_to_mir(...).render()`, and the library/wasm
-  snapshots for `tests/rust_to_snake/expected.ll`,
+  snapshots for `tests/rust_to_octo/expected.ll`,
   `tests/wasm/expected.ll`, `tests/rust_native/expected.ll`, and
   `tests/rust_native/extern_expected.ll`. `--check` writes nothing, prints
   `stale <path>` for each mismatch, and exits 1.
 - **`counts`:** derives compiler unit tests (lines starting with `#[test]`
   under `crates/compiler/src`), UI/run/oracle/trace/prove case counts
-  (directories with `input.snake`), and wasm C exports (lines starting with
-  `export "C" def ` in `tests/wasm/library.snake`), then prints
+  (directories with `input.octo`), and wasm C exports (lines starting with
+  `export "C" def ` in `tests/wasm/library.octo`), then prints
   `name: count` lines. `--write` replaces the block between
-  `<!-- snake-dev counts begin -->` and `<!-- snake-dev counts end -->` in
+  `<!-- octo-dev counts begin -->` and `<!-- octo-dev counts end -->` in
   `docs/handover.md`; `--check` fails if the block is stale. The two flags
   are mutually exclusive.
 - **`audit`:** checks `docs/decisions.md` headings are
@@ -4215,8 +4215,8 @@ Solution implemented in the driver/compiler:
   canonical docs names a known id; `D001–DNNN` ranges and `current DNNN
   suite` markers must name the latest decision; referenced `ENNNN`
   diagnostic codes must exist in `crates/compiler/src/diag.rs`; UI cases have
-  `input.snake` and exactly one of `expected.ll`/`expected.stderr`; run,
-  oracle, trace, and prove cases have `input.snake` and `expected.exit`;
+  `input.octo` and exactly one of `expected.ll`/`expected.stderr`; run,
+  oracle, trace, and prove cases have `input.octo` and `expected.exit`;
   known snapshot files exist; and the handover counts block is fresh.
   Diagnostic-code scanning covers AGENTS/README/design/handover/plan/ci-matrix
   (decisions.md mentions historical `E0152` from a Rust panic-language note).
@@ -4224,13 +4224,13 @@ Solution implemented in the driver/compiler:
   `crates/devtool/{Cargo.toml,src/lib.rs,src/main.rs}` contain the logic and
   CLI; `crates/devtool/tests/devtool.rs` covers clean audit/counts-check,
   derived counts, fresh snapshots, and usage errors.
-- **Tests (measured 2026-12-26):** 2 `snake-dev` unit tests and 4 integration
+- **Tests (measured 2026-12-26):** 2 `octo-dev` unit tests and 4 integration
   tests; full gate `./scripts/ci.sh clang-19` and
   `cargo fmt --all -- --check` pass with 80 compiler unit tests, 97 UI cases,
   20 run cases, 35 oracle cases, 19 trace cases, 96 prove cases, plus all CLI
   suites; Clang 20/23 container legs were last re-measured after D099.
 - **Deferred:** fixture scaffolding, automatic commit integration, rewriting
-  historical decision order, public-CLI documentation checks for `snake`,
+  historical decision order, public-CLI documentation checks for `octo`,
   scanning `docs/decisions.md` for error codes with an explicit allowlist, and
   cross-checking test names or golden outputs beyond snapshot refresh.
 
@@ -4260,7 +4260,7 @@ Solution implemented in the driver/compiler:
   - Language-level meta-programming (macros, `comptime`/const evaluation,
     reflection, derives, syntax extensions) is absent and listed as a
     prototype non-goal; there is no recorded decision proposing such a
-    feature. The D105 `snake-dev` tool is repository-side development
+    feature. The D105 `octo-dev` tool is repository-side development
     tooling, not user meta-programming. `docs/research-notes.md` has no
     craftkit/meta section; D105 is the recorded outcome of that survey.
   - Canonical status references: design §3.2 and §8/§9, D011, plan D106
@@ -4296,7 +4296,7 @@ Solution implemented in the driver/compiler:
     avoid growing ad hoc hint strings without coverage.
   - Do not add macro-like hidden source rewriting, ad hoc code generation
     hooks, or user-extensible syntax to ordinary language features; use
-    explicit compiler stages and `snake-dev` (`refresh`, `counts`, `audit`)
+    explicit compiler stages and `octo-dev` (`refresh`, `counts`, `audit`)
     for repository automation.
   - When generic slices start, require stage-appropriate tests (resolver
     units, UI diagnostics, run/oracle/trace, IR snapshots, proof-lite, ABI
@@ -4319,13 +4319,13 @@ Solution implemented in the driver/compiler:
     Tern and ax favor readable familiar tokens plus derive/reflection; LNSL
     adds structural/delta edits, a canonical semantic graph, and an LLM
     context interface. None is adopted here as syntax or semantics.
-  - Snake baseline: `crates/compiler/src/llvm_ir.rs` is a 3,983-line direct
+  - Octo baseline: `crates/compiler/src/llvm_ir.rs` is a 3,983-line direct
     string emitter (`emit_mode`/`Codegen`) with duplicated C-ABI predicates;
     there is no typed LLVM IR model, Clang version/feature gate, module
     boundary, or DWARF debug-info layer. Existing strengths to preserve are
     the canonical pipeline, structured MIR plus `Check`s, interpreter/native
     parity, exact textual-IR snapshots, canonical formatter, honest
-    proof-lite verdicts, and `snake-dev`.
+    proof-lite verdicts, and `octo-dev`.
   - LLVM backends: GHC models LLVM as typed `GHC.Llvm.Syntax` printed by
     `GHC.Llvm.Ppr`, with explicit supported-version bounds
     (`GHC.CmmToLlvm.Version*`) and symbol mangling; Zig has a typed
@@ -4343,7 +4343,7 @@ Solution implemented in the driver/compiler:
   1. Keep the single textual LLVM backend and external Clang driver; do not
      adopt LLVM C API bindings, a JIT, or a second backend. The immediate
      enabling slice is a typed textual LLVM IR module/builder layer inside
-     `snake-compiler` (module/type/function/block/instruction/value/linkage/
+     `octo-compiler` (module/type/function/block/instruction/value/linkage/
      attribute model printed to text), separate MIR-to-backend lowering from
      IR printing, a Clang/LLVM version/feature table validated across the
      existing 19/20/23 matrix, and one type/ABI classification/naming path
@@ -4373,7 +4373,7 @@ Solution implemented in the driver/compiler:
      token cost (generation + context + correction), first-pass correctness,
      and repair cost on a documented task corpus; record the measurement in
      `docs/benchmarks.md` or a dated research note. Repository-side automation
-     stays in `snake-dev`; public `snake` flags are added only when
+     stays in `octo-dev`; public `octo` flags are added only when
      implemented and never listed in `--help` as placeholders. Delta-native
      editing, stable semantic IDs, rewrite rules, and aggressive syntax
      compression are deferred, not adopted.
@@ -4421,12 +4421,12 @@ Solution implemented in the driver/compiler:
   intentional canonicalizations (`tests/ui/ir_m2`, `tests/ui/ir_enum_methods`)
   where an empty payload struct now prints `{}` instead of `{  }` (matching
   the existing option payload spelling); goldens were refreshed with
-  `snake-dev refresh`. No public CLI change.
+  `octo-dev refresh`. No public CLI change.
 - **Tests/verification:** IR model/printer unit tests cover types, values,
   attribute spelling, globals, instructions, functions, and module section
   layout; version parser/gate unit tests cover supported/unsupported and
   malformed versions; ABI unit tests cover accepted and rejected C/Rust ABI
-  shapes. `snake-dev audit`, `counts --check`, `refresh --check`, and
+  shapes. `octo-dev audit`, `counts --check`, `refresh --check`, and
   `./scripts/ci.sh clang-19` pass on the host. After installing `clang-20`
   20.1.8 and `clang-23` 23.1.9 plus `lld-20`/`lld-23` from `apt.llvm.org/focal`
   on the host, `./scripts/ci.sh clang-20 clang-23` also passed both full
@@ -4457,9 +4457,9 @@ Solution implemented in the driver/compiler:
 - **Visibility and imports (new):**
   - `pub` is accepted before top-level `def`, `struct`, and `enum` (including
     `pub def Type.method` / associated declarations). `export` is independent
-    host-ABI visibility and does not make a snake name importable. `pub` is
+    host-ABI visibility and does not make an octo name importable. `pub` is
     rejected on other top-level forms (`E0001`).
-  - `import "path.snake"` / `import prelude` brings only the `pub` top-level
+  - `import "path.octo"` / `import prelude` brings only the `pub` top-level
     functions, structs, and enums of the directly imported module into the
     importing module's scope; imports are not transitive. Private declarations
     are simply absent (existing unknown function/type/method `E0003`
@@ -4479,9 +4479,9 @@ Solution implemented in the driver/compiler:
     program-global, unique across the program, and callable from every module.
     `export` symbol names must be unique program-wide (`E0003`).
 - **Stable symbols (new):**
-  - Entry-module functions keep the historical `snake_fn_<name>` symbol
+  - Entry-module functions keep the historical `octo_fn_<name>` symbol
     (including synthetic `main` and test functions). Non-entry module
-    functions mangle to `snake_fn_m<len>_<module>_<name>` (method names keep
+    functions mangle to `octo_fn_m<len>_<module>_<name>` (method names keep
     their `Type.method` dot), and any program-wide symbol collision is `E0003`.
   - HIR/MIR `Function` carries `module` and `symbol`; the LLVM emitter defines
     and calls internal functions through `symbol`. `export` wrappers keep the
@@ -4497,7 +4497,7 @@ Solution implemented in the driver/compiler:
   across modules with same-named private helpers; parser and formatter tests
   cover `module` and `pub`.
 - **Verification (measured after implementation):** `cargo test -p
-  snake-compiler` passes 92 unit tests; `snake-dev audit`, `counts --check`,
+  octo-compiler` passes 92 unit tests; `octo-dev audit`, `counts --check`,
   and `refresh --check` are clean; `./scripts/ci.sh clang-19` and
   `./scripts/ci.sh clang-20 clang-23` pass all three full workspace legs on
   the Ubuntu 20.04 host with 92 compiler unit tests, 106 UI cases, 21 run
@@ -4529,16 +4529,16 @@ Solution implemented in the driver/compiler:
     first-appearance order (MIR function order; the entry module is first).
   - Each module IR contains the program's type definitions, runtime and
     extern declarations, private string/trap globals, internal
-    `snake_drop_*`/`snake_clone_*` helpers, and only the MIR functions and
+    `octo_drop_*`/`octo_clone_*` helpers, and only the MIR functions and
     export wrappers owned by that module. Functions from other modules are
     declared with their stable `module`-qualified symbols and matching
     signature; `@main` is emitted only in the entry module and calls
-    `snake_fn_main`.
+    `octo_fn_main`.
   - Internal helpers are emitted `internal` in scoped module IR (duplicated
     per object) and private constants stay `private`, so object-local
     symbols do not collide while cross-module function symbols resolve at
     link time. Cross-module declarations are emitted through the typed IR
-    `Module::snake_declarations` model.
+    `Module::octo_declarations` model.
 - **Driver and cache (new):**
   - Module objects compile with the existing `-O0 -g` development flags via
     `clang -c` and cache atomically as `obj-<digest>` under the D030 cache
@@ -4552,13 +4552,13 @@ Solution implemented in the driver/compiler:
     therefore relinks using cached unchanged-module objects while compiling
     only the changed module; a warm build/run still invokes Clang only for
     `--version`.
-  - `SNAKE_CACHE`, `SNAKE_CACHE_DIR`, and the D030 cache-root resolution
+  - `OCTO_CACHE`, `OCTO_CACHE_DIR`, and the D030 cache-root resolution
     govern both module objects and module executables; `build -o` copies a
     cached executable, `run` executes the cached path. Links are ordered
     module objects first, then `--link` libraries, then the runtime, with the
     existing shared-library version-script/rpath handling.
 - **Tests (measured after implementation):** unit test covers scoped module
-  definitions, cross-module `snake_fn_m<len>_*` declarations, internal drop
+  definitions, cross-module `octo_fn_m<len>_*` declarations, internal drop
   helpers, and entry-only `@main`. `crates/cli/tests/modules.rs` verifies a
   cold multi-module build compiles one object per code-bearing module (3 with
   prelude), caches 3 objects and 1 executable, runs with the expected output,
@@ -4567,7 +4567,7 @@ Solution implemented in the driver/compiler:
   compile fresh objects while leaving the cache empty. The existing
   `cache.rs` single-module suite stays green unchanged.
 - **Verification (measured after implementation):** `cargo test -p
-  snake-compiler` passes 93 unit tests; `snake-dev audit`, `counts --check`,
+  octo-compiler` passes 93 unit tests; `octo-dev audit`, `counts --check`,
   and `refresh --check` are clean; `./scripts/ci.sh clang-19` and
   `./scripts/ci.sh clang-20 clang-23` pass all three full workspace legs on
   the Ubuntu 20.04 host with 93 compiler unit tests, 106 UI cases, 21 run
@@ -4639,7 +4639,7 @@ Solution implemented in the driver/compiler:
     polymorphic recursion when it remains finite).
 - **Modules / ABI / tooling:** generic functions follow normal `pub`/import
   rules; instances belong to the defining module's symbol namespace and
-  cannot be exported, so all monomorphized functions stay internal snake
+  cannot be exported, so all monomorphized functions stay internal octo
   functions with no C/native ABI widening. Interpreter trace and proof-lite
   see concrete instances; contract clause text keeps the template source
   span/text and concreteness follows substituted types. No new public CLI
@@ -4649,7 +4649,7 @@ Solution implemented in the driver/compiler:
   type parameters plus empty-list and generic-struct syntax rejection; resolver
   unit tests cover monomorphization reuse, expected-result inference
   (`Option[Int] = nothing()`), struct arguments, concrete instance display
-  names and symbols (`snake_fn_id__I`, `snake_fn_first__S5_Point`, ...),
+  names and symbols (`octo_fn_id__I`, `octo_fn_first__S5_Point`, ...),
   argument conflicts, uninferable calls, and the instantiation depth limit.
   UI diagnostics: `generic_method`, `generic_export`, `generic_main`,
   `generic_duplicate_param`, `generic_uninferable`,
@@ -4660,8 +4660,8 @@ Solution implemented in the driver/compiler:
   calls, nested built-ins, expected-result inference, affine moves/clones,
   recursion, generic-call-generic, list/ref arguments, and `Option` matching;
   run fixture `generic_modules` covers imported `pub` generic functions whose
-  instances stay in the utility module (`snake_fn_m4_util_pick__I`/`__S`/`__B`)
-  plus an entry-module instance (`snake_fn_local_id__S5_Point`). Trace fixture
+  instances stay in the utility module (`octo_fn_m4_util_pick__I`/`__S`/`__B`)
+  plus an entry-module instance (`octo_fn_local_id__S5_Point`). Trace fixture
   `generic_functions` records concrete instance names (`id[Int]`,
   `choose[Int]`), and prove fixture `generic_contract` reports
   `constant[Int]: ensures \`true\`: proved`. Actual diagnostic codes:
@@ -4674,7 +4674,7 @@ Solution implemented in the driver/compiler:
   operators/methods on substituted types, generic C/native ABI exports,
   and generic externs. Staged meta-programming remains gated by D107.
 - **Verification (measured after implementation):** `cargo test -p
-  snake-compiler` passes 96 unit tests; `snake-dev audit`, `counts --check`,
+  octo-compiler` passes 96 unit tests; `octo-dev audit`, `counts --check`,
   and `refresh --check` are clean; `./scripts/ci.sh clang-19` and
   `./scripts/ci.sh clang-20 clang-23` pass all three full workspace legs on
   the Ubuntu 20.04 host with 96 compiler unit tests, 116 UI cases, 23 run
@@ -4726,7 +4726,7 @@ Solution implemented in the driver/compiler:
 - **CLI surface:** `build` and `run` accept `--opt <level>` and
   `--cpu <profile>` (documented in `--help`, repeat/parse errors exit 2,
   target/CPU mismatches exit 2). `emit`, `check`, `trace`, `test`, `prove`,
-  and `fmt` do not accept them. No `SNAKE_OPT`/`SNAKE_CPU` environment
+  and `fmt` do not accept them. No `OCTO_OPT`/`OCTO_CPU` environment
   variables, LTO/PGO, `-C target-cpu` attribute emission in textual IR, or
   new public subcommand is added.
 - **Optimized wasm driver detail:** for optimized wasm builds (`--opt` other
@@ -4764,19 +4764,19 @@ Solution implemented in the driver/compiler:
   target-attribute text in default IR snapshots. `docs/design.md` non-goals
   and `docs/plan.md` now record the staged acceleration direction.
 - **Verification (measured after implementation):** `cargo test -p
-  snake-compiler` passes 99 unit tests; `snake-dev audit`, `counts --check`,
+  octo-compiler` passes 99 unit tests; `octo-dev audit`, `counts --check`,
   and `refresh --check` are clean; `./scripts/ci.sh clang-19` and
   `./scripts/ci.sh clang-20 clang-23` pass all three full workspace legs on
   the Ubuntu 20.04 host (99 compiler unit tests, 116 UI cases, 23 run cases,
   oracle 36, trace 20, prove 97, and all CLI/interop/wasm/devtool suites
   including the new `accel.rs` tests).
 
-## D113 — Meta Level 1 pure compile-time constants, prelude-as-source, and `snake-dev outline` — 2026-12-26 — accepted
+## D113 — Meta Level 1 pure compile-time constants, prelude-as-source, and `octo-dev outline` — 2026-12-26 — accepted
 
 - **Motivation:** start the D107 staged meta-programming order with its
   smallest deterministic slice (pure compile-time values), remove the
   embedded prelude string as a second source form, and add a repository
-  outline helper for agent/developer context without adding public `snake`
+  outline helper for agent/developer context without adding public `octo`
   CLI flags or macro-like rewrites.
 - **Language surface:** a top-level `const NAME: Type = expr` declaration
   (optional leading `pub`) may appear anywhere among top-level items and one
@@ -4818,11 +4818,11 @@ Solution implemented in the driver/compiler:
   another module fail as an unknown variable (`E0003`) in function bodies or
   as "not a visible constant" (`E0010`) in constant expressions.
 - **Prelude as source:** the embedded prelude source moves to
-  `crates/compiler/src/prelude.snake` and `PRELUDE_SOURCE` becomes
-  `include_str!("prelude.snake")`; `PRELUDE_NAME`, `import prelude`, and the
+  `crates/compiler/src/prelude.octo` and `PRELUDE_SOURCE` becomes
+  `include_str!("prelude.octo")`; `PRELUDE_NAME`, `import prelude`, and the
   formatted prelude sweep behavior are unchanged. The prelude remains a
-  normal snake module embedded at compiler build time.
-- **Repository tooling (`snake-dev outline <file>`):** a new D105 command
+  normal octo module embedded at compiler build time.
+- **Repository tooling (`octo-dev outline <file>`):** a new D105 command
   parses one source file with the compiler's public lexer/parser and prints a
   deterministic outline (file label, explicit/implicit module name, imports,
   constants with source expressions, structs/fields, enums/variants,
@@ -4830,7 +4830,7 @@ Solution implemented in the driver/compiler:
   return type, and test names). Relative paths resolve from the repository
   root, imports are not followed, parse diagnostics render normally, usage
   errors exit 2, and file/parse errors exit 1. It is repository tooling only:
-  no public `snake` command or flag is added.
+  no public `octo` command or flag is added.
 - **Non-goals / deferred:** no `comptime`/macro/quote/splice/reflection/
   derive/syntax-expansion surface (D107 levels 2–4 remain gated behind a new
   decision and measurement gate), no const type parameters/generics, no
@@ -4846,10 +4846,10 @@ Solution implemented in the driver/compiler:
   `const_overflow`, `const_div_zero`, and `const_private` diagnostics; new
   run/oracle fixtures `const_values` exercise cross-module public/private
   constants and arithmetic/string/boolean evaluation in native and
-  interpreter runs. `snake-dev` tests cover outline output and usage/error
+  interpreter runs. `octo-dev` tests cover outline output and usage/error
   paths; `tests/fmt.rs` continues to cover all fixtures and the prelude.
 - **Verification (measured after implementation):** `cargo test -p
-  snake-compiler` passes 106 unit tests; `snake-dev audit`, `counts --check`,
+  octo-compiler` passes 106 unit tests; `octo-dev audit`, `counts --check`,
   and `refresh --check` are clean; `./scripts/ci.sh clang-19 clang-20
   clang-23` passes all three full workspace legs on the Ubuntu 20.04 host
   (106 compiler unit tests, 124 UI cases, 24 run cases, 37 oracle cases, 20
@@ -4964,7 +4964,7 @@ Solution implemented in the driver/compiler:
   trace and prove fixtures cover vector display and unknown proof reporting;
   CLI acceleration tests cover default and `--cpu` builds/runs of a vector
   program, including wasm default vs `wasm-simd128`.
-- **Verification (measured after implementation):** `cargo fmt --all -- --check`, `git diff --check`, `snake-dev audit`, `snake-dev refresh --check`, and `snake-dev counts --check` are clean; `./scripts/ci.sh clang-19 clang-20 clang-23` reported `matrix: ok` for all three legs with 109 compiler unit tests, 130 UI cases, 30 run cases, 43 oracle cases, 21 trace cases, and 98 prove cases. Native `run`/`trace` and interpreter-oracle parity pass for the vector fixtures on `clang-19`, and the CLI acceleration tests cover default/`--cpu` native execution plus default/`--cpu wasm-simd128` wasm builds. Existing default IR snapshots remain byte-identical; `snake prove` reports the vector contracts in `vector_unknown` as `unknown`.
+- **Verification (measured after implementation):** `cargo fmt --all -- --check`, `git diff --check`, `octo-dev audit`, `octo-dev refresh --check`, and `octo-dev counts --check` are clean; `./scripts/ci.sh clang-19 clang-20 clang-23` reported `matrix: ok` for all three legs with 109 compiler unit tests, 130 UI cases, 30 run cases, 43 oracle cases, 21 trace cases, and 98 prove cases. Native `run`/`trace` and interpreter-oracle parity pass for the vector fixtures on `clang-19`, and the CLI acceleration tests cover default/`--cpu` native execution plus default/`--cpu wasm-simd128` wasm builds. Existing default IR snapshots remain byte-identical; `octo prove` reports the vector contracts in `vector_unknown` as `unknown`.
 
 ## D115 — Structured data-parallel map (`parallel_map`) with synchronized runtime — 2026-12-26 — accepted
 
@@ -4991,7 +4991,7 @@ Solution implemented in the driver/compiler:
   process from that worker with the normal source-located trap message; a
   worker failure is not recoverable and there is no partial result.
 - **Ownership/concurrency model:** workers receive only their `Int` index and
-  return an `Int`; there is no shared mutable snake state, no captures, no
+  return an `Int`; there is no shared mutable octo state, no captures, no
   `ref`/`mut ref` parameters, and no non-`Int` result transfer. Each result is
   stored into a distinct list slot, so the result list is deterministic and
   safe to drop with the existing `List[Int]` ownership rules. On native
@@ -5011,18 +5011,18 @@ Solution implemented in the driver/compiler:
   interpreter evaluates `count`, checks the range, then calls the worker
   sequentially and collects `Value::Int` results (nested deterministic trace
   call/return events). Native LLVM lowers to a range-checked call
-  `@snake_parallel_map(ptr @<worker_symbol>, i64 count) -> ptr` and builds the
+  `@octo_parallel_map(ptr @<worker_symbol>, i64 count) -> ptr` and builds the
   `%T.L_Int { ptr, i64 }` result; the declaration is emitted only in modules
   that use `parallel_map`, so all pre-D115 default IR snapshots stay
   byte-identical. Wasm32 lowering emits a range check, allocation, sequential
   loop calling the worker symbol directly, and list construction in IR (no
   runtime function-pointer/indirect-call path and no new wasm imports).
 - **Runtime synchronization:** `crates/runtime/src/runtime_core.rs` adds
-  `snake_parallel_map` backed by libc `pthread_create`/`pthread_join` with an
+  `octo_parallel_map` backed by libc `pthread_create`/`pthread_join` with an
   atomic index counter and bounded workers; result slots are disjoint.
   `LIVE_ALLOCATIONS` uses `AcqRel` updates and the finish check uses `Acquire`
-  so worker allocations/frees are visible after joins; `snake_print*` and
-  `snake_abort` serialize writes with an atomic spinlock so output lines do
+  so worker allocations/frees are visible after joins; `octo_print*` and
+  `octo_abort` serialize writes with an atomic spinlock so output lines do
   not interleave. Native executable link commands add `-lpthread` after the
   runtime archive; linked-executable dynamic exports stay exactly the D025
   runtime ABI (the helper is not added to the version-script export list).
@@ -5051,7 +5051,7 @@ Solution implemented in the driver/compiler:
   tests, 133 UI cases, 34 run cases, 47 oracle cases, 22 trace cases, 99 prove
   cases, 32 wasm C exports, and the new 2-test `parallel.rs` CLI suite (native
   concurrency/result ordering/serialized output, optimized profile, and
-  zero-import wasm32 Node execution); `snake-dev audit`, `counts --check`,
+  zero-import wasm32 Node execution); `octo-dev audit`, `counts --check`,
   `refresh --check`, and `cargo fmt --all -- --check` are clean.
 
 ## D116 — Vector lane indexing syntax (`v[i]`) — 2026-12-26 — accepted
@@ -5100,7 +5100,7 @@ Solution implemented in the driver/compiler:
   `./scripts/ci.sh clang-19 clang-20 clang-23` pass with 111 compiler unit
   tests, 135 UI cases, 36 run cases, 49 oracle cases, 23 trace cases, 100 prove
   cases, 32 wasm C exports, and all CLI/interop/wasm/devtool suites;
-  `snake-dev audit`, `counts --check`, `refresh --check`, `cargo fmt --all --
+  `octo-dev audit`, `counts --check`, `refresh --check`, `cargo fmt --all --
   --check`, and `git diff --check` are clean. Existing pre-D116 default IR
   snapshots remain byte-identical; `ir_vector_index` fixes the exact bracketed
   trap span and native/interpreter parity is covered by `vector_index_run` and
@@ -5167,7 +5167,7 @@ Solution implemented in the driver/compiler:
   `./scripts/ci.sh clang-19 clang-20 clang-23` pass with `matrix: ok` and 112
   compiler unit tests, 137 UI cases, 38 run cases, 51 oracle cases, 24 trace
   cases, 101 prove cases, 32 wasm C exports, and all CLI/interop/wasm/devtool
-  suites; `snake-dev audit`, `counts --check`, `refresh --check`,
+  suites; `octo-dev audit`, `counts --check`, `refresh --check`,
   `cargo fmt --all -- --check`, and `git diff --check` are clean. Existing
   pre-D117 default IR snapshots remain byte-identical; `ir_vector_lane_assign`
   fixes the native lane-store IR and bracket-span bounds trap, and
@@ -5216,7 +5216,7 @@ Solution implemented in the driver/compiler:
   `./scripts/ci.sh clang-19 clang-20 clang-23` pass with `matrix: ok` and 113
   compiler unit tests, 138 UI cases, 39 run cases, 52 oracle cases, 25 trace
   cases, 102 prove cases, 32 wasm C exports, and all CLI/interop/wasm/devtool
-  suites; `snake-dev audit`, `counts --check`, `refresh --check`,
+  suites; `octo-dev audit`, `counts --check`, `refresh --check`,
   `cargo fmt --all -- --check`, and `git diff --check` are clean. Existing
   pre-D118 default IR snapshots remain byte-identical; `ir_vector_len_reduce`
   fixes the constant length and min/max reduction IR, and native/interpreter
@@ -5232,7 +5232,7 @@ Solution implemented in the driver/compiler:
   arguments through the existing `print` diagnostics (now naming Vector as an
   accepted category).
 - **Runtime and atomicity:** a new internal runtime helper
-  `snake_print_vector(ptr, lanes, is_bool)` formats all lanes under the
+  `octo_print_vector(ptr, lanes, is_bool)` formats all lanes under the
   existing `OUTPUT_LOCK` and writes `[`, comma-separated lane text, `]\n` in a
   single locked region, so D115 `parallel_map` workers cannot interleave
   parts of a vector line. The helper reads an `i64` lane array (`Bool` lanes
@@ -5242,7 +5242,7 @@ Solution implemented in the driver/compiler:
   implementation automatically. The symbol stays hidden from the D025 dynamic
   export list; no public CLI, ABI signature, or wasm export surface changes.
 - **Lowering:** LLVM's `RValue::Print` handles `Ty::Vector` by storing each
-  lane into a stack `[N x i64]` and calling `@snake_print_vector(ptr, i64
+  lane into a stack `[N x i64]` and calling `@octo_print_vector(ptr, i64
   lanes, i8 is_bool)`; the declaration is emitted only in modules that print a
   vector so all pre-D119 default IR snapshots stay byte-identical. The
   interpreter renders the same bracketed text and retains its existing trace
@@ -5260,7 +5260,7 @@ Solution implemented in the driver/compiler:
   `./scripts/ci.sh clang-19 clang-20 clang-23` pass with `matrix: ok` and 114
   compiler unit tests, 139 UI cases, 40 run cases, 53 oracle cases, 26 trace
   cases, 102 prove cases, 32 wasm C exports, and all CLI/interop/wasm/devtool
-  suites (including the unchanged ten-symbol linked-export check); `snake-dev
+  suites (including the unchanged ten-symbol linked-export check); `octo-dev
   audit`, `counts --check`, `refresh --check`, `cargo fmt --all -- --check`,
   and `git diff --check` are clean. Existing pre-D119 default IR snapshots
   remain byte-identical; `ir_vector_print` pins the conditional helper
@@ -5307,7 +5307,7 @@ Solution implemented in the driver/compiler:
   `./scripts/ci.sh clang-19 clang-20 clang-23` pass with `matrix: ok` and 115
   compiler unit tests, 141 UI cases, 41 run cases, 54 oracle cases, 27 trace
   cases, 103 prove cases, 32 wasm C exports, and all CLI/interop/wasm/devtool
-  suites; `snake-dev audit`, `counts --check`, `refresh --check`,
+  suites; `octo-dev audit`, `counts --check`, `refresh --check`,
   `cargo fmt --all -- --check`, and `git diff --check` are clean. Existing
   pre-D120 default IR snapshots remain byte-identical; `ir_vector_min_max_reverse`
   pins the vector `icmp`/`select` and extract/insert sequences, and
@@ -5319,9 +5319,9 @@ Solution implemented in the driver/compiler:
   per-call immutable `Int` context without introducing shared mutable state,
   captures, closures, handles, or channels. The existing two-argument form
   `parallel_map(worker, count)` stays unchanged and requires a top-level
-  non-generic snake function with signature `(Int) -> Int`. A new three-argument
+  non-generic octo function with signature `(Int) -> Int`. A new three-argument
   form `parallel_map(worker, count, context)` requires a top-level
-  non-generic snake function with signature `(Int, Int) -> Int`: the first
+  non-generic octo function with signature `(Int, Int) -> Int`: the first
   parameter receives the index, the second receives the context value, and
   the result remains `List[Int]`. Count and context are `Int` expressions;
   evaluation is left-to-right (count then context) before the existing
@@ -5335,7 +5335,7 @@ Solution implemented in the driver/compiler:
   and calls the worker with `[index]` or `[index, context]` sequentially. LLVM
   evaluates both operands and emits the same sequential wasm32 loop (calling
   the worker with one or two `i64` arguments) or native runtime helper call;
-  the context form calls a new hidden `@snake_parallel_map_ctx(ptr, i64, i64)`
+  the context form calls a new hidden `@octo_parallel_map_ctx(ptr, i64, i64)`
   runtime helper (declared only when used) that shares the D115 allocation,
   count-range, bounded-pthread, and deterministic-slot logic through one
   internal runtime context with a plain/context worker variant. The helper
@@ -5362,11 +5362,11 @@ Solution implemented in the driver/compiler:
   `./scripts/ci.sh clang-19 clang-20 clang-23` pass with `matrix: ok` and 116
   compiler unit tests, 142 UI cases, 42 run cases, 55 oracle cases, 28 trace
   cases, 104 prove cases, 32 wasm C exports, and all CLI/interop/wasm/devtool
-  suites; `snake-dev audit`, `counts --check`, `refresh --check`,
+  suites; `octo-dev audit`, `counts --check`, `refresh --check`,
   `cargo fmt --all -- --check`, and `git diff --check` are clean. Existing
   pre-D121 default IR snapshots (including `ir_parallel_map`) remain
   byte-identical; `ir_parallel_map_ctx` pins the conditional
-  `@snake_parallel_map_ctx` declaration and call, and native/interpreter parity
+  `@octo_parallel_map_ctx` declaration and call, and native/interpreter parity
   is covered by `parallel_map_ctx_run`.
 
 ## D122 — Generic instance methods and associated functions — 2026-12-26 — accepted
@@ -5381,7 +5381,7 @@ Solution implemented in the driver/compiler:
   owner type (`Type`/`ref Type`/`mut ref Type`); generic structs/enums stay
   unsupported, and generic operator methods (`op_*`) are rejected in this
   slice so operator dispatch never sees unresolved template parameters.
-  Generic members are internal snake functions (methods cannot be exported
+  Generic members are internal octo functions (methods cannot be exported
   anyway; generic exports remain rejected). Explicit call-site type arguments
   are still not added; type parameters are inferred from value/reference
   arguments, the receiver (for concrete owner types this adds no substitution
@@ -5394,7 +5394,7 @@ Solution implemented in the driver/compiler:
   `mono.rs` pass rewrites template members, reuses instances by
   `(template, type args)`, emits concrete HIR with no `Ty::Param`, and follows
   the same depth-16/256-instance limits, symbol mangling
-  (`<template_symbol>__<mangle>`, e.g. `snake_fn_Box.get__I`), and collision
+  (`<template_symbol>__<mangle>`, e.g. `octo_fn_Box.get__I`), and collision
   checks. Instance display names include the member name (`Box.get[Int]`).
   Borrow checking, drops, MIR, interpreter, proof-lite, and LLVM consume
   concrete HIR unchanged; no runtime, ABI, CLI, or wasm surface changes.
@@ -5421,7 +5421,7 @@ Solution implemented in the driver/compiler:
   `./scripts/ci.sh clang-19 clang-20 clang-23` pass with `matrix: ok` and 117
   compiler unit tests, 143 UI cases, 43 run cases, 56 oracle cases, 29 trace
   cases, 105 prove cases, 32 wasm C exports, and all CLI/interop/wasm/devtool
-  suites; `snake-dev audit`, `counts --check`, `refresh --check`,
+  suites; `octo-dev audit`, `counts --check`, `refresh --check`,
   `cargo fmt --all -- --check`, and `git diff --check` are clean. Existing
   pre-D122 default IR snapshots remain byte-identical; `ir_generic_methods`
   pins the monomorphized member symbols, and native/interpreter parity across
@@ -5450,7 +5450,7 @@ Solution implemented in the driver/compiler:
   ordinary list/vector indexing. The same lookahead applies after
   `.member` for method/associated calls. The AST `Call` and `MethodCall`
   nodes carry the optional type-argument list; the canonical formatter keeps
-  the tokens unchanged, and the `snake-dev` outline expression printer keeps
+  the tokens unchanged, and the `octo-dev` outline expression printer keeps
   the bracket list (covered by an `outline_expr_prec` unit test).
 - **Resolution and monomorphization:** explicit type arguments build the
   substitution directly (after checking count/types), then the existing
@@ -5493,14 +5493,14 @@ Solution implemented in the driver/compiler:
   `./scripts/ci.sh clang-19 clang-20 clang-23` pass with `matrix: ok` and 119
   compiler unit tests, 145 UI cases, 44 run cases, 57 oracle cases, 30 trace
   cases, 106 prove cases, 32 wasm C exports, and all
-  CLI/interop/wasm/devtool suites; `snake-dev audit`, `counts --check`,
+  CLI/interop/wasm/devtool suites; `octo-dev audit`, `counts --check`,
   `refresh --check`, `cargo fmt --all -- --check`, and `git diff --check` are
   clean. Existing pre-D123 default IR snapshots remain byte-identical;
   `ir_generic_type_args` pins the monomorphized explicit-call and method/
   associated symbols, and native/interpreter parity across a two-module
   program is covered by `generic_type_args_run`.
 
-## D124 — Permanent canonical document roles and `snake-dev audit` gate — 2026-12-26 — accepted
+## D124 — Permanent canonical document roles and `octo-dev audit` gate — 2026-12-26 — accepted
 
 - **Motivation:** document roles were recorded only as prose in `AGENTS.md`,
   while `README.md`, `docs/handover.md`, `docs/plan.md`, `docs/design.md`, and
@@ -5526,7 +5526,7 @@ Solution implemented in the driver/compiler:
   - `docs/ci-matrix.md`: Clang/LLVM gate command, supported environments, and
     the current measured matrix; no per-slice diary or repeated suite totals.
   - `docs/benchmarks.md`: measured development-loop timings only.
-- **Automated gate:** `snake-dev audit` requires every role banner, requires
+- **Automated gate:** `octo-dev audit` requires every role banner, requires
   the README links to all canonical documents (plus `AGENTS.md`), and checks
   each non-decision document for the forbidden duplication markers that
   violate its role:
@@ -5557,17 +5557,17 @@ Solution implemented in the driver/compiler:
   plan/decisions; reduce `README.md` to overview/quick start/document map and
   repository layout; reduce `ci-matrix.md` to gate/CI environment/current
   measured table; preserve `decisions.md` and `benchmarks.md` content.
-- **Tests:** `snake-dev` unit tests cover the role-banner and forbidden-marker
+- **Tests:** `octo-dev` unit tests cover the role-banner and forbidden-marker
   checker (missing banner, bad README links, archived handover headings, plan
   diary/status markers, CI-matrix diary/totals) and the integration suite
-  keeps `snake-dev audit` and `counts --check` clean on the real tree.
-- **Non-goals:** no new public `snake` CLI flags, no third-party workspace
+  keeps `octo-dev audit` and `counts --check` clean on the real tree.
+- **Non-goals:** no new public `octo` CLI flags, no third-party workspace
   dependencies, no automatic rewriting of document prose beyond the existing
   counts-block writer, and no enforcement of prose length beyond the explicit
   role markers and forbidden-duplication patterns. Historical rationale in
   `docs/decisions.md` is not rewritten.
 - **Verification (measured 2026-12-26):** `cargo test --workspace`,
-  `snake-dev audit`, `counts --check`, `refresh --check`,
+  `octo-dev audit`, `counts --check`, `refresh --check`,
   `cargo fmt --all -- --check`, `git diff --check`, and the full
   `./scripts/ci.sh clang-19 clang-20 clang-23` matrix pass after cleanup; the
   counts remain 119 compiler unit tests, 145 UI cases, 44 run cases, 57 oracle
@@ -5619,7 +5619,7 @@ Solution implemented in the driver/compiler:
 - **Gate and document updates:** add `docs/forward-design.md` to
   `CANONICAL_DOC_ROLES`; require its ten section anchors, reject status-history
   markers/suite totals there, scan it for decision references and diagnostic
-  codes, require README/AGENTS references, and add a `snake-dev` unit test for
+  codes, require README/AGENTS references, and add a `octo-dev` unit test for
   the role checks. Update `AGENTS.md` read order/role table/rules, `README.md`
   document map, `docs/design.md` §9 pointer, `docs/plan.md` milestone table and
   forward-goal header, `docs/handover.md` current state/pitfalls/next slice and
@@ -5627,10 +5627,10 @@ Solution implemented in the driver/compiler:
   decision-range audit remains truthful with D125 as the latest decision.
 - **Non-goals:** no language syntax/semantics, ABI, runtime, CLI flag, cache
   behavior, or implementation change; no new diagnostic codes; no third-party
-  dependencies; no new public `snake` command; no rewrite of historical
+  dependencies; no new public `octo` command; no rewrite of historical
   decision rationale; no acceptance criteria treated as authorization.
 - **Verification (measured 2026-12-26):** `cargo fmt --all -- --check`,
-  `git diff --check`, `snake-dev audit`, `counts --check`, `refresh --check`,
+  `git diff --check`, `octo-dev audit`, `counts --check`, `refresh --check`,
   `cargo test --workspace`, and `./scripts/ci.sh clang-19 clang-20 clang-23`
   pass after the change; derived counts and IR snapshots are unchanged.
 
@@ -5688,7 +5688,7 @@ Solution implemented in the driver/compiler:
   `List`, `Option`, `Result`, and `Vector` so nested generic applications
   instantiate instead of leaking templates), `StructLit`/`EnumLit` names, and
   call type arguments, and reuses existing function
-  instance names/symbols (`Box.get[Int]`, `snake_fn_Box.get__I`). Generated
+  instance names/symbols (`Box.get[Int]`, `octo_fn_Box.get__I`). Generated
   IR therefore contains ordinary concrete structs/enums such as
   `%T.S_Box$I`/`%T.E_Maybe$S`; downstream stages are unchanged and never see
   `Ty::Param`/`Ty::Generic` (LLVM type helpers keep unreachable guards).
@@ -5717,7 +5717,7 @@ Solution implemented in the driver/compiler:
   `ir_generic_adts`; native run `generic_adts` (including nested generic
   container `List[Box[Int]]` and field ownership); two-module
   native/interpreter differential oracle `generic_adts_run`; trace fixture
-  `generic_adts`; and `snake-dev outline` renders generic struct/enum type
+  `generic_adts`; and `octo-dev outline` renders generic struct/enum type
   parameters (integration test updated). Existing pre-D126 IR snapshots
   remain unchanged; derived counts update to 122 compiler unit tests, 150 UI
   cases, 45 run cases, 58 oracle cases, 31 trace cases, 106 prove cases, and
@@ -5730,8 +5730,8 @@ Solution implemented in the driver/compiler:
   wording, and latest-suite marker; `AGENTS.md` and `README.md` update their
   generic rules/overview and decision range.
 - **Verification (measured 2026-12-26):** `cargo fmt --all -- --check`,
-  `git diff --check`, `snake-dev audit`, `snake-dev counts --check`,
-  `snake-dev refresh --check`, `cargo test --workspace`, and
+  `git diff --check`, `octo-dev audit`, `octo-dev counts --check`,
+  `octo-dev refresh --check`, `cargo test --workspace`, and
   `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).
 
 ## D127 — Generic operator methods — 2026-12-26 — accepted
@@ -5789,7 +5789,7 @@ Solution implemented in the driver/compiler:
   parameters are unified against already-translated `[receiver, operand]`/
   `[receiver]` arguments using `unify_instantiated`, and instances reuse the
   existing `(template, type args)` cache, names (`Box.op_add[Int]`), symbols
-  (`snake_fn_Box.op_add__I`), depth-16/256-instance budgets, and collision
+  (`octo_fn_Box.op_add__I`), depth-16/256-instance budgets, and collision
   checks. Borrow checking, lowering, proof-lite, MIR, the interpreter, and
   LLVM see ordinary concrete `Call`/reverse-call nodes and concrete synthetic
   types as before; pre-D127 IR snapshots remain byte-identical.
@@ -5817,8 +5817,8 @@ Solution implemented in the driver/compiler:
   generic rules/overview and decision range; `crates/devtool` count
   expectations follow the derived counts.
 - **Verification (measured 2026-12-26):** `cargo fmt --all -- --check`,
-  `git diff --check`, `snake-dev audit`, `snake-dev counts --check`,
-  `snake-dev refresh --check`, `cargo test --workspace`, and
+  `git diff --check`, `octo-dev audit`, `octo-dev counts --check`,
+  `octo-dev refresh --check`, `cargo test --workspace`, and
   `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).
 
 ## D128 — Custom indexing methods — 2026-12-26 — accepted
@@ -5897,8 +5897,8 @@ Solution implemented in the driver/compiler:
   the decision range; `crates/devtool` count expectations follow derived
   counts.
 - **Verification (measured 2026-12-26):** `cargo fmt --all -- --check`,
-  `git diff --check`, `snake-dev audit`, `snake-dev counts --check`,
-  `snake-dev refresh --check`, `cargo test --workspace`, and
+  `git diff --check`, `octo-dev audit`, `octo-dev counts --check`,
+  `octo-dev refresh --check`, `cargo test --workspace`, and
   `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).
 
 
@@ -5917,7 +5917,7 @@ Solution implemented in the driver/compiler:
   `fingerprint`) and typed items for public structs/enums (fields, variants,
   and type parameters), public top-level functions, methods, associated
   functions, public scalar constants, exported ABI functions (included even
-  when snake-private, marked with their `export "C"`/`"Rust"` ABI), and
+  when octo-private, marked with their `export "C"`/`"Rust"` ABI), and
   extern declarations. Private declarations, tests, and synthetic or
   monomorphized declarations are absent. HIR carries declaring module and
   `pub` visibility on structs/enums, `visible` on functions, module names on
@@ -5930,10 +5930,10 @@ Solution implemented in the driver/compiler:
   type parameters, and parameters retain declared order; type spellings use
   the canonical `Ty::display` form; string constants use deterministic escaped
   literals. The fingerprint is versioned
-  (`snake-module-interface-v1` payload plus `snake-iface-v1:` 128-bit FNV-1a
+  (`octo-module-interface-v1` payload plus `octo-iface-v1:` 128-bit FNV-1a
   hex prefix) and covers module name, imports, and all rendered items. Public
   signature/order-insensitive edits produce identical interfaces; function
-  bodies, comments, `.snake` source paths, and private declarations do not
+  bodies, comments, `.octo` source paths, and private declarations do not
   affect the fingerprint. It remains local cache-key material, not a security
   boundary, with no new dependency.
 - **Validation:** `ModuleInterface::validate` rejects empty modules/imports,
@@ -5962,8 +5962,8 @@ Solution implemented in the driver/compiler:
   and next-slice wording; `AGENTS.md` records the interface invariant;
   `README.md` mentions the foundation and decision range.
 - **Verification (measured 2026-12-26):** `cargo fmt --all -- --check`,
-  `git diff --check`, `snake-dev audit`, `snake-dev counts --check`,
-  `snake-dev refresh --check`, `cargo test --workspace`, and
+  `git diff --check`, `octo-dev audit`, `octo-dev counts --check`,
+  `octo-dev refresh --check`, `cargo test --workspace`, and
   `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).
 
 
@@ -6021,15 +6021,15 @@ Solution implemented in the driver/compiler:
   next-slice wording; `AGENTS.md` records the CFG invariant; `README.md`
   mentions the CFG analysis view and decision range.
 - **Verification (measured 2026-12-26):** `cargo fmt --all -- --check`,
-  `git diff --check`, `snake-dev audit`, `snake-dev counts --check`,
-  `snake-dev refresh --check`, `cargo test --workspace`, and
+  `git diff --check`, `octo-dev audit`, `octo-dev counts --check`,
+  `octo-dev refresh --check`, `cargo test --workspace`, and
   `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).
 
 
 ## D131 — Qualified module access with import aliases — 2026-12-26 — accepted
 
 - **Slice scope:** implement Epic 7 S3: add explicit module qualifier aliases
-  via `import "relative/path.snake" as alias` and `import prelude as alias`,
+  via `import "relative/path.octo" as alias` and `import prelude as alias`,
   and resolve qualified access to public members of the aliased module without
   changing program-global user type identity, import transitivity, or the
   downstream pipeline. Syntax is parsed into `ImportDecl::alias` /
@@ -6071,7 +6071,7 @@ Solution implemented in the driver/compiler:
   struct constructor/method/associated function, enum variant/unit variant,
   unqualified public import compatibility, local shadowing) and
   `diagnoses_invalid_qualified_module_alias_access` (private member, missing
-  member, alias-as-value, enum constructor error, alias collision); `snake-dev`
+  member, alias-as-value, enum constructor error, alias collision); `octo-dev`
   outline test covers alias import rendering; formatter fixture sweep covers
   the new alias fixtures. Added run fixture `tests/run/module_alias_access`,
   oracle fixture `tests/oracle/module_alias_access`, trace fixture
@@ -6090,15 +6090,15 @@ Solution implemented in the driver/compiler:
   and status list; `README.md` mentions module qualifier aliases and updates
   the decision range.
 - **Verification (measured 2026-12-26):** `cargo fmt --all -- --check`,
-  `git diff --check`, `snake-dev audit`, `snake-dev counts --check`,
-  `snake-dev refresh --check`, `cargo test --workspace`, and
+  `git diff --check`, `octo-dev audit`, `octo-dev counts --check`,
+  `octo-dev refresh --check`, `cargo test --workspace`, and
   `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).
 
 
 ## D132 — Explicit `pub import` re-exports and visibility closure — 2026-12-26 — accepted
 
 - **Slice scope:** implement the re-export portion of Epic 7 S4. A top-level
-  `pub import "relative/path.snake"` or `pub import prelude` marks an import as
+  `pub import "relative/path.octo"` or `pub import prelude` marks an import as
   re-exported: the target module's public names remain visible to the
   importing module as before and are also exported to modules that directly
   import the re-exporting module. `pub import ... as alias` keeps the alias as
@@ -6127,8 +6127,8 @@ Solution implemented in the driver/compiler:
   name, are validated against source interfaces and internal item uniqueness,
   and render as `reexport <source> <item>` lines that participate in the
   fingerprint. Because the payload changed, `INTERFACE_FORMAT` and
-  `FINGERPRINT_PREFIX` advance to `snake-module-interface-v2` and
-  `snake-iface-v2:`; source public signature/name changes now invalidate
+  `FINGERPRINT_PREFIX` advance to `octo-module-interface-v2` and
+  `octo-iface-v2:`; source public signature/name changes now invalidate
   re-exporting module fingerprints while body/comment changes do not.
 - **Implementation:** `ast.rs` adds `ImportDecl::visible`; `parser.rs` parses
   `pub import` and keeps aliases; `lib.rs` propagates and merges `visible` on
@@ -6153,7 +6153,7 @@ Solution implemented in the driver/compiler:
   `tests/trace/module_reexport`, and UI fixtures
   `tests/ui/module_reexport_private`,
   `tests/ui/module_reexport_conflict`, and
-  `tests/ui/module_reexport_nonpub`; `snake-dev` outline test covers `pub
+  `tests/ui/module_reexport_nonpub`; `octo-dev` outline test covers `pub
   import` rendering; formatter sweep covers the new fixtures. Derived counts
   are 136 compiler unit tests, 160 UI cases, 49 run cases, 62 oracle cases, 35
   trace cases, 108 prove cases, and 32 wasm C exports. No IR snapshot changes.
@@ -6166,8 +6166,8 @@ Solution implemented in the driver/compiler:
   invariants and the status list; `README.md` mentions re-exports and updates
   the decision range.
 - **Verification (measured 2026-12-26):** `cargo fmt --all -- --check`,
-  `git diff --check`, `snake-dev audit`, `snake-dev counts --check`,
-  `snake-dev refresh --check`, `cargo test --workspace`, and
+  `git diff --check`, `octo-dev audit`, `octo-dev counts --check`,
+  `octo-dev refresh --check`, `cargo test --workspace`, and
   `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).
 
 
@@ -6196,9 +6196,9 @@ Solution implemented in the driver/compiler:
 - **Interface and tooling:** `InterfaceField` carries `visible`, struct field
   rendering uses a `pub ` prefix for public fields and no prefix for private
   fields, and the canonical payload/fingerprint advances to
-  `snake-module-interface-v3`/`snake-iface-v3:`. Interface validation continues
+  `octo-module-interface-v3`/`octo-iface-v3:`. Interface validation continues
   to cross-check fields against HIR; changing field visibility changes the
-  fingerprint. `snake-dev outline` prints `pub ` on public fields. Existing
+  fingerprint. `octo-dev outline` prints `pub ` on public fields. Existing
   multi-module fixtures that construct/access fields across modules were
   updated with `pub` fields; single-module fixtures keep unmarked (now private)
   fields because same-module access is unchanged.
@@ -6212,7 +6212,7 @@ Solution implemented in the driver/compiler:
   `tracks_struct_field_visibility_in_render_and_fingerprint` (canonical
   `pub x: Int` rendering and visibility-change fingerprint invalidation).
   Added UI fixtures `tests/ui/module_private_field_access` and
-  `tests/ui/module_private_field_construct`; `snake-dev` outline test covers
+  `tests/ui/module_private_field_construct`; `octo-dev` outline test covers
   public field rendering; formatter sweep and existing run/oracle fixtures cover
   public `pub` fields and private-field methods. Derived counts are 139
   compiler unit tests, 162 UI cases, 49 run cases, 62 oracle cases, 35 trace
@@ -6227,8 +6227,8 @@ Solution implemented in the driver/compiler:
   status list; `README.md` mentions `pub` field visibility and updates the
   decision range.
 - **Verification (measured 2026-12-26):** `cargo fmt --all -- --check`,
-  `git diff --check`, `snake-dev audit`, `snake-dev counts --check`,
-  `snake-dev refresh --check`, `cargo test --workspace`, and
+  `git diff --check`, `octo-dev audit`, `octo-dev counts --check`,
+  `octo-dev refresh --check`, `cargo test --workspace`, and
   `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).
 
 ## D134 — Content-addressed library, wasm, and Rust-crate artifact caching — 2026-12-26 — accepted
@@ -6242,17 +6242,17 @@ Solution implemented in the driver/compiler:
   archive emitted by `build --rust-crate`, which shares
   `compile_ll_to_library_with_profile`) store the archive atomically as
   `lib-<digest>` under the D030 cache root. The key covers the library cache
-  format (`snake-lib-cache-v1`), emitted library-mode IR, resolved Clang path
+  format (`octo-lib-cache-v1`), emitted library-mode IR, resolved Clang path
   and `--version`, resolved `ar` path and `--version`, and profile compile
   flags. Freestanding wasm library builds store the module as
-  `wasm-<digest>` keyed by the wasm cache format (`snake-wasm-lib-cache-v1`),
+  `wasm-<digest>` keyed by the wasm cache format (`octo-wasm-lib-cache-v1`),
   target triple, library-mode IR, Clang path/version, embedded wasm runtime
-  digest (`SNAKE_WASM_RUNTIME_DIGEST` from `build.rs`), profile compile flags,
+  digest (`OCTO_WASM_RUNTIME_DIGEST` from `build.rs`), profile compile flags,
   and runtime export symbols. Warm builds copy the cached artifact to `-o`;
-  `SNAKE_CACHE=0`/`off`/`false` compiles fresh without populating the cache and
-  `SNAKE_CACHE_DIR` validation still applies. `--link` remains rejected for
+  `OCTO_CACHE=0`/`off`/`false` compiles fresh without populating the cache and
+  `OCTO_CACHE_DIR` validation still applies. `--link` remains rejected for
   library builds and bypassed for native executables. Output-parent validation,
-  error messages, archive member determinism (`snake.o`), and generated Rust
+  error messages, archive member determinism (`octo.o`), and generated Rust
   crate file emission are preserved.
 - **Implementation:** `crates/compiler/src/driver.rs` adds
   `LIB_CACHE_FORMAT`/`WASM_LIB_CACHE_FORMAT`, `resolve_ar_info`,
@@ -6260,16 +6260,16 @@ Solution implemented in the driver/compiler:
   `install_cached_artifact`, and splits library/wasm compilation into cached
   wrappers plus uncached `compile_ll_to_library_at`/
   `compile_ll_to_wasm_library_at` helpers. `crates/compiler/build.rs` exports
-  `SNAKE_WASM_RUNTIME_DIGEST` using the existing two-pass digest helper
+  `OCTO_WASM_RUNTIME_DIGEST` using the existing two-pass digest helper
   (kept in sync with `driver::cache_digest`). No compiler IR, HIR, MIR,
   interpreter, runtime, or language-surface change is added.
 - **Tests (measured 2026-12-26):** `crates/cli/tests/cache.rs` adds
   `library_builds_use_cached_archive_and_preserve_path_sensitivity` (cold
   archive build, warm clang/ar `--version`-only hit, byte-identical archive,
   different source path cache miss, `--opt 2` profile isolation,
-  `SNAKE_CACHE=0` bypass, no temporary leftovers),
+  `OCTO_CACHE=0` bypass, no temporary leftovers),
   `wasm_library_builds_use_cached_module` (cold/warm byte-identical wasm
-  module, optimized `--opt 2` cache entry and hit, `SNAKE_CACHE=0` bypass),
+  module, optimized `--opt 2` cache entry and hit, `OCTO_CACHE=0` bypass),
   and `rust_crate_build_reuses_cached_library_archive` (cold generated crate,
   warm crate reuses cached archive without compiling or running `ar rcs`,
   byte-identical archive and generated files). Existing cache/module suites and
@@ -6282,8 +6282,8 @@ Solution implemented in the driver/compiler:
   records D134 cache keys/digests and the status list; `README.md` updates the
   decision range.
 - **Verification (measured 2026-12-26):** `cargo fmt --all -- --check`,
-  `git diff --check`, `snake-dev audit`, `snake-dev counts --check`,
-  `snake-dev refresh --check`, `cargo test --workspace`, and
+  `git diff --check`, `octo-dev audit`, `octo-dev counts --check`,
+  `octo-dev refresh --check`, `cargo test --workspace`, and
   `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).
 
 ## D135 — Interface fingerprints in module object and executable cache keys — 2026-12-26 — accepted
@@ -6332,8 +6332,8 @@ Solution implemented in the driver/compiler:
   the decision range; `crates/devtool/tests/devtool.rs` updates the compiler
   unit test expectation.
 - **Verification (measured 2026-12-26):** `cargo fmt --all -- --check`,
-  `git diff --check`, `snake-dev audit`, `snake-dev counts --check`,
-  `snake-dev refresh --check`, `cargo test --workspace`, and
+  `git diff --check`, `octo-dev audit`, `octo-dev counts --check`,
+  `octo-dev refresh --check`, `cargo test --workspace`, and
   `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).
 
 ## D136 — Reverse in-place compound operator methods — 2026-12-26 — accepted
@@ -6367,7 +6367,7 @@ Solution implemented in the driver/compiler:
   added. `ref`/`mut ref` receivers require a variable; value receivers accept
   temporaries with ordinary move/copy rules. Generic reverse in-place methods
   use the existing receiver/target unification and monomorphization path
-  (`Box.op_irmul[Int]`, symbol `snake_fn_Box.op_irmul__I`).
+  (`Box.op_irmul[Int]`, symbol `octo_fn_Box.op_irmul__I`).
 - **Implementation:** `crates/compiler/src/resolve.rs` adds
   `reverse_compound_operator_method` and
   `resolve_reverse_in_place_operator`, and inserts reverse-in-place dispatch
@@ -6380,7 +6380,7 @@ Solution implemented in the driver/compiler:
   valid desugaring (`Stmt::Expr` call returning `None`, no compound MIR
   statement), precedence over `op_radd`, target-owned `op_add` precedence over
   RHS `op_iradd`, generic monomorphization (`Box.op_irmul[Int]`/
-  `snake_fn_Box.op_irmul__I`), and seven diagnostics (arity, non-`mut ref`
+  `octo_fn_Box.op_irmul__I`), and seven diagnostics (arity, non-`mut ref`
   target, non-`None` return, field target, target type mismatch, uninferable
   generic, and non-variable `ref` receiver). Added run/oracle/trace fixture
   `reverse_inplace` (all five operators, `op_iradd` over `op_radd`, value
@@ -6402,8 +6402,8 @@ Solution implemented in the driver/compiler:
   updates the decision range; `crates/devtool/tests/devtool.rs` updates the
   derived count expectations.
 - **Verification (measured 2026-12-26):** `cargo fmt --all -- --check`,
-  `git diff --check`, `snake-dev audit`, `snake-dev counts --check`,
-  `snake-dev refresh --check`, `cargo test --workspace`, and
+  `git diff --check`, `octo-dev audit`, `octo-dev counts --check`,
+  `octo-dev refresh --check`, `cargo test --workspace`, and
   `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).
 
 ## D137 — Field/list-element targets for overloaded compound operators — 2026-12-26 — accepted
@@ -6487,8 +6487,8 @@ Solution implemented in the driver/compiler:
   place overloaded compound targets and updates the decision range;
   `crates/devtool/tests/devtool.rs` updates count expectations.
 - **Verification (measured 2026-12-26):** `cargo fmt --all -- --check`,
-  `git diff --check`, `snake-dev audit`, `snake-dev counts --check`,
-  `snake-dev refresh --check`, `cargo test --workspace`, and
+  `git diff --check`, `octo-dev audit`, `octo-dev counts --check`,
+  `octo-dev refresh --check`, `cargo test --workspace`, and
   `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).
 
 ## D138 — Forward short-circuit boolean operator calls — 2026-12-26 — accepted
@@ -6563,8 +6563,8 @@ Solution implemented in the driver/compiler:
   short-circuit and updates the decision range;
   `crates/devtool/tests/devtool.rs` updates count expectations.
 - **Verification (measured 2026-12-26):** `cargo fmt --all -- --check`,
-  `git diff --check`, `snake-dev audit`, `snake-dev counts --check`,
-  `snake-dev refresh --check`, `cargo test --workspace`, and
+  `git diff --check`, `octo-dev audit`, `octo-dev counts --check`,
+  `octo-dev refresh --check`, `cargo test --workspace`, and
   `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).
 
 ## D139 — Proof-lite provenance and deterministic unknown/budget causes — 2026-12-26 — accepted
@@ -6620,8 +6620,8 @@ Solution implemented in the driver/compiler:
   `README.md` updates the decision range;
   `crates/devtool/tests/devtool.rs` updates count expectations.
 - **Verification (measured 2026-12-26):** `cargo fmt --all -- --check`,
-  `git diff --check`, `snake-dev audit`, `snake-dev counts --check`,
-  `snake-dev refresh --check`, `cargo test --workspace`, and
+  `git diff --check`, `octo-dev audit`, `octo-dev counts --check`,
+  `octo-dev refresh --check`, `cargo test --workspace`, and
   `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).
 
 ## D140 — Proof-lite divisor precision and constant path refinement — 2026-12-26 — accepted
@@ -6672,8 +6672,8 @@ Solution implemented in the driver/compiler:
   invariant/status; `README.md` updates the decision range;
   `crates/devtool/tests/devtool.rs` updates count expectations.
 - **Verification (measured 2026-12-26):** `cargo fmt --all -- --check`,
-  `git diff --check`, `snake-dev audit`, `snake-dev counts --check`,
-  `snake-dev refresh --check`, `cargo test --workspace`, and
+  `git diff --check`, `octo-dev audit`, `octo-dev counts --check`,
+  `octo-dev refresh --check`, `cargo test --workspace`, and
   `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).
 
 ## D141 — Proof-lite bounded symbolic list-index reads — 2026-12-26 — accepted
@@ -6725,8 +6725,8 @@ Solution implemented in the driver/compiler:
   invariant/status; `README.md` updates the decision range;
   `crates/devtool/tests/devtool.rs` updates count expectations.
 - **Verification (measured 2026-12-26):** `cargo fmt --all -- --check`,
-  `git diff --check`, `snake-dev audit`, `snake-dev counts --check`,
-  `snake-dev refresh --check`, `cargo test --workspace`, and
+  `git diff --check`, `octo-dev audit`, `octo-dev counts --check`,
+  `octo-dev refresh --check`, `cargo test --workspace`, and
   `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).
 
 ## D142 — Proof-lite exact symbolic list-element writes — 2026-12-26 — accepted
@@ -6784,8 +6784,8 @@ Solution implemented in the driver/compiler:
   invariant/status; `README.md` updates the decision range;
   `crates/devtool/tests/devtool.rs` updates count expectations.
 - **Verification (measured 2026-12-26):** `cargo fmt --all -- --check`,
-  `git diff --check`, `snake-dev audit`, `snake-dev counts --check`,
-  `snake-dev refresh --check`, `cargo test --workspace`, and
+  `git diff --check`, `octo-dev audit`, `octo-dev counts --check`,
+  `octo-dev refresh --check`, `cargo test --workspace`, and
   `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).
 
 ## D143 — Proof-lite proved value-call summaries — 2026-12-26 — accepted
@@ -6838,8 +6838,8 @@ Solution implemented in the driver/compiler:
   records the invariant/status; `README.md` updates the decision range;
   `crates/devtool/tests/devtool.rs` updates count expectations.
 - **Verification (measured 2026-12-26):** `cargo fmt --all -- --check`,
-  `git diff --check`, `snake-dev audit`, `snake-dev counts --check`,
-  `snake-dev refresh --check`, `cargo test --workspace`, and
+  `git diff --check`, `octo-dev audit`, `octo-dev counts --check`,
+  `octo-dev refresh --check`, `cargo test --workspace`, and
   `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).
 
 ## D144 — Proof-lite immutable-ref and statement-call summaries — 2026-12-26 — accepted
@@ -6897,8 +6897,8 @@ Solution implemented in the driver/compiler:
   `AGENTS.md` records the invariant/status; `README.md` updates the decision
   range; `crates/devtool/tests/devtool.rs` updates count expectations.
 - **Verification (measured 2026-12-26):** `cargo fmt --all -- --check`,
-  `git diff --check`, `snake-dev audit`, `snake-dev counts --check`,
-  `snake-dev refresh --check`, `cargo test --workspace`, and
+  `git diff --check`, `octo-dev audit`, `octo-dev counts --check`,
+  `octo-dev refresh --check`, `cargo test --workspace`, and
   `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).
 
 ## D145 — Proof-lite repeated-match enum payload preservation — 2026-12-26 — accepted
@@ -6944,8 +6944,8 @@ Solution implemented in the driver/compiler:
   invariant/status; `README.md` updates the decision range;
   `crates/devtool/tests/devtool.rs` updates count expectations.
 - **Verification (measured 2026-12-26):** `cargo fmt --all -- --check`,
-  `git diff --check`, `snake-dev audit`, `snake-dev counts --check`,
-  `snake-dev refresh --check`, `cargo test --workspace`, and
+  `git diff --check`, `octo-dev audit`, `octo-dev counts --check`,
+  `octo-dev refresh --check`, `cargo test --workspace`, and
   `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).
 
 ## D146 — Proof-lite call-site precondition assumptions and summary coverage — 2026-12-26 — accepted
@@ -6997,8 +6997,8 @@ Solution implemented in the driver/compiler:
   `AGENTS.md` records the invariant/status; `README.md` updates the decision
   range; `crates/devtool/tests/devtool.rs` updates count expectations.
 - **Verification (measured 2026-12-26):** `cargo fmt --all -- --check`,
-  `git diff --check`, `snake-dev audit`, `snake-dev counts --check`,
-  `snake-dev refresh --check`, `cargo test --workspace`, and
+  `git diff --check`, `octo-dev audit`, `octo-dev counts --check`,
+  `octo-dev refresh --check`, `cargo test --workspace`, and
   `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).
 
 ## D147 — Proof-lite clause-free call summary coverage — 2026-12-26 — accepted
@@ -7051,8 +7051,8 @@ Solution implemented in the driver/compiler:
   invariant/status; `README.md` updates the decision range;
   `crates/devtool/tests/devtool.rs` updates count expectations.
 - **Verification (measured 2026-12-26):** `cargo fmt --all -- --check`,
-  `git diff --check`, `snake-dev audit`, `snake-dev counts --check`,
-  `snake-dev refresh --check`, `cargo test --workspace`, and
+  `git diff --check`, `octo-dev audit`, `octo-dev counts --check`,
+  `octo-dev refresh --check`, `cargo test --workspace`, and
   `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).
 
 ## D148 — Proof-lite mut-ref call summaries and scalar effects — 2026-12-26 — accepted
@@ -7114,8 +7114,8 @@ Solution implemented in the driver/compiler:
   `AGENTS.md` records the invariant/status; `README.md` updates the decision
   range; `crates/devtool/tests/devtool.rs` updates count expectations.
 - **Verification (measured 2026-12-26):** `cargo fmt --all -- --check`,
-  `git diff --check`, `snake-dev audit`, `snake-dev counts --check`,
-  `snake-dev refresh --check`, `cargo test --workspace`, and
+  `git diff --check`, `octo-dev audit`, `octo-dev counts --check`,
+  `octo-dev refresh --check`, `cargo test --workspace`, and
   `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).
 
 ## D149 — Proof-lite mut-ref expression-call writeback — 2026-12-26 — accepted
@@ -7157,8 +7157,8 @@ Solution implemented in the driver/compiler:
   proof-lite pitfalls, and next-slice wording; `AGENTS.md` records the
   invariant/status; `README.md` updates the decision range.
 - **Verification (measured 2026-12-26):** `cargo fmt --all -- --check`,
-  `git diff --check`, `snake-dev audit`, `snake-dev counts --check`,
-  `snake-dev refresh --check`, `cargo test --workspace`, and
+  `git diff --check`, `octo-dev audit`, `octo-dev counts --check`,
+  `octo-dev refresh --check`, `cargo test --workspace`, and
   `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).
 
 ## D150 — Proof-lite mut-ref aggregate effect transfer — 2026-12-26 — accepted
@@ -7208,8 +7208,8 @@ Solution implemented in the driver/compiler:
   invariant/status; `README.md` updates the decision range;
   `crates/devtool/tests/devtool.rs` updates count expectations.
 - **Verification (measured 2026-12-26):** `cargo fmt --all -- --check`,
-  `git diff --check`, `snake-dev audit`, `snake-dev counts --check`,
-  `snake-dev refresh --check`, `cargo test --workspace`, and
+  `git diff --check`, `octo-dev audit`, `octo-dev counts --check`,
+  `octo-dev refresh --check`, `cargo test --workspace`, and
   `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).
 
 ## D151 — Proof-lite mut-ref static container templates — 2026-12-26 — accepted
@@ -7251,8 +7251,8 @@ Solution implemented in the driver/compiler:
   proof-lite pitfalls, and next-slice wording; `AGENTS.md` records the
   invariant/status; `README.md` updates the decision range.
 - **Verification (measured 2026-12-26):** `cargo fmt --all -- --check`,
-  `git diff --check`, `snake-dev audit`, `snake-dev counts --check`,
-  `snake-dev refresh --check`, `cargo test --workspace`, and
+  `git diff --check`, `octo-dev audit`, `octo-dev counts --check`,
+  `octo-dev refresh --check`, `cargo test --workspace`, and
   `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).
 
 ## D152 — Proof-lite mutable-environment evaluation for nested calls — 2026-12-26 — accepted
@@ -7295,8 +7295,8 @@ Solution implemented in the driver/compiler:
   pitfalls, and next-slice wording; `AGENTS.md` records the invariant/status;
   `README.md` updates the decision range.
 - **Verification (measured 2026-12-26):** `cargo fmt --all -- --check`,
-  `git diff --check`, `snake-dev audit`, `snake-dev counts --check`,
-  `snake-dev refresh --check`, `cargo test --workspace`, and
+  `git diff --check`, `octo-dev audit`, `octo-dev counts --check`,
+  `octo-dev refresh --check`, `cargo test --workspace`, and
   `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).
 
 ## D153 — Proof-lite mut-ref parameter-backed list element effects — 2026-12-26 — accepted
@@ -7342,8 +7342,8 @@ Solution implemented in the driver/compiler:
   invariant/status; `README.md` updates the decision range;
   `crates/devtool/tests/devtool.rs` updates count expectations.
 - **Verification (measured 2026-12-26):** `cargo fmt --all -- --check`,
-  `git diff --check`, `snake-dev audit`, `snake-dev counts --check`,
-  `snake-dev refresh --check`, `cargo test --workspace`, and
+  `git diff --check`, `octo-dev audit`, `octo-dev counts --check`,
+  `octo-dev refresh --check`, `cargo test --workspace`, and
   `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).
 
 ## D154 — Proof-lite mut-ref symbolic-index list element effects — 2026-12-26 — accepted
@@ -7388,8 +7388,8 @@ Solution implemented in the driver/compiler:
   pitfalls, next-slice wording, and counts block; `AGENTS.md` records the
   invariant/status; `README.md` updates the decision range.
 - **Verification (measured 2026-12-26):** `cargo fmt --all -- --check`,
-  `git diff --check`, `snake-dev audit`, `snake-dev counts --check`,
-  `snake-dev refresh --check`, `cargo test --workspace`, and
+  `git diff --check`, `octo-dev audit`, `octo-dev counts --check`,
+  `octo-dev refresh --check`, `cargo test --workspace`, and
   `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).
 
 ## D155 — Proof-lite mut-ref parameter-backed string effects — 2026-12-26 — accepted
@@ -7436,8 +7436,8 @@ Solution implemented in the driver/compiler:
   invariant/status; `README.md` updates the decision range;
   `crates/devtool/tests/devtool.rs` updates count expectations.
 - **Verification (measured 2026-12-26):** `cargo fmt --all -- --check`,
-  `git diff --check`, `snake-dev audit`, `snake-dev counts --check`,
-  `snake-dev refresh --check`, `cargo test --workspace`, and
+  `git diff --check`, `octo-dev audit`, `octo-dev counts --check`,
+  `octo-dev refresh --check`, `cargo test --workspace`, and
   `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).
 
 ## D156 — Proof-lite parameter-backed string container effects — 2026-12-26 — accepted
@@ -7477,8 +7477,8 @@ Solution implemented in the driver/compiler:
   invariant/status; `README.md` updates the decision range;
   `crates/devtool/tests/devtool.rs` updates count expectations.
 - **Verification (measured 2026-12-26):** `cargo fmt --all -- --check`,
-  `git diff --check`, `snake-dev audit`, `snake-dev counts --check`,
-  `snake-dev refresh --check`, `cargo test --workspace`, and
+  `git diff --check`, `octo-dev audit`, `octo-dev counts --check`,
+  `octo-dev refresh --check`, `cargo test --workspace`, and
   `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).
 
 ## D157 — Proof-lite mut-ref list value replacements — 2026-12-26 — accepted
@@ -7524,8 +7524,8 @@ Solution implemented in the driver/compiler:
   invariant/status; `README.md` updates the decision range;
   `crates/devtool/tests/devtool.rs` updates count expectations.
 - **Verification (measured 2026-12-26):** `cargo fmt --all -- --check`,
-  `git diff --check`, `snake-dev audit`, `snake-dev counts --check`,
-  `snake-dev refresh --check`, `cargo test --workspace`, and
+  `git diff --check`, `octo-dev audit`, `octo-dev counts --check`,
+  `octo-dev refresh --check`, `cargo test --workspace`, and
   `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).
 
 ## D158 — Proof-lite mut-ref nested element effects — 2026-12-26 — accepted
@@ -7568,8 +7568,8 @@ Solution implemented in the driver/compiler:
   invariant/status; `README.md` updates the decision range;
   `crates/devtool/tests/devtool.rs` updates count expectations.
 - **Verification (measured 2026-12-26):** `cargo fmt --all -- --check`,
-  `git diff --check`, `snake-dev audit`, `snake-dev counts --check`,
-  `snake-dev refresh --check`, `cargo test --workspace`, and
+  `git diff --check`, `octo-dev audit`, `octo-dev counts --check`,
+  `octo-dev refresh --check`, `cargo test --workspace`, and
   `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).
 
 ## D159 — Proof-lite mut-ref nested string effects — 2026-12-26 — accepted
@@ -7608,8 +7608,8 @@ Solution implemented in the driver/compiler:
   records the invariant/status; `README.md` updates the decision range;
   `crates/devtool/tests/devtool.rs` updates count expectations.
 - **Verification (measured 2026-12-26):** `cargo fmt --all -- --check`,
-  `git diff --check`, `snake-dev audit`, `snake-dev counts --check`,
-  `snake-dev refresh --check`, `cargo test --workspace`, and
+  `git diff --check`, `octo-dev audit`, `octo-dev counts --check`,
+  `octo-dev refresh --check`, `cargo test --workspace`, and
   `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).
 
 ## D160 — Proof-lite struct-parameter field path symbols — 2026-12-26 — accepted
@@ -7650,8 +7650,8 @@ Solution implemented in the driver/compiler:
   records the invariant/status; `README.md` updates the decision range;
   `crates/devtool/tests/devtool.rs` updates count expectations.
 - **Verification (measured 2026-12-26):** `cargo fmt --all -- --check`,
-  `git diff --check`, `snake-dev audit`, `snake-dev counts --check`,
-  `snake-dev refresh --check`, `cargo test --workspace`, and
+  `git diff --check`, `octo-dev audit`, `octo-dev counts --check`,
+  `octo-dev refresh --check`, `cargo test --workspace`, and
   `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).
 
 ## D161 — Proof-lite derived struct-field path substitution — 2026-12-26 — accepted
@@ -7689,8 +7689,8 @@ Solution implemented in the driver/compiler:
   records the invariant/status; `README.md` updates the decision range;
   `crates/devtool/tests/devtool.rs` updates count expectations.
 - **Verification (measured 2026-12-26):** `cargo fmt --all -- --check`,
-  `git diff --check`, `snake-dev audit`, `snake-dev counts --check`,
-  `snake-dev refresh --check`, `cargo test --workspace`, and
+  `git diff --check`, `octo-dev audit`, `octo-dev counts --check`,
+  `octo-dev refresh --check`, `cargo test --workspace`, and
   `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).
 
 ## D162 — Proof-lite literal-backed caller paths — 2026-12-27 — accepted
@@ -7741,8 +7741,8 @@ Solution implemented in the driver/compiler:
   records the invariant/status; `README.md` updates the decision range;
   `crates/devtool/tests/devtool.rs` updates count expectations.
 - **Verification (measured 2026-12-27):** `cargo fmt --all -- --check`,
-  `git diff --check`, `snake-dev audit`, `snake-dev counts --check`,
-  `snake-dev refresh --check`, `cargo test --workspace`, and
+  `git diff --check`, `octo-dev audit`, `octo-dev counts --check`,
+  `octo-dev refresh --check`, `cargo test --workspace`, and
   `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).
 
 ## D163 — Proof-lite value-parameter struct fields — 2026-12-27 — accepted
@@ -7788,8 +7788,8 @@ Solution implemented in the driver/compiler:
   records the invariant/status; `README.md` updates the decision range;
   `crates/devtool/tests/devtool.rs` updates count expectations.
 - **Verification (measured 2026-12-27):** `cargo fmt --all -- --check`,
-  `git diff --check`, `snake-dev audit`, `snake-dev counts --check`,
-  `snake-dev refresh --check`, `cargo test --workspace`, and
+  `git diff --check`, `octo-dev audit`, `octo-dev counts --check`,
+  `octo-dev refresh --check`, `cargo test --workspace`, and
   `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).
 
 ## D164 — Proof-lite literal value-list arguments — 2026-12-27 — accepted
@@ -7825,8 +7825,8 @@ Solution implemented in the driver/compiler:
   records the invariant/status; `README.md` updates the decision range;
   `crates/devtool/tests/devtool.rs` updates count expectations.
 - **Verification (measured 2026-12-27):** `cargo fmt --all -- --check`,
-  `git diff --check`, `snake-dev audit`, `snake-dev counts --check`,
-  `snake-dev refresh --check`, `cargo test --workspace`, and
+  `git diff --check`, `octo-dev audit`, `octo-dev counts --check`,
+  `octo-dev refresh --check`, `cargo test --workspace`, and
   `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).
 
 ## D165 — Proof-lite constant-instantiated symbolic-index writes — 2026-12-27 — accepted
@@ -7866,8 +7866,8 @@ Solution implemented in the driver/compiler:
   `AGENTS.md` records the invariant/status; `README.md` updates the decision
   range; `crates/devtool/tests/devtool.rs` updates count expectations.
 - **Verification (measured 2026-12-27):** `cargo fmt --all -- --check`,
-  `git diff --check`, `snake-dev audit`, `snake-dev counts --check`,
-  `snake-dev refresh --check`, `cargo test --workspace`, and
+  `git diff --check`, `octo-dev audit`, `octo-dev counts --check`,
+  `octo-dev refresh --check`, `cargo test --workspace`, and
   `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).
 
 ## D166 — Proof-lite enum parameter and field value transfer — 2026-12-27 — accepted
@@ -7905,8 +7905,8 @@ Solution implemented in the driver/compiler:
   invariant/status; `README.md` updates the decision range;
   `crates/devtool/tests/devtool.rs` updates count expectations.
 - **Verification (measured 2026-12-27):** `cargo fmt --all -- --check`,
-  `git diff --check`, `snake-dev audit`, `snake-dev counts --check`,
-  `snake-dev refresh --check`, `cargo test --workspace`, and
+  `git diff --check`, `octo-dev audit`, `octo-dev counts --check`,
+  `octo-dev refresh --check`, `cargo test --workspace`, and
   `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).
 
 ## D167 — Proof-lite pure return-expression templates — 2026-12-27 — accepted
@@ -7953,8 +7953,8 @@ Solution implemented in the driver/compiler:
   status; `README.md` updates the decision range;
   `crates/devtool/tests/devtool.rs` updates count expectations.
 - **Verification (measured 2026-12-27):** `cargo fmt --all -- --check`,
-  `git diff --check`, `snake-dev audit`, `snake-dev counts --check`,
-  `snake-dev refresh --check`, `cargo test --workspace`, and
+  `git diff --check`, `octo-dev audit`, `octo-dev counts --check`,
+  `octo-dev refresh --check`, `cargo test --workspace`, and
   `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).
 
 ## D168 — Proof-lite conservative havoc fallback for unknown mut-ref effects — 2026-12-27 — accepted
@@ -7999,8 +7999,8 @@ Solution implemented in the driver/compiler:
   status; `README.md` updates the decision range;
   `crates/devtool/tests/devtool.rs` updates count expectations.
 - **Verification (measured 2026-12-27):** `cargo fmt --all -- --check`,
-  `git diff --check`, `snake-dev audit`, `snake-dev counts --check`,
-  `snake-dev refresh --check`, `cargo test --workspace`, and
+  `git diff --check`, `octo-dev audit`, `octo-dev counts --check`,
+  `octo-dev refresh --check`, `cargo test --workspace`, and
   `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).
 
 ## D169 — Proof-lite path-backed havoc lists and tainted element reads — 2026-12-27 — accepted
@@ -8045,8 +8045,8 @@ Solution implemented in the driver/compiler:
   records the invariant/status; `README.md` updates the decision range;
   `crates/devtool/tests/devtool.rs` updates count expectations.
 - **Verification (measured 2026-12-27):** `cargo fmt --all -- --check`,
-  `git diff --check`, `snake-dev audit`, `snake-dev counts --check`,
-  `snake-dev refresh --check`, `cargo test --workspace`, and
+  `git diff --check`, `octo-dev audit`, `octo-dev counts --check`,
+  `octo-dev refresh --check`, `cargo test --workspace`, and
   `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).
 
 ## D170 — Proof-lite reverse operator call summaries — 2026-12-27 — accepted
@@ -8085,8 +8085,8 @@ Solution implemented in the driver/compiler:
   status; `README.md` updates the decision range;
   `crates/devtool/tests/devtool.rs` updates count expectations.
 - **Verification (measured 2026-12-27):** `cargo fmt --all -- --check`,
-  `git diff --check`, `snake-dev audit`, `snake-dev counts --check`,
-  `snake-dev refresh --check`, `cargo test --workspace`, and
+  `git diff --check`, `octo-dev audit`, `octo-dev counts --check`,
+  `octo-dev refresh --check`, `cargo test --workspace`, and
   `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).
 
 
@@ -8134,8 +8134,8 @@ Solution implemented in the driver/compiler:
   status; `README.md` updates the decision range;
   `crates/devtool/tests/devtool.rs` updates count expectations.
 - **Verification (measured 2026-12-27):** `cargo fmt --all -- --check`,
-  `git diff --check`, `snake-dev audit`, `snake-dev counts --check`,
-  `snake-dev refresh --check`, `cargo test --workspace`, and
+  `git diff --check`, `octo-dev audit`, `octo-dev counts --check`,
+  `octo-dev refresh --check`, `cargo test --workspace`, and
   `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).
 
 
@@ -8184,8 +8184,8 @@ Solution implemented in the driver/compiler:
   invariant/status; `README.md` updates the decision range;
   `crates/devtool/tests/devtool.rs` updates count expectations.
 - **Verification (measured 2026-12-27):** `cargo fmt --all -- --check`,
-  `git diff --check`, `snake-dev audit`, `snake-dev counts --check`,
-  `snake-dev refresh --check`, `cargo test --workspace`, and
+  `git diff --check`, `octo-dev audit`, `octo-dev counts --check`,
+  `octo-dev refresh --check`, `cargo test --workspace`, and
   `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).
 
 
@@ -8224,8 +8224,8 @@ Solution implemented in the driver/compiler:
   invariant/status; `README.md` updates the decision range;
   `crates/devtool/tests/devtool.rs` updates count expectations.
 - **Verification (measured 2026-12-27):** `cargo fmt --all -- --check`,
-  `git diff --check`, `snake-dev audit`, `snake-dev counts --check`,
-  `snake-dev refresh --check`, `cargo test --workspace`, and
+  `git diff --check`, `octo-dev audit`, `octo-dev counts --check`,
+  `octo-dev refresh --check`, `cargo test --workspace`, and
   `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).
 
 
@@ -8263,8 +8263,8 @@ Solution implemented in the driver/compiler:
   `README.md` updates the decision range;
   `crates/devtool/tests/devtool.rs` updates count expectations.
 - **Verification (measured 2026-12-27):** `cargo fmt --all -- --check`,
-  `git diff --check`, `snake-dev audit`, `snake-dev counts --check`,
-  `snake-dev refresh --check`, `cargo test --workspace`, and
+  `git diff --check`, `octo-dev audit`, `octo-dev counts --check`,
+  `octo-dev refresh --check`, `cargo test --workspace`, and
   `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).
 
 
@@ -8312,8 +8312,8 @@ Solution implemented in the driver/compiler:
   invariant/status; `README.md` updates the decision range;
   `crates/devtool/tests/devtool.rs` updates count expectations.
 - **Verification (measured 2026-12-27):** `cargo fmt --all -- --check`,
-  `git diff --check`, `snake-dev audit`, `snake-dev counts --check`,
-  `snake-dev refresh --check`, `cargo test --workspace`, and
+  `git diff --check`, `octo-dev audit`, `octo-dev counts --check`,
+  `octo-dev refresh --check`, `cargo test --workspace`, and
   `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).
 
 
@@ -8362,8 +8362,8 @@ Solution implemented in the driver/compiler:
   invariant/status; `README.md` updates the decision range;
   `crates/devtool/tests/devtool.rs` updates count expectations.
 - **Verification (measured 2026-12-27):** `cargo fmt --all -- --check`,
-  `git diff --check`, `snake-dev audit`, `snake-dev counts --check`,
-  `snake-dev refresh --check`, `cargo test --workspace`, and
+  `git diff --check`, `octo-dev audit`, `octo-dev counts --check`,
+  `octo-dev refresh --check`, `cargo test --workspace`, and
   `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).
 
 
@@ -8407,8 +8407,8 @@ Solution implemented in the driver/compiler:
   invariant/status; `README.md` updates the decision range;
   `crates/devtool/tests/devtool.rs` updates count expectations.
 - **Verification (measured 2026-12-27):** `cargo fmt --all -- --check`,
-  `git diff --check`, `snake-dev audit`, `snake-dev counts --check`,
-  `snake-dev refresh --check`, `cargo test --workspace`, and
+  `git diff --check`, `octo-dev audit`, `octo-dev counts --check`,
+  `octo-dev refresh --check`, `cargo test --workspace`, and
   `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).
 
 
@@ -8459,8 +8459,8 @@ Solution implemented in the driver/compiler:
   invariant/status; `README.md` updates the decision range;
   `crates/devtool/tests/devtool.rs` updates count expectations.
 - **Verification (measured 2026-12-27):** `cargo fmt --all -- --check`,
-  `git diff --check`, `snake-dev audit`, `snake-dev counts --check`,
-  `snake-dev refresh --check`, `cargo test --workspace`, and
+  `git diff --check`, `octo-dev audit`, `octo-dev counts --check`,
+  `octo-dev refresh --check`, `cargo test --workspace`, and
   `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).
 
 
@@ -8502,8 +8502,8 @@ Solution implemented in the driver/compiler:
   `README.md` updates the decision range;
   `crates/devtool/tests/devtool.rs` updates count expectations.
 - **Verification (measured 2026-12-27):** `cargo fmt --all -- --check`,
-  `git diff --check`, `snake-dev audit`, `snake-dev counts --check`,
-  `snake-dev refresh --check`, `cargo test --workspace`, and
+  `git diff --check`, `octo-dev audit`, `octo-dev counts --check`,
+  `octo-dev refresh --check`, `cargo test --workspace`, and
   `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).
 
 
@@ -8544,8 +8544,8 @@ Solution implemented in the driver/compiler:
   invariant/status; `README.md` updates the decision range;
   `crates/devtool/tests/devtool.rs` updates count expectations.
 - **Verification (measured 2026-12-27):** `cargo fmt --all -- --check`,
-  `git diff --check`, `snake-dev audit`, `snake-dev counts --check`,
-  `snake-dev refresh --check`, `cargo test --workspace`, and
+  `git diff --check`, `octo-dev audit`, `octo-dev counts --check`,
+  `octo-dev refresh --check`, `cargo test --workspace`, and
   `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).
 
 
@@ -8585,8 +8585,8 @@ Solution implemented in the driver/compiler:
   invariant/status; `README.md` updates the decision range;
   `crates/devtool/tests/devtool.rs` updates count expectations.
 - **Verification (measured 2026-12-27):** `cargo fmt --all -- --check`,
-  `git diff --check`, `snake-dev audit`, `snake-dev counts --check`,
-  `snake-dev refresh --check`, `cargo test --workspace`, and
+  `git diff --check`, `octo-dev audit`, `octo-dev counts --check`,
+  `octo-dev refresh --check`, `cargo test --workspace`, and
   `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).
 
 
@@ -8628,8 +8628,8 @@ Solution implemented in the driver/compiler:
   records the invariant/status; `README.md` updates the decision range;
   `crates/devtool/tests/devtool.rs` updates count expectations.
 - **Verification (measured 2026-12-27):** `cargo fmt --all -- --check`,
-  `git diff --check`, `snake-dev audit`, `snake-dev counts --check`,
-  `snake-dev refresh --check`, `cargo test --workspace`, and
+  `git diff --check`, `octo-dev audit`, `octo-dev counts --check`,
+  `octo-dev refresh --check`, `cargo test --workspace`, and
   `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).
 
 
@@ -8670,8 +8670,8 @@ Solution implemented in the driver/compiler:
   records the invariant/status; `README.md` updates the decision range;
   `crates/devtool/tests/devtool.rs` updates count expectations.
 - **Verification (measured 2026-12-27):** `cargo fmt --all -- --check`,
-  `git diff --check`, `snake-dev audit`, `snake-dev counts --check`,
-  `snake-dev refresh --check`, `cargo test --workspace`, and
+  `git diff --check`, `octo-dev audit`, `octo-dev counts --check`,
+  `octo-dev refresh --check`, `cargo test --workspace`, and
   `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).
 
 
@@ -8716,8 +8716,8 @@ Solution implemented in the driver/compiler:
   `AGENTS.md` records the invariant/status; `README.md` updates the decision
   range; `crates/devtool/tests/devtool.rs` updates count expectations.
 - **Verification (measured 2026-12-27):** `cargo fmt --all -- --check`,
-  `git diff --check`, `snake-dev audit`, `snake-dev counts --check`,
-  `snake-dev refresh --check`, `cargo test --workspace`, and
+  `git diff --check`, `octo-dev audit`, `octo-dev counts --check`,
+  `octo-dev refresh --check`, `cargo test --workspace`, and
   `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).
 
 
@@ -8762,8 +8762,8 @@ Solution implemented in the driver/compiler:
   invariant/status; `README.md` updates the decision range;
   `crates/devtool/tests/devtool.rs` updates count expectations.
 - **Verification (measured 2026-12-27):** `cargo fmt --all -- --check`,
-  `git diff --check`, `snake-dev audit`, `snake-dev counts --check`,
-  `snake-dev refresh --check`, `cargo test --workspace`, and
+  `git diff --check`, `octo-dev audit`, `octo-dev counts --check`,
+  `octo-dev refresh --check`, `cargo test --workspace`, and
   `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).
 
 
@@ -8802,8 +8802,8 @@ Solution implemented in the driver/compiler:
   invariant/status; `README.md` updates the decision range;
   `crates/devtool/tests/devtool.rs` updates count expectations.
 - **Verification (measured 2026-12-27):** `cargo fmt --all -- --check`,
-  `git diff --check`, `snake-dev audit`, `snake-dev counts --check`,
-  `snake-dev refresh --check`, `cargo test --workspace`, and
+  `git diff --check`, `octo-dev audit`, `octo-dev counts --check`,
+  `octo-dev refresh --check`, `cargo test --workspace`, and
   `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).
 
 
@@ -8846,8 +8846,8 @@ Solution implemented in the driver/compiler:
   invariant/status; `README.md` updates the decision range;
   `crates/devtool/tests/devtool.rs` updates count expectations.
 - **Verification (measured 2026-12-27):** `cargo fmt --all -- --check`,
-  `git diff --check`, `snake-dev audit`, `snake-dev counts --check`,
-  `snake-dev refresh --check`, `cargo test --workspace`, and
+  `git diff --check`, `octo-dev audit`, `octo-dev counts --check`,
+  `octo-dev refresh --check`, `cargo test --workspace`, and
   `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).
 
 ## D188 — Proof-lite nested fresh-shape list summary transfer — 2026-12-27 — accepted
@@ -8895,8 +8895,8 @@ Solution implemented in the driver/compiler:
   `README.md` updates the decision range; `crates/devtool/tests/devtool.rs`
   updates count expectations.
 - **Verification (measured 2026-12-27):** `cargo fmt --all -- --check`,
-  `git diff --check`, `snake-dev audit`, `snake-dev counts --check`,
-  `snake-dev refresh --check`, `cargo test --workspace`, and
+  `git diff --check`, `octo-dev audit`, `octo-dev counts --check`,
+  `octo-dev refresh --check`, `cargo test --workspace`, and
   `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).
 
 ## D189 — Proof-lite nested fresh-shape leaf summary transfer — 2026-12-27 — accepted
@@ -8938,8 +8938,8 @@ Solution implemented in the driver/compiler:
   `AGENTS.md` records the invariant/status; `README.md` updates the decision
   range; `crates/devtool/tests/devtool.rs` updates count expectations.
 - **Verification (measured 2026-12-27):** `cargo fmt --all -- --check`,
-  `git diff --check`, `snake-dev audit`, `snake-dev counts --check`,
-  `snake-dev refresh --check`, `cargo test --workspace`, and
+  `git diff --check`, `octo-dev audit`, `octo-dev counts --check`,
+  `octo-dev refresh --check`, `cargo test --workspace`, and
   `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).
 
 ## D190 — Proof-lite shared synthetic template identity — 2026-12-27 — accepted
@@ -8984,8 +8984,8 @@ Solution implemented in the driver/compiler:
   invariant/status; `README.md` updates the decision range;
   `crates/devtool/tests/devtool.rs` updates count expectations.
 - **Verification (measured 2026-12-27):** `cargo fmt --all -- --check`,
-  `git diff --check`, `snake-dev audit`, `snake-dev counts --check`,
-  `snake-dev refresh --check`, `cargo test --workspace`, and
+  `git diff --check`, `octo-dev audit`, `octo-dev counts --check`,
+  `octo-dev refresh --check`, `cargo test --workspace`, and
   `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).
 
 ## D191 — Proof-lite compatible aliasable symbolic writes — 2026-12-27 — accepted
@@ -9030,8 +9030,8 @@ Solution implemented in the driver/compiler:
   `AGENTS.md` records the invariant/status; `README.md` updates the decision
   range; `crates/devtool/tests/devtool.rs` updates count expectations.
 - **Verification (measured 2026-12-27):** `cargo fmt --all -- --check`,
-  `git diff --check`, `snake-dev audit`, `snake-dev counts --check`,
-  `snake-dev refresh --check`, `cargo test --workspace`, and
+  `git diff --check`, `octo-dev audit`, `octo-dev counts --check`,
+  `octo-dev refresh --check`, `cargo test --workspace`, and
   `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).
 
 ## D192 — Proof-lite nested summary sibling-fact preservation — 2026-12-27 — accepted
@@ -9085,8 +9085,8 @@ Solution implemented in the driver/compiler:
   invariant/status; `README.md` updates the decision range;
   `crates/devtool/tests/devtool.rs` updates count expectations.
 - **Verification (measured 2026-12-27):** `cargo fmt --all -- --check`,
-  `git diff --check`, `snake-dev audit`, `snake-dev counts --check`,
-  `snake-dev refresh --check`, `cargo test --workspace`, and
+  `git diff --check`, `octo-dev audit`, `octo-dev counts --check`,
+  `octo-dev refresh --check`, `cargo test --workspace`, and
   `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).
 
 ## D193 — Proof-lite summary pairing metadata propagation — 2026-12-27 — accepted
@@ -9128,8 +9128,8 @@ Solution implemented in the driver/compiler:
   invariant/status; `README.md` updates the decision range;
   `crates/devtool/tests/devtool.rs` updates count expectations.
 - **Verification (measured 2026-12-27):** `cargo fmt --all -- --check`,
-  `git diff --check`, `snake-dev audit`, `snake-dev counts --check`,
-  `snake-dev refresh --check`, `cargo test --workspace`, and
+  `git diff --check`, `octo-dev audit`, `octo-dev counts --check`,
+  `octo-dev refresh --check`, `cargo test --workspace`, and
   `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).
 
 ## D194 — Proof-lite compatible constant and symbolic list writes — 2026-12-27 — accepted
@@ -9181,8 +9181,8 @@ Solution implemented in the driver/compiler:
   block; `AGENTS.md` records the invariant/status; `README.md` updates the
   decision range; `crates/devtool/tests/devtool.rs` updates count expectations.
 - **Verification (measured 2026-12-27):** `cargo fmt --all -- --check`,
-  `git diff --check`, `snake-dev audit`, `snake-dev counts --check`,
-  `snake-dev refresh --check`, `cargo test --workspace`, and
+  `git diff --check`, `octo-dev audit`, `octo-dev counts --check`,
+  `octo-dev refresh --check`, `cargo test --workspace`, and
   `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).
 
 ## D195 — Proof-lite path-disjoint list write keys — 2026-12-27 — accepted
@@ -9231,8 +9231,8 @@ Solution implemented in the driver/compiler:
   `README.md` updates the decision range; `crates/devtool/tests/devtool.rs`
   updates count expectations.
 - **Verification (measured 2026-12-27):** `cargo fmt --all -- --check`,
-  `git diff --check`, `snake-dev audit`, `snake-dev counts --check`,
-  `snake-dev refresh --check`, `cargo test --workspace`, and
+  `git diff --check`, `octo-dev audit`, `octo-dev counts --check`,
+  `octo-dev refresh --check`, `cargo test --workspace`, and
   `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).
 
 ## D196 — Proof-lite path-disjoint summary write transfer — 2026-12-27 — accepted
@@ -9284,8 +9284,8 @@ Solution implemented in the driver/compiler:
   invariant/status; `README.md` updates the decision range;
   `crates/devtool/tests/devtool.rs` updates count expectations.
 - **Verification (measured 2026-12-27):** `cargo fmt --all -- --check`,
-  `git diff --check`, `snake-dev audit`, `snake-dev counts --check`,
-  `snake-dev refresh --check`, `cargo test --workspace`, and
+  `git diff --check`, `octo-dev audit`, `octo-dev counts --check`,
+  `octo-dev refresh --check`, `cargo test --workspace`, and
   `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).
 
 ## D197 — Proof-lite caller-context summary writes — 2026-12-27 — accepted
@@ -9330,8 +9330,8 @@ Solution implemented in the driver/compiler:
   invariant/status; `README.md` updates the decision range;
   `crates/devtool/tests/devtool.rs` updates count expectations.
 - **Verification (measured 2026-12-27):** `cargo fmt --all -- --check`,
-  `git diff --check`, `snake-dev audit`, `snake-dev counts --check`,
-  `snake-dev refresh --check`, `cargo test --workspace`, and
+  `git diff --check`, `octo-dev audit`, `octo-dev counts --check`,
+  `octo-dev refresh --check`, `cargo test --workspace`, and
   `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).
 
 ## D198 — Proof-lite expression-call context propagation — 2026-12-27 — accepted
@@ -9380,8 +9380,8 @@ Solution implemented in the driver/compiler:
   invariant/status; `README.md` updates the decision range;
   `crates/devtool/tests/devtool.rs` updates count expectations.
 - **Verification (measured 2026-12-27):** `cargo fmt --all -- --check`,
-  `git diff --check`, `snake-dev audit`, `snake-dev counts --check`,
-  `snake-dev refresh --check`, `cargo test --workspace`, and
+  `git diff --check`, `octo-dev audit`, `octo-dev counts --check`,
+  `octo-dev refresh --check`, `cargo test --workspace`, and
   `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).
 
 ## D199 — Proof-lite variable-divisor sign bounds — 2026-12-27 — accepted
@@ -9426,8 +9426,8 @@ Solution implemented in the driver/compiler:
   invariant/status; `README.md` updates the decision range;
   `crates/devtool/tests/devtool.rs` updates count expectations.
 - **Verification (measured 2026-12-27):** `cargo fmt --all -- --check`,
-  `git diff --check`, `snake-dev audit`, `snake-dev counts --check`,
-  `snake-dev refresh --check`, `cargo test --workspace`, and
+  `git diff --check`, `octo-dev audit`, `octo-dev counts --check`,
+  `octo-dev refresh --check`, `cargo test --workspace`, and
   `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).
 
 ## D200 — Proof-lite nonlinear multiplication sign bounds — 2026-12-27 — accepted
@@ -9469,8 +9469,8 @@ Solution implemented in the driver/compiler:
   invariant/status; `README.md` updates the decision range;
   `crates/devtool/tests/devtool.rs` updates count expectations.
 - **Verification (measured 2026-12-27):** `cargo fmt --all -- --check`,
-  `git diff --check`, `snake-dev audit`, `snake-dev counts --check`,
-  `snake-dev refresh --check`, `cargo test --workspace`, and
+  `git diff --check`, `octo-dev audit`, `octo-dev counts --check`,
+  `octo-dev refresh --check`, `cargo test --workspace`, and
   `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).
 
 ## D201 — Proof-lite small-dividend division and remainder identities — 2026-12-27 — accepted
@@ -9506,8 +9506,8 @@ Solution implemented in the driver/compiler:
   invariant/status; `README.md` updates the decision range;
   `crates/devtool/tests/devtool.rs` updates count expectations.
 - **Verification (measured 2026-12-27):** `cargo fmt --all -- --check`,
-  `git diff --check`, `snake-dev audit`, `snake-dev counts --check`,
-  `snake-dev refresh --check`, `cargo test --workspace`, and
+  `git diff --check`, `octo-dev audit`, `octo-dev counts --check`,
+  `octo-dev refresh --check`, `cargo test --workspace`, and
   `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).
 
 ## D202 — Proof-lite nonzero-divisor remainder bounds — 2026-12-27 — accepted
@@ -9544,8 +9544,8 @@ Solution implemented in the driver/compiler:
   invariant/status; `README.md` updates the decision range;
   `crates/devtool/tests/devtool.rs` updates count expectations.
 - **Verification (measured 2026-12-27):** `cargo fmt --all -- --check`,
-  `git diff --check`, `snake-dev audit`, `snake-dev counts --check`,
-  `snake-dev refresh --check`, `cargo test --workspace`, and
+  `git diff --check`, `octo-dev audit`, `octo-dev counts --check`,
+  `octo-dev refresh --check`, `cargo test --workspace`, and
   `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).
 
 ## D203 — Proof-lite zero-dividend division and remainder identities — 2026-12-27 — accepted
@@ -9580,8 +9580,8 @@ Solution implemented in the driver/compiler:
   invariant/status; `README.md` updates the decision range;
   `crates/devtool/tests/devtool.rs` updates count expectations.
 - **Verification (measured 2026-12-27):** `cargo fmt --all -- --check`,
-  `git diff --check`, `snake-dev audit`, `snake-dev counts --check`,
-  `snake-dev refresh --check`, `cargo test --workspace`, and
+  `git diff --check`, `octo-dev audit`, `octo-dev counts --check`,
+  `octo-dev refresh --check`, `cargo test --workspace`, and
   `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).
 
 ## D204 — Structural tuples and numeric field access — 2026-12-27 — accepted
@@ -9638,6 +9638,29 @@ Solution implemented in the driver/compiler:
   invariant/status; `README.md` updates the decision range;
   `crates/devtool/tests/devtool.rs` updates count expectations.
 - **Verification (measured 2026-12-27):** `cargo fmt --all -- --check`,
-  `git diff --check`, `snake-dev audit`, `snake-dev counts --check`,
-  `snake-dev refresh --check`, `cargo test --workspace`, and
+  `git diff --check`, `octo-dev audit`, `octo-dev counts --check`,
+  `octo-dev refresh --check`, `cargo test --workspace`, and
+  `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).
+
+## D205 — Rebrand language and tooling as Octo 🐙 — 2026-12-27 — accepted
+
+- **Slice scope:** repository-wide brand rename from the working name to Octo
+  with mascot 🐙. Renames the language, CLI binary (`octo`), workspace crates
+  (`octo-cli`/`octo-compiler`/`octo-runtime`/`octo-dev`), source extension
+  (`.octo`), prelude source (`prelude.octo`), manifest (`octo.toml`), runtime
+  and generated IR symbol prefix (`octo_*`), environment variables
+  (`OCTO_CLANG`, `OCTO_RUNTIME`, `OCTO_CACHE`, `OCTO_CACHE_DIR`), cache
+  directory defaults, test/tooling crate imports, fixture paths, docs, and
+  examples. No language semantics changed and no legacy `snake` compatibility
+  aliases are added.
+- **Implementation and docs:** mechanical content replacement across tracked
+  text files plus path renames (`.snake` → `.octo`, `rust_to_snake` →
+  `rust_to_octo`); README, design heading, and CLI help surface the Octo name
+  and 🐙 mascot; canonical docs, count markers (`octo-dev counts`), and
+  generated snapshots use the renamed symbols/paths. Derived counts are
+  unchanged: 206 compiler unit tests, 169 UI cases, 53 run cases, 67 oracle
+  cases, 39 trace cases, 198 prove cases, 32 wasm C exports.
+- **Verification (measured 2026-12-27):** `cargo fmt --all -- --check`,
+  `git diff --check`, `octo-dev audit`, `octo-dev counts --check`,
+  `octo-dev refresh --check`, `cargo test --workspace`, and
   `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).

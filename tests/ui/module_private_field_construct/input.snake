@@ -1,6 +1,0 @@
-module app
-import "lib/base.snake"
-
-def main():
-    p = Point(1, 2)
-    print(p.x)

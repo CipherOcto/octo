@@ -1,0 +1,6 @@
+module app
+import "lib/base.octo"
+
+def main():
+    p = Point(1, 2)
+    print(p.x)

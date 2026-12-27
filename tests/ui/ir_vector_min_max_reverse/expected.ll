@@ -1,30 +1,30 @@
-; ModuleID = 'snake'
-source_filename = "snake"
+; ModuleID = 'octo'
+source_filename = "octo"
 
 target triple = "x86_64-pc-linux-gnu"
 
 %T.Str = type { ptr, i64, i1 }
 
-declare void @snake_print(ptr, i64)
-declare void @snake_print_int(i64)
-declare void @snake_print_bool(i8)
-declare ptr @snake_str_concat(ptr, i64, ptr, i64)
-declare i8 @snake_str_eq(ptr, i64, ptr, i64)
-declare ptr @snake_str_clone(ptr, i64)
-declare ptr @snake_alloc(i64)
-declare void @snake_free(ptr)
-declare void @snake_abort(ptr, i64) noreturn
-declare void @snake_runtime_finish()
+declare void @octo_print(ptr, i64)
+declare void @octo_print_int(i64)
+declare void @octo_print_bool(i8)
+declare ptr @octo_str_concat(ptr, i64, ptr, i64)
+declare i8 @octo_str_eq(ptr, i64, ptr, i64)
+declare ptr @octo_str_clone(ptr, i64)
+declare ptr @octo_alloc(i64)
+declare void @octo_free(ptr)
+declare void @octo_abort(ptr, i64) noreturn
+declare void @octo_runtime_finish()
 declare { i64, i1 } @llvm.sadd.with.overflow.i64(i64, i64)
 declare { i64, i1 } @llvm.ssub.with.overflow.i64(i64, i64)
 declare { i64, i1 } @llvm.smul.with.overflow.i64(i64, i64)
-declare void @snake_print_vector(ptr, i64, i8)
+declare void @octo_print_vector(ptr, i64, i8)
 
-@.trap.0 = private unnamed_addr constant [97 x i8] c"tests/ui/ir_vector_min_max_reverse/input.snake:2:29: runtime error: integer overflow in unary `-`", align 1
-@.trap.1 = private unnamed_addr constant [97 x i8] c"tests/ui/ir_vector_min_max_reverse/input.snake:3:32: runtime error: integer overflow in unary `-`", align 1
+@.trap.0 = private unnamed_addr constant [96 x i8] c"tests/ui/ir_vector_min_max_reverse/input.octo:2:29: runtime error: integer overflow in unary `-`", align 1
+@.trap.1 = private unnamed_addr constant [96 x i8] c"tests/ui/ir_vector_min_max_reverse/input.octo:3:32: runtime error: integer overflow in unary `-`", align 1
 
 
-define void @snake_fn_main() {
+define void @octo_fn_main() {
 entry:
   %l0 = alloca <4 x i64>
   %l1 = alloca <4 x i64>
@@ -43,7 +43,7 @@ entry:
   %t2 = extractvalue { i64, i1 } %t0, 1
   br i1 %t2, label %trap0, label %ok1
 trap0:
-  call void @snake_abort(ptr @.trap.0, i64 97)
+  call void @octo_abort(ptr @.trap.0, i64 96)
   unreachable
 ok1:
   store i64 %t1, ptr %l3
@@ -60,7 +60,7 @@ ok1:
   %t11 = extractvalue { i64, i1 } %t9, 1
   br i1 %t11, label %trap2, label %ok3
 trap2:
-  call void @snake_abort(ptr @.trap.1, i64 97)
+  call void @octo_abort(ptr @.trap.1, i64 96)
   unreachable
 ok3:
   store i64 %t10, ptr %l5
@@ -91,7 +91,7 @@ ok3:
   %t30 = extractelement <4 x i64> %t22, i32 3
   %t31 = getelementptr [4 x i64], ptr %t23, i64 0, i64 3
   store i64 %t30, ptr %t31
-  call void @snake_print_vector(ptr %t23, i64 4, i8 0)
+  call void @octo_print_vector(ptr %t23, i64 4, i8 0)
   %t32 = load <4 x i64>, ptr %l0
   %t33 = load <4 x i64>, ptr %l1
   %t34 = icmp sgt <4 x i64> %t32, %t33
@@ -111,7 +111,7 @@ ok3:
   %t44 = extractelement <4 x i64> %t36, i32 3
   %t45 = getelementptr [4 x i64], ptr %t37, i64 0, i64 3
   store i64 %t44, ptr %t45
-  call void @snake_print_vector(ptr %t37, i64 4, i8 0)
+  call void @octo_print_vector(ptr %t37, i64 4, i8 0)
   %t46 = load <4 x i64>, ptr %l0
   %t47 = extractelement <4 x i64> %t46, i32 3
   %t48 = insertelement <4 x i64> undef, i64 %t47, i32 0
@@ -136,7 +136,7 @@ ok3:
   %t63 = extractelement <4 x i64> %t55, i32 3
   %t64 = getelementptr [4 x i64], ptr %t56, i64 0, i64 3
   store i64 %t63, ptr %t64
-  call void @snake_print_vector(ptr %t56, i64 4, i8 0)
+  call void @octo_print_vector(ptr %t56, i64 4, i8 0)
   %t65 = load <4 x i64>, ptr %l0
   %t66 = load <4 x i64>, ptr %l1
   %t67 = icmp slt <4 x i64> %t65, %t66
@@ -171,13 +171,13 @@ ok3:
   %t90 = zext i1 %t89 to i64
   %t91 = getelementptr [4 x i64], ptr %t79, i64 0, i64 3
   store i64 %t90, ptr %t91
-  call void @snake_print_vector(ptr %t79, i64 4, i8 1)
+  call void @octo_print_vector(ptr %t79, i64 4, i8 1)
   ret void
 }
 
 define i32 @main() {
 entry:
-  call void @snake_fn_main()
-  call void @snake_runtime_finish()
+  call void @octo_fn_main()
+  call void @octo_runtime_finish()
   ret i32 0
 }

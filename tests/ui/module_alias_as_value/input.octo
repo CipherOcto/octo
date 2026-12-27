@@ -1,0 +1,6 @@
+module app
+import "lib/helper.octo" as helper
+
+def main():
+    value = helper
+    print(value)

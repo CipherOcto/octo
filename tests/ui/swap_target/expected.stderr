@@ -1,3 +1,3 @@
 error[E0001]: parallel assignment target must be a variable, field, or list element
-  --> tests/ui/swap_target/input.snake:5:5
+  --> tests/ui/swap_target/input.octo:5:5
   help: write `a, b = b, a` or `p1, p2 = e1, e2`

@@ -1,5 +1,5 @@
 //! Rust interop tests: compile the example Rust `cdylib` bridge, link it with
-//! native snake builds, and verify the interpreter's explicit boundary.
+//! native octo builds, and verify the interpreter's explicit boundary.
 //!
 //! The bridge is compiled directly with `rustc` (same source as the Cargo
 //! example) so this test stays self-contained and does not create a lockfile
@@ -21,10 +21,10 @@ fn repo_root() -> PathBuf {
         .expect("repo root exists")
 }
 
-fn snake() -> Command {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_snake"));
+fn octo() -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_octo"));
     command.current_dir(repo_root());
-    command.env_remove("SNAKE_RUNTIME");
+    command.env_remove("OCTO_RUNTIME");
     command
 }
 
@@ -36,7 +36,7 @@ impl TempDir {
     fn new(label: &str) -> Self {
         let counter = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
         let path = std::env::temp_dir().join(format!(
-            "snake-interop-{label}-{}-{counter}",
+            "octo-interop-{label}-{}-{counter}",
             std::process::id()
         ));
         fs::create_dir_all(&path).expect("create interop temp dir");
@@ -81,7 +81,7 @@ fn build_cdylib(source: &Path, output: &Path) {
 fn build_bridge(dir: &Path) -> PathBuf {
     let root = repo_root();
     let source = root.join("examples/rust_bridge/src/lib.rs");
-    let output = dir.join("libsnake_bridge.so");
+    let output = dir.join("libocto_bridge.so");
     build_cdylib(&source, &output);
     output
 }
@@ -89,7 +89,7 @@ fn build_bridge(dir: &Path) -> PathBuf {
 fn build_second_bridge(dir: &Path) -> PathBuf {
     let root = repo_root();
     let source = root.join("tests/interop/second_bridge.rs");
-    let output = dir.join("libsnake_second_bridge.so");
+    let output = dir.join("libocto_second_bridge.so");
     build_cdylib(&source, &output);
     output
 }
@@ -130,33 +130,33 @@ fn native_run_and_build_link_the_rust_cdylib() {
     let dir = TempDir::new("native");
     let bridge = build_bridge(dir.path());
 
-    // `snake check` does not need the library and stays silent.
-    let check = snake()
-        .args(["check", "tests/interop/input.snake"])
+    // `octo check` does not need the library and stays silent.
+    let check = octo()
+        .args(["check", "tests/interop/input.octo"])
         .output()
-        .expect("snake check starts");
+        .expect("octo check starts");
     assert_eq!(check.status.code(), Some(0));
     assert!(check.stdout.is_empty());
     assert!(check.stderr.is_empty());
 
-    // `snake run` links the Rust cdylib and runs natively.
-    let run = snake()
-        .args(["run", "tests/interop/input.snake", "--link"])
+    // `octo run` links the Rust cdylib and runs natively.
+    let run = octo()
+        .args(["run", "tests/interop/input.octo", "--link"])
         .arg(&bridge)
         .output()
-        .expect("snake run starts");
+        .expect("octo run starts");
     assert_output(&run);
 
-    // `snake build` produces a standalone executable; run it from a different
+    // `octo build` produces a standalone executable; run it from a different
     // working directory to verify the rpath/absolute link handling.
     let exe = dir.path().join("interop-app");
-    let build = snake()
-        .args(["build", "tests/interop/input.snake", "--link"])
+    let build = octo()
+        .args(["build", "tests/interop/input.octo", "--link"])
         .arg(&bridge)
         .arg("-o")
         .arg(&exe)
         .output()
-        .expect("snake build starts");
+        .expect("octo build starts");
     assert!(
         build.status.success(),
         "build failed: {}",
@@ -175,10 +175,10 @@ fn native_run_and_build_link_the_rust_cdylib() {
 
 #[test]
 fn interpreter_reports_the_extern_boundary() {
-    let output = snake()
-        .args(["trace", "tests/interop/input.snake"])
+    let output = octo()
+        .args(["trace", "tests/interop/input.octo"])
         .output()
-        .expect("snake trace starts");
+        .expect("octo trace starts");
     assert_eq!(output.status.code(), Some(1));
     assert!(
         output.stdout.is_empty(),
@@ -187,7 +187,7 @@ fn interpreter_reports_the_extern_boundary() {
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(
         stderr.contains(
-            "tests/interop/input.snake:2:9: runtime error: external function `rs_add` cannot be called by the interpreter; use native execution"
+            "tests/interop/input.octo:2:9: runtime error: external function `rs_add` cannot be called by the interpreter; use native execution"
         ),
         "unexpected trace stderr:\n{stderr}"
     );
@@ -196,14 +196,14 @@ fn interpreter_reports_the_extern_boundary() {
 #[test]
 fn link_usage_and_missing_library_errors_are_clear() {
     let missing =
-        std::env::temp_dir().join(format!("snake-missing-bridge-{}.so", std::process::id()));
+        std::env::temp_dir().join(format!("octo-missing-bridge-{}.so", std::process::id()));
     let _ = fs::remove_file(&missing);
 
-    let output = snake()
-        .args(["run", "tests/interop/input.snake", "--link"])
+    let output = octo()
+        .args(["run", "tests/interop/input.octo", "--link"])
         .arg(&missing)
         .output()
-        .expect("snake run starts");
+        .expect("octo run starts");
     assert_eq!(output.status.code(), Some(1));
     assert!(output.stdout.is_empty());
     let stderr = String::from_utf8_lossy(&output.stderr);
@@ -212,10 +212,10 @@ fn link_usage_and_missing_library_errors_are_clear() {
         "stderr: {stderr}"
     );
 
-    let usage = snake()
-        .args(["run", "tests/interop/input.snake", "--link"])
+    let usage = octo()
+        .args(["run", "tests/interop/input.octo", "--link"])
         .output()
-        .expect("snake run starts");
+        .expect("octo run starts");
     assert_eq!(usage.status.code(), Some(2));
     assert!(usage.stdout.is_empty());
     let stderr = String::from_utf8_lossy(&usage.stderr);
@@ -224,7 +224,7 @@ fn link_usage_and_missing_library_errors_are_clear() {
         "stderr: {stderr}"
     );
 
-    let help = snake().arg("--help").output().expect("snake --help starts");
+    let help = octo().arg("--help").output().expect("octo --help starts");
     let help = String::from_utf8_lossy(&help.stdout);
     assert!(
         help.contains("--link <library>"),
@@ -237,13 +237,13 @@ fn linked_executable_exports_only_runtime_abi() {
     let dir = TempDir::new("exports");
     let bridge = build_bridge(dir.path());
     let app = dir.path().join("exports-app");
-    let build = snake()
-        .args(["build", "tests/interop/input.snake", "--link"])
+    let build = octo()
+        .args(["build", "tests/interop/input.octo", "--link"])
         .arg(&bridge)
         .arg("-o")
         .arg(&app)
         .output()
-        .expect("snake build starts");
+        .expect("octo build starts");
     assert!(
         build.status.success(),
         "build failed: {}",
@@ -267,16 +267,16 @@ fn linked_executable_exports_only_runtime_abi() {
         }
     }
     let expected: BTreeSet<String> = [
-        "snake_abort",
-        "snake_alloc",
-        "snake_free",
-        "snake_print",
-        "snake_print_bool",
-        "snake_print_int",
-        "snake_runtime_finish",
-        "snake_str_clone",
-        "snake_str_concat",
-        "snake_str_eq",
+        "octo_abort",
+        "octo_alloc",
+        "octo_free",
+        "octo_print",
+        "octo_print_bool",
+        "octo_print_int",
+        "octo_runtime_finish",
+        "octo_str_clone",
+        "octo_str_concat",
+        "octo_str_eq",
     ]
     .into_iter()
     .map(str::to_string)
@@ -292,13 +292,13 @@ fn multiple_rust_cdylibs_link_without_symbol_clashes() {
     let dir = TempDir::new("multi");
     let first = build_bridge(dir.path());
     let second = build_second_bridge(dir.path());
-    let run = snake()
-        .args(["run", "tests/interop/two_bridges/input.snake", "--link"])
+    let run = octo()
+        .args(["run", "tests/interop/two_bridges/input.octo", "--link"])
         .arg(&first)
         .arg("--link")
         .arg(&second)
         .output()
-        .expect("snake run starts");
+        .expect("octo run starts");
     let expected =
         fs::read_to_string(repo_root().join("tests/interop/two_bridges/expected.stdout"))
             .expect("read two-bridge expected stdout");

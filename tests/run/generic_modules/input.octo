@@ -1,0 +1,13 @@
+module app
+import "lib/util.octo"
+
+def local_id[T](x: T) -> T:
+    return x
+
+def main():
+    print(pick(4, 5))
+    print(pick("a" + "", "b" + ""))
+    print(first([7, 8, 9]))
+    print(bump(True))
+    p = local_id(Point(1, 2))
+    print(p.x)

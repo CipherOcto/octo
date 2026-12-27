@@ -1,18 +1,18 @@
 error[E0004]: operator `+=` method `Acc.op_iradd` must take 2 parameters (self and one target), found 1
-  --> tests/ui/reverse_inplace_bad/input.snake:10:7
+  --> tests/ui/reverse_inplace_bad/input.octo:10:7
   help: define `def Acc.op_iradd(self: ..., target: mut ref Int):`
 error[E0004]: operator `+=` method `ModeBad.op_iradd` must take its target as `mut ref`
-  --> tests/ui/reverse_inplace_bad/input.snake:21:7
+  --> tests/ui/reverse_inplace_bad/input.octo:21:7
   help: reverse in-place operator methods mutate the left target through a `mut ref` parameter
 error[E0004]: operator `+=` method `RetBad.op_iradd` must return `None`, found `Int`
-  --> tests/ui/reverse_inplace_bad/input.snake:32:7
+  --> tests/ui/reverse_inplace_bad/input.octo:32:7
   help: in-place operator methods mutate the target and return None
 error[E0004]: argument of `Wrap.op_iradd` must be `Int`, found `Str`
-  --> tests/ui/reverse_inplace_bad/input.snake:43:5
+  --> tests/ui/reverse_inplace_bad/input.octo:43:5
   help: no implicit conversions
 error[E0003]: cannot infer type parameter `T` for generic operator method `InferBad.op_irsub`
-  --> tests/ui/reverse_inplace_bad/input.snake:54:7
+  --> tests/ui/reverse_inplace_bad/input.octo:54:7
   help: pass an argument whose type determines `T`, annotate the result type, or pass explicit `[...]` type arguments
 error[E0004]: parameter `self` of `Wrap.op_iradd` is a reference; pass a variable
-  --> tests/ui/reverse_inplace_bad/input.snake:61:10
+  --> tests/ui/reverse_inplace_bad/input.octo:61:10
   help: bind the value to a variable and pass it

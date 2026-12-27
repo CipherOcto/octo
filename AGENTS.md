@@ -18,7 +18,7 @@ in the same change or raise the conflict explicitly; do not silently drift.
 ## Canonical document roles
 
 Each canonical document carries the matching `> **Canonical role:** ...`
-banner, and `snake-dev audit` enforces these roles (D124), extended with the
+banner, and `octo-dev audit` enforces these roles (D124), extended with the
 forward-engineering design role in D125. Keep each fact in
 its canonical home and link or summarize elsewhere; do not bypass the gate by
 adding archive/status chains or duplicate measured totals.
@@ -34,7 +34,7 @@ adding archive/status chains or duplicate measured totals.
 | `docs/ci-matrix.md` | Clang/LLVM gate command, supported environments, and current measured matrix; no per-slice diary or repeated totals. |
 | `docs/benchmarks.md` | Measured development-loop timings only; no counts, decisions, or roadmap. |
 
-`snake-dev audit` rejects missing/wrong role banners, missing README document
+`octo-dev audit` rejects missing/wrong role banners, missing README document
 links, archived handover headings/subsections, design/plan status-history
 markers, missing forward-design required sections or status-history markers,
 `After DNNN` matrix diary entries, and duplicated suite-total labels outside
@@ -79,7 +79,7 @@ the handover counts block.
   (duplicate member) or enum variants (conflict while `Enum.Variant(args)`
   remains construction). Instances are called as `value.method(args)` and
   desugar to ordinary function calls with the receiver first (HIR
-  `Type.method`, LLVM `@snake_fn_Type.method`); associated calls desugar to
+  `Type.method`, LLVM `@octo_fn_Type.method`); associated calls desugar to
   ordinary calls with no receiver. Value receivers copy/move, `ref`/`mut ref`
   receivers require a variable and reuse call-scoped borrowing, and a `mut
   ref` receiver may reassign `self`. Enum methods reuse existing match and
@@ -199,6 +199,11 @@ the handover counts block.
   targets, and swap/parallel targets are rejected. Keep protocol diagnostics
   and tests in sync; do not add custom-index place chains or value-returning
   setters without a new recorded decision and tests.
+- **Octo branding (D205):** the language, CLI binary (`octo`), manifest
+  (`octo.toml`), source extension (`.octo`), crate packages (`octo-*`),
+  runtime/IR symbol prefix (`octo_*`), environment variables (`OCTO_*`),
+  fixture paths, and docs use Octo with mascot 🐙; keep new user-facing naming
+  on that prefix and do not add legacy `snake` aliases.
 - **Structural tuples (D204):** parenthesized structural tuple types
   `(T1, T2, ...)` and tuple literals `(e1, e2, ...)` require at least two
   elements with non-`None` value types and preserve left-to-right element
@@ -316,7 +321,7 @@ the handover counts block.
   through temporaries/call results without a new recorded decision and
   tests.
 - **One LLVM backend.** LLVM IR is emitted as text and compiled by
-  `clang-19` (or `SNAKE_CLANG`). Do not add inkwell/llvm-sys, Cranelift, a JIT,
+  `clang-19` (or `OCTO_CLANG`). Do not add inkwell/llvm-sys, Cranelift, a JIT,
   or a C99 backend. The freestanding wasm32 library target is part of the
   design as of D029 and uses the same textual IR and `clang-19`/`wasm-ld`
   (`--library --target wasm32-unknown-unknown`, zero imports); do not add
@@ -335,8 +340,8 @@ the handover counts block.
   `main`/tests are entry-module-only; `extern` declarations stay
   program-global and unique; `export` is independent from `pub` and export
   symbols are unique program-wide. Entry-module functions keep
-  `snake_fn_<name>`; non-entry functions use stable
-  `snake_fn_m<len>_<module>_<name>` symbols stored in HIR/MIR `Function`
+  `octo_fn_<name>`; non-entry functions use stable
+  `octo_fn_m<len>_<module>_<name>` symbols stored in HIR/MIR `Function`
   (`module`, `symbol`) and collision-checked program-wide. Native executable
   `build`/`run` for programs with more than one code-bearing module compiles
   one scoped IR/object per module (`emit_module`/`emit_modules`), caches
@@ -388,7 +393,7 @@ the handover counts block.
   `ModuleInterface` per source module before monomorphization and stores them
   in `Program::interfaces`; `crates/compiler/src/interface.rs` owns canonical
   ordering, renders, and versioned 128-bit FNV-1a fingerprints. Interfaces
-  contain public declarations, exported ABI functions even when snake-private,
+  contain public declarations, exported ABI functions even when octo-private,
   extern declarations, and sorted direct imports; they exclude private
   declarations, tests, and synthetic monomorphized items, and are independent
   of bodies/comments/source paths. HIR carries declaring module/visibility
@@ -609,7 +614,7 @@ the handover counts block.
   only after the language stabilizes.
 - **Generics, meta-programming, and acceleration status (D106, D107, D108,
   D109, D110, D111, D112, D113, D122, D123, D126, D127, D128, D129, D130,
-  D131, D132, D133, D134, D135, D136, D137, D138, D139, D140, D141, D142, D143, D144, D145, D146, D147, D148, D149, D150, D151, D152, D153, D154, D155, D156, D157, D158, D159, D160, D161, D162, D163, D164, D165, D166, D167, D168, D169, D170, D171, D172, D173, D174, D175, D176, D177, D178, D179, D180, D181, D182, D183, D184, D185, D186, D187, D188, D189, D190, D191, D192, D193, D194, D195, D196, D197, D198, D199, D200, D201, D202, D203, D204):** built-in
+  D131, D132, D133, D134, D135, D136, D137, D138, D139, D140, D141, D142, D143, D144, D145, D146, D147, D148, D149, D150, D151, D152, D153, D154, D155, D156, D157, D158, D159, D160, D161, D162, D163, D164, D165, D166, D167, D168, D169, D170, D171, D172, D173, D174, D175, D176, D177, D178, D179, D180, D181, D182, D183, D184, D185, D186, D187, D188, D189, D190, D191, D192, D193, D194, D195, D196, D197, D198, D199, D200, D201, D202, D203, D204, D205):** built-in
   `List[T]`/`Option[T]`/`Result[T, E]` generics, top-level generic functions
   and methods with monomorphization (D111/D122), explicit call-site type
   arguments (D123), user-declared generic structs/enums with concrete
@@ -690,19 +695,19 @@ the handover counts block.
     `runtime --host` (design §3.5, D016–D025);
   - C ABI lists (D036, D095, D097): `List[T]` over `Int`, `Bool`, `Str`, and
     recursively nested lists maps to `%T.CList { ptr, i64 }` with ownership
-    transfer in both directions (snake->Rust moves the local; Rust->snake
-    wrapper takes ownership and snake drops/frees; returns are caller-owned
-    and freed with `snake_free`; `Int` elements are contiguous `i64`, `Bool`
+    transfer in both directions (octo->Rust moves the local; Rust->octo
+    wrapper takes ownership and octo drops/frees; returns are caller-owned
+    and freed with `octo_free`; `Int` elements are contiguous `i64`, `Bool`
     elements one byte `0`/`1`, `Str` elements are `%T.CStr { ptr, i64 }` whose
-    string buffers also transfer ownership with non-owned snake elements
-    cloned via `snake_str_clone`, and nested-list elements are `%T.CList`
+    string buffers also transfer ownership with non-owned octo elements
+    cloned via `octo_str_clone`, and nested-list elements are `%T.CList`
     converted recursively with every level's array ownership transferring;
     `%T.CList` is emitted only when used). Scalar `Option[Int]`/`Option[Bool]`
     map to `%T.COption { i64, i64 }` (tag 0 `Some`, 1 `None`, `i64` payload;
     copy values, D100), and affine `Option[Str]` maps to
     `%T.COptionStr { i64, %T.CStr }` (tag 0 `Some`, 1 `None`; string ownership
-    transfers in both directions and non-owned snake strings are cloned via
-    `snake_str_clone`; native SysV uses `sret`/`byval` for the 24-byte
+    transfers in both directions and non-owned octo strings are cloned via
+    `octo_str_clone`; native SysV uses `sret`/`byval` for the 24-byte
     aggregate, wasm32 keeps flattened `(tag, ptr, len)` params and 24-byte
     sret returns, D101), affine `Option[List[T]]` maps to
     `%T.COptionList { i64, %T.CList }` over supported list element types with
@@ -724,24 +729,24 @@ the handover counts block.
     `build --rust-crate` generated Rust crates (D026–D028), pinned to the
     measured `rust-1.96.0-x86_64-unknown-linux-gnu` profile (no aggregates or
     owned `Str` returns on the native ABI; C ABI remains the stable boundary).
-  Library mode keeps snake internals `internal` and emits no `@main`; Rust
-  `std` hosts link snake libraries plus one host-compatible runtime archive
+  Library mode keeps octo internals `internal` and emits no `@main`; Rust
+  `std` hosts link octo libraries plus one host-compatible runtime archive
   (never the full runtime). Callbacks, threads, and manifest-driven Cargo
   automation are deferred.
   - freestanding wasm32 library module: `--library --target
     wasm32-unknown-unknown` on `build`/`emit`, `export "C"` only (exactly one
     C export required; `extern` declarations, `export "Rust"`, `--link`, and
     `--rust-crate` rejected), `"wasm-export-name"` + `@llvm.used` exports,
-    memory + `snake_alloc`/`snake_free`/`snake_runtime_finish` exported, and
+    memory + `octo_alloc`/`octo_free`/`octo_runtime_finish` exported, and
     the zero-import `#![no_std]` runtime in `crates/runtime/src/wasm.rs`
     (D029). That runtime is compiled by `build.rs` with
     `rustc --target wasm32-unknown-unknown -C panic=abort`, so the compiler
     build requires the `wasm32-unknown-unknown` rustup target; runtime C ABI
     lengths must stay `i64` to match the IR declarations. Native IR snapshots
     must stay unchanged (wasm attributes/`@llvm.used` are gated on
-    `Target::Wasm32`). Freestanding wasm has no stdout: `snake_print*` and
-    `snake_abort` trap via `unreachable`.
-- **Canonical formatter (`snake fmt [--check] [<file>]`, D034):** line-oriented;
+    `Target::Wasm32`). Freestanding wasm has no stdout: `octo_print*` and
+    `octo_abort` trap via `unreachable`.
+- **Canonical formatter (`octo fmt [--check] [<file>]`, D034):** line-oriented;
   it must preserve comments (trailing/standalone), string semantics, the
   lexer token-kind stream, and be idempotent. `--check` never writes and exits
   1 with the documented stderr message when unformatted; invalid sources use
@@ -758,23 +763,23 @@ the handover counts block.
   criteria, open questions, and cross-epic dependencies, but authorizes
   nothing by itself; each implementation slice still needs its own decision.
   Do not add status/milestone history or measured totals there.
-- **Repository development tool (`snake-dev`, D105):** std-only workspace
-  member `crates/devtool` built from `std` + `snake-compiler`; no third-party
-  dependencies and no public `snake` CLI flags. `refresh [--check]` regenerates
+- **Repository development tool (`octo-dev`, D105):** std-only workspace
+  member `crates/devtool` built from `std` + `octo-compiler`; no third-party
+  dependencies and no public `octo` CLI flags. `refresh [--check]` regenerates
   the exact UI/LLVM snapshots from the compiler library; `outline <file>`
   prints a deterministic single-file source outline without following imports
   (D113; usage errors exit 2, file/parse errors exit 1); `counts
   [--check|--write]` derives compiler unit tests, UI/run/oracle/trace/prove
   case counts, and wasm C exports, and keeps the block between
-  `<!-- snake-dev counts begin -->` and `<!-- snake-dev counts end -->` in
+  `<!-- octo-dev counts begin -->` and `<!-- octo-dev counts end -->` in
   `docs/handover.md` fresh; `audit` checks decision headings/unique contiguous
   ids/references, `D001–DNNN` and `current DNNN suite` markers, diagnostic
   codes, fixture layout, snapshot presence, counts freshness, and the
   canonical document roles/duplication guard (D124/D125). Regenerate snapshots
-  with `snake-dev refresh` and the counts block with `snake-dev counts
-  --write`; `snake-dev audit` must pass. Decision file order is not enforced
+  with `octo-dev refresh` and the counts block with `octo-dev counts
+  --write`; `octo-dev audit` must pass. Decision file order is not enforced
   because backfilled decisions (D051/D052 after D053) may be out of order.
-- **Package manifest (`snake.toml`, D033):** current directory only and only
+- **Package manifest (`octo.toml`, D033):** current directory only and only
   when `<file>` is omitted; `[package] name` (ASCII letters/digits/`_`/`-`)
   and `entry` (relative path) are the only supported keys; the parser is
   dependency-free and strict (`#` comments and `\"`/`\\` escapes allowed;
@@ -792,19 +797,19 @@ the handover counts block.
 - `rust-toolchain.toml`: Rust 1.96.0.
 - Reference backend: `/usr/bin/clang-19`. Also available:
   `/usr/lib/llvm-19/bin/{clang,llc,opt,wasm-ld}`.
-- The compiler driver resolves Clang in this order: `SNAKE_CLANG` environment
+- The compiler driver resolves Clang in this order: `OCTO_CLANG` environment
   variable, then `clang-19`, then a clear diagnostic. Never silently fall back
   to `clang` 10 on this host.
 - llvm-19 is the pinned reference. Newer LLVM versions are tested through the
   same textual-IR tests; upgrading is a driver change, not a compiler rewrite.
 - Clang/LLVM CI matrix (D035): `scripts/ci.sh [clang ...]` is the local gate
-  (`cargo fmt --all -- --check`, then `SNAKE_CLANG=<clang> cargo test
+  (`cargo fmt --all -- --check`, then `OCTO_CLANG=<clang> cargo test
   --workspace` per executable, default `clang-19`);
   `.github/workflows/ci.yml` runs the same gate on Ubuntu 24.04 with Clang
   19/20/23 from `apt.llvm.org/noble` plus `lld-<N>`, Rust 1.96.0 with the
   wasm target, and Node 22. Every CLI test helper must keep inheriting
-  `SNAKE_CLANG` (never remove it) so each matrix leg exercises the selected
-  compiler; `SNAKE_RUNTIME` stays removed. Measured legs and the honest
+  `OCTO_CLANG` (never remove it) so each matrix leg exercises the selected
+  compiler; `OCTO_RUNTIME` stays removed. Measured legs and the honest
   "workflow not run on GitHub" note are in `docs/ci-matrix.md` and D035.
 - `clang-19 --target=wasm32-unknown-unknown` drives `wasm-ld`; the
   `wasm32-unknown-unknown` Rust target must be installed for `build.rs` to
@@ -812,22 +817,22 @@ the handover counts block.
   by tests/examples (`tests/wasm/host.mjs`, `examples/wasm_host.mjs`).
 - Native `build`/`run` without `--link` use a warm executable cache (D030)
   keyed by IR, Clang path/version, runtime digest, and compile flags; entries
-  live under `$XDG_CACHE_HOME/snake` or `$HOME/.cache/snake`. `SNAKE_CACHE=0`
-  disables the cache, `SNAKE_CACHE_DIR` overrides the directory (empty is an
-  error), and tests should isolate caches with `SNAKE_CACHE_DIR`. `--link`
+  live under `$XDG_CACHE_HOME/octo` or `$HOME/.cache/octo`. `OCTO_CACHE=0`
+  disables the cache, `OCTO_CACHE_DIR` overrides the directory (empty is an
+  error), and tests should isolate caches with `OCTO_CACHE_DIR`. `--link`
   builds bypass the cache; D134 caches native static-library archives
   (`lib-<digest>`, keyed by IR, Clang path/version, `ar` path/version, and
   flags), freestanding wasm library modules (`wasm-<digest>`, keyed by target
   triple, IR, Clang path/version, embedded wasm runtime digest, flags, and
   runtime export symbols), and generated `--rust-crate` archives (library
   cache). `crates/compiler/build.rs` exposes the embedded runtime digests as
-  `SNAKE_RUNTIME_DIGEST` and `SNAKE_WASM_RUNTIME_DIGEST`; keep its digest
+  `OCTO_RUNTIME_DIGEST` and `OCTO_WASM_RUNTIME_DIGEST`; keep its digest
   helper in sync with `driver::cache_digest`.
 - Record development-loop timings with
-  `cargo test -p snake-cli --test baseline -- --ignored --nocapture` and
+  `cargo test -p octo-cli --test baseline -- --ignored --nocapture` and
   append dated results to `docs/benchmarks.md`; the harness makes no timing
   assertions and no performance budgets are enforced.
-- `snake test <file> [-k <text>] [--list]` (D031): `-k` is a case-sensitive
+- `octo test <file> [-k <text>] [--list]` (D031): `-k` is a case-sensitive
   substring filter on test names applied to both running and listing;
   `--list` prints matching names one per line in declaration order with no
   summary; a filter matching zero tests exits 2 with an explicit error on

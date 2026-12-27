@@ -1,5 +1,5 @@
-; ModuleID = 'snake'
-source_filename = "snake"
+; ModuleID = 'octo'
+source_filename = "octo"
 
 target triple = "x86_64-pc-linux-gnu"
 
@@ -7,36 +7,36 @@ target triple = "x86_64-pc-linux-gnu"
 %T.L_Int = type { ptr, i64 }
 %T.S_Point = type { i64, i64 }
 
-declare void @snake_print(ptr, i64)
-declare void @snake_print_int(i64)
-declare void @snake_print_bool(i8)
-declare ptr @snake_str_concat(ptr, i64, ptr, i64)
-declare i8 @snake_str_eq(ptr, i64, ptr, i64)
-declare ptr @snake_str_clone(ptr, i64)
-declare ptr @snake_alloc(i64)
-declare void @snake_free(ptr)
-declare void @snake_abort(ptr, i64) noreturn
-declare void @snake_runtime_finish()
+declare void @octo_print(ptr, i64)
+declare void @octo_print_int(i64)
+declare void @octo_print_bool(i8)
+declare ptr @octo_str_concat(ptr, i64, ptr, i64)
+declare i8 @octo_str_eq(ptr, i64, ptr, i64)
+declare ptr @octo_str_clone(ptr, i64)
+declare ptr @octo_alloc(i64)
+declare void @octo_free(ptr)
+declare void @octo_abort(ptr, i64) noreturn
+declare void @octo_runtime_finish()
 declare { i64, i1 } @llvm.sadd.with.overflow.i64(i64, i64)
 declare { i64, i1 } @llvm.ssub.with.overflow.i64(i64, i64)
 declare { i64, i1 } @llvm.smul.with.overflow.i64(i64, i64)
 
-@.trap.0 = private unnamed_addr constant [81 x i8] c"tests/ui/ir_place_assign/input.snake:9:7: runtime error: list index out of bounds", align 1
-@.trap.1 = private unnamed_addr constant [83 x i8] c"tests/ui/ir_place_assign/input.snake:10:13: runtime error: list index out of bounds", align 1
+@.trap.0 = private unnamed_addr constant [80 x i8] c"tests/ui/ir_place_assign/input.octo:9:7: runtime error: list index out of bounds", align 1
+@.trap.1 = private unnamed_addr constant [82 x i8] c"tests/ui/ir_place_assign/input.octo:10:13: runtime error: list index out of bounds", align 1
 
-define void @snake_drop_L_Int(%T.L_Int %v) {
+define void @octo_drop_L_Int(%T.L_Int %v) {
 entry:
   %h0 = extractvalue %T.L_Int %v, 0
-  call void @snake_free(ptr %h0)
+  call void @octo_free(ptr %h0)
   ret void
 }
-define %T.L_Int @snake_clone_L_Int(%T.L_Int %v) {
+define %T.L_Int @octo_clone_L_Int(%T.L_Int %v) {
 entry:
   %h0 = extractvalue %T.L_Int %v, 0
   %h1 = extractvalue %T.L_Int %v, 1
   %h2 = getelementptr i64, ptr null, i64 %h1
   %h3 = ptrtoint ptr %h2 to i64
-  %h4 = call ptr @snake_alloc(i64 %h3)
+  %h4 = call ptr @octo_alloc(i64 %h3)
   %h5 = alloca i64
   store i64 0, ptr %h5
   br label %loop0
@@ -58,7 +58,7 @@ done2:
   ret %T.L_Int %h13
 }
 
-define void @snake_fn_main() {
+define void @octo_fn_main() {
 entry:
   %l0 = alloca %T.S_Point
   %l1 = alloca %T.L_Int
@@ -79,7 +79,7 @@ entry:
   store i64 5, ptr %t3
   %t4 = getelementptr i64, ptr null, i64 2
   %t5 = ptrtoint ptr %t4 to i64
-  %t6 = call ptr @snake_alloc(i64 %t5)
+  %t6 = call ptr @octo_alloc(i64 %t5)
   %t7 = getelementptr i64, ptr %t6, i64 0
   store i64 1, ptr %t7
   %t8 = getelementptr i64, ptr %t6, i64 1
@@ -91,7 +91,7 @@ entry:
 drop0:
   store i1 false, ptr %d3
   %t12 = load %T.L_Int, ptr %l3
-  call void @snake_drop_L_Int(%T.L_Int %t12)
+  call void @octo_drop_L_Int(%T.L_Int %t12)
   br label %drop_done1
 drop_done1:
   store %T.L_Int %t10, ptr %l3
@@ -103,7 +103,7 @@ drop_done1:
 drop2:
   store i1 false, ptr %d1
   %t15 = load %T.L_Int, ptr %l1
-  call void @snake_drop_L_Int(%T.L_Int %t15)
+  call void @octo_drop_L_Int(%T.L_Int %t15)
   br label %drop_done3
 drop_done3:
   store %T.L_Int %t13, ptr %l1
@@ -118,7 +118,7 @@ drop_done3:
   %t22 = icmp ult i64 1, %t21
   br i1 %t22, label %bounds_ok5, label %bounds_trap4
 bounds_trap4:
-  call void @snake_abort(ptr @.trap.0, i64 81)
+  call void @octo_abort(ptr @.trap.0, i64 80)
   unreachable
 bounds_ok5:
   %t23 = getelementptr i64, ptr %t20, i64 1
@@ -129,20 +129,20 @@ bounds_ok5:
   %t27 = icmp ult i64 1, %t26
   br i1 %t27, label %bounds_ok7, label %bounds_trap6
 bounds_trap6:
-  call void @snake_abort(ptr @.trap.1, i64 83)
+  call void @octo_abort(ptr @.trap.1, i64 82)
   unreachable
 bounds_ok7:
   %t28 = getelementptr i64, ptr %t25, i64 1
   %t29 = load i64, ptr %t28
   store i64 %t29, ptr %l5
   %t30 = load i64, ptr %l5
-  call void @snake_print_int(i64 %t30)
+  call void @octo_print_int(i64 %t30)
   %t31 = load i1, ptr %d3
   br i1 %t31, label %drop8, label %drop_done9
 drop8:
   store i1 false, ptr %d3
   %t32 = load %T.L_Int, ptr %l3
-  call void @snake_drop_L_Int(%T.L_Int %t32)
+  call void @octo_drop_L_Int(%T.L_Int %t32)
   br label %drop_done9
 drop_done9:
   %t33 = load i1, ptr %d1
@@ -150,7 +150,7 @@ drop_done9:
 drop10:
   store i1 false, ptr %d1
   %t34 = load %T.L_Int, ptr %l1
-  call void @snake_drop_L_Int(%T.L_Int %t34)
+  call void @octo_drop_L_Int(%T.L_Int %t34)
   br label %drop_done11
 drop_done11:
   ret void
@@ -158,7 +158,7 @@ drop_done11:
 
 define i32 @main() {
 entry:
-  call void @snake_fn_main()
-  call void @snake_runtime_finish()
+  call void @octo_fn_main()
+  call void @octo_runtime_finish()
   ret i32 0
 }

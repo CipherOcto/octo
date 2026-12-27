@@ -1,0 +1,4 @@
+import "lib/helper.octo"
+
+def main():
+    print(secret())

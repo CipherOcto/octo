@@ -7,7 +7,7 @@ version = "0.0.1"
 edition = "2024"
 
 [workspace.dependencies]
-snake-compiler = { path = "crates/compiler" }
+octo-compiler = { path = "crates/compiler" }
 
 [profile.dev]
 panic = "abort"

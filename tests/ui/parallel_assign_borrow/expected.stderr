@@ -1,6 +1,6 @@
 error[E0006]: cannot assign to `xs` while it is borrowed
-  --> tests/ui/parallel_assign_borrow/input.snake:4:9
+  --> tests/ui/parallel_assign_borrow/input.octo:4:9
   help: finish the borrow first
 error[E0006]: cannot assign to `xs` while it is borrowed
-  --> tests/ui/parallel_assign_borrow/input.snake:4:16
+  --> tests/ui/parallel_assign_borrow/input.octo:4:16
   help: finish the borrow first

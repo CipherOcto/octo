@@ -1,3 +1,3 @@
 error[E0006]: cannot assign to `p`: it is an immutable reference
-  --> tests/ui/place_assign_immutable/input.snake:5:5
+  --> tests/ui/place_assign_immutable/input.octo:5:5
   help: declare the parameter as `mut ref T`

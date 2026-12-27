@@ -1,6 +1,6 @@
-//! M3 deterministic test-runner golden tests (`snake test <file>`).
+//! M3 deterministic test-runner golden tests (`octo test <file>`).
 //!
-//! Each `tests/test/<name>/` contains `input.snake`, `expected.stdout`, and
+//! Each `tests/test/<name>/` contains `input.octo`, `expected.stdout`, and
 //! `expected.exit`. Test blocks run in declaration order on the MIR
 //! interpreter; the command must write nothing to stderr.
 
@@ -15,10 +15,10 @@ fn repo_root() -> PathBuf {
         .expect("repo root exists")
 }
 
-fn snake() -> Command {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_snake"));
+fn octo() -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_octo"));
     command.current_dir(repo_root());
-    command.env_remove("SNAKE_RUNTIME");
+    command.env_remove("OCTO_RUNTIME");
     command
 }
 
@@ -41,12 +41,12 @@ fn case_names() -> Vec<String> {
 }
 
 fn run_test(args: &[&str]) -> std::process::Output {
-    snake().args(args).output().expect("snake test starts")
+    octo().args(args).output().expect("octo test starts")
 }
 
 #[test]
 fn test_list_prints_names_without_running() {
-    let output = run_test(&["test", "--list", "tests/test/failing/input.snake"]);
+    let output = run_test(&["test", "--list", "tests/test/failing/input.octo"]);
     assert_eq!(output.status.code(), Some(0));
     assert_eq!(String::from_utf8_lossy(&output.stdout), "first\nsecond\n");
     assert_eq!(String::from_utf8_lossy(&output.stderr), "");
@@ -54,7 +54,7 @@ fn test_list_prints_names_without_running() {
 
 #[test]
 fn test_filter_selects_by_case_sensitive_name_substring() {
-    let output = run_test(&["test", "tests/test/failing/input.snake", "-k", "first"]);
+    let output = run_test(&["test", "tests/test/failing/input.octo", "-k", "first"]);
     assert_eq!(output.status.code(), Some(0));
     assert_eq!(
         String::from_utf8_lossy(&output.stdout),
@@ -62,11 +62,11 @@ fn test_filter_selects_by_case_sensitive_name_substring() {
     );
     assert_eq!(String::from_utf8_lossy(&output.stderr), "");
 
-    let output = run_test(&["test", "-k", "second", "tests/test/failing/input.snake"]);
+    let output = run_test(&["test", "-k", "second", "tests/test/failing/input.octo"]);
     assert_eq!(output.status.code(), Some(1));
     assert_eq!(
         String::from_utf8_lossy(&output.stdout),
-        "test second ... FAILED: tests/test/failing/input.snake:9:5: runtime error: assertion `x == 3` failed\n1 tests, 0 passed, 1 failed\n"
+        "test second ... FAILED: tests/test/failing/input.octo:9:5: runtime error: assertion `x == 3` failed\n1 tests, 0 passed, 1 failed\n"
     );
 
     let output = run_test(&[
@@ -74,7 +74,7 @@ fn test_filter_selects_by_case_sensitive_name_substring() {
         "--list",
         "-k",
         "contract",
-        "tests/test/passing/input.snake",
+        "tests/test/passing/input.octo",
     ]);
     assert_eq!(output.status.code(), Some(0));
     assert_eq!(
@@ -87,7 +87,7 @@ fn test_filter_selects_by_case_sensitive_name_substring() {
         "--list",
         "-k",
         "CONTRACT",
-        "tests/test/passing/input.snake",
+        "tests/test/passing/input.octo",
     ]);
     assert_eq!(output.status.code(), Some(2));
     assert_eq!(String::from_utf8_lossy(&output.stdout), "");
@@ -99,7 +99,7 @@ fn test_filter_selects_by_case_sensitive_name_substring() {
 
 #[test]
 fn test_filter_with_no_match_is_exit_two() {
-    let output = run_test(&["test", "tests/test/passing/input.snake", "-k", "missing"]);
+    let output = run_test(&["test", "tests/test/passing/input.octo", "-k", "missing"]);
     assert_eq!(output.status.code(), Some(2));
     assert_eq!(String::from_utf8_lossy(&output.stdout), "");
     assert_eq!(
@@ -116,7 +116,7 @@ fn test_options_usage_errors() {
         (
             &[
                 "test",
-                "tests/test/passing/input.snake",
+                "tests/test/passing/input.octo",
                 "-k",
                 "a",
                 "-k",
@@ -125,16 +125,16 @@ fn test_options_usage_errors() {
             "error: `-k` specified more than once",
         ),
         (
-            &["test", "tests/test/passing/input.snake", "--list", "--list"][..],
+            &["test", "tests/test/passing/input.octo", "--list", "--list"][..],
             "error: `--list` specified more than once",
         ),
         (
-            &["test", "tests/test/passing/input.snake", "--nope"][..],
+            &["test", "tests/test/passing/input.octo", "--nope"][..],
             "error: unknown option `--nope`",
         ),
         (
-            &["test", "tests/test/passing/input.snake", "extra.snake"][..],
-            "error: unexpected extra argument `extra.snake`",
+            &["test", "tests/test/passing/input.octo", "extra.octo"][..],
+            "error: unexpected extra argument `extra.octo`",
         ),
     ] {
         let output = run_test(args);
@@ -157,11 +157,11 @@ fn test_runner_suite_matches_expected_output() {
     let root = repo_root();
     for name in case_names() {
         let dir = root.join("tests/test").join(&name);
-        let relative = format!("tests/test/{name}/input.snake");
-        let output = snake()
+        let relative = format!("tests/test/{name}/input.octo");
+        let output = octo()
             .args(["test", &relative])
             .output()
-            .expect("snake test starts");
+            .expect("octo test starts");
 
         let expected_stdout = fs::read_to_string(dir.join("expected.stdout")).unwrap_or_default();
         let expected_exit: i32 = fs::read_to_string(dir.join("expected.exit"))

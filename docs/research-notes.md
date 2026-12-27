@@ -57,26 +57,26 @@ has from things Blood calls out as differentiators:
   ~25–27% smaller wasm than Rust 1.100.1 (narrow scope; speed numbers were
   withheld; do not generalize).
 
-Adopted or planned for snake, in small auditable slices (each with tests and
+Adopted or planned for octo, in small auditable slices (each with tests and
 a decision record):
 
 1. **Warm native executable cache** (D030, implemented): `build`/`run` reuse
    cached executables keyed by IR, Clang identity, runtime identity, and
-   flags; `SNAKE_CACHE=0` disables; measured warm build/run ~18 ms vs ~81 ms
-   cold on `examples/fib.snake`; baseline harness in
+   flags; `OCTO_CACHE=0` disables; measured warm build/run ~18 ms vs ~81 ms
+   cold on `examples/fib.octo`; baseline harness in
    `crates/cli/tests/baseline.rs` and `docs/benchmarks.md`.
-2. **Filtered tests / listing** (D031, implemented): `snake test -k <text>`
-   (case-sensitive substring) and `snake test --list` over the existing
+2. **Filtered tests / listing** (D031, implemented): `octo test -k <text>`
+   (case-sensitive substring) and `octo test --list` over the existing
    deterministic `test "name":` blocks, with an explicit no-match exit 2 and
    no language/parser change.
 3. **Deferred until the language has the prerequisites:** property testing
    with shrinking, model checking, capability injection, profiler/benchmark
-   subcommands, and a guided tour. Snake's interpreter already provides
+   subcommands, and a guided tour. Octo's interpreter already provides
    `--trace` and differential oracle tests; that remains the diagnostics
    counterpart to Blood's `--trace`.
 
 Not adopted: Blood's effects system and self-hosting architecture are outside
-snake's design; snake keeps its own small, explicit surface.
+octo's design; octo keeps its own small, explicit surface.
 
 ## Rattle (`/home/mmacedoeu/_w/ai/tools/rattle`)
 
@@ -154,28 +154,28 @@ Python compatibility and multiple execution backends early.
   library's explicit split between owned and borrowed C string views and the
   caveats around interior NULs and ownership. This informed D017's separate
   borrowed `Str` parameter and owned `Str` return rules rather than pretending
-  snake `Str` and Rust `String` are the same object.
+  octo `Str` and Rust `String` are the same object.
 - `compiler/rustc_public` shows a public-query API aim (crates.io/semver,
   `run!`, session-bound queries, unstable/unpublished shape) and is not used
-  here; snake has no need to couple to compiler internals for C-ABI interop.
+  here; octo has no need to couple to compiler internals for C-ABI interop.
 - Lesson for this project: an "almost seamless" Rust ecosystem path is not a
   second ABI or generated Rust-runtime clone. It is a thin stable C-ABI
-  wrapper, a small ABI shim (`SnakeStr` + `snake_alloc` for owned returns), a
+  wrapper, a small ABI shim (`OctoStr` + `octo_alloc` for owned returns), a
   prebuilt artifact linked with `--link`, and explicit honest boundaries
   (interpreter cannot execute externs; std staticlibs collide with the no_std
   runtime; reverse exports/Cargo automation deferred at D020 and reverse
   exports later implemented in D021–D024).
-- Symbol-clash investigation for Rust -> snake (D022): a Rust `std` host
+- Symbol-clash investigation for Rust -> octo (D022): a Rust `std` host
   already defines panic/unwind symbols (`rust_begin_unwind` and
-  `rust_eh_personality`), while the full snake runtime defines its own panic
+  `rust_eh_personality`), while the full octo runtime defines its own panic
   handler and a `rust_eh_personality` shim. Linking the full runtime into a
   Rust `std` host therefore collides. A `#![no_std]` runtime object built
-  without the panic handler and shim exposes only the `snake_*` C ABI
+  without the panic handler and shim exposes only the `octo_*` C ABI
   (measured with `nm -g --defined-only`), so the host's own Rust runtime stays
-  authoritative. The remaining clashes are snake-internal symbols across
+  authoritative. The remaining clashes are octo-internal symbols across
   multiple libraries and duplicate runtime copies, solved by emitting library
-  IR with `internal` snake functions/helpers and no `@main`, archiving only
-  the snake object, and having the Rust host link library archives plus one
+  IR with `internal` octo functions/helpers and no `@main`, archiving only
+  the octo object, and having the Rust host link library archives plus one
   host-compatible runtime archive. This mirrors Rust's own boundary rule:
   only explicit `extern "C"` symbols are stable cross-language entry points;
   everything else is private to the unit. No Rust compiler source was copied.
@@ -196,7 +196,7 @@ Python compatibility and multiple execution backends early.
   only `Int`, `Bool`, and borrowed `Str` parameters with `Int`/`Bool`/`None`
   returns. Owned `Str` returns remain on the stable C ABI.
 - The generated native crate uses `unsafe extern "Rust"` with `#[link_name]`
-  and public wrappers over the snake archive, so Rust consumers depend on it
+  and public wrappers over the octo archive, so Rust consumers depend on it
   as a normal Cargo path package without `extern "C"` or `#[repr(C)]` glue.
   This is idea-level integration only; no Rust compiler source or std code was
   copied.
@@ -230,16 +230,16 @@ Python compatibility and multiple execution backends early.
   `memory`, `__data_end`, `__heap_base`, and the two `no_mangle` functions;
   `i64` returns map to wasm `i64`/JS BigInt, `bool` to `i32`; instantiating
   with `{}` succeeded). The Rust wasm runtime still carries `std`, so the
-  module was ~1.4 MB; snake's `#![no_std]` runtime object is much smaller.
+  module was ~1.4 MB; octo's `#![no_std]` runtime object is much smaller.
   Lesson borrowed: scalar C ABI maps directly to wasm types with zero
   imports; i64/Bool/Str ABI choices should be measured rather than assumed.
 - **Measured host facts (clang-19 19.1.7, LLVM 19, wasm-ld 19.1.7, Node
   22.22.3):**
   - `clang-19 --target=wasm32-unknown-unknown` emits the default datalayout
     `e-m:e-p:32:32-p10:8:8-p20:8:8-i64:64-n32:64-S128-ni:1:10:20` and
-    triple `wasm32-unknown-unknown`; hand-written snake-like IR without a
+    triple `wasm32-unknown-unknown`; hand-written octo-like IR without a
     datalayout compiles/link fine and Clang supplies this layout. Blood's
-    pinned LLVM 22/23 layout includes `i128:128`, so snake does not embed a
+    pinned LLVM 22/23 layout includes `i128:128`, so octo does not embed a
     wasm datalayout.
   - A function with `"wasm-export-name"="add"` is exported without extra
     `--export` flags when linked through `clang-19 ... -Wl,--no-entry
@@ -253,16 +253,16 @@ Python compatibility and multiple execution backends early.
     `rustc --target=wasm32-unknown-unknown -C panic=abort --emit=obj` links
     with zero imports using `extern "C" { static __heap_base: u8; }` and
     `core::arch::wasm32::{memory_grow, unreachable}`.
-  - ABI mismatch trap: snake's IR declares `snake_str_concat(ptr, i64, ptr,
-    i64)` / `snake_alloc(i64)`, but wasm32 Rust `usize` is 32-bit; a runtime
+  - ABI mismatch trap: octo's IR declares `octo_str_concat(ptr, i64, ptr,
+    i64)` / `octo_alloc(i64)`, but wasm32 Rust `usize` is 32-bit; a runtime
     exporting `usize` lengths made wasm-ld warn `function signature mismatch`.
     The wasm runtime therefore uses `i64` lengths at the C boundary and
     converts internally.
-- **Design chosen for snake:** library-mode only (`--library --target
+- **Design chosen for octo:** library-mode only (`--library --target
   wasm32-unknown-unknown`), zero imports, `export "C"` only, `wasm-export-name`
   + `@llvm.used`, exported memory and allocator/free/finish, freestanding
   `no_std` bump runtime with leak counting, `unreachable` traps, and no
-  stdout (`snake_print*` traps). WASI, standalone wasm exe, host imports, and
+  stdout (`octo_print*` traps). WASI, standalone wasm exe, host imports, and
   optimization tuning remain deferred.
 
 ## Meta-programming design surveys (for later review)
@@ -295,9 +295,9 @@ levels) before selecting any mechanism.
      specialization, and a Phase 0 token-measurement harness before language
      choices; risks include no training data, inferred ownership, review cost
      of inference, and macro dialect growth.
-   - Review against Snake D106: compare typed quotes/evaluation levels,
+   - Review against Octo D106: compare typed quotes/evaluation levels,
      purity/sandboxing, derive and syntax-block boundaries, compile-time
-     budget/capability rules, and the measure-first gate; note Snake's current
+     budget/capability rules, and the measure-first gate; note Octo's current
      non-goal for language meta-programming and no traits/macros decision.
 
 2. **Grok Bot artifact — “ax”**
@@ -320,7 +320,7 @@ levels) before selecting any mechanism.
    - Pipeline/bootstrap: source → parse → stage-0 eval → residual MIR → LLVM
      IR → object; Rust `axc0`, then self-hosted `axc1`; in-box agent contract
      (`AGENTS.md` defaults, `ax check --json`, no IR dumps unless asked).
-   - Review against Snake D106: compare staging-as-meta vs Snake's non-goal,
+   - Review against Octo D106: compare staging-as-meta vs Octo's non-goal,
      trait/bound and GAT prerequisites, derive/reflection model, residual MIR
      and monomorphization interaction, syntax-minimalism risks, and the
      bootstrap/self-hosting sequencing.
@@ -365,10 +365,10 @@ levels) before selecting any mechanism.
      [meta-survey-lnsl.md](meta-survey-lnsl.md). These remain future-direction
      input; D106/D107 gates and existing D112/D114/D115 non-goals are
      unchanged.
-   - Review against Snake D106: compare LNSL's aggressive compression and
-     delta-native editing with Snake's canonical source/MIR and D106
+   - Review against Octo D106: compare LNSL's aggressive compression and
+     delta-native editing with Octo's canonical source/MIR and D106
      guardrails; compare its one-evaluator typed synthesis model with Tern and
-     ax; note LCI vs Snake's current diagnostics/snapshots and `snake-dev`, and
+     ax; note LCI vs Octo's current diagnostics/snapshots and `octo-dev`, and
      that all three surveys call for measured token/task evidence before
      expanding the language surface.
 
@@ -383,7 +383,7 @@ Recorded outcome: `docs/decisions.md` D107. Plan roadmap: `docs/plan.md`
   (generation + context + correction, with expansion cost), not characters on
   disk; Tern and LNSL explicitly require real tokenizer/task measurement,
   first-pass correctness, and repair cost before expanding syntax. None of
-  the three provides such Snake-specific measurements yet.
+  the three provides such Octo-specific measurements yet.
 - **Shared meta model:** one language/AST for compile-time and runtime;
   compile-time evaluation over typed values/types/syntax objects; explicit
   stages; typed quotes/reflection over declarations; hygiene; deterministic
@@ -398,12 +398,12 @@ Recorded outcome: `docs/decisions.md` D107. Plan roadmap: `docs/plan.md`
   names no-training-data, inferred-ownership surprises, and macro dialect
   growth as risks; ax assumes traits/coherence/GATs and Rust-style bounds;
   LNSL adds stable semantic IDs/transactional edits and a public LCI, which
-  assumes a much larger compiler/incremental substrate than Snake currently
+  assumes a much larger compiler/incremental substrate than Octo currently
   has.
-- **Fit with Snake:** adopt the shared guardrails (staged typed evaluation,
+- **Fit with Octo:** adopt the shared guardrails (staged typed evaluation,
   hygiene/provenance, deterministic budgets/capabilities, inspectable
   expansions, measurement before surface change) as gated future direction,
-  not immediate features. Keep Snake’s readable Python-ish surface and
+  not immediate features. Keep Octo’s readable Python-ish surface and
   canonical formatter; reject textual macro substitution, a proc-macro
   second dialect, and unmeasured compression/delta editing. Delay LCI and
   CSG until modules/stable identities and measured token benefits exist.
@@ -416,7 +416,7 @@ Recorded outcome: `docs/decisions.md` D107. Plan roadmap: `docs/plan.md`
   Data,Ppr,Regs,Config,Mangler,Version}` separates lowering, typing/ABI,
   symbol naming, version checks, and post-link symbol fixups. Its
   supported-version lower/upper bounds and warning path make LLVM-version
-  assumptions explicit. Directly relevant to Snake’s textual-IR choice:
+  assumptions explicit. Directly relevant to Octo’s textual-IR choice:
   text output does not require string-building as the IR representation.
 - **Zig (`src/codegen/llvm.zig`, `src/codegen/llvm/FuncGen.zig`,
   `lib/std/zig/llvm/Builder.zig`, `lib.zig`):** models LLVM with a typed
@@ -426,7 +426,7 @@ Recorded outcome: `docs/decisions.md` D107. Plan roadmap: `docs/plan.md`
   blocks/loops, args, return pointer). Final target-machine/emit work still
   uses LLVM C API bindings (`lib/bindings.zig`). Relevant lessons are the
   typed builder boundary, per-function value/block tables, target feature
-  decisions, and explicit debug-metadata state; Snake keeps external Clang
+  decisions, and explicit debug-metadata state; Octo keeps external Clang
   instead of adopting C-API bindings or bitcode generation.
 - **Rust (`compiler/rustc_codegen_ssa`, `compiler/rustc_codegen_llvm`):**
   backend-agnostic codegen lives in `rustc_codegen_ssa` (module/codegen
@@ -445,7 +445,7 @@ Recorded outcome: `docs/decisions.md` D107. Plan roadmap: `docs/plan.md`
   explicit module boundaries before adding generic/meta machinery. The
   offline parser does not read `.hs` or `.zig`, so GHC/Zig findings come from
   direct source review. No reference code is copied.
-- **Synthesis for Snake:** immediate work is a typed textual LLVM IR
+- **Synthesis for Octo:** immediate work is a typed textual LLVM IR
   model/builder + version/feature gate + centralized type/ABI/naming path,
   with MIR-to-backend lowering separated from printing. This is a small
   internal refactor that prepares for modules, monomorphization, debug info,
@@ -514,7 +514,7 @@ decision to add MLIR.
   heterogeneous computing MLIR dialect RFC (June 2025) explores explicit
   device/sharding abstractions.
 
-### Forward-engineering implications for Snake
+### Forward-engineering implications for Octo
 
 - **Do not adopt MLIR now.** Its value here is design vocabulary and pass
   architecture. Adoption would need `mlir-<N>`/LLVM dev packages in CI, a
@@ -531,14 +531,14 @@ decision to add MLIR.
 - **Structured parallelism over raw threads:** model parallel regions the way
   `scf.forall`/`scf.parallel` do—parallel iteration space with unspecified
   order, explicit reductions/shared outputs, private-by-default locals, and an
-  implicit join—rather than exposing unsynchronized threads. Snake must decide
+  implicit join—rather than exposing unsynchronized threads. Octo must decide
   and check shared-memory/ownership rules at the language level; runtime
   synchronization, allocator/printing thread-safety, and deterministic
   trace/interpreter behavior are prerequisites. Keep the default program
   single-threaded and wasm single-threaded until decided.
 - **Separate legality from lowering:** MLIR's polyhedral/affine and transform
   ecosystem shows that dependence analysis and schedule choice are distinct,
-  hard problems. Snake's proof-lite/contracts can express explicit obligations
+  hard problems. Octo's proof-lite/contracts can express explicit obligations
   and diagnostics; auto-parallelization/auto-vectorization should not be
   promised before those analyses and measurements exist.
 - **Keep mapping/schedule inspectable:** `scf.forall` mapping attributes and
@@ -577,8 +577,8 @@ decision to add MLIR.
   lifetime annotations, no GC.
 - Keep FFI narrow: after M3, add the stable-C-ABI Rust bridge in both
   directions (D016–D024): `extern "C":`/`export "C"`, `Int`/`Bool`/`Str`,
-  explicit `--link` for snake->Rust, and library-mode internal linkage plus a
-  host-compatible runtime archive for Rust->snake; then add a pinned native
+  explicit `--link` for octo->Rust, and library-mode internal linkage plus a
+  host-compatible runtime archive for Rust->octo; then add a pinned native
   Rust ABI (`export "Rust"`/`extern "Rust"`, D026–D028) with borrowed `&str`
   and generated Rust crates, keeping the C ABI as the stable boundary for
   owned strings and cross-version use; defer manifest-driven Cargo discovery,

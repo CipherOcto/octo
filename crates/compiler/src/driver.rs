@@ -1,20 +1,20 @@
 //! Toolchain resolution and the Clang link step.
 //!
 //! Clang resolution order (fixed by docs/design.md):
-//! 1. the `SNAKE_CLANG` environment variable (an executable name or path),
+//! 1. the `OCTO_CLANG` environment variable (an executable name or path),
 //! 2. `clang-19` from `PATH`,
 //! 3. a clear error. Never silently fall back to `clang`.
 //!
 //! Runtime archive resolution:
-//! 1. `SNAKE_RUNTIME` (path to a static archive) if set,
+//! 1. `OCTO_RUNTIME` (path to a static archive) if set,
 //! 2. otherwise the runtime staticlib embedded into this compiler binary at
 //!    build time (compiled from `crates/runtime/src/lib.rs` by `build.rs`).
 //!
 //! The compiler also embeds a host-compatible runtime static archive compiled
-//! from `crates/runtime/src/host.rs` (same `snake_*` C ABI, no panic handler
-//! or `rust_eh_personality` shim). `snake runtime --host -o <path>` writes it
-//! for Rust `std` hosts that link snake libraries (D022). Library builds emit
-//! a static archive containing only the snake object; the runtime is linked
+//! from `crates/runtime/src/host.rs` (same `octo_*` C ABI, no panic handler
+//! or `rust_eh_personality` shim). `octo runtime --host -o <path>` writes it
+//! for Rust `std` hosts that link octo libraries (D022). Library builds emit
+//! a static archive containing only the octo object; the runtime is linked
 //! once by the host.
 //!
 //! Both the `.ll` file and an embedded runtime archive are written to unique
@@ -28,21 +28,21 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::target::{OptLevel, TargetKind, TargetProfile};
 
-/// Runtime symbols exported to Rust shared libraries linked into a snake
+/// Runtime symbols exported to Rust shared libraries linked into an octo
 /// executable. Kept in sync with `runtime_core.rs` and the IR declarations in
 /// `llvm_ir::emit_declarations` (D025). Everything else in the executable is
 /// hidden from the dynamic symbol table with a version script.
 const RUNTIME_EXPORT_SYMBOLS: [&str; 10] = [
-    "snake_abort",
-    "snake_alloc",
-    "snake_free",
-    "snake_print",
-    "snake_print_bool",
-    "snake_print_int",
-    "snake_runtime_finish",
-    "snake_str_clone",
-    "snake_str_concat",
-    "snake_str_eq",
+    "octo_abort",
+    "octo_alloc",
+    "octo_free",
+    "octo_print",
+    "octo_print_bool",
+    "octo_print_int",
+    "octo_runtime_finish",
+    "octo_str_clone",
+    "octo_str_concat",
+    "octo_str_eq",
 ];
 
 /// Canonical freestanding WebAssembly target triple (D029).
@@ -51,32 +51,31 @@ pub const WASM_TARGET_TRIPLE: &str = "wasm32-unknown-unknown";
 /// Runtime C ABI symbols exported from a `wasm32-unknown-unknown` module so
 /// JavaScript/Rust hosts can allocate/free `Str` buffers and run the leak
 /// check. Kept in sync with `crates/runtime/src/wasm.rs` (D029).
-const WASM_RUNTIME_EXPORT_SYMBOLS: [&str; 3] =
-    ["snake_alloc", "snake_free", "snake_runtime_finish"];
+const WASM_RUNTIME_EXPORT_SYMBOLS: [&str; 3] = ["octo_alloc", "octo_free", "octo_runtime_finish"];
 
 /// Runtime staticlib built by `build.rs`.
-const EMBEDDED_RUNTIME: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/libsnake_runtime.a"));
+const EMBEDDED_RUNTIME: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/libocto_runtime.a"));
 /// Freestanding wasm32 runtime object built by `build.rs` (zero imports).
 const EMBEDDED_WASM_RUNTIME: &[u8] =
-    include_bytes!(concat!(env!("OUT_DIR"), "/snake_runtime_wasm.o"));
+    include_bytes!(concat!(env!("OUT_DIR"), "/octo_runtime_wasm.o"));
 /// Host-compatible runtime archive built by `build.rs` (no panic handler).
 const EMBEDDED_HOST_RUNTIME: &[u8] =
-    include_bytes!(concat!(env!("OUT_DIR"), "/libsnake_runtime_host.a"));
+    include_bytes!(concat!(env!("OUT_DIR"), "/libocto_runtime_host.a"));
 
 static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 /// Resolve the Clang executable and return `(command, version output)`.
 fn resolve_clang_info() -> Result<(String, String), String> {
-    let (command, source) = match std::env::var("SNAKE_CLANG") {
+    let (command, source) = match std::env::var("OCTO_CLANG") {
         Ok(value) => {
             let trimmed = value.trim();
             if trimmed.is_empty() {
                 return Err(
-                    "SNAKE_CLANG is set but empty; set it to a clang-19 executable or unset it"
+                    "OCTO_CLANG is set but empty; set it to a clang-19 executable or unset it"
                         .to_string(),
                 );
             }
-            (trimmed.to_string(), "SNAKE_CLANG")
+            (trimmed.to_string(), "OCTO_CLANG")
         }
         Err(_) => ("clang-19".to_string(), "default"),
     };
@@ -87,7 +86,7 @@ fn resolve_clang_info() -> Result<(String, String), String> {
             let parsed = crate::llvm_version::parse_clang_version(&version).ok_or_else(|| {
                 format!(
                     "cannot parse Clang version from `{command} --version`; \
-                     snake needs clang-19 through clang-23 (set SNAKE_CLANG)"
+                     octo needs clang-19 through clang-23 (set OCTO_CLANG)"
                 )
             })?;
             crate::llvm_version::check_supported(parsed)?;
@@ -96,12 +95,12 @@ fn resolve_clang_info() -> Result<(String, String), String> {
         }
         Ok(output) => Err(format!(
             "clang from {source} (`{command}`) failed `--version` with status {}; \
-             set SNAKE_CLANG to a working clang-19",
+             set OCTO_CLANG to a working clang-19",
             output.status
         )),
         Err(error) => Err(format!(
             "cannot run clang from {source} (`{command}`): {error}; \
-             install clang-19 or set SNAKE_CLANG"
+             install clang-19 or set OCTO_CLANG"
         )),
     }
 }
@@ -130,28 +129,28 @@ fn resolve_ar_info() -> Result<(String, String), String> {
 
 /// Format version for the native executable cache. Bump this whenever the
 /// cache layout, compile flags, or key composition changes (D030).
-const EXE_CACHE_FORMAT: &str = "snake-exe-cache-v1";
+const EXE_CACHE_FORMAT: &str = "octo-exe-cache-v1";
 
 /// Format version for the separate-compilation module object cache (D110).
-const MODULE_OBJ_CACHE_FORMAT: &str = "snake-module-obj-cache-v1";
+const MODULE_OBJ_CACHE_FORMAT: &str = "octo-module-obj-cache-v1";
 
 /// Format version for the separate-compilation module executable cache (D110).
-const MODULE_EXE_CACHE_FORMAT: &str = "snake-module-exe-cache-v1";
+const MODULE_EXE_CACHE_FORMAT: &str = "octo-module-exe-cache-v1";
 
 /// Format version for the native static-library archive cache (D134).
-const LIB_CACHE_FORMAT: &str = "snake-lib-cache-v1";
+const LIB_CACHE_FORMAT: &str = "octo-lib-cache-v1";
 
 /// Format version for the freestanding wasm library cache (D134).
-const WASM_LIB_CACHE_FORMAT: &str = "snake-wasm-lib-cache-v1";
+const WASM_LIB_CACHE_FORMAT: &str = "octo-wasm-lib-cache-v1";
 
 /// Resolve the executable cache root, or `None` when caching is disabled.
 ///
-/// `SNAKE_CACHE=0` (also `off`/`false`) disables caching; `SNAKE_CACHE_DIR`
-/// overrides the directory (an empty value is an error, like `SNAKE_CLANG`);
-/// otherwise `$XDG_CACHE_HOME/snake` or `$HOME/.cache/snake` is used. If no
+/// `OCTO_CACHE=0` (also `off`/`false`) disables caching; `OCTO_CACHE_DIR`
+/// overrides the directory (an empty value is an error, like `OCTO_CLANG`);
+/// otherwise `$XDG_CACHE_HOME/octo` or `$HOME/.cache/octo` is used. If no
 /// directory can be resolved, caching is skipped.
 fn exe_cache_root() -> Result<Option<PathBuf>, String> {
-    if let Ok(value) = std::env::var("SNAKE_CACHE") {
+    if let Ok(value) = std::env::var("OCTO_CACHE") {
         let trimmed = value.trim();
         if trimmed == "0"
             || trimmed.eq_ignore_ascii_case("off")
@@ -160,11 +159,11 @@ fn exe_cache_root() -> Result<Option<PathBuf>, String> {
             return Ok(None);
         }
     }
-    if let Ok(value) = std::env::var("SNAKE_CACHE_DIR") {
+    if let Ok(value) = std::env::var("OCTO_CACHE_DIR") {
         let trimmed = value.trim();
         if trimmed.is_empty() {
             return Err(
-                "SNAKE_CACHE_DIR is set but empty; set it to a directory or unset it".to_string(),
+                "OCTO_CACHE_DIR is set but empty; set it to a directory or unset it".to_string(),
             );
         }
         return Ok(Some(PathBuf::from(trimmed)));
@@ -172,47 +171,47 @@ fn exe_cache_root() -> Result<Option<PathBuf>, String> {
     if let Ok(value) = std::env::var("XDG_CACHE_HOME") {
         let trimmed = value.trim();
         if !trimmed.is_empty() {
-            return Ok(Some(PathBuf::from(trimmed).join("snake")));
+            return Ok(Some(PathBuf::from(trimmed).join("octo")));
         }
     }
     if let Ok(value) = std::env::var("HOME") {
         let trimmed = value.trim();
         if !trimmed.is_empty() {
-            return Ok(Some(PathBuf::from(trimmed).join(".cache").join("snake")));
+            return Ok(Some(PathBuf::from(trimmed).join(".cache").join("octo")));
         }
     }
     Ok(None)
 }
 
 /// Digest of the embedded runtime archive, computed once by `build.rs`.
-const EMBEDDED_RUNTIME_DIGEST: &str = env!("SNAKE_RUNTIME_DIGEST");
+const EMBEDDED_RUNTIME_DIGEST: &str = env!("OCTO_RUNTIME_DIGEST");
 
 /// Digest of the embedded freestanding wasm32 runtime object, computed by
 /// `build.rs` (D134).
-const EMBEDDED_WASM_RUNTIME_DIGEST: &str = env!("SNAKE_WASM_RUNTIME_DIGEST");
+const EMBEDDED_WASM_RUNTIME_DIGEST: &str = env!("OCTO_WASM_RUNTIME_DIGEST");
 
 /// The compact runtime identity that participates in a native executable's
 /// cache key: the build-time digest for the embedded runtime, or a content
-/// digest of the external `SNAKE_RUNTIME` archive when set. This avoids
+/// digest of the external `OCTO_RUNTIME` archive when set. This avoids
 /// hashing the multi-MB embedded archive on every cache lookup.
 fn runtime_cache_identity() -> Result<Vec<u8>, String> {
-    if let Ok(value) = std::env::var("SNAKE_RUNTIME") {
+    if let Ok(value) = std::env::var("OCTO_RUNTIME") {
         let trimmed = value.trim();
         if trimmed.is_empty() {
             return Err(
-                "SNAKE_RUNTIME is set but empty; set it to libsnake_runtime.a or unset it"
+                "OCTO_RUNTIME is set but empty; set it to libocto_runtime.a or unset it"
                     .to_string(),
             );
         }
         let path = PathBuf::from(trimmed);
         if !path.is_file() {
             return Err(format!(
-                "SNAKE_RUNTIME points to `{}`, which is not a file",
+                "OCTO_RUNTIME points to `{}`, which is not a file",
                 path.display()
             ));
         }
         let bytes = std::fs::read(&path)
-            .map_err(|error| format!("cannot read SNAKE_RUNTIME `{}`: {error}", path.display()))?;
+            .map_err(|error| format!("cannot read OCTO_RUNTIME `{}`: {error}", path.display()))?;
         return Ok(cache_digest(&[b"external-runtime", bytes.as_slice()]).into_bytes());
     }
     Ok(EMBEDDED_RUNTIME_DIGEST.as_bytes().to_vec())
@@ -232,8 +231,8 @@ fn cache_digest(parts: &[&[u8]]) -> String {
     }
     format!(
         "{:016x}{:016x}",
-        pass("snake-exe-cache-a", parts),
-        pass("snake-exe-cache-b", parts)
+        pass("octo-exe-cache-a", parts),
+        pass("octo-exe-cache-b", parts)
     )
 }
 
@@ -370,7 +369,7 @@ fn require_target(profile: TargetProfile, expected: TargetKind, what: &str) -> R
 /// disabled, and `Err` when the cache directory or compiler cannot be
 /// resolved. Cache entries are content-addressed by the textual IR, the
 /// build-time runtime digest (or a content digest of an external
-/// `SNAKE_RUNTIME` archive), Clang path/version, and compile flags, and are
+/// `OCTO_RUNTIME` archive), Clang path/version, and compile flags, and are
 /// stored atomically under the cache root (D030).
 pub fn cached_exe(ir: &str) -> Result<Option<PathBuf>, String> {
     cached_exe_with_profile(ir, TargetProfile::native())
@@ -428,14 +427,14 @@ pub fn compile_ll_to_exe(ir: &str, output: &Path) -> Result<(), String> {
 }
 
 /// Like [`compile_ll_to_exe`], also linking user static archives or shared
-/// libraries. This is the Rust-interop link path: the snake object comes
+/// libraries. This is the Rust-interop link path: the octo object comes
 /// first, user libraries next, and the runtime last so an archive may
-/// reference `snake_alloc`/`snake_free`/`snake_abort`.
+/// reference `octo_alloc`/`octo_free`/`octo_abort`.
 ///
 /// Shared libraries (`.so`, e.g. a Rust `cdylib`) may call back into runtime
-/// symbols, so the executable exports exactly the snake runtime C ABI (D025)
+/// symbols, so the executable exports exactly the octo runtime C ABI (D025)
 /// through a generated version script: `--export-dynamic` alone would also
-/// expose snake internals (`snake_fn_*`, drop/clone helpers),
+/// expose octo internals (`octo_fn_*`, drop/clone helpers),
 /// `rust_eh_personality`, and `core` symbols process-wide. Each shared library
 /// also gets an rpath for its directory. Link paths are canonicalized so the
 /// resulting executable does not depend on the link-time working directory.
@@ -875,11 +874,11 @@ fn compile_ll_to_exe_with_links_uncached(
     result
 }
 
-/// Write the host-compatible snake runtime archive to `output`.
+/// Write the host-compatible octo runtime archive to `output`.
 ///
-/// A Rust `std` host links its snake library archive(s) first and this archive
+/// A Rust `std` host links its octo library archive(s) first and this archive
 /// last (for example `rustc host.rs -L native=<dir> -l static=libfoo -l
-/// static=snake_runtime_host`), so `snake_alloc`/`snake_free`/`snake_abort`
+/// static=octo_runtime_host`), so `octo_alloc`/`octo_free`/`octo_abort`
 /// resolve to one copy without colliding with Rust's own panic/unwind
 /// symbols.
 pub fn write_host_runtime(output: &Path) -> Result<(), String> {
@@ -896,12 +895,12 @@ pub fn write_host_runtime(output: &Path) -> Result<(), String> {
         .map_err(|error| format!("cannot write host runtime `{}`: {error}", output.display()))
 }
 
-/// Compile LLVM IR text into a static archive at `output` (`snake build
+/// Compile LLVM IR text into a static archive at `output` (`octo build
 /// --library`).
 ///
-/// The IR must be library-mode IR (no `@main`, snake-internal symbols marked
+/// The IR must be library-mode IR (no `@main`, octo-internal symbols marked
 /// `internal`, only explicit `export "C"` wrappers global). The archive holds
-/// only the snake object; the Rust host links the host-compatible runtime
+/// only the octo object; the Rust host links the host-compatible runtime
 /// archive once via [`write_host_runtime`] (D022).
 pub fn compile_ll_to_library(ir: &str, output: &Path) -> Result<(), String> {
     compile_ll_to_library_with_profile(ir, output, TargetProfile::native())
@@ -970,16 +969,16 @@ fn compile_ll_to_library_at(
     // Build inside a unique directory with deterministic member names so the
     // archive is reproducible and never embeds a temporary pid-based name.
     let counter = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
-    let dir = std::env::temp_dir().join(format!("snake-lib-{}-{counter}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("octo-lib-{}-{counter}", std::process::id()));
     std::fs::create_dir_all(&dir).map_err(|error| {
         format!(
             "cannot create temporary directory `{}`: {error}",
             dir.display()
         )
     })?;
-    let ll_path = dir.join("snake.ll");
-    let obj_path = dir.join("snake.o");
-    let archive_path = dir.join("libsnake.a");
+    let ll_path = dir.join("octo.ll");
+    let obj_path = dir.join("octo.o");
+    let archive_path = dir.join("libocto.a");
 
     let result = (|| -> Result<(), String> {
         std::fs::write(&ll_path, ir).map_err(|error| {
@@ -1057,7 +1056,7 @@ fn install_cached_artifact(cached: &Path, output: &Path, what: &str) -> Result<(
 /// The module has zero imports and exports:
 /// - every `export "C"` function (via `"wasm-export-name"` and `@llvm.used`);
 /// - `memory` (`--export-memory`);
-/// - `snake_alloc`, `snake_free`, and `snake_runtime_finish` for host-side
+/// - `octo_alloc`, `octo_free`, and `octo_runtime_finish` for host-side
 ///   buffer management and leak checking.
 ///
 /// Clang 19 drives `wasm-ld` itself (`--target=wasm32-unknown-unknown`);
@@ -1217,7 +1216,7 @@ fn runtime_export_script() -> String {
 }
 
 enum RuntimeArchive {
-    /// Path from `SNAKE_RUNTIME`; owned by the user and never deleted.
+    /// Path from `OCTO_RUNTIME`; owned by the user and never deleted.
     External(PathBuf),
     /// Embedded archive written to a temporary file for this invocation.
     Temp(PathBuf),
@@ -1238,11 +1237,11 @@ impl RuntimeArchive {
 }
 
 fn resolve_runtime() -> Result<RuntimeArchive, String> {
-    if let Ok(value) = std::env::var("SNAKE_RUNTIME") {
+    if let Ok(value) = std::env::var("OCTO_RUNTIME") {
         let trimmed = value.trim();
         if trimmed.is_empty() {
             return Err(
-                "SNAKE_RUNTIME is set but empty; set it to libsnake_runtime.a or unset it"
+                "OCTO_RUNTIME is set but empty; set it to libocto_runtime.a or unset it"
                     .to_string(),
             );
         }
@@ -1251,7 +1250,7 @@ fn resolve_runtime() -> Result<RuntimeArchive, String> {
             return Ok(RuntimeArchive::External(path));
         }
         return Err(format!(
-            "SNAKE_RUNTIME points to `{}`, which is not a file",
+            "OCTO_RUNTIME points to `{}`, which is not a file",
             path.display()
         ));
     }
@@ -1268,10 +1267,7 @@ fn resolve_runtime() -> Result<RuntimeArchive, String> {
 
 fn temp_path(extension: &str) -> PathBuf {
     let counter = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
-    std::env::temp_dir().join(format!(
-        "snake-{}-{counter}.{extension}",
-        std::process::id()
-    ))
+    std::env::temp_dir().join(format!("octo-{}-{counter}.{extension}", std::process::id()))
 }
 
 fn is_shared_library(path: &Path) -> bool {

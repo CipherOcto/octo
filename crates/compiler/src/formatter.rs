@@ -1,4 +1,4 @@
-//! Canonical formatter for `.snake` sources (D034).
+//! Canonical formatter for `.octo` sources (D034).
 //!
 //! The formatter is deliberately line-oriented: the parser accepts one
 //! statement/declaration-header per physical line (no multi-line expressions),

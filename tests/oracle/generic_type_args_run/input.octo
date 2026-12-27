@@ -1,0 +1,19 @@
+module app
+import "lib/util.octo"
+
+def main():
+    print(tag[Int]())
+    print(tag[Bool]())
+    print(pair[Int, Bool](1, True))
+    b = Box(1)
+    print(b.get[Int](7))
+    print(b.get[Bool](True))
+    o = Box.empty[Int]()
+    match o:
+        case Some(v):
+            print(v)
+        case None:
+            print(-1)
+    c = Crate.Full()
+    print(c.value[Bool](False))
+    print(wrap[Int](5))

@@ -1,3 +1,3 @@
 error[E0010]: expression is not allowed in a compile-time constant
-  --> tests/ui/const_bad_expr/input.snake:1:16
+  --> tests/ui/const_bad_expr/input.octo:1:16
   help: constants support only literals, unary/binary operators, and references to visible constants

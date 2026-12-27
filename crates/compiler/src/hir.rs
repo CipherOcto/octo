@@ -280,7 +280,7 @@ pub struct Function {
     /// Declared with `pub` (D129 interface visibility).
     pub visible: bool,
     /// Stable LLVM function symbol: entry-module functions keep
-    /// `snake_fn_<name>`; other modules use a length-prefixed module name.
+    /// `octo_fn_<name>`; other modules use a length-prefixed module name.
     pub symbol: String,
     /// Ordered generic type parameter names (D111). Non-empty only on
     /// resolver-stage templates; monomorphization emits concrete functions

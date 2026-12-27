@@ -1,0 +1,5 @@
+module app
+import "lib/mid.octo"
+
+def main():
+    print(base_value())

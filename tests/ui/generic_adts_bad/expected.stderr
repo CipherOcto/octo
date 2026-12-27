@@ -1,33 +1,33 @@
 error[E0004]: recursive type `Node` has infinite size
-  --> tests/ui/generic_adts_bad/input.snake:15:8
+  --> tests/ui/generic_adts_bad/input.octo:15:8
   help: break the cycle with `List[Node]` (heap-backed)
 error[E0003]: duplicate type parameter `T`
-  --> tests/ui/generic_adts_bad/input.snake:18:15
+  --> tests/ui/generic_adts_bad/input.octo:18:15
   help: type parameter names must be unique within a declaration
 error[E0003]: type parameter `Int` conflicts with a built-in or user type name
-  --> tests/ui/generic_adts_bad/input.snake:21:14
+  --> tests/ui/generic_adts_bad/input.octo:21:14
   help: rename the type parameter
 error[E0004]: type `Box` expects 1 type argument
-  --> tests/ui/generic_adts_bad/input.snake:28:8
+  --> tests/ui/generic_adts_bad/input.octo:28:8
   help: write `Box[...]`
 error[E0004]: type `Box` expects 1 type argument, found 2
-  --> tests/ui/generic_adts_bad/input.snake:29:8
+  --> tests/ui/generic_adts_bad/input.octo:29:8
   help: pass every type argument for `Box`
 error[E0004]: struct `Pair` expects 2 arguments, found 1
-  --> tests/ui/generic_adts_bad/input.snake:30:9
+  --> tests/ui/generic_adts_bad/input.octo:30:9
   help: pass one argument per field in declaration order
 error[E0003]: cannot infer type parameter `T` for generic struct `Tag`
-  --> tests/ui/generic_adts_bad/input.snake:31:9
+  --> tests/ui/generic_adts_bad/input.octo:31:9
   help: annotate the value with `Tag[...]`, pass an argument whose type determines `T`, or use explicit `[...]` type arguments
 error[E0003]: cannot infer type parameter `T` for generic variant `Maybe.Empty`
-  --> tests/ui/generic_adts_bad/input.snake:32:15
+  --> tests/ui/generic_adts_bad/input.octo:32:15
   help: annotate the value as `Maybe[...]` or pass explicit `Maybe.Empty[...](...)` type arguments
 error[E0004]: variant field has type `Bool`, expected `Int`
-  --> tests/ui/generic_adts_bad/input.snake:33:32
+  --> tests/ui/generic_adts_bad/input.octo:33:32
   help: no implicit conversions
 error[E0004]: argument of `Box.pick` must be `Int`, found `Bool`
-  --> tests/ui/generic_adts_bad/input.snake:35:18
+  --> tests/ui/generic_adts_bad/input.octo:35:18
   help: no implicit conversions
 error[E0004]: receiver of method `Box.pick` must be `Box[Bool]`, found `Box[Int]`
-  --> tests/ui/generic_adts_bad/input.snake:36:11
+  --> tests/ui/generic_adts_bad/input.octo:36:11
   help: no implicit conversions

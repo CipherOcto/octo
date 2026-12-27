@@ -1,4 +1,4 @@
-# Design: snake (working name)
+# Design: Octo 🐙
 
 > **Canonical role:** current language semantics, ABI, pipeline, and non-goals (no implementation-status history or measured totals).
 
@@ -71,7 +71,7 @@ def main():
             print(p.x + p.y)
 ```
 
-- Working file extension: `.snake` (placeholder).
+- Working file extension: `.octo` (placeholder).
 - Blank lines and comments are not significant to layout; indentation creates
   `INDENT`/`DEDENT` tokens. Mixed tabs and spaces in one block are rejected
   with a dedicated diagnostic.
@@ -111,10 +111,10 @@ def main():
   body statements. `assert expr` is a statement. Top-level `test "name":`
   blocks declare tests (D014).
 - A file may start with `module <name>` (`E0001` if late); otherwise its
-  module name is the file stem. `import "relative/path.snake"` loads another
+  module name is the file stem. `import "relative/path.octo"` loads another
   file relative to the importing file; `import prelude` loads the
   compiler-embedded module `prelude` (`pub def min`, `max`, `abs`), whose
-  source is `crates/compiler/src/prelude.snake` embedded with `include_str!`
+  source is `crates/compiler/src/prelude.octo` embedded with `include_str!`
   (D113).
   `pub` marks top-level `def`/`struct`/`enum`/`const` declarations (including
   methods) as visible to direct importers; imports are not transitive, imported names
@@ -127,13 +127,13 @@ def main():
   public functions/methods/associated functions, public constants, exported
   ABI functions, extern declarations, sorted direct imports, and canonical
   re-export records for `pub import` edges) with a versioned deterministic
-  fingerprint (`snake-module-interface-v3`/`snake-iface-v3:` since D133);
+  fingerprint (`octo-module-interface-v3`/`octo-iface-v3:` since D133);
   interfaces exclude private declarations, tests, synthetic monomorphized
   items, and export-only private functions from re-exports; interfaces feed
   separate-compilation module/executable cache keys through own and direct
   import fingerprints (D135) and are not yet consumed by linking (D129, D132,
   D133, D135). Imports may bind a qualifier alias with
-  `import "relative/path.snake" as alias` or `import prelude as alias` (D131):
+  `import "relative/path.octo" as alias` or `import prelude as alias` (D131):
   the alias occupies the importing module's top-level namespace while the
   import keeps its existing unqualified public-name behavior (so user type
   names in annotations and match patterns remain unqualified/program-global).
@@ -430,7 +430,7 @@ def main():
   range`) at the call span; a worker trap aborts the process with the normal
   source-located message. Workers receive only the `Int` index (and optional
   context) and return one `Int` stored in a disjoint result slot: there is no
-  shared mutable snake state, no captures, no `ref`/`mut ref` parameters, and
+  shared mutable octo state, no captures, no `ref`/`mut ref` parameters, and
   no non-`Int` result transfer. Native
   execution may run workers concurrently on at most `min(count, 8)` pthreads;
   the interpreter executes them sequentially in ascending index order, and
@@ -455,7 +455,7 @@ def main():
 - `parallel_map` is the only concurrent execution construct (D115/D121):
   worker functions take an `Int` index (plus an optional immutable `Int`
   context value) and return an `Int` into a disjoint list slot,
-  with no captured/shared mutable snake values; runtime allocation tracking
+  with no captured/shared mutable octo values; runtime allocation tracking
   and output/abort writes are synchronized so worker allocations, drops, and
   print lines are safe across threads. Language-level atomics, shared mutable
   state, and thread handles remain absent.
@@ -478,8 +478,8 @@ def main():
   returned, and have no surface lifetime syntax (D012).
 - Struct and enum methods (D037, D040) desugar to ordinary function calls
   with the receiver as the first argument (HIR name `Type.method`, LLVM symbol
-  `@snake_fn_Type.method`); associated functions (D041) desugar to ordinary
-  function calls with no receiver (`Type.name` / `@snake_fn_Type.name`) and
+  `@octo_fn_Type.method`); associated functions (D041) desugar to ordinary
+  function calls with no receiver (`Type.name` / `@octo_fn_Type.name`) and
   use normal argument rules. Overloaded operators (D044) resolve to ordinary
   calls to the receiver type's `op_*` instance method (receiver first, then
   operand for binary operators); wrong arity or a non-Bool comparison result
@@ -590,8 +590,8 @@ def main():
 - `Str` is `{ ptr, len, owned }`; literals are static and non-owning, while
   concatenation and `.clone()` allocate through the runtime and are owned.
   `List[T]` owns a runtime-allocated buffer (including empty lists) and frees
-  it on drop. Heap operations use `snake_alloc`/`snake_free`; the runtime
-  counts live allocations and `snake_runtime_finish` aborts on a leak after a
+  it on drop. Heap operations use `octo_alloc`/`octo_free`; the runtime
+  counts live allocations and `octo_runtime_finish` aborts on a leak after a
   normal `main` return. Bounds checks on `List` indexing and overflow checks
   on `Int` arithmetic abort with source-located messages; a bounds trap's span
   is the `[` token (D012).
@@ -993,27 +993,27 @@ def main():
 - **Direction and ABI:** two explicit ABI modes exist in both directions
   (D016, D021, D026).
   - **C ABI (stable recipe):** Rust exposes `#[unsafe(no_mangle)] pub extern
-    "C"` wrappers; snake uses `extern "C":` and `export "C" def ...`.
+    "C"` wrappers; octo uses `extern "C":` and `export "C" def ...`.
   - **Native Rust ABI (pinned profile):** Rust exposes plain
     `#[unsafe(no_mangle)] pub fn` items (the Rust calling convention, no
-    `#[repr(C)]` shim); snake uses `extern "Rust":` and `export "Rust" def
+    `#[repr(C)]` shim); octo uses `extern "Rust":` and `export "Rust" def
     ...`. Rust's native ABI is not a stable cross-compiler ABI, so this mode is
     pinned to the measured profile `rust-1.96.0-x86_64-unknown-linux-gnu`
     (rustc 1.96.0, x86-64 Linux). It is not claimed stable across rustc
     versions or targets; the C ABI remains the stable boundary and the only
     path for owned `Str` returns.
   No unwinding, exceptions, callbacks, or threads cross either boundary. Rust
-  panics must abort (`panic = "abort"`), matching snake's no-unwinding model.
-- **Snake -> Rust surface syntax:** top-level `extern "C":` / `extern
+  panics must abort (`panic = "abort"`), matching octo's no-unwinding model.
+- **Octo -> Rust surface syntax:** top-level `extern "C":` / `extern
   "Rust":` blocks declare bodyless functions (`def rs_add(a: Int, b: Int) ->
   Int`). The symbol name is the declaration name verbatim; `main` and
-  `snake_`-prefixed symbols are rejected. `E0009` covers unsupported ABIs
+  `octo_`-prefixed symbols are rejected. `E0009` covers unsupported ABIs
   (only `"C"` and `"Rust"` are accepted) and ABI-incompatible parameter/return
   types (D017, D026).
-- **Rust -> snake surface syntax:** top-level `export "C" def name(params) ->
-  Type:` and `export "Rust" def name(params) -> Type:` declare a normal snake
+- **Rust -> octo surface syntax:** top-level `export "C" def name(params) ->
+  Type:` and `export "Rust" def name(params) -> Type:` declare a normal octo
   function plus an ABI wrapper using the function name as the symbol (D021,
-  D026). `main` and `snake_`-prefixed export names are rejected with `E0009`,
+  D026). `main` and `octo_`-prefixed export names are rejected with `E0009`,
   as are reference parameters and non-ABI types; native Rust export names that
   are Rust keywords are also rejected. Export-only files receive a synthetic
   empty `main` for checking/executable mode; library artifacts omit `@main`.
@@ -1021,56 +1021,56 @@ def main():
   `Bool` <-> C `bool` with `zeroext i1`, `None` return <-> `void`.
   - `Str` parameter in either direction is a borrowed `{ptr, len}` view
     (`%T.CStr`); the caller keeps ownership and the view is valid only for the
-    call. In snake->Rust the snake owner is not moved; in Rust->snake the
-    wrapper builds a non-owned snake `Str` so snake never frees the host's
+    call. In octo->Rust the octo owner is not moved; in Rust->octo the
+    wrapper builds a non-owned octo `Str` so octo never frees the host's
     buffer.
-  - `Str` return in either direction is caller-owned. A snake->Rust bridge
-    must allocate it through `snake_alloc`; snake converts it to `%T.Str` with
-    `owned = true` and releases it with `snake_free`. A Rust->snake wrapper
-    returns an owned snake buffer directly and clones a non-owned one (for
-    example a literal) with `snake_str_clone`; the Rust host must release every
-    returned buffer with `snake_free` and may call `snake_runtime_finish` after
-    freeing all returns to check for snake leaks.
+  - `Str` return in either direction is caller-owned. An octo->Rust bridge
+    must allocate it through `octo_alloc`; octo converts it to `%T.Str` with
+    `owned = true` and releases it with `octo_free`. A Rust->octo wrapper
+    returns an owned octo buffer directly and clones a non-owned one (for
+    example a literal) with `octo_str_clone`; the Rust host must release every
+    returned buffer with `octo_free` and may call `octo_runtime_finish` after
+    freeing all returns to check for octo leaks.
   - `List[T]` over `Int`, `Bool`, `Str`, and recursively nested lists
     (D036/D095/D097) (C ABI only) maps to `%T.CList = { ptr, i64 }`, emitted
     only when used. `Int` elements are
     contiguous `i64`/`int64_t`; `Bool` elements are one byte each (`0`/`1`,
     LLVM `i1` in memory, Rust `u8`/C `_Bool`). Parameters and returns
-    **transfer ownership** (matching snake's move semantics): a snake->Rust
+    **transfer ownership** (matching octo's move semantics): an octo->Rust
     list argument moves the local and the bridge must release the buffer with
-    `snake_free`; a bridge-returned list must be allocated with `snake_alloc`
-    and snake frees it. A Rust->snake `export "C"` list parameter is taken
-    into an owning snake list and freed by snake at scope exit (the host
-    allocates non-empty buffers with `snake_alloc` and transfers ownership;
+    `octo_free`; a bridge-returned list must be allocated with `octo_alloc`
+    and octo frees it. A Rust->octo `export "C"` list parameter is taken
+    into an owning octo list and freed by octo at scope exit (the host
+    allocates non-empty buffers with `octo_alloc` and transfers ownership;
     empty lists may be `{null, 0}`); exported list returns are caller-owned
-    and freed by the host with `snake_free`. The same wrappers apply to
+    and freed by the host with `octo_free`. The same wrappers apply to
     freestanding wasm32 C exports (flattened `(ptr, len)` params, 16-byte sret
-    returns; JS hosts use the exported `snake_alloc`/`snake_free`).
+    returns; JS hosts use the exported `octo_alloc`/`octo_free`).
   - `List[Str]` (D095) uses the same `%T.CList` container whose element array
     holds `%T.CStr { ptr, i64 }` entries. Ownership of the element array and of
-    every string buffer transfers with the list: a snake->Rust argument moves
+    every string buffer transfers with the list: an octo->Rust argument moves
     the local, transfers owned string buffers, clones non-owned elements (for
-    example literals or borrowed `Str` parameters) with `snake_str_clone`, and
+    example literals or borrowed `Str` parameters) with `octo_str_clone`, and
     releases the internal `%T.Str` element array; a bridge-returned list must
     allocate the element array and each string buffer (empty strings included)
-    with `snake_alloc`, and snake moves them into owning `%T.Str` elements
-    while releasing the C element array; a Rust->snake `export "C"` parameter
-    takes each CStr buffer into an owned snake element and releases the
-    incoming C element array, so snake frees every string and the internal
+    with `octo_alloc`, and octo moves them into owning `%T.Str` elements
+    while releasing the C element array; a Rust->octo `export "C"` parameter
+    takes each CStr buffer into an owned octo element and releases the
+    incoming C element array, so octo frees every string and the internal
     array at scope exit; exported returns are caller-owned, so the host frees
-    every string buffer and the element array with `snake_free`. Empty input
+    every string buffer and the element array with `octo_free`. Empty input
     lists may be `{null, 0}`; wrappers allocate zero-size buffers through
-    `snake_alloc`. On wasm32 the same layout applies with 32-bit pointers and
+    `octo_alloc`. On wasm32 the same layout applies with 32-bit pointers and
     `i64` lengths (16-byte CStr element stride).
   - Nested `List[List[...]]` levels (D097) use `%T.CList` elements in the outer
     element array, converted recursively: scalar-list buffers are transferred
     directly, `List[Str]` elements use the CStr conversion above, and nested
     list elements convert each inner `%T.CList` before the replaced outer
-    internal array is freed (snake->Rust) or each incoming `%T.CList` is moved
+    internal array is freed (octo->Rust) or each incoming `%T.CList` is moved
     into an internal list before the incoming outer C array is freed
-    (Rust->snake). Ownership transfers recursively—every element array and
+    (Rust->octo). Ownership transfers recursively—every element array and
     every string buffer is owned by the callee on transfer—so hosts release
-    each nested array and string buffer with `snake_free`. Conversion loops
+    each nested array and string buffer with `octo_free`. Conversion loops
     use SSA `phi` indices and never allocate stack per call.
   - Scalar `Option[Int]` and `Option[Bool]` (D100, C ABI only) map to
     `%T.COption = type { i64, i64 }`, emitted only when used. Tag `0` is `Some`
@@ -1085,12 +1085,12 @@ def main():
   - Affine `Option[Str]` (D101, C ABI only) maps to
     `%T.COptionStr = type { i64, %T.CStr }`, emitted only when used. Tag `0`
     is `Some` with a `%T.CStr { ptr, i64 }` payload and tag `1` is `None`.
-    Ownership transfers in both directions: a snake->Rust argument moves the
+    Ownership transfers in both directions: an octo->Rust argument moves the
     local, transfers an owned string buffer, or clones a non-owned string
-    (literal/borrowed parameter) with `snake_str_clone`, and the bridge frees
-    the buffer; a bridge-returned `Some` buffer becomes an owning snake
-    string and `None` normalizes to `{null, 0}`; a Rust->snake export
-    parameter transfers its buffer to snake (freed at scope exit) and an
+    (literal/borrowed parameter) with `octo_str_clone`, and the bridge frees
+    the buffer; a bridge-returned `Some` buffer becomes an owning octo
+    string and `None` normalizes to `{null, 0}`; a Rust->octo export
+    parameter transfers its buffer to octo (freed at scope exit) and an
     exported `Some` return is caller-owned, with non-owned strings cloned.
     Native SysV uses hidden `sret`/`byval` pointer parameters for the 24-byte
     aggregate; wasm32 uses flattened `(tag i64, ptr i32, len i64)` parameters
@@ -1101,9 +1101,9 @@ def main():
     supported list element type (`Int`/`Bool`/`Str` or recursively nested
     lists); list elements still never include options. Ownership transfers
     recursively through the list conversion in both directions: a
-    snake->Rust argument moves the local and transfers/clones list buffers;
-    a bridge-returned `Some` list moves into an owning snake list; a
-    Rust->snake export parameter takes ownership; exported returns are
+    octo->Rust argument moves the local and transfers/clones list buffers;
+    a bridge-returned `Some` list moves into an owning octo list; a
+    Rust->octo export parameter takes ownership; exported returns are
     caller-owned; `None` normalizes to a null list. Native SysV uses
     `sret`/`byval` for this 24-byte aggregate; wasm32 uses flattened
     `(tag i64, ptr i32, len i64)` parameters and a 24-byte sret return with
@@ -1124,11 +1124,11 @@ def main():
     `%T.CResultStr = type { i64, %T.CStr }`, emitted only when used. Tag `0`
     is `Ok` with a `%T.CStr { ptr, i64 }` payload and tag `1` is `Err`.
     Ownership follows the D101 string-option model in both directions: a
-    snake->Rust argument moves the local, transfers an owned buffer, or
-    clones a non-owned string with `snake_str_clone`; a bridge-returned
-    active buffer becomes an owning snake string and the inactive payload
-    normalizes to an empty non-owned string; a Rust->snake export parameter
-    transfers its buffer to snake; exported returns are caller-owned with
+    octo->Rust argument moves the local, transfers an owned buffer, or
+    clones a non-owned string with `octo_str_clone`; a bridge-returned
+    active buffer becomes an owning octo string and the inactive payload
+    normalizes to an empty non-owned string; a Rust->octo export parameter
+    transfers its buffer to octo; exported returns are caller-owned with
     non-owned strings cloned. Native SysV uses hidden `sret`/`byval` pointer
     parameters for the 24-byte aggregate; wasm32 uses flattened
     `(tag i64, ptr i32, len i64)` parameters and a 24-byte sret return with
@@ -1145,67 +1145,67 @@ def main():
   to `Int`, `Bool`, and borrowed `Str`. Rust `#[repr(Rust)]` aggregates,
   enums, `Option`, `Result`, and `String` are deliberately out of this slice
   after measuring their ABI lowering (`ptr`/sret conventions) on the pinned
-  compiler. Exported Rust ABI wrappers pass a non-owned snake `Str` for
+  compiler. Exported Rust ABI wrappers pass a non-owned octo `Str` for
   borrowed `&str` inputs; no allocation or ownership transfer occurs in this
   mode. Extern-call interpretation/proof boundaries are the same as for `"C"`.
-- **Linking snake -> Rust (D018, D025):** `snake build`/`snake run` accept
-  repeatable `--link <library>` arguments after the snake object and before
+- **Linking octo -> Rust (D018, D025):** `octo build`/`octo run` accept
+  repeatable `--link <library>` arguments after the octo object and before
   the runtime. Rust `cdylib` shared libraries are the supported recipe for
   `std` crates; linking adds `--export-dynamic` plus a generated version
-  script that exports only the ten snake runtime C ABI symbols (hiding snake
+  script that exports only the ten octo runtime C ABI symbols (hiding octo
   internals, `rust_eh_personality`, and `core` symbols from the dynamic
-  table) and an rpath so the library can call snake runtime symbols and the
+  table) and an rpath so the library can call octo runtime symbols and the
   executable is relocatable across working directories. Normal Rust `std` staticlibs are not supported in that
-  direction because their panic/unwind symbols collide with the snake runtime.
+  direction because their panic/unwind symbols collide with the octo runtime.
   The driver does not invoke Cargo automatically; users build the Rust artifact
   first (D020).
-- **Linking Rust -> snake (D022–D023):** `snake build <file> --library [-o
-  <path>]` emits library-mode IR (no `@main`; all snake functions and
+- **Linking Rust -> octo (D022–D023):** `octo build <file> --library [-o
+  <path>]` emits library-mode IR (no `@main`; all octo functions and
   drop/clone helpers `internal`; string/trap constants `private`; only explicit
-  `export` wrappers global) and archives the single snake object as a static
-  archive (default `lib<stem>.a`). No runtime is bundled. `snake runtime
+  `export` wrappers global) and archives the single octo object as a static
+  archive (default `lib<stem>.a`). No runtime is bundled. `octo runtime
   --host -o <path>` writes the embedded host-compatible runtime archive built
-  from the same `snake_*` implementation without the panic handler or
-  `rust_eh_personality` shim. A Rust `std` host links snake library archives
-  first and `libsnake_runtime_host.a` last, exactly once, so several snake
+  from the same `octo_*` implementation without the panic handler or
+  `rust_eh_personality` shim. A Rust `std` host links octo library archives
+  first and `libocto_runtime_host.a` last, exactly once, so several octo
   libraries and the host's own panic/unwind runtime coexist without symbol
   clashes and share one leak counter. `--library` cannot be combined with
-  `--link`; `snake emit --emit=ll --library` prints the exact library-mode IR.
-- **Generated native Rust crate (D027):** `snake build <file> --rust-crate
+  `--link`; `octo emit --emit=ll --library` prints the exact library-mode IR.
+- **Generated native Rust crate (D027):** `octo build <file> --rust-crate
   <dir>` (implies `--library`) writes a self-contained Rust package for the
   file's `export "Rust"` functions: `Cargo.toml` (package
-  `snake_<sanitized-stem>`, `rust-version = "1.96"`, standalone
-  `[workspace]`), `build.rs` linking the snake archive plus
-  `libsnake_runtime_host.a` from `<dir>/lib/`, and `src/lib.rs` with an
-  `unsafe extern "Rust"` block bound by `#[link_name]` to the unmangled snake
+  `octo_<sanitized-stem>`, `rust-version = "1.96"`, standalone
+  `[workspace]`), `build.rs` linking the octo archive plus
+  `libocto_runtime_host.a` from `<dir>/lib/`, and `src/lib.rs` with an
+  `unsafe extern "Rust"` block bound by `#[link_name]` to the unmangled octo
   symbols, public `#[inline] pub fn` wrappers over plain Rust types, and
-  `pub const SNAKE_NATIVE_ABI = "rust-1.96.0-x86_64-unknown-linux-gnu"`. Rust
+  `pub const OCTO_NATIVE_ABI = "rust-1.96.0-x86_64-unknown-linux-gnu"`. Rust
   consumers add it as a Cargo path dependency and call
-  `snake_<stem>::name(...)` directly; no `extern "C"` or `#[repr(C)]` shim is
+  `octo_<stem>::name(...)` directly; no `extern "C"` or `#[repr(C)]` shim is
   generated. `--rust-crate` rejects `-o`/`--link` and fails clearly when there
   are no `export "Rust"` functions. The compiler writes files only and never
   invokes Cargo or discovers manifests.
 - **Interpreter/proof boundary (D019):** native execution is authoritative.
   The MIR interpreter evaluates arguments and then reports a source-located
   `external function ... cannot be called by the interpreter; use native
-  execution` error; `snake trace`/`snake test` do not simulate Rust calls.
+  execution` error; `octo trace`/`octo test` do not simulate Rust calls.
   Extern calls are outside the proof-lite fragment, so clauses depending on
-  them remain `unknown` (`tests/prove/extern_unknown`); all snake runtime
-  checks continue to run. Exported snake functions remain ordinary functions
+  them remain `unknown` (`tests/prove/extern_unknown`); all octo runtime
+  checks continue to run. Exported octo functions remain ordinary functions
   for the interpreter and proof-lite.
 - **Workflow (D020, D024, D028):** `examples/rust_bridge/` is a standalone
-  Cargo `cdylib` example with a small `SnakeStr` ABI shim;
-  `examples/rust_interop.snake` calls it via `--link`.
-  `examples/rust_library.snake` exports C-ABI functions (including
+  Cargo `cdylib` example with a small `OctoStr` ABI shim;
+  `examples/rust_interop.octo` calls it via `--link`.
+  `examples/rust_library.octo` exports C-ABI functions (including
   `List[Int]`/`List[Bool]`/`List[Str]`/nested-list transfers plus scalar
   `Option`, affine `Option[Str]`, affine `Option[List[T]]`, scalar `Result`,
   and affine `Result[Str, Str]` transfers,
   D036/D095/D097/D100/D101/D102/D103/D104) and `examples/rust_host.rs` is a
   standalone Rust `std` host using
-  `snake_alloc`/`snake_free`/`snake_runtime_finish`.
+  `octo_alloc`/`octo_free`/`octo_runtime_finish`.
   Native Rust ABI examples:
-  `examples/rust_native_bridge/` + `examples/rust_native_interop.snake`, and
-  `examples/rust_native_library.snake` + `examples/rust_native_host/` (Cargo
+  `examples/rust_native_bridge/` + `examples/rust_native_interop.octo`, and
+  `examples/rust_native_library.octo` + `examples/rust_native_host/` (Cargo
   host depending on the generated `examples/rust_native_crate/`, git-ignored).
   A first-party support crate, manifest discovery, richer ABI types
   (structs/enums/`Option`/`Result`, owned `Str` returns on the native ABI),
@@ -1239,7 +1239,7 @@ source(s) + imports/prelude
   sites) with validation, while structured MIR remains the executable form and
   the CFG has no codegen/interpreter consumer yet. Proof-lite consumes typed
   HIR through a separate `prove` stage; it does not alter MIR.
-- Package manifest (D033): `snake.toml` in the current directory supplies
+- Package manifest (D033): `octo.toml` in the current directory supplies
   `[package] name = "<name>"` and `entry = "<path>"`. When `<file>` is omitted,
   `check`/`build`/`run`/`trace`/`test`/`prove`/`emit` (and `fmt`, D034) use
   `entry`; explicit files ignore the manifest. With a manifest, `build` default outputs use
@@ -1248,11 +1248,11 @@ source(s) + imports/prelude
   unchanged. The parser is dependency-free, accepts `#` comments and blank
   lines, supports only `name`/`entry` string keys (`\"`/`\\` escapes), and
   rejects unknown sections/keys, duplicates, malformed strings, invalid names,
-  and missing fields with `error: snake.toml:<line>: ...` (exit 1). No
+  and missing fields with `error: octo.toml:<line>: ...` (exit 1). No
   dependencies/registry, workspaces, profiles, upward discovery, or
   manifest-driven object cache (multi-module native executables use the
   content-addressed module object cache from D110).
-- Canonical formatter (D034): `snake fmt [--check] [<file>]` validates with the
+- Canonical formatter (D034): `octo fmt [--check] [<file>]` validates with the
   real lexer/parser, then emits a line-oriented canonical form: 4 spaces per
   lexer block depth, canonical token spacing (binary operators separated,
   unary `-` tight, `not` spaced, no spaces around `.`/`..`/index brackets,
@@ -1291,7 +1291,7 @@ source(s) + imports/prelude
 - Pinned reference backend: `/usr/bin/clang-19` (LLVM 19.1.7 on the current
   host). `/usr/lib/llvm-19/bin` contains `clang`, `llc`, `opt`, and `wasm-ld`.
   Ubuntu's default `clang` on this host is 10 and is not used.
-- Driver resolution order: `SNAKE_CLANG`, then `clang-19`, then a clear
+- Driver resolution order: `OCTO_CLANG`, then `clang-19`, then a clear
   error. A future LLVM version is selected through the same variable and must
   pass the IR test suite.
 - Target/optimization profiles (D112): `crates/compiler/src/target.rs`
@@ -1312,14 +1312,14 @@ source(s) + imports/prelude
   look up a content-addressed executable keyed by a 128-bit local digest over
   the cache format version, emitted textual IR, resolved Clang path and
   `--version` output, runtime identity (build-time digest of the embedded
-  runtime, or a content digest for an external `SNAKE_RUNTIME`), and compile
-  flags. Entries are written atomically under `$XDG_CACHE_HOME/snake` (or
-  `$HOME/.cache/snake`; `SNAKE_CACHE_DIR` override, empty value is an error;
-  `SNAKE_CACHE=0`/`off`/`false` disables). `build` copies the cached
+  runtime, or a content digest for an external `OCTO_RUNTIME`), and compile
+  flags. Entries are written atomically under `$XDG_CACHE_HOME/octo` (or
+  `$HOME/.cache/octo`; `OCTO_CACHE_DIR` override, empty value is an error;
+  `OCTO_CACHE=0`/`off`/`false` disables). `build` copies the cached
   executable to `-o`; `run` executes it directly on a hit. `--link` builds
   bypass the cache (D030/D110). The cache is host-local build hygiene, not a
   semantic optimization: the executable is byte-identical to the one the same
-  Clang/runtime/flags would produce. `snake check` and IR emission are already
+  Clang/runtime/flags would produce. `octo check` and IR emission are already
   ~1 ms; only Clang invocation is cached.
 - Library artifact cache (D134): native static-library builds
   (`--library`, and the archive compiled for `--rust-crate`) content-address
@@ -1331,7 +1331,7 @@ source(s) + imports/prelude
   library-mode IR, Clang path/version, embedded wasm runtime digest, compile
   flags, and runtime export symbols. Both use the D030 cache root/controls,
   write entries atomically, copy the cached artifact to `-o` on a hit, and
-  bypass the cache under `SNAKE_CACHE=0`/`off`/`false`; `--link` remains
+  bypass the cache under `OCTO_CACHE=0`/`off`/`false`; `--link` remains
   rejected for library builds.
 - Module object cache and separate compilation (D110): native executable
   `build`/`run` for a program with more than one code-bearing module emits one
@@ -1354,7 +1354,7 @@ source(s) + imports/prelude
   whole-artifact libraries, wasm modules, and crate archives).
 - Rust interop linking extends the driver with user `--link <library>` entries:
   the emitted `.ll` object is linked with the user libraries followed by the
-  snake runtime archive. Shared libraries (`.so`) are canonicalized and get
+  octo runtime archive. Shared libraries (`.so`) are canonicalized and get
   `-Wl,--export-dynamic` plus an rpath for their directory (D018).
 - First target: Linux x86-64 GNU only. M0 emits the host Clang triple
   `x86_64-pc-linux-gnu` (conceptually the same target as
@@ -1369,13 +1369,13 @@ source(s) + imports/prelude
   in §5. The
   module is zero-import: `export "C"` wrappers carry
   `"wasm-export-name"="<name>"` and are anchored in `@llvm.used`; runtime
-  exports are `snake_alloc`, `snake_free`, and `snake_runtime_finish`. Extern
+  exports are `octo_alloc`, `octo_free`, and `octo_runtime_finish`. Extern
   declarations, `export "Rust"`, and export-free modules are rejected for this
   target. The wasm runtime (`crates/runtime/src/wasm.rs`, `#![no_std]`) is
   compiled by `build.rs` with `rustc --target wasm32-unknown-unknown -C
   panic=abort` into an embedded object: a bump heap from `@__heap_base` grown
   with `memory.grow`, live-allocation leak accounting, and `unreachable` traps.
-  `snake_print*` traps (no stdout) and `snake_abort` traps without a message;
+  `octo_print*` traps (no stdout) and `octo_abort` traps without a message;
   no WASI, standalone wasm executable, host imports, or JS glue is provided.
 - Debugging in M0–M3: source locations for runtime failures and contract
   checks are passed as constants by the compiler, so useful errors do not
@@ -1383,17 +1383,17 @@ source(s) + imports/prelude
   interpreter covers line-level tracing meanwhile.
 - M2/M3 IR shape: `%T.Str = { ptr, i64, i1 }`; `%T.L_<key>` for lists,
   `%T.S_<name>` for structs, `%T.E_<name>` plus `%T.P_<key>_<variant>` for
-  enums; non-Copy types get `@snake_drop_<key>`/`@snake_clone_<key>` helpers;
+  enums; non-Copy types get `@octo_drop_<key>`/`@octo_clone_<key>` helpers;
   hidden `%d<id>` drop flags and `%fl<loop_id>` loop counters; user functions
-  are `@snake_fn_<name>` and `@main` calls the user main, runs
-  `@snake_runtime_finish`, and returns 0 (D013). M3 adds check blocks that
-  branch to `snake_abort` with interned contract/assert messages before
+  are `@octo_fn_<name>` and `@main` calls the user main, runs
+  `@octo_runtime_finish`, and returns 0 (D013). M3 adds check blocks that
+  branch to `octo_abort` with interned contract/assert messages before
   continuing in a `check_ok` block (D015). Extern declarations add
   `%T.CStr = { ptr, i64 }` and C-ABI `declare`s only when externs are present;
   calls pass `Str` as `%T.CStr` views and `Bool` with `zeroext i1` (D017).
   `export "C"` functions add a global wrapper `@<name>` with the same C-ABI
-  signature calling the internal `@snake_fn_<name>` and converting borrowed/
-  owned `Str` views (D021). Library-mode IR omits `@main`, marks every snake
+  signature calling the internal `@octo_fn_<name>` and converting borrowed/
+  owned `Str` views (D021). Library-mode IR omits `@main`, marks every octo
   function and drop/clone helper `internal`, and leaves only export wrappers
   and runtime C symbols visible (D022). Native Rust ABI (`"Rust"`)
   declarations use `zeroext i1` for `Bool` and expand borrowed `Str` to two
@@ -1421,8 +1421,8 @@ source(s) + imports/prelude
   `@llvm.{sadd,ssub,smul}.with.overflow` intrinsics declared only when a
   module uses them, and leaves all pre-D114 default IR snapshots unchanged.
 - Structured parallelism (D115/D121): native LLVM lowers `parallel_map` to a
-  range-checked `@snake_parallel_map(ptr @<worker_symbol>, i64 count) -> ptr`
-  call (or `@snake_parallel_map_ctx(ptr, i64 count, i64 context) -> ptr` for
+  range-checked `@octo_parallel_map(ptr @<worker_symbol>, i64 count) -> ptr`
+  call (or `@octo_parallel_map_ctx(ptr, i64 count, i64 context) -> ptr` for
   the D121 context form) and builds the result `%T.L_Int { ptr, i64 }`; each
   declaration appears only in modules that use it, preserving earlier default
   IR snapshots. The wasm32 backend emits the same range check plus allocation
@@ -1435,8 +1435,8 @@ source(s) + imports/prelude
 - Module symbol identity (D109): modules are separate scopes for `pub`
   top-level names, while user type names remain program-global. HIR/MIR
   `Function` carries `module` and `symbol`; entry-module functions keep
-  `snake_fn_<name>` and non-entry functions use the stable length-prefixed
-  `snake_fn_m<len>_<module>_<name>` form, with program-wide collision checks.
+  `octo_fn_<name>` and non-entry functions use the stable length-prefixed
+  `octo_fn_m<len>_<module>_<name>` form, with program-wide collision checks.
   `export` wrappers keep unmangled external names and call the internal
   symbol. Native executables with multiple code-bearing modules compile one
   IR/object per module, cross-declare other modules' stable function
@@ -1449,41 +1449,41 @@ source(s) + imports/prelude
 
 - Compiler host: Rust 1.96.0, Cargo workspace, Rust 2024 edition. No Bazel.
 - Crates:
-  - `snake-compiler`: lexer, parser, resolver/types, HIR, borrow checker,
+  - `octo-compiler`: lexer, parser, resolver/types, HIR, borrow checker,
     owner lowering, MIR, LLVM IR text emitter, driver, interpreter.
-  - `snake-cli`: the `snake` binary and subcommands.
-  - `snake-runtime`: `#![no_std]` Rust staticlib, `panic = "abort"`, C ABI.
+  - `octo-cli`: the `octo` binary and subcommands.
+  - `octo-runtime`: `#![no_std]` Rust staticlib, `panic = "abort"`, C ABI.
 - Runtime responsibilities:
   - `print`/stdout writing for `Str`, `Int`, and `Bool` (serialized by the
     runtime output lock so concurrent `parallel_map` worker lines do not
     interleave);
   - `Str` concatenation, byte-wise equality, and allocation-backed clone;
-  - `snake_alloc`/`snake_free` for string and list buffers with atomic
-    live-allocation counting, leak detection in `snake_runtime_finish`, and
+  - `octo_alloc`/`octo_free` for string and list buffers with atomic
+    live-allocation counting, leak detection in `octo_runtime_finish`, and
     double-free/negative size guards;
-  - `snake_parallel_map`/`snake_parallel_map_ctx` for native `parallel_map`
+  - `octo_parallel_map`/`octo_parallel_map_ctx` for native `parallel_map`
     (D115/D121): bounded pthread workers fill disjoint result slots, joined
     before returning the owning buffer; wasm32 does not use these helpers;
-  - one shared `snake_*` implementation (`runtime_core.rs`) compiled as the
+  - one shared `octo_*` implementation (`runtime_core.rs`) compiled as the
     full runtime (`lib.rs`, with panic handler and `rust_eh_personality` shim)
-    for snake executables/cdylibs and as the host-compatible object (`host.rs`,
-    without those two symbols) for Rust `std` hosts linking snake libraries
+    for octo executables/cdylibs and as the host-compatible object (`host.rs`,
+    without those two symbols) for Rust `std` hosts linking octo libraries
     (D022);
   - abort paths for overflow/division/bounds/contract failures with a
-    source-location string (`snake_abort`);
+    source-location string (`octo_abort`);
   - process exit codes (0 success, nonzero failure).
 - The runtime is linked by Clang as a static archive. Measured link command:
-  `clang-19 -O0 -g <module.ll> <libsnake_runtime.a> -o <out>` (D003). The
+  `clang-19 -O0 -g <module.ll> <libocto_runtime.a> -o <out>` (D003). The
   runtime archive is compiled from `crates/runtime/src/lib.rs` by
   `crates/compiler/build.rs` and embedded in the compiler binary; the driver
-  materializes it to a temporary file for the link, and `SNAKE_RUNTIME`
+  materializes it to a temporary file for the link, and `OCTO_RUNTIME`
   overrides the embedded archive. The full runtime defines a no-op
   `rust_eh_personality` shim so the toolchain's unwinding-built `core` objects
   link under `panic = "abort"`. The compiler also embeds
-  `libsnake_runtime_host.a` (no panic handler/`rust_eh_personality`), written
-  by `snake runtime --host -o <path>` for Rust `std` hosts (D022). The
+  `libocto_runtime_host.a` (no panic handler/`rust_eh_personality`), written
+  by `octo runtime --host -o <path>` for Rust `std` hosts (D022). The
   freestanding wasm runtime object (`crates/runtime/src/wasm.rs`, embedded as
-  `snake_runtime_wasm.o`) is linked with Clang/wasm-ld for
+  `octo_runtime_wasm.o`) is linked with Clang/wasm-ld for
   `--target wasm32-unknown-unknown` modules (D029).
 - Self-hosting is explicitly out of scope for the prototype. Port the runtime
   to the new language later only after the surface language is stable.
@@ -1501,21 +1501,21 @@ source(s) + imports/prelude
   .github/workflows/ci.yml      # Clang 19/20/23 matrix on Ubuntu 24.04
   crates/
     cli/
-      src/main.rs               # snake binary: check|build|run|trace|test|prove|emit|fmt|runtime
-      src/manifest.rs           # dependency-free snake.toml parser (D033)
+      src/main.rs               # octo binary: check|build|run|trace|test|prove|emit|fmt|runtime
+      src/manifest.rs           # dependency-free octo.toml parser (D033)
       tests/m0.rs               # file-based run/ui/IR harness + CLI checks
       tests/cache.rs            # warm executable cache hit/miss/env/bypass tests
       tests/modules.rs          # separate compilation module object cache tests (D110)
       tests/baseline.rs         # ignored timing harness (no assertions)
       tests/strip.rs            # --strip-checks IR/runtime/usage tests
-      tests/manifest.rs         # snake.toml entry/default-output/error tests
+      tests/manifest.rs         # octo.toml entry/default-output/error tests
       tests/fmt.rs              # formatter CLI + fixture token/idempotence sweep
       tests/oracle.rs           # interpreter vs native differential suite
       tests/trace.rs            # trace-mode golden tests
       tests/prove.rs            # proof-lite verdict golden tests
-      tests/runner.rs           # deterministic `snake test` golden tests
-      tests/interop.rs          # native snake -> Rust cdylib bridge/ABI tests
-      tests/rust_to_snake.rs    # Rust std host + multi-library C-ABI tests
+      tests/runner.rs           # deterministic `octo test` golden tests
+      tests/interop.rs          # native octo -> Rust cdylib bridge/ABI tests
+      tests/rust_to_octo.rs    # Rust std host + multi-library C-ABI tests
       tests/rust_native.rs      # native Rust ABI cdylib + generated-crate tests
       tests/wasm.rs             # freestanding wasm32 build/IR/host/usage tests
     compiler/
@@ -1527,27 +1527,27 @@ source(s) + imports/prelude
     runtime/
       src/lib.rs                # no_std staticlib: core + panic handler/shim
       src/host.rs               # host-compatible object (no panic handler)
-      src/runtime_core.rs       # shared snake_* C ABI implementation
+      src/runtime_core.rs       # shared octo_* C ABI implementation
       src/wasm.rs               # freestanding wasm32 runtime (zero imports)
-  examples/hello.snake
-  examples/fib.snake
-  examples/rust_interop.snake   # snake -> Rust cdylib example
+  examples/hello.octo
+  examples/fib.octo
+  examples/rust_interop.octo   # octo -> Rust cdylib example
   examples/rust_bridge/         # standalone Cargo cdylib ABI shim
-  examples/rust_library.snake   # Rust -> snake exported C-ABI library example
+  examples/rust_library.octo   # Rust -> octo exported C-ABI library example
   examples/rust_host.rs         # standalone Rust std host example
-  examples/rust_native_library.snake  # export "Rust" native crate example
+  examples/rust_native_library.octo  # export "Rust" native crate example
   examples/rust_native_host/    # Cargo host consuming generated native crate
   examples/rust_native_bridge/  # cdylib with #[no_mangle] Rust ABI functions
-  examples/rust_native_interop.snake  # extern "Rust" example
-  examples/wasm_library.snake   # freestanding wasm32 export example
+  examples/rust_native_interop.octo  # extern "Rust" example
+  examples/wasm_library.octo   # freestanding wasm32 export example
   examples/wasm_host.mjs        # Node host for the wasm example
   tests/
-    run/<name>/                 # input.snake, expected.stdout/exit[/stderr]
-    ui/<name>/                  # input.snake, expected.stderr or expected.ll
-    oracle/<name>/              # input.snake, expected.stdout/stderr/exit
-    trace/<name>/               # input.snake, expected.stdout/stderr/exit
+    run/<name>/                 # input.octo, expected.stdout/exit[/stderr]
+    ui/<name>/                  # input.octo, expected.stderr or expected.ll
+    oracle/<name>/              # input.octo, expected.stdout/stderr/exit
+    trace/<name>/               # input.octo, expected.stdout/stderr/exit
     interop/                    # linked Rust-bridge native golden
-    rust_to_snake/              # Rust host fixtures + library IR snapshot
+    rust_to_octo/              # Rust host fixtures + library IR snapshot
     rust_native/                # native Rust ABI fixtures + IR snapshots
     wasm/                       # wasm fixture, IR snapshot, Node host, rejects
   docs/

@@ -1,10 +1,10 @@
-// Node host for the freestanding wasm32 snake module (D029).
+// Node host for the freestanding wasm32 octo module (D029).
 // Instantiates with zero imports and exercises the C ABI from JS:
 // - Int <-> i64 (JS BigInt), Bool <-> i32 (JS number)
 // - Str params are CStr byval flattened to (ptr i32, len i64)
 // - Str returns use a caller-provided 16-byte CStr out buffer (sret):
 //   pointer at offset 0 (i32), length at offset 8 (i64, little-endian)
-// - returned Str buffers are caller-owned and freed with snake_free
+// - returned Str buffers are caller-owned and freed with octo_free
 // - List[Int]/List[Bool]/List[Str] params transfer ownership of the element
 //   array (and each CStr buffer for List[Str]); returns are caller-owned
 
@@ -34,9 +34,9 @@ function check(condition, what) {
 
 for (const name of [
   "memory",
-  "snake_alloc",
-  "snake_free",
-  "snake_runtime_finish",
+  "octo_alloc",
+  "octo_free",
+  "octo_runtime_finish",
   "wasm_add",
   "wasm_flag",
   "wasm_greet",
@@ -49,7 +49,7 @@ for (const name of [
 
 function allocString(text) {
   const encoded = encoder.encode(text);
-  const ptr = e.snake_alloc(BigInt(encoded.length));
+  const ptr = e.octo_alloc(BigInt(encoded.length));
   new Uint8Array(e.memory.buffer, ptr, encoded.length).set(encoded);
   return { ptr, len: encoded.length };
 }
@@ -71,14 +71,14 @@ function readCList(out) {
 }
 
 function allocInts(values) {
-  const ptr = e.snake_alloc(BigInt(values.length * 8));
+  const ptr = e.octo_alloc(BigInt(values.length * 8));
   const view = new DataView(e.memory.buffer);
   values.forEach((value, index) => view.setBigInt64(ptr + index * 8, BigInt(value), true));
   return { ptr, len: values.length };
 }
 
 function allocBools(values) {
-  const ptr = e.snake_alloc(BigInt(values.length || 1));
+  const ptr = e.octo_alloc(BigInt(values.length || 1));
   const bytes = new Uint8Array(e.memory.buffer, ptr, values.length);
   values.forEach((value, index) => {
     bytes[index] = value ? 1 : 0;
@@ -87,7 +87,7 @@ function allocBools(values) {
 }
 
 function allocStrList(values) {
-  const ptr = e.snake_alloc(BigInt(values.length * 16));
+  const ptr = e.octo_alloc(BigInt(values.length * 16));
   values.forEach((text, index) => {
     const element = allocString(text);
     const view = new DataView(e.memory.buffer);
@@ -151,13 +151,13 @@ function readCOptionList(out) {
 
 function freeStrList(list) {
   for (const entry of list.entries) {
-    e.snake_free(entry.ptr);
+    e.octo_free(entry.ptr);
   }
-  e.snake_free(list.ptr);
+  e.octo_free(list.ptr);
 }
 
 function allocNestedInts(rows) {
-  const ptr = e.snake_alloc(BigInt(rows.length * 16));
+  const ptr = e.octo_alloc(BigInt(rows.length * 16));
   rows.forEach((row, index) => {
     const inner = allocInts(row);
     const view = new DataView(e.memory.buffer);
@@ -185,13 +185,13 @@ function readNestedInts(out) {
 
 function freeNestedInts(list) {
   for (const row of list.rows) {
-    e.snake_free(row.ptr);
+    e.octo_free(row.ptr);
   }
-  e.snake_free(list.ptr);
+  e.octo_free(list.ptr);
 }
 
 function allocNestedStrs(rows) {
-  const ptr = e.snake_alloc(BigInt(rows.length * 16));
+  const ptr = e.octo_alloc(BigInt(rows.length * 16));
   rows.forEach((row, index) => {
     const inner = allocStrList(row);
     const view = new DataView(e.memory.buffer);
@@ -223,33 +223,33 @@ function readNestedStrs(out) {
 function freeNestedStrs(list) {
   for (const row of list.rows) {
     for (const entry of row.entries) {
-      e.snake_free(entry.ptr);
+      e.octo_free(entry.ptr);
     }
-    e.snake_free(row.ptr);
+    e.octo_free(row.ptr);
   }
-  e.snake_free(list.ptr);
+  e.octo_free(list.ptr);
 }
 
 console.log(`wasm_add=${e.wasm_add(20n, 22n)}`);
 console.log(`wasm_flag=${e.wasm_flag(1)}${e.wasm_flag(0)}`);
 
-const input = allocString("snake");
-const out = e.snake_alloc(16n);
+const input = allocString("octo");
+const out = e.octo_alloc(16n);
 e.wasm_greet(out, input.ptr, BigInt(input.len));
 const greeting = readCStr(out);
-check(greeting.text === "hello snake", `greet text ${greeting.text}`);
+check(greeting.text === "hello octo", `greet text ${greeting.text}`);
 console.log(`wasm_greet=${greeting.text}`);
-e.snake_free(greeting.ptr);
-e.snake_free(input.ptr);
-e.snake_free(out);
+e.octo_free(greeting.ptr);
+e.octo_free(input.ptr);
+e.octo_free(out);
 
-const litOut = e.snake_alloc(16n);
+const litOut = e.octo_alloc(16n);
 e.wasm_lit(litOut);
 const literal = readCStr(litOut);
 check(literal.text === "literal", `literal text ${literal.text}`);
 console.log(`wasm_lit=${literal.text}`);
-e.snake_free(literal.ptr);
-e.snake_free(litOut);
+e.octo_free(literal.ptr);
+e.octo_free(litOut);
 
 const left = allocString("same");
 const right = allocString("same");
@@ -258,30 +258,30 @@ const equal = e.wasm_eq(left.ptr, BigInt(left.len), right.ptr, BigInt(right.len)
 const unequal = e.wasm_eq(left.ptr, BigInt(left.len), other.ptr, BigInt(other.len));
 check(equal === 1 && unequal === 0, `eq ${equal}/${unequal}`);
 console.log(`wasm_eq=${equal}${unequal}`);
-e.snake_free(left.ptr);
-e.snake_free(right.ptr);
-e.snake_free(other.ptr);
+e.octo_free(left.ptr);
+e.octo_free(right.ptr);
+e.octo_free(other.ptr);
 
 const beforeGrow = e.memory.buffer.byteLength;
-const big = e.snake_alloc(1048576n);
+const big = e.octo_alloc(1048576n);
 const afterGrow = e.memory.buffer.byteLength;
 check(afterGrow >= beforeGrow + 1048576, `memory did not grow: ${beforeGrow} -> ${afterGrow}`);
 const bigBytes = new Uint8Array(e.memory.buffer, big, 1048576);
 bigBytes[0] = 7;
 bigBytes[1048575] = 9;
 check(bigBytes[0] === 7 && bigBytes[1048575] === 9, "growth buffer not writable");
-e.snake_free(big);
+e.octo_free(big);
 console.log(`wasm_grow=${afterGrow > beforeGrow}`);
 
 // C ABI scalar lists (D036): ownership transfers into the caller/callee.
-// The input buffers allocated below are freed by the snake export's drop;
-// returned buffers and sret out slots are freed here with snake_free.
+// The input buffers allocated below are freed by the octo export's drop;
+// returned buffers and sret out slots are freed here with octo_free.
 const ints = allocInts([20, 22]);
 const sum = e.wasm_sum(ints.ptr, BigInt(ints.len));
 check(sum === 42n, `list sum ${sum}`);
 console.log(`wasm_sum=${sum}`);
 
-const twiceOut = e.snake_alloc(16n);
+const twiceOut = e.octo_alloc(16n);
 const twiceInput = allocInts([2, 3]);
 e.wasm_twice(twiceOut, twiceInput.ptr, BigInt(twiceInput.len));
 const twice = readCList(twiceOut);
@@ -292,43 +292,43 @@ const doubled = [
 ];
 check(doubled[0] === 4n && doubled[1] === 6n, `twice ${doubled}`);
 console.log(`wasm_twice=${doubled.join(",")}`);
-e.snake_free(twice.ptr);
-e.snake_free(twiceOut);
+e.octo_free(twice.ptr);
+e.octo_free(twiceOut);
 
 const flags = allocBools([true, false, true]);
 const trueCount = e.wasm_count_true(flags.ptr, BigInt(flags.len));
 check(trueCount === 2n, `true count ${trueCount}`);
 console.log(`wasm_count_true=${trueCount}`);
 
-const invertOut = e.snake_alloc(16n);
+const invertOut = e.octo_alloc(16n);
 const invertInput = allocBools([true, false]);
 e.wasm_invert(invertOut, invertInput.ptr, BigInt(invertInput.len));
 const inverted = readCList(invertOut);
 const invertedBytes = Array.from(new Uint8Array(e.memory.buffer, inverted.ptr, inverted.len));
 check(inverted.len === 2 && invertedBytes[0] === 0 && invertedBytes[1] === 1, `invert ${invertedBytes}`);
 console.log(`wasm_invert=${invertedBytes.join(",")}`);
-e.snake_free(inverted.ptr);
-e.snake_free(invertOut);
+e.octo_free(inverted.ptr);
+e.octo_free(invertOut);
 
-const joinOut = e.snake_alloc(16n);
+const joinOut = e.octo_alloc(16n);
 const joinInput = allocStrList(["red", "green", "blue"]);
 e.wasm_join_strs(joinOut, joinInput.ptr, BigInt(joinInput.len));
 const joined = readCStr(joinOut);
 check(joined.text === "red|green|blue", `str join ${joined.text}`);
 console.log(`wasm_join_strs=${joined.text}`);
-e.snake_free(joined.ptr);
-e.snake_free(joinOut);
+e.octo_free(joined.ptr);
+e.octo_free(joinOut);
 
-const emptyJoinOut = e.snake_alloc(16n);
+const emptyJoinOut = e.octo_alloc(16n);
 const emptyJoinInput = allocStrList([]);
 e.wasm_join_strs(emptyJoinOut, emptyJoinInput.ptr, BigInt(emptyJoinInput.len));
 const emptyJoined = readCStr(emptyJoinOut);
 check(emptyJoined.text === "", `empty str join ${emptyJoined.text}`);
 console.log(`wasm_join_empty=${emptyJoined.text === ""}`);
-e.snake_free(emptyJoined.ptr);
-e.snake_free(emptyJoinOut);
+e.octo_free(emptyJoined.ptr);
+e.octo_free(emptyJoinOut);
 
-const echoOut = e.snake_alloc(16n);
+const echoOut = e.octo_alloc(16n);
 const echoInput = allocStrList(["first", "second", ""]);
 e.wasm_echo_strs(echoOut, echoInput.ptr, BigInt(echoInput.len));
 const echoed = readStrList(echoOut);
@@ -341,9 +341,9 @@ check(
 );
 console.log(`wasm_echo_strs=${echoed.entries.map((entry) => entry.text).join(",")}`);
 freeStrList(echoed);
-e.snake_free(echoOut);
+e.octo_free(echoOut);
 
-const makeOut = e.snake_alloc(16n);
+const makeOut = e.octo_alloc(16n);
 const makeInput = allocString("x");
 e.wasm_make_strs(makeOut, makeInput.ptr, BigInt(makeInput.len));
 const made = readStrList(makeOut);
@@ -353,8 +353,8 @@ check(
 );
 console.log(`wasm_make_strs=${made.entries.map((entry) => entry.text).join(",")}`);
 freeStrList(made);
-e.snake_free(makeOut);
-e.snake_free(makeInput.ptr);
+e.octo_free(makeOut);
+e.octo_free(makeInput.ptr);
 
 const nestedInput = allocNestedInts([[1, 2], [], [3, 4, 5]]);
 const nestedSum = e.wasm_nested_sum(nestedInput.ptr, BigInt(nestedInput.len));
@@ -366,7 +366,7 @@ const emptySum = e.wasm_nested_sum(emptyNested.ptr, BigInt(emptyNested.len));
 check(emptySum === 0n, `empty nested sum ${emptySum}`);
 console.log(`wasm_nested_sum_empty=${emptySum}`);
 
-const nestedMakeOut = e.snake_alloc(16n);
+const nestedMakeOut = e.octo_alloc(16n);
 e.wasm_nested_make(nestedMakeOut);
 const nestedMade = readNestedInts(nestedMakeOut);
 check(
@@ -379,9 +379,9 @@ console.log(
   `wasm_nested_make=${nestedMade.rows.map((row) => row.values.join(",")).join(";")}`,
 );
 freeNestedInts(nestedMade);
-e.snake_free(nestedMakeOut);
+e.octo_free(nestedMakeOut);
 
-const nestedStrOut = e.snake_alloc(16n);
+const nestedStrOut = e.octo_alloc(16n);
 e.wasm_nested_str_make(nestedStrOut);
 const nestedStrs = readNestedStrs(nestedStrOut);
 check(
@@ -396,44 +396,44 @@ console.log(
     .join(";")}`,
 );
 freeNestedStrs(nestedStrs);
-e.snake_free(nestedStrOut);
+e.octo_free(nestedStrOut);
 
-const nestedJoinOut = e.snake_alloc(16n);
+const nestedJoinOut = e.octo_alloc(16n);
 const nestedJoinInput = allocNestedStrs([["x", "y"], ["z"]]);
 e.wasm_nested_str_join(nestedJoinOut, nestedJoinInput.ptr, BigInt(nestedJoinInput.len));
 const nestedJoined = readCStr(nestedJoinOut);
 check(nestedJoined.text === "xyz", `nested str join ${nestedJoined.text}`);
 console.log(`wasm_nested_str_join=${nestedJoined.text}`);
-e.snake_free(nestedJoined.ptr);
-e.snake_free(nestedJoinOut);
+e.octo_free(nestedJoined.ptr);
+e.octo_free(nestedJoinOut);
 
-const optIncOut = e.snake_alloc(16n);
+const optIncOut = e.octo_alloc(16n);
 e.wasm_opt_inc(optIncOut, 0n, 41n);
 const optInc = readCOption(optIncOut);
 check(optInc.tag === 0 && optInc.payload === 42, `opt inc ${optInc.tag}/${optInc.payload}`);
 console.log(`wasm_opt_inc=${optInc.payload}`);
-e.snake_free(optIncOut);
+e.octo_free(optIncOut);
 
-const optNoneOut = e.snake_alloc(16n);
+const optNoneOut = e.octo_alloc(16n);
 e.wasm_opt_inc(optNoneOut, 1n, 0n);
 const optNone = readCOption(optNoneOut);
 check(optNone.tag === 1 && optNone.payload === 0, `opt none ${optNone.tag}/${optNone.payload}`);
 console.log(`wasm_opt_none=${optNone.tag === 1}`);
-e.snake_free(optNoneOut);
+e.octo_free(optNoneOut);
 
-const optNotOut = e.snake_alloc(16n);
+const optNotOut = e.octo_alloc(16n);
 e.wasm_opt_not(optNotOut, 0n, 1n);
 const optNot = readCOption(optNotOut);
 check(optNot.tag === 0 && optNot.payload === 0, `opt not ${optNot.tag}/${optNot.payload}`);
 console.log(`wasm_opt_not=${optNot.payload !== 0}`);
-e.snake_free(optNotOut);
+e.octo_free(optNotOut);
 
-const optNotNoneOut = e.snake_alloc(16n);
+const optNotNoneOut = e.octo_alloc(16n);
 e.wasm_opt_not(optNotNoneOut, 1n, 0n);
 const optNotNone = readCOption(optNotNoneOut);
 check(optNotNone.tag === 1, `opt not none ${optNotNone.tag}`);
 console.log(`wasm_opt_not_none=${optNotNone.tag === 1}`);
-e.snake_free(optNotNoneOut);
+e.octo_free(optNotNoneOut);
 
 const optStrHello = allocString("hello");
 const optStrLen = e.wasm_opt_str_len(0n, optStrHello.ptr, BigInt(optStrHello.len));
@@ -449,7 +449,7 @@ const optStrEmptyLen = e.wasm_opt_str_len(0n, optStrEmpty.ptr, BigInt(optStrEmpt
 check(optStrEmptyLen === 0n, `opt str empty len ${optStrEmptyLen}`);
 console.log(`wasm_opt_str_len_empty=${optStrEmptyLen === 0n}`);
 
-const optStrWrapOut = e.snake_alloc(24n);
+const optStrWrapOut = e.octo_alloc(24n);
 const optStrWrapInput = allocString("abc");
 e.wasm_opt_str_wrap(optStrWrapOut, 0n, optStrWrapInput.ptr, BigInt(optStrWrapInput.len));
 const optStrWrapped = readCOptionStr(optStrWrapOut);
@@ -458,10 +458,10 @@ check(
   `opt str wrap ${optStrWrapped.tag}/${optStrWrapped.text}`,
 );
 console.log(`wasm_opt_str_wrap=${optStrWrapped.text}`);
-e.snake_free(optStrWrapped.ptr);
-e.snake_free(optStrWrapOut);
+e.octo_free(optStrWrapped.ptr);
+e.octo_free(optStrWrapOut);
 
-const optStrNoneOut = e.snake_alloc(24n);
+const optStrNoneOut = e.octo_alloc(24n);
 e.wasm_opt_str_wrap(optStrNoneOut, 1n, 0, 0n);
 const optStrNone = readCOptionStr(optStrNoneOut);
 check(
@@ -469,9 +469,9 @@ check(
   `opt str none ${optStrNone.tag}/${optStrNone.ptr}/${optStrNone.len}`,
 );
 console.log(`wasm_opt_str_wrap_none=${optStrNone.tag === 1}`);
-e.snake_free(optStrNoneOut);
+e.octo_free(optStrNoneOut);
 
-const optStrLitOut = e.snake_alloc(24n);
+const optStrLitOut = e.octo_alloc(24n);
 e.wasm_opt_str_lit(optStrLitOut);
 const optStrLit = readCOptionStr(optStrLitOut);
 check(
@@ -479,8 +479,8 @@ check(
   `opt str lit ${optStrLit.tag}/${optStrLit.text}`,
 );
 console.log(`wasm_opt_str_lit=${optStrLit.text}`);
-e.snake_free(optStrLit.ptr);
-e.snake_free(optStrLitOut);
+e.octo_free(optStrLit.ptr);
+e.octo_free(optStrLitOut);
 
 const optListInput = allocInts([1, 2, 3]);
 const optListSum = e.wasm_opt_list_sum(0n, optListInput.ptr, BigInt(optListInput.len));
@@ -496,7 +496,7 @@ const optListEmptySum = e.wasm_opt_list_sum(0n, optListEmpty.ptr, BigInt(optList
 check(optListEmptySum === 0n, `opt list empty sum ${optListEmptySum}`);
 console.log(`wasm_opt_list_sum_empty=${optListEmptySum === 0n}`);
 
-const optListMakeOut = e.snake_alloc(24n);
+const optListMakeOut = e.octo_alloc(24n);
 e.wasm_opt_list_make(optListMakeOut);
 const optListMade = readCOptionList(optListMakeOut);
 const optListMadeValues = [0, 1].map((index) =>
@@ -508,10 +508,10 @@ check(
   `opt list make ${optListMade.tag}/${optListMade.len}/${optListMadeValues}`,
 );
 console.log(`wasm_opt_list_make=${optListMadeValues.join(",")}`);
-e.snake_free(optListMade.ptr);
-e.snake_free(optListMakeOut);
+e.octo_free(optListMade.ptr);
+e.octo_free(optListMakeOut);
 
-const optListNoneOut = e.snake_alloc(24n);
+const optListNoneOut = e.octo_alloc(24n);
 e.wasm_opt_list_none(optListNoneOut);
 const optListNone = readCOptionList(optListNoneOut);
 check(
@@ -519,7 +519,7 @@ check(
   `opt list none ${optListNone.tag}/${optListNone.ptr}/${optListNone.len}`,
 );
 console.log(`wasm_opt_list_none=${optListNone.tag === 1}`);
-e.snake_free(optListNoneOut);
+e.octo_free(optListNoneOut);
 
 const optStrListInput = allocStrList(["a", "bb"]);
 const optStrListLen = e.wasm_opt_str_list_len(
@@ -534,14 +534,14 @@ const optStrListNoneLen = e.wasm_opt_str_list_len(1n, 0, 0n);
 check(optStrListNoneLen === -1n, `opt str list none len ${optStrListNoneLen}`);
 console.log(`wasm_opt_str_list_len_none=${optStrListNoneLen === -1n}`);
 
-const resIncOut = e.snake_alloc(16n);
+const resIncOut = e.octo_alloc(16n);
 e.wasm_result_inc(resIncOut, 0n, 41n);
 const resInc = readCOption(resIncOut);
 check(resInc.tag === 0 && resInc.payload === 42, `result inc ${resInc.tag}/${resInc.payload}`);
 console.log(`wasm_result_inc=${resInc.payload}`);
-e.snake_free(resIncOut);
+e.octo_free(resIncOut);
 
-const resIncErrOut = e.snake_alloc(16n);
+const resIncErrOut = e.octo_alloc(16n);
 e.wasm_result_inc(resIncErrOut, 1n, 7n);
 const resIncErr = readCOption(resIncErrOut);
 check(
@@ -549,9 +549,9 @@ check(
   `result inc err ${resIncErr.tag}/${resIncErr.payload}`,
 );
 console.log(`wasm_result_inc_err=${resIncErr.tag === 1 && resIncErr.payload === 7}`);
-e.snake_free(resIncErrOut);
+e.octo_free(resIncErrOut);
 
-const resMixedOkOut = e.snake_alloc(16n);
+const resMixedOkOut = e.octo_alloc(16n);
 e.wasm_result_mixed(resMixedOkOut, 0n, 21n);
 const resMixedOk = readCOption(resMixedOkOut);
 check(
@@ -559,9 +559,9 @@ check(
   `result mixed ok ${resMixedOk.tag}/${resMixedOk.payload}`,
 );
 console.log(`wasm_result_mixed_ok=${resMixedOk.payload}`);
-e.snake_free(resMixedOkOut);
+e.octo_free(resMixedOkOut);
 
-const resMixedErrOut = e.snake_alloc(16n);
+const resMixedErrOut = e.octo_alloc(16n);
 e.wasm_result_mixed(resMixedErrOut, 1n, 1n);
 const resMixedErr = readCOption(resMixedErrOut);
 check(
@@ -569,9 +569,9 @@ check(
   `result mixed err ${resMixedErr.tag}/${resMixedErr.payload}`,
 );
 console.log(`wasm_result_mixed_err=${resMixedErr.tag === 1 && resMixedErr.payload === 0}`);
-e.snake_free(resMixedErrOut);
+e.octo_free(resMixedErrOut);
 
-const resBoolOkOut = e.snake_alloc(16n);
+const resBoolOkOut = e.octo_alloc(16n);
 e.wasm_result_bool(resBoolOkOut, 0n, 1n);
 const resBoolOk = readCOption(resBoolOkOut);
 check(
@@ -579,9 +579,9 @@ check(
   `result bool ok ${resBoolOk.tag}/${resBoolOk.payload}`,
 );
 console.log(`wasm_result_bool_ok=${resBoolOk.tag === 0 && resBoolOk.payload === 0}`);
-e.snake_free(resBoolOkOut);
+e.octo_free(resBoolOkOut);
 
-const resBoolErrOut = e.snake_alloc(16n);
+const resBoolErrOut = e.octo_alloc(16n);
 e.wasm_result_bool(resBoolErrOut, 1n, 1n);
 const resBoolErr = readCOption(resBoolErrOut);
 check(
@@ -589,7 +589,7 @@ check(
   `result bool err ${resBoolErr.tag}/${resBoolErr.payload}`,
 );
 console.log(`wasm_result_bool_err=${resBoolErr.tag === 1 && resBoolErr.payload === 1}`);
-e.snake_free(resBoolErrOut);
+e.octo_free(resBoolErrOut);
 
 const resStrHello = allocString("hello");
 const resStrLenOk = e.wasm_resstr_len(0n, resStrHello.ptr, BigInt(resStrHello.len));
@@ -601,7 +601,7 @@ const resStrLenErr = e.wasm_resstr_len(1n, resStrBad.ptr, BigInt(resStrBad.len))
 check(resStrLenErr === 3n, `resstr len err ${resStrLenErr}`);
 console.log(`wasm_resstr_len_err=${resStrLenErr}`);
 
-const resStrWrapOut = e.snake_alloc(24n);
+const resStrWrapOut = e.octo_alloc(24n);
 const resStrWrapInput = allocString("abc");
 e.wasm_resstr_wrap(resStrWrapOut, 0n, resStrWrapInput.ptr, BigInt(resStrWrapInput.len));
 const resStrWrappedOk = readCResultStr(resStrWrapOut);
@@ -610,10 +610,10 @@ check(
   `resstr wrap ok ${resStrWrappedOk.tag}/${resStrWrappedOk.text}`,
 );
 console.log(`wasm_resstr_wrap_ok=${resStrWrappedOk.text}`);
-e.snake_free(resStrWrappedOk.ptr);
-e.snake_free(resStrWrapOut);
+e.octo_free(resStrWrappedOk.ptr);
+e.octo_free(resStrWrapOut);
 
-const resStrWrapErrOut = e.snake_alloc(24n);
+const resStrWrapErrOut = e.octo_alloc(24n);
 const resStrWrapErrInput = allocString("e");
 e.wasm_resstr_wrap(
   resStrWrapErrOut,
@@ -627,10 +627,10 @@ check(
   `resstr wrap err ${resStrWrappedErr.tag}/${resStrWrappedErr.text}`,
 );
 console.log(`wasm_resstr_wrap_err=${resStrWrappedErr.text}`);
-e.snake_free(resStrWrappedErr.ptr);
-e.snake_free(resStrWrapErrOut);
+e.octo_free(resStrWrappedErr.ptr);
+e.octo_free(resStrWrapErrOut);
 
-const resStrWrapEmptyOut = e.snake_alloc(24n);
+const resStrWrapEmptyOut = e.octo_alloc(24n);
 const resStrWrapEmptyInput = allocString("");
 e.wasm_resstr_wrap(
   resStrWrapEmptyOut,
@@ -644,10 +644,10 @@ check(
   `resstr wrap empty ${resStrWrappedEmpty.tag}/${resStrWrappedEmpty.text}`,
 );
 console.log(`wasm_resstr_wrap_empty=${resStrWrappedEmpty.text}`);
-e.snake_free(resStrWrappedEmpty.ptr);
-e.snake_free(resStrWrapEmptyOut);
+e.octo_free(resStrWrappedEmpty.ptr);
+e.octo_free(resStrWrapEmptyOut);
 
-const resStrFlipOkOut = e.snake_alloc(24n);
+const resStrFlipOkOut = e.octo_alloc(24n);
 const resStrFlipOkInput = allocString("s");
 e.wasm_resstr_flip(resStrFlipOkOut, 0n, resStrFlipOkInput.ptr, BigInt(resStrFlipOkInput.len));
 const resStrFlippedOk = readCResultStr(resStrFlipOkOut);
@@ -658,10 +658,10 @@ check(
 console.log(
   `wasm_resstr_flip_ok=${resStrFlippedOk.tag === 1 && resStrFlippedOk.text === "s"}`,
 );
-e.snake_free(resStrFlippedOk.ptr);
-e.snake_free(resStrFlipOkOut);
+e.octo_free(resStrFlippedOk.ptr);
+e.octo_free(resStrFlipOkOut);
 
-const resStrFlipErrOut = e.snake_alloc(24n);
+const resStrFlipErrOut = e.octo_alloc(24n);
 const resStrFlipErrInput = allocString("e");
 e.wasm_resstr_flip(
   resStrFlipErrOut,
@@ -677,10 +677,10 @@ check(
 console.log(
   `wasm_resstr_flip_err=${resStrFlippedErr.tag === 0 && resStrFlippedErr.text === "e"}`,
 );
-e.snake_free(resStrFlippedErr.ptr);
-e.snake_free(resStrFlipErrOut);
+e.octo_free(resStrFlippedErr.ptr);
+e.octo_free(resStrFlipErrOut);
 
-e.snake_runtime_finish();
+e.octo_runtime_finish();
 console.log("wasm_finish=ok");
 
 let trapped = false;

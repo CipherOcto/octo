@@ -1,13 +1,13 @@
 //! Freestanding wasm32 exporter tests (D029).
 //!
-//! - `snake build <file> --library --target wasm32-unknown-unknown` produces a
+//! - `octo build <file> --library --target wasm32-unknown-unknown` produces a
 //!   zero-import WebAssembly module exporting `export "C"` functions, memory,
-//!   and the `snake_alloc`/`snake_free`/`snake_runtime_finish` helpers.
+//!   and the `octo_alloc`/`octo_free`/`octo_runtime_finish` helpers.
 //! - `tests/wasm/host.mjs` (Node) instantiates the module with no imports and
 //!   checks scalar/Str C-ABI calls, memory growth, leak checking, and trap
 //!   behavior. The node-dependent assertions are skipped only when `node` is
 //!   not installed on the host.
-//! - `snake emit --emit=ll --library --target wasm32-unknown-unknown` matches
+//! - `octo emit --emit=ll --library --target wasm32-unknown-unknown` matches
 //!   the exact IR snapshot in `tests/wasm/expected.ll`.
 
 use std::fs;
@@ -24,10 +24,10 @@ fn repo_root() -> PathBuf {
         .expect("repo root exists")
 }
 
-fn snake() -> Command {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_snake"));
+fn octo() -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_octo"));
     command.current_dir(repo_root());
-    command.env_remove("SNAKE_RUNTIME");
+    command.env_remove("OCTO_RUNTIME");
     command
 }
 
@@ -39,7 +39,7 @@ impl TempDir {
     fn new(label: &str) -> Self {
         let counter = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
         let path = std::env::temp_dir().join(format!(
-            "snake-wasm-{label}-{}-{counter}",
+            "octo-wasm-{label}-{}-{counter}",
             std::process::id()
         ));
         fs::create_dir_all(&path).expect("create temp dir");
@@ -85,10 +85,10 @@ fn wasm_library_builds_and_runs_in_node() {
 
     // Explicit output path.
     let wasm = dir.path().join("library.wasm");
-    let build = snake()
+    let build = octo()
         .args([
             "build",
-            "tests/wasm/library.snake",
+            "tests/wasm/library.octo",
             "--library",
             "--target",
             "wasm32-unknown-unknown",
@@ -96,20 +96,20 @@ fn wasm_library_builds_and_runs_in_node() {
         ])
         .arg(&wasm)
         .output()
-        .expect("snake wasm build starts");
+        .expect("octo wasm build starts");
     assert_silent_success(&build, "wasm library build");
     assert!(wasm.is_file(), "wasm module missing");
     let bytes = fs::read(&wasm).expect("read wasm module");
     assert!(bytes.starts_with(b"\0asm"), "output is not a wasm binary");
 
     // Default output name is `<stem>.wasm` in the current directory.
-    let default_build = snake()
+    let default_build = octo()
         .current_dir(dir.path())
         .arg("build")
-        .arg(root.join("tests/wasm/library.snake"))
+        .arg(root.join("tests/wasm/library.octo"))
         .args(["--library", "--target", "wasm32-unknown-unknown"])
         .output()
-        .expect("snake wasm default build starts");
+        .expect("octo wasm default build starts");
     assert_silent_success(&default_build, "wasm default build");
     let default_wasm = dir.path().join("library.wasm");
     let default_bytes = fs::read(&default_wasm).expect("read default wasm module");
@@ -120,10 +120,10 @@ fn wasm_library_builds_and_runs_in_node() {
 
     // The `wasm32` alias selects the same target.
     let alias_wasm = dir.path().join("alias.wasm");
-    let alias_build = snake()
+    let alias_build = octo()
         .args([
             "build",
-            "tests/wasm/library.snake",
+            "tests/wasm/library.octo",
             "--library",
             "--target",
             "wasm32",
@@ -131,7 +131,7 @@ fn wasm_library_builds_and_runs_in_node() {
         ])
         .arg(&alias_wasm)
         .output()
-        .expect("snake wasm alias build starts");
+        .expect("octo wasm alias build starts");
     assert_silent_success(&alias_build, "wasm alias build");
     assert!(alias_wasm.is_file(), "alias wasm module missing");
 
@@ -166,17 +166,17 @@ fn wasm_library_builds_and_runs_in_node() {
 fn wasm_ir_snapshot_and_usage_errors() {
     let root = repo_root();
 
-    let snapshot = snake()
+    let snapshot = octo()
         .args([
             "emit",
-            "tests/wasm/library.snake",
+            "tests/wasm/library.octo",
             "--emit=ll",
             "--library",
             "--target",
             "wasm32-unknown-unknown",
         ])
         .output()
-        .expect("snake emit starts");
+        .expect("octo emit starts");
     assert_eq!(
         snapshot.status.code(),
         Some(0),
@@ -193,17 +193,17 @@ fn wasm_ir_snapshot_and_usage_errors() {
     assert!(emitted.contains("@llvm.used = appending global [32 x ptr]"));
     assert!(!emitted.contains("target triple = \"x86_64"));
 
-    let alias = snake()
+    let alias = octo()
         .args([
             "emit",
-            "tests/wasm/library.snake",
+            "tests/wasm/library.octo",
             "--emit=ll",
             "--library",
             "--target",
             "wasm32",
         ])
         .output()
-        .expect("snake emit starts");
+        .expect("octo emit starts");
     assert_eq!(alias.status.code(), Some(0));
     assert_eq!(
         String::from_utf8_lossy(&alias.stdout),
@@ -212,15 +212,15 @@ fn wasm_ir_snapshot_and_usage_errors() {
     );
 
     // `--target wasm32-unknown-unknown` requires `--library` on build and emit.
-    let build_no_lib = snake()
+    let build_no_lib = octo()
         .args([
             "build",
-            "tests/wasm/library.snake",
+            "tests/wasm/library.octo",
             "--target",
             "wasm32-unknown-unknown",
         ])
         .output()
-        .expect("snake build starts");
+        .expect("octo build starts");
     assert_eq!(build_no_lib.status.code(), Some(2));
     assert!(
         String::from_utf8_lossy(&build_no_lib.stderr)
@@ -230,16 +230,16 @@ fn wasm_ir_snapshot_and_usage_errors() {
     );
     assert!(build_no_lib.stdout.is_empty());
 
-    let emit_no_lib = snake()
+    let emit_no_lib = octo()
         .args([
             "emit",
-            "tests/wasm/library.snake",
+            "tests/wasm/library.octo",
             "--emit=ll",
             "--target",
             "wasm32-unknown-unknown",
         ])
         .output()
-        .expect("snake emit starts");
+        .expect("octo emit starts");
     assert_eq!(emit_no_lib.status.code(), Some(2));
     assert!(
         String::from_utf8_lossy(&emit_no_lib.stderr)
@@ -248,16 +248,16 @@ fn wasm_ir_snapshot_and_usage_errors() {
         String::from_utf8_lossy(&emit_no_lib.stderr)
     );
 
-    let unsupported = snake()
+    let unsupported = octo()
         .args([
             "build",
-            "tests/wasm/library.snake",
+            "tests/wasm/library.octo",
             "--library",
             "--target",
             "wasm64-unknown-unknown",
         ])
         .output()
-        .expect("snake build starts");
+        .expect("octo build starts");
     assert_eq!(unsupported.status.code(), Some(2));
     assert!(
         String::from_utf8_lossy(&unsupported.stderr)
@@ -266,10 +266,10 @@ fn wasm_ir_snapshot_and_usage_errors() {
         String::from_utf8_lossy(&unsupported.stderr)
     );
 
-    let missing_value = snake()
-        .args(["build", "tests/wasm/library.snake", "--library", "--target"])
+    let missing_value = octo()
+        .args(["build", "tests/wasm/library.octo", "--library", "--target"])
         .output()
-        .expect("snake build starts");
+        .expect("octo build starts");
     assert_eq!(missing_value.status.code(), Some(2));
     assert!(
         String::from_utf8_lossy(&missing_value.stderr).contains("`--target` requires a value"),
@@ -277,10 +277,10 @@ fn wasm_ir_snapshot_and_usage_errors() {
         String::from_utf8_lossy(&missing_value.stderr)
     );
 
-    let duplicate = snake()
+    let duplicate = octo()
         .args([
             "build",
-            "tests/wasm/library.snake",
+            "tests/wasm/library.octo",
             "--library",
             "--target",
             "wasm32",
@@ -288,7 +288,7 @@ fn wasm_ir_snapshot_and_usage_errors() {
             "wasm32-unknown-unknown",
         ])
         .output()
-        .expect("snake build starts");
+        .expect("octo build starts");
     assert_eq!(duplicate.status.code(), Some(2));
     assert!(
         String::from_utf8_lossy(&duplicate.stderr).contains("`--target` specified more than once"),
@@ -296,10 +296,10 @@ fn wasm_ir_snapshot_and_usage_errors() {
         String::from_utf8_lossy(&duplicate.stderr)
     );
 
-    let with_link = snake()
+    let with_link = octo()
         .args([
             "build",
-            "tests/wasm/library.snake",
+            "tests/wasm/library.octo",
             "--library",
             "--target",
             "wasm32-unknown-unknown",
@@ -307,7 +307,7 @@ fn wasm_ir_snapshot_and_usage_errors() {
             "unused",
         ])
         .output()
-        .expect("snake build starts");
+        .expect("octo build starts");
     assert_eq!(with_link.status.code(), Some(2));
     assert!(
         String::from_utf8_lossy(&with_link.stderr)
@@ -316,17 +316,17 @@ fn wasm_ir_snapshot_and_usage_errors() {
         String::from_utf8_lossy(&with_link.stderr)
     );
 
-    let with_crate = snake()
+    let with_crate = octo()
         .args([
             "build",
-            "tests/rust_native/library.snake",
+            "tests/rust_native/library.octo",
             "--target",
             "wasm32-unknown-unknown",
             "--rust-crate",
             "unused-crate",
         ])
         .output()
-        .expect("snake build starts");
+        .expect("octo build starts");
     assert_eq!(with_crate.status.code(), Some(2));
     assert!(
         String::from_utf8_lossy(&with_crate.stderr)
@@ -341,20 +341,20 @@ fn wasm_rejects_unsupported_features() {
     let dir = TempDir::new("reject");
     for (fixture, expected) in [
         (
-            "tests/wasm/unsupported_extern.snake",
+            "tests/wasm/unsupported_extern.octo",
             "external declaration `host_add` is not supported with `--target wasm32-unknown-unknown`",
         ),
         (
-            "tests/wasm/unsupported_rust_export.snake",
+            "tests/wasm/unsupported_rust_export.octo",
             "`export \"Rust\"` function `native_add` is not supported with `--target wasm32-unknown-unknown`",
         ),
         (
-            "tests/wasm/no_exports.snake",
+            "tests/wasm/no_exports.octo",
             "`--target wasm32-unknown-unknown` requires at least one `export \"C\"` function",
         ),
     ] {
         let output_path = dir.path().join("out.wasm");
-        let build = snake()
+        let build = octo()
             .args([
                 "build",
                 fixture,
@@ -365,7 +365,7 @@ fn wasm_rejects_unsupported_features() {
             ])
             .arg(&output_path)
             .output()
-            .expect("snake build starts");
+            .expect("octo build starts");
         assert_eq!(
             build.status.code(),
             Some(1),
@@ -383,7 +383,7 @@ fn wasm_rejects_unsupported_features() {
             "rejected wasm build created output for {fixture}"
         );
 
-        let emit = snake()
+        let emit = octo()
             .args([
                 "emit",
                 fixture,
@@ -393,7 +393,7 @@ fn wasm_rejects_unsupported_features() {
                 "wasm32-unknown-unknown",
             ])
             .output()
-            .expect("snake emit starts");
+            .expect("octo emit starts");
         assert_eq!(emit.status.code(), Some(1));
         assert!(emit.stdout.is_empty());
         assert!(

@@ -4,12 +4,12 @@
 //! no timing assertions. Run it explicitly to record numbers:
 //!
 //! ```sh
-//! cargo test -p snake-cli --test baseline -- --ignored --nocapture
+//! cargo test -p octo-cli --test baseline -- --ignored --nocapture
 //! ```
 //!
 //! It reports min/median/mean wall time for `check`, `emit --emit=ll`, `build`
 //! (cache disabled / warm cache), and `run` (cache disabled / warm cache)
-//! measured by spawning the built `snake` binary on `examples/fib.snake`.
+//! measured by spawning the built `octo` binary on `examples/fib.octo`.
 //! Numbers are environment-dependent; record them with the host and date in
 //! `docs/benchmarks.md`. Warm runs exercise the native executable cache (D030).
 
@@ -22,7 +22,7 @@ use std::time::{Duration, Instant};
 static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 const SAMPLES: usize = 9;
-const FIXTURE: &str = "examples/fib.snake";
+const FIXTURE: &str = "examples/fib.octo";
 
 fn repo_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -31,11 +31,11 @@ fn repo_root() -> PathBuf {
         .expect("repo root exists")
 }
 
-fn snake() -> Command {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_snake"));
+fn octo() -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_octo"));
     command.current_dir(repo_root());
-    command.env_remove("SNAKE_RUNTIME");
-    command.env_remove("SNAKE_CACHE");
+    command.env_remove("OCTO_RUNTIME");
+    command.env_remove("OCTO_CACHE");
     command
 }
 
@@ -85,20 +85,20 @@ fn measure(label: &str, mut command_for: impl FnMut() -> Command) -> Stats {
 #[ignore = "performance baseline; run with --ignored --nocapture"]
 fn baseline_check_emit_build_run_latencies() {
     let counter = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
-    let dir = std::env::temp_dir().join(format!("snake-baseline-{}-{counter}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("octo-baseline-{}-{counter}", std::process::id()));
     fs::create_dir_all(&dir).expect("create baseline temp dir");
     let cache = dir.join("cache");
 
-    println!("snake baseline: fixture={FIXTURE} samples={SAMPLES}");
+    println!("octo baseline: fixture={FIXTURE} samples={SAMPLES}");
 
     measure("check", || {
-        let mut command = snake();
+        let mut command = octo();
         command.args(["check", FIXTURE]);
         command
     });
 
     measure("emit-ir", || {
-        let mut command = snake();
+        let mut command = octo();
         command.args(["emit", FIXTURE, "--emit=ll"]);
         command
     });
@@ -108,9 +108,9 @@ fn baseline_check_emit_build_run_latencies() {
             "cold-{}",
             TEMP_COUNTER.fetch_add(1, Ordering::Relaxed)
         ));
-        let mut command = snake();
+        let mut command = octo();
         command
-            .env("SNAKE_CACHE", "0")
+            .env("OCTO_CACHE", "0")
             .args(["build", FIXTURE, "-o"])
             .arg(output_path);
         command
@@ -119,8 +119,8 @@ fn baseline_check_emit_build_run_latencies() {
     // Warm the cache once, then measure warm cache-hit builds to distinct
     // output paths (the compile/link is skipped; the cached file is copied).
     let warmup_path = dir.join("warmup");
-    let warmup = snake()
-        .env("SNAKE_CACHE_DIR", &cache)
+    let warmup = octo()
+        .env("OCTO_CACHE_DIR", &cache)
         .args(["build", FIXTURE, "-o"])
         .arg(&warmup_path)
         .output()
@@ -136,26 +136,24 @@ fn baseline_check_emit_build_run_latencies() {
             "warm-{}",
             TEMP_COUNTER.fetch_add(1, Ordering::Relaxed)
         ));
-        let mut command = snake();
+        let mut command = octo();
         command
-            .env("SNAKE_CACHE_DIR", &cache)
+            .env("OCTO_CACHE_DIR", &cache)
             .args(["build", FIXTURE, "-o"])
             .arg(output_path);
         command
     });
 
     measure("run-cold", || {
-        let mut command = snake();
-        command.env("SNAKE_CACHE", "0").args(["run", FIXTURE]);
+        let mut command = octo();
+        command.env("OCTO_CACHE", "0").args(["run", FIXTURE]);
         command
     });
 
     // `run` on the warm cache executes the cached executable directly.
     measure("run-warm", || {
-        let mut command = snake();
-        command
-            .env("SNAKE_CACHE_DIR", &cache)
-            .args(["run", FIXTURE]);
+        let mut command = octo();
+        command.env("OCTO_CACHE_DIR", &cache).args(["run", FIXTURE]);
         command
     });
 

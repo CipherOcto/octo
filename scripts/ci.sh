@@ -4,7 +4,7 @@
 #
 # Usage: scripts/ci.sh [clang ...]
 # With no arguments the pinned reference `clang-19` is used. Each Clang runs
-# through SNAKE_CLANG; every test harness honors it so the IR snapshot suite,
+# through OCTO_CLANG; every test harness honors it so the IR snapshot suite,
 # run/golden tests, wasm host tests, and Rust interop tests all exercise the
 # selected compiler. The helper prints one line per matrix leg so CI logs show
 # exactly which LLVM versions passed.
@@ -29,7 +29,7 @@ for clang in "$@"; do
     fi
     version=$("$clang" --version | head -n 1)
     echo "==> matrix: $clang ($version)"
-    SNAKE_CLANG="$clang" cargo test --workspace
+    OCTO_CLANG="$clang" cargo test --workspace
 done
 
 echo "==> matrix: ok (fmt + workspace tests with: $*)"

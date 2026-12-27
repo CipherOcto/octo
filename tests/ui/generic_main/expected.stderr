@@ -1,6 +1,6 @@
 error[E0003]: `main` cannot be generic
-  --> tests/ui/generic_main/input.snake:1:5
+  --> tests/ui/generic_main/input.octo:1:5
   help: remove the type parameters from `main`
 error[E0003]: missing `main` function
-  --> tests/ui/generic_main/input.snake:1:1
+  --> tests/ui/generic_main/input.octo:1:1
   help: define `def main():`

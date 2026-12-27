@@ -1,11 +1,11 @@
 //! Native Rust ABI interop tests (D026/D027).
 //!
-//! - snake -> Rust: `extern "Rust":` declarations call ordinary
+//! - octo -> Rust: `extern "Rust":` declarations call ordinary
 //!   `#[unsafe(no_mangle)] pub fn` Rust functions in a `cdylib` using the
 //!   Rust calling convention and plain Rust types (`i64`, `bool`, `&str`).
-//! - Rust -> snake: `export "Rust"` functions are emitted as a native Rust
-//!   crate by `snake build --rust-crate`, consumed directly as a Cargo path
-//!   dependency (`snake_library::native_add(...)`).
+//! - Rust -> octo: `export "Rust"` functions are emitted as a native Rust
+//!   crate by `octo build --rust-crate`, consumed directly as a Cargo path
+//!   dependency (`octo_library::native_add(...)`).
 //! - IR snapshots show the Rust ABI signatures and no `%T.CStr` C shim type.
 
 use std::fs;
@@ -22,10 +22,10 @@ fn repo_root() -> PathBuf {
         .expect("repo root exists")
 }
 
-fn snake() -> Command {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_snake"));
+fn octo() -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_octo"));
     command.current_dir(repo_root());
-    command.env_remove("SNAKE_RUNTIME");
+    command.env_remove("OCTO_RUNTIME");
     command
 }
 
@@ -37,7 +37,7 @@ impl TempDir {
     fn new(label: &str) -> Self {
         let counter = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
         let path = std::env::temp_dir().join(format!(
-            "snake-rust-native-{label}-{}-{counter}",
+            "octo-rust-native-{label}-{}-{counter}",
             std::process::id()
         ));
         fs::create_dir_all(&path).expect("create temp dir");
@@ -98,17 +98,17 @@ fn build_native_bridge(dir: &Path) -> PathBuf {
 }
 
 #[test]
-fn snake_calls_native_rust_cdylib() {
+fn octo_calls_native_rust_cdylib() {
     let dir = TempDir::new("cdylib");
     let bridge = build_native_bridge(dir.path());
     let expected = fs::read_to_string(repo_root().join("tests/rust_native/extern_expected.stdout"))
         .expect("read expected stdout");
 
-    let run = snake()
-        .args(["run", "tests/rust_native/extern_input.snake", "--link"])
+    let run = octo()
+        .args(["run", "tests/rust_native/extern_input.octo", "--link"])
         .arg(&bridge)
         .output()
-        .expect("snake run starts");
+        .expect("octo run starts");
     assert_eq!(
         String::from_utf8_lossy(&run.stdout),
         expected,
@@ -122,13 +122,13 @@ fn snake_calls_native_rust_cdylib() {
     assert_eq!(run.status.code(), Some(0));
 
     let exe = dir.path().join("native-app");
-    let build = snake()
-        .args(["build", "tests/rust_native/extern_input.snake", "--link"])
+    let build = octo()
+        .args(["build", "tests/rust_native/extern_input.octo", "--link"])
         .arg(&bridge)
         .arg("-o")
         .arg(&exe)
         .output()
-        .expect("snake build starts");
+        .expect("octo build starts");
     assert_silent_success(&build, "native build");
     let run_exe = Command::new(&exe)
         .current_dir(dir.path())
@@ -138,49 +138,49 @@ fn snake_calls_native_rust_cdylib() {
     assert_eq!(String::from_utf8_lossy(&run_exe.stderr), "");
     assert_eq!(run_exe.status.code(), Some(0));
 
-    let trace = snake()
-        .args(["trace", "tests/rust_native/extern_input.snake"])
+    let trace = octo()
+        .args(["trace", "tests/rust_native/extern_input.octo"])
         .output()
-        .expect("snake trace starts");
+        .expect("octo trace starts");
     assert_eq!(trace.status.code(), Some(1));
     assert!(trace.stdout.is_empty());
     let stderr = String::from_utf8_lossy(&trace.stderr);
     assert!(
         stderr.contains(
-            "tests/rust_native/extern_input.snake:2:9: runtime error: external function `native_add` cannot be called by the interpreter; use native execution"
+            "tests/rust_native/extern_input.octo:2:9: runtime error: external function `native_add` cannot be called by the interpreter; use native execution"
         ),
         "unexpected trace stderr:\n{stderr}"
     );
 }
 
 #[test]
-fn generated_rust_crate_links_two_snake_libraries() {
+fn generated_rust_crate_links_two_octo_libraries() {
     let dir = TempDir::new("crate");
     let crate_a = dir.path().join("crate_a");
     let crate_b = dir.path().join("crate_b");
 
-    let build_a = snake()
-        .args(["build", "tests/rust_native/library.snake", "--rust-crate"])
+    let build_a = octo()
+        .args(["build", "tests/rust_native/library.octo", "--rust-crate"])
         .arg(&crate_a)
         .output()
-        .expect("snake build --rust-crate starts");
+        .expect("octo build --rust-crate starts");
     assert_silent_success(&build_a, "crate a generation");
-    let build_b = snake()
-        .args(["build", "tests/rust_native/library_b.snake", "--rust-crate"])
+    let build_b = octo()
+        .args(["build", "tests/rust_native/library_b.octo", "--rust-crate"])
         .arg(&crate_b)
         .output()
-        .expect("snake build --rust-crate starts");
+        .expect("octo build --rust-crate starts");
     assert_silent_success(&build_b, "crate b generation");
 
     for (crate_dir, package, archive) in [
-        (&crate_a, "snake_library", "libsnake_library.a"),
-        (&crate_b, "snake_library_b", "libsnake_library_b.a"),
+        (&crate_a, "octo_library", "libocto_library.a"),
+        (&crate_b, "octo_library_b", "libocto_library_b.a"),
     ] {
         for relative in [
             "Cargo.toml",
             "build.rs",
             "src/lib.rs",
-            "lib/libsnake_runtime_host.a",
+            "lib/libocto_runtime_host.a",
         ] {
             assert!(
                 crate_dir.join(relative).is_file(),
@@ -188,19 +188,19 @@ fn generated_rust_crate_links_two_snake_libraries() {
             );
         }
         let archive_path = crate_dir.join("lib").join(archive);
-        assert!(archive_path.is_file(), "missing snake archive {archive}");
+        assert!(archive_path.is_file(), "missing octo archive {archive}");
         let archive_list = Command::new("ar")
             .arg("t")
             .arg(&archive_path)
             .output()
             .expect("ar t starts");
         assert!(archive_list.status.success());
-        assert_eq!(String::from_utf8_lossy(&archive_list.stdout), "snake.o\n");
+        assert_eq!(String::from_utf8_lossy(&archive_list.stdout), "octo.o\n");
         let manifest = fs::read_to_string(crate_dir.join("Cargo.toml")).unwrap();
         assert!(manifest.contains(&format!("name = \"{package}\"")));
         let lib_rs = fs::read_to_string(crate_dir.join("src/lib.rs")).unwrap();
         assert!(lib_rs.contains("unsafe extern \"Rust\""));
-        assert!(lib_rs.contains("SNAKE_NATIVE_ABI"));
+        assert!(lib_rs.contains("OCTO_NATIVE_ABI"));
         assert!(!lib_rs.contains("extern \"C\""));
         assert!(!lib_rs.contains("repr(C)"));
     }
@@ -213,14 +213,14 @@ fn generated_rust_crate_links_two_snake_libraries() {
     let host_dir = dir.path().join("host");
     fs::create_dir_all(host_dir.join("src")).expect("create host src");
     let host_manifest = format!(
-        "[package]\nname = \"native-host\"\nversion = \"0.0.1\"\nedition = \"2024\"\nrust-version = \"1.96\"\n\n[dependencies]\nsnake_library = {{ path = \"{}\" }}\nsnake_library_b = {{ path = \"{}\" }}\n\n[workspace]\n",
+        "[package]\nname = \"native-host\"\nversion = \"0.0.1\"\nedition = \"2024\"\nrust-version = \"1.96\"\n\n[dependencies]\nocto_library = {{ path = \"{}\" }}\nocto_library_b = {{ path = \"{}\" }}\n\n[workspace]\n",
         crate_a.display(),
         crate_b.display()
     );
     fs::write(host_dir.join("Cargo.toml"), host_manifest).unwrap();
     fs::write(
         host_dir.join("src/main.rs"),
-        "fn main() {\n    assert_eq!(snake_library::native_add(20, 22), 62);\n    assert!(snake_library::native_not(false));\n    assert_eq!(snake_library::native_len(\"native rust\"), 11);\n    snake_library::native_noop();\n    assert_eq!(snake_library_b::second_add(5, 7), 112);\n    println!(\"native-rust-ok\");\n}\n",
+        "fn main() {\n    assert_eq!(octo_library::native_add(20, 22), 62);\n    assert!(octo_library::native_not(false));\n    assert_eq!(octo_library::native_len(\"native rust\"), 11);\n    octo_library::native_noop();\n    assert_eq!(octo_library_b::second_add(5, 7), 112);\n    println!(\"native-rust-ok\");\n}\n",
     )
     .unwrap();
 
@@ -254,15 +254,15 @@ fn generated_rust_crate_links_two_snake_libraries() {
 fn native_ir_snapshots_and_usage_errors() {
     let root = repo_root();
 
-    let library_ir = snake()
+    let library_ir = octo()
         .args([
             "emit",
-            "tests/rust_native/library.snake",
+            "tests/rust_native/library.octo",
             "--emit=ll",
             "--library",
         ])
         .output()
-        .expect("snake emit starts");
+        .expect("octo emit starts");
     assert_eq!(library_ir.status.code(), Some(0));
     let expected = fs::read_to_string(root.join("tests/rust_native/expected.ll")).unwrap();
     let library_ir_text = String::from_utf8_lossy(&library_ir.stdout);
@@ -272,10 +272,10 @@ fn native_ir_snapshots_and_usage_errors() {
         "native Rust ABI library IR must not define %T.CStr"
     );
 
-    let extern_ir = snake()
-        .args(["emit", "tests/rust_native/extern_input.snake", "--emit=ll"])
+    let extern_ir = octo()
+        .args(["emit", "tests/rust_native/extern_input.octo", "--emit=ll"])
         .output()
-        .expect("snake emit starts");
+        .expect("octo emit starts");
     assert_eq!(extern_ir.status.code(), Some(0));
     let expected = fs::read_to_string(root.join("tests/rust_native/extern_expected.ll")).unwrap();
     let extern_ir_text = String::from_utf8_lossy(&extern_ir.stdout);
@@ -285,12 +285,12 @@ fn native_ir_snapshots_and_usage_errors() {
 
     let dir = TempDir::new("usage");
     let crate_dir = dir.path().join("crate");
-    let with_output = snake()
-        .args(["build", "tests/rust_native/library.snake", "--rust-crate"])
+    let with_output = octo()
+        .args(["build", "tests/rust_native/library.octo", "--rust-crate"])
         .arg(&crate_dir)
         .args(["-o", "unused.a"])
         .output()
-        .expect("snake build starts");
+        .expect("octo build starts");
     assert_eq!(with_output.status.code(), Some(2));
     assert!(
         String::from_utf8_lossy(&with_output.stderr).contains("do not combine with `-o`"),
@@ -298,26 +298,26 @@ fn native_ir_snapshots_and_usage_errors() {
         String::from_utf8_lossy(&with_output.stderr)
     );
 
-    let with_link = snake()
-        .args(["build", "tests/rust_native/library.snake", "--rust-crate"])
+    let with_link = octo()
+        .args(["build", "tests/rust_native/library.octo", "--rust-crate"])
         .arg(&crate_dir)
         .args(["--link", "unused.so"])
         .output()
-        .expect("snake build starts");
+        .expect("octo build starts");
     assert_eq!(with_link.status.code(), Some(2));
 
-    let missing_value = snake()
-        .args(["build", "tests/rust_native/library.snake", "--rust-crate"])
+    let missing_value = octo()
+        .args(["build", "tests/rust_native/library.octo", "--rust-crate"])
         .output()
-        .expect("snake build starts");
+        .expect("octo build starts");
     assert_eq!(missing_value.status.code(), Some(2));
     assert!(String::from_utf8_lossy(&missing_value.stderr).contains("`--rust-crate` requires"));
 
-    let no_rust_exports = snake()
-        .args(["build", "tests/rust_to_snake/a.snake", "--rust-crate"])
+    let no_rust_exports = octo()
+        .args(["build", "tests/rust_to_octo/a.octo", "--rust-crate"])
         .arg(&crate_dir)
         .output()
-        .expect("snake build starts");
+        .expect("octo build starts");
     assert_eq!(no_rust_exports.status.code(), Some(1));
     assert!(
         String::from_utf8_lossy(&no_rust_exports.stderr)

@@ -6,7 +6,7 @@ profile. Updated the same day after re-reading the later conversation tail
 through the persisted `https-chatgpt.com` site-login profile.
 Generated package downloaded: `lnsl-rfc-0.1.zip` (20,222 bytes, 6 RFCs +
 README, extracted under [meta-survey-lnsl/](meta-survey-lnsl/)).
-Status: external survey input for later review; not a Snake decision. No code
+Status: external survey input for later review; not a Octo decision. No code
 or proposal here is adopted. Compare against D106, Tern, and ax before
 deciding anything.
 
@@ -204,20 +204,20 @@ recognition, typed syntax/structural transformations, and the uniform
 rank/shape model, because they have direct architectural consequences rather
 than being future syntax conveniences.
 
-## Review against Snake D106
+## Review against Octo D106
 
 - Compare LNSL’s aggressive compression and delta-native editing against
-  Snake’s existing canonical formatter, structured MIR, and acceptance that
+  Octo’s existing canonical formatter, structured MIR, and acceptance that
   rows/cases do not include every proposed feature.
 - Compare the unified CT/GEN/RT evaluator, typed syntax objects, reflection,
   derivation, specialization, and rewrite algebra against Tern’s four levels
   and ax’s staging-as-meta model.
 - Note the shared prerequisite across all three surveys: measure real
   tokenizer/task cost before committing a large language surface; LNSL also
-  makes compiler-assisted context (LCI) a first-class subsystem, which Snake
-  currently approximates with `snake-dev` and snapshots/diagnostics rather
+  makes compiler-assisted context (LCI) a first-class subsystem, which Octo
+  currently approximates with `octo-dev` and snapshots/diagnostics rather
   than a model-facing query interface.
-- Potential fit with Snake’s D106 guardrails: keep any future generic/
+- Potential fit with Octo’s D106 guardrails: keep any future generic/
   compile-time design centralized, staged, deterministic, inspectable, and
   explicitly budgeted; do not adopt aggressive surface compression or delta
   editing without a recorded decision and corpus evidence.
@@ -227,11 +227,11 @@ than being future syntax conveniences.
   polymorphism, tacit composition graphs, and uniform rank/shape values. None
   is adopted now; they remain gated behind D106/D107 decisions and the
   measurement gate.
-- Compare the vectorization/HEO tail with Snake’s D112/D114/D115 state: Snake
+- Compare the vectorization/HEO tail with Octo’s D112/D114/D115 state: Octo
   keeps one textual LLVM backend, opt-in target/CPU/optimization profiles,
   fixed-width `Vector[T, N]`, and the no-shared-state `parallel_map`; it does
   not adopt MLIR, automatic loop vectorization/parallelization, a general
   `parallel for`, GPU backends, or tensor/float types without a new decision
   and measurements. The note that MLIR must not become the semantic source of
-  truth matches Snake’s design; any future HEO-like work stays a separate
+  truth matches Octo’s design; any future HEO-like work stays a separate
   inspectable layer rather than changing CSG/typed-IR ownership semantics.

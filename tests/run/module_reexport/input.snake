@@ -1,8 +1,0 @@
-module app
-import "lib/top.snake"
-
-def main():
-    b = make(4)
-    print(b.total())
-    print(OFFSET)
-    print(doubled(5))

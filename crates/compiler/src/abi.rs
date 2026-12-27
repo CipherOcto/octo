@@ -6,7 +6,7 @@
 
 use crate::hir::Ty;
 
-/// The C-ABI mapping class for a snake type.
+/// The C-ABI mapping class for an octo type.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum CAbiClass {
     Int,
@@ -32,7 +32,7 @@ pub(crate) fn is_c_abi_list_element_type(ty: &Ty) -> bool {
     }
 }
 
-/// Classify a snake type for the stable C ABI (D016–D104).
+/// Classify an octo type for the stable C ABI (D016–D104).
 pub(crate) fn c_abi_class(ty: &Ty) -> CAbiClass {
     match ty {
         Ty::Int => CAbiClass::Int,
@@ -61,7 +61,7 @@ pub(crate) fn c_abi_class(ty: &Ty) -> CAbiClass {
     }
 }
 
-/// Types with a defined snake-to-C ABI mapping (D017, D021, D036, D095, D097,
+/// Types with a defined octo-to-C ABI mapping (D017, D021, D036, D095, D097,
 /// D100, D101, D102, D103, D104). `None` is only valid as a return type.
 pub(crate) fn is_c_abi_type(ty: &Ty) -> bool {
     !matches!(c_abi_class(ty), CAbiClass::None | CAbiClass::Unsupported)

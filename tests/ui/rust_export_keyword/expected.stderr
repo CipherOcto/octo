@@ -1,3 +1,3 @@
 error[E0009]: export name `fn` is a Rust keyword and cannot be a native Rust function name
-  --> tests/ui/rust_export_keyword/input.snake:1:19
-  help: rename the snake function so generated Rust code is valid
+  --> tests/ui/rust_export_keyword/input.octo:1:19
+  help: rename the octo function so generated Rust code is valid

@@ -1,0 +1,5 @@
+export "C" def main():
+    print(0)
+
+export "C" def octo_foo(x: Int) -> Int:
+    return x

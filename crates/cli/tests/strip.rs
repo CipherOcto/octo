@@ -1,6 +1,6 @@
 //! Explicit check-stripping switch tests (D032).
 //!
-//! `snake build/run/emit --strip-checks=<proved|all>` must remove only the
+//! `octo build/run/emit --strip-checks=<proved|all>` must remove only the
 //! selected lowered runtime checks, print a stderr note, and leave non-contract
 //! traps (overflow, bounds) intact.
 
@@ -18,16 +18,16 @@ fn repo_root() -> PathBuf {
         .expect("repo root exists")
 }
 
-fn snake() -> Command {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_snake"));
+fn octo() -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_octo"));
     command.current_dir(repo_root());
-    command.env_remove("SNAKE_RUNTIME");
-    command.env("SNAKE_CACHE", "0");
+    command.env_remove("OCTO_RUNTIME");
+    command.env("OCTO_CACHE", "0");
     command
 }
 
 fn run(args: &[&str]) -> Output {
-    snake().args(args).output().expect("snake starts")
+    octo().args(args).output().expect("octo starts")
 }
 
 fn stdout(output: &Output) -> String {
@@ -40,7 +40,7 @@ fn stderr(output: &Output) -> String {
 
 #[test]
 fn emit_strip_proved_removes_only_proved_ensures() {
-    let default = run(&["emit", "tests/strip/checks.snake", "--emit=ll"]);
+    let default = run(&["emit", "tests/strip/checks.octo", "--emit=ll"]);
     assert_eq!(default.status.code(), Some(0));
     assert_eq!(stderr(&default), "");
     let default_ll = stdout(&default);
@@ -51,7 +51,7 @@ fn emit_strip_proved_removes_only_proved_ensures() {
 
     let stripped = run(&[
         "emit",
-        "tests/strip/checks.snake",
+        "tests/strip/checks.octo",
         "--emit=ll",
         "--strip-checks",
         "proved",
@@ -75,7 +75,7 @@ fn emit_strip_proved_removes_only_proved_ensures() {
 fn emit_strip_all_removes_all_checks_but_keeps_overflow_traps() {
     let output = run(&[
         "emit",
-        "tests/strip/checks.snake",
+        "tests/strip/checks.octo",
         "--emit=ll",
         "--strip-checks",
         "all",
@@ -95,17 +95,12 @@ fn emit_strip_all_removes_all_checks_but_keeps_overflow_traps() {
     // Non-contract traps remain emitted.
     assert!(ir.contains("integer overflow in `+`"));
     assert!(ir.contains("integer overflow in `*`"));
-    assert!(ir.contains("call void @snake_abort"));
+    assert!(ir.contains("call void @octo_abort"));
 }
 
 #[test]
 fn run_strip_proved_keeps_requires_checks() {
-    let output = run(&[
-        "run",
-        "tests/strip/checks.snake",
-        "--strip-checks",
-        "proved",
-    ]);
+    let output = run(&["run", "tests/strip/checks.octo", "--strip-checks", "proved"]);
     assert_eq!(output.status.code(), Some(1));
     assert_eq!(stdout(&output), "2\n9\n");
     let err = stderr(&output);
@@ -115,7 +110,7 @@ fn run_strip_proved_keeps_requires_checks() {
 
 #[test]
 fn run_strip_all_skips_assert_but_keeps_bounds_trap() {
-    let asserts = run(&["run", "tests/strip/asserts.snake", "--strip-checks", "all"]);
+    let asserts = run(&["run", "tests/strip/asserts.octo", "--strip-checks", "all"]);
     assert_eq!(asserts.status.code(), Some(0));
     assert_eq!(stdout(&asserts), "after\n");
     assert_eq!(
@@ -123,7 +118,7 @@ fn run_strip_all_skips_assert_but_keeps_bounds_trap() {
         "note: --strip-checks=all removed 1 runtime check(s)\n"
     );
 
-    let bounds = run(&["run", "tests/strip/bounds.snake", "--strip-checks", "all"]);
+    let bounds = run(&["run", "tests/strip/bounds.octo", "--strip-checks", "all"]);
     assert_eq!(bounds.status.code(), Some(1));
     let err = stderr(&bounds);
     assert!(err.starts_with("note: --strip-checks=all removed 0 runtime check(s)\n"));
@@ -133,14 +128,12 @@ fn run_strip_all_skips_assert_but_keeps_bounds_trap() {
 #[test]
 fn build_with_strip_checks_produces_stripped_executable() {
     let counter = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
-    let exe = std::env::temp_dir().join(format!(
-        "snake-strip-build-{}-{counter}",
-        std::process::id()
-    ));
+    let exe =
+        std::env::temp_dir().join(format!("octo-strip-build-{}-{counter}", std::process::id()));
     let exe_str = exe.to_str().expect("temp path is UTF-8");
     let build = run(&[
         "build",
-        "tests/strip/asserts.snake",
+        "tests/strip/asserts.octo",
         "-o",
         exe_str,
         "--strip-checks",
@@ -166,17 +159,17 @@ fn build_with_strip_checks_produces_stripped_executable() {
 fn strip_checks_usage_errors_and_scope() {
     for (args, expected) in [
         (
-            &["build", "tests/strip/asserts.snake", "--strip-checks"][..],
+            &["build", "tests/strip/asserts.octo", "--strip-checks"][..],
             "error: `--strip-checks` requires a mode (`proved` or `all`)",
         ),
         (
-            &["run", "tests/strip/asserts.snake", "--strip-checks"][..],
+            &["run", "tests/strip/asserts.octo", "--strip-checks"][..],
             "error: `--strip-checks` requires a mode (`proved` or `all`)",
         ),
         (
             &[
                 "emit",
-                "tests/strip/asserts.snake",
+                "tests/strip/asserts.octo",
                 "--emit=ll",
                 "--strip-checks",
             ][..],
@@ -185,25 +178,20 @@ fn strip_checks_usage_errors_and_scope() {
         (
             &[
                 "build",
-                "tests/strip/asserts.snake",
+                "tests/strip/asserts.octo",
                 "--strip-checks",
                 "bogus",
             ][..],
             "error: unknown --strip-checks mode `bogus` (expected `proved` or `all`)",
         ),
         (
-            &[
-                "run",
-                "tests/strip/asserts.snake",
-                "--strip-checks",
-                "bogus",
-            ][..],
+            &["run", "tests/strip/asserts.octo", "--strip-checks", "bogus"][..],
             "error: unknown --strip-checks mode `bogus` (expected `proved` or `all`)",
         ),
         (
             &[
                 "emit",
-                "tests/strip/asserts.snake",
+                "tests/strip/asserts.octo",
                 "--emit=ll",
                 "--strip-checks",
                 "bogus",
@@ -213,7 +201,7 @@ fn strip_checks_usage_errors_and_scope() {
         (
             &[
                 "build",
-                "tests/strip/asserts.snake",
+                "tests/strip/asserts.octo",
                 "--strip-checks",
                 "all",
                 "--strip-checks",
@@ -224,7 +212,7 @@ fn strip_checks_usage_errors_and_scope() {
         (
             &[
                 "run",
-                "tests/strip/asserts.snake",
+                "tests/strip/asserts.octo",
                 "--strip-checks",
                 "all",
                 "--strip-checks",
@@ -235,7 +223,7 @@ fn strip_checks_usage_errors_and_scope() {
         (
             &[
                 "emit",
-                "tests/strip/asserts.snake",
+                "tests/strip/asserts.octo",
                 "--emit=ll",
                 "--strip-checks",
                 "all",
@@ -245,25 +233,15 @@ fn strip_checks_usage_errors_and_scope() {
             "error: `--strip-checks` specified more than once",
         ),
         (
-            &[
-                "check",
-                "tests/strip/asserts.snake",
-                "--strip-checks",
-                "all",
-            ][..],
+            &["check", "tests/strip/asserts.octo", "--strip-checks", "all"][..],
             "error: unknown option `--strip-checks`",
         ),
         (
-            &[
-                "trace",
-                "tests/strip/asserts.snake",
-                "--strip-checks",
-                "all",
-            ][..],
+            &["trace", "tests/strip/asserts.octo", "--strip-checks", "all"][..],
             "error: unknown option `--strip-checks`",
         ),
         (
-            &["test", "tests/strip/asserts.snake", "--strip-checks", "all"][..],
+            &["test", "tests/strip/asserts.octo", "--strip-checks", "all"][..],
             "error: unknown option `--strip-checks`",
         ),
     ] {

@@ -3,23 +3,23 @@
 version = 4
 
 [[package]]
-name = "snake-cli"
+name = "octo-cli"
 version = "0.0.1"
 dependencies = [
- "snake-compiler",
+ "octo-compiler",
 ]
 
 [[package]]
-name = "snake-compiler"
+name = "octo-compiler"
 version = "0.0.1"
 
 [[package]]
-name = "snake-dev"
+name = "octo-dev"
 version = "0.0.1"
 dependencies = [
- "snake-compiler",
+ "octo-compiler",
 ]
 
 [[package]]
-name = "snake-runtime"
+name = "octo-runtime"
 version = "0.0.1"

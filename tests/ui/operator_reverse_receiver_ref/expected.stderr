@@ -1,3 +1,3 @@
 error[E0004]: parameter `self` of `Wrap.op_radd` is a reference; pass a variable
-  --> tests/ui/operator_reverse_receiver_ref/input.snake:8:15
+  --> tests/ui/operator_reverse_receiver_ref/input.octo:8:15
   help: bind the value to a variable and pass it

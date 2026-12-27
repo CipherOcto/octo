@@ -1,27 +1,27 @@
-; ModuleID = 'snake'
-source_filename = "snake"
+; ModuleID = 'octo'
+source_filename = "octo"
 
 target triple = "x86_64-pc-linux-gnu"
 
 %T.Str = type { ptr, i64, i1 }
 %T.S_Gate = type { i1 }
 
-declare void @snake_print(ptr, i64)
-declare void @snake_print_int(i64)
-declare void @snake_print_bool(i8)
-declare ptr @snake_str_concat(ptr, i64, ptr, i64)
-declare i8 @snake_str_eq(ptr, i64, ptr, i64)
-declare ptr @snake_str_clone(ptr, i64)
-declare ptr @snake_alloc(i64)
-declare void @snake_free(ptr)
-declare void @snake_abort(ptr, i64) noreturn
-declare void @snake_runtime_finish()
+declare void @octo_print(ptr, i64)
+declare void @octo_print_int(i64)
+declare void @octo_print_bool(i8)
+declare ptr @octo_str_concat(ptr, i64, ptr, i64)
+declare i8 @octo_str_eq(ptr, i64, ptr, i64)
+declare ptr @octo_str_clone(ptr, i64)
+declare ptr @octo_alloc(i64)
+declare void @octo_free(ptr)
+declare void @octo_abort(ptr, i64) noreturn
+declare void @octo_runtime_finish()
 declare { i64, i1 } @llvm.sadd.with.overflow.i64(i64, i64)
 declare { i64, i1 } @llvm.ssub.with.overflow.i64(i64, i64)
 declare { i64, i1 } @llvm.smul.with.overflow.i64(i64, i64)
 
 
-define i1 @snake_fn_Gate.op_rand(ptr %arg0, i1 %arg1) {
+define i1 @octo_fn_Gate.op_rand(ptr %arg0, i1 %arg1) {
 entry:
   %l0 = alloca ptr
   %l1 = alloca i1
@@ -49,7 +49,7 @@ if_end2:
   %t6 = load i1, ptr %l4
   ret i1 %t6
 }
-define i1 @snake_fn_Gate.op_ror(ptr %arg0, i1 %arg1) {
+define i1 @octo_fn_Gate.op_ror(ptr %arg0, i1 %arg1) {
 entry:
   %l0 = alloca ptr
   %l1 = alloca i1
@@ -77,7 +77,7 @@ if_end5:
   %t13 = load i1, ptr %l4
   ret i1 %t13
 }
-define void @snake_fn_main() {
+define void @octo_fn_main() {
 entry:
   %l0 = alloca %T.S_Gate
   %l1 = alloca %T.S_Gate
@@ -95,7 +95,7 @@ entry:
   br i1 %t16, label %if_then6, label %if_else7
 if_then6:
   %t17 = load i1, ptr %l3
-  %t18 = call i1 @snake_fn_Gate.op_rand(ptr %l0, i1 %t17)
+  %t18 = call i1 @octo_fn_Gate.op_rand(ptr %l0, i1 %t17)
   store i1 %t18, ptr %l2
   br label %if_end8
 if_else7:
@@ -103,7 +103,7 @@ if_else7:
 if_end8:
   %t19 = load i1, ptr %l2
   %t20 = zext i1 %t19 to i8
-  call void @snake_print_bool(i8 %t20)
+  call void @octo_print_bool(i8 %t20)
   store i1 true, ptr %l4
   store i1 false, ptr %l5
   %t21 = load i1, ptr %l5
@@ -112,19 +112,19 @@ if_then9:
   br label %if_end11
 if_else10:
   %t22 = load i1, ptr %l5
-  %t23 = call i1 @snake_fn_Gate.op_ror(ptr %l0, i1 %t22)
+  %t23 = call i1 @octo_fn_Gate.op_ror(ptr %l0, i1 %t22)
   store i1 %t23, ptr %l4
   br label %if_end11
 if_end11:
   %t24 = load i1, ptr %l4
   %t25 = zext i1 %t24 to i8
-  call void @snake_print_bool(i8 %t25)
+  call void @octo_print_bool(i8 %t25)
   ret void
 }
 
 define i32 @main() {
 entry:
-  call void @snake_fn_main()
-  call void @snake_runtime_finish()
+  call void @octo_fn_main()
+  call void @octo_runtime_finish()
   ret i32 0
 }

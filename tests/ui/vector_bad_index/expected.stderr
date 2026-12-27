@@ -1,9 +1,9 @@
 error[E0004]: lane index must be Int, found `Bool`
-  --> tests/ui/vector_bad_index/input.snake:3:11
+  --> tests/ui/vector_bad_index/input.octo:3:11
   help: use an Int lane index
 error[E0004]: indexing requires a list variable, field, or list element
-  --> tests/ui/vector_bad_index/input.snake:4:9
+  --> tests/ui/vector_bad_index/input.octo:4:9
   help: bind the value to a variable first
 error[E0004]: cannot index value of type `Int`; only List[T] and Vector[T, N] support indexing
-  --> tests/ui/vector_bad_index/input.snake:5:10
+  --> tests/ui/vector_bad_index/input.octo:5:10
   help: index a `List[T]` or `Vector[T, N]` value

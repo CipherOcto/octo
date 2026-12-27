@@ -1,1 +1,1 @@
-tests/run/vector_trap_lane/input.snake:4:13: runtime error: vector lane index out of bounds
+tests/run/vector_trap_lane/input.octo:4:13: runtime error: vector lane index out of bounds

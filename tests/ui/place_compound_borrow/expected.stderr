@@ -1,6 +1,6 @@
 error[E0006]: cannot move a value out of a field
-  --> tests/ui/place_compound_borrow/input.snake:23:7
+  --> tests/ui/place_compound_borrow/input.octo:23:7
   help: call `.clone()` on the field instead
 error[E0006]: use of moved value `o`
-  --> tests/ui/place_compound_borrow/input.snake:29:5
+  --> tests/ui/place_compound_borrow/input.octo:29:5
   help: clone it before moving: `o.clone()`, or pass it by reference with `ref`

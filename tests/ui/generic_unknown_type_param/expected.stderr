@@ -1,6 +1,6 @@
 error[E0004]: unknown type `U`
-  --> tests/ui/generic_unknown_type_param/input.snake:1:10
+  --> tests/ui/generic_unknown_type_param/input.octo:1:10
   help: expected `Int`, `Bool`, `Str`, `None`, `List[T]`, `Option[T]`, `Result[T, E]`, a struct, or an enum
 error[E0004]: unknown type `U`
-  --> tests/ui/generic_unknown_type_param/input.snake:1:16
+  --> tests/ui/generic_unknown_type_param/input.octo:1:16
   help: expected `Int`, `Bool`, `Str`, `None`, `List[T]`, `Option[T]`, `Result[T, E]`, a struct, or an enum

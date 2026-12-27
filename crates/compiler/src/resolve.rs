@@ -1197,7 +1197,7 @@ pub fn resolve_modules(
                             function.name
                         ),
                     )
-                    .with_hint("rename the snake function so generated Rust code is valid"),
+                    .with_hint("rename the octo function so generated Rust code is valid"),
                 );
                 accepted = false;
             }
@@ -1212,13 +1212,13 @@ pub fn resolve_modules(
                         .with_hint("export a separate function and call it from the Rust host"),
                 );
                 accepted = false;
-            } else if function.name.starts_with("snake_") {
+            } else if function.name.starts_with("octo_") {
                 diags.push(
                     Diagnostic::new(
                         Code::Extern,
                         function.name_span,
                         format!(
-                            "export symbol `{}` uses the reserved `snake_` prefix",
+                            "export symbol `{}` uses the reserved `octo_` prefix",
                             function.name
                         ),
                     )
@@ -1277,16 +1277,16 @@ pub fn resolve_modules(
                     function.name_span,
                     "`main` cannot be declared extern",
                 )
-                .with_hint("keep `def main():` in snake and call extern functions from it"),
+                .with_hint("keep `def main():` in octo and call extern functions from it"),
             );
             accepted = false;
-        } else if function.name.starts_with("snake_") {
+        } else if function.name.starts_with("octo_") {
             diags.push(
                 Diagnostic::new(
                     Code::Extern,
                     function.name_span,
                     format!(
-                        "extern symbol `{}` uses the reserved `snake_` prefix",
+                        "extern symbol `{}` uses the reserved `octo_` prefix",
                         function.name
                     ),
                 )
@@ -1916,7 +1916,7 @@ pub fn resolve_modules(
     }
 
     // Extern signatures use the same type resolution, but only ABI-safe value
-    // types are accepted. The C ABI symbol name is the snake declaration name.
+    // types are accepted. The C ABI symbol name is the octo declaration name.
     let mut extern_sigs: Vec<ExternSig> = Vec::with_capacity(extern_decls.len());
     let mut extern_by_name: HashMap<String, ExternId> = HashMap::new();
     for (index, &(block, function, module_idx)) in extern_decls.iter().enumerate() {
@@ -2167,11 +2167,11 @@ pub fn resolve_modules(
         .iter()
         .map(|(function, module_idx)| {
             if *module_idx == entry_module {
-                format!("snake_fn_{}", function.name)
+                format!("octo_fn_{}", function.name)
             } else {
                 let module_name = module_names[*module_idx];
                 format!(
-                    "snake_fn_m{}_{}_{}",
+                    "octo_fn_m{}_{}_{}",
                     module_name.len(),
                     module_name,
                     function.name
@@ -2335,7 +2335,7 @@ pub fn resolve_modules(
 
     let main_id = if synthetic_main {
         let id = hir_functions.len() as FunctionId;
-        let symbol = "snake_fn_main".to_string();
+        let symbol = "octo_fn_main".to_string();
         check_symbol_collision(
             &mut seen_symbols,
             &symbol,
@@ -2409,10 +2409,10 @@ pub fn resolve_modules(
             .unwrap_or_default();
         let locals = ctx.locals;
         let function_id = hir_functions.len() as FunctionId;
-        let symbol = format!("snake_fn___snake_test_{index}");
+        let symbol = format!("octo_fn___octo_test_{index}");
         check_symbol_collision(&mut seen_symbols, &symbol, test.name_span, &mut diags);
         hir_functions.push(hir::Function {
-            name: format!("__snake_test_{index}"),
+            name: format!("__octo_test_{index}"),
             module: entry_module_name.clone(),
             visible: false,
             symbol,
@@ -8242,7 +8242,7 @@ impl<'a> FnCtx<'a> {
                                     Code::Type,
                                     *span,
                                     format!(
-                                        "`parallel_map` worker `{name}` must be a snake function, not an extern"
+                                        "`parallel_map` worker `{name}` must be an octo function, not an extern"
                                     ),
                                 )
                                 .with_hint(
@@ -10244,17 +10244,14 @@ mod tests {
                 imports: Vec::new(),
             },
         ];
-        resolve_modules(
-            &modules,
-            &["app.snake".to_string(), "util.snake".to_string()],
-        )
+        resolve_modules(&modules, &["app.octo".to_string(), "util.octo".to_string()])
     }
 
     fn resolve_graph(
         modules: &[(&str, bool, &str, &[(&str, bool)])],
     ) -> Result<hir::Program, Vec<Diagnostic>> {
         let sources: Vec<String> = (0..modules.len())
-            .map(|index| format!("m{index}.snake"))
+            .map(|index| format!("m{index}.octo"))
             .collect();
         let inputs: Vec<ModuleInput> = modules
             .iter()
@@ -10299,15 +10296,15 @@ def secret() -> Int:
     return 99
 "#;
         let mid = r#"module mid
-pub import "base.snake"
+pub import "base.octo"
 pub def own(x: Int) -> Int:
     return x + LIMIT
 "#;
         let top = r#"module top
-pub import "mid.snake"
+pub import "mid.octo"
 "#;
         let app = r#"module app
-import "top.snake"
+import "top.octo"
 def main():
     b = make(2)
     print(b.total())
@@ -10343,7 +10340,7 @@ def main():
         ));
 
         let private_app = r#"module app
-import "top.snake"
+import "top.octo"
 def main():
     print(secret())
 "#;
@@ -10360,7 +10357,7 @@ def main():
         );
 
         let conflict = r#"module mid
-pub import "base.snake"
+pub import "base.octo"
 pub def LIMIT(x: Int) -> Int:
     return x
 "#;
@@ -10368,7 +10365,7 @@ pub def LIMIT(x: Int) -> Int:
             (
                 "app",
                 true,
-                "module app\nimport \"mid.snake\"\ndef main():\n    print(0)\n",
+                "module app\nimport \"mid.octo\"\ndef main():\n    print(0)\n",
                 &[("mid", false)][..],
             ),
             ("mid", false, conflict, &[("base", true)][..]),
@@ -10407,7 +10404,7 @@ pub def Box.get[T](self: ref Box[T]) -> T:
     return self.value.clone()
 "#;
         let ok_app = r#"module app
-import "base.snake"
+import "base.octo"
 def main():
     p = Point(1, 2)
     print(p.x + p.y)
@@ -10424,7 +10421,7 @@ def main():
         resolve_graph(&modules).expect("public fields and private-field methods compile");
 
         let private_access = r#"module app
-import "base.snake"
+import "base.octo"
 def main():
     b = make(3)
     print(b.hidden)
@@ -10442,7 +10439,7 @@ def main():
         }));
 
         let private_construct = r#"module app
-import "base.snake"
+import "base.octo"
 def main():
     b = Locked(1, 2)
     print(b.x)
@@ -10457,7 +10454,7 @@ def main():
             && diag.message.contains("field `hidden` is private")));
 
         let generic_private = r#"module app
-import "base.snake"
+import "base.octo"
 def main():
     g = Box(1)
     print(g.value)
@@ -10501,7 +10498,7 @@ def secret() -> Int:
     return 1
 "#;
         let app = r#"module app
-import "util.snake" as u
+import "util.octo" as u
 
 def main():
     p = u.Pair(1, 2)
@@ -10526,7 +10523,7 @@ def main():
         assert!(hir.functions.iter().any(|f| f.name == "Pair.make"));
 
         let shadow =
-            "module app\nimport \"util.snake\" as u\n\ndef main():\n    u = 3\n    print(u)\n";
+            "module app\nimport \"util.octo\" as u\n\ndef main():\n    u = 3\n    print(u)\n";
         resolve_alias_modules(shadow, util, "u").expect("local shadows module alias");
     }
 
@@ -10549,23 +10546,23 @@ def secret() -> Int:
 "#;
         let cases = [
             (
-                "module app\nimport \"util.snake\" as u\n\ndef main():\n    print(u.secret())\n",
+                "module app\nimport \"util.octo\" as u\n\ndef main():\n    print(u.secret())\n",
                 "private",
             ),
             (
-                "module app\nimport \"util.snake\" as u\n\ndef main():\n    print(u.nope)\n",
+                "module app\nimport \"util.octo\" as u\n\ndef main():\n    print(u.nope)\n",
                 "has no member",
             ),
             (
-                "module app\nimport \"util.snake\" as u\n\ndef main():\n    x = u\n    print(x)\n",
+                "module app\nimport \"util.octo\" as u\n\ndef main():\n    x = u\n    print(x)\n",
                 "is not a value",
             ),
             (
-                "module app\nimport \"util.snake\" as u\n\ndef main():\n    print(u.Color(1))\n",
+                "module app\nimport \"util.octo\" as u\n\ndef main():\n    print(u.Color(1))\n",
                 "must be constructed through a variant",
             ),
             (
-                "module app\nimport \"util.snake\" as u\nconst u: Int = 1\n\ndef main():\n    print(u.BASE)\n",
+                "module app\nimport \"util.octo\" as u\nconst u: Int = 1\n\ndef main():\n    print(u.BASE)\n",
                 "conflicts with another declaration",
             ),
         ];
@@ -10877,7 +10874,7 @@ def secret() -> Int:
             (
                 "extern \"C\":\n    def ext(i: Int) -> Int\ndef main():\n    xs: List[Int] = parallel_map(ext, 1)\n",
                 Code::Type,
-                "must be a snake function, not an extern",
+                "must be an octo function, not an extern",
             ),
             (
                 "def work(i: Int) -> Int:\n    return i\ndef main():\n    work = 1\n    xs: List[Int] = parallel_map(work, 1)\n",
@@ -11017,7 +11014,7 @@ def secret() -> Int:
         assert_eq!(hir.tests[0].name, "inc works");
         assert_eq!(
             hir.functions[hir.tests[0].function as usize].name,
-            "__snake_test_0"
+            "__octo_test_0"
         );
     }
 
@@ -11088,12 +11085,12 @@ def secret() -> Int:
                 .any(|d| d.code == Code::Extern && d.message.contains("`main` cannot be exported"))
         );
         let diags =
-            resolve_str("export \"C\" def snake_add(a: Int, b: Int) -> Int:\n    return a + b\n")
+            resolve_str("export \"C\" def octo_add(a: Int, b: Int) -> Int:\n    return a + b\n")
                 .unwrap_err();
         assert!(
             diags
                 .iter()
-                .any(|d| d.code == Code::Extern && d.message.contains("reserved `snake_` prefix"))
+                .any(|d| d.code == Code::Extern && d.message.contains("reserved `octo_` prefix"))
         );
         let diags = resolve_str(
             "struct Box:\n    v: Int\n\nexport \"C\" def bad(x: ref Int) -> List[Box]:\n    return [Box(1)]\n",
@@ -12254,7 +12251,7 @@ def secret() -> Int:
             .unzip();
         assert!(names.0.contains(&"Box.op_irmul[Int]"), "names: {names:?}");
         assert!(
-            names.1.contains(&"snake_fn_Box.op_irmul__I"),
+            names.1.contains(&"octo_fn_Box.op_irmul__I"),
             "symbols: {names:?}"
         );
 
@@ -12388,7 +12385,7 @@ def secret() -> Int:
             .unzip();
         assert!(names.0.contains(&"Ctr.op_iadd[Int]"), "names: {names:?}");
         assert!(
-            names.1.contains(&"snake_fn_Ctr.op_iadd__I"),
+            names.1.contains(&"octo_fn_Ctr.op_iadd__I"),
             "symbols: {names:?}"
         );
 
@@ -12404,7 +12401,7 @@ def secret() -> Int:
             .unzip();
         assert!(names.0.contains(&"GAdd.op_add[Bool]"), "names: {names:?}");
         assert!(
-            names.1.contains(&"snake_fn_GAdd.op_add__B"),
+            names.1.contains(&"octo_fn_GAdd.op_add__B"),
             "symbols: {names:?}"
         );
 
@@ -12420,7 +12417,7 @@ def secret() -> Int:
             .unzip();
         assert!(names.0.contains(&"Box.op_irmul[Int]"), "names: {names:?}");
         assert!(
-            names.1.contains(&"snake_fn_Box.op_irmul__I"),
+            names.1.contains(&"octo_fn_Box.op_irmul__I"),
             "symbols: {names:?}"
         );
 
@@ -13164,11 +13161,11 @@ def secret() -> Int:
         assert!(names.0.contains(&"first[Int]"));
         assert!(names.0.contains(&"first[Point]"));
         assert!(names.0.contains(&"nothing[Int]"));
-        assert!(names.1.contains(&"snake_fn_id__I"));
-        assert!(names.1.contains(&"snake_fn_id__B"));
-        assert!(names.1.contains(&"snake_fn_pair__I__I"));
-        assert!(names.1.contains(&"snake_fn_first__S5_Point"));
-        assert!(names.1.contains(&"snake_fn_nothing__I"));
+        assert!(names.1.contains(&"octo_fn_id__I"));
+        assert!(names.1.contains(&"octo_fn_id__B"));
+        assert!(names.1.contains(&"octo_fn_pair__I__I"));
+        assert!(names.1.contains(&"octo_fn_first__S5_Point"));
+        assert!(names.1.contains(&"octo_fn_nothing__I"));
         assert_eq!(
             hir.main,
             names.0.iter().position(|n| *n == "main").unwrap() as u32
@@ -13202,13 +13199,13 @@ def secret() -> Int:
             );
         }
         for expected in [
-            "snake_fn_Box.get__I",
-            "snake_fn_Box.get__B",
-            "snake_fn_Box.choose__S",
-            "snake_fn_Box.make__I",
-            "snake_fn_Box.empty__I",
-            "snake_fn_Box.passthrough__I",
-            "snake_fn_Crate.value__I",
+            "octo_fn_Box.get__I",
+            "octo_fn_Box.get__B",
+            "octo_fn_Box.choose__S",
+            "octo_fn_Box.make__I",
+            "octo_fn_Box.empty__I",
+            "octo_fn_Box.passthrough__I",
+            "octo_fn_Crate.value__I",
         ] {
             assert!(
                 names.1.contains(&expected),
@@ -13279,15 +13276,15 @@ def secret() -> Int:
             );
         }
         for expected in [
-            "snake_fn_Box.op_add__I",
-            "snake_fn_Box.op_eq__I",
-            "snake_fn_Box.op_neg__I",
-            "snake_fn_Box.op_iadd__I",
-            "snake_fn_Box.op_radd__I",
-            "snake_fn_Gate.op_rand__I",
-            "snake_fn_Acc.op_add__B",
-            "snake_fn_Acc.op_add__S",
-            "snake_fn_twice__S",
+            "octo_fn_Box.op_add__I",
+            "octo_fn_Box.op_eq__I",
+            "octo_fn_Box.op_neg__I",
+            "octo_fn_Box.op_iadd__I",
+            "octo_fn_Box.op_radd__I",
+            "octo_fn_Gate.op_rand__I",
+            "octo_fn_Acc.op_add__B",
+            "octo_fn_Acc.op_add__S",
+            "octo_fn_twice__S",
         ] {
             assert!(
                 names.1.contains(&expected),
@@ -13383,19 +13380,19 @@ def secret() -> Int:
             );
         }
         for expected in [
-            "snake_fn_Bag.op_index_get",
-            "snake_fn_Bag.op_index_set",
-            "snake_fn_Box.op_index_get__I",
-            "snake_fn_Box.op_index_get__S",
-            "snake_fn_Box.op_index_set__I",
-            "snake_fn_first__I",
-            "snake_fn_first__S",
-            "snake_fn_Dict.op_index_get",
-            "snake_fn_Dict.op_index_set",
-            "snake_fn_Echo.op_index_get__B",
-            "snake_fn_Echo.op_index_get__S",
-            "snake_fn_Echo.op_index_set__B",
-            "snake_fn_Store.op_index_get",
+            "octo_fn_Bag.op_index_get",
+            "octo_fn_Bag.op_index_set",
+            "octo_fn_Box.op_index_get__I",
+            "octo_fn_Box.op_index_get__S",
+            "octo_fn_Box.op_index_set__I",
+            "octo_fn_first__I",
+            "octo_fn_first__S",
+            "octo_fn_Dict.op_index_get",
+            "octo_fn_Dict.op_index_set",
+            "octo_fn_Echo.op_index_get__B",
+            "octo_fn_Echo.op_index_get__S",
+            "octo_fn_Echo.op_index_set__B",
+            "octo_fn_Store.op_index_get",
         ] {
             assert!(
                 names.1.contains(&expected),
@@ -13641,7 +13638,7 @@ def secret() -> Int:
     #[test]
     fn resolves_compile_time_constants_and_inlines_literals() {
         let hir = resolve_str(
-            "pub const BASE: Int = 2\nconst TOTAL: Int = BASE * 3 + 1\nconst FLAG: Bool = TOTAL == 7 and not False\nconst LABEL: Str = \"sn\" + \"ake\"\nconst SAFE: Bool = False and (1 / 0 == 0)\nconst GUARD: Bool = True or (1 / 0 == 0)\ndef main():\n    print(TOTAL)\n    print(FLAG)\n    print(LABEL)\n    print(SAFE)\n    print(GUARD)\n",
+            "pub const BASE: Int = 2\nconst TOTAL: Int = BASE * 3 + 1\nconst FLAG: Bool = TOTAL == 7 and not False\nconst LABEL: Str = \"oc\" + \"to\"\nconst SAFE: Bool = False and (1 / 0 == 0)\nconst GUARD: Bool = True or (1 / 0 == 0)\ndef main():\n    print(TOTAL)\n    print(FLAG)\n    print(LABEL)\n    print(SAFE)\n    print(GUARD)\n",
         )
         .unwrap();
         let values: Vec<&hir::ConstValue> = hir.constants.iter().map(|c| &c.value).collect();
@@ -13651,7 +13648,7 @@ def secret() -> Int:
                 &hir::ConstValue::Int(2),
                 &hir::ConstValue::Int(7),
                 &hir::ConstValue::Bool(true),
-                &hir::ConstValue::Str("snake".to_string()),
+                &hir::ConstValue::Str("octo".to_string()),
                 &hir::ConstValue::Bool(false),
                 &hir::ConstValue::Bool(true),
             ]
@@ -13678,7 +13675,7 @@ def secret() -> Int:
             vec![
                 hir::ExprKind::Int(7),
                 hir::ExprKind::Bool(true),
-                hir::ExprKind::Str("snake".to_string()),
+                hir::ExprKind::Str("octo".to_string()),
                 hir::ExprKind::Bool(false),
                 hir::ExprKind::Bool(true),
             ]
@@ -13850,11 +13847,11 @@ def secret() -> Int:
             );
         }
         for expected in [
-            "snake_fn_Box.get__I",
-            "snake_fn_Box.get__S",
-            "snake_fn_make_pair__I",
-            "snake_fn_maybe_or__I",
-            "snake_fn_maybe_or__S",
+            "octo_fn_Box.get__I",
+            "octo_fn_Box.get__S",
+            "octo_fn_make_pair__I",
+            "octo_fn_maybe_or__I",
+            "octo_fn_maybe_or__S",
         ] {
             assert!(
                 functions.iter().any(|(_, symbol)| *symbol == expected),

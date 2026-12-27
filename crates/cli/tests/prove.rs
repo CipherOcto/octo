@@ -1,6 +1,6 @@
-//! M3 proof-lite golden tests (`snake prove <file>`).
+//! M3 proof-lite golden tests (`octo prove <file>`).
 //!
-//! Each `tests/prove/<name>/` contains `input.snake`, `expected.stdout`, and
+//! Each `tests/prove/<name>/` contains `input.octo`, `expected.stdout`, and
 //! `expected.exit`. The command must write nothing to stderr.
 
 use std::fs;
@@ -14,10 +14,10 @@ fn repo_root() -> PathBuf {
         .expect("repo root exists")
 }
 
-fn snake() -> Command {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_snake"));
+fn octo() -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_octo"));
     command.current_dir(repo_root());
-    command.env_remove("SNAKE_RUNTIME");
+    command.env_remove("OCTO_RUNTIME");
     command
 }
 
@@ -44,11 +44,11 @@ fn prove_suite_matches_expected_verdicts() {
     let root = repo_root();
     for name in case_names() {
         let dir = root.join("tests/prove").join(&name);
-        let relative = format!("tests/prove/{name}/input.snake");
-        let output = snake()
+        let relative = format!("tests/prove/{name}/input.octo");
+        let output = octo()
             .args(["prove", &relative])
             .output()
-            .expect("snake prove starts");
+            .expect("octo prove starts");
 
         let expected_stdout = fs::read_to_string(dir.join("expected.stdout")).unwrap_or_default();
         let expected_exit: i32 = fs::read_to_string(dir.join("expected.exit"))

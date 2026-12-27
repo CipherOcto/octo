@@ -1,5 +1,0 @@
-module mid
-pub import "base.snake"
-
-pub def doubled(x: Int) -> Int:
-    return x * 2

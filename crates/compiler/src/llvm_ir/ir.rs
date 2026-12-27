@@ -1,7 +1,7 @@
 //! Typed textual LLVM IR model and printer (D108).
 //!
 //! Lowering builds `Module` values from structured MIR and prints them with
-//! `Module::print`. The model only covers the textual IR surface Snake emits;
+//! `Module::print`. The model only covers the textual IR surface Octo emits;
 //! it is deliberately not an LLVM parser or a C-API wrapper.
 
 use std::fmt::{self, Write as _};
@@ -1354,8 +1354,8 @@ pub struct Module {
     pub types: Vec<NamedType>,
     pub runtime_declarations: Vec<Declaration>,
     pub extern_declarations: Vec<Declaration>,
-    /// Cross-module snake function declarations (separate compilation, D110).
-    pub snake_declarations: Vec<Declaration>,
+    /// Cross-module octo function declarations (separate compilation, D110).
+    pub octo_declarations: Vec<Declaration>,
     pub string_globals: Vec<Global>,
     pub trap_globals: Vec<Global>,
     pub used_global: Option<Global>,
@@ -1367,13 +1367,13 @@ pub struct Module {
 impl Module {
     pub fn new(target_triple: impl Into<String>) -> Self {
         Module {
-            id: "snake".to_string(),
-            source_filename: "snake".to_string(),
+            id: "octo".to_string(),
+            source_filename: "octo".to_string(),
             target_triple: target_triple.into(),
             types: Vec::new(),
             runtime_declarations: Vec::new(),
             extern_declarations: Vec::new(),
-            snake_declarations: Vec::new(),
+            octo_declarations: Vec::new(),
             string_globals: Vec::new(),
             trap_globals: Vec::new(),
             used_global: None,
@@ -1401,9 +1401,9 @@ impl Module {
                 let _ = write!(out, "{declaration}");
             }
         }
-        if !self.snake_declarations.is_empty() {
+        if !self.octo_declarations.is_empty() {
             out.push('\n');
-            for declaration in &self.snake_declarations {
+            for declaration in &self.octo_declarations {
                 let _ = write!(out, "{declaration}");
             }
         }
@@ -1445,7 +1445,7 @@ mod tests {
 
     fn runtime_print_declaration() -> Declaration {
         Declaration::new(
-            "@snake_print",
+            "@octo_print",
             RetType::plain(Type::Void),
             vec![Param::unnamed(Type::Ptr), Param::unnamed(Type::I64)],
         )
@@ -1483,14 +1483,14 @@ mod tests {
         let abort = Declaration {
             attrs: vec![FunctionAttr::NoReturn],
             ..Declaration::new(
-                "@snake_abort",
+                "@octo_abort",
                 RetType::plain(Type::Void),
                 vec![Param::unnamed(Type::Ptr), Param::unnamed(Type::I64)],
             )
         };
         assert_eq!(
             abort.to_string(),
-            "declare void @snake_abort(ptr, i64) noreturn\n"
+            "declare void @octo_abort(ptr, i64) noreturn\n"
         );
 
         let byval = Declaration::new(
@@ -1639,7 +1639,7 @@ mod tests {
 
     #[test]
     fn prints_instructions_and_functions() {
-        let mut function = Function::new("@snake_fn_main", RetType::plain(Type::Void));
+        let mut function = Function::new("@octo_fn_main", RetType::plain(Type::Void));
         let mut entry = Block::new("entry");
         entry.instructions.push(Instruction::load(
             "%t0",
@@ -1661,7 +1661,7 @@ mod tests {
         entry.instructions.push(Instruction::call(
             None,
             RetType::plain(Type::Void),
-            "@snake_print",
+            "@octo_print",
             vec![
                 CallArg::new(Type::Ptr, "%t1"),
                 CallArg::new(Type::I64, "%t2"),
@@ -1670,7 +1670,7 @@ mod tests {
         entry.instructions.push(Instruction::ret(Type::Void, None));
         function.blocks.push(entry);
 
-        let expected = "define void @snake_fn_main() {\nentry:\n  %t0 = load %T.Str, ptr @.str.val.0\n  %t1 = extractvalue %T.Str %t0, 0\n  %t2 = extractvalue %T.Str %t0, 1\n  call void @snake_print(ptr %t1, i64 %t2)\n  ret void\n}\n";
+        let expected = "define void @octo_fn_main() {\nentry:\n  %t0 = load %T.Str, ptr @.str.val.0\n  %t1 = extractvalue %T.Str %t0, 0\n  %t2 = extractvalue %T.Str %t0, 1\n  call void @octo_print(ptr %t1, i64 %t2)\n  ret void\n}\n";
         assert_eq!(function.to_string(), expected);
     }
 
@@ -1695,7 +1695,7 @@ mod tests {
         entry.instructions.push(Instruction::call(
             None,
             RetType::plain(Type::Void),
-            "@snake_fn_main",
+            "@octo_fn_main",
             vec![],
         ));
         entry
@@ -1705,8 +1705,8 @@ mod tests {
         module.main = Some(main);
         let printed = module.print();
         assert!(printed.starts_with(
-            "; ModuleID = 'snake'\nsource_filename = \"snake\"\n\ntarget triple = \"x86_64-pc-linux-gnu\"\n\n%T.Str = type { ptr, i64, i1 }\n\ndeclare void @snake_print(ptr, i64)\n\n@.str.0 = private unnamed_addr constant [0 x i8] zeroinitializer, align 1\n\n\n\ndefine i64 @main() {\n"
+            "; ModuleID = 'octo'\nsource_filename = \"octo\"\n\ntarget triple = \"x86_64-pc-linux-gnu\"\n\n%T.Str = type { ptr, i64, i1 }\n\ndeclare void @octo_print(ptr, i64)\n\n@.str.0 = private unnamed_addr constant [0 x i8] zeroinitializer, align 1\n\n\n\ndefine i64 @main() {\n"
         ));
-        assert!(printed.ends_with("entry:\n  call void @snake_fn_main()\n  ret i64 0\n}\n"));
+        assert!(printed.ends_with("entry:\n  call void @octo_fn_main()\n  ret i64 0\n}\n"));
     }
 }

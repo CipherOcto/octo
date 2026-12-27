@@ -1,3 +1,3 @@
 error[E0010]: constant expression overflows Int in `+`
-  --> tests/ui/const_overflow/input.snake:1:36
+  --> tests/ui/const_overflow/input.octo:1:36
   help: constant arithmetic is checked at compile time and uses 64-bit signed Int

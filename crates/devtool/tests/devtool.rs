@@ -1,4 +1,4 @@
-//! Integration tests for the `snake-dev` repository tool (D105).
+//! Integration tests for the `octo-dev` repository tool (D105).
 
 use std::path::PathBuf;
 use std::process::{Command, Output};
@@ -11,7 +11,7 @@ fn repo_root() -> PathBuf {
 }
 
 fn dev() -> Command {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_snake-dev"));
+    let mut command = Command::new(env!("CARGO_BIN_EXE_octo-dev"));
     command.current_dir(repo_root());
     command
 }
@@ -93,12 +93,12 @@ fn snapshots_are_fresh() {
 #[test]
 fn outline_prints_declarations_and_signatures() {
     let output = dev()
-        .args(["outline", "tests/ui/ir_const/input.snake"])
+        .args(["outline", "tests/ui/ir_const/input.octo"])
         .output()
         .expect("outline starts");
     assert_success_no_stderr(&output, "outline");
     let expected = "\
-file: tests/ui/ir_const/input.snake
+file: tests/ui/ir_const/input.octo
 module: <implicit>
 constants:
   const BASE: Int = 6
@@ -111,12 +111,12 @@ functions:
     assert_eq!(String::from_utf8_lossy(&output.stdout), expected);
 
     let output = dev()
-        .args(["outline", "tests/ui/ir_generic_adts/input.snake"])
+        .args(["outline", "tests/ui/ir_generic_adts/input.octo"])
         .output()
         .expect("outline starts");
     assert_success_no_stderr(&output, "outline");
     let expected = "\
-file: tests/ui/ir_generic_adts/input.snake
+file: tests/ui/ir_generic_adts/input.octo
 module: <implicit>
 structs:
   struct Box[T]:
@@ -137,42 +137,42 @@ functions:
     assert_eq!(String::from_utf8_lossy(&output.stdout), expected);
 
     let output = dev()
-        .args(["outline", "tests/run/module_alias_access/input.snake"])
+        .args(["outline", "tests/run/module_alias_access/input.octo"])
         .output()
         .expect("outline starts");
     assert_success_no_stderr(&output, "outline");
     let expected = "\
-file: tests/run/module_alias_access/input.snake
+file: tests/run/module_alias_access/input.octo
 module: app
 imports:
-  \"lib/util.snake\" as util
+  \"lib/util.octo\" as util
 functions:
   def main()
 ";
     assert_eq!(String::from_utf8_lossy(&output.stdout), expected);
 
     let output = dev()
-        .args(["outline", "tests/run/module_reexport/lib/mid.snake"])
+        .args(["outline", "tests/run/module_reexport/lib/mid.octo"])
         .output()
         .expect("outline starts");
     assert_success_no_stderr(&output, "outline");
     let expected = "\
-file: tests/run/module_reexport/lib/mid.snake
+file: tests/run/module_reexport/lib/mid.octo
 module: mid
 imports:
-  pub \"base.snake\"
+  pub \"base.octo\"
 functions:
   pub def doubled(x: Int) -> Int
 ";
     assert_eq!(String::from_utf8_lossy(&output.stdout), expected);
 
     let output = dev()
-        .args(["outline", "tests/run/generic_modules/lib/util.snake"])
+        .args(["outline", "tests/run/generic_modules/lib/util.octo"])
         .output()
         .expect("outline starts");
     assert_success_no_stderr(&output, "outline");
     let expected = "\
-file: tests/run/generic_modules/lib/util.snake
+file: tests/run/generic_modules/lib/util.octo
 module: util
 imports:
   prelude
@@ -195,7 +195,7 @@ fn outline_usage_and_errors() {
     assert!(String::from_utf8_lossy(&output.stderr).contains("exactly one source file"));
 
     let output = dev()
-        .args(["outline", "tests/ui/does_not_exist/input.snake"])
+        .args(["outline", "tests/ui/does_not_exist/input.octo"])
         .output()
         .expect("outline starts");
     assert_eq!(output.status.code(), Some(1));
@@ -218,8 +218,8 @@ fn usage_errors_exit_two() {
     let output = dev().arg("--help").output().expect("dev starts");
     assert!(output.status.success());
     let stdout = String::from_utf8_lossy(&output.stdout);
-    assert!(stdout.contains("snake-dev refresh"));
-    assert!(stdout.contains("snake-dev counts"));
-    assert!(stdout.contains("snake-dev audit"));
-    assert!(stdout.contains("snake-dev outline"));
+    assert!(stdout.contains("octo-dev refresh"));
+    assert!(stdout.contains("octo-dev counts"));
+    assert!(stdout.contains("octo-dev audit"));
+    assert!(stdout.contains("octo-dev outline"));
 }

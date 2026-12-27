@@ -92,9 +92,9 @@ pub fn parse_clang_version(output: &str) -> Option<LlvmVersion> {
 pub fn check_supported(version: LlvmVersion) -> Result<(), String> {
     if version < SUPPORTED_LOWER_BOUND || version >= SUPPORTED_UPPER_BOUND_EXCLUSIVE {
         return Err(format!(
-            "unsupported Clang/LLVM version {version}; snake supports {SUPPORTED_LOWER_BOUND} \
+            "unsupported Clang/LLVM version {version}; octo supports {SUPPORTED_LOWER_BOUND} \
              up to {SUPPORTED_UPPER_BOUND_EXCLUSIVE} (exclusive). Use clang-19 through clang-23 \
-             via SNAKE_CLANG, or update the LLVM feature gate with tests"
+             via OCTO_CLANG, or update the LLVM feature gate with tests"
         ));
     }
     Ok(())

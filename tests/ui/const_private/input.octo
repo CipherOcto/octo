@@ -1,0 +1,5 @@
+module app
+import "lib.octo"
+
+def main():
+    print(PUBLIC + SECRET)

@@ -1,3 +1,3 @@
 error[E0004]: argument of `same` must be `Int`, found `Bool`
-  --> tests/ui/generic_argument_conflict/input.snake:5:19
+  --> tests/ui/generic_argument_conflict/input.octo:5:19
   help: no implicit conversions

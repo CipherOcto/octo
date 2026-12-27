@@ -7,7 +7,7 @@
 //! interpreted failures match exactly.
 //!
 //! Native execution is authoritative. The interpreter exists for `--trace`
-//! (the `snake trace` subcommand) and differential oracle tests. It does not
+//! (the `octo trace` subcommand) and differential oracle tests. It does not
 //! reproduce the native runtime's allocation-leak check; ownership correctness
 //! is validated by the native leak test instead.
 
@@ -1368,7 +1368,7 @@ impl<'a> Interpreter<'a> {
                             let _ = self.read_local(env, *local);
                         }
                         CallArg::PlaceRef { .. } => {
-                            unreachable!("place-ref call args only target snake functions")
+                            unreachable!("place-ref call args only target octo functions")
                         }
                     }
                 }
@@ -1387,7 +1387,7 @@ impl<'a> Interpreter<'a> {
                         CallArg::Owned(owned) => self.eval_owned(owned, env),
                         CallArg::Ref { local, .. } => self.read_local(env, *local),
                         CallArg::PlaceRef { .. } => {
-                            unreachable!("place-ref call args only target snake functions")
+                            unreachable!("place-ref call args only target octo functions")
                         }
                     };
                     match &value {
@@ -1417,7 +1417,7 @@ impl<'a> Interpreter<'a> {
                     Some(CallArg::Owned(owned)) => self.eval_owned(owned, env),
                     Some(CallArg::Ref { local, .. }) => self.read_local(env, *local),
                     Some(CallArg::PlaceRef { .. }) => {
-                        unreachable!("place-ref call args only target snake functions")
+                        unreachable!("place-ref call args only target octo functions")
                     }
                     None => Value::None,
                 };

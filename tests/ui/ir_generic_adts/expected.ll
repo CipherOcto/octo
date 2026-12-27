@@ -1,5 +1,5 @@
-; ModuleID = 'snake'
-source_filename = "snake"
+; ModuleID = 'octo'
+source_filename = "octo"
 
 target triple = "x86_64-pc-linux-gnu"
 
@@ -16,16 +16,16 @@ target triple = "x86_64-pc-linux-gnu"
 %T.S_Pair$I$B = type { i64, i1 }
 %T.S_Pair$I$I = type { i64, i64 }
 
-declare void @snake_print(ptr, i64)
-declare void @snake_print_int(i64)
-declare void @snake_print_bool(i8)
-declare ptr @snake_str_concat(ptr, i64, ptr, i64)
-declare i8 @snake_str_eq(ptr, i64, ptr, i64)
-declare ptr @snake_str_clone(ptr, i64)
-declare ptr @snake_alloc(i64)
-declare void @snake_free(ptr)
-declare void @snake_abort(ptr, i64) noreturn
-declare void @snake_runtime_finish()
+declare void @octo_print(ptr, i64)
+declare void @octo_print_int(i64)
+declare void @octo_print_bool(i8)
+declare ptr @octo_str_concat(ptr, i64, ptr, i64)
+declare i8 @octo_str_eq(ptr, i64, ptr, i64)
+declare ptr @octo_str_clone(ptr, i64)
+declare ptr @octo_alloc(i64)
+declare void @octo_free(ptr)
+declare void @octo_abort(ptr, i64) noreturn
+declare void @octo_runtime_finish()
 declare { i64, i1 } @llvm.sadd.with.overflow.i64(i64, i64)
 declare { i64, i1 } @llvm.ssub.with.overflow.i64(i64, i64)
 declare { i64, i1 } @llvm.smul.with.overflow.i64(i64, i64)
@@ -39,30 +39,30 @@ declare { i64, i1 } @llvm.smul.with.overflow.i64(i64, i64)
 @.str.3 = private unnamed_addr constant [2 x i8] c"hi", align 1
 @.str.val.3 = private unnamed_addr constant %T.Str { ptr @.str.3, i64 2, i1 false }, align 8
 
-@.trap.0 = private unnamed_addr constant [82 x i8] c"tests/ui/ir_generic_adts/input.snake:43:22: runtime error: integer overflow in `+`", align 1
+@.trap.0 = private unnamed_addr constant [81 x i8] c"tests/ui/ir_generic_adts/input.octo:43:22: runtime error: integer overflow in `+`", align 1
 
-define void @snake_drop_Str(%T.Str %v) {
+define void @octo_drop_Str(%T.Str %v) {
 entry:
   %h0 = extractvalue %T.Str %v, 2
   br i1 %h0, label %owned0, label %done1
 owned0:
   %h1 = extractvalue %T.Str %v, 0
-  call void @snake_free(ptr %h1)
+  call void @octo_free(ptr %h1)
   br label %done1
 done1:
   ret void
 }
-define %T.Str @snake_clone_Str(%T.Str %v) {
+define %T.Str @octo_clone_Str(%T.Str %v) {
 entry:
   %h0 = extractvalue %T.Str %v, 0
   %h1 = extractvalue %T.Str %v, 1
-  %h2 = call ptr @snake_str_clone(ptr %h0, i64 %h1)
+  %h2 = call ptr @octo_str_clone(ptr %h0, i64 %h1)
   %h3 = insertvalue %T.Str undef, ptr %h2, 0
   %h4 = insertvalue %T.Str %h3, i64 %h1, 1
   %h5 = insertvalue %T.Str %h4, i1 true, 2
   ret %T.Str %h5
 }
-define void @snake_drop_E_Maybe$S(%T.E_Maybe$S %v) {
+define void @octo_drop_E_Maybe$S(%T.E_Maybe$S %v) {
 entry:
   %h0 = extractvalue %T.E_Maybe$S %v, 0
   %h1 = icmp eq i64 %h0, 0
@@ -70,7 +70,7 @@ entry:
 case1:
   %h2 = extractvalue %T.E_Maybe$S %v, 1
   %h3 = extractvalue %T.P_E_Maybe$S_0 %h2, 0
-  call void @snake_drop_Str(%T.Str %h3)
+  call void @octo_drop_Str(%T.Str %h3)
   br label %done0
 next2:
   br label %case3
@@ -80,7 +80,7 @@ case3:
 done0:
   ret void
 }
-define %T.E_Maybe$S @snake_clone_E_Maybe$S(%T.E_Maybe$S %v) {
+define %T.E_Maybe$S @octo_clone_E_Maybe$S(%T.E_Maybe$S %v) {
 entry:
   %h0 = alloca %T.E_Maybe$S
   %h1 = extractvalue %T.E_Maybe$S %v, 0
@@ -89,7 +89,7 @@ entry:
 case1:
   %h3 = extractvalue %T.E_Maybe$S %v, 1
   %h4 = extractvalue %T.P_E_Maybe$S_0 %h3, 0
-  %h5 = call %T.Str @snake_clone_Str(%T.Str %h4)
+  %h5 = call %T.Str @octo_clone_Str(%T.Str %h4)
   %h6 = insertvalue %T.P_E_Maybe$S_0 undef, %T.Str %h5, 0
   %h7 = insertvalue %T.E_Maybe$S undef, i64 0, 0
   %h8 = insertvalue %T.E_Maybe$S %h7, %T.P_E_Maybe$S_0 %h6, 1
@@ -105,21 +105,21 @@ done0:
   %h10 = load %T.E_Maybe$S, ptr %h0
   ret %T.E_Maybe$S %h10
 }
-define void @snake_drop_S_Box$S(%T.S_Box$S %v) {
+define void @octo_drop_S_Box$S(%T.S_Box$S %v) {
 entry:
   %h0 = extractvalue %T.S_Box$S %v, 0
-  call void @snake_drop_Str(%T.Str %h0)
+  call void @octo_drop_Str(%T.Str %h0)
   ret void
 }
-define %T.S_Box$S @snake_clone_S_Box$S(%T.S_Box$S %v) {
+define %T.S_Box$S @octo_clone_S_Box$S(%T.S_Box$S %v) {
 entry:
   %h0 = extractvalue %T.S_Box$S %v, 0
-  %h1 = call %T.Str @snake_clone_Str(%T.Str %h0)
+  %h1 = call %T.Str @octo_clone_Str(%T.Str %h0)
   %h2 = insertvalue %T.S_Box$S undef, %T.Str %h1, 0
   ret %T.S_Box$S %h2
 }
 
-define void @snake_fn_main() {
+define void @octo_fn_main() {
 entry:
   %l0 = alloca %T.S_Box$I
   %l1 = alloca %T.S_Pair$I$B
@@ -177,10 +177,10 @@ entry:
   store %T.S_Box$I %t0, ptr %l8
   %t1 = load %T.S_Box$I, ptr %l8
   store %T.S_Box$I %t1, ptr %l0
-  %t2 = call i64 @snake_fn_Box.get__I(ptr %l0)
+  %t2 = call i64 @octo_fn_Box.get__I(ptr %l0)
   store i64 %t2, ptr %l9
   %t3 = load i64, ptr %l9
-  call void @snake_print_int(i64 %t3)
+  call void @octo_print_int(i64 %t3)
   %t4 = insertvalue %T.S_Pair$I$B undef, i64 1, 0
   %t5 = insertvalue %T.S_Pair$I$B %t4, i1 true, 1
   store %T.S_Pair$I$B %t5, ptr %l10
@@ -190,13 +190,13 @@ entry:
   %t8 = extractvalue %T.S_Pair$I$B %t7, 0
   store i64 %t8, ptr %l11
   %t9 = load i64, ptr %l11
-  call void @snake_print_int(i64 %t9)
+  call void @octo_print_int(i64 %t9)
   %t10 = load %T.S_Pair$I$B, ptr %l1
   %t11 = extractvalue %T.S_Pair$I$B %t10, 1
   store i1 %t11, ptr %l12
   %t12 = load i1, ptr %l12
   %t13 = zext i1 %t12 to i8
-  call void @snake_print_bool(i8 %t13)
+  call void @octo_print_bool(i8 %t13)
   %t14 = insertvalue %T.P_E_Maybe$I_0 undef, i64 7, 0
   %t15 = insertvalue %T.E_Maybe$I undef, i64 0, 0
   %t16 = insertvalue %T.E_Maybe$I %t15, %T.P_E_Maybe$I_0 %t14, 1
@@ -204,19 +204,19 @@ entry:
   %t17 = load %T.E_Maybe$I, ptr %l13
   store %T.E_Maybe$I %t17, ptr %l2
   %t18 = load %T.E_Maybe$I, ptr %l2
-  %t19 = call i64 @snake_fn_keep__I(%T.E_Maybe$I %t18, i64 0)
+  %t19 = call i64 @octo_fn_keep__I(%T.E_Maybe$I %t18, i64 0)
   store i64 %t19, ptr %l14
   %t20 = load i64, ptr %l14
-  call void @snake_print_int(i64 %t20)
+  call void @octo_print_int(i64 %t20)
   %t21 = insertvalue %T.E_Maybe$I undef, i64 1, 0
   store %T.E_Maybe$I %t21, ptr %l15
   %t22 = load %T.E_Maybe$I, ptr %l15
   store %T.E_Maybe$I %t22, ptr %l3
   %t23 = load %T.E_Maybe$I, ptr %l3
-  %t24 = call i64 @snake_fn_keep__I(%T.E_Maybe$I %t23, i64 3)
+  %t24 = call i64 @octo_fn_keep__I(%T.E_Maybe$I %t23, i64 3)
   store i64 %t24, ptr %l16
   %t25 = load i64, ptr %l16
-  call void @snake_print_int(i64 %t25)
+  call void @octo_print_int(i64 %t25)
   %t26 = load %T.Str, ptr @.str.val.0
   %t27 = load %T.Str, ptr @.str.val.1
   %t28 = extractvalue %T.Str %t26, 0
@@ -224,7 +224,7 @@ entry:
   %t30 = extractvalue %T.Str %t27, 0
   %t31 = extractvalue %T.Str %t27, 1
   %t32 = add i64 %t29, %t31
-  %t33 = call ptr @snake_str_concat(ptr %t28, i64 %t29, ptr %t30, i64 %t31)
+  %t33 = call ptr @octo_str_concat(ptr %t28, i64 %t29, ptr %t30, i64 %t31)
   %t34 = insertvalue %T.Str undef, ptr %t33, 0
   %t35 = insertvalue %T.Str %t34, i64 %t32, 1
   %t36 = insertvalue %T.Str %t35, i1 true, 2
@@ -233,7 +233,7 @@ entry:
 drop0:
   store i1 false, ptr %d17
   %t38 = load %T.Str, ptr %l17
-  call void @snake_drop_Str(%T.Str %t38)
+  call void @octo_drop_Str(%T.Str %t38)
   br label %drop_done1
 drop_done1:
   store %T.Str %t36, ptr %l17
@@ -248,7 +248,7 @@ drop_done1:
 drop2:
   store i1 false, ptr %d18
   %t44 = load %T.E_Maybe$S, ptr %l18
-  call void @snake_drop_E_Maybe$S(%T.E_Maybe$S %t44)
+  call void @octo_drop_E_Maybe$S(%T.E_Maybe$S %t44)
   br label %drop_done3
 drop_done3:
   store %T.E_Maybe$S %t42, ptr %l18
@@ -260,7 +260,7 @@ drop_done3:
 drop4:
   store i1 false, ptr %d4
   %t47 = load %T.E_Maybe$S, ptr %l4
-  call void @snake_drop_E_Maybe$S(%T.E_Maybe$S %t47)
+  call void @octo_drop_E_Maybe$S(%T.E_Maybe$S %t47)
   br label %drop_done5
 drop_done5:
   store %T.E_Maybe$S %t45, ptr %l4
@@ -272,7 +272,7 @@ drop_done5:
   %t52 = extractvalue %T.Str %t49, 0
   %t53 = extractvalue %T.Str %t49, 1
   %t54 = add i64 %t51, %t53
-  %t55 = call ptr @snake_str_concat(ptr %t50, i64 %t51, ptr %t52, i64 %t53)
+  %t55 = call ptr @octo_str_concat(ptr %t50, i64 %t51, ptr %t52, i64 %t53)
   %t56 = insertvalue %T.Str undef, ptr %t55, 0
   %t57 = insertvalue %T.Str %t56, i64 %t54, 1
   %t58 = insertvalue %T.Str %t57, i1 true, 2
@@ -281,7 +281,7 @@ drop_done5:
 drop6:
   store i1 false, ptr %d19
   %t60 = load %T.Str, ptr %l19
-  call void @snake_drop_Str(%T.Str %t60)
+  call void @octo_drop_Str(%T.Str %t60)
   br label %drop_done7
 drop_done7:
   store %T.Str %t58, ptr %l19
@@ -290,13 +290,13 @@ drop_done7:
   store i1 false, ptr %d4
   %t62 = load %T.Str, ptr %l19
   store i1 false, ptr %d19
-  %t63 = call %T.Str @snake_fn_keep__S(%T.E_Maybe$S %t61, %T.Str %t62)
+  %t63 = call %T.Str @octo_fn_keep__S(%T.E_Maybe$S %t61, %T.Str %t62)
   %t64 = load i1, ptr %d20
   br i1 %t64, label %drop8, label %drop_done9
 drop8:
   store i1 false, ptr %d20
   %t65 = load %T.Str, ptr %l20
-  call void @snake_drop_Str(%T.Str %t65)
+  call void @octo_drop_Str(%T.Str %t65)
   br label %drop_done9
 drop_done9:
   store %T.Str %t63, ptr %l20
@@ -304,7 +304,7 @@ drop_done9:
   %t66 = load %T.Str, ptr %l20
   %t67 = extractvalue %T.Str %t66, 0
   %t68 = extractvalue %T.Str %t66, 1
-  call void @snake_print(ptr %t67, i64 %t68)
+  call void @octo_print(ptr %t67, i64 %t68)
   %t69 = load %T.Str, ptr @.str.val.3
   %t70 = load %T.Str, ptr @.str.val.1
   %t71 = extractvalue %T.Str %t69, 0
@@ -312,7 +312,7 @@ drop_done9:
   %t73 = extractvalue %T.Str %t70, 0
   %t74 = extractvalue %T.Str %t70, 1
   %t75 = add i64 %t72, %t74
-  %t76 = call ptr @snake_str_concat(ptr %t71, i64 %t72, ptr %t73, i64 %t74)
+  %t76 = call ptr @octo_str_concat(ptr %t71, i64 %t72, ptr %t73, i64 %t74)
   %t77 = insertvalue %T.Str undef, ptr %t76, 0
   %t78 = insertvalue %T.Str %t77, i64 %t75, 1
   %t79 = insertvalue %T.Str %t78, i1 true, 2
@@ -321,7 +321,7 @@ drop_done9:
 drop10:
   store i1 false, ptr %d21
   %t81 = load %T.Str, ptr %l21
-  call void @snake_drop_Str(%T.Str %t81)
+  call void @octo_drop_Str(%T.Str %t81)
   br label %drop_done11
 drop_done11:
   store %T.Str %t79, ptr %l21
@@ -334,7 +334,7 @@ drop_done11:
 drop12:
   store i1 false, ptr %d22
   %t85 = load %T.S_Box$S, ptr %l22
-  call void @snake_drop_S_Box$S(%T.S_Box$S %t85)
+  call void @octo_drop_S_Box$S(%T.S_Box$S %t85)
   br label %drop_done13
 drop_done13:
   store %T.S_Box$S %t83, ptr %l22
@@ -346,18 +346,18 @@ drop_done13:
 drop14:
   store i1 false, ptr %d5
   %t88 = load %T.S_Box$S, ptr %l5
-  call void @snake_drop_S_Box$S(%T.S_Box$S %t88)
+  call void @octo_drop_S_Box$S(%T.S_Box$S %t88)
   br label %drop_done15
 drop_done15:
   store %T.S_Box$S %t86, ptr %l5
   store i1 true, ptr %d5
-  %t89 = call %T.Str @snake_fn_Box.get__S(ptr %l5)
+  %t89 = call %T.Str @octo_fn_Box.get__S(ptr %l5)
   %t90 = load i1, ptr %d23
   br i1 %t90, label %drop16, label %drop_done17
 drop16:
   store i1 false, ptr %d23
   %t91 = load %T.Str, ptr %l23
-  call void @snake_drop_Str(%T.Str %t91)
+  call void @octo_drop_Str(%T.Str %t91)
   br label %drop_done17
 drop_done17:
   store %T.Str %t89, ptr %l23
@@ -365,14 +365,14 @@ drop_done17:
   %t92 = load %T.Str, ptr %l23
   %t93 = extractvalue %T.Str %t92, 0
   %t94 = extractvalue %T.Str %t92, 1
-  call void @snake_print(ptr %t93, i64 %t94)
-  %t95 = call %T.Str @snake_fn_Box.get__S(ptr %l5)
+  call void @octo_print(ptr %t93, i64 %t94)
+  %t95 = call %T.Str @octo_fn_Box.get__S(ptr %l5)
   %t96 = load i1, ptr %d24
   br i1 %t96, label %drop18, label %drop_done19
 drop18:
   store i1 false, ptr %d24
   %t97 = load %T.Str, ptr %l24
-  call void @snake_drop_Str(%T.Str %t97)
+  call void @octo_drop_Str(%T.Str %t97)
   br label %drop_done19
 drop_done19:
   store %T.Str %t95, ptr %l24
@@ -380,7 +380,7 @@ drop_done19:
   %t98 = load %T.Str, ptr %l24
   %t99 = extractvalue %T.Str %t98, 0
   %t100 = extractvalue %T.Str %t98, 1
-  call void @snake_print(ptr %t99, i64 %t100)
+  call void @octo_print(ptr %t99, i64 %t100)
   %t101 = insertvalue %T.S_Box$I undef, i64 9, 0
   store %T.S_Box$I %t101, ptr %l25
   %t102 = load %T.S_Box$I, ptr %l25
@@ -393,8 +393,8 @@ drop_done19:
   %t107 = extractvalue %T.S_Box$I %t106, 0
   store i64 %t107, ptr %l27
   %t108 = load i64, ptr %l27
-  call void @snake_print_int(i64 %t108)
-  %t109 = call %T.S_Pair$I$I @snake_fn_make_pair__I(i64 2, i64 5)
+  call void @octo_print_int(i64 %t108)
+  %t109 = call %T.S_Pair$I$I @octo_fn_make_pair__I(i64 2, i64 5)
   store %T.S_Pair$I$I %t109, ptr %l28
   %t110 = load %T.S_Pair$I$I, ptr %l28
   store %T.S_Pair$I$I %t110, ptr %l7
@@ -411,18 +411,18 @@ drop_done19:
   %t119 = extractvalue { i64, i1 } %t117, 1
   br i1 %t119, label %trap20, label %ok21
 trap20:
-  call void @snake_abort(ptr @.trap.0, i64 82)
+  call void @octo_abort(ptr @.trap.0, i64 81)
   unreachable
 ok21:
   store i64 %t118, ptr %l31
   %t120 = load i64, ptr %l31
-  call void @snake_print_int(i64 %t120)
+  call void @octo_print_int(i64 %t120)
   %t121 = load i1, ptr %d24
   br i1 %t121, label %drop22, label %drop_done23
 drop22:
   store i1 false, ptr %d24
   %t122 = load %T.Str, ptr %l24
-  call void @snake_drop_Str(%T.Str %t122)
+  call void @octo_drop_Str(%T.Str %t122)
   br label %drop_done23
 drop_done23:
   %t123 = load i1, ptr %d23
@@ -430,7 +430,7 @@ drop_done23:
 drop24:
   store i1 false, ptr %d23
   %t124 = load %T.Str, ptr %l23
-  call void @snake_drop_Str(%T.Str %t124)
+  call void @octo_drop_Str(%T.Str %t124)
   br label %drop_done25
 drop_done25:
   %t125 = load i1, ptr %d22
@@ -438,7 +438,7 @@ drop_done25:
 drop26:
   store i1 false, ptr %d22
   %t126 = load %T.S_Box$S, ptr %l22
-  call void @snake_drop_S_Box$S(%T.S_Box$S %t126)
+  call void @octo_drop_S_Box$S(%T.S_Box$S %t126)
   br label %drop_done27
 drop_done27:
   %t127 = load i1, ptr %d21
@@ -446,7 +446,7 @@ drop_done27:
 drop28:
   store i1 false, ptr %d21
   %t128 = load %T.Str, ptr %l21
-  call void @snake_drop_Str(%T.Str %t128)
+  call void @octo_drop_Str(%T.Str %t128)
   br label %drop_done29
 drop_done29:
   %t129 = load i1, ptr %d20
@@ -454,7 +454,7 @@ drop_done29:
 drop30:
   store i1 false, ptr %d20
   %t130 = load %T.Str, ptr %l20
-  call void @snake_drop_Str(%T.Str %t130)
+  call void @octo_drop_Str(%T.Str %t130)
   br label %drop_done31
 drop_done31:
   %t131 = load i1, ptr %d19
@@ -462,7 +462,7 @@ drop_done31:
 drop32:
   store i1 false, ptr %d19
   %t132 = load %T.Str, ptr %l19
-  call void @snake_drop_Str(%T.Str %t132)
+  call void @octo_drop_Str(%T.Str %t132)
   br label %drop_done33
 drop_done33:
   %t133 = load i1, ptr %d18
@@ -470,7 +470,7 @@ drop_done33:
 drop34:
   store i1 false, ptr %d18
   %t134 = load %T.E_Maybe$S, ptr %l18
-  call void @snake_drop_E_Maybe$S(%T.E_Maybe$S %t134)
+  call void @octo_drop_E_Maybe$S(%T.E_Maybe$S %t134)
   br label %drop_done35
 drop_done35:
   %t135 = load i1, ptr %d17
@@ -478,7 +478,7 @@ drop_done35:
 drop36:
   store i1 false, ptr %d17
   %t136 = load %T.Str, ptr %l17
-  call void @snake_drop_Str(%T.Str %t136)
+  call void @octo_drop_Str(%T.Str %t136)
   br label %drop_done37
 drop_done37:
   %t137 = load i1, ptr %d5
@@ -486,7 +486,7 @@ drop_done37:
 drop38:
   store i1 false, ptr %d5
   %t138 = load %T.S_Box$S, ptr %l5
-  call void @snake_drop_S_Box$S(%T.S_Box$S %t138)
+  call void @octo_drop_S_Box$S(%T.S_Box$S %t138)
   br label %drop_done39
 drop_done39:
   %t139 = load i1, ptr %d4
@@ -494,12 +494,12 @@ drop_done39:
 drop40:
   store i1 false, ptr %d4
   %t140 = load %T.E_Maybe$S, ptr %l4
-  call void @snake_drop_E_Maybe$S(%T.E_Maybe$S %t140)
+  call void @octo_drop_E_Maybe$S(%T.E_Maybe$S %t140)
   br label %drop_done41
 drop_done41:
   ret void
 }
-define i64 @snake_fn_Box.get__I(ptr %arg0) {
+define i64 @octo_fn_Box.get__I(ptr %arg0) {
 entry:
   %l0 = alloca ptr
   %l1 = alloca i64
@@ -514,7 +514,7 @@ entry:
   %t145 = load i64, ptr %l2
   ret i64 %t145
 }
-define i64 @snake_fn_keep__I(%T.E_Maybe$I %arg0, i64 %arg1) {
+define i64 @octo_fn_keep__I(%T.E_Maybe$I %arg0, i64 %arg1) {
 entry:
   %l0 = alloca %T.E_Maybe$I
   %l1 = alloca i64
@@ -546,7 +546,7 @@ match_arm45:
   %t155 = load i64, ptr %l5
   ret i64 %t155
 }
-define %T.Str @snake_fn_keep__S(%T.E_Maybe$S %arg0, %T.Str %arg1) {
+define %T.Str @octo_fn_keep__S(%T.E_Maybe$S %arg0, %T.Str %arg1) {
 entry:
   %l0 = alloca %T.E_Maybe$S
   %l1 = alloca %T.Str
@@ -577,7 +577,7 @@ entry:
 drop46:
   store i1 false, ptr %d3
   %t158 = load %T.E_Maybe$S, ptr %l3
-  call void @snake_drop_E_Maybe$S(%T.E_Maybe$S %t158)
+  call void @octo_drop_E_Maybe$S(%T.E_Maybe$S %t158)
   br label %drop_done47
 drop_done47:
   store %T.E_Maybe$S %t156, ptr %l3
@@ -598,7 +598,7 @@ match_arm49:
 drop51:
   store i1 false, ptr %d4
   %t166 = load %T.Str, ptr %l4
-  call void @snake_drop_Str(%T.Str %t166)
+  call void @octo_drop_Str(%T.Str %t166)
   br label %drop_done52
 drop_done52:
   store %T.Str %t164, ptr %l4
@@ -608,7 +608,7 @@ drop_done52:
 drop53:
   store i1 false, ptr %d2
   %t168 = load %T.Str, ptr %l2
-  call void @snake_drop_Str(%T.Str %t168)
+  call void @octo_drop_Str(%T.Str %t168)
   br label %drop_done54
 drop_done54:
   %t169 = load i1, ptr %d1
@@ -616,7 +616,7 @@ drop_done54:
 drop55:
   store i1 false, ptr %d1
   %t170 = load %T.Str, ptr %l1
-  call void @snake_drop_Str(%T.Str %t170)
+  call void @octo_drop_Str(%T.Str %t170)
   br label %drop_done56
 drop_done56:
   %t171 = load i1, ptr %d0
@@ -624,7 +624,7 @@ drop_done56:
 drop57:
   store i1 false, ptr %d0
   %t172 = load %T.E_Maybe$S, ptr %l0
-  call void @snake_drop_E_Maybe$S(%T.E_Maybe$S %t172)
+  call void @octo_drop_E_Maybe$S(%T.E_Maybe$S %t172)
   br label %drop_done58
 drop_done58:
   %t173 = load %T.Str, ptr %l4
@@ -639,7 +639,7 @@ match_arm59:
 drop60:
   store i1 false, ptr %d5
   %t176 = load %T.Str, ptr %l5
-  call void @snake_drop_Str(%T.Str %t176)
+  call void @octo_drop_Str(%T.Str %t176)
   br label %drop_done61
 drop_done61:
   store %T.Str %t174, ptr %l5
@@ -649,7 +649,7 @@ drop_done61:
 drop62:
   store i1 false, ptr %d1
   %t178 = load %T.Str, ptr %l1
-  call void @snake_drop_Str(%T.Str %t178)
+  call void @octo_drop_Str(%T.Str %t178)
   br label %drop_done63
 drop_done63:
   %t179 = load i1, ptr %d0
@@ -657,13 +657,13 @@ drop_done63:
 drop64:
   store i1 false, ptr %d0
   %t180 = load %T.E_Maybe$S, ptr %l0
-  call void @snake_drop_E_Maybe$S(%T.E_Maybe$S %t180)
+  call void @octo_drop_E_Maybe$S(%T.E_Maybe$S %t180)
   br label %drop_done65
 drop_done65:
   %t181 = load %T.Str, ptr %l5
   ret %T.Str %t181
 }
-define %T.Str @snake_fn_Box.get__S(ptr %arg0) {
+define %T.Str @octo_fn_Box.get__S(ptr %arg0) {
 entry:
   %l0 = alloca ptr
   %l1 = alloca %T.Str
@@ -676,13 +676,13 @@ entry:
   %t182 = load ptr, ptr %l0
   %t183 = load %T.S_Box$S, ptr %t182
   %t184 = extractvalue %T.S_Box$S %t183, 0
-  %t185 = call %T.Str @snake_clone_Str(%T.Str %t184)
+  %t185 = call %T.Str @octo_clone_Str(%T.Str %t184)
   %t186 = load i1, ptr %d1
   br i1 %t186, label %drop66, label %drop_done67
 drop66:
   store i1 false, ptr %d1
   %t187 = load %T.Str, ptr %l1
-  call void @snake_drop_Str(%T.Str %t187)
+  call void @octo_drop_Str(%T.Str %t187)
   br label %drop_done67
 drop_done67:
   store %T.Str %t185, ptr %l1
@@ -694,7 +694,7 @@ drop_done67:
 drop68:
   store i1 false, ptr %d2
   %t190 = load %T.Str, ptr %l2
-  call void @snake_drop_Str(%T.Str %t190)
+  call void @octo_drop_Str(%T.Str %t190)
   br label %drop_done69
 drop_done69:
   store %T.Str %t188, ptr %l2
@@ -704,13 +704,13 @@ drop_done69:
 drop70:
   store i1 false, ptr %d1
   %t192 = load %T.Str, ptr %l1
-  call void @snake_drop_Str(%T.Str %t192)
+  call void @octo_drop_Str(%T.Str %t192)
   br label %drop_done71
 drop_done71:
   %t193 = load %T.Str, ptr %l2
   ret %T.Str %t193
 }
-define %T.S_Pair$I$I @snake_fn_make_pair__I(i64 %arg0, i64 %arg1) {
+define %T.S_Pair$I$I @octo_fn_make_pair__I(i64 %arg0, i64 %arg1) {
 entry:
   %l0 = alloca i64
   %l1 = alloca i64
@@ -731,7 +731,7 @@ entry:
 
 define i32 @main() {
 entry:
-  call void @snake_fn_main()
-  call void @snake_runtime_finish()
+  call void @octo_fn_main()
+  call void @octo_runtime_finish()
   ret i32 0
 }

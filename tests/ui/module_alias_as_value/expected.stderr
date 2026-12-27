@@ -1,6 +1,6 @@
 error[E0003]: module alias `helper` is not a value
-  --> tests/ui/module_alias_as_value/input.snake:5:13
+  --> tests/ui/module_alias_as_value/input.octo:5:13
   help: access a public member as `helper.name` or `helper.Type(...)`
 error[E0003]: unknown variable `value`
-  --> tests/ui/module_alias_as_value/input.snake:6:11
+  --> tests/ui/module_alias_as_value/input.octo:6:11
   help: assign to it before use

@@ -1,3 +1,3 @@
 error[E0004]: operator `and` method `Gate.op_rand` must return `Bool`, found `Int`
-  --> tests/ui/operator_reverse_boolean_return/input.snake:9:16
+  --> tests/ui/operator_reverse_boolean_return/input.octo:9:16
   help: boolean operator methods must return Bool

@@ -27,7 +27,7 @@ impl TempDir {
     fn new(label: &str) -> Self {
         let counter = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
         let path = std::env::temp_dir().join(format!(
-            "snake-modules-{label}-{}-{counter}",
+            "octo-modules-{label}-{}-{counter}",
             std::process::id()
         ));
         fs::create_dir_all(&path).expect("create temp dir");
@@ -46,7 +46,7 @@ impl Drop for TempDir {
 }
 
 fn underlying_clang() -> String {
-    match std::env::var("SNAKE_CLANG") {
+    match std::env::var("OCTO_CLANG") {
         Ok(value) if !value.trim().is_empty() => value.trim().to_string(),
         _ => "clang-19".to_string(),
     }
@@ -57,7 +57,7 @@ fn write_clang_wrapper(dir: &Path) -> PathBuf {
     let clang = underlying_clang();
     fs::write(
         &path,
-        format!("#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"$SNAKE_CLANG_LOG\"\nexec {clang} \"$@\"\n"),
+        format!("#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"$OCTO_CLANG_LOG\"\nexec {clang} \"$@\"\n"),
     )
     .expect("write clang wrapper");
     #[cfg(unix)]
@@ -68,14 +68,14 @@ fn write_clang_wrapper(dir: &Path) -> PathBuf {
     path
 }
 
-fn snake_with(cache: &Path, wrapper: &Path, log: &Path) -> Command {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_snake"));
+fn octo_with(cache: &Path, wrapper: &Path, log: &Path) -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_octo"));
     command.current_dir(repo_root());
-    command.env_remove("SNAKE_RUNTIME");
-    command.env_remove("SNAKE_CACHE");
-    command.env("SNAKE_CACHE_DIR", cache);
-    command.env("SNAKE_CLANG", wrapper);
-    command.env("SNAKE_CLANG_LOG", log);
+    command.env_remove("OCTO_RUNTIME");
+    command.env_remove("OCTO_CACHE");
+    command.env("OCTO_CACHE_DIR", cache);
+    command.env("OCTO_CLANG", wrapper);
+    command.env("OCTO_CLANG_LOG", log);
     command
 }
 
@@ -113,9 +113,9 @@ fn copy_fixture(dest: &Path) -> PathBuf {
     let src = repo_root().join("tests/run/modules_public");
     let lib = dest.join("lib");
     fs::create_dir_all(&lib).expect("create fixture lib dir");
-    fs::copy(src.join("input.snake"), dest.join("input.snake")).expect("copy entry");
-    fs::copy(src.join("lib/util.snake"), lib.join("util.snake")).expect("copy module");
-    dest.join("input.snake")
+    fs::copy(src.join("input.octo"), dest.join("input.octo")).expect("copy entry");
+    fs::copy(src.join("lib/util.octo"), lib.join("util.octo")).expect("copy module");
+    dest.join("input.octo")
 }
 
 fn expected_stdout() -> String {
@@ -145,13 +145,13 @@ fn module_objects_are_cached_and_reused_after_entry_edit() {
 
     // Cold build: app, util, and prelude objects compile separately, then link.
     let out1 = dir.path().join("app1");
-    let first = snake_with(&cache, &wrapper, &log)
+    let first = octo_with(&cache, &wrapper, &log)
         .args(["build"])
         .arg(&source)
         .arg("-o")
         .arg(&out1)
         .output()
-        .expect("snake build starts");
+        .expect("octo build starts");
     assert!(
         first.status.success(),
         "cold module build failed:\n{}",
@@ -180,13 +180,13 @@ fn module_objects_are_cached_and_reused_after_entry_edit() {
     // Warm build: only the cache-key `--version` probe runs.
     clear_log(&log);
     let out2 = dir.path().join("app2");
-    let second = snake_with(&cache, &wrapper, &log)
+    let second = octo_with(&cache, &wrapper, &log)
         .args(["build"])
         .arg(&source)
         .arg("-o")
         .arg(&out2)
         .output()
-        .expect("snake build starts");
+        .expect("octo build starts");
     assert!(second.status.success());
     assert_eq!(run_program(&out2), expected);
     assert_eq!(
@@ -197,11 +197,11 @@ fn module_objects_are_cached_and_reused_after_entry_edit() {
 
     // Warm run uses the cached module executable directly.
     clear_log(&log);
-    let run = snake_with(&cache, &wrapper, &log)
+    let run = octo_with(&cache, &wrapper, &log)
         .args(["run"])
         .arg(&source)
         .output()
-        .expect("snake run starts");
+        .expect("octo run starts");
     assert_eq!(run.status.code(), Some(0));
     assert_eq!(String::from_utf8_lossy(&run.stdout), expected);
     assert_eq!(String::from_utf8_lossy(&run.stderr), "");
@@ -220,13 +220,13 @@ fn module_objects_are_cached_and_reused_after_entry_edit() {
     let updated = expected.replacen("5\n", "11\n", 1);
     clear_log(&log);
     let out3 = dir.path().join("app3");
-    let third = snake_with(&cache, &wrapper, &log)
+    let third = octo_with(&cache, &wrapper, &log)
         .args(["build"])
         .arg(&source)
         .arg("-o")
         .arg(&out3)
         .output()
-        .expect("snake build starts");
+        .expect("octo build starts");
     assert!(
         third.status.success(),
         "edited module build failed:\n{}",
@@ -258,17 +258,17 @@ fn module_objects_recompile_when_dependency_interface_changes() {
     let wrapper = write_clang_wrapper(dir.path());
     let log = dir.path().join("clang.log");
     let source = copy_fixture(dir.path());
-    let util = dir.path().join("lib/util.snake");
+    let util = dir.path().join("lib/util.octo");
     let expected = expected_stdout();
 
     let out1 = dir.path().join("app1");
-    let first = snake_with(&cache, &wrapper, &log)
+    let first = octo_with(&cache, &wrapper, &log)
         .args(["build"])
         .arg(&source)
         .arg("-o")
         .arg(&out1)
         .output()
-        .expect("snake build starts");
+        .expect("octo build starts");
     assert!(first.status.success());
     assert_eq!(run_program(&out1), expected);
     assert_eq!(compile_count(&log_lines(&log)), 3);
@@ -281,13 +281,13 @@ fn module_objects_recompile_when_dependency_interface_changes() {
     fs::write(&util, format!("{util_source}\npub const EXTRA: Int = 7\n")).expect("rewrite util");
     clear_log(&log);
     let out2 = dir.path().join("app2");
-    let second = snake_with(&cache, &wrapper, &log)
+    let second = octo_with(&cache, &wrapper, &log)
         .args(["build"])
         .arg(&source)
         .arg("-o")
         .arg(&out2)
         .output()
-        .expect("snake build starts");
+        .expect("octo build starts");
     assert!(second.status.success());
     assert_eq!(run_program(&out2), expected);
     assert_eq!(
@@ -306,13 +306,13 @@ fn module_objects_recompile_when_dependency_interface_changes() {
     fs::write(&util, util_body).expect("rewrite util body");
     clear_log(&log);
     let out3 = dir.path().join("app3");
-    let third = snake_with(&cache, &wrapper, &log)
+    let third = octo_with(&cache, &wrapper, &log)
         .args(["build"])
         .arg(&source)
         .arg("-o")
         .arg(&out3)
         .output()
-        .expect("snake build starts");
+        .expect("octo build starts");
     assert!(third.status.success());
     assert_eq!(run_program(&out3), expected.replacen("13\n", "17\n", 1));
     assert_eq!(
@@ -335,7 +335,7 @@ fn linked_module_builds_bypass_the_cache() {
 
     let lib_src = dir.path().join("lib.c");
     let lib = dir.path().join("libdummy.so");
-    fs::write(&lib_src, "int snake_dummy_symbol(void) { return 1; }\n").expect("write lib source");
+    fs::write(&lib_src, "int octo_dummy_symbol(void) { return 1; }\n").expect("write lib source");
     let compile = Command::new(underlying_clang())
         .args(["-shared", "-fPIC"])
         .arg(&lib_src)
@@ -352,7 +352,7 @@ fn linked_module_builds_bypass_the_cache() {
     for index in 0..2 {
         clear_log(&log);
         let out = dir.path().join(format!("linked{index}"));
-        let build = snake_with(&cache, &wrapper, &log)
+        let build = octo_with(&cache, &wrapper, &log)
             .args(["build"])
             .arg(&source)
             .arg("--link")
@@ -360,7 +360,7 @@ fn linked_module_builds_bypass_the_cache() {
             .arg("-o")
             .arg(&out)
             .output()
-            .expect("snake build starts");
+            .expect("octo build starts");
         assert!(
             build.status.success(),
             "linked module build {index} failed:\n{}",

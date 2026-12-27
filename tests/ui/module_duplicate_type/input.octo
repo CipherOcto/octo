@@ -1,0 +1,5 @@
+import "lib/a.octo"
+import "lib/b.octo"
+
+def main():
+    print(a())

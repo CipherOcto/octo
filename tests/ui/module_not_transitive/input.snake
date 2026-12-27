@@ -1,4 +1,0 @@
-import "lib/helper.snake"
-
-def main():
-    print(max(1, 2))

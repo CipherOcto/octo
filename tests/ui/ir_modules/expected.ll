@@ -1,32 +1,32 @@
-; ModuleID = 'snake'
-source_filename = "snake"
+; ModuleID = 'octo'
+source_filename = "octo"
 
 target triple = "x86_64-pc-linux-gnu"
 
 %T.Str = type { ptr, i64, i1 }
 %T.S_Point = type { i64, i64 }
 
-declare void @snake_print(ptr, i64)
-declare void @snake_print_int(i64)
-declare void @snake_print_bool(i8)
-declare ptr @snake_str_concat(ptr, i64, ptr, i64)
-declare i8 @snake_str_eq(ptr, i64, ptr, i64)
-declare ptr @snake_str_clone(ptr, i64)
-declare ptr @snake_alloc(i64)
-declare void @snake_free(ptr)
-declare void @snake_abort(ptr, i64) noreturn
-declare void @snake_runtime_finish()
+declare void @octo_print(ptr, i64)
+declare void @octo_print_int(i64)
+declare void @octo_print_bool(i8)
+declare ptr @octo_str_concat(ptr, i64, ptr, i64)
+declare i8 @octo_str_eq(ptr, i64, ptr, i64)
+declare ptr @octo_str_clone(ptr, i64)
+declare ptr @octo_alloc(i64)
+declare void @octo_free(ptr)
+declare void @octo_abort(ptr, i64) noreturn
+declare void @octo_runtime_finish()
 declare { i64, i1 } @llvm.sadd.with.overflow.i64(i64, i64)
 declare { i64, i1 } @llvm.ssub.with.overflow.i64(i64, i64)
 declare { i64, i1 } @llvm.smul.with.overflow.i64(i64, i64)
 
-@.trap.0 = private unnamed_addr constant [76 x i8] c"tests/ui/ir_modules/input.snake:5:14: runtime error: integer overflow in `+`", align 1
-@.trap.1 = private unnamed_addr constant [79 x i8] c"tests/ui/ir_modules/lib/geom.snake:8:14: runtime error: integer overflow in `*`", align 1
-@.trap.2 = private unnamed_addr constant [80 x i8] c"tests/ui/ir_modules/lib/geom.snake:11:27: runtime error: integer overflow in `+`", align 1
-@.trap.3 = private unnamed_addr constant [80 x i8] c"tests/ui/ir_modules/lib/geom.snake:14:14: runtime error: integer overflow in `*`", align 1
+@.trap.0 = private unnamed_addr constant [75 x i8] c"tests/ui/ir_modules/input.octo:5:14: runtime error: integer overflow in `+`", align 1
+@.trap.1 = private unnamed_addr constant [78 x i8] c"tests/ui/ir_modules/lib/geom.octo:8:14: runtime error: integer overflow in `*`", align 1
+@.trap.2 = private unnamed_addr constant [79 x i8] c"tests/ui/ir_modules/lib/geom.octo:11:27: runtime error: integer overflow in `+`", align 1
+@.trap.3 = private unnamed_addr constant [79 x i8] c"tests/ui/ir_modules/lib/geom.octo:14:14: runtime error: integer overflow in `*`", align 1
 
 
-define i64 @snake_fn_helper(i64 %arg0) {
+define i64 @octo_fn_helper(i64 %arg0) {
 entry:
   %l0 = alloca i64
   %l1 = alloca i64
@@ -38,7 +38,7 @@ entry:
   %t3 = extractvalue { i64, i1 } %t1, 1
   br i1 %t3, label %trap0, label %ok1
 trap0:
-  call void @snake_abort(ptr @.trap.0, i64 76)
+  call void @octo_abort(ptr @.trap.0, i64 75)
   unreachable
 ok1:
   store i64 %t2, ptr %l1
@@ -47,7 +47,7 @@ ok1:
   %t5 = load i64, ptr %l2
   ret i64 %t5
 }
-define void @snake_fn_main() {
+define void @octo_fn_main() {
 entry:
   %l0 = alloca %T.S_Point
   %l1 = alloca %T.S_Point
@@ -59,20 +59,20 @@ entry:
   store %T.S_Point %t7, ptr %l1
   %t8 = load %T.S_Point, ptr %l1
   store %T.S_Point %t8, ptr %l0
-  %t9 = call i64 @snake_fn_m4_geom_Point.sum(ptr %l0)
+  %t9 = call i64 @octo_fn_m4_geom_Point.sum(ptr %l0)
   store i64 %t9, ptr %l2
   %t10 = load i64, ptr %l2
-  %t11 = call i64 @snake_fn_helper(i64 %t10)
+  %t11 = call i64 @octo_fn_helper(i64 %t10)
   store i64 %t11, ptr %l3
   %t12 = load i64, ptr %l3
-  call void @snake_print_int(i64 %t12)
-  %t13 = call i64 @snake_fn_m4_geom_scaled(i64 4)
+  call void @octo_print_int(i64 %t12)
+  %t13 = call i64 @octo_fn_m4_geom_scaled(i64 4)
   store i64 %t13, ptr %l4
   %t14 = load i64, ptr %l4
-  call void @snake_print_int(i64 %t14)
+  call void @octo_print_int(i64 %t14)
   ret void
 }
-define i64 @snake_fn_m4_geom_helper(i64 %arg0) {
+define i64 @octo_fn_m4_geom_helper(i64 %arg0) {
 entry:
   %l0 = alloca i64
   %l1 = alloca i64
@@ -84,7 +84,7 @@ entry:
   %t18 = extractvalue { i64, i1 } %t16, 1
   br i1 %t18, label %trap2, label %ok3
 trap2:
-  call void @snake_abort(ptr @.trap.1, i64 79)
+  call void @octo_abort(ptr @.trap.1, i64 78)
   unreachable
 ok3:
   store i64 %t17, ptr %l1
@@ -93,7 +93,7 @@ ok3:
   %t20 = load i64, ptr %l2
   ret i64 %t20
 }
-define i64 @snake_fn_m4_geom_Point.sum(ptr %arg0) {
+define i64 @octo_fn_m4_geom_Point.sum(ptr %arg0) {
 entry:
   %l0 = alloca ptr
   %l1 = alloca i64
@@ -107,7 +107,7 @@ entry:
   %t23 = extractvalue %T.S_Point %t22, 0
   store i64 %t23, ptr %l1
   %t24 = load i64, ptr %l1
-  %t25 = call i64 @snake_fn_m4_geom_helper(i64 %t24)
+  %t25 = call i64 @octo_fn_m4_geom_helper(i64 %t24)
   store i64 %t25, ptr %l2
   %t26 = load ptr, ptr %l0
   %t27 = load %T.S_Point, ptr %t26
@@ -120,7 +120,7 @@ entry:
   %t33 = extractvalue { i64, i1 } %t31, 1
   br i1 %t33, label %trap4, label %ok5
 trap4:
-  call void @snake_abort(ptr @.trap.2, i64 80)
+  call void @octo_abort(ptr @.trap.2, i64 79)
   unreachable
 ok5:
   store i64 %t32, ptr %l4
@@ -129,7 +129,7 @@ ok5:
   %t35 = load i64, ptr %l5
   ret i64 %t35
 }
-define i64 @snake_fn_m4_geom_scaled(i64 %arg0) {
+define i64 @octo_fn_m4_geom_scaled(i64 %arg0) {
 entry:
   %l0 = alloca i64
   %l1 = alloca i64
@@ -141,7 +141,7 @@ entry:
   %t39 = extractvalue { i64, i1 } %t37, 1
   br i1 %t39, label %trap6, label %ok7
 trap6:
-  call void @snake_abort(ptr @.trap.3, i64 80)
+  call void @octo_abort(ptr @.trap.3, i64 79)
   unreachable
 ok7:
   store i64 %t38, ptr %l1
@@ -153,7 +153,7 @@ ok7:
 
 define i32 @main() {
 entry:
-  call void @snake_fn_main()
-  call void @snake_runtime_finish()
+  call void @octo_fn_main()
+  call void @octo_runtime_finish()
   ret i32 0
 }

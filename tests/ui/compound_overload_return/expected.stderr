@@ -1,3 +1,3 @@
 error[E0004]: operator `+=` method `Point.op_iadd` must return `None`, found `Int`
-  --> tests/ui/compound_overload_return/input.snake:9:7
+  --> tests/ui/compound_overload_return/input.octo:9:7
   help: in-place operator methods mutate `self` and return None

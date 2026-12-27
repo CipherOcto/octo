@@ -1,0 +1,19 @@
+module app
+import "lib/util.octo"
+
+pub const SCALE: Int = 2
+const LIMIT: Int = (BASE + 10) * SCALE
+const FLAG: Bool = LIMIT == 28 and not False
+const MESSAGE: Str = LABEL + "to"
+const SAFE: Bool = False and (1 / 0 == 0)
+const GUARD: Bool = True or (1 / 0 == 0)
+
+def main():
+    print(BASE)
+    print(LABEL)
+    print(LIMIT)
+    print(FLAG)
+    print(MESSAGE)
+    print(SAFE)
+    print(GUARD)
+    print(total(1))

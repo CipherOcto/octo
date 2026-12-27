@@ -1,1 +1,1 @@
-tests/oracle/div_overflow/input.snake:3:13: runtime error: integer overflow in `/`
+tests/oracle/div_overflow/input.octo:3:13: runtime error: integer overflow in `/`

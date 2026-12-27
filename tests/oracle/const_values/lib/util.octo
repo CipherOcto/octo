@@ -1,0 +1,9 @@
+module util
+
+pub const BASE: Int = 4
+pub const LABEL: Str = "oc"
+const HIDDEN: Int = 99
+const DERIVED: Int = BASE * 3 - 2
+
+pub def total(x: Int) -> Int:
+    return x + DERIVED + HIDDEN

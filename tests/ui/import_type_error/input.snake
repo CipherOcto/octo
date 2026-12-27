@@ -1,4 +1,0 @@
-import "lib/bad.snake"
-
-def main():
-    print(1)

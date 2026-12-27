@@ -1,0 +1,4 @@
+import "lib/helper.octo"
+
+def main():
+    print(max(1, 2))

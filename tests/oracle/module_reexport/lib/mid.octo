@@ -1,0 +1,5 @@
+module mid
+pub import "base.octo"
+
+pub def doubled(x: Int) -> Int:
+    return x * 2

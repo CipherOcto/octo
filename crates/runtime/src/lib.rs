@@ -1,12 +1,12 @@
-//! snake runtime: a `#![no_std]` Rust staticlib with a C ABI.
+//! octo runtime: a `#![no_std]` Rust staticlib with a C ABI.
 //!
-//! Linked by Clang into every native executable produced by `snake`.
+//! Linked by Clang into every native executable produced by `octo`.
 //! Exposes printing for `Str`/`Int`/`Bool`, string concatenation, equality,
 //! cloning, allocation/free with leak tracking, and the source-located abort
 //! path used by arithmetic, bounds, and ownership traps.
 //!
 //! The implementation lives in `runtime_core.rs`; this entry adds the panic
-//! handler and the unwind personality shim needed when linking a snake
+//! handler and the unwind personality shim needed when linking an octo
 //! executable with Clang. A Rust `std` host must use `host.rs` instead (see
 //! D022) so its own panic/unwind runtime is not duplicated.
 
@@ -22,7 +22,7 @@ use runtime_core::abort_static;
 
 #[panic_handler]
 fn panic(_info: &PanicInfo) -> ! {
-    abort_static(b"snake runtime panic")
+    abort_static(b"octo runtime panic")
 }
 
 /// The precompiled `core` library shipped with the toolchain is built for

@@ -14,7 +14,7 @@ Checklist:
 
 1. Create the Cargo workspace with:
    - `rust-toolchain.toml` pinning 1.96.0;
-   - `crates/cli` (binary `snake`);
+   - `crates/cli` (binary `octo`);
    - `crates/compiler` (library);
    - `crates/runtime` (`#![no_std]` staticlib, `panic = "abort"`, C ABI);
    - `.gitignore` for `target/` and `scratch/`.
@@ -29,7 +29,7 @@ Checklist:
    - parse → a small check that `main` exists and `print` is known;
    - emit LLVM IR text (declare and call a runtime print function; define
      `main` returning `i32`);
-   - resolve Clang via `SNAKE_CLANG` then `clang-19`, failing clearly if
+   - resolve Clang via `OCTO_CLANG` then `clang-19`, failing clearly if
      neither exists;
    - compile and link the `.ll` file with the runtime staticlib;
    - support `--emit=ll` (print IR and stop) and `check` (no codegen).
@@ -39,10 +39,10 @@ Checklist:
      path);
    - verify the staticlib links on this host with Clang 19.
 6. CLI (minimal):
-   - `snake run <file>`
-   - `snake build <file> -o <path>`
-   - `snake check <file>`
-   - `snake emit <file> --emit=ll`
+   - `octo run <file>`
+   - `octo build <file> -o <path>`
+   - `octo check <file>`
+   - `octo emit <file> --emit=ll`
    - Syntax errors print `E0001`-style code, line/column, and message.
 7. Tests:
    - `tests/run/hello` compiles and prints exactly `hello` with exit 0;
@@ -50,18 +50,18 @@ Checklist:
    - at least one IR snapshot test (`tests/ui/.../expected.ll` or a normalized
      snapshot);
    - `cargo test` runs all of the above.
-8. An `examples/hello.snake` used by the README/quick-start.
+8. An `examples/hello.octo` used by the README/quick-start.
 
 Exit criterion (run from repo root):
 
 ```sh
 cargo test
-cargo run -p snake-cli -- check examples/hello.snake
-cargo run -p snake-cli -- run examples/hello.snake        # prints hello
-cargo run -p snake-cli -- emit examples/hello.snake --emit=ll
+cargo run -p octo-cli -- check examples/hello.octo
+cargo run -p octo-cli -- run examples/hello.octo        # prints hello
+cargo run -p octo-cli -- emit examples/hello.octo --emit=ll
 ```
 
-All succeed, and `cargo run -p snake-cli -- run ...` produces the expected
+All succeed, and `cargo run -p octo-cli -- run ...` produces the expected
 output via the compiled native binary, not an interpreter.
 
 ## M1 — Core typed language (complete, 2026-12-24)
@@ -81,7 +81,7 @@ output via the compiled native binary, not an interpreter.
   suite, and diagnostics for type errors are span-based.
 
 Implementation notes: chose `for i in start..end` (half-open) and `Str` `+`
-concatenation; trace mode is `snake trace <file>` with events + locals on
+concatenation; trace mode is `octo trace <file>` with events + locals on
 stderr; decisions and semantics are recorded in `docs/decisions.md` D007–D010.
 M1 string concatenation allocates but does not free yet (M2 adds drops).
 
@@ -104,7 +104,7 @@ type annotations, list literals/indexing/`len`, `ref`/`mut ref` parameters,
 and `.clone()` are implemented (D011). Ownership, flow-sensitive borrow checks,
 and deterministic drops on scope exit/early return/break/continue are lowered
 through structured MIR consumed by both LLVM and the interpreter (D012–D013).
-The runtime allocates/frees string and list buffers and `@snake_runtime_finish`
+The runtime allocates/frees string and list buffers and `@octo_runtime_finish`
 aborts on live allocations at normal `main` exit. Exit criteria are covered by
 `tests/ui/ownership_move`, `tests/ui/ownership_borrow`,
 `tests/ui/ownership_move_field`, `tests/ui/match_non_exhaustive`,
@@ -128,12 +128,12 @@ Struct methods and closures were deferred beyond M2; the later struct/enum metho
   has a golden test.
 
 Implementation notes: D014 records source-aware spans, contract/invariant/
-assert/test syntax, flat-namespace relative imports, the embedded snake
+assert/test syntax, flat-namespace relative imports, the embedded octo
 prelude loaded by `import prelude`, and hidden synthetic test functions. D015
 records lowering contracts/invariants/asserts to MIR `Check` statements shared
 by LLVM and the interpreter, the in-tree deterministic linear proof-lite
-fragment/solver with `proved`/`failed`/`unknown` verdicts, `snake prove` and
-`snake test`, and deferral of a separate CFG MIR. Exit criteria are covered by
+fragment/solver with `proved`/`failed`/`unknown` verdicts, `octo prove` and
+`octo test`, and deferral of a separate CFG MIR. Exit criteria are covered by
 `tests/prove/linear_true`, `tests/prove/linear_false`,
 `tests/prove/loop_unknown`, `tests/prove/loop_invariant_proved`, and
 `tests/prove/out_of_fragment_unknown`; runtime parity is covered by the
@@ -144,7 +144,7 @@ fragment/solver with `proved`/`failed`/`unknown` verdicts, `snake prove` and
 All post-M3 milestones below are implemented and complete. The exit criterion
 for each completed slice was stage-appropriate parser/resolver diagnostics,
 exact IR snapshots where applicable, run/oracle/trace/prove coverage, the full
-`cargo test --workspace` suite, `snake-dev audit`, and `./scripts/ci.sh` green
+`cargo test --workspace` suite, `octo-dev audit`, and `./scripts/ci.sh` green
 on the Clang matrix, recorded with measurements in that decision's verification
 section in `docs/decisions.md`. Canonical surfaces, rationale, diagnostics,
 tests, and historical counts live there; they are intentionally not duplicated
@@ -152,8 +152,8 @@ here.
 
 | Milestone | Slice | Decision(s) |
 | --- | --- | --- |
-| M3.5 | Rust interop snake -> Rust (stable C ABI) | D016–D020, D025 |
-| M3.6 | Reverse Rust -> snake exports and host runtime | D021–D024 |
+| M3.5 | Rust interop octo -> Rust (stable C ABI) | D016–D020, D025 |
+| M3.6 | Reverse Rust -> octo exports and host runtime | D021–D024 |
 | M3.7 | Native Rust ABI and generated Rust crates | D026–D028 |
 | M3.8 | C-ABI scalar lists | D036 |
 | M3.9 | Struct methods | D037 |
@@ -216,7 +216,7 @@ here.
 | M4.5 | Minimal package manifest | D033 |
 | M4.6 | Canonical formatter | D034 |
 | M4.7 | Clang/LLVM CI matrix | D035 |
-| M4.8 | Repository development tool `snake-dev` | D105 |
+| M4.8 | Repository development tool `octo-dev` | D105 |
 | Post-M4 direction | Generics/meta status and direction review | D106–D107 |
 | Post-M4 | Typed textual LLVM IR substrate and Clang gate | D108 |
 | Post-M4 | Named modules, visibility, stable symbols | D109 |
@@ -308,8 +308,9 @@ here.
 | Post-M4 | Proof-lite nonzero-divisor remainder bounds | D202 |
 | Post-M4 | Proof-lite zero-dividend division and remainder identities | D203 |
 | Post-M4 | Structural tuples and numeric field access | D204 |
+| Post-M4 | Rebrand language and tooling as Octo 🐙 | D205 |
 
-## Future goals — direction and roadmap (D106–D204)
+## Future goals — direction and roadmap (D106–D205)
 
 Current state and D106 guardrails are recorded in `docs/decisions.md` D106;
 the post-M4 direction review is D107; external surveys and LLVM backend
@@ -325,7 +326,7 @@ semantics, tests, and measurements.
 
 1. **Typed textual LLVM IR substrate (completed as D108; no language
    change).**
-   - Add an internal typed LLVM IR model/builder inside `snake-compiler`
+   - Add an internal typed LLVM IR model/builder inside `octo-compiler`
      covering module, type, function, block, instruction, value, linkage,
      attributes, and constant forms, with a printer producing the existing
      textual IR. Keep MIR-to-backend lowering separate from text printing.
@@ -396,9 +397,9 @@ semantics, tests, and measurements.
      (`const NAME: Type = expr`, scalar `Int`/`Bool`/`Str`, checked
      resolver-time evaluation, literal inlining into concrete HIR,
      `pub`/import visibility, cycle/overflow diagnostics `E0010`, HIR
-     `ConstDef` metadata), plus prelude-as-source (`prelude.snake` via
-     `include_str!`) and the repository-only `snake-dev outline <file>`
-     command. No public `snake` CLI flag or macro rewriting was added.
+     `ConstDef` metadata), plus prelude-as-source (`prelude.octo` via
+     `include_str!`) and the repository-only `octo-dev outline <file>`
+     command. No public `octo` CLI flag or macro rewriting was added.
    - Levels 2–4 (reflection/derive over declarations, typed quote/splice
      generating declarations, delimited syntax blocks) remain gated behind
      new decisions with a deterministic budgeted/capability-limited
@@ -406,7 +407,7 @@ semantics, tests, and measurements.
      expansions, content-addressed caching, and a measurement gate. No
      textual macro substitution, Rust proc-macro second dialect, or hidden
      codegen hook.
-   - Keep `snake-dev` (D105) as repository automation; higher language-level
+   - Keep `octo-dev` (D105) as repository automation; higher language-level
      meta features require a new explicit decision.
 5. **Agent-facing context interface (deferred, measured).**
    - Outline/expansion inspection, machine-readable diagnostics, and
@@ -499,14 +500,14 @@ generic ABI/export signatures stay open for later decisions.
 Level 1 pure compile-time constants are implemented in D113 (`const`/`pub
 const` over scalar `Int`/`Bool`/`Str`, pure checked expressions with
 constant references, resolver-time literal inlining, and `E0010`); the
-prelude is now a source file embedded with `include_str!`, and `snake-dev
+prelude is now a source file embedded with `include_str!`, and `octo-dev
 outline <file>` provides repository-side source outlines. Higher levels
 (typed reflection/derive, quote/splice expansion, and delimited syntax
 blocks) remain gated future work requiring a new explicit decision and the
 D107 evaluator/hygiene/budget/capability/expansion-inspection/measurement
 prerequisites. No hidden source rewriting or macro-like codegen hooks are
 added to normal language features. Repository automation stays in
-`snake-dev` (D105).
+`octo-dev` (D105).
 
 ### Forward-engineering guardrails while doing current work (D106, D107)
 
@@ -524,8 +525,8 @@ added to normal language features. Repository automation stays in
   string-building pass as the typed IR layer is introduced.
 - **Lock diagnostics with fixtures.** Add a UI/resolver fixture for generic
   rejection and arity messages before or with the next type-system slice.
-- **Use repository tooling.** Regenerate snapshots/counts with `snake-dev` and
-  keep `snake-dev audit` green; no ad hoc rewriting scripts.
+- **Use repository tooling.** Regenerate snapshots/counts with `octo-dev` and
+  keep `octo-dev audit` green; no ad hoc rewriting scripts.
 - **Measure before surface changes.** Do not adopt token compression,
   delta-editing, rewrite rules, or new public context interfaces from the
   surveys without measured task/token evidence and a recorded decision.

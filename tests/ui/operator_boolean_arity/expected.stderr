@@ -1,3 +1,3 @@
 error[E0004]: operator `or` method `Point.op_or` must take 2 parameters (self and one operand), found 1
-  --> tests/ui/operator_boolean_arity/input.snake:9:13
+  --> tests/ui/operator_boolean_arity/input.octo:9:13
   help: define `def Point.op_or(self: ..., other: ...):`

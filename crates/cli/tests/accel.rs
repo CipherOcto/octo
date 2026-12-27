@@ -16,10 +16,10 @@ fn repo_root() -> PathBuf {
         .expect("repo root exists")
 }
 
-fn snake() -> Command {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_snake"));
+fn octo() -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_octo"));
     command.current_dir(repo_root());
-    command.env_remove("SNAKE_RUNTIME");
+    command.env_remove("OCTO_RUNTIME");
     command
 }
 
@@ -31,7 +31,7 @@ impl TempDir {
     fn new(label: &str) -> Self {
         let counter = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
         let path = std::env::temp_dir().join(format!(
-            "snake-accel-{label}-{}-{counter}",
+            "octo-accel-{label}-{}-{counter}",
             std::process::id()
         ));
         fs::create_dir_all(&path).expect("create temp dir");
@@ -65,7 +65,7 @@ fn assert_success_stdout(output: &Output, what: &str, expected_stdout: &str) {
 
 #[test]
 fn help_advertises_opt_and_cpu_profiles() {
-    let output = snake().arg("--help").output().expect("help starts");
+    let output = octo().arg("--help").output().expect("help starts");
     assert_eq!(output.status.code(), Some(0));
     let help = String::from_utf8_lossy(&output.stdout);
     for expected in [
@@ -90,30 +90,30 @@ fn help_advertises_opt_and_cpu_profiles() {
 fn opt_and_cpu_profiles_run_and_build() {
     let dir = TempDir::new("profiles");
     for opt in ["0", "1", "2", "3", "s", "z"] {
-        let run = snake()
-            .args(["run", "examples/hello.snake", "--opt", opt])
+        let run = octo()
+            .args(["run", "examples/hello.octo", "--opt", opt])
             .output()
-            .expect("snake run starts");
+            .expect("octo run starts");
         assert_success_stdout(&run, &format!("run --opt {opt}"), "hello\n");
     }
-    let native = snake()
+    let native = octo()
         .args([
             "run",
-            "examples/hello.snake",
+            "examples/hello.octo",
             "--opt",
             "2",
             "--cpu",
             "native",
         ])
         .output()
-        .expect("snake run starts");
+        .expect("octo run starts");
     assert_success_stdout(&native, "run --opt 2 --cpu native", "hello\n");
 
     let out = dir.path().join("hello-v3");
-    let build = snake()
+    let build = octo()
         .args([
             "build",
-            "examples/hello.snake",
+            "examples/hello.octo",
             "--opt",
             "3",
             "--cpu",
@@ -122,7 +122,7 @@ fn opt_and_cpu_profiles_run_and_build() {
         ])
         .arg(&out)
         .output()
-        .expect("snake build starts");
+        .expect("octo build starts");
     assert!(
         build.status.success() && build.stderr.is_empty(),
         "build --opt 3 --cpu x86-64-v3 failed:\n{}",
@@ -135,10 +135,10 @@ fn opt_and_cpu_profiles_run_and_build() {
 fn wasm_simd_profile_builds() {
     let dir = TempDir::new("wasm-simd");
     let out = dir.path().join("library.wasm");
-    let build = snake()
+    let build = octo()
         .args([
             "build",
-            "tests/wasm/library.snake",
+            "tests/wasm/library.octo",
             "--library",
             "--target",
             "wasm32-unknown-unknown",
@@ -150,7 +150,7 @@ fn wasm_simd_profile_builds() {
         ])
         .arg(&out)
         .output()
-        .expect("snake wasm build starts");
+        .expect("octo wasm build starts");
     assert!(
         build.status.success() && build.stderr.is_empty(),
         "wasm simd build failed:\n{}",
@@ -183,25 +183,25 @@ fn wasm_simd_profile_builds() {
 fn profile_errors_are_usage_errors() {
     let cases: &[(&[&str], &str)] = &[
         (
-            &["build", "examples/hello.snake", "--opt"],
+            &["build", "examples/hello.octo", "--opt"],
             "`--opt` requires a level",
         ),
         (
-            &["build", "examples/hello.snake", "--opt", "fast"],
+            &["build", "examples/hello.octo", "--opt", "fast"],
             "unknown --opt level `fast`",
         ),
         (
-            &["run", "examples/hello.snake", "--cpu", "bogus"],
+            &["run", "examples/hello.octo", "--cpu", "bogus"],
             "unknown --cpu profile `bogus`",
         ),
         (
-            &["build", "examples/hello.snake", "--opt", "1", "--opt", "2"],
+            &["build", "examples/hello.octo", "--opt", "1", "--opt", "2"],
             "`--opt` specified more than once",
         ),
         (
             &[
                 "run",
-                "examples/hello.snake",
+                "examples/hello.octo",
                 "--cpu",
                 "native",
                 "--cpu",
@@ -210,13 +210,13 @@ fn profile_errors_are_usage_errors() {
             "`--cpu` specified more than once",
         ),
         (
-            &["run", "examples/hello.snake", "--cpu", "wasm-simd128"],
+            &["run", "examples/hello.octo", "--cpu", "wasm-simd128"],
             "`wasm-simd128` requires `--target wasm32-unknown-unknown`",
         ),
         (
             &[
                 "build",
-                "tests/wasm/library.snake",
+                "tests/wasm/library.octo",
                 "--library",
                 "--target",
                 "wasm32-unknown-unknown",
@@ -227,7 +227,7 @@ fn profile_errors_are_usage_errors() {
         ),
     ];
     for (args, expected) in cases {
-        let output = snake().args(*args).output().expect("snake starts");
+        let output = octo().args(*args).output().expect("octo starts");
         assert_eq!(
             output.status.code(),
             Some(2),
@@ -260,12 +260,12 @@ fn cache_keys_include_opt_profile() {
     let cache = dir.path().join("cache");
     for (index, opt) in ["0", "2"].iter().enumerate() {
         let out = dir.path().join(format!("hello-{index}"));
-        let build = snake()
-            .env("SNAKE_CACHE_DIR", &cache)
-            .args(["build", "examples/hello.snake", "--opt", opt, "-o"])
+        let build = octo()
+            .env("OCTO_CACHE_DIR", &cache)
+            .args(["build", "examples/hello.octo", "--opt", opt, "-o"])
             .arg(&out)
             .output()
-            .expect("snake build starts");
+            .expect("octo build starts");
         assert!(
             build.status.success() && build.stderr.is_empty(),
             "build --opt {opt} failed:\n{}",
@@ -283,23 +283,23 @@ fn cache_keys_include_opt_profile() {
 #[test]
 fn vector_program_runs_default_and_opt_in_profiles() {
     let dir = TempDir::new("vectors");
-    let native_src = dir.path().join("vector.snake");
+    let native_src = dir.path().join("vector.octo");
     fs::write(
         &native_src,
         "def main():\n    a: Vector[Int, 4] = [1, 2, 3, 4]\n    b: Vector[Int, 4] = Vector.splat(2)\n    m: Vector[Bool, 4] = a < b\n    print((a + b).reduce_add())\n    print(m.select(a, b).reduce_add())\n",
     )
     .expect("write vector program");
     for args in [vec!["run"], vec!["run", "--opt", "2", "--cpu", "x86-64-v3"]] {
-        let output = snake()
+        let output = octo()
             .arg(&args[0])
             .arg(&native_src)
             .args(&args[1..])
             .output()
-            .expect("snake run starts");
+            .expect("octo run starts");
         assert_success_stdout(&output, &format!("vector run {args:?}"), "18\n7\n");
     }
 
-    let wasm_src = dir.path().join("vector_lib.snake");
+    let wasm_src = dir.path().join("vector_lib.octo");
     fs::write(
         &wasm_src,
         "export \"C\" def vector_sum() -> Int:\n    a: Vector[Int, 4] = [1, 2, 3, 4]\n    b: Vector[Int, 4] = Vector.splat(3)\n    m: Vector[Bool, 4] = a < b\n    a[0] = 10\n    a[1] += 4\n    m[1] = False\n    lo: Vector[Int, 4] = a.min(b)\n    hi: Vector[Int, 4] = a.max(b)\n    flipped: Vector[Int, 4] = lo.reverse().max(hi.reverse())\n    return m.select(a, b).reduce_add() + flipped.reduce_min()\n",
@@ -310,14 +310,14 @@ fn vector_program_runs_default_and_opt_in_profiles() {
         ("simd128", vec!["--cpu", "wasm-simd128"]),
     ] {
         let out = dir.path().join(format!("vector-{label}.wasm"));
-        let build = snake()
+        let build = octo()
             .args(["build", "--library", "--target", "wasm32-unknown-unknown"])
             .arg(&wasm_src)
             .args(&extra)
             .arg("-o")
             .arg(&out)
             .output()
-            .expect("snake wasm build starts");
+            .expect("octo wasm build starts");
         assert!(
             build.status.success() && build.stderr.is_empty(),
             "wasm vector build {label} failed:\n{}",

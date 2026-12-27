@@ -66,9 +66,9 @@ pub struct ImportDecl {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ImportTarget {
-    /// A relative path string, e.g. `import "lib/math.snake"`.
+    /// A relative path string, e.g. `import "lib/math.octo"`.
     File(String),
-    /// The compiler-embedded minimal prelude, written in snake.
+    /// The compiler-embedded minimal prelude, written in octo.
     Prelude,
 }
 
@@ -136,7 +136,7 @@ pub struct Function {
     pub name: String,
     pub name_span: Span,
     /// Declared with `pub` (visible to importing modules, D109). `export` is
-    /// independent host-ABI visibility and does not make a snake name public.
+    /// independent host-ABI visibility and does not make an octo name public.
     pub visible: bool,
     /// `Some("Type")` for `def Type.method(...)` declarations (D037).
     pub method_of: Option<String>,

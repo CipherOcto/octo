@@ -1,0 +1,3 @@
+# M0 walking skeleton: compile and run with `octo run examples/hello.octo`.
+def main():
+    print("hello")

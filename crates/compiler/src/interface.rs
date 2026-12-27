@@ -12,10 +12,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use crate::hir::{self, LocalKind};
 
 /// Canonical interface format version (D129). Part of every fingerprint.
-pub const INTERFACE_FORMAT: &str = "snake-module-interface-v3";
+pub const INTERFACE_FORMAT: &str = "octo-module-interface-v3";
 
 /// Prefix used for deterministic 128-bit interface fingerprints.
-pub const FINGERPRINT_PREFIX: &str = "snake-iface-v3:";
+pub const FINGERPRINT_PREFIX: &str = "octo-iface-v3:";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum InterfaceParamMode {
@@ -1224,16 +1224,15 @@ def main():
         assert!(rendered.contains("pub struct Box[T] fields(value: T)\n"));
         assert!(rendered.contains("pub enum Maybe[T] variants(Some(T), None)\n"));
         assert!(rendered.contains(
-            "pub def Box.get[T](self: ref Box[T], fallback: value T) -> T symbol snake_fn_Box.get\n"
+            "pub def Box.get[T](self: ref Box[T], fallback: value T) -> T symbol octo_fn_Box.get\n"
         ));
         assert!(
             rendered
-                .contains("pub def Box.make[T](x: value T) -> Box[T] symbol snake_fn_Box.make\n")
+                .contains("pub def Box.make[T](x: value T) -> Box[T] symbol octo_fn_Box.make\n")
         );
         assert!(
-            rendered.contains(
-                "def c_entry(x: value Int) -> Int symbol snake_fn_c_entry export \"C\"\n"
-            )
+            rendered
+                .contains("def c_entry(x: value Int) -> Int symbol octo_fn_c_entry export \"C\"\n")
         );
         assert!(rendered.contains("extern \"C\" puts(Str) -> Int\n"));
         assert!(!rendered.contains("Secret"));
@@ -1350,7 +1349,7 @@ def main():
             module_input("app", app, 0, true, &["lib"]),
             module_input("lib", lib, 1, false, &[]),
         ];
-        let sources = vec!["app.snake".to_string(), "lib.snake".to_string()];
+        let sources = vec!["app.octo".to_string(), "lib.octo".to_string()];
         let program = resolve::resolve_modules(&modules, &sources).expect("modules compile");
         let interfaces = &program.interfaces;
         assert_eq!(
@@ -1368,7 +1367,7 @@ def main():
         let lib_render = lib_interface.render();
         assert!(lib_render.contains("pub struct Bag fields(pub n: Int)\n"));
         assert!(
-            lib_render.contains("pub def make(n: value Int) -> Bag symbol snake_fn_m3_lib_make\n")
+            lib_render.contains("pub def make(n: value Int) -> Bag symbol octo_fn_m3_lib_make\n")
         );
         assert!(!lib_render.contains("Secret"));
         assert!(!lib_render.contains("hidden"));
@@ -1386,20 +1385,20 @@ def secret() -> Int:
     return 1
 "#;
         let mid = r#"module mid
-pub import "base.snake"
+pub import "base.octo"
 pub def own() -> Int:
     return LIMIT
 "#;
         let app = r#"module app
-import "mid.snake"
+import "mid.octo"
 def main():
     b = make(2)
     print(b.n + LIMIT + own())
 "#;
         let sources = vec![
-            "app.snake".to_string(),
-            "mid.snake".to_string(),
-            "base.snake".to_string(),
+            "app.octo".to_string(),
+            "mid.octo".to_string(),
+            "base.octo".to_string(),
         ];
         let modules = vec![
             module_input("app", app, 0, true, &["mid"]),
@@ -1422,15 +1421,15 @@ def main():
         assert!(mid_render.contains("reexport base pub const LIMIT: Int = 3\n"));
         assert!(mid_render.contains("reexport base pub struct Bag fields(pub n: Int)\n"));
         assert!(mid_render.contains(
-            "reexport base pub def make(n: value Int) -> Bag symbol snake_fn_m4_base_make\n"
+            "reexport base pub def make(n: value Int) -> Bag symbol octo_fn_m4_base_make\n"
         ));
         assert!(!mid_render.contains("secret"));
 
         let changed_base = base.replace("pub const LIMIT: Int = 3", "pub const LIMIT: Int = 4");
         let changed_sources = vec![
-            "app.snake".to_string(),
-            "mid.snake".to_string(),
-            "base.snake".to_string(),
+            "app.octo".to_string(),
+            "mid.octo".to_string(),
+            "base.octo".to_string(),
         ];
         let changed_modules = vec![
             module_input("app", app, 0, true, &["mid"]),
@@ -1499,7 +1498,7 @@ def main():
     #[test]
     fn cache_identity_tracks_own_and_dependency_interfaces() {
         fn identities(app: &str, lib: &str) -> (String, String) {
-            let sources = vec!["app.snake".to_string(), "lib.snake".to_string()];
+            let sources = vec!["app.octo".to_string(), "lib.octo".to_string()];
             let modules = vec![
                 module_input("app", app, 0, true, &["lib"]),
                 module_input("lib", lib, 1, false, &[]),
@@ -1510,16 +1509,16 @@ def main():
                 cache_identity(&program.interfaces, "lib"),
             )
         }
-        let app = "module app\nimport \"lib.snake\"\ndef main():\n    print(f())\n";
+        let app = "module app\nimport \"lib.octo\"\ndef main():\n    print(f())\n";
         let lib = "module lib\npub def f() -> Int:\n    return 1\n";
         let lib_body = "module lib\npub def f() -> Int:\n    return 2\n";
         let lib_new_public =
             "module lib\npub def f() -> Int:\n    return 1\npub def g() -> Int:\n    return 3\n";
 
         let (base_app, base_lib) = identities(app, lib);
-        assert!(base_app.contains("iface snake-iface-v3:"));
-        assert!(base_app.contains("import lib snake-iface-v3:"));
-        assert!(base_lib.contains("iface snake-iface-v3:"));
+        assert!(base_app.contains("iface octo-iface-v3:"));
+        assert!(base_app.contains("import lib octo-iface-v3:"));
+        assert!(base_lib.contains("iface octo-iface-v3:"));
 
         // Changing a public body changes neither fingerprint, so neither
         // cache identity changes.

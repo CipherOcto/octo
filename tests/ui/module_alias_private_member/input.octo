@@ -1,0 +1,5 @@
+module app
+import "lib/helper.octo" as helper
+
+def main():
+    print(helper.secret())

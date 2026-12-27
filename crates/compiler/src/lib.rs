@@ -1,4 +1,4 @@
-//! snake compiler library: the canonical M3 pipeline.
+//! octo compiler library: the canonical M3 pipeline.
 //!
 //! ```text
 //! source(s) -> lexer -> AST -> resolve/types -> typed HIR -> borrow check
@@ -39,10 +39,10 @@ use std::path::{Component, Path, PathBuf};
 
 use diag::{Code, Diagnostic, Span};
 
-/// Compiler-embedded minimal prelude, written in snake and loaded by
-/// `import prelude`. The source lives in `prelude.snake` and is embedded at
+/// Compiler-embedded minimal prelude, written in octo and loaded by
+/// `import prelude`. The source lives in `prelude.octo` and is embedded at
 /// build time (D113).
-pub const PRELUDE_SOURCE: &str = include_str!("prelude.snake");
+pub const PRELUDE_SOURCE: &str = include_str!("prelude.octo");
 
 /// Name shown in diagnostics and runtime messages for the embedded prelude.
 pub const PRELUDE_NAME: &str = "<prelude>";
@@ -195,7 +195,7 @@ pub fn emit_modules_ll(program: &mir::Program) -> Vec<(String, String, String)> 
 }
 
 /// Lower MIR to LLVM IR text for a static library: no `@main`, all
-/// snake-internal functions/helpers `internal`, only `export "C"` wrappers
+/// octo-internal functions/helpers `internal`, only `export "C"` wrappers
 /// global (D021/D022).
 pub fn emit_library_ll(program: &mir::Program) -> String {
     llvm_ir::emit_library(program)
@@ -392,7 +392,7 @@ impl Loader {
                                 import.span,
                                 "import path cannot be empty",
                             )
-                            .with_hint(r#"write `import "relative/path.snake"`"#),
+                            .with_hint(r#"write `import "relative/path.octo"`"#),
                         ]);
                     }
                     let target_path = Path::new(target);
@@ -608,8 +608,8 @@ def main():
         }
 
         for source in &samples {
-            let _ = compile_to_hir(source, "/nonexistent/snake-fuzz.snake");
-            let _ = compile_to_mir(source, "/nonexistent/snake-fuzz.snake");
+            let _ = compile_to_hir(source, "/nonexistent/octo-fuzz.octo");
+            let _ = compile_to_mir(source, "/nonexistent/octo-fuzz.octo");
         }
     }
 }

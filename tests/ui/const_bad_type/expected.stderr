@@ -1,3 +1,3 @@
 error[E0010]: constant `X` must have type Int, Bool, or Str
-  --> tests/ui/const_bad_type/input.snake:1:10
+  --> tests/ui/const_bad_type/input.octo:1:10
   help: constant annotations are restricted to scalar Int, Bool, and Str types

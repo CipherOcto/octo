@@ -5,14 +5,14 @@
 //! - `Str` -> `%T.Str = { ptr, i64, i1 }` where the flag says whether the
 //!   buffer is owned (must be freed); string literals are static (`false`)
 //! - `List[T]` -> `{ ptr, i64 }` owning a heap buffer allocated by
-//!   `snake_alloc` and freed by `snake_free`
+//!   `octo_alloc` and freed by `octo_free`
 //! - structs/enums are LLVM aggregate values; enums are `{ i64 tag, payload0,
 //!   payload1, ... }` with one identified payload struct per variant.
 //!
-//! Each affine type gets generated `snake_drop_<key>` and
-//! `snake_clone_<key>` helpers. Deterministic drops are explicit MIR `Drop`
+//! Each affine type gets generated `octo_drop_<key>` and
+//! `octo_clone_<key>` helpers. Deterministic drops are explicit MIR `Drop`
 //! statements. A normal `@main` wrapper calls the user main body and then
-//! `snake_runtime_finish`, which aborts on leaked runtime allocations.
+//! `octo_runtime_finish`, which aborts on leaked runtime allocations.
 
 mod ir;
 
@@ -37,7 +37,7 @@ const WASM_TARGET_TRIPLE: &str = "wasm32-unknown-unknown";
 const INT64_MIN: &str = "-9223372036854775808";
 
 /// Executable mode defines `@main` and keeps the historical global internal
-/// symbol names. Library mode omits `@main` and marks all snake-internal
+/// symbol names. Library mode omits `@main` and marks all octo-internal
 /// functions/helpers `internal`, leaving only explicit exports and the C
 /// runtime ABI visible to a Rust host or other linked object.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -70,7 +70,7 @@ pub fn emit_wasm_library(program: &mir::Program) -> String {
 }
 
 /// Emit separate-compilation IR for native executable modules (D110): defines
-/// only functions belonging to `module_name`, declares snake functions owned
+/// only functions belonging to `module_name`, declares octo functions owned
 /// by other modules, marks drop/clone helpers internal, and emits `@main` only
 /// in the entry module. Whole-program [`emit`] remains the default for
 /// single-module programs and IR snapshots.
@@ -279,7 +279,7 @@ fn emit_mode(program: &mir::Program, mode: Mode, target: Target, scope: Option<&
     module.runtime_declarations = runtime_declarations();
     if codegen.vector_print_used {
         module.runtime_declarations.push(ir::Declaration::new(
-            "@snake_print_vector",
+            "@octo_print_vector",
             RetType::plain(Type::Void),
             vec![
                 Param::unnamed(Type::Ptr),
@@ -290,14 +290,14 @@ fn emit_mode(program: &mir::Program, mode: Mode, target: Target, scope: Option<&
     }
     if target == Target::Native && codegen.parallel_map_used {
         module.runtime_declarations.push(ir::Declaration::new(
-            "@snake_parallel_map",
+            "@octo_parallel_map",
             RetType::plain(Type::Ptr),
             vec![Param::unnamed(Type::Ptr), Param::unnamed(Type::I64)],
         ));
     }
     if target == Target::Native && codegen.parallel_map_ctx_used {
         module.runtime_declarations.push(ir::Declaration::new(
-            "@snake_parallel_map_ctx",
+            "@octo_parallel_map_ctx",
             RetType::plain(Type::Ptr),
             vec![
                 Param::unnamed(Type::Ptr),
@@ -313,11 +313,11 @@ fn emit_mode(program: &mir::Program, mode: Mode, target: Target, scope: Option<&
     }
     module.extern_declarations = extern_declarations(&program.externs, target);
     if let Some(module_name) = scope {
-        module.snake_declarations = program
+        module.octo_declarations = program
             .functions
             .iter()
             .filter(|function| function.module != module_name)
-            .map(emit_snake_declaration)
+            .map(emit_octo_declaration)
             .collect();
     }
 
@@ -401,13 +401,13 @@ fn emit_mode(program: &mir::Program, mode: Mode, target: Target, scope: Option<&
         entry.instructions.push(Instruction::call(
             None,
             RetType::plain(Type::Void),
-            Value::global("snake_fn_main"),
+            Value::global("octo_fn_main"),
             vec![],
         ));
         entry.instructions.push(Instruction::call(
             None,
             RetType::plain(Type::Void),
-            Value::global("snake_runtime_finish"),
+            Value::global("octo_runtime_finish"),
             vec![],
         ));
         entry
@@ -419,7 +419,7 @@ fn emit_mode(program: &mir::Program, mode: Mode, target: Target, scope: Option<&
     module.print()
 }
 
-fn emit_snake_declaration(function: &mir::Function) -> ir::Declaration {
+fn emit_octo_declaration(function: &mir::Function) -> ir::Declaration {
     let ret = if function.ret_ty == Ty::None {
         RetType::plain(Type::Void)
     } else {
@@ -443,22 +443,22 @@ fn emit_snake_declaration(function: &mir::Function) -> ir::Declaration {
 fn runtime_declarations() -> Vec<ir::Declaration> {
     let mut declarations = Vec::new();
     declarations.push(ir::Declaration::new(
-        "@snake_print",
+        "@octo_print",
         RetType::plain(Type::Void),
         vec![Param::unnamed(Type::Ptr), Param::unnamed(Type::I64)],
     ));
     declarations.push(ir::Declaration::new(
-        "@snake_print_int",
+        "@octo_print_int",
         RetType::plain(Type::Void),
         vec![Param::unnamed(Type::I64)],
     ));
     declarations.push(ir::Declaration::new(
-        "@snake_print_bool",
+        "@octo_print_bool",
         RetType::plain(Type::Void),
         vec![Param::unnamed(Type::I8)],
     ));
     declarations.push(ir::Declaration::new(
-        "@snake_str_concat",
+        "@octo_str_concat",
         RetType::plain(Type::Ptr),
         vec![
             Param::unnamed(Type::Ptr),
@@ -468,7 +468,7 @@ fn runtime_declarations() -> Vec<ir::Declaration> {
         ],
     ));
     declarations.push(ir::Declaration::new(
-        "@snake_str_eq",
+        "@octo_str_eq",
         RetType::plain(Type::I8),
         vec![
             Param::unnamed(Type::Ptr),
@@ -478,30 +478,30 @@ fn runtime_declarations() -> Vec<ir::Declaration> {
         ],
     ));
     declarations.push(ir::Declaration::new(
-        "@snake_str_clone",
+        "@octo_str_clone",
         RetType::plain(Type::Ptr),
         vec![Param::unnamed(Type::Ptr), Param::unnamed(Type::I64)],
     ));
     declarations.push(ir::Declaration::new(
-        "@snake_alloc",
+        "@octo_alloc",
         RetType::plain(Type::Ptr),
         vec![Param::unnamed(Type::I64)],
     ));
     declarations.push(ir::Declaration::new(
-        "@snake_free",
+        "@octo_free",
         RetType::plain(Type::Void),
         vec![Param::unnamed(Type::Ptr)],
     ));
     declarations.push(ir::Declaration {
         attrs: vec![ir::FunctionAttr::NoReturn],
         ..ir::Declaration::new(
-            "@snake_abort",
+            "@octo_abort",
             RetType::plain(Type::Void),
             vec![Param::unnamed(Type::Ptr), Param::unnamed(Type::I64)],
         )
     });
     declarations.push(ir::Declaration::new(
-        "@snake_runtime_finish",
+        "@octo_runtime_finish",
         RetType::plain(Type::Void),
         vec![],
     ));
@@ -776,7 +776,7 @@ fn emit_type_defs(registry: &Registry, defs: TypeDefs<'_>, out: &mut Vec<NamedTy
             }
             Ty::Option(inner) => {
                 let key = ty_key(ty);
-                let inner_ll = snake_type(inner);
+                let inner_ll = octo_type(inner);
                 out.push(NamedType::new(
                     format!("%T.P_{key}_0"),
                     Type::Struct(vec![inner_ll]),
@@ -796,8 +796,8 @@ fn emit_type_defs(registry: &Registry, defs: TypeDefs<'_>, out: &mut Vec<NamedTy
             }
             Ty::Result(ok, err) => {
                 let key = ty_key(ty);
-                let ok_ll = snake_type(ok);
-                let err_ll = snake_type(err);
+                let ok_ll = octo_type(ok);
+                let err_ll = octo_type(err);
                 out.push(NamedType::new(
                     format!("%T.P_{key}_0"),
                     Type::Struct(vec![ok_ll]),
@@ -816,7 +816,7 @@ fn emit_type_defs(registry: &Registry, defs: TypeDefs<'_>, out: &mut Vec<NamedTy
                 ));
             }
             Ty::Tuple(elems) => {
-                let fields = elems.iter().map(snake_type).collect::<Vec<_>>();
+                let fields = elems.iter().map(octo_type).collect::<Vec<_>>();
                 out.push(NamedType::new(llvm_ty_name(ty), Type::Struct(fields)));
             }
             Ty::Struct(name) => {
@@ -825,7 +825,7 @@ fn emit_type_defs(registry: &Registry, defs: TypeDefs<'_>, out: &mut Vec<NamedTy
                     .map(|d| {
                         d.fields
                             .iter()
-                            .map(|f| snake_type(&f.ty))
+                            .map(|f| octo_type(&f.ty))
                             .collect::<Vec<_>>()
                     })
                     .unwrap_or_default();
@@ -835,7 +835,7 @@ fn emit_type_defs(registry: &Registry, defs: TypeDefs<'_>, out: &mut Vec<NamedTy
                 let key = ty_key(ty);
                 let variants = defs.variants(ty).unwrap_or_default();
                 for (index, (_, fields)) in variants.iter().enumerate() {
-                    let fields_ll = fields.iter().map(snake_type).collect::<Vec<_>>();
+                    let fields_ll = fields.iter().map(octo_type).collect::<Vec<_>>();
                     out.push(NamedType::new(
                         format!("%T.P_{key}_{index}"),
                         Type::Struct(fields_ll),
@@ -901,7 +901,7 @@ impl HelperBuilder {
     }
 }
 
-fn snake_type(ty: &Ty) -> ir::Type {
+fn octo_type(ty: &Ty) -> ir::Type {
     match ty {
         Ty::Vector(inner, lanes) => {
             let elem = match inner.as_ref() {
@@ -929,9 +929,9 @@ fn vector_ir_type(elem: &Ty, lanes: u32) -> ir::Type {
 
 fn emit_drop_helper(ty: &Ty, defs: TypeDefs<'_>, internal: bool) -> ir::Function {
     let key = ty_key(ty);
-    let ty_ll = snake_type(ty);
+    let ty_ll = octo_type(ty);
     let mut b = HelperBuilder::new(
-        format!("@snake_drop_{key}"),
+        format!("@octo_drop_{key}"),
         ir::RetType::plain(ir::Type::Void),
         ty_ll.clone(),
         internal,
@@ -960,7 +960,7 @@ fn emit_drop_helper(ty: &Ty, defs: TypeDefs<'_>, internal: bool) -> ir::Function
             b.ins(ir::Instruction::call(
                 None,
                 ir::RetType::plain(ir::Type::Void),
-                Value::global("snake_free"),
+                Value::global("octo_free"),
                 vec![ir::CallArg::new(ir::Type::Ptr, ptr)],
             ));
             b.ins(ir::Instruction::br(done.clone()));
@@ -979,7 +979,7 @@ fn emit_drop_helper(ty: &Ty, defs: TypeDefs<'_>, internal: bool) -> ir::Function
                 b.ins(ir::Instruction::call(
                     None,
                     ir::RetType::plain(ir::Type::Void),
-                    Value::global("snake_free"),
+                    Value::global("octo_free"),
                     vec![ir::CallArg::new(ir::Type::Ptr, ptr)],
                 ));
                 b.ins(ir::Instruction::ret(ir::Type::Void, None));
@@ -1015,7 +1015,7 @@ fn emit_drop_helper(ty: &Ty, defs: TypeDefs<'_>, internal: bool) -> ir::Function
                 let done = b.label("done");
                 b.ins(ir::Instruction::cond_br(cond, body.clone(), done.clone()));
                 b.begin(&body);
-                let elem_ll = snake_type(inner);
+                let elem_ll = octo_type(inner);
                 let ep = b.temp();
                 b.ins(ir::Instruction::gep(
                     ep.clone(),
@@ -1028,7 +1028,7 @@ fn emit_drop_helper(ty: &Ty, defs: TypeDefs<'_>, internal: bool) -> ir::Function
                 b.ins(ir::Instruction::call(
                     None,
                     ir::RetType::plain(ir::Type::Void),
-                    Value::global(format!("@snake_drop_{}", ty_key(inner))),
+                    Value::global(format!("@octo_drop_{}", ty_key(inner))),
                     vec![ir::CallArg::new(elem_ll, elem)],
                 ));
                 let next = b.temp();
@@ -1045,7 +1045,7 @@ fn emit_drop_helper(ty: &Ty, defs: TypeDefs<'_>, internal: bool) -> ir::Function
                 b.ins(ir::Instruction::call(
                     None,
                     ir::RetType::plain(ir::Type::Void),
-                    Value::global("snake_free"),
+                    Value::global("octo_free"),
                     vec![ir::CallArg::new(ir::Type::Ptr, ptr)],
                 ));
                 b.ins(ir::Instruction::ret(ir::Type::Void, None));
@@ -1054,7 +1054,7 @@ fn emit_drop_helper(ty: &Ty, defs: TypeDefs<'_>, internal: bool) -> ir::Function
         Ty::Tuple(elems) => {
             for (index, field_ty) in elems.iter().enumerate() {
                 if !defs.is_copy(field_ty) {
-                    let field_ll = snake_type(field_ty);
+                    let field_ll = octo_type(field_ty);
                     let fv = b.temp();
                     b.ins(ir::Instruction::extract_value(
                         fv.clone(),
@@ -1065,7 +1065,7 @@ fn emit_drop_helper(ty: &Ty, defs: TypeDefs<'_>, internal: bool) -> ir::Function
                     b.ins(ir::Instruction::call(
                         None,
                         ir::RetType::plain(ir::Type::Void),
-                        Value::global(format!("@snake_drop_{}", ty_key(field_ty))),
+                        Value::global(format!("@octo_drop_{}", ty_key(field_ty))),
                         vec![ir::CallArg::new(field_ll, fv)],
                     ));
                 }
@@ -1076,7 +1076,7 @@ fn emit_drop_helper(ty: &Ty, defs: TypeDefs<'_>, internal: bool) -> ir::Function
             if let Some(def) = defs.struct_def(name) {
                 for (index, field) in def.fields.iter().enumerate() {
                     if !defs.is_copy(&field.ty) {
-                        let field_ll = snake_type(&field.ty);
+                        let field_ll = octo_type(&field.ty);
                         let fv = b.temp();
                         b.ins(ir::Instruction::extract_value(
                             fv.clone(),
@@ -1087,7 +1087,7 @@ fn emit_drop_helper(ty: &Ty, defs: TypeDefs<'_>, internal: bool) -> ir::Function
                         b.ins(ir::Instruction::call(
                             None,
                             ir::RetType::plain(ir::Type::Void),
-                            Value::global(format!("@snake_drop_{}", ty_key(&field.ty))),
+                            Value::global(format!("@octo_drop_{}", ty_key(&field.ty))),
                             vec![ir::CallArg::new(field_ll, fv)],
                         ));
                     }
@@ -1161,7 +1161,7 @@ fn emit_enum_drop_fields(
     ));
     for (index, field_ty) in fields.iter().enumerate() {
         if !defs.is_copy(field_ty) {
-            let field_ll = snake_type(field_ty);
+            let field_ll = octo_type(field_ty);
             let fv = b.temp();
             b.ins(ir::Instruction::extract_value(
                 fv.clone(),
@@ -1172,7 +1172,7 @@ fn emit_enum_drop_fields(
             b.ins(ir::Instruction::call(
                 None,
                 ir::RetType::plain(ir::Type::Void),
-                Value::global(format!("@snake_drop_{}", ty_key(field_ty))),
+                Value::global(format!("@octo_drop_{}", ty_key(field_ty))),
                 vec![ir::CallArg::new(field_ll, fv)],
             ));
         }
@@ -1181,9 +1181,9 @@ fn emit_enum_drop_fields(
 
 fn emit_clone_helper(ty: &Ty, defs: TypeDefs<'_>, internal: bool) -> ir::Function {
     let key = ty_key(ty);
-    let ty_ll = snake_type(ty);
+    let ty_ll = octo_type(ty);
     let mut b = HelperBuilder::new(
-        format!("@snake_clone_{key}"),
+        format!("@octo_clone_{key}"),
         ir::RetType::plain(ty_ll.clone()),
         ty_ll.clone(),
         internal,
@@ -1209,7 +1209,7 @@ fn emit_clone_helper(ty: &Ty, defs: TypeDefs<'_>, internal: bool) -> ir::Functio
             b.ins(ir::Instruction::call(
                 Some(new_ptr.clone()),
                 ir::RetType::plain(ir::Type::Ptr),
-                Value::global("snake_str_clone"),
+                Value::global("octo_str_clone"),
                 vec![
                     ir::CallArg::new(ir::Type::Ptr, ptr),
                     ir::CallArg::new(ir::Type::I64, len.clone()),
@@ -1248,7 +1248,7 @@ fn emit_clone_helper(ty: &Ty, defs: TypeDefs<'_>, internal: bool) -> ir::Functio
             ));
         }
         Ty::List(inner) => {
-            let elem_ll = snake_type(inner);
+            let elem_ll = octo_type(inner);
             let ptr = b.temp();
             b.ins(ir::Instruction::extract_value(
                 ptr.clone(),
@@ -1276,7 +1276,7 @@ fn emit_clone_helper(ty: &Ty, defs: TypeDefs<'_>, internal: bool) -> ir::Functio
             b.ins(ir::Instruction::call(
                 Some(new_ptr.clone()),
                 ir::RetType::plain(ir::Type::Ptr),
-                Value::global("snake_alloc"),
+                Value::global("octo_alloc"),
                 vec![ir::CallArg::new(ir::Type::I64, sz)],
             ));
             let idx = b.temp();
@@ -1319,7 +1319,7 @@ fn emit_clone_helper(ty: &Ty, defs: TypeDefs<'_>, internal: bool) -> ir::Functio
                 b.ins(ir::Instruction::call(
                     Some(c.clone()),
                     ir::RetType::plain(elem_ll.clone()),
-                    Value::global(format!("@snake_clone_{}", ty_key(inner))),
+                    Value::global(format!("@octo_clone_{}", ty_key(inner))),
                     vec![ir::CallArg::new(elem_ll.clone(), elem)],
                 ));
                 c
@@ -1374,7 +1374,7 @@ fn emit_clone_helper(ty: &Ty, defs: TypeDefs<'_>, internal: bool) -> ir::Functio
             };
             let mut current: Option<String> = None;
             for (index, field_ty) in fields.iter().enumerate() {
-                let field_ll = snake_type(field_ty);
+                let field_ll = octo_type(field_ty);
                 let fv = b.temp();
                 b.ins(ir::Instruction::extract_value(
                     fv.clone(),
@@ -1389,7 +1389,7 @@ fn emit_clone_helper(ty: &Ty, defs: TypeDefs<'_>, internal: bool) -> ir::Functio
                     b.ins(ir::Instruction::call(
                         Some(c.clone()),
                         ir::RetType::plain(field_ll.clone()),
-                        Value::global(format!("@snake_clone_{}", ty_key(field_ty))),
+                        Value::global(format!("@octo_clone_{}", ty_key(field_ty))),
                         vec![ir::CallArg::new(field_ll.clone(), fv)],
                     ));
                     c
@@ -1490,7 +1490,7 @@ fn emit_enum_clone_case(
             (variant + 1) as u32,
         ));
         for (index, field_ty) in fields.iter().enumerate() {
-            let field_ll = snake_type(field_ty);
+            let field_ll = octo_type(field_ty);
             let fv = b.temp();
             b.ins(ir::Instruction::extract_value(
                 fv.clone(),
@@ -1505,7 +1505,7 @@ fn emit_enum_clone_case(
                 b.ins(ir::Instruction::call(
                     Some(c.clone()),
                     ir::RetType::plain(field_ll.clone()),
-                    Value::global(format!("@snake_clone_{}", ty_key(field_ty))),
+                    Value::global(format!("@octo_clone_{}", ty_key(field_ty))),
                     vec![ir::CallArg::new(field_ll.clone(), fv)],
                 ));
                 c
@@ -1648,10 +1648,10 @@ struct Codegen<'a> {
     vector_ovf_intrinsics: Vec<(String, u32)>,
     /// Vector print helper used in this module (D119); declared only when used.
     vector_print_used: bool,
-    /// True when this module uses the native `@snake_parallel_map` helper
+    /// True when this module uses the native `@octo_parallel_map` helper
     /// (D115); its declaration is emitted only when used.
     parallel_map_used: bool,
-    /// True when this module uses the native `@snake_parallel_map_ctx` helper
+    /// True when this module uses the native `@octo_parallel_map_ctx` helper
     /// (D121); its declaration is emitted only when used.
     parallel_map_ctx_used: bool,
     loops: std::cell::RefCell<Vec<LoopTargets>>,
@@ -1765,7 +1765,7 @@ impl Codegen<'_> {
         self.ins(Instruction::call(
             None,
             RetType::plain(Type::Void),
-            Value::global("@snake_abort"),
+            Value::global("@octo_abort"),
             vec![
                 ir::CallArg::new(Type::Ptr, Value::from(format!("@.trap.{}", index))),
                 ir::CallArg::new(Type::I64, Value::from(len.clone())),
@@ -1894,7 +1894,7 @@ impl Codegen<'_> {
             self.ins(Instruction::call(
                 None,
                 RetType::plain(Type::Void),
-                Value::global(format!("@snake_drop_{}", ty_key(ty))),
+                Value::global(format!("@octo_drop_{}", ty_key(ty))),
                 vec![ir::CallArg::new(Type::from(ll.clone()), Value::from(value))],
             ));
         }
@@ -1908,7 +1908,7 @@ impl Codegen<'_> {
             self.ins(Instruction::call(
                 Some(temp.clone()),
                 RetType::plain(Type::from(ll.clone())),
-                Value::global(format!("@snake_clone_{}", ty_key(ty))),
+                Value::global(format!("@octo_clone_{}", ty_key(ty))),
                 vec![ir::CallArg::new(Type::from(ll.clone()), Value::from(value))],
             ));
             temp
@@ -2040,13 +2040,13 @@ impl Codegen<'_> {
         }
         self.finish_function(header);
     }
-    /// Convert an internal snake list to the C-ABI `%T.CList` view (D036,
+    /// Convert an internal octo list to the C-ABI `%T.CList` view (D036,
     /// D095, D097). Scalar lists transfer their existing buffer; `List[Str]`
     /// allocates a `%T.CStr` element array, transfers owned string buffers,
     /// clones non-owned strings, and frees the old internal element array;
     /// nested lists recursively convert each element into a `%T.CList` array
     /// before freeing the old outer internal array.
-    fn emit_cabi_list_from_snake(&mut self, ty: &Ty, value: &str) -> String {
+    fn emit_cabi_list_from_octo(&mut self, ty: &Ty, value: &str) -> String {
         let Ty::List(inner) = ty else {
             unreachable!("C ABI list conversion requires a list type");
         };
@@ -2107,7 +2107,7 @@ impl Codegen<'_> {
         self.ins(Instruction::call(
             Some(cbase.clone()),
             RetType::plain(Type::Ptr),
-            Value::global("@snake_alloc"),
+            Value::global("@octo_alloc"),
             vec![ir::CallArg::new(Type::I64, Value::from(sz.clone()))],
         ));
         let pre_label = self.new_label("cabi_list_pre");
@@ -2192,7 +2192,7 @@ impl Codegen<'_> {
             self.ins(Instruction::call(
                 Some(cloned.clone()),
                 RetType::plain(Type::Ptr),
-                Value::global("@snake_str_clone"),
+                Value::global("@octo_str_clone"),
                 vec![
                     ir::CallArg::new(Type::Ptr, Value::from(eptr.clone())),
                     ir::CallArg::new(Type::I64, Value::from(elen.clone())),
@@ -2229,7 +2229,7 @@ impl Codegen<'_> {
             ));
             c1
         } else {
-            let converted = self.emit_cabi_list_from_snake(inner_ty, &elem);
+            let converted = self.emit_cabi_list_from_octo(inner_ty, &elem);
             self.ins(Instruction::br(merge_label.clone()));
             self.begin_block(&merge_label);
             converted
@@ -2258,7 +2258,7 @@ impl Codegen<'_> {
         self.ins(Instruction::call(
             None,
             RetType::plain(Type::Void),
-            Value::global("@snake_free"),
+            Value::global("@octo_free"),
             vec![ir::CallArg::new(Type::Ptr, Value::from(ptr.clone()))],
         ));
         let v0 = self.new_temp();
@@ -2282,13 +2282,13 @@ impl Codegen<'_> {
         v1
     }
 
-    /// Convert a C-ABI `%T.CList` view to an internal snake list (D036, D095,
+    /// Convert a C-ABI `%T.CList` view to an internal octo list (D036, D095,
     /// D097). Scalar lists reuse the transferred buffer; `List[Str]` moves each
     /// `%T.CStr` string buffer into an owning `%T.Str` element array and frees
     /// the incoming C element array; nested lists recursively convert each
     /// `%T.CList` element into an internal list before freeing the incoming
     /// outer C array.
-    fn emit_snake_list_from_cabi(&mut self, ty: &Ty, value: &str) -> String {
+    fn emit_octo_list_from_cabi(&mut self, ty: &Ty, value: &str) -> String {
         let Ty::List(inner) = ty else {
             unreachable!("C ABI list conversion requires a list type");
         };
@@ -2349,14 +2349,14 @@ impl Codegen<'_> {
         self.ins(Instruction::call(
             Some(base.clone()),
             RetType::plain(Type::Ptr),
-            Value::global("@snake_alloc"),
+            Value::global("@octo_alloc"),
             vec![ir::CallArg::new(Type::I64, Value::from(sz.clone()))],
         ));
-        let pre_label = self.new_label("snake_list_pre");
-        let loop_label = self.new_label("snake_list_loop");
-        let body = self.new_label("snake_list_body");
-        let done = self.new_label("snake_list_done");
-        let merge_label = self.new_label("snake_list_merge");
+        let pre_label = self.new_label("octo_list_pre");
+        let loop_label = self.new_label("octo_list_loop");
+        let body = self.new_label("octo_list_body");
+        let done = self.new_label("octo_list_done");
+        let merge_label = self.new_label("octo_list_merge");
         let i = self.new_temp();
         let next = self.new_temp();
         self.ins(Instruction::br(pre_label.clone()));
@@ -2442,7 +2442,7 @@ impl Codegen<'_> {
             ));
             s2
         } else {
-            self.emit_snake_list_from_cabi(inner_ty, &elem)
+            self.emit_octo_list_from_cabi(inner_ty, &elem)
         };
         self.ins(Instruction::br(merge_label.clone()));
         self.begin_block(&merge_label);
@@ -2470,7 +2470,7 @@ impl Codegen<'_> {
         self.ins(Instruction::call(
             None,
             RetType::plain(Type::Void),
-            Value::global("@snake_free"),
+            Value::global("@octo_free"),
             vec![ir::CallArg::new(Type::Ptr, Value::from(cbase.clone()))],
         ));
         let v0 = self.new_temp();
@@ -2498,7 +2498,7 @@ impl Codegen<'_> {
     /// `%T.COptionList { i64, %T.CList }` value (D102). Tag 0 is `Some` and
     /// tag 1 is `None`; `Some` converts the inner list (transferring ownership
     /// recursively) and `None` normalizes the payload to `{null, 0}`.
-    fn emit_cabi_list_option_from_snake(&mut self, ty: &Ty, value: &str) -> String {
+    fn emit_cabi_list_option_from_octo(&mut self, ty: &Ty, value: &str) -> String {
         let Ty::Option(inner) = ty else {
             unreachable!("C ABI option conversion requires an option type");
         };
@@ -2546,7 +2546,7 @@ impl Codegen<'_> {
             none_label.clone(),
         ));
         self.begin_block(&some_label);
-        let converted = self.emit_cabi_list_from_snake(inner_ty, &list_value);
+        let converted = self.emit_cabi_list_from_octo(inner_ty, &list_value);
         let some_pred = self.current_block.clone();
         self.ins(Instruction::br(merge_label.clone()));
         self.begin_block(&none_label);
@@ -2610,10 +2610,10 @@ impl Codegen<'_> {
     }
 
     /// Convert a C-ABI `%T.COptionList { i64, %T.CList }` value to an internal
-    /// affine snake `Option[List[...]]` (D102). Tag 0 is `Some` with the list
+    /// affine octo `Option[List[...]]` (D102). Tag 0 is `Some` with the list
     /// converted recursively; any other tag becomes `None` with an empty
     /// zero-initialized payload.
-    fn emit_snake_list_option_from_cabi(&mut self, ty: &Ty, value: &str) -> String {
+    fn emit_octo_list_option_from_cabi(&mut self, ty: &Ty, value: &str) -> String {
         let Ty::Option(inner) = ty else {
             unreachable!("C ABI option conversion requires an option type");
         };
@@ -2646,16 +2646,16 @@ impl Codegen<'_> {
             Value::from(raw_tag.clone()),
             Value::from("0"),
         ));
-        let some_label = self.new_label("snake_optlist_some");
-        let none_label = self.new_label("snake_optlist_none");
-        let merge_label = self.new_label("snake_optlist_merge");
+        let some_label = self.new_label("octo_optlist_some");
+        let none_label = self.new_label("octo_optlist_none");
+        let merge_label = self.new_label("octo_optlist_merge");
         self.ins(Instruction::cond_br(
             Value::from(is_some.clone()),
             some_label.clone(),
             none_label.clone(),
         ));
         self.begin_block(&some_label);
-        let converted = self.emit_snake_list_from_cabi(inner_ty, &raw_list);
+        let converted = self.emit_octo_list_from_cabi(inner_ty, &raw_list);
         let some_pred = self.current_block.clone();
         self.ins(Instruction::br(merge_label.clone()));
         self.begin_block(&none_label);
@@ -2713,7 +2713,7 @@ impl Codegen<'_> {
     /// `%T.COptionStr { i64, %T.CStr }` value (D101). Tag 0 is `Some` and tag 1
     /// is `None`; `Some` transfers an owned string buffer or clones a
     /// non-owned one, while `None` normalizes the payload to a null/zero view.
-    fn emit_cabi_str_option_from_snake(&mut self, ty: &Ty, value: &str) -> String {
+    fn emit_cabi_str_option_from_octo(&mut self, ty: &Ty, value: &str) -> String {
         let ll = llvm_ty(ty);
         let key = ty_key(ty);
         let tag = self.new_temp();
@@ -2789,7 +2789,7 @@ impl Codegen<'_> {
         self.ins(Instruction::call(
             Some(cloned.clone()),
             RetType::plain(Type::Ptr),
-            Value::global("@snake_str_clone"),
+            Value::global("@octo_str_clone"),
             vec![
                 ir::CallArg::new(Type::Ptr, Value::from(ptr.clone())),
                 ir::CallArg::new(Type::I64, Value::from(len.clone())),
@@ -2865,10 +2865,10 @@ impl Codegen<'_> {
     }
 
     /// Convert a C-ABI `%T.COptionStr { i64, %T.CStr }` value to an internal
-    /// affine snake `Option[Str]` (D101). Tag 0 is `Some` with the string
+    /// affine octo `Option[Str]` (D101). Tag 0 is `Some` with the string
     /// buffer transferred into an owning `%T.Str`; any other tag becomes
     /// `None` with an empty non-owned payload.
-    fn emit_snake_str_option_from_cabi(&mut self, ty: &Ty, value: &str) -> String {
+    fn emit_octo_str_option_from_cabi(&mut self, ty: &Ty, value: &str) -> String {
         let ll = llvm_ty(ty);
         let key = ty_key(ty);
         let raw_tag = self.new_temp();
@@ -2988,20 +2988,20 @@ impl Codegen<'_> {
         r1
     }
 
-    /// Convert an internal scalar snake `Option[T]` to the C-ABI
+    /// Convert an internal scalar octo `Option[T]` to the C-ABI
     /// `%T.COption { i64, i64 }` value (D100). Tag 0 is `Some` and tag 1 is
     /// `None`; the payload slot is zero for `None` and the payload (`i64` or
     /// zero-extended `Bool`) for `Some`.
-    fn emit_cabi_option_from_snake(&mut self, ty: &Ty, value: &str) -> String {
+    fn emit_cabi_option_from_octo(&mut self, ty: &Ty, value: &str) -> String {
         let Ty::Option(inner) = ty else {
             unreachable!("C ABI option conversion requires an option type");
         };
         let inner_ty = inner.as_ref();
         if *inner_ty == Ty::Str {
-            return self.emit_cabi_str_option_from_snake(ty, value);
+            return self.emit_cabi_str_option_from_octo(ty, value);
         }
         if matches!(inner_ty, Ty::List(_)) {
-            return self.emit_cabi_list_option_from_snake(ty, value);
+            return self.emit_cabi_list_option_from_octo(ty, value);
         }
         let ll = llvm_ty(ty);
         let key = ty_key(ty);
@@ -3086,18 +3086,18 @@ impl Codegen<'_> {
     }
 
     /// Convert a C-ABI `%T.COption { i64, i64 }` value to an internal scalar
-    /// snake `Option[T]` (D100). Non-zero tags become `None`; the payload is
+    /// octo `Option[T]` (D100). Non-zero tags become `None`; the payload is
     /// `i64` for `Option[Int]` and normalized to `i1` for `Option[Bool]`.
-    fn emit_snake_option_from_cabi(&mut self, ty: &Ty, value: &str) -> String {
+    fn emit_octo_option_from_cabi(&mut self, ty: &Ty, value: &str) -> String {
         let Ty::Option(inner) = ty else {
             unreachable!("C ABI option conversion requires an option type");
         };
         let inner_ty = inner.as_ref();
         if *inner_ty == Ty::Str {
-            return self.emit_snake_str_option_from_cabi(ty, value);
+            return self.emit_octo_str_option_from_cabi(ty, value);
         }
         if matches!(inner_ty, Ty::List(_)) {
-            return self.emit_snake_list_option_from_cabi(ty, value);
+            return self.emit_octo_list_option_from_cabi(ty, value);
         }
         let ll = llvm_ty(ty);
         let key = ty_key(ty);
@@ -3185,13 +3185,13 @@ impl Codegen<'_> {
         r1
     }
 
-    /// Convert an internal scalar snake `Result[ok, err]` to the C-ABI
+    /// Convert an internal scalar octo `Result[ok, err]` to the C-ABI
     /// `%T.CResult { i64, i64 }` value (D103). Tag `0` is `Ok` and tag `1` is
     /// `Err`; the payload slot holds the active variant's `Int` or normalized
     /// `Bool` payload (`0`/`1`).
-    fn emit_cabi_result_from_snake(&mut self, ty: &Ty, value: &str) -> String {
+    fn emit_cabi_result_from_octo(&mut self, ty: &Ty, value: &str) -> String {
         if is_c_abi_str_result_type(ty) {
-            return self.emit_cabi_str_result_from_snake(ty, value);
+            return self.emit_cabi_str_result_from_octo(ty, value);
         }
         let Ty::Result(ok, err) = ty else {
             unreachable!("C ABI result conversion requires a result type");
@@ -3303,11 +3303,11 @@ impl Codegen<'_> {
     }
 
     /// Convert a C-ABI `%T.CResult { i64, i64 }` value to an internal scalar
-    /// snake `Result[ok, err]` (D103). Tag `0` is `Ok` and any non-zero tag is
+    /// octo `Result[ok, err]` (D103). Tag `0` is `Ok` and any non-zero tag is
     /// `Err`; `Bool` payloads normalize to `i1`.
-    fn emit_snake_result_from_cabi(&mut self, ty: &Ty, value: &str) -> String {
+    fn emit_octo_result_from_cabi(&mut self, ty: &Ty, value: &str) -> String {
         if is_c_abi_str_result_type(ty) {
-            return self.emit_snake_str_result_from_cabi(ty, value);
+            return self.emit_octo_str_result_from_cabi(ty, value);
         }
         let Ty::Result(ok, err) = ty else {
             unreachable!("C ABI result conversion requires a result type");
@@ -3424,7 +3424,7 @@ impl Codegen<'_> {
     /// `%T.CResultStr { i64, %T.CStr }` value (D104). Tag 0 is `Ok` and tag 1
     /// is `Err`; the active variant transfers an owned string buffer or clones
     /// a non-owned one.
-    fn emit_cabi_str_result_from_snake(&mut self, ty: &Ty, value: &str) -> String {
+    fn emit_cabi_str_result_from_octo(&mut self, ty: &Ty, value: &str) -> String {
         let ll = llvm_ty(ty);
         let key = ty_key(ty);
         let tag = self.new_temp();
@@ -3551,7 +3551,7 @@ impl Codegen<'_> {
         self.ins(Instruction::call(
             Some(cloned.clone()),
             RetType::plain(Type::Ptr),
-            Value::global("@snake_str_clone"),
+            Value::global("@octo_str_clone"),
             vec![
                 ir::CallArg::new(Type::Ptr, Value::from(active_ptr.clone())),
                 ir::CallArg::new(Type::I64, Value::from(active_len.clone())),
@@ -3616,10 +3616,10 @@ impl Codegen<'_> {
     }
 
     /// Convert a C-ABI `%T.CResultStr { i64, %T.CStr }` value to an internal
-    /// affine snake `Result[Str, Str]` (D104). Tag 0 is `Ok` and any non-zero
+    /// affine octo `Result[Str, Str]` (D104). Tag 0 is `Ok` and any non-zero
     /// tag is `Err`; the active string buffer becomes owned and the inactive
     /// payload is an empty non-owned string.
-    fn emit_snake_str_result_from_cabi(&mut self, ty: &Ty, value: &str) -> String {
+    fn emit_octo_str_result_from_cabi(&mut self, ty: &Ty, value: &str) -> String {
         let ll = llvm_ty(ty);
         let key = ty_key(ty);
         let raw_tag = self.new_temp();
@@ -3880,8 +3880,8 @@ impl Codegen<'_> {
                 Ty::Int => call_args.push(ir::CallArg::new(Type::I64, format!("%arg{index}"))),
                 Ty::Bool => call_args.push(ir::CallArg::new(Type::I1, format!("%arg{index}"))),
                 Ty::Str => {
-                    // Borrowed view from the Rust caller: non-owned snake
-                    // `Str`, so snake's drop helper does not free it.
+                    // Borrowed view from the Rust caller: non-owned octo
+                    // `Str`, so octo's drop helper does not free it.
                     let ptr = self.new_temp();
                     self.ins(Instruction::extract_value(
                         ptr.clone(),
@@ -3926,13 +3926,13 @@ impl Codegen<'_> {
                     call_args.push(ir::CallArg::new(Type::named("%T.Str"), v2));
                 }
                 Ty::List(_) => {
-                    // Ownership of the C-ABI list transfers to snake (D036):
-                    // build an ordinary owning snake list from the view so
-                    // snake drops and frees it at normal scope exit. For
+                    // Ownership of the C-ABI list transfers to octo (D036):
+                    // build an ordinary owning octo list from the view so
+                    // octo drops and frees it at normal scope exit. For
                     // `List[Str]`, each CStr buffer transfers into an owning
                     // internal element and the C element array is released.
                     let list_ll = llvm_ty(ty);
-                    let value = self.emit_snake_list_from_cabi(ty, &format!("%arg{index}"));
+                    let value = self.emit_octo_list_from_cabi(ty, &format!("%arg{index}"));
                     call_args.push(ir::CallArg::new(Type::from(list_ll), value));
                 }
                 Ty::Option(_) => {
@@ -3949,7 +3949,7 @@ impl Codegen<'_> {
                     } else {
                         format!("%arg{index}")
                     };
-                    let value = self.emit_snake_option_from_cabi(ty, &raw);
+                    let value = self.emit_octo_option_from_cabi(ty, &raw);
                     call_args.push(ir::CallArg::new(Type::from(option_ll), value));
                 }
                 Ty::Result(_, _) => {
@@ -3966,7 +3966,7 @@ impl Codegen<'_> {
                     } else {
                         format!("%arg{index}")
                     };
-                    let value = self.emit_snake_result_from_cabi(ty, &raw);
+                    let value = self.emit_octo_result_from_cabi(ty, &raw);
                     call_args.push(ir::CallArg::new(Type::from(result_ll), value));
                 }
                 _ => unreachable!("resolver restricts export parameter types"),
@@ -4010,8 +4010,8 @@ impl Codegen<'_> {
             }
             Ty::Str => {
                 // Exported `Str` returns are always caller-owned and allocated
-                // through the snake runtime, so the Rust host frees them with
-                // `snake_free` uniformly (literals are cloned first).
+                // through the octo runtime, so the Rust host frees them with
+                // `octo_free` uniformly (literals are cloned first).
                 let result = self.new_temp();
                 self.ins(Instruction::call(
                     Some(result.clone()),
@@ -4055,7 +4055,7 @@ impl Codegen<'_> {
                 self.ins(Instruction::call(
                     Some(cloned.clone()),
                     RetType::plain(Type::Ptr),
-                    Value::global("@snake_str_clone"),
+                    Value::global("@octo_str_clone"),
                     vec![
                         ir::CallArg::new(Type::Ptr, Value::from(ptr.clone())),
                         ir::CallArg::new(Type::I64, Value::from(len.clone())),
@@ -4096,7 +4096,7 @@ impl Codegen<'_> {
                 ));
             }
             Ty::List(_) => {
-                // Snake lists are always owning heap buffers, so an exported
+                // Octo lists are always owning heap buffers, so an exported
                 // list return is already caller-owned (D036). `List[Str]`
                 // converts to owned CStr elements and releases the internal
                 // element array (D095).
@@ -4108,7 +4108,7 @@ impl Codegen<'_> {
                     Value::global(format!("@{}", function.symbol)),
                     call_args,
                 ));
-                let converted = self.emit_cabi_list_from_snake(&function.ret_ty, &result);
+                let converted = self.emit_cabi_list_from_octo(&function.ret_ty, &result);
                 self.ins(Instruction::ret(
                     Type::named("%T.CList"),
                     Some(Value::from(converted.clone())),
@@ -4123,7 +4123,7 @@ impl Codegen<'_> {
                     Value::global(format!("@{}", function.symbol)),
                     call_args,
                 ));
-                let converted = self.emit_cabi_option_from_snake(&function.ret_ty, &result);
+                let converted = self.emit_cabi_option_from_octo(&function.ret_ty, &result);
                 if native_large_ret {
                     let cabi_ret = cabi_option_llvm(&function.ret_ty);
                     self.ins(Instruction::store(
@@ -4149,7 +4149,7 @@ impl Codegen<'_> {
                     Value::global(format!("@{}", function.symbol)),
                     call_args,
                 ));
-                let converted = self.emit_cabi_result_from_snake(&function.ret_ty, &result);
+                let converted = self.emit_cabi_result_from_octo(&function.ret_ty, &result);
                 let cabi_ret = cabi_result_llvm(&function.ret_ty);
                 if native_large_ret {
                     self.ins(Instruction::store(
@@ -4200,7 +4200,7 @@ impl Codegen<'_> {
                 Ty::Int => call_args.push(ir::CallArg::new(Type::I64, format!("%arg{index}"))),
                 Ty::Bool => call_args.push(ir::CallArg::new(Type::I1, format!("%arg{index}"))),
                 Ty::Str => {
-                    // Borrowed `&str` becomes a non-owned snake `Str`.
+                    // Borrowed `&str` becomes a non-owned octo `Str`.
                     let v0 = self.new_temp();
                     self.ins(Instruction::insert_value(
                         v0.clone(),
@@ -4747,7 +4747,7 @@ impl Codegen<'_> {
                 self.ins(Instruction::call(
                     None,
                     RetType::plain(Type::Void),
-                    Value::global("@snake_abort"),
+                    Value::global("@octo_abort"),
                     vec![
                         ir::CallArg::new(Type::Ptr, Value::from(format!("@.trap.{}", index))),
                         ir::CallArg::new(Type::I64, Value::from(len.clone())),
@@ -5392,7 +5392,7 @@ impl Codegen<'_> {
         self.ins(Instruction::call(
             None,
             RetType::plain(Type::Void),
-            Value::global("@snake_print_vector"),
+            Value::global("@octo_print_vector"),
             vec![
                 ir::CallArg::new(Type::Ptr, Value::from(slot)),
                 ir::CallArg::new(Type::I64, Value::from(lanes.to_string())),
@@ -5685,7 +5685,7 @@ impl Codegen<'_> {
                         self.ins(Instruction::call(
                             None,
                             RetType::plain(Type::Void),
-                            Value::global("@snake_print"),
+                            Value::global("@octo_print"),
                             vec![
                                 ir::CallArg::new(Type::Ptr, Value::from(ptr.clone())),
                                 ir::CallArg::new(Type::I64, Value::from(len.clone())),
@@ -5696,7 +5696,7 @@ impl Codegen<'_> {
                         self.ins(Instruction::call(
                             None,
                             RetType::plain(Type::Void),
-                            Value::global("@snake_print_int"),
+                            Value::global("@octo_print_int"),
                             vec![ir::CallArg::new(
                                 Type::I64,
                                 Value::from(value.value.clone()),
@@ -5714,7 +5714,7 @@ impl Codegen<'_> {
                         self.ins(Instruction::call(
                             None,
                             RetType::plain(Type::Void),
-                            Value::global("@snake_print_bool"),
+                            Value::global("@octo_print_bool"),
                             vec![ir::CallArg::new(Type::I8, Value::from(byte.clone()))],
                         ));
                     }
@@ -6042,7 +6042,7 @@ impl Codegen<'_> {
                 self.ins(Instruction::call(
                     Some(eq.clone()),
                     RetType::plain(Type::I8),
-                    Value::global("@snake_str_eq"),
+                    Value::global("@octo_str_eq"),
                     vec![
                         ir::CallArg::new(Type::Ptr, Value::from(lptr.clone())),
                         ir::CallArg::new(Type::I64, Value::from(llen.clone())),
@@ -6109,7 +6109,7 @@ impl Codegen<'_> {
         self.ins(Instruction::call(
             Some(bytes.clone()),
             RetType::plain(Type::Ptr),
-            Value::global("@snake_str_concat"),
+            Value::global("@octo_str_concat"),
             vec![
                 ir::CallArg::new(Type::Ptr, Value::from(lptr.clone())),
                 ir::CallArg::new(Type::I64, Value::from(llen.clone())),
@@ -6208,7 +6208,7 @@ impl Codegen<'_> {
             self.ins(Instruction::call(
                 Some(base.clone()),
                 RetType::plain(Type::Ptr),
-                Value::global("@snake_alloc"),
+                Value::global("@octo_alloc"),
                 vec![ir::CallArg::new(Type::I64, Value::from(size))],
             ));
             let index_slot = self.new_temp();
@@ -6290,7 +6290,7 @@ impl Codegen<'_> {
             self.ins(Instruction::call(
                 Some(base.clone()),
                 RetType::plain(Type::Ptr),
-                Value::global("@snake_parallel_map_ctx"),
+                Value::global("@octo_parallel_map_ctx"),
                 vec![
                     ir::CallArg::new(Type::Ptr, Value::global(worker_symbol)),
                     ir::CallArg::new(Type::I64, Value::from(count_val.value.clone())),
@@ -6303,7 +6303,7 @@ impl Codegen<'_> {
             self.ins(Instruction::call(
                 Some(base.clone()),
                 RetType::plain(Type::Ptr),
-                Value::global("@snake_parallel_map"),
+                Value::global("@octo_parallel_map"),
                 vec![
                     ir::CallArg::new(Type::Ptr, Value::global(worker_symbol)),
                     ir::CallArg::new(Type::I64, Value::from(count_val.value.clone())),
@@ -6355,7 +6355,7 @@ impl Codegen<'_> {
         self.ins(Instruction::call(
             Some(base.clone()),
             RetType::plain(Type::Ptr),
-            Value::global("@snake_alloc"),
+            Value::global("@octo_alloc"),
             vec![ir::CallArg::new(Type::I64, Value::from(sz.clone()))],
         ));
         for (index, init) in elems.iter().enumerate() {
@@ -7058,12 +7058,11 @@ impl Codegen<'_> {
                             // `List[Str]` is converted to owned CStr elements
                             // and its internal element array is released
                             // (D095).
-                            let converted = self.emit_cabi_list_from_snake(param_ty, &value.value);
+                            let converted = self.emit_cabi_list_from_octo(param_ty, &value.value);
                             call_args.push(ir::CallArg::new(Type::named("%T.CList"), converted));
                         }
                         Ty::Option(_) => {
-                            let converted =
-                                self.emit_cabi_option_from_snake(param_ty, &value.value);
+                            let converted = self.emit_cabi_option_from_octo(param_ty, &value.value);
                             if self.target == Target::Native && is_c_abi_large_option_type(param_ty)
                             {
                                 let slot = self.next_cabi_slot();
@@ -7081,8 +7080,7 @@ impl Codegen<'_> {
                             }
                         }
                         Ty::Result(_, _) => {
-                            let converted =
-                                self.emit_cabi_result_from_snake(param_ty, &value.value);
+                            let converted = self.emit_cabi_result_from_octo(param_ty, &value.value);
                             if self.target == Target::Native && is_c_abi_large_result_type(param_ty)
                             {
                                 let slot = self.next_cabi_slot();
@@ -7130,8 +7128,8 @@ impl Codegen<'_> {
                         unreachable!("resolver rejects owned Str returns for Rust ABI")
                     }
                     Ty::Str => {
-                        // Extern-returned strings are owned by snake. The Rust
-                        // bridge must allocate them through `snake_alloc`.
+                        // Extern-returned strings are owned by octo. The Rust
+                        // bridge must allocate them through `octo_alloc`.
                         let raw = self.new_temp();
                         self.ins(Instruction::call(
                             Some(raw.clone()),
@@ -7187,7 +7185,7 @@ impl Codegen<'_> {
                     }
                     Ty::List(_) => {
                         // Extern-returned lists are caller-owned buffers that
-                        // the bridge allocated through `snake_alloc` (D036).
+                        // the bridge allocated through `octo_alloc` (D036).
                         // `List[Str]` moves each CStr buffer into owned internal
                         // elements and releases the C element array (D095).
                         let raw = self.new_temp();
@@ -7197,7 +7195,7 @@ impl Codegen<'_> {
                             callee_value,
                             call_args,
                         ));
-                        let value = self.emit_snake_list_from_cabi(&ret_ty, &raw);
+                        let value = self.emit_octo_list_from_cabi(&ret_ty, &raw);
                         Some(Val { ty: ret_ty, value })
                     }
                     Ty::Option(_) => {
@@ -7225,7 +7223,7 @@ impl Codegen<'_> {
                             ));
                             raw
                         };
-                        let value = self.emit_snake_option_from_cabi(&ret_ty, &raw);
+                        let value = self.emit_octo_option_from_cabi(&ret_ty, &raw);
                         Some(Val { ty: ret_ty, value })
                     }
                     Ty::Result(_, _) => {
@@ -7253,7 +7251,7 @@ impl Codegen<'_> {
                             ));
                             raw
                         };
-                        let value = self.emit_snake_result_from_cabi(&ret_ty, &raw);
+                        let value = self.emit_octo_result_from_cabi(&ret_ty, &raw);
                         Some(Val { ty: ret_ty, value })
                     }
                     _ => unreachable!("resolver restricts extern return types"),
@@ -7448,7 +7446,7 @@ mod tests {
     fn emit_modules_scopes_definitions_and_cross_module_declarations() {
         let program = crate::compile_to_mir(
             "module app\nimport prelude\ndef main():\n    s: Str = \"hi\"\n    print(max(1, 2))\n    print(s)\n",
-            "test.snake",
+            "test.octo",
         )
         .expect("compile module importing prelude");
         assert_eq!(
@@ -7458,16 +7456,16 @@ mod tests {
         let modules = emit_modules(&program);
         let app = &modules[0].1;
         let prelude = &modules[1].1;
-        assert!(modules[0].2.contains("iface snake-iface-v3:"));
-        assert!(modules[0].2.contains("import prelude snake-iface-v3:"));
-        assert!(modules[1].2.contains("iface snake-iface-v3:"));
+        assert!(modules[0].2.contains("iface octo-iface-v3:"));
+        assert!(modules[0].2.contains("import prelude octo-iface-v3:"));
+        assert!(modules[1].2.contains("iface octo-iface-v3:"));
         assert!(app.contains("define i32 @main() {"));
         assert!(!prelude.contains("define i32 @main()"));
-        assert!(app.contains("declare i64 @snake_fn_m7_prelude_max("));
-        assert!(prelude.contains("declare void @snake_fn_main("));
-        assert!(prelude.contains("define i64 @snake_fn_m7_prelude_max("));
-        assert!(!prelude.contains("define void @snake_fn_main("));
-        assert!(app.contains("define internal void @snake_drop_"));
-        assert!(prelude.contains("define internal void @snake_drop_"));
+        assert!(app.contains("declare i64 @octo_fn_m7_prelude_max("));
+        assert!(prelude.contains("declare void @octo_fn_main("));
+        assert!(prelude.contains("define i64 @octo_fn_m7_prelude_max("));
+        assert!(!prelude.contains("define void @octo_fn_main("));
+        assert!(app.contains("define internal void @octo_drop_"));
+        assert!(prelude.contains("define internal void @octo_drop_"));
     }
 }

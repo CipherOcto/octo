@@ -1,1 +1,1 @@
-tests/run/vector_trap_overflow/input.snake:5:14: runtime error: integer overflow in `+`
+tests/run/vector_trap_overflow/input.octo:5:14: runtime error: integer overflow in `+`

@@ -1,21 +1,19 @@
-//! `snake-dev`: snapshot refresh, derived counts, and documentation/fixture
-//! audits for the snake repository (D105).
+//! `octo-dev`: snapshot refresh, derived counts, and documentation/fixture
+//! audits for the octo repository (D105).
 
 use std::process::ExitCode;
 
-use snake_dev::{
-    audit, check_counts, derive_facts, find_root, outline_file, refresh, write_counts,
-};
+use octo_dev::{audit, check_counts, derive_facts, find_root, outline_file, refresh, write_counts};
 
 const HELP: &str = "\
-snake-dev — repository development helpers for snake
+octo-dev — repository development helpers for octo
 
 Usage:
-  snake-dev refresh [--check]     Regenerate UI/LLVM snapshots (check only with --check)
-  snake-dev counts [--check|--write]  Print derived counts; verify or rewrite the marked block in docs/handover.md
-  snake-dev audit                 Check decision references, canonical document roles/forward-design sections, diagnostic codes, fixture layout, and counts
-  snake-dev outline <file>        Print a deterministic source outline (declarations and signatures)
-  snake-dev -h, --help            Show this help
+  octo-dev refresh [--check]     Regenerate UI/LLVM snapshots (check only with --check)
+  octo-dev counts [--check|--write]  Print derived counts; verify or rewrite the marked block in docs/handover.md
+  octo-dev audit                 Check decision references, canonical document roles/forward-design sections, diagnostic codes, fixture layout, and counts
+  octo-dev outline <file>        Print a deterministic source outline (declarations and signatures)
+  octo-dev -h, --help            Show this help
 
 Commands read the compiler library directly and write only inside this repository.
 ";

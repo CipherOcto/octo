@@ -1,3 +1,3 @@
 error[E0006]: cannot assign to `xs` while it is borrowed
-  --> tests/ui/place_assign_borrow/input.snake:4:9
+  --> tests/ui/place_assign_borrow/input.octo:4:9
   help: finish the borrow first

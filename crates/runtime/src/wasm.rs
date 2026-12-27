@@ -1,19 +1,19 @@
-//! Freestanding `wasm32-unknown-unknown` snake runtime (D029).
+//! Freestanding `wasm32-unknown-unknown` octo runtime (D029).
 //!
 //! Compiled by `crates/compiler/build.rs` with
 //! `rustc --target=wasm32-unknown-unknown -C panic=abort` and linked by
-//! Clang/wasm-ld into every `snake build --library --target
+//! Clang/wasm-ld into every `octo build --library --target
 //! wasm32-unknown-unknown` module. The module has zero imports:
 //! - allocation is a bump heap starting at `@__heap_base` and grown with
 //!   `memory.grow` (64 KiB pages);
-//! - `snake_free` only updates the live-allocation counter (no reuse), and
-//!   `snake_runtime_finish` traps if any allocation is still live;
+//! - `octo_free` only updates the live-allocation counter (no reuse), and
+//!   `octo_runtime_finish` traps if any allocation is still live;
 //! - traps use the WebAssembly `unreachable` instruction (no message can be
-//!   printed in a freestanding module); `snake_print*` also traps, because
+//!   printed in a freestanding module); `octo_print*` also traps, because
 //!   there is no stdout.
 //!
 //! The exported C ABI uses `i64` lengths to match the compiler's LLVM IR
-//! declarations exactly (`declare ptr @snake_str_concat(ptr, i64, ptr, i64)`
+//! declarations exactly (`declare ptr @octo_str_concat(ptr, i64, ptr, i64)`
 //! etc.). On wasm32 Rust `usize` is 32-bit, so using `usize` in the exported
 //! signatures would make wasm-ld report a function signature mismatch.
 
@@ -64,9 +64,9 @@ fn length_to_usize(len: i64, what: &'static str) -> usize {
 
 /// Allocate `size` bytes (at least one) from the bump heap and track the
 /// allocation. The caller owns the returned buffer and must pass it to
-/// [`snake_free`].
+/// [`octo_free`].
 #[unsafe(no_mangle)]
-pub extern "C" fn snake_alloc(size: i64) -> *mut u8 {
+pub extern "C" fn octo_alloc(size: i64) -> *mut u8 {
     if size < 0 {
         trap();
     }
@@ -109,11 +109,11 @@ pub extern "C" fn snake_alloc(size: i64) -> *mut u8 {
     aligned as *mut u8
 }
 
-/// Retire a buffer returned by [`snake_alloc`], [`snake_str_concat`], or
-/// [`snake_str_clone`]. A null pointer is ignored. Memory is not reused;
+/// Retire a buffer returned by [`octo_alloc`], [`octo_str_concat`], or
+/// [`octo_str_clone`]. A null pointer is ignored. Memory is not reused;
 /// decrementing the live counter detects double frees and leaks.
 #[unsafe(no_mangle)]
-pub extern "C" fn snake_free(ptr: *mut u8) {
+pub extern "C" fn octo_free(ptr: *mut u8) {
     if ptr.is_null() {
         return;
     }
@@ -125,7 +125,7 @@ pub extern "C" fn snake_free(ptr: *mut u8) {
 
 /// Allocate a new buffer containing `a` followed by `b`.
 #[unsafe(no_mangle)]
-pub extern "C" fn snake_str_concat(
+pub extern "C" fn octo_str_concat(
     a_ptr: *const u8,
     a_len: i64,
     b_ptr: *const u8,
@@ -136,7 +136,7 @@ pub extern "C" fn snake_str_concat(
     let Some(total) = a_len.checked_add(b_len) else {
         trap();
     };
-    let out = snake_alloc(total as i64);
+    let out = octo_alloc(total as i64);
     if a_len > 0 {
         unsafe {
             ptr::copy_nonoverlapping(a_ptr, out, a_len);
@@ -152,9 +152,9 @@ pub extern "C" fn snake_str_concat(
 
 /// Allocate a copy of `len` bytes from `ptr`.
 #[unsafe(no_mangle)]
-pub extern "C" fn snake_str_clone(ptr: *const u8, len: i64) -> *mut u8 {
+pub extern "C" fn octo_str_clone(ptr: *const u8, len: i64) -> *mut u8 {
     let len = length_to_usize(len, "string length");
-    let out = snake_alloc(len as i64);
+    let out = octo_alloc(len as i64);
     if len > 0 {
         unsafe {
             ptr::copy_nonoverlapping(ptr, out, len);
@@ -165,7 +165,7 @@ pub extern "C" fn snake_str_clone(ptr: *const u8, len: i64) -> *mut u8 {
 
 /// Byte-wise string equality: returns 1 when equal, 0 otherwise.
 #[unsafe(no_mangle)]
-pub extern "C" fn snake_str_eq(
+pub extern "C" fn octo_str_eq(
     a_ptr: *const u8,
     a_len: i64,
     b_ptr: *const u8,
@@ -191,7 +191,7 @@ pub extern "C" fn snake_str_eq(
 /// Called by the host after it has freed every returned buffer. Traps when
 /// any tracked allocation is still live.
 #[unsafe(no_mangle)]
-pub extern "C" fn snake_runtime_finish() {
+pub extern "C" fn octo_runtime_finish() {
     if LIVE_ALLOCATIONS.load(Ordering::Relaxed) != 0 {
         trap();
     }
@@ -199,30 +199,30 @@ pub extern "C" fn snake_runtime_finish() {
 
 /// Freestanding wasm has no stdout: printing traps.
 #[unsafe(no_mangle)]
-pub extern "C" fn snake_print(_ptr: *const u8, _len: i64) {
+pub extern "C" fn octo_print(_ptr: *const u8, _len: i64) {
     trap();
 }
 
 /// Freestanding wasm has no stdout: printing traps.
 #[unsafe(no_mangle)]
-pub extern "C" fn snake_print_int(_value: i64) {
+pub extern "C" fn octo_print_int(_value: i64) {
     trap();
 }
 
 /// Freestanding wasm has no stdout: printing traps.
 #[unsafe(no_mangle)]
-pub extern "C" fn snake_print_bool(_flag: u8) {
+pub extern "C" fn octo_print_bool(_flag: u8) {
     trap();
 }
 
 /// Freestanding wasm has no stdout: printing traps.
 #[unsafe(no_mangle)]
-pub extern "C" fn snake_print_vector(_ptr: *const i64, _lanes: i64, _is_bool: u8) {
+pub extern "C" fn octo_print_vector(_ptr: *const i64, _lanes: i64, _is_bool: u8) {
     trap();
 }
 
 /// Runtime abort path: no message channel exists, so trap.
 #[unsafe(no_mangle)]
-pub extern "C" fn snake_abort(_msg: *const u8, _len: i64) -> ! {
+pub extern "C" fn octo_abort(_msg: *const u8, _len: i64) -> ! {
     trap()
 }

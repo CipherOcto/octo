@@ -1,4 +1,0 @@
-import "lib/api.snake"
-
-def main():
-    print(1)

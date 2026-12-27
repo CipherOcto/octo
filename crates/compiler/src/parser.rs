@@ -232,7 +232,7 @@ impl<'a> Parser<'a> {
             _ => {
                 return Err(self
                     .unexpected("a quoted file path or `prelude`")
-                    .with_hint("write `import \"relative/path.snake\"` or `import prelude`"));
+                    .with_hint("write `import \"relative/path.octo\"` or `import prelude`"));
             }
         };
         let alias = match &self.peek().kind {
@@ -240,7 +240,7 @@ impl<'a> Parser<'a> {
                 self.bump();
                 let (alias, alias_span) = self
                     .expect_ident("module alias after `as`")
-                    .map_err(|d| d.with_hint("write `import \"relative/path.snake\" as alias`"))?;
+                    .map_err(|d| d.with_hint("write `import \"relative/path.octo\" as alias`"))?;
                 if alias == "as" {
                     return Err(Diagnostic::new(
                         crate::diag::Code::Syntax,
@@ -1907,7 +1907,7 @@ mod tests {
             err.message
                 .contains("`module` must be the first top-level item")
         );
-        let reexport = parse_str("pub import \"a.snake\"\n").unwrap();
+        let reexport = parse_str("pub import \"a.octo\"\n").unwrap();
         assert!(reexport.imports[0].visible);
         let err = parse_str("pub test \"x\":\n    return\n").unwrap_err();
         assert_eq!(err.code, Code::Syntax);
@@ -2094,13 +2094,13 @@ mod tests {
     #[test]
     fn parses_contracts_invariants_tests_and_imports() {
         let program = parse_str(
-            "import \"lib/math.snake\"\nimport prelude\n\ndef f(x: Int) -> Int:\n    requires x >= 0\n    ensures result == x\n    while x > 0:\n        invariant x >= 0\n        assert x >= 0\n    return x\n\ntest \"works\":\n    assert f(1) == 1\n",
+            "import \"lib/math.octo\"\nimport prelude\n\ndef f(x: Int) -> Int:\n    requires x >= 0\n    ensures result == x\n    while x > 0:\n        invariant x >= 0\n        assert x >= 0\n    return x\n\ntest \"works\":\n    assert f(1) == 1\n",
         )
         .unwrap();
         assert_eq!(program.imports.len(), 2);
         assert!(matches!(
             &program.imports[0].target,
-            ImportTarget::File(path) if path == "lib/math.snake"
+            ImportTarget::File(path) if path == "lib/math.octo"
         ));
         assert!(matches!(&program.imports[1].target, ImportTarget::Prelude));
         let f = &program.functions[0];
@@ -2188,7 +2188,7 @@ mod tests {
     #[test]
     fn parses_import_aliases_and_rejects_malformed_alias() {
         let program = parse_str(
-            "import \"lib/math.snake\" as math\nimport prelude as p\npub import \"lib/math.snake\"\n\ndef main():\n    return\n",
+            "import \"lib/math.octo\" as math\nimport prelude as p\npub import \"lib/math.octo\"\n\ndef main():\n    return\n",
         )
         .unwrap();
         assert_eq!(program.imports.len(), 3);
@@ -2200,12 +2200,12 @@ mod tests {
         assert!(program.imports[2].alias.is_none());
 
         let err =
-            parse_str("import \"lib/math.snake\" as\n\ndef main():\n    return\n").unwrap_err();
+            parse_str("import \"lib/math.octo\" as\n\ndef main():\n    return\n").unwrap_err();
         assert_eq!(err.code, Code::Syntax);
         assert!(err.message.contains("expected module alias after `as`"));
 
         let err =
-            parse_str("import \"lib/math.snake\" as as\n\ndef main():\n    return\n").unwrap_err();
+            parse_str("import \"lib/math.octo\" as as\n\ndef main():\n    return\n").unwrap_err();
         assert_eq!(err.code, Code::Syntax);
         assert!(err.message.contains("module alias cannot be `as`"));
     }
@@ -2225,7 +2225,7 @@ mod tests {
     #[test]
     fn parses_const_declarations() {
         let program = parse_str(
-            "const A: Int = 1 + 2\npub const NAME: Str = \"snake\"\n\ndef main():\n    return\n",
+            "const A: Int = 1 + 2\npub const NAME: Str = \"octo\"\n\ndef main():\n    return\n",
         )
         .unwrap();
         assert_eq!(program.constants.len(), 2);

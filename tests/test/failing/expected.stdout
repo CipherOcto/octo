@@ -1,3 +1,3 @@
 test first ... ok
-test second ... FAILED: tests/test/failing/input.snake:9:5: runtime error: assertion `x == 3` failed
+test second ... FAILED: tests/test/failing/input.octo:9:5: runtime error: assertion `x == 3` failed
 2 tests, 1 passed, 1 failed

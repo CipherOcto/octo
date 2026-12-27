@@ -1,30 +1,30 @@
-; ModuleID = 'snake'
-source_filename = "snake"
+; ModuleID = 'octo'
+source_filename = "octo"
 
 target triple = "x86_64-pc-linux-gnu"
 
 %T.Str = type { ptr, i64, i1 }
 
-declare void @snake_print(ptr, i64)
-declare void @snake_print_int(i64)
-declare void @snake_print_bool(i8)
-declare ptr @snake_str_concat(ptr, i64, ptr, i64)
-declare i8 @snake_str_eq(ptr, i64, ptr, i64)
-declare ptr @snake_str_clone(ptr, i64)
-declare ptr @snake_alloc(i64)
-declare void @snake_free(ptr)
-declare void @snake_abort(ptr, i64) noreturn
-declare void @snake_runtime_finish()
+declare void @octo_print(ptr, i64)
+declare void @octo_print_int(i64)
+declare void @octo_print_bool(i8)
+declare ptr @octo_str_concat(ptr, i64, ptr, i64)
+declare i8 @octo_str_eq(ptr, i64, ptr, i64)
+declare ptr @octo_str_clone(ptr, i64)
+declare ptr @octo_alloc(i64)
+declare void @octo_free(ptr)
+declare void @octo_abort(ptr, i64) noreturn
+declare void @octo_runtime_finish()
 declare { i64, i1 } @llvm.sadd.with.overflow.i64(i64, i64)
 declare { i64, i1 } @llvm.ssub.with.overflow.i64(i64, i64)
 declare { i64, i1 } @llvm.smul.with.overflow.i64(i64, i64)
-declare void @snake_print_vector(ptr, i64, i8)
+declare void @octo_print_vector(ptr, i64, i8)
 
-@.trap.0 = private unnamed_addr constant [87 x i8] c"tests/ui/ir_vector_print/input.snake:2:29: runtime error: integer overflow in unary `-`", align 1
-@.trap.1 = private unnamed_addr constant [87 x i8] c"tests/ui/ir_vector_print/input.snake:2:36: runtime error: integer overflow in unary `-`", align 1
+@.trap.0 = private unnamed_addr constant [86 x i8] c"tests/ui/ir_vector_print/input.octo:2:29: runtime error: integer overflow in unary `-`", align 1
+@.trap.1 = private unnamed_addr constant [86 x i8] c"tests/ui/ir_vector_print/input.octo:2:36: runtime error: integer overflow in unary `-`", align 1
 
 
-define void @snake_fn_main() {
+define void @octo_fn_main() {
 entry:
   %l0 = alloca <4 x i64>
   %l1 = alloca <4 x i1>
@@ -37,7 +37,7 @@ entry:
   %t2 = extractvalue { i64, i1 } %t0, 1
   br i1 %t2, label %trap0, label %ok1
 trap0:
-  call void @snake_abort(ptr @.trap.0, i64 87)
+  call void @octo_abort(ptr @.trap.0, i64 86)
   unreachable
 ok1:
   store i64 %t1, ptr %l2
@@ -46,7 +46,7 @@ ok1:
   %t5 = extractvalue { i64, i1 } %t3, 1
   br i1 %t5, label %trap2, label %ok3
 trap2:
-  call void @snake_abort(ptr @.trap.1, i64 87)
+  call void @octo_abort(ptr @.trap.1, i64 86)
   unreachable
 ok3:
   store i64 %t4, ptr %l3
@@ -80,7 +80,7 @@ ok3:
   %t26 = extractelement <4 x i64> %t18, i32 3
   %t27 = getelementptr [4 x i64], ptr %t19, i64 0, i64 3
   store i64 %t26, ptr %t27
-  call void @snake_print_vector(ptr %t19, i64 4, i8 0)
+  call void @octo_print_vector(ptr %t19, i64 4, i8 0)
   %t28 = load <4 x i1>, ptr %l1
   %t29 = alloca [4 x i64]
   %t30 = extractelement <4 x i1> %t28, i32 0
@@ -99,13 +99,13 @@ ok3:
   %t40 = zext i1 %t39 to i64
   %t41 = getelementptr [4 x i64], ptr %t29, i64 0, i64 3
   store i64 %t40, ptr %t41
-  call void @snake_print_vector(ptr %t29, i64 4, i8 1)
+  call void @octo_print_vector(ptr %t29, i64 4, i8 1)
   ret void
 }
 
 define i32 @main() {
 entry:
-  call void @snake_fn_main()
-  call void @snake_runtime_finish()
+  call void @octo_fn_main()
+  call void @octo_runtime_finish()
   ret i32 0
 }

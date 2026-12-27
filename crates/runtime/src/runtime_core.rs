@@ -1,15 +1,15 @@
 //! Shared `#![no_std]` runtime implementation.
 //!
 //! Compiled twice by `crates/compiler/build.rs`:
-//! - via `lib.rs` as the full runtime staticlib for snake executables and
-//!   snake->Rust `cdylib` bridges, and
+//! - via `lib.rs` as the full runtime staticlib for octo executables and
+//!   octo->Rust `cdylib` bridges, and
 //! - via `host.rs` as a host-compatible object for Rust `std` hosts that link
-//!   snake libraries (no panic handler and no `rust_eh_personality` shim, so
+//!   octo libraries (no panic handler and no `rust_eh_personality` shim, so
 //!   Rust's own `std`/`core` runtime symbols are not duplicated).
 //!
-//! Heap buffers allocated by `snake_alloc`/`snake_str_concat`/`snake_str_clone`
-//! are owned by the generated program and released through `snake_free`.
-//! `snake_runtime_finish` runs after the user `main` returns and aborts if any
+//! Heap buffers allocated by `octo_alloc`/`octo_str_concat`/`octo_str_clone`
+//! are owned by the generated program and released through `octo_free`.
+//! `octo_runtime_finish` runs after the user `main` returns and aborts if any
 //! allocation is still live.
 
 use core::ffi::c_void;
@@ -73,7 +73,7 @@ unsafe fn write_all(fd: i32, bytes: *const u8, len: usize) {
 
 /// Runtime abort path: write a message to stderr, then exit with status 1.
 #[unsafe(no_mangle)]
-pub extern "C" fn snake_abort(msg: *const u8, len: usize) -> ! {
+pub extern "C" fn octo_abort(msg: *const u8, len: usize) -> ! {
     lock_output();
     unsafe {
         write_all(2, msg, len);
@@ -84,12 +84,12 @@ pub extern "C" fn snake_abort(msg: *const u8, len: usize) -> ! {
 }
 
 pub(crate) fn abort_static(msg: &[u8]) -> ! {
-    snake_abort(msg.as_ptr(), msg.len())
+    octo_abort(msg.as_ptr(), msg.len())
 }
 
 /// `print` for `Str`: write `len` bytes from `ptr` to stdout, then a newline.
 #[unsafe(no_mangle)]
-pub extern "C" fn snake_print(ptr: *const u8, len: usize) {
+pub extern "C" fn octo_print(ptr: *const u8, len: usize) {
     lock_output();
     unsafe {
         write_all(1, ptr, len);
@@ -126,7 +126,7 @@ fn format_i64(value: i64, buf: &mut [u8; 24]) -> usize {
 /// `print` for `Int`: format the 64-bit signed value in decimal and write it
 /// with a trailing newline.
 #[unsafe(no_mangle)]
-pub extern "C" fn snake_print_int(value: i64) {
+pub extern "C" fn octo_print_int(value: i64) {
     let mut buf = [0u8; 24];
     let start = format_i64(value, &mut buf);
     lock_output();
@@ -141,7 +141,7 @@ pub extern "C" fn snake_print_int(value: i64) {
 /// `print` for `Bool`: `flag != 0` prints `true`, otherwise `false`, with a
 /// trailing newline.
 #[unsafe(no_mangle)]
-pub extern "C" fn snake_print_bool(flag: u8) {
+pub extern "C" fn octo_print_bool(flag: u8) {
     let bytes: &[u8] = if flag != 0 { b"true\n" } else { b"false\n" };
     lock_output();
     unsafe {
@@ -154,7 +154,7 @@ pub extern "C" fn snake_print_bool(flag: u8) {
 /// trailing newline under one output lock so parallel workers cannot split a
 /// vector line. `lanes` points at `lanes` i64 slots; Bool lanes are 0/1.
 #[unsafe(no_mangle)]
-pub extern "C" fn snake_print_vector(ptr: *const i64, lanes: usize, is_bool: u8) {
+pub extern "C" fn octo_print_vector(ptr: *const i64, lanes: usize, is_bool: u8) {
     lock_output();
     unsafe {
         write_all(1, b"[".as_ptr(), 1);
@@ -181,26 +181,26 @@ pub extern "C" fn snake_print_vector(ptr: *const i64, lanes: usize, is_bool: u8)
 /// and track the allocation for leak checking.
 ///
 /// # Safety
-/// The caller owns the returned buffer and must pass it to [`snake_free`].
+/// The caller owns the returned buffer and must pass it to [`octo_free`].
 #[unsafe(no_mangle)]
-pub extern "C" fn snake_alloc(size: i64) -> *mut u8 {
+pub extern "C" fn octo_alloc(size: i64) -> *mut u8 {
     if size < 0 {
-        abort_static(b"snake runtime: negative allocation size");
+        abort_static(b"octo runtime: negative allocation size");
     }
     let requested = usize::try_from(size).unwrap_or(usize::MAX);
     let alloc = if requested == 0 { 1 } else { requested };
     let out = unsafe { malloc(alloc) };
     if out.is_null() {
-        abort_static(b"snake runtime: out of memory");
+        abort_static(b"octo runtime: out of memory");
     }
     LIVE_ALLOCATIONS.fetch_add(1, Ordering::AcqRel);
     out
 }
 
-/// Release a buffer previously returned by [`snake_alloc`],
-/// [`snake_str_concat`], or [`snake_str_clone`]. A null pointer is ignored.
+/// Release a buffer previously returned by [`octo_alloc`],
+/// [`octo_str_concat`], or [`octo_str_clone`]. A null pointer is ignored.
 #[unsafe(no_mangle)]
-pub extern "C" fn snake_free(ptr: *mut u8) {
+pub extern "C" fn octo_free(ptr: *mut u8) {
     if ptr.is_null() {
         return;
     }
@@ -209,24 +209,24 @@ pub extern "C" fn snake_free(ptr: *mut u8) {
     }
     let previous = LIVE_ALLOCATIONS.fetch_sub(1, Ordering::AcqRel);
     if previous <= 0 {
-        abort_static(b"snake runtime: double free");
+        abort_static(b"octo runtime: double free");
     }
 }
 
 /// Allocate a new byte buffer containing `a` followed by `b` and track it for
 /// leak checking. The caller owns the returned buffer.
 #[unsafe(no_mangle)]
-pub extern "C" fn snake_str_concat(
+pub extern "C" fn octo_str_concat(
     a_ptr: *const u8,
     a_len: usize,
     b_ptr: *const u8,
     b_len: usize,
 ) -> *mut u8 {
     let Some(total) = a_len.checked_add(b_len) else {
-        abort_static(b"snake runtime: string length overflow");
+        abort_static(b"octo runtime: string length overflow");
     };
     let total_i64 = i64::try_from(total).unwrap_or(i64::MAX);
-    let out = snake_alloc(total_i64);
+    let out = octo_alloc(total_i64);
     if a_len > 0 {
         unsafe {
             ptr::copy_nonoverlapping(a_ptr, out, a_len);
@@ -242,9 +242,9 @@ pub extern "C" fn snake_str_concat(
 
 /// Allocate a copy of `len` bytes from `ptr` and track it for leak checking.
 #[unsafe(no_mangle)]
-pub extern "C" fn snake_str_clone(ptr: *const u8, len: usize) -> *mut u8 {
+pub extern "C" fn octo_str_clone(ptr: *const u8, len: usize) -> *mut u8 {
     let len_i64 = i64::try_from(len).unwrap_or(i64::MAX);
-    let out = snake_alloc(len_i64);
+    let out = octo_alloc(len_i64);
     if len > 0 {
         unsafe {
             ptr::copy_nonoverlapping(ptr, out, len);
@@ -255,7 +255,7 @@ pub extern "C" fn snake_str_clone(ptr: *const u8, len: usize) -> *mut u8 {
 
 /// Byte-wise string equality: returns 1 when equal, 0 otherwise.
 #[unsafe(no_mangle)]
-pub extern "C" fn snake_str_eq(
+pub extern "C" fn octo_str_eq(
     a_ptr: *const u8,
     a_len: usize,
     b_ptr: *const u8,
@@ -276,11 +276,11 @@ pub extern "C" fn snake_str_eq(
     1
 }
 
-/// Function-pointer type of a `parallel_map` worker: snake `(Int) -> Int`.
+/// Function-pointer type of a `parallel_map` worker: octo `(Int) -> Int`.
 type ParallelWorker = unsafe extern "C" fn(i64) -> i64;
 
 /// Function-pointer type of a context `parallel_map` worker (D121):
-/// snake `(Int, Int) -> Int`.
+/// octo `(Int, Int) -> Int`.
 type ParallelWorkerCtx = unsafe extern "C" fn(i64, i64) -> i64;
 
 enum ParallelWorkerKind {
@@ -323,15 +323,15 @@ unsafe extern "C" fn parallel_map_thread(arg: *mut c_void) -> *mut c_void {
 /// deterministic.
 fn run_parallel_map(worker: Option<ParallelWorkerKind>, count: i64, context: i64) -> *mut u8 {
     if count < 0 || count > i64::MAX / 8 {
-        abort_static(b"snake runtime: parallel_map count out of range");
+        abort_static(b"octo runtime: parallel_map count out of range");
     }
     let count_usize = count as usize;
-    let out = snake_alloc(count * 8) as *mut i64;
+    let out = octo_alloc(count * 8) as *mut i64;
     if count == 0 {
         return out as *mut u8;
     }
     let Some(worker) = worker else {
-        abort_static(b"snake runtime: parallel_map worker is null");
+        abort_static(b"octo runtime: parallel_map worker is null");
     };
     let workers = core::cmp::min(count_usize, 8);
     #[cfg(unix)]
@@ -354,13 +354,13 @@ fn run_parallel_map(worker: Option<ParallelWorkerKind>, count: i64, context: i64
                 )
             };
             if rc != 0 {
-                abort_static(b"snake runtime: cannot spawn parallel worker");
+                abort_static(b"octo runtime: cannot spawn parallel worker");
             }
         }
         for slot in threads.iter().take(workers) {
             let rc = unsafe { pthread_join(*slot, ptr::null_mut()) };
             if rc != 0 {
-                abort_static(b"snake runtime: cannot join parallel worker");
+                abort_static(b"octo runtime: cannot join parallel worker");
             }
         }
     }
@@ -383,13 +383,13 @@ fn run_parallel_map(worker: Option<ParallelWorkerKind>, count: i64, context: i64
 
 /// Native `parallel_map` runtime helper (D115).
 #[unsafe(no_mangle)]
-pub extern "C" fn snake_parallel_map(worker: Option<ParallelWorker>, count: i64) -> *mut u8 {
+pub extern "C" fn octo_parallel_map(worker: Option<ParallelWorker>, count: i64) -> *mut u8 {
     run_parallel_map(worker.map(ParallelWorkerKind::Plain), count, 0)
 }
 
 /// Native context `parallel_map` runtime helper (D121).
 #[unsafe(no_mangle)]
-pub extern "C" fn snake_parallel_map_ctx(
+pub extern "C" fn octo_parallel_map_ctx(
     worker: Option<ParallelWorkerCtx>,
     count: i64,
     context: i64,
@@ -400,8 +400,8 @@ pub extern "C" fn snake_parallel_map_ctx(
 /// Called by the `@main` wrapper after the user's main body returns normally.
 /// Aborts when any tracked allocation is still live.
 #[unsafe(no_mangle)]
-pub extern "C" fn snake_runtime_finish() {
+pub extern "C" fn octo_runtime_finish() {
     if LIVE_ALLOCATIONS.load(Ordering::Acquire) != 0 {
-        abort_static(b"snake runtime: memory leak detected");
+        abort_static(b"octo runtime: memory leak detected");
     }
 }

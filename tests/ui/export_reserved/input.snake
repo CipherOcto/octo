@@ -1,5 +1,0 @@
-export "C" def main():
-    print(0)
-
-export "C" def snake_foo(x: Int) -> Int:
-    return x

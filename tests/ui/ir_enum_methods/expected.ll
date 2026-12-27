@@ -1,5 +1,5 @@
-; ModuleID = 'snake'
-source_filename = "snake"
+; ModuleID = 'octo'
+source_filename = "octo"
 
 target triple = "x86_64-pc-linux-gnu"
 
@@ -8,24 +8,24 @@ target triple = "x86_64-pc-linux-gnu"
 %T.P_E_Shape_1 = type {}
 %T.E_Shape = type { i64, %T.P_E_Shape_0, %T.P_E_Shape_1 }
 
-declare void @snake_print(ptr, i64)
-declare void @snake_print_int(i64)
-declare void @snake_print_bool(i8)
-declare ptr @snake_str_concat(ptr, i64, ptr, i64)
-declare i8 @snake_str_eq(ptr, i64, ptr, i64)
-declare ptr @snake_str_clone(ptr, i64)
-declare ptr @snake_alloc(i64)
-declare void @snake_free(ptr)
-declare void @snake_abort(ptr, i64) noreturn
-declare void @snake_runtime_finish()
+declare void @octo_print(ptr, i64)
+declare void @octo_print_int(i64)
+declare void @octo_print_bool(i8)
+declare ptr @octo_str_concat(ptr, i64, ptr, i64)
+declare i8 @octo_str_eq(ptr, i64, ptr, i64)
+declare ptr @octo_str_clone(ptr, i64)
+declare ptr @octo_alloc(i64)
+declare void @octo_free(ptr)
+declare void @octo_abort(ptr, i64) noreturn
+declare void @octo_runtime_finish()
 declare { i64, i1 } @llvm.sadd.with.overflow.i64(i64, i64)
 declare { i64, i1 } @llvm.ssub.with.overflow.i64(i64, i64)
 declare { i64, i1 } @llvm.smul.with.overflow.i64(i64, i64)
 
-@.trap.0 = private unnamed_addr constant [81 x i8] c"tests/ui/ir_enum_methods/input.snake:8:22: runtime error: integer overflow in `*`", align 1
+@.trap.0 = private unnamed_addr constant [80 x i8] c"tests/ui/ir_enum_methods/input.octo:8:22: runtime error: integer overflow in `*`", align 1
 
 
-define i64 @snake_fn_Shape.area(ptr %arg0) {
+define i64 @octo_fn_Shape.area(ptr %arg0) {
 entry:
   %l0 = alloca ptr
   %l1 = alloca i64
@@ -52,7 +52,7 @@ match_arm1:
   %t11 = extractvalue { i64, i1 } %t9, 1
   br i1 %t11, label %trap3, label %ok4
 trap3:
-  call void @snake_abort(ptr @.trap.0, i64 81)
+  call void @octo_abort(ptr @.trap.0, i64 80)
   unreachable
 ok4:
   store i64 %t10, ptr %l3
@@ -67,7 +67,7 @@ match_arm5:
   %t14 = load i64, ptr %l5
   ret i64 %t14
 }
-define void @snake_fn_main() {
+define void @octo_fn_main() {
 entry:
   %l0 = alloca %T.E_Shape
   %l1 = alloca %T.E_Shape
@@ -78,16 +78,16 @@ entry:
   store %T.E_Shape %t17, ptr %l1
   %t18 = load %T.E_Shape, ptr %l1
   store %T.E_Shape %t18, ptr %l0
-  %t19 = call i64 @snake_fn_Shape.area(ptr %l0)
+  %t19 = call i64 @octo_fn_Shape.area(ptr %l0)
   store i64 %t19, ptr %l2
   %t20 = load i64, ptr %l2
-  call void @snake_print_int(i64 %t20)
+  call void @octo_print_int(i64 %t20)
   ret void
 }
 
 define i32 @main() {
 entry:
-  call void @snake_fn_main()
-  call void @snake_runtime_finish()
+  call void @octo_fn_main()
+  call void @octo_runtime_finish()
   ret i32 0
 }

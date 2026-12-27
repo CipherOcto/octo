@@ -1,0 +1,8 @@
+import "lib/math.octo"
+import prelude
+
+def main():
+    print(triple(4))
+    print(max(2, 9))
+    print(min(2, 9))
+    print(abs(-7))

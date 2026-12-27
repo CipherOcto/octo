@@ -8536,7 +8536,7 @@ mod tests {
     use super::*;
 
     fn report_for(source: &str) -> Report {
-        let hir = crate::compile_to_hir(source, "prove_test.snake").expect("source compiles");
+        let hir = crate::compile_to_hir(source, "prove_test.octo").expect("source compiles");
         prove(&hir)
     }
 
@@ -8629,7 +8629,7 @@ mod tests {
         let dpll_source = format!(
             "def big_limit({params}) -> Bool:\n    ensures result == False\n    return {terms}\n\ndef main():\n    print(big_limit({args}))\n"
         );
-        let hir = crate::compile_to_hir(&dpll_source, "prove_test.snake").expect("source compiles");
+        let hir = crate::compile_to_hir(&dpll_source, "prove_test.octo").expect("source compiles");
         let first = prove(&hir);
         let second = prove(&hir);
         assert_eq!(first, second);
@@ -11124,7 +11124,7 @@ def main():
     fn step_budget_marks_unknown_cause() {
         let hir = crate::compile_to_hir(
             "def f(x: Int) -> Int:\n    return x\n\ndef main():\n    return\n",
-            "prove_test.snake",
+            "prove_test.octo",
         )
         .expect("source compiles");
         let function = hir

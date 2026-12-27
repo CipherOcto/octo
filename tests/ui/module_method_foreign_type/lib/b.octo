@@ -1,0 +1,4 @@
+import "a.octo"
+
+pub def Thing.bump(self: ref Thing) -> Int:
+    return self.x + 1

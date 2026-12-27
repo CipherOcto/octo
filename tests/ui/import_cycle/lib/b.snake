@@ -1,4 +1,0 @@
-import "a.snake"
-
-def b() -> Int:
-    return 2

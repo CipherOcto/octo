@@ -1,0 +1,26 @@
+module app
+import "lib/util.octo"
+
+def main():
+    b = Box(3)
+    print(b.get())
+    b.set(9)
+    print(b.get())
+    p = Pair("a" + "", True)
+    print(p.first)
+    print(p.second)
+    q = flip(p)
+    print(q.first)
+    print(q.second)
+    m: Maybe[Int] = Maybe.Some(4)
+    print(maybe_or(m, 0))
+    empty: Maybe[Str] = empty_maybe()
+    print(maybe_or(empty, "none" + ""))
+    words = Box("w" + "")
+    print(words.get())
+    print(words.get())
+    nested: Box[Box[Int]] = Box(Box(6))
+    inner = nested.get()
+    print(inner.get())
+    explicit = Maybe.Some[Int](8)
+    print(maybe_or(explicit, 1))

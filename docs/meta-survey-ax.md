@@ -2,7 +2,7 @@
 
 Source: `https://grok.com/bot/b2e4dd7c-3299-4ab6-b310-842cabb917ab`
 Retrieved: 2026-12-26, via an isolated logged-in `site-login`/cloakbrowser profile.
-Status: external survey input for later review; not a Snake decision. No code
+Status: external survey input for later review; not a Octo decision. No code
 or proposal here is adopted. Compare against D106 and [meta-survey-tern.md](meta-survey-tern.md)
 before deciding anything.
 

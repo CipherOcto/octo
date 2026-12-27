@@ -1,5 +1,0 @@
-module app
-import "lib/util.snake" as util
-
-def main():
-    print(util.missing)

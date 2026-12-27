@@ -1,12 +1,12 @@
 //! M0 end-to-end test harness.
 //!
 //! Conventions (see docs/plan.md "Cross-cutting testing rules"):
-//! - `tests/run/<name>/input.snake` + `expected.stdout`, `expected.exit`,
-//!   optional `expected.stderr`: run via `snake run`.
-//! - `tests/ui/<name>/input.snake` + `expected.stderr`: run via `snake check`
+//! - `tests/run/<name>/input.octo` + `expected.stdout`, `expected.exit`,
+//!   optional `expected.stderr`: run via `octo run`.
+//! - `tests/ui/<name>/input.octo` + `expected.stderr`: run via `octo check`
 //!   and expect exit code 1.
-//! - `tests/ui/<name>/input.snake` + `expected.ll`: run via
-//!   `snake emit <file> --emit=ll` and compare stdout exactly.
+//! - `tests/ui/<name>/input.octo` + `expected.ll`: run via
+//!   `octo emit <file> --emit=ll` and compare stdout exactly.
 
 use std::fs;
 use std::path::PathBuf;
@@ -19,13 +19,13 @@ fn repo_root() -> PathBuf {
         .expect("repo root exists")
 }
 
-fn snake() -> Command {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_snake"));
+fn octo() -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_octo"));
     command.current_dir(repo_root());
-    // `SNAKE_CLANG` (if set by the caller) is honored by every test so a CI
+    // `OCTO_CLANG` (if set by the caller) is honored by every test so a CI
     // matrix can run the whole suite under another Clang; unset, the compiler
     // resolves its default `clang-19`.
-    command.env_remove("SNAKE_RUNTIME");
+    command.env_remove("OCTO_RUNTIME");
     command
 }
 
@@ -52,11 +52,11 @@ fn run_suite_compiles_natively_and_matches_expected_output() {
     let root = repo_root();
     for name in case_names("tests/run") {
         let dir = root.join("tests/run").join(&name);
-        let input = format!("tests/run/{name}/input.snake");
-        let output = snake()
+        let input = format!("tests/run/{name}/input.octo");
+        let output = octo()
             .args(["run", &input])
             .output()
-            .expect("snake run starts");
+            .expect("octo run starts");
 
         let expected_stdout = fs::read_to_string(dir.join("expected.stdout")).unwrap_or_default();
         let expected_stderr = fs::read_to_string(dir.join("expected.stderr")).unwrap_or_default();
@@ -89,13 +89,13 @@ fn ui_suite_matches_expected_diagnostics_and_ir() {
     let root = repo_root();
     for name in case_names("tests/ui") {
         let dir = root.join("tests/ui").join(&name);
-        let input = format!("tests/ui/{name}/input.snake");
+        let input = format!("tests/ui/{name}/input.octo");
 
         if dir.join("expected.ll").is_file() {
-            let output = snake()
+            let output = octo()
                 .args(["emit", &input, "--emit=ll"])
                 .output()
-                .expect("snake emit starts");
+                .expect("octo emit starts");
             let expected_ll = fs::read_to_string(dir.join("expected.ll")).unwrap();
             assert_eq!(
                 output.status.code(),
@@ -116,10 +116,10 @@ fn ui_suite_matches_expected_diagnostics_and_ir() {
         } else {
             let expected_stderr = fs::read_to_string(dir.join("expected.stderr"))
                 .unwrap_or_else(|_| panic!("missing expected.stderr for `{name}`"));
-            let output = snake()
+            let output = octo()
                 .args(["check", &input])
                 .output()
-                .expect("snake check starts");
+                .expect("octo check starts");
             assert_eq!(
                 output.status.code(),
                 Some(1),
@@ -139,18 +139,18 @@ fn ui_suite_matches_expected_diagnostics_and_ir() {
 fn build_produces_a_native_executable() {
     let root = repo_root();
     let output_path =
-        std::env::temp_dir().join(format!("snake-m0-build-{}.exe", std::process::id()));
+        std::env::temp_dir().join(format!("octo-m0-build-{}.exe", std::process::id()));
     let _ = fs::remove_file(&output_path);
 
-    let build = snake()
+    let build = octo()
         .args([
             "build",
-            "tests/run/hello/input.snake",
+            "tests/run/hello/input.octo",
             "-o",
             output_path.to_str().unwrap(),
         ])
         .output()
-        .expect("snake build starts");
+        .expect("octo build starts");
     assert!(
         build.status.success(),
         "build failed: {}",
@@ -171,10 +171,10 @@ fn build_produces_a_native_executable() {
 
 #[test]
 fn check_is_silent_on_success() {
-    let output = snake()
-        .args(["check", "examples/hello.snake"])
+    let output = octo()
+        .args(["check", "examples/hello.octo"])
         .output()
-        .expect("snake check starts");
+        .expect("octo check starts");
     assert_eq!(output.status.code(), Some(0));
     assert!(
         output.stdout.is_empty(),
@@ -189,28 +189,28 @@ fn check_is_silent_on_success() {
 #[test]
 fn missing_clang_override_is_reported_clearly() {
     let output_path =
-        std::env::temp_dir().join(format!("snake-m0-missing-clang-{}.exe", std::process::id()));
+        std::env::temp_dir().join(format!("octo-m0-missing-clang-{}.exe", std::process::id()));
     let _ = fs::remove_file(&output_path);
-    let output = snake()
-        .env("SNAKE_CLANG", "/nonexistent/snake-clang-19")
+    let output = octo()
+        .env("OCTO_CLANG", "/nonexistent/octo-clang-19")
         .args([
             "build",
-            "tests/run/hello/input.snake",
+            "tests/run/hello/input.octo",
             "-o",
             output_path.to_str().unwrap(),
         ])
         .output()
-        .expect("snake build starts");
+        .expect("octo build starts");
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert_eq!(output.status.code(), Some(1), "stderr: {stderr}");
-    assert!(stderr.contains("SNAKE_CLANG"), "stderr: {stderr}");
+    assert!(stderr.contains("OCTO_CLANG"), "stderr: {stderr}");
     assert!(stderr.contains("clang"), "stderr: {stderr}");
     assert!(!output_path.exists(), "failed build must not leave output");
 }
 
 #[test]
 fn help_lists_only_implemented_options() {
-    let output = snake().arg("--help").output().expect("snake --help starts");
+    let output = octo().arg("--help").output().expect("octo --help starts");
     assert_eq!(output.status.code(), Some(0));
     let help = String::from_utf8_lossy(&output.stdout);
     for expected in [
@@ -234,9 +234,9 @@ fn help_lists_only_implemented_options() {
         "--opt <level>",
         "--cpu <profile>",
         "wasm32-unknown-unknown",
-        "SNAKE_CACHE",
-        "SNAKE_CACHE_DIR",
-        "snake.toml",
+        "OCTO_CACHE",
+        "OCTO_CACHE_DIR",
+        "octo.toml",
         "runtime --host",
     ] {
         assert!(
@@ -254,10 +254,10 @@ fn help_lists_only_implemented_options() {
 
 #[test]
 fn unsupported_emit_stage_is_a_usage_error() {
-    let output = snake()
-        .args(["emit", "examples/hello.snake", "--emit=ast"])
+    let output = octo()
+        .args(["emit", "examples/hello.octo", "--emit=ast"])
         .output()
-        .expect("snake emit starts");
+        .expect("octo emit starts");
     assert_eq!(output.status.code(), Some(2));
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(

@@ -1,9 +1,9 @@
-//! Minimal package manifest (`snake.toml`, D033).
+//! Minimal package manifest (`octo.toml`, D033).
 //!
 //! Only a `[package]` section with `name` and `entry` string keys is
 //! supported. This keeps the format dependency-free and auditable: unknown
 //! sections/keys, duplicates, malformed strings, and invalid names are
-//! rejected with a `snake.toml:<line>: ...` error rather than ignored.
+//! rejected with a `octo.toml:<line>: ...` error rather than ignored.
 
 use std::path::Path;
 
@@ -26,19 +26,19 @@ impl ManifestError {
     }
 }
 
-/// Load `snake.toml` from the current directory. Returns `Ok(None)` when the
+/// Load `octo.toml` from the current directory. Returns `Ok(None)` when the
 /// file is absent, `Err` with a line-located message when it is unreadable or
 /// invalid.
 pub fn load_manifest() -> Result<Option<Manifest>, String> {
-    let path = Path::new("snake.toml");
+    let path = Path::new("octo.toml");
     let text = match std::fs::read_to_string(path) {
         Ok(text) => text,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(error) => return Err(format!("cannot read `snake.toml`: {error}")),
+        Err(error) => return Err(format!("cannot read `octo.toml`: {error}")),
     };
     parse_manifest(&text)
         .map(Some)
-        .map_err(|error| format!("snake.toml:{}: {}", error.line, error.message))
+        .map_err(|error| format!("octo.toml:{}: {}", error.line, error.message))
 }
 
 fn strip_comment(line: &str) -> &str {

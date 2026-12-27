@@ -1,5 +1,0 @@
-import "lib/a.snake"
-import "lib/b.snake"
-
-def main():
-    print(1)

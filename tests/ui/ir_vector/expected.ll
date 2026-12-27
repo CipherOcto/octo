@@ -1,20 +1,20 @@
-; ModuleID = 'snake'
-source_filename = "snake"
+; ModuleID = 'octo'
+source_filename = "octo"
 
 target triple = "x86_64-pc-linux-gnu"
 
 %T.Str = type { ptr, i64, i1 }
 
-declare void @snake_print(ptr, i64)
-declare void @snake_print_int(i64)
-declare void @snake_print_bool(i8)
-declare ptr @snake_str_concat(ptr, i64, ptr, i64)
-declare i8 @snake_str_eq(ptr, i64, ptr, i64)
-declare ptr @snake_str_clone(ptr, i64)
-declare ptr @snake_alloc(i64)
-declare void @snake_free(ptr)
-declare void @snake_abort(ptr, i64) noreturn
-declare void @snake_runtime_finish()
+declare void @octo_print(ptr, i64)
+declare void @octo_print_int(i64)
+declare void @octo_print_bool(i8)
+declare ptr @octo_str_concat(ptr, i64, ptr, i64)
+declare i8 @octo_str_eq(ptr, i64, ptr, i64)
+declare ptr @octo_str_clone(ptr, i64)
+declare ptr @octo_alloc(i64)
+declare void @octo_free(ptr)
+declare void @octo_abort(ptr, i64) noreturn
+declare void @octo_runtime_finish()
 declare { i64, i1 } @llvm.sadd.with.overflow.i64(i64, i64)
 declare { i64, i1 } @llvm.ssub.with.overflow.i64(i64, i64)
 declare { i64, i1 } @llvm.smul.with.overflow.i64(i64, i64)
@@ -22,35 +22,35 @@ declare { <4 x i64>, <4 x i1> } @llvm.sadd.with.overflow.v4i64(<4 x i64>, <4 x i
 declare { <4 x i64>, <4 x i1> } @llvm.ssub.with.overflow.v4i64(<4 x i64>, <4 x i64>)
 declare { <4 x i64>, <4 x i1> } @llvm.smul.with.overflow.v4i64(<4 x i64>, <4 x i64>)
 
-@.trap.0 = private unnamed_addr constant [75 x i8] c"tests/ui/ir_vector/input.snake:2:27: runtime error: integer overflow in `+`", align 1
-@.trap.1 = private unnamed_addr constant [75 x i8] c"tests/ui/ir_vector/input.snake:3:27: runtime error: integer overflow in `-`", align 1
-@.trap.2 = private unnamed_addr constant [75 x i8] c"tests/ui/ir_vector/input.snake:4:27: runtime error: integer overflow in `*`", align 1
-@.trap.3 = private unnamed_addr constant [68 x i8] c"tests/ui/ir_vector/input.snake:5:27: runtime error: division by zero", align 1
-@.trap.4 = private unnamed_addr constant [75 x i8] c"tests/ui/ir_vector/input.snake:5:27: runtime error: integer overflow in `/`", align 1
-@.trap.5 = private unnamed_addr constant [69 x i8] c"tests/ui/ir_vector/input.snake:6:27: runtime error: remainder by zero", align 1
-@.trap.6 = private unnamed_addr constant [75 x i8] c"tests/ui/ir_vector/input.snake:6:27: runtime error: integer overflow in `%`", align 1
-@.trap.7 = private unnamed_addr constant [81 x i8] c"tests/ui/ir_vector/input.snake:7:25: runtime error: integer overflow in unary `-`", align 1
-@.trap.8 = private unnamed_addr constant [83 x i8] c"tests/ui/ir_vector/input.snake:8:42: runtime error: vector lane index out of bounds", align 1
-@.trap.9 = private unnamed_addr constant [83 x i8] c"tests/ui/ir_vector/input.snake:8:27: runtime error: vector lane index out of bounds", align 1
-@.trap.10 = private unnamed_addr constant [76 x i8] c"tests/ui/ir_vector/input.snake:17:14: runtime error: integer overflow in `+`", align 1
-@.trap.11 = private unnamed_addr constant [76 x i8] c"tests/ui/ir_vector/input.snake:17:31: runtime error: integer overflow in `+`", align 1
-@.trap.12 = private unnamed_addr constant [76 x i8] c"tests/ui/ir_vector/input.snake:17:27: runtime error: integer overflow in `+`", align 1
-@.trap.13 = private unnamed_addr constant [76 x i8] c"tests/ui/ir_vector/input.snake:17:48: runtime error: integer overflow in `+`", align 1
-@.trap.14 = private unnamed_addr constant [76 x i8] c"tests/ui/ir_vector/input.snake:17:44: runtime error: integer overflow in `+`", align 1
-@.trap.15 = private unnamed_addr constant [76 x i8] c"tests/ui/ir_vector/input.snake:17:65: runtime error: integer overflow in `+`", align 1
-@.trap.16 = private unnamed_addr constant [76 x i8] c"tests/ui/ir_vector/input.snake:17:61: runtime error: integer overflow in `+`", align 1
-@.trap.17 = private unnamed_addr constant [76 x i8] c"tests/ui/ir_vector/input.snake:17:82: runtime error: integer overflow in `+`", align 1
-@.trap.18 = private unnamed_addr constant [76 x i8] c"tests/ui/ir_vector/input.snake:17:78: runtime error: integer overflow in `+`", align 1
-@.trap.19 = private unnamed_addr constant [76 x i8] c"tests/ui/ir_vector/input.snake:17:99: runtime error: integer overflow in `+`", align 1
-@.trap.20 = private unnamed_addr constant [76 x i8] c"tests/ui/ir_vector/input.snake:17:95: runtime error: integer overflow in `+`", align 1
-@.trap.21 = private unnamed_addr constant [77 x i8] c"tests/ui/ir_vector/input.snake:17:121: runtime error: integer overflow in `+`", align 1
-@.trap.22 = private unnamed_addr constant [77 x i8] c"tests/ui/ir_vector/input.snake:17:112: runtime error: integer overflow in `+`", align 1
-@.trap.23 = private unnamed_addr constant [77 x i8] c"tests/ui/ir_vector/input.snake:17:134: runtime error: integer overflow in `+`", align 1
-@.trap.24 = private unnamed_addr constant [85 x i8] c"tests/ui/ir_vector/input.snake:17:145: runtime error: vector lane index out of bounds", align 1
-@.trap.25 = private unnamed_addr constant [77 x i8] c"tests/ui/ir_vector/input.snake:17:141: runtime error: integer overflow in `+`", align 1
+@.trap.0 = private unnamed_addr constant [74 x i8] c"tests/ui/ir_vector/input.octo:2:27: runtime error: integer overflow in `+`", align 1
+@.trap.1 = private unnamed_addr constant [74 x i8] c"tests/ui/ir_vector/input.octo:3:27: runtime error: integer overflow in `-`", align 1
+@.trap.2 = private unnamed_addr constant [74 x i8] c"tests/ui/ir_vector/input.octo:4:27: runtime error: integer overflow in `*`", align 1
+@.trap.3 = private unnamed_addr constant [67 x i8] c"tests/ui/ir_vector/input.octo:5:27: runtime error: division by zero", align 1
+@.trap.4 = private unnamed_addr constant [74 x i8] c"tests/ui/ir_vector/input.octo:5:27: runtime error: integer overflow in `/`", align 1
+@.trap.5 = private unnamed_addr constant [68 x i8] c"tests/ui/ir_vector/input.octo:6:27: runtime error: remainder by zero", align 1
+@.trap.6 = private unnamed_addr constant [74 x i8] c"tests/ui/ir_vector/input.octo:6:27: runtime error: integer overflow in `%`", align 1
+@.trap.7 = private unnamed_addr constant [80 x i8] c"tests/ui/ir_vector/input.octo:7:25: runtime error: integer overflow in unary `-`", align 1
+@.trap.8 = private unnamed_addr constant [82 x i8] c"tests/ui/ir_vector/input.octo:8:42: runtime error: vector lane index out of bounds", align 1
+@.trap.9 = private unnamed_addr constant [82 x i8] c"tests/ui/ir_vector/input.octo:8:27: runtime error: vector lane index out of bounds", align 1
+@.trap.10 = private unnamed_addr constant [75 x i8] c"tests/ui/ir_vector/input.octo:17:14: runtime error: integer overflow in `+`", align 1
+@.trap.11 = private unnamed_addr constant [75 x i8] c"tests/ui/ir_vector/input.octo:17:31: runtime error: integer overflow in `+`", align 1
+@.trap.12 = private unnamed_addr constant [75 x i8] c"tests/ui/ir_vector/input.octo:17:27: runtime error: integer overflow in `+`", align 1
+@.trap.13 = private unnamed_addr constant [75 x i8] c"tests/ui/ir_vector/input.octo:17:48: runtime error: integer overflow in `+`", align 1
+@.trap.14 = private unnamed_addr constant [75 x i8] c"tests/ui/ir_vector/input.octo:17:44: runtime error: integer overflow in `+`", align 1
+@.trap.15 = private unnamed_addr constant [75 x i8] c"tests/ui/ir_vector/input.octo:17:65: runtime error: integer overflow in `+`", align 1
+@.trap.16 = private unnamed_addr constant [75 x i8] c"tests/ui/ir_vector/input.octo:17:61: runtime error: integer overflow in `+`", align 1
+@.trap.17 = private unnamed_addr constant [75 x i8] c"tests/ui/ir_vector/input.octo:17:82: runtime error: integer overflow in `+`", align 1
+@.trap.18 = private unnamed_addr constant [75 x i8] c"tests/ui/ir_vector/input.octo:17:78: runtime error: integer overflow in `+`", align 1
+@.trap.19 = private unnamed_addr constant [75 x i8] c"tests/ui/ir_vector/input.octo:17:99: runtime error: integer overflow in `+`", align 1
+@.trap.20 = private unnamed_addr constant [75 x i8] c"tests/ui/ir_vector/input.octo:17:95: runtime error: integer overflow in `+`", align 1
+@.trap.21 = private unnamed_addr constant [76 x i8] c"tests/ui/ir_vector/input.octo:17:121: runtime error: integer overflow in `+`", align 1
+@.trap.22 = private unnamed_addr constant [76 x i8] c"tests/ui/ir_vector/input.octo:17:112: runtime error: integer overflow in `+`", align 1
+@.trap.23 = private unnamed_addr constant [76 x i8] c"tests/ui/ir_vector/input.octo:17:134: runtime error: integer overflow in `+`", align 1
+@.trap.24 = private unnamed_addr constant [84 x i8] c"tests/ui/ir_vector/input.octo:17:145: runtime error: vector lane index out of bounds", align 1
+@.trap.25 = private unnamed_addr constant [76 x i8] c"tests/ui/ir_vector/input.octo:17:141: runtime error: integer overflow in `+`", align 1
 
 
-define i64 @snake_fn_combine(<4 x i64> %arg0, <4 x i64> %arg1) {
+define i64 @octo_fn_combine(<4 x i64> %arg0, <4 x i64> %arg1) {
 entry:
   %l0 = alloca <4 x i64>
   %l1 = alloca <4 x i64>
@@ -114,7 +114,7 @@ entry:
   %t11 = or i1 %t9, %t10
   br i1 %t11, label %vec_ovf0, label %vec_ok1
 vec_ovf0:
-  call void @snake_abort(ptr @.trap.0, i64 75)
+  call void @octo_abort(ptr @.trap.0, i64 74)
   unreachable
 vec_ok1:
   store <4 x i64> %t3, ptr %l13
@@ -134,7 +134,7 @@ vec_ok1:
   %t24 = or i1 %t22, %t23
   br i1 %t24, label %vec_ovf2, label %vec_ok3
 vec_ovf2:
-  call void @snake_abort(ptr @.trap.1, i64 75)
+  call void @octo_abort(ptr @.trap.1, i64 74)
   unreachable
 vec_ok3:
   store <4 x i64> %t16, ptr %l14
@@ -154,7 +154,7 @@ vec_ok3:
   %t37 = or i1 %t35, %t36
   br i1 %t37, label %vec_ovf4, label %vec_ok5
 vec_ovf4:
-  call void @snake_abort(ptr @.trap.2, i64 75)
+  call void @octo_abort(ptr @.trap.2, i64 74)
   unreachable
 vec_ok5:
   store <4 x i64> %t29, ptr %l15
@@ -167,7 +167,7 @@ vec_ok5:
   %t43 = icmp eq i64 %t42, 0
   br i1 %t43, label %lane_zero6, label %lane_check7
 lane_zero6:
-  call void @snake_abort(ptr @.trap.3, i64 68)
+  call void @octo_abort(ptr @.trap.3, i64 67)
   unreachable
 lane_check7:
   %t44 = icmp eq i64 %t41, -9223372036854775808
@@ -175,7 +175,7 @@ lane_check7:
   %t46 = and i1 %t44, %t45
   br i1 %t46, label %lane_overflow8, label %lane_calc9
 lane_overflow8:
-  call void @snake_abort(ptr @.trap.4, i64 75)
+  call void @octo_abort(ptr @.trap.4, i64 74)
   unreachable
 lane_calc9:
   %t47 = sdiv i64 %t41, %t42
@@ -185,7 +185,7 @@ lane_calc9:
   %t51 = icmp eq i64 %t50, 0
   br i1 %t51, label %lane_zero10, label %lane_check11
 lane_zero10:
-  call void @snake_abort(ptr @.trap.3, i64 68)
+  call void @octo_abort(ptr @.trap.3, i64 67)
   unreachable
 lane_check11:
   %t52 = icmp eq i64 %t49, -9223372036854775808
@@ -193,7 +193,7 @@ lane_check11:
   %t54 = and i1 %t52, %t53
   br i1 %t54, label %lane_overflow12, label %lane_calc13
 lane_overflow12:
-  call void @snake_abort(ptr @.trap.4, i64 75)
+  call void @octo_abort(ptr @.trap.4, i64 74)
   unreachable
 lane_calc13:
   %t55 = sdiv i64 %t49, %t50
@@ -203,7 +203,7 @@ lane_calc13:
   %t59 = icmp eq i64 %t58, 0
   br i1 %t59, label %lane_zero14, label %lane_check15
 lane_zero14:
-  call void @snake_abort(ptr @.trap.3, i64 68)
+  call void @octo_abort(ptr @.trap.3, i64 67)
   unreachable
 lane_check15:
   %t60 = icmp eq i64 %t57, -9223372036854775808
@@ -211,7 +211,7 @@ lane_check15:
   %t62 = and i1 %t60, %t61
   br i1 %t62, label %lane_overflow16, label %lane_calc17
 lane_overflow16:
-  call void @snake_abort(ptr @.trap.4, i64 75)
+  call void @octo_abort(ptr @.trap.4, i64 74)
   unreachable
 lane_calc17:
   %t63 = sdiv i64 %t57, %t58
@@ -221,7 +221,7 @@ lane_calc17:
   %t67 = icmp eq i64 %t66, 0
   br i1 %t67, label %lane_zero18, label %lane_check19
 lane_zero18:
-  call void @snake_abort(ptr @.trap.3, i64 68)
+  call void @octo_abort(ptr @.trap.3, i64 67)
   unreachable
 lane_check19:
   %t68 = icmp eq i64 %t65, -9223372036854775808
@@ -229,7 +229,7 @@ lane_check19:
   %t70 = and i1 %t68, %t69
   br i1 %t70, label %lane_overflow20, label %lane_calc21
 lane_overflow20:
-  call void @snake_abort(ptr @.trap.4, i64 75)
+  call void @octo_abort(ptr @.trap.4, i64 74)
   unreachable
 lane_calc21:
   %t71 = sdiv i64 %t65, %t66
@@ -244,7 +244,7 @@ lane_calc21:
   %t78 = icmp eq i64 %t77, 0
   br i1 %t78, label %lane_zero22, label %lane_check23
 lane_zero22:
-  call void @snake_abort(ptr @.trap.5, i64 69)
+  call void @octo_abort(ptr @.trap.5, i64 68)
   unreachable
 lane_check23:
   %t79 = icmp eq i64 %t76, -9223372036854775808
@@ -252,7 +252,7 @@ lane_check23:
   %t81 = and i1 %t79, %t80
   br i1 %t81, label %lane_overflow24, label %lane_calc25
 lane_overflow24:
-  call void @snake_abort(ptr @.trap.6, i64 75)
+  call void @octo_abort(ptr @.trap.6, i64 74)
   unreachable
 lane_calc25:
   %t82 = srem i64 %t76, %t77
@@ -262,7 +262,7 @@ lane_calc25:
   %t86 = icmp eq i64 %t85, 0
   br i1 %t86, label %lane_zero26, label %lane_check27
 lane_zero26:
-  call void @snake_abort(ptr @.trap.5, i64 69)
+  call void @octo_abort(ptr @.trap.5, i64 68)
   unreachable
 lane_check27:
   %t87 = icmp eq i64 %t84, -9223372036854775808
@@ -270,7 +270,7 @@ lane_check27:
   %t89 = and i1 %t87, %t88
   br i1 %t89, label %lane_overflow28, label %lane_calc29
 lane_overflow28:
-  call void @snake_abort(ptr @.trap.6, i64 75)
+  call void @octo_abort(ptr @.trap.6, i64 74)
   unreachable
 lane_calc29:
   %t90 = srem i64 %t84, %t85
@@ -280,7 +280,7 @@ lane_calc29:
   %t94 = icmp eq i64 %t93, 0
   br i1 %t94, label %lane_zero30, label %lane_check31
 lane_zero30:
-  call void @snake_abort(ptr @.trap.5, i64 69)
+  call void @octo_abort(ptr @.trap.5, i64 68)
   unreachable
 lane_check31:
   %t95 = icmp eq i64 %t92, -9223372036854775808
@@ -288,7 +288,7 @@ lane_check31:
   %t97 = and i1 %t95, %t96
   br i1 %t97, label %lane_overflow32, label %lane_calc33
 lane_overflow32:
-  call void @snake_abort(ptr @.trap.6, i64 75)
+  call void @octo_abort(ptr @.trap.6, i64 74)
   unreachable
 lane_calc33:
   %t98 = srem i64 %t92, %t93
@@ -298,7 +298,7 @@ lane_calc33:
   %t102 = icmp eq i64 %t101, 0
   br i1 %t102, label %lane_zero34, label %lane_check35
 lane_zero34:
-  call void @snake_abort(ptr @.trap.5, i64 69)
+  call void @octo_abort(ptr @.trap.5, i64 68)
   unreachable
 lane_check35:
   %t103 = icmp eq i64 %t100, -9223372036854775808
@@ -306,7 +306,7 @@ lane_check35:
   %t105 = and i1 %t103, %t104
   br i1 %t105, label %lane_overflow36, label %lane_calc37
 lane_overflow36:
-  call void @snake_abort(ptr @.trap.6, i64 75)
+  call void @octo_abort(ptr @.trap.6, i64 74)
   unreachable
 lane_calc37:
   %t106 = srem i64 %t100, %t101
@@ -321,7 +321,7 @@ lane_calc37:
   %t113 = extractvalue { i64, i1 } %t111, 1
   br i1 %t113, label %trap38, label %ok39
 trap38:
-  call void @snake_abort(ptr @.trap.7, i64 81)
+  call void @octo_abort(ptr @.trap.7, i64 80)
   unreachable
 ok39:
   %t114 = insertelement <4 x i64> undef, i64 %t112, i32 0
@@ -331,7 +331,7 @@ ok39:
   %t118 = extractvalue { i64, i1 } %t116, 1
   br i1 %t118, label %trap40, label %ok41
 trap40:
-  call void @snake_abort(ptr @.trap.7, i64 81)
+  call void @octo_abort(ptr @.trap.7, i64 80)
   unreachable
 ok41:
   %t119 = insertelement <4 x i64> %t114, i64 %t117, i32 1
@@ -341,7 +341,7 @@ ok41:
   %t123 = extractvalue { i64, i1 } %t121, 1
   br i1 %t123, label %trap42, label %ok43
 trap42:
-  call void @snake_abort(ptr @.trap.7, i64 81)
+  call void @octo_abort(ptr @.trap.7, i64 80)
   unreachable
 ok43:
   %t124 = insertelement <4 x i64> %t119, i64 %t122, i32 2
@@ -351,7 +351,7 @@ ok43:
   %t128 = extractvalue { i64, i1 } %t126, 1
   br i1 %t128, label %trap44, label %ok45
 trap44:
-  call void @snake_abort(ptr @.trap.7, i64 81)
+  call void @octo_abort(ptr @.trap.7, i64 80)
   unreachable
 ok45:
   %t129 = insertelement <4 x i64> %t124, i64 %t127, i32 3
@@ -362,7 +362,7 @@ ok45:
   %t132 = icmp ult i64 1, 4
   br i1 %t132, label %lane_ok47, label %lane_trap46
 lane_trap46:
-  call void @snake_abort(ptr @.trap.8, i64 83)
+  call void @octo_abort(ptr @.trap.8, i64 82)
   unreachable
 lane_ok47:
   %t133 = trunc i64 1 to i32
@@ -373,7 +373,7 @@ lane_ok47:
   %t137 = icmp ult i64 0, 4
   br i1 %t137, label %lane_ok49, label %lane_trap48
 lane_trap48:
-  call void @snake_abort(ptr @.trap.9, i64 83)
+  call void @octo_abort(ptr @.trap.9, i64 82)
   unreachable
 lane_ok49:
   %t138 = trunc i64 0 to i32
@@ -454,7 +454,7 @@ if_end55:
   %t185 = extractvalue { i64, i1 } %t183, 1
   br i1 %t185, label %trap56, label %ok57
 trap56:
-  call void @snake_abort(ptr @.trap.10, i64 76)
+  call void @octo_abort(ptr @.trap.10, i64 75)
   unreachable
 ok57:
   %t186 = extractelement <4 x i64> %t180, i32 2
@@ -463,7 +463,7 @@ ok57:
   %t189 = extractvalue { i64, i1 } %t187, 1
   br i1 %t189, label %trap58, label %ok59
 trap58:
-  call void @snake_abort(ptr @.trap.10, i64 76)
+  call void @octo_abort(ptr @.trap.10, i64 75)
   unreachable
 ok59:
   %t190 = extractelement <4 x i64> %t180, i32 3
@@ -472,7 +472,7 @@ ok59:
   %t193 = extractvalue { i64, i1 } %t191, 1
   br i1 %t193, label %trap60, label %ok61
 trap60:
-  call void @snake_abort(ptr @.trap.10, i64 76)
+  call void @octo_abort(ptr @.trap.10, i64 75)
   unreachable
 ok61:
   store i64 %t192, ptr %l29
@@ -484,7 +484,7 @@ ok61:
   %t199 = extractvalue { i64, i1 } %t197, 1
   br i1 %t199, label %trap62, label %ok63
 trap62:
-  call void @snake_abort(ptr @.trap.11, i64 76)
+  call void @octo_abort(ptr @.trap.11, i64 75)
   unreachable
 ok63:
   %t200 = extractelement <4 x i64> %t194, i32 2
@@ -493,7 +493,7 @@ ok63:
   %t203 = extractvalue { i64, i1 } %t201, 1
   br i1 %t203, label %trap64, label %ok65
 trap64:
-  call void @snake_abort(ptr @.trap.11, i64 76)
+  call void @octo_abort(ptr @.trap.11, i64 75)
   unreachable
 ok65:
   %t204 = extractelement <4 x i64> %t194, i32 3
@@ -502,7 +502,7 @@ ok65:
   %t207 = extractvalue { i64, i1 } %t205, 1
   br i1 %t207, label %trap66, label %ok67
 trap66:
-  call void @snake_abort(ptr @.trap.11, i64 76)
+  call void @octo_abort(ptr @.trap.11, i64 75)
   unreachable
 ok67:
   store i64 %t206, ptr %l30
@@ -513,7 +513,7 @@ ok67:
   %t212 = extractvalue { i64, i1 } %t210, 1
   br i1 %t212, label %trap68, label %ok69
 trap68:
-  call void @snake_abort(ptr @.trap.12, i64 76)
+  call void @octo_abort(ptr @.trap.12, i64 75)
   unreachable
 ok69:
   store i64 %t211, ptr %l31
@@ -525,7 +525,7 @@ ok69:
   %t218 = extractvalue { i64, i1 } %t216, 1
   br i1 %t218, label %trap70, label %ok71
 trap70:
-  call void @snake_abort(ptr @.trap.13, i64 76)
+  call void @octo_abort(ptr @.trap.13, i64 75)
   unreachable
 ok71:
   %t219 = extractelement <4 x i64> %t213, i32 2
@@ -534,7 +534,7 @@ ok71:
   %t222 = extractvalue { i64, i1 } %t220, 1
   br i1 %t222, label %trap72, label %ok73
 trap72:
-  call void @snake_abort(ptr @.trap.13, i64 76)
+  call void @octo_abort(ptr @.trap.13, i64 75)
   unreachable
 ok73:
   %t223 = extractelement <4 x i64> %t213, i32 3
@@ -543,7 +543,7 @@ ok73:
   %t226 = extractvalue { i64, i1 } %t224, 1
   br i1 %t226, label %trap74, label %ok75
 trap74:
-  call void @snake_abort(ptr @.trap.13, i64 76)
+  call void @octo_abort(ptr @.trap.13, i64 75)
   unreachable
 ok75:
   store i64 %t225, ptr %l32
@@ -554,7 +554,7 @@ ok75:
   %t231 = extractvalue { i64, i1 } %t229, 1
   br i1 %t231, label %trap76, label %ok77
 trap76:
-  call void @snake_abort(ptr @.trap.14, i64 76)
+  call void @octo_abort(ptr @.trap.14, i64 75)
   unreachable
 ok77:
   store i64 %t230, ptr %l33
@@ -566,7 +566,7 @@ ok77:
   %t237 = extractvalue { i64, i1 } %t235, 1
   br i1 %t237, label %trap78, label %ok79
 trap78:
-  call void @snake_abort(ptr @.trap.15, i64 76)
+  call void @octo_abort(ptr @.trap.15, i64 75)
   unreachable
 ok79:
   %t238 = extractelement <4 x i64> %t232, i32 2
@@ -575,7 +575,7 @@ ok79:
   %t241 = extractvalue { i64, i1 } %t239, 1
   br i1 %t241, label %trap80, label %ok81
 trap80:
-  call void @snake_abort(ptr @.trap.15, i64 76)
+  call void @octo_abort(ptr @.trap.15, i64 75)
   unreachable
 ok81:
   %t242 = extractelement <4 x i64> %t232, i32 3
@@ -584,7 +584,7 @@ ok81:
   %t245 = extractvalue { i64, i1 } %t243, 1
   br i1 %t245, label %trap82, label %ok83
 trap82:
-  call void @snake_abort(ptr @.trap.15, i64 76)
+  call void @octo_abort(ptr @.trap.15, i64 75)
   unreachable
 ok83:
   store i64 %t244, ptr %l34
@@ -595,7 +595,7 @@ ok83:
   %t250 = extractvalue { i64, i1 } %t248, 1
   br i1 %t250, label %trap84, label %ok85
 trap84:
-  call void @snake_abort(ptr @.trap.16, i64 76)
+  call void @octo_abort(ptr @.trap.16, i64 75)
   unreachable
 ok85:
   store i64 %t249, ptr %l35
@@ -607,7 +607,7 @@ ok85:
   %t256 = extractvalue { i64, i1 } %t254, 1
   br i1 %t256, label %trap86, label %ok87
 trap86:
-  call void @snake_abort(ptr @.trap.17, i64 76)
+  call void @octo_abort(ptr @.trap.17, i64 75)
   unreachable
 ok87:
   %t257 = extractelement <4 x i64> %t251, i32 2
@@ -616,7 +616,7 @@ ok87:
   %t260 = extractvalue { i64, i1 } %t258, 1
   br i1 %t260, label %trap88, label %ok89
 trap88:
-  call void @snake_abort(ptr @.trap.17, i64 76)
+  call void @octo_abort(ptr @.trap.17, i64 75)
   unreachable
 ok89:
   %t261 = extractelement <4 x i64> %t251, i32 3
@@ -625,7 +625,7 @@ ok89:
   %t264 = extractvalue { i64, i1 } %t262, 1
   br i1 %t264, label %trap90, label %ok91
 trap90:
-  call void @snake_abort(ptr @.trap.17, i64 76)
+  call void @octo_abort(ptr @.trap.17, i64 75)
   unreachable
 ok91:
   store i64 %t263, ptr %l36
@@ -636,7 +636,7 @@ ok91:
   %t269 = extractvalue { i64, i1 } %t267, 1
   br i1 %t269, label %trap92, label %ok93
 trap92:
-  call void @snake_abort(ptr @.trap.18, i64 76)
+  call void @octo_abort(ptr @.trap.18, i64 75)
   unreachable
 ok93:
   store i64 %t268, ptr %l37
@@ -648,7 +648,7 @@ ok93:
   %t275 = extractvalue { i64, i1 } %t273, 1
   br i1 %t275, label %trap94, label %ok95
 trap94:
-  call void @snake_abort(ptr @.trap.19, i64 76)
+  call void @octo_abort(ptr @.trap.19, i64 75)
   unreachable
 ok95:
   %t276 = extractelement <4 x i64> %t270, i32 2
@@ -657,7 +657,7 @@ ok95:
   %t279 = extractvalue { i64, i1 } %t277, 1
   br i1 %t279, label %trap96, label %ok97
 trap96:
-  call void @snake_abort(ptr @.trap.19, i64 76)
+  call void @octo_abort(ptr @.trap.19, i64 75)
   unreachable
 ok97:
   %t280 = extractelement <4 x i64> %t270, i32 3
@@ -666,7 +666,7 @@ ok97:
   %t283 = extractvalue { i64, i1 } %t281, 1
   br i1 %t283, label %trap98, label %ok99
 trap98:
-  call void @snake_abort(ptr @.trap.19, i64 76)
+  call void @octo_abort(ptr @.trap.19, i64 75)
   unreachable
 ok99:
   store i64 %t282, ptr %l38
@@ -677,7 +677,7 @@ ok99:
   %t288 = extractvalue { i64, i1 } %t286, 1
   br i1 %t288, label %trap100, label %ok101
 trap100:
-  call void @snake_abort(ptr @.trap.20, i64 76)
+  call void @octo_abort(ptr @.trap.20, i64 75)
   unreachable
 ok101:
   store i64 %t287, ptr %l39
@@ -689,7 +689,7 @@ ok101:
   %t294 = extractvalue { i64, i1 } %t292, 1
   br i1 %t294, label %trap102, label %ok103
 trap102:
-  call void @snake_abort(ptr @.trap.21, i64 77)
+  call void @octo_abort(ptr @.trap.21, i64 76)
   unreachable
 ok103:
   %t295 = extractelement <4 x i64> %t289, i32 2
@@ -698,7 +698,7 @@ ok103:
   %t298 = extractvalue { i64, i1 } %t296, 1
   br i1 %t298, label %trap104, label %ok105
 trap104:
-  call void @snake_abort(ptr @.trap.21, i64 77)
+  call void @octo_abort(ptr @.trap.21, i64 76)
   unreachable
 ok105:
   %t299 = extractelement <4 x i64> %t289, i32 3
@@ -707,7 +707,7 @@ ok105:
   %t302 = extractvalue { i64, i1 } %t300, 1
   br i1 %t302, label %trap106, label %ok107
 trap106:
-  call void @snake_abort(ptr @.trap.21, i64 77)
+  call void @octo_abort(ptr @.trap.21, i64 76)
   unreachable
 ok107:
   store i64 %t301, ptr %l40
@@ -718,7 +718,7 @@ ok107:
   %t307 = extractvalue { i64, i1 } %t305, 1
   br i1 %t307, label %trap108, label %ok109
 trap108:
-  call void @snake_abort(ptr @.trap.22, i64 77)
+  call void @octo_abort(ptr @.trap.22, i64 76)
   unreachable
 ok109:
   store i64 %t306, ptr %l41
@@ -729,7 +729,7 @@ ok109:
   %t312 = extractvalue { i64, i1 } %t310, 1
   br i1 %t312, label %trap110, label %ok111
 trap110:
-  call void @snake_abort(ptr @.trap.23, i64 77)
+  call void @octo_abort(ptr @.trap.23, i64 76)
   unreachable
 ok111:
   store i64 %t311, ptr %l42
@@ -737,7 +737,7 @@ ok111:
   %t314 = icmp ult i64 2, 4
   br i1 %t314, label %lane_ok113, label %lane_trap112
 lane_trap112:
-  call void @snake_abort(ptr @.trap.24, i64 85)
+  call void @octo_abort(ptr @.trap.24, i64 84)
   unreachable
 lane_ok113:
   %t315 = trunc i64 2 to i32
@@ -750,7 +750,7 @@ lane_ok113:
   %t321 = extractvalue { i64, i1 } %t319, 1
   br i1 %t321, label %trap114, label %ok115
 trap114:
-  call void @snake_abort(ptr @.trap.25, i64 77)
+  call void @octo_abort(ptr @.trap.25, i64 76)
   unreachable
 ok115:
   store i64 %t320, ptr %l44
@@ -759,7 +759,7 @@ ok115:
   %t323 = load i64, ptr %l45
   ret i64 %t323
 }
-define <2 x i1> @snake_fn_same(<2 x i1> %arg0, <2 x i1> %arg1) {
+define <2 x i1> @octo_fn_same(<2 x i1> %arg0, <2 x i1> %arg1) {
 entry:
   %l0 = alloca <2 x i1>
   %l1 = alloca <2 x i1>
@@ -776,7 +776,7 @@ entry:
   %t328 = load <2 x i1>, ptr %l3
   ret <2 x i1> %t328
 }
-define void @snake_fn_main() {
+define void @octo_fn_main() {
 entry:
   %l0 = alloca <4 x i64>
   %l1 = alloca <4 x i64>
@@ -799,16 +799,16 @@ entry:
   store <4 x i64> %t338, ptr %l1
   %t339 = load <4 x i64>, ptr %l0
   %t340 = load <4 x i64>, ptr %l1
-  %t341 = call i64 @snake_fn_combine(<4 x i64> %t339, <4 x i64> %t340)
+  %t341 = call i64 @octo_fn_combine(<4 x i64> %t339, <4 x i64> %t340)
   store i64 %t341, ptr %l4
   %t342 = load i64, ptr %l4
-  call void @snake_print_int(i64 %t342)
+  call void @octo_print_int(i64 %t342)
   ret void
 }
 
 define i32 @main() {
 entry:
-  call void @snake_fn_main()
-  call void @snake_runtime_finish()
+  call void @octo_fn_main()
+  call void @octo_runtime_finish()
   ret i32 0
 }

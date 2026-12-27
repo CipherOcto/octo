@@ -1,5 +1,5 @@
 [package]
-name = "snake-runtime"
+name = "octo-runtime"
 version.workspace = true
 edition.workspace = true
 

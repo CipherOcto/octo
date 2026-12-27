@@ -1,0 +1,10 @@
+extern "C":
+    def rs_add(a: Int, b: Int) -> Int
+    def rs_greet(name: Str) -> Str
+    def rs_sum(xs: List[Int]) -> Int
+
+def main():
+    name = rs_greet("octo")
+    print(rs_add(40, 2))
+    print(name)
+    print(rs_sum([1, 2, 3]))

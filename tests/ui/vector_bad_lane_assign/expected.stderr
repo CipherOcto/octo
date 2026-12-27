@@ -1,15 +1,15 @@
 error[E0006]: cannot assign to `v`: it is an immutable reference
-  --> tests/ui/vector_bad_lane_assign/input.snake:2:5
+  --> tests/ui/vector_bad_lane_assign/input.octo:2:5
   help: declare the parameter as `mut ref T`
 error[E0004]: lane index must be Int, found `Bool`
-  --> tests/ui/vector_bad_lane_assign/input.snake:7:7
+  --> tests/ui/vector_bad_lane_assign/input.octo:7:7
   help: use an Int lane index
 error[E0004]: cannot assign `Bool` to target of type `Int`
-  --> tests/ui/vector_bad_lane_assign/input.snake:8:12
+  --> tests/ui/vector_bad_lane_assign/input.octo:8:12
   help: variables have a fixed type once declared
 error[E0004]: operator `+=` cannot be applied to `Int` and `Bool`
-  --> tests/ui/vector_bad_lane_assign/input.snake:9:10
+  --> tests/ui/vector_bad_lane_assign/input.octo:9:10
   help: `+=` adds Ints or concatenates two Str values
 error[E0004]: cannot swap values of types `Int` and `Bool`
-  --> tests/ui/vector_bad_lane_assign/input.snake:10:12
+  --> tests/ui/vector_bad_lane_assign/input.octo:10:12
   help: both swap targets must have the same type

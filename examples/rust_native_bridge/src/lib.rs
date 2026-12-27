@@ -1,11 +1,11 @@
-//! Example native Rust bridge for snake's `extern "Rust":` declarations.
+//! Example native Rust bridge for octo's `extern "Rust":` declarations.
 //!
 //! Build it as a shared library (`cdylib`):
 //!
 //! ```sh
 //! cargo build --release --manifest-path examples/rust_native_bridge/Cargo.toml
-//! snake run examples/rust_native_interop.snake \
-//!   --link examples/rust_native_bridge/target/release/libsnake_native_bridge.so
+//! octo run examples/rust_native_interop.octo \
+//!   --link examples/rust_native_bridge/target/release/libocto_native_bridge.so
 //! ```
 //!
 //! These are ordinary `#[unsafe(no_mangle)] pub fn` items using the Rust

@@ -1,3 +1,3 @@
 error[E0004]: operator `not` method `Flag.op_not` must return a value
-  --> tests/ui/operator_overload_not_return/input.snake:8:9
+  --> tests/ui/operator_overload_not_return/input.octo:8:9
   help: add a return type other than None

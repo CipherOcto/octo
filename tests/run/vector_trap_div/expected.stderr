@@ -1,1 +1,1 @@
-tests/run/vector_trap_div/input.snake:5:14: runtime error: division by zero
+tests/run/vector_trap_div/input.octo:5:14: runtime error: division by zero

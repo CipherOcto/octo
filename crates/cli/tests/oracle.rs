@@ -1,9 +1,9 @@
 //! M1 differential oracle tests: typed-HIR interpreter vs native executable.
 //!
-//! Each `tests/oracle/<name>/` contains `input.snake`, `expected.stdout`,
+//! Each `tests/oracle/<name>/` contains `input.octo`, `expected.stdout`,
 //! `expected.exit`, and optional `expected.stderr`. The test compiles the
 //! source once to ownership-lowered MIR, runs the interpreter on that HIR, and runs the
-//! native `snake run` path; both must match the expected stdout/stderr/exit
+//! native `octo run` path; both must match the expected stdout/stderr/exit
 //! exactly. Runtime traps therefore agree on failure description and source
 //! location as well as exit status.
 
@@ -11,8 +11,8 @@ use std::fs;
 use std::path::PathBuf;
 use std::process::Command;
 
-use snake_compiler::compile_to_mir;
-use snake_compiler::interp;
+use octo_compiler::compile_to_mir;
+use octo_compiler::interp;
 
 fn repo_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -21,10 +21,10 @@ fn repo_root() -> PathBuf {
         .expect("repo root exists")
 }
 
-fn snake() -> Command {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_snake"));
+fn octo() -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_octo"));
     command.current_dir(repo_root());
-    command.env_remove("SNAKE_RUNTIME");
+    command.env_remove("OCTO_RUNTIME");
     command
 }
 
@@ -54,7 +54,7 @@ fn oracle_suite_interpreter_agrees_with_native() {
     std::env::set_current_dir(&root).expect("set oracle test cwd");
     for name in case_names() {
         let dir = root.join("tests/oracle").join(&name);
-        let relative = format!("tests/oracle/{name}/input.snake");
+        let relative = format!("tests/oracle/{name}/input.octo");
         let source = fs::read_to_string(root.join(&relative))
             .unwrap_or_else(|error| panic!("cannot read `{relative}`: {error}"));
         let program = compile_to_mir(&source, &relative).unwrap_or_else(|error| {
@@ -74,10 +74,10 @@ fn oracle_suite_interpreter_agrees_with_native() {
         let interp_exit = if interpreted.trap().is_some() { 1 } else { 0 };
 
         // Native side.
-        let native = snake()
+        let native = octo()
             .args(["run", &relative])
             .output()
-            .expect("snake run starts");
+            .expect("octo run starts");
         let native_stdout = String::from_utf8_lossy(&native.stdout).into_owned();
         let native_stderr = String::from_utf8_lossy(&native.stderr).into_owned();
         let native_exit = native.status.code().unwrap_or(-1);

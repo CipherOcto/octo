@@ -1,23 +1,23 @@
-//! Development-side helpers for the snake repository (D105).
+//! Development-side helpers for the octo repository (D105).
 //!
-//! This crate is deliberately independent of the `snake` CLI surface: it reads
+//! This crate is deliberately independent of the `octo` CLI surface: it reads
 //! the tree, runs the compiler library to refresh derived snapshots, derives
 //! fixture counts, and audits documentation/fixture invariants. All logic is
-//! std + `snake-compiler`; no third-party dependencies are added.
+//! std + `octo-compiler`; no third-party dependencies are added.
 
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use snake_compiler::ast::{self, BinOp, Expr, TypeAnn, TypeAnnKind, UnaryOp};
-use snake_compiler::{
+use octo_compiler::ast::{self, BinOp, Expr, TypeAnn, TypeAnnKind, UnaryOp};
+use octo_compiler::{
     compile_to_mir, emit_library_ll, emit_ll, emit_wasm_library_ll, lexer, parser,
 };
 
 /// Marker that opens the generated counts block in `docs/handover.md`.
-pub const COUNTS_BEGIN: &str = "<!-- snake-dev counts begin -->";
+pub const COUNTS_BEGIN: &str = "<!-- octo-dev counts begin -->";
 /// Marker that closes the generated counts block in `docs/handover.md`.
-pub const COUNTS_END: &str = "<!-- snake-dev counts end -->";
+pub const COUNTS_END: &str = "<!-- octo-dev counts end -->";
 
 /// Canonical document roles and their required exact banner lines (D124).
 pub const CANONICAL_DOC_ROLES: &[(&str, &str)] = &[
@@ -84,7 +84,7 @@ pub fn find_root() -> Result<PathBuf, String> {
             break;
         }
     }
-    Err("could not find the snake repository root (run from inside the workspace)".to_string())
+    Err("could not find the octo repository root (run from inside the workspace)".to_string())
 }
 
 #[derive(Clone, Copy)]
@@ -128,7 +128,7 @@ fn snapshot_tasks(root: &Path) -> Result<Vec<SnapshotTask>, String> {
     let mut tasks = Vec::new();
     for case in case_names(&root.join("tests/ui"))? {
         let dir = root.join("tests/ui").join(&case);
-        let rel = format!("tests/ui/{case}/input.snake");
+        let rel = format!("tests/ui/{case}/input.octo");
         if dir.join("expected.ll").is_file() {
             tasks.push(SnapshotTask {
                 rel_path: format!("tests/ui/{case}/expected.ll"),
@@ -150,26 +150,26 @@ fn snapshot_tasks(root: &Path) -> Result<Vec<SnapshotTask>, String> {
         }
     }
     tasks.push(SnapshotTask {
-        rel_path: "tests/rust_to_snake/expected.ll".to_string(),
-        input: "tests/rust_to_snake/a.snake".to_string(),
+        rel_path: "tests/rust_to_octo/expected.ll".to_string(),
+        input: "tests/rust_to_octo/a.octo".to_string(),
         mode: SnapshotMode::Library,
         expect_error: false,
     });
     tasks.push(SnapshotTask {
         rel_path: "tests/wasm/expected.ll".to_string(),
-        input: "tests/wasm/library.snake".to_string(),
+        input: "tests/wasm/library.octo".to_string(),
         mode: SnapshotMode::WasmLibrary,
         expect_error: false,
     });
     tasks.push(SnapshotTask {
         rel_path: "tests/rust_native/expected.ll".to_string(),
-        input: "tests/rust_native/library.snake".to_string(),
+        input: "tests/rust_native/library.octo".to_string(),
         mode: SnapshotMode::Library,
         expect_error: false,
     });
     tasks.push(SnapshotTask {
         rel_path: "tests/rust_native/extern_expected.ll".to_string(),
-        input: "tests/rust_native/extern_input.snake".to_string(),
+        input: "tests/rust_native/extern_input.octo".to_string(),
         mode: SnapshotMode::Executable,
         expect_error: false,
     });
@@ -239,7 +239,7 @@ fn count_cases(root: &Path, rel: &str) -> Result<usize, String> {
     let dir = root.join(rel);
     let mut count = 0;
     for name in case_names(&dir)? {
-        if dir.join(name).join("input.snake").is_file() {
+        if dir.join(name).join("input.octo").is_file() {
             count += 1;
         }
     }
@@ -272,7 +272,7 @@ fn compiler_unit_tests(root: &Path) -> Result<usize, String> {
 }
 
 fn wasm_c_exports(root: &Path) -> Result<usize, String> {
-    let path = root.join("tests/wasm/library.snake");
+    let path = root.join("tests/wasm/library.octo");
     let text =
         fs::read_to_string(&path).map_err(|e| format!("cannot read `{}`: {e}", path.display()))?;
     Ok(text
@@ -623,7 +623,7 @@ pub fn check_counts(root: &Path) -> Result<(), String> {
     if expected == text {
         Ok(())
     } else {
-        Err("docs/handover.md counts block is stale; run `cargo run -q -p snake-dev -- counts --write`".to_string())
+        Err("docs/handover.md counts block is stale; run `cargo run -q -p octo-dev -- counts --write`".to_string())
     }
 }
 
@@ -1086,8 +1086,8 @@ fn audit_fixtures(root: &Path, findings: &mut Vec<String>) {
     if let Ok(names) = case_names(&root.join("tests/ui")) {
         for name in names {
             let dir = root.join("tests/ui").join(&name);
-            if !dir.join("input.snake").is_file() {
-                findings.push(format!("tests/ui/{name} is missing input.snake"));
+            if !dir.join("input.octo").is_file() {
+                findings.push(format!("tests/ui/{name} is missing input.octo"));
             }
             let has_ll = dir.join("expected.ll").is_file();
             let has_err = dir.join("expected.stderr").is_file();
@@ -1102,8 +1102,8 @@ fn audit_fixtures(root: &Path, findings: &mut Vec<String>) {
         if let Ok(names) = case_names(&root.join(rel)) {
             for name in names {
                 let dir = root.join(rel).join(&name);
-                if !dir.join("input.snake").is_file() {
-                    findings.push(format!("{rel}/{name} is missing input.snake"));
+                if !dir.join("input.octo").is_file() {
+                    findings.push(format!("{rel}/{name} is missing input.octo"));
                 }
                 if !dir.join("expected.exit").is_file() {
                     findings.push(format!("{rel}/{name} is missing expected.exit"));
@@ -1112,7 +1112,7 @@ fn audit_fixtures(root: &Path, findings: &mut Vec<String>) {
         }
     }
     for rel in [
-        "tests/rust_to_snake/expected.ll",
+        "tests/rust_to_octo/expected.ll",
         "tests/wasm/expected.ll",
         "tests/rust_native/expected.ll",
         "tests/rust_native/extern_expected.ll",
@@ -1206,14 +1206,14 @@ mod tests {
         let mut findings = Vec::new();
         check_role_banner(
             "README.md",
-            "# snake\n",
+            "# octo\n",
             CANONICAL_DOC_ROLES[1].1,
             &mut findings,
         );
         assert_eq!(findings.len(), 1);
         assert!(findings[0].contains("canonical role banner"));
         findings.clear();
-        let text = format!("# snake\n\n{}\n", CANONICAL_DOC_ROLES[1].1);
+        let text = format!("# octo\n\n{}\n", CANONICAL_DOC_ROLES[1].1);
         check_role_banner("README.md", &text, CANONICAL_DOC_ROLES[1].1, &mut findings);
         assert!(findings.is_empty());
     }

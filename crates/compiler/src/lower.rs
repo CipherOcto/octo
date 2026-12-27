@@ -783,7 +783,7 @@ impl<'a> Lowerer<'a> {
                     let lowered = self.lower_expr(arg, out);
                     if *param_ty == Ty::Str {
                         // `Str` crosses the C ABI as a borrowed (ptr, len)
-                        // view. The owning local/temporary stays in snake and
+                        // view. The owning local/temporary stays in octo and
                         // drops at its normal scope exit.
                         call_args.push(CallArg::Value(self.as_operand(lowered)));
                     } else if matches!(param_ty, Ty::List(_))
@@ -795,7 +795,7 @@ impl<'a> Lowerer<'a> {
                         // C-ABI list arguments (D036), affine options
                         // (Option[Str] D101, Option[List[...]] D102), and
                         // affine `Result[Str, Str]` (D104) transfer ownership;
-                        // clear the drop flag just like a snake move.
+                        // clear the drop flag just like an octo move.
                         call_args.push(CallArg::Owned(self.into_owned(lowered)));
                     } else {
                         call_args.push(CallArg::Value(self.into_copy(lowered)));

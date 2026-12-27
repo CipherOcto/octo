@@ -1,12 +1,12 @@
 error[E0004]: recursive type `Node` has infinite size
-  --> tests/ui/generic_recursive_cycles/input.snake:1:8
+  --> tests/ui/generic_recursive_cycles/input.octo:1:8
   help: break the cycle with `List[Node]` (heap-backed)
 error[E0004]: recursive type `Tree` has infinite size
-  --> tests/ui/generic_recursive_cycles/input.snake:4:6
+  --> tests/ui/generic_recursive_cycles/input.octo:4:6
   help: break the cycle with `List[Tree]` (heap-backed)
 error[E0004]: recursive type `A` has infinite size
-  --> tests/ui/generic_recursive_cycles/input.snake:8:8
+  --> tests/ui/generic_recursive_cycles/input.octo:8:8
   help: break the cycle with `List[A]` (heap-backed)
 error[E0004]: recursive type `B` has infinite size
-  --> tests/ui/generic_recursive_cycles/input.snake:11:8
+  --> tests/ui/generic_recursive_cycles/input.octo:11:8
   help: break the cycle with `List[B]` (heap-backed)

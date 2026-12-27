@@ -1,6 +1,6 @@
 wasm_add=43
 wasm_flag=01
-wasm_greet=hello snake
+wasm_greet=hello octo
 wasm_lit=literal
 wasm_eq=10
 wasm_grow=true

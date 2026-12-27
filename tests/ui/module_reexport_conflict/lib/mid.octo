@@ -1,0 +1,5 @@
+module mid
+pub import "base.octo"
+
+pub def LIMIT(x: Int) -> Int:
+    return x

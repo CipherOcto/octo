@@ -1,3 +1,3 @@
 error[E0006]: use of moved value `xs`
-  --> tests/ui/extern_list_move/input.snake:7:15
+  --> tests/ui/extern_list_move/input.octo:7:15
   help: clone it before moving: `xs.clone()`, or pass it by reference with `ref`

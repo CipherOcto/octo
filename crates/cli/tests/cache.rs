@@ -1,6 +1,6 @@
 //! Native executable cache tests (D030).
 //!
-//! A shell wrapper around the selected Clang (`SNAKE_CLANG` from the test
+//! A shell wrapper around the selected Clang (`OCTO_CLANG` from the test
 //! environment, otherwise the compiler default `clang-19`) logs every
 //! invocation so the tests can observe that a warm cache hit calls clang only
 //! for `--version` (the cache key's compiler identity) and skips the
@@ -28,7 +28,7 @@ impl TempDir {
     fn new(label: &str) -> Self {
         let counter = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
         let path = std::env::temp_dir().join(format!(
-            "snake-cache-{label}-{}-{counter}",
+            "octo-cache-{label}-{}-{counter}",
             std::process::id()
         ));
         fs::create_dir_all(&path).expect("create temp dir");
@@ -47,7 +47,7 @@ impl Drop for TempDir {
 }
 
 fn underlying_clang() -> String {
-    match std::env::var("SNAKE_CLANG") {
+    match std::env::var("OCTO_CLANG") {
         Ok(value) if !value.trim().is_empty() => value.trim().to_string(),
         _ => "clang-19".to_string(),
     }
@@ -58,7 +58,7 @@ fn write_clang_wrapper(dir: &Path) -> PathBuf {
     let clang = underlying_clang();
     fs::write(
         &path,
-        format!("#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"$SNAKE_CLANG_LOG\"\nexec {clang} \"$@\"\n"),
+        format!("#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"$OCTO_CLANG_LOG\"\nexec {clang} \"$@\"\n"),
     )
     .expect("write clang wrapper");
     #[cfg(unix)]
@@ -69,14 +69,14 @@ fn write_clang_wrapper(dir: &Path) -> PathBuf {
     path
 }
 
-fn snake_with(cache: &Path, wrapper: &Path, log: &Path) -> Command {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_snake"));
+fn octo_with(cache: &Path, wrapper: &Path, log: &Path) -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_octo"));
     command.current_dir(repo_root());
-    command.env_remove("SNAKE_RUNTIME");
-    command.env_remove("SNAKE_CACHE");
-    command.env("SNAKE_CACHE_DIR", cache);
-    command.env("SNAKE_CLANG", wrapper);
-    command.env("SNAKE_CLANG_LOG", log);
+    command.env_remove("OCTO_RUNTIME");
+    command.env_remove("OCTO_CACHE");
+    command.env("OCTO_CACHE_DIR", cache);
+    command.env("OCTO_CLANG", wrapper);
+    command.env("OCTO_CLANG_LOG", log);
     command
 }
 
@@ -92,7 +92,7 @@ fn write_ar_wrapper(dir: &Path) -> PathBuf {
     let ar = underlying_ar();
     fs::write(
         &path,
-        format!("#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"$SNAKE_AR_LOG\"\nexec {ar} \"$@\"\n"),
+        format!("#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"$OCTO_AR_LOG\"\nexec {ar} \"$@\"\n"),
     )
     .expect("write ar wrapper");
     #[cfg(unix)]
@@ -103,16 +103,16 @@ fn write_ar_wrapper(dir: &Path) -> PathBuf {
     path
 }
 
-fn snake_with_tools(
+fn octo_with_tools(
     cache: &Path,
     wrapper: &Path,
     ar_wrapper: &Path,
     clang_log: &Path,
     ar_log: &Path,
 ) -> Command {
-    let mut command = snake_with(cache, wrapper, clang_log);
+    let mut command = octo_with(cache, wrapper, clang_log);
     command.env("AR", ar_wrapper);
-    command.env("SNAKE_AR_LOG", ar_log);
+    command.env("OCTO_AR_LOG", ar_log);
     command
 }
 
@@ -188,11 +188,11 @@ fn native_build_and_run_reuse_cached_executable() {
 
     // First build: cold cache, compiles/links once.
     let out1 = dir.path().join("fib1");
-    let first = snake_with(&cache, &wrapper, &log)
-        .args(["build", "examples/fib.snake", "-o"])
+    let first = octo_with(&cache, &wrapper, &log)
+        .args(["build", "examples/fib.octo", "-o"])
         .arg(&out1)
         .output()
-        .expect("snake build starts");
+        .expect("octo build starts");
     assert_silent_success(&first, "cold build");
     assert!(out1.is_file(), "cold build output missing");
     let cold_lines = log_lines(&log);
@@ -205,11 +205,11 @@ fn native_build_and_run_reuse_cached_executable() {
     // Second build: warm cache, only `--version` for the cache key.
     clear_log(&log);
     let out2 = dir.path().join("fib2");
-    let second = snake_with(&cache, &wrapper, &log)
-        .args(["build", "examples/fib.snake", "-o"])
+    let second = octo_with(&cache, &wrapper, &log)
+        .args(["build", "examples/fib.octo", "-o"])
         .arg(&out2)
         .output()
-        .expect("snake build starts");
+        .expect("octo build starts");
     assert_silent_success(&second, "warm build");
     assert!(out2.is_file(), "warm build output missing");
     let warm_lines = log_lines(&log);
@@ -229,10 +229,10 @@ fn native_build_and_run_reuse_cached_executable() {
 
     // Warm run: executes the cached executable directly.
     clear_log(&log);
-    let run_warm = snake_with(&cache, &wrapper, &log)
-        .args(["run", "examples/fib.snake"])
+    let run_warm = octo_with(&cache, &wrapper, &log)
+        .args(["run", "examples/fib.octo"])
         .output()
-        .expect("snake run starts");
+        .expect("octo run starts");
     assert_eq!(run_warm.status.code(), Some(0));
     assert_eq!(run_warm.stdout, run1.stdout, "warm run stdout mismatch");
     assert_eq!(String::from_utf8_lossy(&run_warm.stderr), "");
@@ -245,10 +245,10 @@ fn native_build_and_run_reuse_cached_executable() {
     // Cold run in a fresh cache: compiles once, then the next run hits.
     let cache2 = dir.path().join("cache2");
     clear_log(&log);
-    let cold_run = snake_with(&cache2, &wrapper, &log)
-        .args(["run", "examples/fib.snake"])
+    let cold_run = octo_with(&cache2, &wrapper, &log)
+        .args(["run", "examples/fib.octo"])
         .output()
-        .expect("snake run starts");
+        .expect("octo run starts");
     assert_eq!(cold_run.status.code(), Some(0));
     assert_eq!(cold_run.stdout, run1.stdout);
     let cold_run_lines = log_lines(&log);
@@ -257,10 +257,10 @@ fn native_build_and_run_reuse_cached_executable() {
         "cold run did not compile: {cold_run_lines:?}"
     );
     clear_log(&log);
-    let hit_run = snake_with(&cache2, &wrapper, &log)
-        .args(["run", "examples/fib.snake"])
+    let hit_run = octo_with(&cache2, &wrapper, &log)
+        .args(["run", "examples/fib.octo"])
         .output()
-        .expect("snake run starts");
+        .expect("octo run starts");
     assert_eq!(hit_run.status.code(), Some(0));
     assert_eq!(hit_run.stdout, run1.stdout);
     assert_eq!(
@@ -280,23 +280,23 @@ fn cache_disabled_env_forces_recompile() {
     for index in 0..2 {
         clear_log(&log);
         let output_path = dir.path().join(format!("out{index}"));
-        let build = snake_with(&cache, &wrapper, &log)
-            .env("SNAKE_CACHE", "0")
-            .args(["build", "examples/fib.snake", "-o"])
+        let build = octo_with(&cache, &wrapper, &log)
+            .env("OCTO_CACHE", "0")
+            .args(["build", "examples/fib.octo", "-o"])
             .arg(&output_path)
             .output()
-            .expect("snake build starts");
+            .expect("octo build starts");
         assert_silent_success(&build, "cache-disabled build");
         let lines = log_lines(&log);
         assert!(
             has_compile_line(&lines),
-            "SNAKE_CACHE=0 build {index} skipped clang compile: {lines:?}"
+            "OCTO_CACHE=0 build {index} skipped clang compile: {lines:?}"
         );
     }
     assert_eq!(
         cache_exe_count(&cache),
         0,
-        "SNAKE_CACHE=0 should not populate the cache"
+        "OCTO_CACHE=0 should not populate the cache"
     );
 }
 
@@ -306,23 +306,23 @@ fn cache_key_changes_with_source() {
     let cache = dir.path().join("cache");
     let wrapper = write_clang_wrapper(dir.path());
     let log = dir.path().join("clang.log");
-    let source = dir.path().join("program.snake");
+    let source = dir.path().join("program.octo");
 
     fs::write(&source, "def main():\n    print(1)\n").expect("write source");
-    let first = snake_with(&cache, &wrapper, &log)
+    let first = octo_with(&cache, &wrapper, &log)
         .args(["run"])
         .arg(&source)
         .output()
-        .expect("snake run starts");
+        .expect("octo run starts");
     assert_eq!(first.status.code(), Some(0));
     assert_eq!(String::from_utf8_lossy(&first.stdout), "1\n");
 
     fs::write(&source, "def main():\n    print(2)\n").expect("rewrite source");
-    let second = snake_with(&cache, &wrapper, &log)
+    let second = octo_with(&cache, &wrapper, &log)
         .args(["run"])
         .arg(&source)
         .output()
-        .expect("snake run starts");
+        .expect("octo run starts");
     assert_eq!(second.status.code(), Some(0));
     assert_eq!(
         String::from_utf8_lossy(&second.stdout),
@@ -353,16 +353,16 @@ fn empty_cache_dir_env_is_an_error() {
     let log = dir.path().join("clang.log");
     let output_path = dir.path().join("out");
 
-    let build = snake_with(Path::new("unused"), &wrapper, &log)
-        .env("SNAKE_CACHE_DIR", "")
-        .args(["build", "examples/fib.snake", "-o"])
+    let build = octo_with(Path::new("unused"), &wrapper, &log)
+        .env("OCTO_CACHE_DIR", "")
+        .args(["build", "examples/fib.octo", "-o"])
         .arg(&output_path)
         .output()
-        .expect("snake build starts");
+        .expect("octo build starts");
     assert_eq!(build.status.code(), Some(1));
     let stderr = String::from_utf8_lossy(&build.stderr);
     assert!(
-        stderr.contains("SNAKE_CACHE_DIR is set but empty"),
+        stderr.contains("OCTO_CACHE_DIR is set but empty"),
         "unexpected stderr: {stderr}"
     );
     assert!(build.stdout.is_empty());
@@ -379,7 +379,7 @@ fn linked_builds_bypass_the_cache() {
     // Build a tiny shared library to pass to `--link`.
     let lib_src = dir.path().join("lib.c");
     let lib = dir.path().join("libdummy.so");
-    fs::write(&lib_src, "int snake_dummy_symbol(void) { return 1; }\n").expect("write lib source");
+    fs::write(&lib_src, "int octo_dummy_symbol(void) { return 1; }\n").expect("write lib source");
     let compile = Command::new(underlying_clang())
         .args(["-shared", "-fPIC"])
         .arg(&lib_src)
@@ -396,13 +396,13 @@ fn linked_builds_bypass_the_cache() {
     for index in 0..2 {
         clear_log(&log);
         let output_path = dir.path().join(format!("linked{index}"));
-        let build = snake_with(&cache, &wrapper, &log)
-            .args(["build", "examples/hello.snake", "--link"])
+        let build = octo_with(&cache, &wrapper, &log)
+            .args(["build", "examples/hello.octo", "--link"])
             .arg(&lib)
             .arg("-o")
             .arg(&output_path)
             .output()
-            .expect("snake build starts");
+            .expect("octo build starts");
         assert_silent_success(&build, "linked build");
         let lines = log_lines(&log);
         assert!(
@@ -425,7 +425,7 @@ fn library_builds_use_cached_archive_and_preserve_path_sensitivity() {
     let ar_wrapper = write_ar_wrapper(dir.path());
     let clang_log = dir.path().join("clang.log");
     let ar_log = dir.path().join("ar.log");
-    let source = dir.path().join("lib.snake");
+    let source = dir.path().join("lib.octo");
     fs::write(
         &source,
         "export \"C\" def pick(a: Int) -> Int:\n    xs = [1, 2]\n    return xs[a]\n",
@@ -444,14 +444,14 @@ fn library_builds_use_cached_archive_and_preserve_path_sensitivity() {
     };
 
     let out1 = dir.path().join("lib1.a");
-    let first = snake_with_tools(&cache, &wrapper, &ar_wrapper, &clang_log, &ar_log)
+    let first = octo_with_tools(&cache, &wrapper, &ar_wrapper, &clang_log, &ar_log)
         .args(["build"])
         .arg(&source)
         .arg("--library")
         .arg("-o")
         .arg(&out1)
         .output()
-        .expect("snake build starts");
+        .expect("octo build starts");
     assert_silent_success(&first, "cold library build");
     let archive1 = fs::read(&out1).expect("read archive");
     assert!(archive1.starts_with(b"!<arch>\n"), "not an archive");
@@ -473,14 +473,14 @@ fn library_builds_use_cached_archive_and_preserve_path_sensitivity() {
 
     let out2 = dir.path().join("lib2.a");
     clear_logs();
-    let second = snake_with_tools(&cache, &wrapper, &ar_wrapper, &clang_log, &ar_log)
+    let second = octo_with_tools(&cache, &wrapper, &ar_wrapper, &clang_log, &ar_log)
         .args(["build"])
         .arg(&source)
         .arg("--library")
         .arg("-o")
         .arg(&out2)
         .output()
-        .expect("snake build starts");
+        .expect("octo build starts");
     assert_silent_success(&second, "warm library build");
     assert_eq!(
         log_lines(&clang_log),
@@ -500,18 +500,18 @@ fn library_builds_use_cached_archive_and_preserve_path_sensitivity() {
     assert!(cache_leftovers(&cache).is_empty());
 
     // A different source path changes path-sensitive IR and gets a new entry.
-    let source2 = dir.path().join("lib2.snake");
+    let source2 = dir.path().join("lib2.octo");
     fs::copy(&source, &source2).expect("copy source");
     let out3 = dir.path().join("lib3.a");
     clear_logs();
-    let third = snake_with_tools(&cache, &wrapper, &ar_wrapper, &clang_log, &ar_log)
+    let third = octo_with_tools(&cache, &wrapper, &ar_wrapper, &clang_log, &ar_log)
         .args(["build"])
         .arg(&source2)
         .arg("--library")
         .arg("-o")
         .arg(&out3)
         .output()
-        .expect("snake build starts");
+        .expect("octo build starts");
     assert_silent_success(&third, "second-path library build");
     assert!(
         has_flag(&log_lines(&clang_log), "-c"),
@@ -522,14 +522,14 @@ fn library_builds_use_cached_archive_and_preserve_path_sensitivity() {
     // Different profiles occupy distinct cache entries.
     let out4 = dir.path().join("lib4.a");
     clear_logs();
-    let fourth = snake_with_tools(&cache, &wrapper, &ar_wrapper, &clang_log, &ar_log)
+    let fourth = octo_with_tools(&cache, &wrapper, &ar_wrapper, &clang_log, &ar_log)
         .args(["build"])
         .arg(&source)
         .arg("--library")
         .args(["--opt", "2", "-o"])
         .arg(&out4)
         .output()
-        .expect("snake build starts");
+        .expect("octo build starts");
     assert_silent_success(&fourth, "opt-2 library build");
     assert!(
         has_flag(&log_lines(&clang_log), "-c"),
@@ -537,18 +537,18 @@ fn library_builds_use_cached_archive_and_preserve_path_sensitivity() {
     );
     assert_eq!(cache_count(&cache, "lib-"), 3, "three cached archives");
 
-    // SNAKE_CACHE=0 compiles fresh and leaves the cache untouched.
+    // OCTO_CACHE=0 compiles fresh and leaves the cache untouched.
     clear_logs();
     let out5 = dir.path().join("lib5.a");
-    let disabled = snake_with_tools(&cache, &wrapper, &ar_wrapper, &clang_log, &ar_log)
-        .env("SNAKE_CACHE", "0")
+    let disabled = octo_with_tools(&cache, &wrapper, &ar_wrapper, &clang_log, &ar_log)
+        .env("OCTO_CACHE", "0")
         .args(["build"])
         .arg(&source)
         .arg("--library")
         .arg("-o")
         .arg(&out5)
         .output()
-        .expect("snake build starts");
+        .expect("octo build starts");
     assert_silent_success(&disabled, "cache-disabled library build");
     assert!(has_flag(&log_lines(&clang_log), "-c"));
     assert_eq!(cache_count(&cache, "lib-"), 3);
@@ -562,10 +562,10 @@ fn wasm_library_builds_use_cached_module() {
     let log = dir.path().join("clang.log");
 
     let out1 = dir.path().join("lib1.wasm");
-    let first = snake_with(&cache, &wrapper, &log)
+    let first = octo_with(&cache, &wrapper, &log)
         .args([
             "build",
-            "tests/wasm/library.snake",
+            "tests/wasm/library.octo",
             "--library",
             "--target",
             "wasm32-unknown-unknown",
@@ -573,7 +573,7 @@ fn wasm_library_builds_use_cached_module() {
         ])
         .arg(&out1)
         .output()
-        .expect("snake build starts");
+        .expect("octo build starts");
     assert_silent_success(&first, "cold wasm library build");
     let wasm1 = fs::read(&out1).expect("read wasm");
     assert!(wasm1.starts_with(b"\0asm"), "not a wasm module");
@@ -585,10 +585,10 @@ fn wasm_library_builds_use_cached_module() {
 
     let out2 = dir.path().join("lib2.wasm");
     clear_log(&log);
-    let second = snake_with(&cache, &wrapper, &log)
+    let second = octo_with(&cache, &wrapper, &log)
         .args([
             "build",
-            "tests/wasm/library.snake",
+            "tests/wasm/library.octo",
             "--library",
             "--target",
             "wasm32-unknown-unknown",
@@ -596,7 +596,7 @@ fn wasm_library_builds_use_cached_module() {
         ])
         .arg(&out2)
         .output()
-        .expect("snake build starts");
+        .expect("octo build starts");
     assert_silent_success(&second, "warm wasm library build");
     assert_eq!(
         log_lines(&log),
@@ -609,10 +609,10 @@ fn wasm_library_builds_use_cached_module() {
     // Optimized wasm builds use a distinct profile entry and also cache.
     let out3 = dir.path().join("lib3.wasm");
     clear_log(&log);
-    let third = snake_with(&cache, &wrapper, &log)
+    let third = octo_with(&cache, &wrapper, &log)
         .args([
             "build",
-            "tests/wasm/library.snake",
+            "tests/wasm/library.octo",
             "--library",
             "--target",
             "wasm32-unknown-unknown",
@@ -622,16 +622,16 @@ fn wasm_library_builds_use_cached_module() {
         ])
         .arg(&out3)
         .output()
-        .expect("snake build starts");
+        .expect("octo build starts");
     assert_silent_success(&third, "opt-2 wasm library build");
     assert!(has_flag(&log_lines(&log), "-c"));
     assert_eq!(cache_count(&cache, "wasm-"), 2, "two cached wasm modules");
     clear_log(&log);
     let out4 = dir.path().join("lib4.wasm");
-    let fourth = snake_with(&cache, &wrapper, &log)
+    let fourth = octo_with(&cache, &wrapper, &log)
         .args([
             "build",
-            "tests/wasm/library.snake",
+            "tests/wasm/library.octo",
             "--library",
             "--target",
             "wasm32-unknown-unknown",
@@ -641,7 +641,7 @@ fn wasm_library_builds_use_cached_module() {
         ])
         .arg(&out4)
         .output()
-        .expect("snake build starts");
+        .expect("octo build starts");
     assert_silent_success(&fourth, "warm opt-2 wasm library build");
     assert_eq!(log_lines(&log), vec!["--version".to_string()]);
     assert_eq!(
@@ -649,14 +649,14 @@ fn wasm_library_builds_use_cached_module() {
         fs::read(&out3).unwrap()
     );
 
-    // SNAKE_CACHE=0 compiles fresh without populating the cache.
+    // OCTO_CACHE=0 compiles fresh without populating the cache.
     clear_log(&log);
     let out5 = dir.path().join("lib5.wasm");
-    let disabled = snake_with(&cache, &wrapper, &log)
-        .env("SNAKE_CACHE", "0")
+    let disabled = octo_with(&cache, &wrapper, &log)
+        .env("OCTO_CACHE", "0")
         .args([
             "build",
-            "tests/wasm/library.snake",
+            "tests/wasm/library.octo",
             "--library",
             "--target",
             "wasm32-unknown-unknown",
@@ -664,7 +664,7 @@ fn wasm_library_builds_use_cached_module() {
         ])
         .arg(&out5)
         .output()
-        .expect("snake build starts");
+        .expect("octo build starts");
     assert_silent_success(&disabled, "cache-disabled wasm build");
     assert!(has_flag(&log_lines(&log), "-nostdlib"));
     assert_eq!(cache_count(&cache, "wasm-"), 2);
@@ -681,16 +681,16 @@ fn rust_crate_build_reuses_cached_library_archive() {
     let crate1 = dir.path().join("crate1");
     let crate2 = dir.path().join("crate2");
 
-    let first = snake_with_tools(&cache, &wrapper, &ar_wrapper, &clang_log, &ar_log)
-        .args(["build", "tests/rust_native/library.snake", "--rust-crate"])
+    let first = octo_with_tools(&cache, &wrapper, &ar_wrapper, &clang_log, &ar_log)
+        .args(["build", "tests/rust_native/library.octo", "--rust-crate"])
         .arg(&crate1)
         .output()
-        .expect("snake build starts");
+        .expect("octo build starts");
     assert_silent_success(&first, "cold rust crate build");
-    let archive_rel = "lib/libsnake_library.a";
+    let archive_rel = "lib/libocto_library.a";
     let archive1 = fs::read(crate1.join(archive_rel)).expect("read crate archive");
     assert!(!archive1.is_empty());
-    assert!(crate1.join("lib/libsnake_runtime_host.a").is_file());
+    assert!(crate1.join("lib/libocto_runtime_host.a").is_file());
     assert!(has_flag(&log_lines(&clang_log), "-fPIC"));
     assert!(
         log_lines(&ar_log)
@@ -701,11 +701,11 @@ fn rust_crate_build_reuses_cached_library_archive() {
 
     clear_log(&clang_log);
     fs::write(&ar_log, "").expect("clear ar log");
-    let second = snake_with_tools(&cache, &wrapper, &ar_wrapper, &clang_log, &ar_log)
-        .args(["build", "tests/rust_native/library.snake", "--rust-crate"])
+    let second = octo_with_tools(&cache, &wrapper, &ar_wrapper, &clang_log, &ar_log)
+        .args(["build", "tests/rust_native/library.octo", "--rust-crate"])
         .arg(&crate2)
         .output()
-        .expect("snake build starts");
+        .expect("octo build starts");
     assert_silent_success(&second, "warm rust crate build");
     assert_eq!(
         log_lines(&clang_log),
@@ -722,7 +722,7 @@ fn rust_crate_build_reuses_cached_library_archive() {
         archive1
     );
     assert!(crate2.join("src/lib.rs").is_file());
-    assert!(crate2.join("lib/libsnake_runtime_host.a").is_file());
+    assert!(crate2.join("lib/libocto_runtime_host.a").is_file());
     assert_eq!(cache_count(&cache, "lib-"), 1);
     assert!(cache_leftovers(&cache).is_empty());
 }

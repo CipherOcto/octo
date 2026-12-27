@@ -737,12 +737,14 @@ def main():
   literal resets, and known enum payload templates, and list value
   replacements (another list parameter or a list with a changed modeled length)
   instantiate as fresh lists carrying the substituted length, element
-  identity, and modeled writes while constant-write plus symbolic composition,
-  symbolic writes onto literal callers or conflicting keys,
-  initial-element-dependent writes, unmapped string-origin effects,
-  branching/unknown effects, and unmodeled return shapes or call arguments stay
-  out of fragment
-  (D148/D149/D150/D151/D152/D153/D154/D155/D156/D157). Functions with unmodeled return shapes, unmodeled call arguments,
+  identity, and modeled writes, and derived nested list/field path symbols
+  rooted at a parameter-backed list substitute against the paired caller list
+  path so nested element writes compose, while constant-write plus symbolic
+  composition, symbolic writes onto literal callers or conflicting keys,
+  initial-element-dependent writes from unmapped bases, literal-backed nested
+  callers, unmapped string-origin effects, branching/unknown effects, and
+  unmodeled return shapes or call arguments stay out of fragment
+  (D148/D149/D150/D151/D152/D153/D154/D155/D156/D157/D158). Functions with unmodeled return shapes, unmodeled call arguments,
   recursive/cyclic summary dependencies, and out-of-fragment calls stay out of
   fragment. Loops without invariants, unmodeled calls,
   non-linear multiplication, other variable or zero `/`/`%` divisors

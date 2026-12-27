@@ -1,0 +1,29 @@
+struct Point:
+    x: Int
+
+def set_nested(xs: mut ref List[List[Int]]):
+    xs[0][1] = 7
+
+def after_nested(xs: List[List[Int]]) -> Int:
+    ensures result == 7
+    set_nested(xs)
+    return xs[0][1]
+
+def set_deep(xs: mut ref List[List[List[Int]]]):
+    xs[0][1][2] = 9
+
+def after_deep(xs: List[List[List[Int]]]) -> Int:
+    ensures result == 9
+    set_deep(xs)
+    return xs[0][1][2]
+
+def set_point(xs: mut ref List[Point]):
+    xs[0].x = 5
+
+def after_point(xs: List[Point]) -> Int:
+    ensures result == 5
+    set_point(xs)
+    return xs[0].x
+
+def main():
+    return

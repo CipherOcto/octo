@@ -1,0 +1,4 @@
+after_nested: ensures `result == 7`: proved
+after_deep: ensures `result == 9`: proved
+after_point: ensures `result == 5`: proved
+summary: 3 proved, 0 failed, 0 unknown

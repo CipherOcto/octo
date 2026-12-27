@@ -50,7 +50,7 @@ summaries with preserved parameters and scalar statement effect transfer
 calls (D152), parameter-backed list element-write effects (D153), and
 single symbolic-index list element-write effects (D154), parameter-backed
 string effect templates (D155), container string effect templates (D156), and
-list value-replacement effects (D157).
+list value-replacement effects (D157), and nested element effects (D158).
 
 The canonical pipeline is:
 
@@ -64,7 +64,7 @@ source(s) + imports/prelude (+ extern "C" declarations / export "C" defs)
 typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
 ```
 
-Measured on the current host (2026-12-26, current D157 suite):
+Measured on the current host (2026-12-26, current D158 suite):
 `cargo test --workspace` passes, `cargo fmt --all -- --check` is clean,
 `snake-dev audit`, `counts --check`, and `refresh --check` are clean, and the
 Clang matrix is green on Clang 19.1.7, 20.1.8, and 23.1.9 (see
@@ -84,12 +84,12 @@ the block by hand. `snake-dev audit` fails when it is stale.
 <!-- snake-dev counts begin -->
 | fact | count |
 |---|---|
-| compiler unit tests | 160 |
+| compiler unit tests | 161 |
 | UI cases | 166 |
 | run cases | 52 |
 | oracle cases | 66 |
 | trace cases | 38 |
-| prove cases | 141 |
+| prove cases | 143 |
 | wasm C exports | 32 |
 <!-- snake-dev counts end -->
 
@@ -434,7 +434,7 @@ writes into caller list writes/literal items; D154 models a single exact
 symbolic-index list write onto pristine parameter-backed caller lists with
 same-key symbolic updates (D142), while constant-plus-symbolic composition,
 symbolic writes onto literal callers or conflicting keys, and
-initial-element-dependent writes remain `unknown`. D155 models parameter-backed
+initial-element-dependent writes from unmapped bases remain `unknown`. D155 models parameter-backed
 string effects by substituting string lengths and origin atoms for `mut ref
 Str` parameters and struct string fields, including concatenation with
 literals and other string parameters; D156 threads string-origin substitution
@@ -444,7 +444,11 @@ fresh-result strings, branching effects, and unmapped origins remain `unknown`.
 D157 models list value replacements by instantiating changed-length list
 templates as fresh lists whose length and element identities map to caller
 list parameters and whose modeled writes instantiate through caller arguments;
-fresh/tainted list results and symbolic havoc remain `unknown`.
+fresh/tainted list results and symbolic havoc remain `unknown`. D158 maps
+  derived nested list/field path symbols from callee list parameters to caller
+  list argument paths, so constant-index nested element writes and same-list
+  element reads such as `xs[0] = xs[1]` compose/prove; literal-backed nested
+  callers and unmapped bases remain `unknown`.
 Do not guess inconsistent
 effects, drop taint conservatism, or bypass initial-field
 pairing/static-literal checks for unsupported aggregates.
@@ -685,13 +689,13 @@ pairing/static-literal checks for unsupported aggregates.
 
 ## Immediate next slice
 
-D157 is the latest recorded slice; no further implementation slice is active.
+D158 is the latest recorded slice; no further implementation slice is active.
 Choose the next slice from the forward roadmap in `docs/plan.md`, using the
 researched staging and acceptance criteria in `docs/forward-design.md` as
 design input (for example remaining proof-lite enum/discriminant, effectful
 expression-call, loop-invariant, or interface-backed summaries,
 tuples/destructuring in Epic 8 S3, or another gated epic), record a new
-decision (D158+) covering syntax/semantics,
+decision (D159+) covering syntax/semantics,
 tests, and measurements before implementation, then update the affected
 canonical documents and run the full gate. Keep deferred
 lists and per-decision rationale in `docs/plan.md` and `docs/decisions.md`; do

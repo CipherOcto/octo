@@ -22,13 +22,5 @@ def after_conflicting_keys(xs: List[Int], i: Int, j: Int) -> Int:
     set_sym(xs, j, 6)
     return xs[i]
 
-def set_from_elem(xs: mut ref List[Int]):
-    xs[0] = xs[1]
-
-def after_from_elem(xs: List[Int]) -> Int:
-    ensures result == xs[1]
-    set_from_elem(xs)
-    return xs[0]
-
 def main():
     return

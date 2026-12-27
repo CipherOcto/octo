@@ -1,5 +1,4 @@
 after_const_then_sym: ensures `result == v`: unknown
 after_literal_symbolic: ensures `result == 0`: unknown
 after_conflicting_keys: ensures `result == 5`: unknown
-after_from_elem: ensures `result == xs[1]`: unknown
-summary: 0 proved, 0 failed, 4 unknown
+summary: 0 proved, 0 failed, 3 unknown

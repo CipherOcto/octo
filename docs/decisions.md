@@ -7527,3 +7527,47 @@ Solution implemented in the driver/compiler:
   `git diff --check`, `snake-dev audit`, `snake-dev counts --check`,
   `snake-dev refresh --check`, `cargo test --workspace`, and
   `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).
+
+## D158 — Proof-lite mut-ref nested element effects — 2026-12-26 — accepted
+
+- **Slice scope:** Epic 9 S4 continuation extending D153-D157 effects to
+  constant-index nested places rooted at a parameter-backed `mut ref` list.
+  Summary templates may contain derived list/field path symbols such as
+  `xs[0][1]`, deeper nested indices, or `xs[0].field`; template instantiation
+  maps those deterministic path symbols from the callee list parameter length
+  to the corresponding path derived from the caller list argument length, so
+  nested list and struct element writes compose into caller list writes and
+  prove through subsequent nested reads; same-list element-path reads such as
+  `xs[0] = xs[1]` also substitute and prove. Literal-backed nested callers,
+  path symbols from unmapped bases, and other out-of-fragment nested states
+  stay `unknown`. No CLI, report-format, language, runtime, or codegen change.
+- **Substitution and soundness:** `instantiate_template` records each list
+  parameter's caller length as a base map and runs `add_template_path_maps`
+  over all symbolic variables in the effect template. Variables carrying the
+  path tag decode their base index and path steps, resolve the caller base
+  element path from the paired caller length, and replay `path_append` for the
+  decoded steps; length-tagged and plain path variables map to the corresponding
+  caller length or path variable. Variables from non-path bases or unmapped
+  list parameters remain unmapped and fail closed during downstream
+  instantiation; constant-length (literal) callers fail path derivation and
+  therefore keep nested effects `unknown`.
+- **Implementation:** `crates/compiler/src/prove.rs` adds list base tracking in
+  `instantiate_template`, adds `add_template_path_maps`, updates the D154
+  list-element unit test/fixtures so same-list element reads prove, adds unit
+  test `summarizes_mut_ref_nested_element_effects`, and adds prove fixtures
+  `call_summary_mut_ref_nested_proved` (nested list, deeper nested list, and
+  list-of-struct field writes) and
+  `call_summary_mut_ref_nested_unknown` (literal-backed nested caller). Derived
+  counts: 161 compiler unit tests, 166 UI cases, 52 run cases, 66 oracle cases,
+  38 trace cases, 143 prove cases, 32 wasm C exports.
+- **Canonical docs:** `docs/design.md` records nested element effect path
+  substitution and fallbacks; `docs/forward-design.md` updates Epic 9 current
+  state, gaps, and S4 staging; `docs/plan.md` adds the D158 milestone row and
+  range; `docs/handover.md` updates current state, suite version, proof-lite
+  pitfalls, next-slice wording, and counts block; `AGENTS.md` records the
+  invariant/status; `README.md` updates the decision range;
+  `crates/devtool/tests/devtool.rs` updates count expectations.
+- **Verification (measured 2026-12-26):** `cargo fmt --all -- --check`,
+  `git diff --check`, `snake-dev audit`, `snake-dev counts --check`,
+  `snake-dev refresh --check`, `cargo test --workspace`, and
+  `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).

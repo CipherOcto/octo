@@ -1596,6 +1596,7 @@ fn instantiate_template(
     let mut int_sub = BTreeMap::new();
     let mut bool_sub = BTreeMap::new();
     let mut str_sub = BTreeMap::new();
+    let mut list_bases = BTreeMap::new();
     for (&id, sym) in param_syms {
         match sym {
             Sym::Int(lin) => {
@@ -1613,12 +1614,61 @@ fn instantiate_template(
             Sym::List(list) => {
                 let param_id = LIST_LEN_BASE + id;
                 int_sub.insert(LENGTH_VAR_TAG | param_id as LinVar, list.len.clone());
+                if id < LIST_PARAM_MAX {
+                    list_bases.insert(id, list.len.clone());
+                }
             }
             _ => {}
         }
     }
     collect_initial_scalar_maps(initial, caller, &mut int_sub, &mut bool_sub, &mut str_sub)?;
+    add_template_path_maps(template, &list_bases, &mut int_sub)?;
     instantiate_template_sym(template, initial, caller, &int_sub, &bool_sub, &str_sub)
+}
+
+/// Substitute deterministic list/field path symbols derived from callee list
+/// parameter lengths with path symbols derived from the corresponding caller
+/// list lengths (D158). Unmapped non-path variables are left for downstream
+/// instantiation to reject.
+fn add_template_path_maps(
+    template: &Sym,
+    list_bases: &BTreeMap<u32, Lin>,
+    int_sub: &mut BTreeMap<LinVar, Lin>,
+) -> Option<()> {
+    if list_bases.is_empty() {
+        return Some(());
+    }
+    let mut vars = BTreeSet::new();
+    collect_sym_vars(template, &mut vars);
+    for var in vars {
+        if int_sub.contains_key(&var) {
+            continue;
+        }
+        let is_len = var & LENGTH_VAR_TAG != 0;
+        let raw = var & !LENGTH_VAR_TAG;
+        if raw & PATH_VAR_TAG == 0 {
+            continue;
+        }
+        let Some((offset, steps)) = decode_path(raw) else {
+            continue;
+        };
+        let base_param = offset / LIST_INDEX_MAX;
+        let base_index = offset % LIST_INDEX_MAX;
+        let Some(caller_len) = list_bases.get(&base_param) else {
+            continue;
+        };
+        let mut current = list_param_elem_var(caller_len, base_index as usize)?;
+        for step in steps {
+            current = path_append(current, step)?;
+        }
+        let mapped = if is_len {
+            Lin::length_var(current)
+        } else {
+            Lin::var(current)
+        };
+        int_sub.insert(var, mapped);
+    }
+    Some(())
 }
 
 fn insert_str_origin(
@@ -5925,6 +5975,7 @@ mod tests {
             "after_symbolic",
             "after_sym",
             "after_sym_update",
+            "after_from_elem",
         ] {
             assert_eq!(
                 clause(&report, function).verdict,
@@ -5932,7 +5983,7 @@ mod tests {
                 "{function} should prove"
             );
         }
-        for function in ["after_const_then_sym", "after_from_elem"] {
+        for function in ["after_const_then_sym"] {
             let clause = clause(&report, function);
             assert_eq!(
                 clause.verdict,
@@ -6022,6 +6073,26 @@ mod tests {
             );
         }
         let clause = clause(&report, "after_replace_fresh");
+        assert_eq!(clause.verdict, Verdict::Unknown);
+        assert_eq!(
+            clause.provenance.unknown_causes,
+            vec![UnknownCause::OutOfFragment]
+        );
+    }
+
+    #[test]
+    fn summarizes_mut_ref_nested_element_effects() {
+        let report = report_for(
+            "struct Point:\n    x: Int\n\ndef set_nested(xs: mut ref List[List[Int]]):\n    xs[0][1] = 7\n\ndef after_nested(xs: List[List[Int]]) -> Int:\n    ensures result == 7\n    set_nested(xs)\n    return xs[0][1]\n\ndef set_deep(xs: mut ref List[List[List[Int]]]):\n    xs[0][1][2] = 9\n\ndef after_deep(xs: List[List[List[Int]]]) -> Int:\n    ensures result == 9\n    set_deep(xs)\n    return xs[0][1][2]\n\ndef set_point(xs: mut ref List[Point]):\n    xs[0].x = 5\n\ndef after_point(xs: List[Point]) -> Int:\n    ensures result == 5\n    set_point(xs)\n    return xs[0].x\n\ndef after_nested_literal() -> Int:\n    ensures result == 7\n    xs = [[1, 2]]\n    set_nested(xs)\n    return xs[0][1]\n\ndef main():\n    return\n",
+        );
+        for function in ["after_nested", "after_deep", "after_point"] {
+            assert_eq!(
+                clause(&report, function).verdict,
+                Verdict::Proved,
+                "{function} should prove"
+            );
+        }
+        let clause = clause(&report, "after_nested_literal");
         assert_eq!(clause.verdict, Verdict::Unknown);
         assert_eq!(
             clause.provenance.unknown_causes,

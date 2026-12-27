@@ -900,7 +900,8 @@ parameter-backed string length/origin effect templates for `mut ref Str` and
 struct string fields (D155), and parameter-backed string values in list
 element/list-literal resets and known enum payload templates (D156), and
 changed-length list value replacements carrying substituted length/element
-identity and writes (D157). Recorded gaps
+identity and writes (D157), and nested list/field path substitution for
+constant-index element write effects (D158). Recorded gaps
 include unmodeled symbolic list places/writes (including conflicting symbolic
 keys and constant-plus-symbolic composition), deeper paths, other variable/zero
 divisors, unmapped string-origin effects/complex symbolic list
@@ -1052,7 +1053,8 @@ is optional and cannot hide diagnostics. Every new fragment rule needs:
   list-write/items composition; D154 adds a single exact symbolic-index list
   write onto pristine parameter-backed caller lists with same-key symbolic
   updates, keeping constant-plus-symbolic composition, literal symbolic
-  callers, conflicting keys, and initial-element-dependent writes unknown;
+  callers, conflicting keys, and initial-element-dependent writes from
+  unmapped bases unknown;
   D155 adds parameter-backed string length/origin effect templates for
   `mut ref Str` parameters and struct string fields, including literal and
   string-parameter concatenation, keeping fresh-result strings, branching
@@ -1060,7 +1062,10 @@ is optional and cannot hide diagnostics. Every new fragment rule needs:
   substitution into list element/list-literal resets and known enum payload
   templates for parameter-backed strings; D157 adds changed-length list value
   replacements from list parameters or substituted list values with preserved
-  length/element identity and modeled writes.
+  length/element identity and modeled writes; D158 substitutes derived nested
+  list/field path symbols against caller list parameter paths for nested
+  element write effects and same-list element reads, keeping literal-backed
+  nested callers unknown.
   Loop-invariant and
   interface-backed/effectful summaries remain open. Exit: summary assumption fixtures,
   cyclic/unknown fallbacks, invariant base/step fixtures, docs updated,

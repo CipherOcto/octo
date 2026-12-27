@@ -1,5 +1,7 @@
 def identity(x: Int) -> Int:
-    return x
+    if x > 0:
+        return x
+    return 0 - x
 
 def dependent(x: Int) -> Int:
     ensures result == x

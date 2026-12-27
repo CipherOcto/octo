@@ -54,8 +54,9 @@ list value-replacement effects (D157), nested element effects (D158), and
 nested string effects (D159), struct-parameter field path symbols (D160),
 derived struct-field path substitution (D161), literal-backed caller paths
 (D162), value-parameter struct fields (D163), literal value-list arguments
-(D164), constant-instantiated symbolic-index writes (D165), and enum
-parameter/field value transfer (D166).
+(D164), constant-instantiated symbolic-index writes (D165), enum
+parameter/field value transfer (D166), and pure return-expression templates
+(D167).
 
 The canonical pipeline is:
 
@@ -69,7 +70,7 @@ source(s) + imports/prelude (+ extern "C" declarations / export "C" defs)
 typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
 ```
 
-Measured on the current host (2026-12-27, current D166 suite):
+Measured on the current host (2026-12-27, current D167 suite):
 `cargo test --workspace` passes, `cargo fmt --all -- --check` is clean,
 `snake-dev audit`, `counts --check`, and `refresh --check` are clean, and the
 Clang matrix is green on Clang 19.1.7, 20.1.8, and 23.1.9 (see
@@ -89,12 +90,12 @@ the block by hand. `snake-dev audit` fails when it is stale.
 <!-- snake-dev counts begin -->
 | fact | count |
 |---|---|
-| compiler unit tests | 169 |
+| compiler unit tests | 170 |
 | UI cases | 166 |
 | run cases | 52 |
 | oracle cases | 66 |
 | trace cases | 38 |
-| prove cases | 159 |
+| prove cases | 161 |
 | wasm C exports | 32 |
 <!-- snake-dev counts end -->
 
@@ -391,14 +392,20 @@ immutable `ref`, or `mut ref` parameters whose `ensures` clauses are proved in
 a monotone fixpoint; at value call sites the result is a fresh tainted
 arbitrary symbol and proved callee `ensures` clauses are assumed with
 parameters mapped to evaluated argument symbols and `result` to the fresh
-result. Return-`None` functions can also carry summaries; a function-call
+result; functions whose explicit return paths all yield the same modelable
+expression instantiate that template exactly against caller arguments
+(constructors, identities over scalars/structs/enums/lists, nested calls, and
+literal/list aliases) and are untainted so genuine failures report `failed`,
+while branching/fallthrough/unmodeled returns keep the fresh tainted fallback
+(D167). Return-`None` functions can also carry summaries; a function-call
 expression statement handled by a proved summary preserves caller state and
 assumes only proved `ensures` clauses that do not mention the discarded
 result, while clauses mentioning `result` are skipped so the ignored result
 cannot taint later proofs. Functions without a proved summary, unknown
 `mut ref` effects, and recursive/cyclic summary dependencies stay `unknown`; a
-counterexample depending on a summary result is `unknown`, not `failed`. Do
-not use unproved callee `ensures` as assumptions or bypass taint. D145 reuses
+counterexample depending on an arbitrary summary result is `unknown`, not
+`failed`; only validated exact return templates are untainted. Do not use
+unproved callee `ensures` as assumptions or bypass taint. D145 reuses
 deterministic arbitrary payload symbols across repeated matches on the same
 unknown-variant enum value, keyed by `(discriminant, variant, field index)`;
 repeated/nested/copied/cloned/list-element matches therefore alias payloads,
@@ -432,7 +439,8 @@ assignment templates transfer inside struct/enum effects while mutated
 parameter-backed containers stay `unknown` (D151). D152 threads the mutable
 symbolic environment through `eval_expr`, so nested/condition/argument
 mutating calls write back left-to-right and direct expression evaluation uses
-one path; tainted results still turn dependent counterexamples into `unknown`.
+one path; tainted arbitrary results still turn dependent counterexamples into
+`unknown` (exact D167 return templates are untainted).
 D153 models parameter-backed list constant-index writes as summary effects,
 mapping the callee list length variable to the caller list length and composing
 writes into caller list writes/literal items; D154 models a single exact
@@ -476,9 +484,12 @@ targets), while non-constant literal symbolic writes, out-of-range constants,
 and negative constants stay `unknown`; D166 copies enum values from enum
 parameters, struct enum fields, and literal/symbolic list-enum elements into
 caller enum positions while preserving caller discriminant and payload
-identity, keeping enum-dependent branching effects `unknown`. Do not guess
-inconsistent effects, drop taint conservatism, or bypass initial-field
-pairing/static-literal checks for unsupported aggregates.
+identity, keeping enum-dependent branching effects `unknown`; D167 captures
+uniform explicit return expressions as exact call-result templates
+(constructors, identities, nested calls, literal/list aliases), keeping
+branching/fallthrough/unmodeled returns as tainted arbitrary results. Do not
+guess inconsistent effects, drop taint conservatism for arbitrary results, or
+bypass initial-field pairing/static-literal checks for unsupported aggregates.
 - **Imports:** per-file modules with direct `pub` imports (D109; no module
   qualifier syntax yet); deterministic DFS load order; repeated normalized
   paths load once; missing/absolute/empty/cycle/duplicate-module-name paths
@@ -716,13 +727,13 @@ pairing/static-literal checks for unsupported aggregates.
 
 ## Immediate next slice
 
-D166 is the latest recorded slice; no further implementation slice is active.
+D167 is the latest recorded slice; no further implementation slice is active.
 Choose the next slice from the forward roadmap in `docs/plan.md`, using the
 researched staging and acceptance criteria in `docs/forward-design.md` as
 design input (for example remaining proof-lite enum/discriminant, effectful
 expression-call, loop-invariant, or interface-backed summaries,
 tuples/destructuring in Epic 8 S3, or another gated epic), record a new
-decision (D166+) covering syntax/semantics,
+decision (D167+) covering syntax/semantics,
 tests, and measurements before implementation, then update the affected
 canonical documents and run the full gate. Keep deferred
 lists and per-decision rationale in `docs/plan.md` and `docs/decisions.md`; do

@@ -388,6 +388,8 @@ struct FunctionAnalysis {
     provenance: Vec<ClauseProvenance>,
     /// Known `mut ref` parameter effects for summary instantiation (D148).
     mut_effects: BTreeMap<u32, MutRefEffect>,
+    /// Exact modeled return-expression template over callee parameters (D167).
+    result_template: Option<Sym>,
 }
 
 /// Variable ids in `Lin` are 64-bit so modeled length symbols can live in a
@@ -1136,6 +1138,9 @@ struct FunctionSummary {
     /// for `None`-returning functions, which can still summarize statement
     /// calls (D144).
     ret_shape: Option<FieldShape>,
+    /// Exact modeled return-expression template over callee parameters when
+    /// every return path produces the same instantiable value (D167).
+    ret_template: Option<Sym>,
     /// Callee `requires` clause expressions, assumed at call sites on
     /// non-trapping paths (D146).
     requires: Vec<Expr>,
@@ -1648,6 +1653,33 @@ fn instantiate_template(
     caller: &Sym,
     param_syms: &BTreeMap<u32, Sym>,
 ) -> Option<Sym> {
+    let maps = build_template_maps(template, Some((initial, caller)), param_syms)?;
+    instantiate_template_sym(
+        template,
+        initial,
+        caller,
+        &maps.int_sub,
+        &maps.bool_sub,
+        &maps.str_sub,
+        &maps.sym_sub,
+    )
+}
+
+struct TemplateMaps {
+    int_sub: BTreeMap<LinVar, Lin>,
+    bool_sub: BTreeMap<LinVar, BF>,
+    str_sub: BTreeMap<u64, StrOrigin>,
+    sym_sub: BTreeMap<LinVar, Sym>,
+}
+
+/// Build substitutions for a template over callee parameters (D163/D164/D166).
+/// When an initial/caller effect pair is supplied, scalar initial leaves and
+/// literal caller list/struct paths are paired as well (D148/D162).
+fn build_template_maps(
+    template: &Sym,
+    pair: Option<(&Sym, &Sym)>,
+    param_syms: &BTreeMap<u32, Sym>,
+) -> Option<TemplateMaps> {
     let mut int_sub = BTreeMap::new();
     let mut bool_sub = BTreeMap::new();
     let mut str_sub = BTreeMap::new();
@@ -1676,9 +1708,11 @@ fn instantiate_template(
             _ => {}
         }
     }
-    collect_initial_scalar_maps(initial, caller, &mut int_sub, &mut bool_sub, &mut str_sub)?;
     let mut literal_bases = Vec::new();
-    collect_literal_list_bases(initial, caller, &mut literal_bases);
+    if let Some((initial, caller)) = pair {
+        collect_initial_scalar_maps(initial, caller, &mut int_sub, &mut bool_sub, &mut str_sub)?;
+        collect_literal_list_bases(initial, caller, &mut literal_bases);
+    }
     // D163: root value-parameter struct fields at their deterministic
     // per-parameter path offset so template paths resolve against the caller
     // argument struct (symbolic or literal).
@@ -1719,21 +1753,21 @@ fn instantiate_template(
         let Sym::List(list) = sym else {
             continue;
         };
-        if list.items.is_none() || list.symbolic_havoc || id >= LIST_PARAM_MAX {
-            continue;
-        }
         let Some(base) = (id as u32).checked_mul(LIST_INDEX_MAX) else {
             continue;
         };
-        literal_bases.push(LiteralListBase {
-            kind: LiteralBaseKind::ParamBlock { base },
-            value: sym.clone(),
-        });
         insert_sym_sub(
             &mut sym_sub,
             LIST_LEN_BASE as LinVar + id as LinVar,
             sym.clone(),
         )?;
+        if list.items.is_none() || list.symbolic_havoc || id >= LIST_PARAM_MAX {
+            continue;
+        }
+        literal_bases.push(LiteralListBase {
+            kind: LiteralBaseKind::ParamBlock { base },
+            value: sym.clone(),
+        });
     }
     add_template_path_maps(
         template,
@@ -1751,8 +1785,25 @@ fn instantiate_template(
         &mut str_sub,
         &mut sym_sub,
     )?;
-    instantiate_template_sym(
-        template, initial, caller, &int_sub, &bool_sub, &str_sub, &sym_sub,
+    Some(TemplateMaps {
+        int_sub,
+        bool_sub,
+        str_sub,
+        sym_sub,
+    })
+}
+
+/// Instantiate a pure return-value template over callee parameters (D167).
+/// Exact parameter aliases pass through unchanged; all other modeled values
+/// build fresh symbols while preserving caller list/struct/string identities.
+fn instantiate_value_template(template: &Sym, param_syms: &BTreeMap<u32, Sym>) -> Option<Sym> {
+    let maps = build_template_maps(template, None, param_syms)?;
+    instantiate_new_sym(
+        template,
+        &maps.int_sub,
+        &maps.bool_sub,
+        &maps.str_sub,
+        &maps.sym_sub,
     )
 }
 
@@ -2685,6 +2736,25 @@ fn instantiate_list_template(
     Some(Sym::List(out))
 }
 
+fn list_alias_lookup(list: &ListVal, sym_sub: &BTreeMap<LinVar, Sym>) -> Option<Sym> {
+    if list.items.is_some()
+        || !list.writes.is_empty()
+        || !list.symbolic_writes.is_empty()
+        || list.symbolic_havoc
+    {
+        return None;
+    }
+    let var = single_lin_var(&list.len)?;
+    if var & LENGTH_VAR_TAG == 0 {
+        return None;
+    }
+    let raw = var & !LENGTH_VAR_TAG;
+    match sym_sub.get(&raw)? {
+        sym @ Sym::List(_) => Some(sym.clone()),
+        _ => None,
+    }
+}
+
 fn instantiate_list_value(
     list: &ListVal,
     int_sub: &BTreeMap<LinVar, Lin>,
@@ -2694,6 +2764,9 @@ fn instantiate_list_value(
 ) -> Option<Sym> {
     if list.symbolic_havoc {
         return None;
+    }
+    if let Some(sym) = list_alias_lookup(list, sym_sub) {
+        return Some(sym);
     }
     if list.items.is_some() {
         return instantiate_static_list(list, int_sub, bool_sub, str_sub, sym_sub);
@@ -2938,8 +3011,18 @@ fn prepare_summary_call(
         }
     }
     let result = if want_result {
-        let result = fresh.fresh_for_shape(summary.ret_shape.as_ref()?)?;
-        fresh.taint_sym(&result);
+        let result = match summary
+            .ret_template
+            .as_ref()
+            .and_then(|template| instantiate_value_template(template, &pre_callee))
+        {
+            Some(result) => result,
+            None => {
+                let result = fresh.fresh_for_shape(summary.ret_shape.as_ref()?)?;
+                fresh.taint_sym(&result);
+                result
+            }
+        };
         if let Some(result_local) = summary.result_local {
             post_callee.insert(result_local, result.clone());
         }
@@ -3927,6 +4010,7 @@ struct ExecCtx<'a> {
     defs: TypeDefs<'a>,
     requires_assumptions: BF,
     returns: Vec<State>,
+    return_values: Vec<Option<Sym>>,
     fresh: Fresh,
     steps: usize,
 }
@@ -4559,12 +4643,14 @@ impl<'a> ExecCtx<'a> {
             }
             Stmt::Return { value, .. } => {
                 for mut state in states {
+                    let mut return_sym = None;
                     if let Some(expr) = value {
                         if state.ok {
                             let mut bounds = Vec::new();
                             match eval_expr(expr, &mut state.env, &mut bounds, &mut self.fresh) {
                                 Some(sym) => {
                                     apply_bounds(&mut state, bounds);
+                                    return_sym = Some(sym.clone());
                                     if let Some(result_local) = self.function.result_local {
                                         state.env.insert(result_local as u32, sym);
                                     }
@@ -4581,6 +4667,7 @@ impl<'a> ExecCtx<'a> {
                         }
                     }
                     self.returns.push(state);
+                    self.return_values.push(return_sym);
                 }
                 Flow::default()
             }
@@ -5193,6 +5280,7 @@ fn base_function_summary(function: &Function, defs: TypeDefs<'_>) -> Option<Func
         params: function.params.iter().map(|id| *id as u32).collect(),
         result_local: function.result_local.map(|id| id as u32),
         ret_shape,
+        ret_template: None,
         requires: function
             .requires
             .iter()
@@ -5232,6 +5320,7 @@ fn compute_function_summaries(program: &Program) -> BTreeMap<u32, FunctionSummar
                 id as u32,
                 FunctionSummary {
                     ensures,
+                    ret_template: analysis.result_template,
                     mut_effects: analysis.mut_effects,
                     ..base
                 },
@@ -5256,6 +5345,7 @@ fn analyze_function<'a>(
         defs,
         requires_assumptions: BF::Const(true),
         returns: Vec::new(),
+        return_values: Vec::new(),
         fresh: Fresh::with_summaries(0x4000_0000, summaries.clone()),
         steps: 0,
     };
@@ -5373,6 +5463,8 @@ fn analyze_function<'a>(
         unknown_causes: Vec::new(),
     });
     let flow = ctx.exec_stmts(&function.body, initial_states);
+    let fell_through = !flow.normal.is_empty();
+    let return_value_symbols = ctx.return_values;
     // A `None` function may fall through; treat fall-through as an implicit
     // return state so `ensures` is checked there too.
     let mut return_states = ctx.returns;
@@ -5429,6 +5521,37 @@ fn analyze_function<'a>(
         ensures_provenance.push(ClauseProvenance::for_verdict(verdict, &unknown_causes));
     }
 
+    let mut result_template = None;
+    if function.ret_ty != Ty::None
+        && !fell_through
+        && !return_states.is_empty()
+        && return_states.iter().all(|state| state.ok)
+        && return_value_symbols.len() == return_states.len()
+    {
+        let mut first = None;
+        let mut same = true;
+        for sym in &return_value_symbols {
+            let Some(sym) = sym else {
+                same = false;
+                break;
+            };
+            if let Some(existing) = &first {
+                if existing != sym {
+                    same = false;
+                    break;
+                }
+            } else {
+                first = Some(sym.clone());
+            }
+        }
+        if same && let Some(sym) = first {
+            let param_syms = identity_param_syms(function, defs);
+            if instantiate_value_template(&sym, &param_syms).is_some() {
+                result_template = Some(sym);
+            }
+        }
+    }
+
     let mut mut_effects = BTreeMap::new();
     for (&param, initial) in &initial_mut {
         if return_states.is_empty() || return_states.iter().any(|state| !state.ok) {
@@ -5460,17 +5583,13 @@ fn analyze_function<'a>(
         ensures: ensures_verdicts,
         provenance: ensures_provenance,
         mut_effects,
+        result_template,
     }
 }
 
-/// Check that an effect template only references callee scalar parameters and
-/// initial scalar leaves of the parameter itself (D148/D150).
-fn template_valid_for_function(
-    template: &Sym,
-    initial: &Sym,
-    function: &Function,
-    defs: TypeDefs<'_>,
-) -> bool {
+/// Identity symbols for a function's parameters, matching the initial
+/// symbolic environment used by `analyze_function` (D148/D150/D163/D167).
+fn identity_param_syms(function: &Function, defs: TypeDefs<'_>) -> BTreeMap<u32, Sym> {
     let mut param_syms = BTreeMap::new();
     for &param in &function.params {
         let Some(local) = function.locals.get(param as usize) else {
@@ -5494,14 +5613,14 @@ fn template_valid_for_function(
                     }),
                 );
             }
-            Ty::List(_) => {
+            Ty::List(inner) => {
                 let id = LIST_LEN_BASE + param as u32;
                 param_syms.insert(
                     param as u32,
                     Sym::List(ListVal {
                         len: Lin::length_var(id),
                         items: None,
-                        elem_shape: None,
+                        elem_shape: elem_shape_for_ty(inner, defs),
                         writes: BTreeMap::new(),
                         symbolic_writes: BTreeMap::new(),
                         symbolic_havoc: false,
@@ -5533,6 +5652,18 @@ fn template_valid_for_function(
             _ => {}
         }
     }
+    param_syms
+}
+
+/// Check that an effect template only references callee scalar parameters and
+/// initial scalar leaves of the parameter itself (D148/D150).
+fn template_valid_for_function(
+    template: &Sym,
+    initial: &Sym,
+    function: &Function,
+    defs: TypeDefs<'_>,
+) -> bool {
+    let param_syms = identity_param_syms(function, defs);
     instantiate_template(template, initial, initial, &param_syms).is_some()
 }
 
@@ -6402,7 +6533,7 @@ mod tests {
 
     #[test]
     fn attributes_provenance_rules_and_unknown_causes() {
-        let source = "def proved_fn(x: Int) -> Int:\n    ensures result == x\n    return x\n\ndef failed_fn() -> Bool:\n    ensures result == False\n    return True\n\ndef helper(x: Int) -> Int:\n    return x\n\ndef out_fn(x: Int) -> Int:\n    ensures result == x\n    return helper(x)\n\ndef opaque_fn(s: Str) -> Bool:\n    ensures result == True\n    return s == \"abc\"\n\ndef loop_fn(n: Int) -> Int:\n    requires n >= 0\n    ensures result >= 0\n    total = 0\n    i = 0\n    while i < n:\n        total = total + i\n        i = i + 1\n    return total\n\ndef main():\n    print(proved_fn(1))\n    print(failed_fn())\n    print(out_fn(2))\n    print(opaque_fn(\"abc\"))\n    print(loop_fn(3))\n";
+        let source = "def proved_fn(x: Int) -> Int:\n    ensures result == x\n    return x\n\ndef failed_fn() -> Bool:\n    ensures result == False\n    return True\n\ndef helper(x: Int) -> Int:\n    if x > 0:\n        return x\n    return 0 - x\n\ndef out_fn(x: Int) -> Int:\n    ensures result == x\n    return helper(x)\n\ndef opaque_fn(s: Str) -> Bool:\n    ensures result == True\n    return s == \"abc\"\n\ndef loop_fn(n: Int) -> Int:\n    requires n >= 0\n    ensures result >= 0\n    total = 0\n    i = 0\n    while i < n:\n        total = total + i\n        i = i + 1\n    return total\n\ndef main():\n    print(proved_fn(1))\n    print(failed_fn())\n    print(out_fn(2))\n    print(opaque_fn(\"abc\"))\n    print(loop_fn(3))\n";
         let report = report_for(source);
         let proved = clause(&report, "proved_fn");
         assert_eq!(proved.verdict, Verdict::Proved);
@@ -6636,7 +6767,7 @@ mod tests {
     #[test]
     fn uses_proved_call_summaries_with_tainted_result_fallback() {
         let report = report_for(
-            "def inc(x: Int) -> Int:\n    ensures result == x + 1\n    return x + 1\n\ndef use_inc(x: Int) -> Int:\n    ensures result == x + 1\n    return inc(x)\n\ndef nonneg(x: Int) -> Int:\n    requires x >= 0\n    ensures result >= 0\n    return x\n\ndef use_requires(x: Int) -> Int:\n    ensures result >= 0\n    return nonneg(x)\n\ndef base(x: Int) -> Int:\n    ensures result >= 0\n    return x - x\n\ndef middle(x: Int) -> Int:\n    ensures result >= 0\n    return base(x)\n\ndef top(x: Int) -> Int:\n    ensures result >= 0\n    return middle(x)\n\ndef ref_len(xs: ref List[Int]) -> Int:\n    ensures result >= 0\n    return len(xs)\n\ndef use_ref(xs: List[Int]) -> Int:\n    ensures result >= 0\n    return ref_len(xs)\n\ndef id(x: Int) -> Int:\n    ensures result == x\n    return x\n\ndef wrong(x: Int) -> Int:\n    ensures result == x + 1\n    return id(x)\n\ndef main():\n    return\n",
+            "def inc(x: Int) -> Int:\n    ensures result == x + 1\n    return x + 1\n\ndef use_inc(x: Int) -> Int:\n    ensures result == x + 1\n    return inc(x)\n\ndef nonneg(x: Int) -> Int:\n    requires x >= 0\n    ensures result >= 0\n    return x\n\ndef use_requires(x: Int) -> Int:\n    ensures result >= 0\n    return nonneg(x)\n\ndef base(x: Int) -> Int:\n    ensures result >= 0\n    return x - x\n\ndef middle(x: Int) -> Int:\n    ensures result >= 0\n    return base(x)\n\ndef top(x: Int) -> Int:\n    ensures result >= 0\n    return middle(x)\n\ndef ref_len(xs: ref List[Int]) -> Int:\n    ensures result >= 0\n    return len(xs)\n\ndef use_ref(xs: List[Int]) -> Int:\n    ensures result >= 0\n    return ref_len(xs)\n\ndef id(x: Int) -> Int:\n    ensures result == x\n    return x\n\ndef wrong(x: Int) -> Int:\n    ensures result == x + 1\n    return id(x)\n\ndef two(x: Int) -> Int:\n    if x > 0:\n        return 1\n    return 2\n\ndef wrong_two(x: Int) -> Int:\n    ensures result == 3\n    return two(x)\n\ndef main():\n    return\n",
         );
         for function in [
             "inc",
@@ -6654,10 +6785,19 @@ mod tests {
                 "{function} should prove"
             );
         }
-        let wrong = clause(&report, "wrong");
-        assert_eq!(wrong.verdict, Verdict::Unknown, "wrong should be unknown");
         assert_eq!(
-            wrong.provenance.unknown_causes,
+            clause(&report, "wrong").verdict,
+            Verdict::Failed,
+            "exact return templates report genuine failures"
+        );
+        let wrong_two = clause(&report, "wrong_two");
+        assert_eq!(
+            wrong_two.verdict,
+            Verdict::Unknown,
+            "inexact return results stay tainted"
+        );
+        assert_eq!(
+            wrong_two.provenance.unknown_causes,
             vec![UnknownCause::OutOfFragment]
         );
     }
@@ -6710,22 +6850,25 @@ mod tests {
                 "{function} should prove"
             );
         }
-        for function in [
-            "after_mut_expr_wrong",
-            "after_nested_mut",
-            "after_branch_mut",
-        ] {
+        for function in ["after_mut_expr_wrong", "after_nested_mut"] {
             let clause = clause(&report, function);
             assert_eq!(
                 clause.verdict,
-                Verdict::Unknown,
-                "{function} should stay unknown"
+                Verdict::Failed,
+                "{function} should be refuted"
             );
             assert_eq!(
-                clause.provenance.unknown_causes,
-                vec![UnknownCause::OutOfFragment]
+                clause.provenance.rules,
+                vec![ProofRule::LinearIntBoolSolver]
             );
+            assert!(clause.provenance.unknown_causes.is_empty());
         }
+        let branch = clause(&report, "after_branch_mut");
+        assert_eq!(branch.verdict, Verdict::Unknown);
+        assert_eq!(
+            branch.provenance.unknown_causes,
+            vec![UnknownCause::OutOfFragment]
+        );
     }
 
     #[test]
@@ -6779,16 +6922,16 @@ mod tests {
     #[test]
     fn summarizes_clause_free_functions_conservatively() {
         let report = report_for(
-            "def identity(x: Int) -> Int:\n    return x\n\ndef identity_option(o: Option[Int]) -> Option[Int]:\n    return o\n\ndef after_identity(x: Int, y: Int) -> Int:\n    ensures result == y\n    identity(x)\n    return y\n\ndef classify_identity(o: Option[Int]) -> Int:\n    ensures result >= 0\n    p = identity_option(o)\n    match p:\n        case Some(v):\n            return 1\n        case None:\n            return 0\n\ndef dependent(x: Int) -> Int:\n    ensures result == x\n    return identity(x)\n\ndef vec_id(v: Vector[Int, 4]) -> Vector[Int, 4]:\n    return v\n\ndef after_vec(v: Vector[Int, 4], y: Int) -> Int:\n    ensures result == y\n    vec_id(v)\n    return y\n\ndef main():\n    return\n",
+            "def identity(x: Int) -> Int:\n    return x\n\ndef branch_id(x: Int) -> Int:\n    if x > 0:\n        return x\n    return 0 - x\n\ndef identity_option(o: Option[Int]) -> Option[Int]:\n    return o\n\ndef after_identity(x: Int, y: Int) -> Int:\n    ensures result == y\n    identity(x)\n    return y\n\ndef classify_identity(o: Option[Int]) -> Int:\n    ensures result >= 0\n    p = identity_option(o)\n    match p:\n        case Some(v):\n            return 1\n        case None:\n            return 0\n\ndef dependent(x: Int) -> Int:\n    ensures result == x\n    return identity(x)\n\ndef dependent_unknown(x: Int) -> Int:\n    ensures result == x\n    return branch_id(x)\n\ndef vec_id(v: Vector[Int, 4]) -> Vector[Int, 4]:\n    return v\n\ndef after_vec(v: Vector[Int, 4], y: Int) -> Int:\n    ensures result == y\n    vec_id(v)\n    return y\n\ndef main():\n    return\n",
         );
-        for function in ["after_identity", "classify_identity"] {
+        for function in ["after_identity", "classify_identity", "dependent"] {
             assert_eq!(
                 clause(&report, function).verdict,
                 Verdict::Proved,
                 "{function} should prove"
             );
         }
-        for function in ["dependent", "after_vec"] {
+        for function in ["dependent_unknown", "after_vec"] {
             let clause = clause(&report, function);
             assert_eq!(
                 clause.verdict,
@@ -6864,7 +7007,7 @@ mod tests {
     #[test]
     fn summarizes_mut_ref_string_effects() {
         let report = report_for(
-            "struct Label:\n    text: Str\n\nstruct PairStr:\n    a: Str\n    b: Str\n\ndef add_bang(s: mut ref Str):\n    s += \"!\"\n\ndef after_append(s: Str) -> Bool:\n    ensures result == True\n    before = len(s)\n    add_bang(s)\n    return len(s) == before + 1\n\ndef after_literal_append() -> Bool:\n    ensures result == True\n    s = \"ab\"\n    add_bang(s)\n    return len(s) == 3 and s == \"ab!\"\n\ndef copy_str(s: mut ref Str, t: Str):\n    s = t\n\ndef after_copy(s: Str, t: Str) -> Bool:\n    ensures result == True\n    copy_str(s, t.clone())\n    return s == t\n\ndef copy_append(s: mut ref Str, t: Str):\n    s = t + \"!\"\n\ndef after_copy_append(s: Str, t: Str) -> Bool:\n    ensures result == True\n    copy_append(s, t.clone())\n    return len(s) == len(t) + 1\n\ndef Label.add_bang(self: mut ref Label):\n    self.text += \"!\"\n\ndef after_label(l: Label) -> Bool:\n    ensures result == True\n    m = l.clone()\n    m.add_bang()\n    return len(m.text) == len(l.text) + 1\n\ndef PairStr.copy_both(self: mut ref PairStr):\n    self.a = self.a + self.b\n\ndef after_pair(p: PairStr) -> Bool:\n    ensures result == True\n    q = p.clone()\n    q.copy_both()\n    return len(q.a) == len(p.a) + len(p.b)\n\ndef fresh_str() -> Str:\n    return \"?\"\n\ndef set_from_fresh(s: mut ref Str):\n    s = fresh_str()\n\ndef after_fresh(s: Str) -> Bool:\n    ensures result == True\n    set_from_fresh(s)\n    return len(s) == len(s)\n\ndef maybe_append(s: mut ref Str, c: Bool):\n    if c:\n        s += \"!\"\n\ndef after_maybe(s: Str, c: Bool) -> Bool:\n    ensures result == True\n    maybe_append(s, c)\n    return len(s) == len(s)\n\ndef main():\n    return\n",
+            "struct Label:\n    text: Str\n\nstruct PairStr:\n    a: Str\n    b: Str\n\ndef add_bang(s: mut ref Str):\n    s += \"!\"\n\ndef after_append(s: Str) -> Bool:\n    ensures result == True\n    before = len(s)\n    add_bang(s)\n    return len(s) == before + 1\n\ndef after_literal_append() -> Bool:\n    ensures result == True\n    s = \"ab\"\n    add_bang(s)\n    return len(s) == 3 and s == \"ab!\"\n\ndef copy_str(s: mut ref Str, t: Str):\n    s = t\n\ndef after_copy(s: Str, t: Str) -> Bool:\n    ensures result == True\n    copy_str(s, t.clone())\n    return s == t\n\ndef copy_append(s: mut ref Str, t: Str):\n    s = t + \"!\"\n\ndef after_copy_append(s: Str, t: Str) -> Bool:\n    ensures result == True\n    copy_append(s, t.clone())\n    return len(s) == len(t) + 1\n\ndef Label.add_bang(self: mut ref Label):\n    self.text += \"!\"\n\ndef after_label(l: Label) -> Bool:\n    ensures result == True\n    m = l.clone()\n    m.add_bang()\n    return len(m.text) == len(l.text) + 1\n\ndef PairStr.copy_both(self: mut ref PairStr):\n    self.a = self.a + self.b\n\ndef after_pair(p: PairStr) -> Bool:\n    ensures result == True\n    q = p.clone()\n    q.copy_both()\n    return len(q.a) == len(p.a) + len(p.b)\n\ndef fresh_str(c: Bool) -> Str:\n    if c:\n        return \"?\"\n    return \"!\"\n\ndef set_from_fresh(s: mut ref Str, c: Bool):\n    s = fresh_str(c)\n\ndef after_fresh(s: Str) -> Bool:\n    ensures result == True\n    set_from_fresh(s, True)\n    return len(s) == len(s)\n\ndef maybe_append(s: mut ref Str, c: Bool):\n    if c:\n        s += \"!\"\n\ndef after_maybe(s: Str, c: Bool) -> Bool:\n    ensures result == True\n    maybe_append(s, c)\n    return len(s) == len(s)\n\ndef main():\n    return\n",
         );
         for function in [
             "after_append",
@@ -6897,7 +7040,7 @@ mod tests {
     #[test]
     fn summarizes_mut_ref_container_string_effects() {
         let report = report_for(
-            "enum TextBox:\n    Text(Str)\n    Empty\n\ndef set_item(xs: mut ref List[Str], s: Str):\n    xs[0] = s\n\ndef after_set_item(xs: List[Str], s: Str) -> Bool:\n    ensures result == True\n    t = s.clone()\n    set_item(xs, s)\n    return xs[0] == t\n\ndef append_item(xs: mut ref List[Str], s: Str):\n    xs[0] = s + \"!\"\n\ndef after_append_item(xs: List[Str], s: Str) -> Bool:\n    ensures result == True\n    t = s.clone() + \"!\"\n    append_item(xs, s)\n    return xs[0] == t\n\ndef reset_items(xs: mut ref List[Str], s: Str):\n    xs = [s]\n\ndef after_reset_items(s: Str) -> Bool:\n    ensures result == True\n    xs = [\"x\"]\n    reset_items(xs, s.clone())\n    return xs[0] == s\n\ndef reset_box(b: mut ref TextBox, s: Str):\n    b = TextBox.Text(s)\n\ndef after_box(b: TextBox, s: Str) -> Bool:\n    ensures result == True\n    t = s.clone()\n    reset_box(b, s)\n    match b:\n        case TextBox.Text(x):\n            return x == t\n        case TextBox.Empty:\n            return False\n\ndef fresh_str() -> Str:\n    return \"?\"\n\ndef set_item_fresh(xs: mut ref List[Str]):\n    xs[0] = fresh_str()\n\ndef after_fresh_item(xs: List[Str]) -> Bool:\n    ensures result == True\n    set_item_fresh(xs)\n    return len(xs[0]) == len(xs[0])\n\ndef main():\n    return\n",
+            "enum TextBox:\n    Text(Str)\n    Empty\n\ndef set_item(xs: mut ref List[Str], s: Str):\n    xs[0] = s\n\ndef after_set_item(xs: List[Str], s: Str) -> Bool:\n    ensures result == True\n    t = s.clone()\n    set_item(xs, s)\n    return xs[0] == t\n\ndef append_item(xs: mut ref List[Str], s: Str):\n    xs[0] = s + \"!\"\n\ndef after_append_item(xs: List[Str], s: Str) -> Bool:\n    ensures result == True\n    t = s.clone() + \"!\"\n    append_item(xs, s)\n    return xs[0] == t\n\ndef reset_items(xs: mut ref List[Str], s: Str):\n    xs = [s]\n\ndef after_reset_items(s: Str) -> Bool:\n    ensures result == True\n    xs = [\"x\"]\n    reset_items(xs, s.clone())\n    return xs[0] == s\n\ndef reset_box(b: mut ref TextBox, s: Str):\n    b = TextBox.Text(s)\n\ndef after_box(b: TextBox, s: Str) -> Bool:\n    ensures result == True\n    t = s.clone()\n    reset_box(b, s)\n    match b:\n        case TextBox.Text(x):\n            return x == t\n        case TextBox.Empty:\n            return False\n\ndef fresh_str(c: Bool) -> Str:\n    if c:\n        return \"?\"\n    return \"!\"\n\ndef set_item_fresh(xs: mut ref List[Str], c: Bool):\n    xs[0] = fresh_str(c)\n\ndef after_fresh_item(xs: List[Str]) -> Bool:\n    ensures result == True\n    set_item_fresh(xs, True)\n    return len(xs[0]) == len(xs[0])\n\ndef main():\n    return\n",
         );
         for function in [
             "after_set_item",
@@ -6922,7 +7065,7 @@ mod tests {
     #[test]
     fn summarizes_mut_ref_list_value_replacements() {
         let report = report_for(
-            "struct Bag:\n    items: List[Int]\n\ndef replace(xs: mut ref List[Int], ys: List[Int]):\n    xs = ys\n\ndef after_replace(ys: List[Int]) -> Bool:\n    ensures result == True\n    xs = [9, 8, 7]\n    replace(xs, ys.clone())\n    return len(xs) == len(ys)\n\ndef after_replace_item(ys: List[Int]) -> Bool:\n    ensures result == True\n    xs = [9, 8, 7]\n    replace(xs, ys.clone())\n    return xs[0] == ys[0]\n\ndef replace_written(xs: mut ref List[Int], ys: List[Int]):\n    ys[0] = 42\n    xs = ys\n\ndef after_replace_written(ys: List[Int]) -> Bool:\n    ensures result == True\n    xs = [9]\n    replace_written(xs, ys.clone())\n    return xs[0] == 42 and len(xs) == len(ys)\n\ndef Bag.replace(self: mut ref Bag, ys: List[Int]):\n    self.items = ys\n\ndef after_bag_replace(b: Bag, ys: List[Int]) -> Bool:\n    ensures result == True\n    c = b\n    c.replace(ys.clone())\n    return len(c.items) == len(ys)\n\ndef fresh_list() -> List[Int]:\n    return [1]\n\ndef replace_fresh(xs: mut ref List[Int]):\n    xs = fresh_list()\n\ndef after_replace_fresh(xs: List[Int]) -> Bool:\n    ensures result == True\n    replace_fresh(xs)\n    return len(xs) == len(xs)\n\ndef main():\n    return\n",
+            "struct Bag:\n    items: List[Int]\n\ndef replace(xs: mut ref List[Int], ys: List[Int]):\n    xs = ys\n\ndef after_replace(ys: List[Int]) -> Bool:\n    ensures result == True\n    xs = [9, 8, 7]\n    replace(xs, ys.clone())\n    return len(xs) == len(ys)\n\ndef after_replace_item(ys: List[Int]) -> Bool:\n    ensures result == True\n    xs = [9, 8, 7]\n    replace(xs, ys.clone())\n    return xs[0] == ys[0]\n\ndef replace_written(xs: mut ref List[Int], ys: List[Int]):\n    ys[0] = 42\n    xs = ys\n\ndef after_replace_written(ys: List[Int]) -> Bool:\n    ensures result == True\n    xs = [9]\n    replace_written(xs, ys.clone())\n    return xs[0] == 42 and len(xs) == len(ys)\n\ndef Bag.replace(self: mut ref Bag, ys: List[Int]):\n    self.items = ys\n\ndef after_bag_replace(b: Bag, ys: List[Int]) -> Bool:\n    ensures result == True\n    c = b\n    c.replace(ys.clone())\n    return len(c.items) == len(ys)\n\ndef fresh_list(c: Bool) -> List[Int]:\n    if c:\n        return [1]\n    return [2]\n\ndef replace_fresh(xs: mut ref List[Int], c: Bool):\n    xs = fresh_list(c)\n\ndef after_replace_fresh(xs: List[Int]) -> Bool:\n    ensures result == True\n    replace_fresh(xs, True)\n    return len(xs) == len(xs)\n\ndef main():\n    return\n",
         );
         for function in [
             "after_replace",
@@ -7116,6 +7259,43 @@ mod tests {
     }
 
     #[test]
+    fn instantiates_pure_return_templates() {
+        let report = report_for(
+            "enum Maybe:\n    None\n    Some(Int)\n\nstruct Point:\n    x: Int\n    y: Int\n\ndef make_point() -> Point:\n    return Point(1, 2)\n\ndef id_int(x: Int) -> Int:\n    return x\n\ndef add_one(x: Int) -> Int:\n    return x + 1\n\ndef id_list(xs: List[Int]) -> List[Int]:\n    return xs\n\ndef id_point(p: Point) -> Point:\n    return p\n\ndef id_maybe(w: Maybe) -> Maybe:\n    return w\n\ndef pick(x: Int) -> Int:\n    if x > 0:\n        return 1\n    return 2\n\ndef via_call() -> Int:\n    ensures result == 1\n    p = make_point()\n    return p.x\n\ndef via_id(x: Int) -> Int:\n    ensures result == x\n    return id_int(x)\n\ndef via_nested(x: Int) -> Int:\n    ensures result == x + 2\n    return add_one(add_one(x))\n\ndef via_literal_list() -> Int:\n    ensures result == 2\n    xs = [1, 2]\n    ys = id_list(xs)\n    return ys[1]\n\ndef via_list_alias(xs: List[Int]) -> Int:\n    ensures result == xs[0]\n    ys = id_list(xs.clone())\n    return ys[0]\n\ndef via_struct(p: Point) -> Int:\n    ensures result == p.x\n    q = id_point(p.clone())\n    return q.x\n\ndef via_enum(w: Maybe) -> Int:\n    ensures result == 0\n    r = id_maybe(w.clone())\n    match w:\n        case Maybe.Some(v):\n            match r:\n                case Maybe.Some(u):\n                    return u - v\n                case Maybe.None:\n                    return 0\n        case Maybe.None:\n            return 0\n\ndef wrong_id(x: Int, y: Int) -> Int:\n    ensures result == y\n    return id_int(x)\n\ndef wrong_pick(x: Int) -> Int:\n    ensures result == 1\n    return pick(x)\n\ndef main():\n    return\n",
+        );
+        for function in [
+            "via_call",
+            "via_id",
+            "via_nested",
+            "via_literal_list",
+            "via_list_alias",
+            "via_struct",
+            "via_enum",
+        ] {
+            assert_eq!(
+                clause(&report, function).verdict,
+                Verdict::Proved,
+                "{function} should prove"
+            );
+        }
+        assert_eq!(
+            clause(&report, "wrong_id").verdict,
+            Verdict::Failed,
+            "exact return templates report genuine failures"
+        );
+        let wrong_pick = clause(&report, "wrong_pick");
+        assert_eq!(
+            wrong_pick.verdict,
+            Verdict::Unknown,
+            "branching returns stay unknown"
+        );
+        assert_eq!(
+            wrong_pick.provenance.unknown_causes,
+            vec![UnknownCause::OutOfFragment]
+        );
+    }
+
+    #[test]
     fn substitutes_enum_parameter_and_field_values() {
         let report = report_for(
             "enum Maybe:\n    None\n    Some(Int)\n\nstruct Box:\n    m: Maybe\n    x: Int\n\nstruct Wrap:\n    b: Box\n\ndef Box.copy_from(self: mut ref Box, other: Box):\n    self.m = other.m\n    self.x = other.x\n\ndef Box.set_maybe(self: mut ref Box, w: Maybe):\n    self.m = w\n\ndef copy_list_first(out: mut ref Box, xs: List[Maybe]):\n    out.m = xs[0].clone()\n\ndef symbolic_copy_preserves(p: Box, q: Box) -> Int:\n    ensures result == 0\n    r = p.clone()\n    r.copy_from(q.clone())\n    match q.m:\n        case Maybe.Some(v):\n            match r.m:\n                case Maybe.Some(u):\n                    return u - v\n                case Maybe.None:\n                    return 0\n        case Maybe.None:\n            return 0\n\ndef direct_symbolic_preserves(p: Box, w: Maybe) -> Int:\n    ensures result == 0\n    r = p.clone()\n    r.set_maybe(w.clone())\n    match w:\n        case Maybe.Some(v):\n            match r.m:\n                case Maybe.Some(u):\n                    return u - v\n                case Maybe.None:\n                    return 0\n        case Maybe.None:\n            return 0\n\ndef list_symbolic_preserves(p: Box, xs: List[Maybe]) -> Int:\n    ensures result == 0\n    r = p.clone()\n    copy_list_first(r, xs.clone())\n    match xs[0]:\n        case Maybe.Some(v):\n            match r.m:\n                case Maybe.Some(u):\n                    return u - v\n                case Maybe.None:\n                    return 0\n        case Maybe.None:\n            return 0\n\ndef after_literal() -> Int:\n    ensures result == 5\n    r = Box(Maybe.None, 0)\n    q = Box(Maybe.Some(5), 1)\n    r.copy_from(q)\n    match r.m:\n        case Maybe.Some(v):\n            return v\n        case Maybe.None:\n            return 0\n\ndef after_literal_field() -> Int:\n    ensures result == 7\n    r = Box(Maybe.None, 0)\n    w = Wrap(Box(Maybe.Some(7), 1))\n    r.copy_from(w.b.clone())\n    match r.m:\n        case Maybe.Some(v):\n            return v\n        case Maybe.None:\n            return 0\n\ndef after_literal_list() -> Int:\n    ensures result == 9\n    r = Box(Maybe.None, 0)\n    xs = [Maybe.Some(9)]\n    copy_list_first(r, xs)\n    match r.m:\n        case Maybe.Some(v):\n            return v\n        case Maybe.None:\n            return 0\n\ndef Box.set_from_wrap(self: mut ref Box, w: Maybe):\n    match w:\n        case Maybe.Some(v):\n            self.x = v\n        case Maybe.None:\n            self.x = 0\n\ndef after_branching_unknown(p: Box, w: Maybe) -> Int:\n    ensures result >= 0\n    r = p.clone()\n    r.set_from_wrap(w.clone())\n    return r.x\n\ndef main():\n    return\n",
@@ -7193,6 +7373,7 @@ mod tests {
             defs,
             requires_assumptions: BF::Const(true),
             returns: Vec::new(),
+            return_values: Vec::new(),
             fresh: Fresh::new(0x4000_0000),
             steps: MAX_STEPS,
         };

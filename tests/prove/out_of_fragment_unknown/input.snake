@@ -7,7 +7,9 @@ def ident(x: Int) -> Int:
     return helper(x)
 
 def helper(x: Int) -> Int:
-    return x
+    if x > 0:
+        return x
+    return -x
 
 def main():
     print(square(3))

@@ -7908,3 +7908,51 @@ Solution implemented in the driver/compiler:
   `git diff --check`, `snake-dev audit`, `snake-dev counts --check`,
   `snake-dev refresh --check`, `cargo test --workspace`, and
   `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).
+
+## D167 — Proof-lite pure return-expression templates — 2026-12-27 — accepted
+
+- **Slice scope:** Epic 9 S4 continuation capturing uniform return expressions in
+  call summaries. Same-program functions whose every explicit return path
+  produces the same modelable value over their parameters/literals now expose
+  that value template to call sites, so constructor results (`make_point()`),
+  identity functions over scalars/structs/enums/lists, nested calls, and list
+  aliases instantiate exactly; branching/multiple-distinct returns, fallthrough,
+  and unmodeled expressions keep the arbitrary tainted result fallback. No
+  CLI, report-format, language, runtime, or codegen change.
+- **Extraction and soundness:** `analyze_function` records each explicit
+  `return` expression symbol independently of the `ensures`-only `result`
+  local, requires no fallthrough and all return states `ok`, checks that every
+  return symbol is identical, and validates a template with identity parameter
+  symbols (including deterministic struct paths, enum discriminants, and list
+  lengths) before storing `ret_template`. `prepare_summary_call` instantiates
+  the template against pre-call argument symbols through the shared
+  parameter/literal path substitution maps and keeps exact results untainted so
+  genuine failures report `failed`; missing or uninstantiable templates keep
+  the fresh tainted arbitrary result (`unknown`). Parameter list aliases pass
+  through caller list identity via `sym_sub` (`list_alias_lookup`), preserving
+  caller items/writes.
+- **Implementation:** `crates/compiler/src/prove.rs` adds `ret_template` to
+  `FunctionSummary`/`FunctionAnalysis`, factors `build_template_maps` and
+  `identity_param_syms`, adds `instantiate_value_template` and
+  `list_alias_lookup`, records explicit return symbols in `ExecCtx`, extends
+  unit test `uses_proved_call_summaries_with_tainted_result_fallback` (exact
+  `wrong` now `failed`, added branching `wrong_two` as tainted `unknown`),
+  updates scalar/string/list/container summary unit tests so exact pure results
+  prove and branching fallback helpers keep unknown coverage (scalar wrong
+  return contracts now report `failed`), adds unit test
+  `instantiates_pure_return_templates`, and adds prove fixtures
+  `call_summary_result_template_proved` and
+  `call_summary_result_template_unknown`. Derived counts: 170 compiler unit
+  tests, 166 UI cases, 52 run cases, 66 oracle cases, 38 trace cases, 161
+  prove cases, 32 wasm C exports.
+- **Canonical docs:** `docs/design.md` records exact return templates and the
+  tainted fallback boundary; `docs/forward-design.md` updates Epic 9 current
+  state and S4 staging; `docs/plan.md` adds the D167 milestone row and range;
+  `docs/handover.md` updates current state, suite version, proof-lite pitfalls,
+  next-slice wording, and counts block; `AGENTS.md` records the invariant/
+  status; `README.md` updates the decision range;
+  `crates/devtool/tests/devtool.rs` updates count expectations.
+- **Verification (measured 2026-12-27):** `cargo fmt --all -- --check`,
+  `git diff --check`, `snake-dev audit`, `snake-dev counts --check`,
+  `snake-dev refresh --check`, `cargo test --workspace`, and
+  `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).

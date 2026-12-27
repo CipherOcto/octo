@@ -1,0 +1,8 @@
+via_call: ensures `result == 1`: proved
+via_id: ensures `result == x`: proved
+via_nested: ensures `result == x + 2`: proved
+via_literal_list: ensures `result == 2`: proved
+via_list_alias: ensures `result == xs[0]`: proved
+via_struct: ensures `result == p.x`: proved
+via_enum: ensures `result == 0`: proved
+summary: 7 proved, 0 failed, 0 unknown

@@ -2,7 +2,9 @@ struct Point:
     x: Int
 
 def Point.op_add(self: ref Point, other: ref Point) -> Point:
-    return Point(self.x + other.x)
+    if self.x > other.x:
+        return Point(self.x)
+    return Point(other.x)
 
 def add_pair() -> Int:
     ensures result == 4

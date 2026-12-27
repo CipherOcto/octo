@@ -706,8 +706,14 @@ def main():
   models the call result as an arbitrary tainted value and
   assumes those proved `ensures` clauses at the call site with the callee's
   parameters mapped to the evaluated argument symbols and `result` mapped to
-  the fresh result symbol (D143); a counterexample depending on that result is
-  reported `unknown`, never `failed`. Return-`None` functions can also carry
+  the fresh result symbol (D143); a counterexample depending on an arbitrary
+  result is reported `unknown`, never `failed`. When every explicit return
+  path yields the same modelable expression over parameters/literals, that
+  return template is instantiated against the caller arguments (including
+  nested calls, identity scalars/structs/enums/lists, and literal/list-alias
+  results) as an exact untainted value, so genuine failures report `failed`
+  while branching or unmodeled returns keep the fresh tainted arbitrary result
+  (D167). Return-`None` functions can also carry
   summaries, and a function-call expression statement handled by a proved
   summary preserves the caller's symbolic state while assuming only proved
   `ensures` clauses that do not mention the discarded result; clauses

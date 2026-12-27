@@ -270,8 +270,9 @@ here.
 | Post-M4 | Proof-lite literal value-list arguments | D164 |
 | Post-M4 | Proof-lite constant-instantiated symbolic-index writes | D165 |
 | Post-M4 | Proof-lite enum parameter and field value transfer | D166 |
+| Post-M4 | Proof-lite pure return-expression templates | D167 |
 
-## Future goals — direction and roadmap (D106–D166)
+## Future goals — direction and roadmap (D106–D167)
 
 Current state and D106 guardrails are recorded in `docs/decisions.md` D106;
 the post-M4 direction review is D107; external surveys and LLVM backend

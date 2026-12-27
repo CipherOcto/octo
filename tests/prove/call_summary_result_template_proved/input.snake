@@ -1,0 +1,70 @@
+enum Maybe:
+    None
+    Some(Int)
+
+struct Point:
+    x: Int
+    y: Int
+
+def make_point() -> Point:
+    return Point(1, 2)
+
+def id_int(x: Int) -> Int:
+    return x
+
+def add_one(x: Int) -> Int:
+    return x + 1
+
+def id_list(xs: List[Int]) -> List[Int]:
+    return xs
+
+def id_point(p: Point) -> Point:
+    return p
+
+def id_maybe(w: Maybe) -> Maybe:
+    return w
+
+def via_call() -> Int:
+    ensures result == 1
+    p = make_point()
+    return p.x
+
+def via_id(x: Int) -> Int:
+    ensures result == x
+    return id_int(x)
+
+def via_nested(x: Int) -> Int:
+    ensures result == x + 2
+    return add_one(add_one(x))
+
+def via_literal_list() -> Int:
+    ensures result == 2
+    xs = [1, 2]
+    ys = id_list(xs)
+    return ys[1]
+
+def via_list_alias(xs: List[Int]) -> Int:
+    ensures result == xs[0]
+    ys = id_list(xs.clone())
+    return ys[0]
+
+def via_struct(p: Point) -> Int:
+    ensures result == p.x
+    q = id_point(p.clone())
+    return q.x
+
+def via_enum(w: Maybe) -> Int:
+    ensures result == 0
+    r = id_maybe(w.clone())
+    match w:
+        case Maybe.Some(v):
+            match r:
+                case Maybe.Some(u):
+                    return u - v
+                case Maybe.None:
+                    return 0
+        case Maybe.None:
+            return 0
+
+def main():
+    return

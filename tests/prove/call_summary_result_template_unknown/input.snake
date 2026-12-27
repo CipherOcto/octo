@@ -1,0 +1,11 @@
+def pick(x: Int) -> Int:
+    if x > 0:
+        return 1
+    return 2
+
+def wrong_pick(x: Int) -> Int:
+    ensures result == 1
+    return pick(x)
+
+def main():
+    return

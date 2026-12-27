@@ -911,7 +911,9 @@ and value/immutable-`ref`-parameter struct field/list-field resolution against
 symbolic or literal caller arguments (D163), and literal value-list argument
 elements/fields and container copies (D164), constant-instantiated
 symbolic-index list write transfer (D165), and enum parameter/field/list-element
-value transfer preserving caller discriminant and payload identity (D166). Recorded gaps
+value transfer preserving caller discriminant and payload identity (D166), and
+pure return-expression templates for uniform explicit returns including nested
+calls and identity/list-alias values (D167). Recorded gaps
 include unmodeled symbolic list places/writes (including conflicting symbolic
 keys and constant-plus-symbolic composition), deeper paths, other variable/zero
 divisors, unmapped string-origin effects/complex symbolic list
@@ -1097,7 +1099,10 @@ is optional and cannot hide diagnostics. Every new fragment rule needs:
   out-of-range constants, and negative constants unknown; D166 copies enum
   values from enum parameters, struct fields, and literal/symbolic list
   elements into caller enum positions while preserving caller discriminant
-  and payload identity, keeping enum-dependent branching effects unknown.
+  and payload identity, keeping enum-dependent branching effects unknown;
+  D167 captures uniform explicit return expressions as exact call-result
+  templates (constructors, identities, nested calls, literal/list aliases),
+  keeping branching/fallthrough/unmodeled returns as tainted arbitrary results.
   Loop-invariant and
   interface-backed/effectful summaries remain open. Exit: summary assumption fixtures,
   cyclic/unknown fallbacks, invariant base/step fixtures, docs updated,

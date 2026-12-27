@@ -1,12 +1,14 @@
-def fresh_str() -> Str:
-    return "?"
+def fresh_str(x: Int) -> Str:
+    if x > 0:
+        return "?"
+    return "!"
 
-def set_from_fresh(s: mut ref Str):
-    s = fresh_str()
+def set_from_fresh(s: mut ref Str, x: Int):
+    s = fresh_str(x)
 
-def after_fresh(s: Str) -> Bool:
+def after_fresh(s: Str, x: Int) -> Bool:
     ensures result == True
-    set_from_fresh(s)
+    set_from_fresh(s, x)
     return len(s) == len(s)
 
 def maybe_append(s: mut ref Str, c: Bool):

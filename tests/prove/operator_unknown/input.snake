@@ -2,7 +2,9 @@ struct Box:
     x: Int
 
 def Box.op_add(self: ref Box, other: ref Box) -> Box:
-    return Box(self.x + other.x)
+    if self.x > other.x:
+        return Box(self.x)
+    return Box(other.x)
 
 def add_unknown(a: Box, b: Box) -> Int:
     ensures result == a.x

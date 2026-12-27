@@ -1,16 +1,18 @@
 struct Bag:
     items: List[Int]
 
-def fresh_int() -> Int:
+def fresh_int(x: Int) -> Int:
+    if x > 0:
+        return x
     return 3
 
-def Bag.set_fresh(self: mut ref Bag):
-    self.items[0] = fresh_int()
+def Bag.set_fresh(self: mut ref Bag, x: Int):
+    self.items[0] = fresh_int(x)
 
-def after_set_fresh(b: Bag) -> Int:
+def after_set_fresh(b: Bag, x: Int) -> Int:
     ensures result == 3
     c = b.clone()
-    c.set_fresh()
+    c.set_fresh(x)
     return c.items[0]
 
 def main():

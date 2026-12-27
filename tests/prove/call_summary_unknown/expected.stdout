@@ -1,12 +1,12 @@
-no_contract: ensures `result >= 0`: unknown
-use_no_contract: ensures `result >= 0`: unknown
+no_contract: ensures `result >= 0`: failed
+use_no_contract: ensures `result >= 0`: failed
 ref_len: ensures `result >= 0`: proved
 use_ref_len: ensures `result >= 0`: proved
 partial_contract: ensures `result >= 0`: failed
 partial_contract: ensures `result == x + 1`: proved
-use_partial_unknown: ensures `result == 42`: unknown
+use_partial_unknown: ensures `result == 42`: failed
 id: ensures `result == x`: proved
-use_wrong: ensures `result == x + 1`: unknown
+use_wrong: ensures `result == x + 1`: failed
 recursive: ensures `result >= 0`: unknown
 use_recursive: ensures `result >= 0`: unknown
-summary: 4 proved, 1 failed, 6 unknown
+summary: 4 proved, 5 failed, 2 unknown

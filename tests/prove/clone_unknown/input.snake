@@ -1,9 +1,11 @@
-def make_list() -> List[Int]:
+def make_list(x: Int) -> List[Int]:
+    if x > 0:
+        return [x]
     return [1]
 
-def clone_call() -> Int:
+def clone_call(x: Int) -> Int:
     ensures result >= 0
-    xs = make_list()
+    xs = make_list(x)
     ys = xs.clone()
     return ys[0]
 
@@ -13,5 +15,5 @@ def clone_param_elem(xs: List[Str]) -> Bool:
     return ys[0] == "a"
 
 def main():
-    print(clone_call())
+    print(clone_call(1))
     print(clone_param_elem(["a"]))

@@ -1,0 +1,7 @@
+after_literal_list: ensures `result == 2`: proved
+after_literal_str: ensures `result == true`: proved
+after_literal_bool: ensures `result == false`: proved
+after_literal_point: ensures `result == 3`: proved
+after_literal_bag: ensures `result == 2`: proved
+after_literal_names: ensures `result == true`: proved
+summary: 6 proved, 0 failed, 0 unknown

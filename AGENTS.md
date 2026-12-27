@@ -446,7 +446,11 @@ the handover counts block.
   elements read/write locally and through summaries (D160), and template
   paths/origins rooted at mapped struct-field list bases substitute through the
   mapped caller path for same-field element copies and string-element copies
-  (D161).
+  (D161), and caller literal lists/structs resolve template path leaves,
+  container identities, and Bool/Str/Int path symbols through their literal
+  elements/fields including nested literal lists and string/Bool/struct
+  elements while preserving unchanged literal elements, keeping literal
+  symbolic-index writes and out-of-range literal element paths unknown (D162).
 - **No exceptions or unwinding.** Bugs, bounds failures, and failed contracts
   abort with a source-located message. No proof assistant, no dependent types,
   no verified backend, no self-hosting in the prototype.
@@ -456,7 +460,7 @@ the handover counts block.
   only after the language stabilizes.
 - **Generics, meta-programming, and acceleration status (D106, D107, D108,
   D109, D110, D111, D112, D113, D122, D123, D126, D127, D128, D129, D130,
-  D131, D132, D133, D134, D135, D136, D137, D138, D139, D140, D141, D142, D143, D144, D145, D146, D147, D148, D149, D150, D151, D152, D153, D154, D155, D156, D157, D158, D159, D160, D161):** built-in
+  D131, D132, D133, D134, D135, D136, D137, D138, D139, D140, D141, D142, D143, D144, D145, D146, D147, D148, D149, D150, D151, D152, D153, D154, D155, D156, D157, D158, D159, D160, D161, D162):** built-in
   `List[T]`/`Option[T]`/`Result[T, E]` generics, top-level generic functions
   and methods with monomorphization (D111/D122), explicit call-site type
   arguments (D123), user-declared generic structs/enums with concrete
@@ -480,8 +484,8 @@ the handover counts block.
   parameter-backed string length/origin effects (D155), and parameter-backed
   string container values (D156), list value-replacement effects (D157), and
   nested element write effects (D158), nested string effects (D159), and
-  struct-parameter field path symbols (D160), and derived struct-field path
-  substitution (D161) exist;
+  struct-parameter field path symbols (D160), derived struct-field path
+  substitution (D161), and literal-backed caller path resolution (D162) exist;
   traits/bounds and generic ABI/export signatures remain future work ordered
   after named
   modules/separate compilation (D107; named module/visibility/stable symbols

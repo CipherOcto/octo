@@ -34,5 +34,11 @@ def after_copy_text(n: Names) -> Bool:
     c.copy_text()
     return c.texts[0] == n.texts[1]
 
+def after_copy_literal() -> Int:
+    ensures result == 2
+    c = Bag([1, 2])
+    c.copy_elem()
+    return c.items[0]
+
 def main():
     return

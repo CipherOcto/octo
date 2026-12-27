@@ -1063,6 +1063,56 @@ fn collect_sym_vars(sym: &Sym, out: &mut BTreeSet<LinVar>) {
     }
 }
 
+/// Collect only Boolean-variable occurrences (`BF::Var`) so path
+/// substitution can target `bool_sub` instead of scalar `int_sub` (D162).
+fn collect_sym_bool_vars(sym: &Sym, out: &mut BTreeSet<LinVar>) {
+    match sym {
+        Sym::Bool(bf) => collect_bf_bool_vars(bf, out),
+        Sym::Int(_) => {}
+        Sym::Str(value) => {
+            let _ = value;
+        }
+        Sym::List(list) => {
+            if let Some(items) = &list.items {
+                for item in items.iter().flatten() {
+                    collect_sym_bool_vars(item, out);
+                }
+            }
+            for value in list.writes.values() {
+                collect_sym_bool_vars(value, out);
+            }
+            for value in list.symbolic_writes.values() {
+                collect_sym_bool_vars(value, out);
+            }
+        }
+        Sym::Struct(container) => {
+            for field in container.fields.iter().flatten() {
+                collect_sym_bool_vars(field, out);
+            }
+        }
+        Sym::Enum(value) => {
+            for field in value.fields.iter().flatten() {
+                collect_sym_bool_vars(field, out);
+            }
+        }
+    }
+}
+
+fn collect_bf_bool_vars(bf: &BF, out: &mut BTreeSet<LinVar>) {
+    match bf {
+        BF::Const(_) | BF::Le(_) => {}
+        BF::Var(id) => {
+            out.insert(*id);
+        }
+        BF::And(values) | BF::Or(values) => {
+            for value in values {
+                collect_bf_bool_vars(value, out);
+            }
+        }
+        BF::Not(inner) => collect_bf_bool_vars(inner, out),
+    }
+}
+
 /// Caller-visible effect of a summarized `mut ref` parameter (D148).
 #[derive(Clone, Debug, PartialEq)]
 enum MutRefEffect {
@@ -1627,9 +1677,28 @@ fn instantiate_template(
         }
     }
     collect_initial_scalar_maps(initial, caller, &mut int_sub, &mut bool_sub, &mut str_sub)?;
-    add_template_path_maps(template, &list_bases, &mut int_sub, &mut str_sub)?;
-    add_derived_path_maps(template, &mut int_sub, &mut str_sub)?;
-    instantiate_template_sym(template, initial, caller, &int_sub, &bool_sub, &str_sub)
+    let mut literal_bases = Vec::new();
+    collect_literal_list_bases(initial, caller, &mut literal_bases);
+    add_template_path_maps(
+        template,
+        &list_bases,
+        &mut int_sub,
+        &mut bool_sub,
+        &mut str_sub,
+    )?;
+    add_derived_path_maps(template, &mut int_sub, &mut bool_sub, &mut str_sub)?;
+    let mut sym_sub = BTreeMap::new();
+    add_literal_path_maps(
+        template,
+        &literal_bases,
+        &mut int_sub,
+        &mut bool_sub,
+        &mut str_sub,
+        &mut sym_sub,
+    )?;
+    instantiate_template_sym(
+        template, initial, caller, &int_sub, &bool_sub, &str_sub, &sym_sub,
+    )
 }
 
 /// Derive path substitutions for template symbols rooted at already-mapped
@@ -1640,10 +1709,13 @@ fn instantiate_template(
 fn add_derived_path_maps(
     template: &Sym,
     int_sub: &mut BTreeMap<LinVar, Lin>,
+    bool_sub: &mut BTreeMap<LinVar, BF>,
     str_sub: &mut BTreeMap<u64, StrOrigin>,
 ) -> Option<()> {
     let mut vars = BTreeSet::new();
     collect_sym_vars(template, &mut vars);
+    let mut bool_vars = BTreeSet::new();
+    collect_sym_bool_vars(template, &mut bool_vars);
     let int_bases: Vec<(LinVar, Lin)> = int_sub
         .iter()
         .filter(|(var, _)| **var & LENGTH_VAR_TAG != 0)
@@ -1651,7 +1723,7 @@ fn add_derived_path_maps(
         .collect();
     let mut int_additions = Vec::new();
     for var in &vars {
-        if int_sub.contains_key(var) {
+        if int_sub.contains_key(var) || bool_sub.contains_key(var) {
             continue;
         }
         let is_len = *var & LENGTH_VAR_TAG != 0;
@@ -1693,12 +1765,16 @@ fn add_derived_path_maps(
             let Some(path) = path_id(target_offset, &target_steps) else {
                 continue;
             };
-            let mapped = if is_len {
-                Lin::length_var(path)
+            if !is_len && bool_vars.contains(var) {
+                bool_sub.insert(*var, BF::Var(path));
             } else {
-                Lin::var(path)
-            };
-            int_additions.push((*var, mapped));
+                let mapped = if is_len {
+                    Lin::length_var(path)
+                } else {
+                    Lin::var(path)
+                };
+                int_additions.push((*var, mapped));
+            }
             break;
         }
     }
@@ -1818,6 +1894,7 @@ fn add_template_path_maps(
     template: &Sym,
     list_bases: &BTreeMap<u32, Lin>,
     int_sub: &mut BTreeMap<LinVar, Lin>,
+    bool_sub: &mut BTreeMap<LinVar, BF>,
     str_sub: &mut BTreeMap<u64, StrOrigin>,
 ) -> Option<()> {
     if list_bases.is_empty() {
@@ -1825,8 +1902,10 @@ fn add_template_path_maps(
     }
     let mut vars = BTreeSet::new();
     collect_sym_vars(template, &mut vars);
+    let mut bool_vars = BTreeSet::new();
+    collect_sym_bool_vars(template, &mut bool_vars);
     for var in vars {
-        if int_sub.contains_key(&var) {
+        if int_sub.contains_key(&var) || bool_sub.contains_key(&var) {
             continue;
         }
         let is_len = var & LENGTH_VAR_TAG != 0;
@@ -1842,16 +1921,32 @@ fn add_template_path_maps(
         let Some(caller_len) = list_bases.get(&base_param) else {
             continue;
         };
-        let mut current = list_param_elem_var(caller_len, base_index as usize)?;
-        for step in steps {
-            current = path_append(current, step)?;
-        }
-        let mapped = if is_len {
-            Lin::length_var(current)
-        } else {
-            Lin::var(current)
+        let Some(mut current) = list_param_elem_var(caller_len, base_index as usize) else {
+            continue;
         };
-        int_sub.insert(var, mapped);
+        let mut ok = true;
+        for step in steps {
+            match path_append(current, step) {
+                Some(next) => current = next,
+                None => {
+                    ok = false;
+                    break;
+                }
+            }
+        }
+        if !ok {
+            continue;
+        }
+        if !is_len && bool_vars.contains(&var) {
+            bool_sub.insert(var, BF::Var(current));
+        } else {
+            let mapped = if is_len {
+                Lin::length_var(current)
+            } else {
+                Lin::var(current)
+            };
+            int_sub.insert(var, mapped);
+        }
     }
     let mut atoms = BTreeSet::new();
     collect_sym_origin_atoms(template, &mut atoms);
@@ -1867,9 +1962,21 @@ fn add_template_path_maps(
         let Some(caller_len) = list_bases.get(&base_param) else {
             continue;
         };
-        let mut current = list_param_elem_var(caller_len, base_index as usize)?;
+        let Some(mut current) = list_param_elem_var(caller_len, base_index as usize) else {
+            continue;
+        };
+        let mut ok = true;
         for step in steps {
-            current = path_append(current, step)?;
+            match path_append(current, step) {
+                Some(next) => current = next,
+                None => {
+                    ok = false;
+                    break;
+                }
+            }
+        }
+        if !ok {
+            continue;
         }
         insert_str_origin(str_sub, atom, StrOrigin::Atom(current))?;
     }
@@ -2005,6 +2112,244 @@ fn collect_initial_scalar_maps(
     Some(())
 }
 
+/// A caller literal list paired with the callee-initial list path base it
+/// replaces (D162). Template path variables extending that base resolve into
+/// the literal's elements/fields.
+struct LiteralListBase {
+    kind: LiteralBaseKind,
+    value: Sym,
+}
+
+enum LiteralBaseKind {
+    /// Top-level list parameter: element indices occupy the offset's low
+    /// `LIST_INDEX_MAX` block, with remaining steps after that index.
+    ParamBlock { base: u32 },
+    /// Struct-field list path base: template paths extend `steps`.
+    Path { offset: u32, steps: Vec<PathStep> },
+}
+
+/// Collect callee-initial/caller list pairs where the caller list is a
+/// modeled literal, walking aligned struct fields (D162). Nested list fields
+/// inside structs are paired recursively; list elements are resolved on
+/// demand by [`resolve_literal_base`].
+fn collect_literal_list_bases(initial: &Sym, caller: &Sym, out: &mut Vec<LiteralListBase>) {
+    match (initial, caller) {
+        (Sym::Struct(ist), Sym::Struct(cst)) if ist.fields.len() == cst.fields.len() => {
+            for (initial_field, caller_field) in ist.fields.iter().zip(&cst.fields) {
+                if let (Some(initial_field), Some(caller_field)) = (initial_field, caller_field) {
+                    collect_literal_list_bases(initial_field, caller_field, out);
+                }
+            }
+        }
+        (Sym::List(ilist), Sym::List(clist)) => {
+            if clist.items.is_none() || clist.symbolic_havoc {
+                return;
+            }
+            let Some(var) = single_lin_var(&ilist.len) else {
+                return;
+            };
+            if var & LENGTH_VAR_TAG == 0 {
+                return;
+            }
+            let raw = var & !LENGTH_VAR_TAG;
+            let kind = if raw & PATH_VAR_TAG != 0 {
+                let Some((offset, steps)) = decode_path(raw) else {
+                    return;
+                };
+                LiteralBaseKind::Path { offset, steps }
+            } else {
+                let Some(param) = raw.checked_sub(LIST_LEN_BASE as LinVar) else {
+                    return;
+                };
+                let Ok(param) = u32::try_from(param) else {
+                    return;
+                };
+                if param >= LIST_PARAM_MAX {
+                    return;
+                }
+                let Some(base) = param.checked_mul(LIST_INDEX_MAX) else {
+                    return;
+                };
+                LiteralBaseKind::ParamBlock { base }
+            };
+            out.push(LiteralListBase {
+                kind,
+                value: caller.clone(),
+            });
+        }
+        _ => {}
+    }
+}
+
+/// Resolve a template path `(offset, steps)` against caller literal list
+/// bases, choosing the most specific matching base prefix (D162).
+fn resolve_literal_base(bases: &[LiteralListBase], offset: u32, steps: &[PathStep]) -> Option<Sym> {
+    let mut best: Option<(&LiteralListBase, Vec<PathStep>)> = None;
+    for base in bases {
+        match &base.kind {
+            LiteralBaseKind::ParamBlock { base: block } => {
+                let Some(element) = offset.checked_sub(*block) else {
+                    continue;
+                };
+                if element >= LIST_INDEX_MAX {
+                    continue;
+                }
+                let mut path = Vec::with_capacity(steps.len() + 1);
+                path.push(PathStep::Index(element));
+                path.extend_from_slice(steps);
+                // Top-level element paths are the most specific form.
+                if best.is_none() {
+                    best = Some((base, path));
+                }
+            }
+            LiteralBaseKind::Path {
+                offset: base_offset,
+                steps: base_steps,
+            } => {
+                if *base_offset != offset || steps.len() < base_steps.len() {
+                    continue;
+                }
+                if !steps.starts_with(base_steps) {
+                    continue;
+                }
+                let better = best.as_ref().is_none_or(|(current, _)| {
+                    matches!(current.kind, LiteralBaseKind::Path { .. })
+                        && base_steps.len()
+                            > match &current.kind {
+                                LiteralBaseKind::Path { steps, .. } => steps.len(),
+                                LiteralBaseKind::ParamBlock { .. } => 0,
+                            }
+                });
+                if better {
+                    best = Some((base, steps[base_steps.len()..].to_vec()));
+                }
+            }
+        }
+    }
+    let (base, path) = best?;
+    literal_path_value(&base.value, &path)
+}
+
+/// Walk constant field/index steps through a modeled literal caller value.
+fn literal_path_value(sym: &Sym, steps: &[PathStep]) -> Option<Sym> {
+    let Some((step, rest)) = steps.split_first() else {
+        return Some(sym.clone());
+    };
+    match step {
+        PathStep::Field(index) => {
+            let Sym::Struct(container) = sym else {
+                return None;
+            };
+            let index = usize::try_from(*index).ok()?;
+            let field = container.fields.get(index)?.clone()?;
+            literal_path_value(&field, rest)
+        }
+        PathStep::Index(index) => {
+            let Sym::List(list) = sym else {
+                return None;
+            };
+            if list.symbolic_havoc || !list.symbolic_writes.is_empty() {
+                return None;
+            }
+            let index = usize::try_from(*index).ok()?;
+            let item = if let Some(items) = &list.items {
+                items.get(index)?.clone()?
+            } else {
+                list.writes.get(&index)?.clone()
+            };
+            literal_path_value(&item, rest)
+        }
+    }
+}
+
+fn insert_sym_sub(sym_sub: &mut BTreeMap<LinVar, Sym>, raw: LinVar, sym: Sym) -> Option<()> {
+    if let Some(previous) = sym_sub.get(&raw)
+        && previous != &sym
+    {
+        return None;
+    }
+    sym_sub.insert(raw, sym);
+    Some(())
+}
+
+/// Substitute template path leaves and container identities that resolve
+/// through a caller literal list (D162), failing closed for unmodeled
+/// literal fields or conflicting mappings.
+fn add_literal_path_maps(
+    template: &Sym,
+    bases: &[LiteralListBase],
+    int_sub: &mut BTreeMap<LinVar, Lin>,
+    bool_sub: &mut BTreeMap<LinVar, BF>,
+    str_sub: &mut BTreeMap<u64, StrOrigin>,
+    sym_sub: &mut BTreeMap<LinVar, Sym>,
+) -> Option<()> {
+    if bases.is_empty() {
+        return Some(());
+    }
+    let mut vars = BTreeSet::new();
+    collect_sym_vars(template, &mut vars);
+    for var in vars {
+        if int_sub.contains_key(&var) || bool_sub.contains_key(&var) {
+            continue;
+        }
+        let is_len = var & LENGTH_VAR_TAG != 0;
+        let raw = var & !LENGTH_VAR_TAG;
+        if raw & PATH_VAR_TAG == 0 {
+            continue;
+        }
+        let Some((offset, steps)) = decode_path(raw) else {
+            continue;
+        };
+        let Some(sym) = resolve_literal_base(bases, offset, &steps) else {
+            continue;
+        };
+        match (&sym, is_len) {
+            (Sym::List(list), true) => {
+                int_sub.insert(var, list.len.clone());
+                insert_sym_sub(sym_sub, raw, sym)?;
+            }
+            (Sym::Str(value), true) => {
+                int_sub.insert(var, value.len.clone());
+                insert_sym_sub(sym_sub, raw, sym)?;
+            }
+            (Sym::Int(lin), false) => {
+                int_sub.insert(var, lin.clone());
+                insert_sym_sub(sym_sub, raw, sym)?;
+            }
+            (Sym::Bool(bf), false) => {
+                bool_sub.insert(var, bf.clone());
+                insert_sym_sub(sym_sub, raw, sym)?;
+            }
+            (Sym::Str(value), false) => {
+                let origin = str_origin(value)?;
+                insert_str_origin(str_sub, raw, origin)?;
+                insert_sym_sub(sym_sub, raw, sym)?;
+            }
+            (Sym::List(_) | Sym::Struct(_) | Sym::Enum(_), false) => {
+                insert_sym_sub(sym_sub, raw, sym)?;
+            }
+            _ => {}
+        }
+    }
+    let mut atoms = BTreeSet::new();
+    collect_sym_origin_atoms(template, &mut atoms);
+    for atom in atoms {
+        if str_sub.contains_key(&atom) || atom & PATH_VAR_TAG == 0 {
+            continue;
+        }
+        let Some((offset, steps)) = decode_path(atom) else {
+            continue;
+        };
+        let Some(Sym::Str(value)) = resolve_literal_base(bases, offset, &steps) else {
+            continue;
+        };
+        let origin = str_origin(&value)?;
+        insert_str_origin(str_sub, atom, origin)?;
+        insert_sym_sub(sym_sub, atom, Sym::Str(value))?;
+    }
+    Some(())
+}
+
 fn instantiate_template_sym(
     template: &Sym,
     initial: &Sym,
@@ -2012,6 +2357,7 @@ fn instantiate_template_sym(
     int_sub: &BTreeMap<LinVar, Lin>,
     bool_sub: &BTreeMap<LinVar, BF>,
     str_sub: &BTreeMap<u64, StrOrigin>,
+    sym_sub: &BTreeMap<LinVar, Sym>,
 ) -> Option<Sym> {
     if template == initial {
         return Some(caller.clone());
@@ -2031,7 +2377,7 @@ fn instantiate_template_sym(
                 match (tf, inf, cf) {
                     (None, _, _) => fields.push(None),
                     (Some(tf), Some(inf), Some(cf)) => fields.push(Some(instantiate_template_sym(
-                        tf, inf, cf, int_sub, bool_sub, str_sub,
+                        tf, inf, cf, int_sub, bool_sub, str_sub, sym_sub,
                     )?)),
                     _ => return None,
                 }
@@ -2046,7 +2392,9 @@ fn instantiate_template_sym(
             let mut fields = Vec::with_capacity(te.fields.len());
             for field in &te.fields {
                 fields.push(match field {
-                    Some(sym) => Some(instantiate_new_sym(sym, int_sub, bool_sub, str_sub)?),
+                    Some(sym) => Some(instantiate_new_sym(
+                        sym, int_sub, bool_sub, str_sub, sym_sub,
+                    )?),
                     None => None,
                 });
             }
@@ -2069,7 +2417,7 @@ fn instantiate_template_sym(
             )?))
         }
         Sym::List(list) => {
-            instantiate_list_template(list, initial, caller, int_sub, bool_sub, str_sub)
+            instantiate_list_template(list, initial, caller, int_sub, bool_sub, str_sub, sym_sub)
         }
     }
 }
@@ -2140,6 +2488,54 @@ fn str_val_from_origin(len: Lin, origin: StrOrigin) -> StrVal {
     }
 }
 
+fn literal_list_base<'a>(
+    list: &ListVal,
+    sym_sub: &'a BTreeMap<LinVar, Sym>,
+) -> Result<Option<&'a ListVal>, ()> {
+    let Some(var) = single_lin_var(&list.len) else {
+        return Ok(None);
+    };
+    if var & LENGTH_VAR_TAG == 0 {
+        return Ok(None);
+    }
+    let raw = var & !LENGTH_VAR_TAG;
+    if raw & PATH_VAR_TAG == 0 {
+        return Ok(None);
+    }
+    let Some(Sym::List(base)) = sym_sub.get(&raw) else {
+        return Ok(None);
+    };
+    if base.items.is_none() || base.symbolic_havoc || !base.symbolic_writes.is_empty() {
+        return Ok(None);
+    }
+    if list.symbolic_havoc || !list.symbolic_writes.is_empty() {
+        return Err(());
+    }
+    Ok(Some(base))
+}
+
+/// Apply a template list value whose path identity resolves to a literal
+/// caller list, preserving the caller's modeled literal elements (D162).
+fn instantiate_literal_list(
+    list: &ListVal,
+    int_sub: &BTreeMap<LinVar, Lin>,
+    bool_sub: &BTreeMap<LinVar, BF>,
+    str_sub: &BTreeMap<u64, StrOrigin>,
+    sym_sub: &BTreeMap<LinVar, Sym>,
+) -> Result<Option<Sym>, ()> {
+    let Some(base) = literal_list_base(list, sym_sub)? else {
+        return Ok(None);
+    };
+    let mut out = base.clone();
+    for (&index, value) in &list.writes {
+        let new_value = instantiate_new_sym(value, int_sub, bool_sub, str_sub, sym_sub).ok_or(())?;
+        let items = out.items.as_mut().ok_or(())?;
+        let slot = items.get_mut(index).ok_or(())?;
+        *slot = Some(new_value);
+    }
+    Ok(Some(Sym::List(out)))
+}
+
 fn instantiate_list_template(
     template: &ListVal,
     initial: &Sym,
@@ -2147,9 +2543,15 @@ fn instantiate_list_template(
     int_sub: &BTreeMap<LinVar, Lin>,
     bool_sub: &BTreeMap<LinVar, BF>,
     str_sub: &BTreeMap<u64, StrOrigin>,
+    sym_sub: &BTreeMap<LinVar, Sym>,
 ) -> Option<Sym> {
     if template.items.is_some() {
-        return instantiate_static_list(template, int_sub, bool_sub, str_sub);
+        return instantiate_static_list(template, int_sub, bool_sub, str_sub, sym_sub);
+    }
+    match instantiate_literal_list(template, int_sub, bool_sub, str_sub, sym_sub) {
+        Ok(Some(sym)) => return Some(sym),
+        Err(()) => return None,
+        Ok(None) => {}
     }
     let (Sym::List(ilist), Sym::List(clist)) = (initial, caller) else {
         return None;
@@ -2162,7 +2564,7 @@ fn instantiate_list_template(
         // (for example assigning another list parameter); instantiate the
         // replacement list as a fresh value instead of composing writes into
         // the caller's original list.
-        return instantiate_list_value(template, int_sub, bool_sub, str_sub);
+        return instantiate_list_value(template, int_sub, bool_sub, str_sub, sym_sub);
     }
     if !template.symbolic_writes.is_empty() {
         // D154: a single exact symbolic-index write transfers only onto a
@@ -2177,7 +2579,7 @@ fn instantiate_list_template(
             return None;
         }
         let index = instantiate_lin(template_index, int_sub)?;
-        let value = instantiate_new_sym(template_value, int_sub, bool_sub, str_sub)?;
+        let value = instantiate_new_sym(template_value, int_sub, bool_sub, str_sub, sym_sub)?;
         let mut out = clist.clone();
         if out.symbolic_writes.is_empty()
             || (out.symbolic_writes.len() == 1 && out.symbolic_writes.contains_key(&index))
@@ -2192,7 +2594,7 @@ fn instantiate_list_template(
     }
     let mut out = clist.clone();
     for (&index, value) in &template.writes {
-        let new_value = instantiate_new_sym(value, int_sub, bool_sub, str_sub)?;
+        let new_value = instantiate_new_sym(value, int_sub, bool_sub, str_sub, sym_sub)?;
         if let Some(items) = &mut out.items {
             let slot = items.get_mut(index)?;
             *slot = Some(new_value);
@@ -2208,25 +2610,31 @@ fn instantiate_list_value(
     int_sub: &BTreeMap<LinVar, Lin>,
     bool_sub: &BTreeMap<LinVar, BF>,
     str_sub: &BTreeMap<u64, StrOrigin>,
+    sym_sub: &BTreeMap<LinVar, Sym>,
 ) -> Option<Sym> {
     if list.symbolic_havoc {
         return None;
     }
     if list.items.is_some() {
-        return instantiate_static_list(list, int_sub, bool_sub, str_sub);
+        return instantiate_static_list(list, int_sub, bool_sub, str_sub, sym_sub);
+    }
+    match instantiate_literal_list(list, int_sub, bool_sub, str_sub, sym_sub) {
+        Ok(Some(sym)) => return Some(sym),
+        Err(()) => return None,
+        Ok(None) => {}
     }
     let len = instantiate_lin(&list.len, int_sub)?;
     let mut writes = BTreeMap::new();
     for (&index, value) in &list.writes {
         writes.insert(
             index,
-            instantiate_new_sym(value, int_sub, bool_sub, str_sub)?,
+            instantiate_new_sym(value, int_sub, bool_sub, str_sub, sym_sub)?,
         );
     }
     let mut symbolic_writes = BTreeMap::new();
     for (index, value) in &list.symbolic_writes {
         let index = instantiate_lin(index, int_sub)?;
-        let value = instantiate_new_sym(value, int_sub, bool_sub, str_sub)?;
+        let value = instantiate_new_sym(value, int_sub, bool_sub, str_sub, sym_sub)?;
         if symbolic_writes.insert(index, value).is_some() {
             return None;
         }
@@ -2246,6 +2654,7 @@ fn instantiate_static_list(
     int_sub: &BTreeMap<LinVar, Lin>,
     bool_sub: &BTreeMap<LinVar, BF>,
     str_sub: &BTreeMap<u64, StrOrigin>,
+    sym_sub: &BTreeMap<LinVar, Sym>,
 ) -> Option<Sym> {
     if !list.writes.is_empty() || !list.symbolic_writes.is_empty() || list.symbolic_havoc {
         return None;
@@ -2261,6 +2670,7 @@ fn instantiate_static_list(
             int_sub,
             bool_sub,
             str_sub,
+            sym_sub,
         )?));
     }
     Some(Sym::List(ListVal {
@@ -2278,6 +2688,7 @@ fn instantiate_new_sym(
     int_sub: &BTreeMap<LinVar, Lin>,
     bool_sub: &BTreeMap<LinVar, BF>,
     str_sub: &BTreeMap<u64, StrOrigin>,
+    sym_sub: &BTreeMap<LinVar, Sym>,
 ) -> Option<Sym> {
     match template {
         Sym::Int(lin) => Some(Sym::Int(instantiate_lin(lin, int_sub)?)),
@@ -2286,7 +2697,9 @@ fn instantiate_new_sym(
             let mut fields = Vec::with_capacity(ts.fields.len());
             for field in &ts.fields {
                 fields.push(match field {
-                    Some(sym) => Some(instantiate_new_sym(sym, int_sub, bool_sub, str_sub)?),
+                    Some(sym) => Some(instantiate_new_sym(
+                        sym, int_sub, bool_sub, str_sub, sym_sub,
+                    )?),
                     None => None,
                 });
             }
@@ -2300,7 +2713,9 @@ fn instantiate_new_sym(
             let mut fields = Vec::with_capacity(te.fields.len());
             for field in &te.fields {
                 fields.push(match field {
-                    Some(sym) => Some(instantiate_new_sym(sym, int_sub, bool_sub, str_sub)?),
+                    Some(sym) => Some(instantiate_new_sym(
+                        sym, int_sub, bool_sub, str_sub, sym_sub,
+                    )?),
                     None => None,
                 });
             }
@@ -2311,7 +2726,7 @@ fn instantiate_new_sym(
             }))
         }
         Sym::Str(value) => Some(Sym::Str(instantiate_str_value(value, int_sub, str_sub)?)),
-        Sym::List(list) => instantiate_list_value(list, int_sub, bool_sub, str_sub),
+        Sym::List(list) => instantiate_list_value(list, int_sub, bool_sub, str_sub, sym_sub),
     }
 }
 
@@ -2976,7 +3391,8 @@ fn read_place_path(
             let Sym::Struct(container) = sym else {
                 return None;
             };
-            let field = container.fields.get(*index)?.clone()?;
+            let index = usize::try_from(*index).ok()?;
+            let field = container.fields.get(index)?.clone()?;
             read_place_path(&field, rest, bounds, fresh)
         }
         PlaceStep::Index(index) => {
@@ -6387,19 +6803,18 @@ mod tests {
         let report = report_for(
             "struct Point:\n    x: Int\n\ndef set_nested(xs: mut ref List[List[Int]]):\n    xs[0][1] = 7\n\ndef after_nested(xs: List[List[Int]]) -> Int:\n    ensures result == 7\n    set_nested(xs)\n    return xs[0][1]\n\ndef set_deep(xs: mut ref List[List[List[Int]]]):\n    xs[0][1][2] = 9\n\ndef after_deep(xs: List[List[List[Int]]]) -> Int:\n    ensures result == 9\n    set_deep(xs)\n    return xs[0][1][2]\n\ndef set_point(xs: mut ref List[Point]):\n    xs[0].x = 5\n\ndef after_point(xs: List[Point]) -> Int:\n    ensures result == 5\n    set_point(xs)\n    return xs[0].x\n\ndef after_nested_literal() -> Int:\n    ensures result == 7\n    xs = [[1, 2]]\n    set_nested(xs)\n    return xs[0][1]\n\ndef main():\n    return\n",
         );
-        for function in ["after_nested", "after_deep", "after_point"] {
+        for function in [
+            "after_nested",
+            "after_deep",
+            "after_point",
+            "after_nested_literal",
+        ] {
             assert_eq!(
                 clause(&report, function).verdict,
                 Verdict::Proved,
                 "{function} should prove"
             );
         }
-        let clause = clause(&report, "after_nested_literal");
-        assert_eq!(clause.verdict, Verdict::Unknown);
-        assert_eq!(
-            clause.provenance.unknown_causes,
-            vec![UnknownCause::OutOfFragment]
-        );
     }
 
     #[test]
@@ -6407,19 +6822,17 @@ mod tests {
         let report = report_for(
             "struct Label:\n    text: Str\n\ndef copy_nested_str(xs: mut ref List[List[Str]]):\n    xs[0][1] = xs[0][0].clone()\n\ndef after_nested_str_copy(xs: List[List[Str]]) -> Bool:\n    ensures result == True\n    copy_nested_str(xs)\n    return xs[0][1] == xs[0][0]\n\ndef copy_label_str(xs: mut ref List[Label]):\n    xs[0].text = xs[1].text.clone()\n\ndef after_label_copy(xs: List[Label]) -> Bool:\n    ensures result == True\n    copy_label_str(xs)\n    return xs[0].text == xs[1].text\n\ndef after_nested_str_literal() -> Bool:\n    ensures result == True\n    xs = [[\"a\", \"b\"]]\n    copy_nested_str(xs)\n    return xs[0][1] == xs[0][0]\n\ndef main():\n    return\n",
         );
-        for function in ["after_nested_str_copy", "after_label_copy"] {
+        for function in [
+            "after_nested_str_copy",
+            "after_label_copy",
+            "after_nested_str_literal",
+        ] {
             assert_eq!(
                 clause(&report, function).verdict,
                 Verdict::Proved,
                 "{function} should prove"
             );
         }
-        let clause = clause(&report, "after_nested_str_literal");
-        assert_eq!(clause.verdict, Verdict::Unknown);
-        assert_eq!(
-            clause.provenance.unknown_causes,
-            vec![UnknownCause::OutOfFragment]
-        );
     }
 
     #[test]
@@ -6448,19 +6861,51 @@ mod tests {
         let report = report_for(
             "struct Bag:\n    items: List[Int]\n\nstruct Names:\n    texts: List[Str]\n\nstruct Outer:\n    bag: Bag\n\ndef Bag.copy_elem(self: mut ref Bag):\n    self.items[0] = self.items[1]\n\ndef after_copy_elem(b: Bag) -> Int:\n    ensures result == b.items[1]\n    c = b.clone()\n    c.copy_elem()\n    return c.items[0]\n\ndef after_copy_literal() -> Int:\n    ensures result == 2\n    c = Bag([1, 2])\n    c.copy_elem()\n    return c.items[0]\n\ndef Outer.copy_elem(self: mut ref Outer):\n    self.bag.items[0] = self.bag.items[1]\n\ndef after_nested_copy(o: Outer) -> Int:\n    ensures result == o.bag.items[1]\n    c = o\n    c.copy_elem()\n    return c.bag.items[0]\n\ndef Names.copy_text(self: mut ref Names):\n    self.texts[0] = self.texts[1].clone()\n\ndef after_copy_text(n: Names) -> Bool:\n    ensures result == True\n    c = n.clone()\n    c.copy_text()\n    return c.texts[0] == n.texts[1]\n\ndef main():\n    return\n",
         );
-        for function in ["after_copy_elem", "after_nested_copy", "after_copy_text"] {
+        for function in [
+            "after_copy_elem",
+            "after_nested_copy",
+            "after_copy_text",
+            "after_copy_literal",
+        ] {
             assert_eq!(
                 clause(&report, function).verdict,
                 Verdict::Proved,
                 "{function} should prove"
             );
         }
-        let clause = clause(&report, "after_copy_literal");
-        assert_eq!(clause.verdict, Verdict::Unknown);
-        assert_eq!(
-            clause.provenance.unknown_causes,
-            vec![UnknownCause::OutOfFragment]
+    }
+
+    #[test]
+    fn substitutes_literal_caller_paths() {
+        let report = report_for(
+            "struct Point:\n    x: Int\n    y: Int\n\nstruct Bag:\n    items: List[Int]\n\nstruct Names:\n    texts: List[Str]\n\ndef copy_elem(xs: mut ref List[Int]):\n    xs[0] = xs[1]\n\ndef after_literal_list() -> Int:\n    ensures result == 2\n    xs = [1, 2]\n    copy_elem(xs)\n    return xs[0]\n\ndef copy_text(xs: mut ref List[Str]):\n    xs[0] = xs[1].clone()\n\ndef after_literal_str() -> Bool:\n    ensures result == True\n    xs = [\"a\", \"b\"]\n    copy_text(xs)\n    return xs[0] == \"b\"\n\ndef copy_bools(xs: mut ref List[Bool]):\n    xs[0] = xs[1]\n\ndef after_literal_bool() -> Bool:\n    ensures result == False\n    xs = [True, False]\n    copy_bools(xs)\n    return xs[0]\n\ndef copy_point_xs(xs: mut ref List[Point]):\n    xs[0] = Point(xs[1].x, xs[1].y)\n\ndef after_literal_point() -> Int:\n    ensures result == 3\n    xs = [Point(1, 2), Point(3, 4)]\n    copy_point_xs(xs)\n    return xs[0].x\n\ndef Bag.copy_elem(self: mut ref Bag):\n    self.items[0] = self.items[1]\n\ndef after_literal_bag() -> Int:\n    ensures result == 2\n    c = Bag([1, 2])\n    c.copy_elem()\n    return c.items[0]\n\ndef Names.copy_text(self: mut ref Names):\n    self.texts[0] = self.texts[1].clone()\n\ndef after_literal_names() -> Bool:\n    ensures result == True\n    n = Names([\"a\", \"b\"])\n    n.copy_text()\n    return n.texts[0] == \"b\"\n\ndef set_at(xs: mut ref List[Int], i: Int):\n    xs[i] = 5\n\ndef after_literal_symbolic() -> Int:\n    ensures result == 5\n    xs = [1, 2]\n    set_at(xs, 0)\n    return xs[0]\n\ndef after_literal_out_of_range() -> Int:\n    ensures result == 0\n    xs = [1]\n    copy_elem(xs)\n    return xs[0]\n\ndef main():\n    return\n",
         );
+        for function in [
+            "after_literal_list",
+            "after_literal_str",
+            "after_literal_bool",
+            "after_literal_point",
+            "after_literal_bag",
+            "after_literal_names",
+        ] {
+            assert_eq!(
+                clause(&report, function).verdict,
+                Verdict::Proved,
+                "{function} should prove"
+            );
+        }
+        for function in ["after_literal_symbolic", "after_literal_out_of_range"] {
+            let clause = clause(&report, function);
+            assert_eq!(
+                clause.verdict,
+                Verdict::Unknown,
+                "{function} should stay unknown"
+            );
+            assert_eq!(
+                clause.provenance.unknown_causes,
+                vec![UnknownCause::OutOfFragment]
+            );
+        }
     }
 
     #[test]

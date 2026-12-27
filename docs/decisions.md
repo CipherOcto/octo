@@ -7692,3 +7692,55 @@ Solution implemented in the driver/compiler:
   `git diff --check`, `snake-dev audit`, `snake-dev counts --check`,
   `snake-dev refresh --check`, `cargo test --workspace`, and
   `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).
+
+## D162 — Proof-lite literal-backed caller paths — 2026-12-27 — accepted
+
+- **Slice scope:** Epic 9 S2/S4 continuation resolving summary-template path
+  symbols against caller literal lists and structs. Element/field copies and
+  reads whose callee template reads or copies a caller literal list element
+  now prove for `Int`, `Bool`, `Str`, struct, and nested-list literal elements,
+  including struct-field literal lists and nested literal callers. Literal
+  symbolic-index writes and out-of-range literal element paths stay `unknown`.
+  No CLI, report-format, language, runtime, or codegen change.
+- **Substitution and soundness:** `collect_literal_list_bases` pairs callee
+  parameter-list blocks or struct-field list path bases with caller lists that
+  have modeled literal items, walking aligned struct fields. `resolve_literal_base`
+  picks the most specific base prefix and walks constant index/field steps
+  through literal items/fields, failing closed for out-of-range indices,
+  symbolic havoc, symbolic writes, or unmodeled fields. `add_literal_path_maps`
+  records scalar/length/origin substitutions plus a `sym_sub` container
+  identity map; `instantiate_literal_list` applies constant template writes to
+  literal items while preserving unchanged literal elements (nested lists and
+  strings), and rejects template symbolic writes on literal bases. Boolean
+  `BF::Var` path symbols map into `bool_sub` in template/derived path mapping
+  so Bool element copy templates validate and instantiate, and unmappable list
+  path variables in `add_template_path_maps` are skipped individually while
+  downstream instantiation still fails closed for any unmapped variable.
+- **Implementation:** `crates/compiler/src/prove.rs` adds
+  `LiteralListBase`/`LiteralBaseKind`, `collect_literal_list_bases`,
+  `resolve_literal_base`, `literal_path_value`, `insert_sym_sub`,
+  `add_literal_path_maps`, `collect_sym_bool_vars`/`collect_bf_bool_vars`,
+  `literal_list_base`, and `instantiate_literal_list`; threads `sym_sub` and
+  `bool_sub` through template instantiation; adds unit test
+  `substitutes_literal_caller_paths`; moves literal-caller cases from unknown
+  to proved in `summarizes_mut_ref_nested_element_effects`,
+  `summarizes_mut_ref_nested_string_effects`, and
+  `substitutes_struct_field_paths`; adds prove fixtures
+  `call_summary_mut_ref_literal_proved` and `call_summary_mut_ref_literal_unknown`;
+  updates `call_summary_mut_ref_field_path_proved`/`_unknown`,
+  `call_summary_mut_ref_nested_proved`/`_unknown`, and
+  `call_summary_mut_ref_nested_string_proved`/`_unknown` so literal copies move
+  to proved and symbolic/out-of-range negatives stay unknown. Derived counts:
+  165 compiler unit tests, 166 UI cases, 52 run cases, 66 oracle cases, 38
+  trace cases, 151 prove cases, 32 wasm C exports.
+- **Canonical docs:** `docs/design.md` records literal-backed caller path
+  substitution and fallbacks; `docs/forward-design.md` updates Epic 9 current
+  state, gaps, and S2/S4 staging; `docs/plan.md` adds the D162 milestone row
+  and range; `docs/handover.md` updates current state, suite version,
+  proof-lite pitfalls, next-slice wording, and counts block; `AGENTS.md`
+  records the invariant/status; `README.md` updates the decision range;
+  `crates/devtool/tests/devtool.rs` updates count expectations.
+- **Verification (measured 2026-12-27):** `cargo fmt --all -- --check`,
+  `git diff --check`, `snake-dev audit`, `snake-dev counts --check`,
+  `snake-dev refresh --check`, `cargo test --workspace`, and
+  `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).

@@ -1,0 +1,3 @@
+after_literal_symbolic: ensures `result == 5`: unknown
+after_literal_out_of_range: ensures `result == 0`: unknown
+summary: 0 proved, 0 failed, 2 unknown

@@ -1,9 +1,9 @@
 def set_nested(xs: mut ref List[List[Int]]):
     xs[0][1] = 7
 
-def after_nested_literal() -> Int:
+def after_nested_out_of_range() -> Int:
     ensures result == 7
-    xs = [[1, 2]]
+    xs = [[1]]
     set_nested(xs)
     return xs[0][1]
 

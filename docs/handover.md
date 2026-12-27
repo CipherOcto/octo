@@ -51,8 +51,9 @@ calls (D152), parameter-backed list element-write effects (D153), and
 single symbolic-index list element-write effects (D154), parameter-backed
 string effect templates (D155), container string effect templates (D156), and
 list value-replacement effects (D157), nested element effects (D158), and
-nested string effects (D159), struct-parameter field path symbols (D160), and
-derived struct-field path substitution (D161).
+nested string effects (D159), struct-parameter field path symbols (D160),
+derived struct-field path substitution (D161), and literal-backed caller paths
+(D162).
 
 The canonical pipeline is:
 
@@ -66,7 +67,7 @@ source(s) + imports/prelude (+ extern "C" declarations / export "C" defs)
 typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
 ```
 
-Measured on the current host (2026-12-26, current D161 suite):
+Measured on the current host (2026-12-27, current D162 suite):
 `cargo test --workspace` passes, `cargo fmt --all -- --check` is clean,
 `snake-dev audit`, `counts --check`, and `refresh --check` are clean, and the
 Clang matrix is green on Clang 19.1.7, 20.1.8, and 23.1.9 (see
@@ -86,12 +87,12 @@ the block by hand. `snake-dev audit` fails when it is stale.
 <!-- snake-dev counts begin -->
 | fact | count |
 |---|---|
-| compiler unit tests | 164 |
+| compiler unit tests | 165 |
 | UI cases | 166 |
 | run cases | 52 |
 | oracle cases | 66 |
 | trace cases | 38 |
-| prove cases | 149 |
+| prove cases | 151 |
 | wasm C exports | 32 |
 <!-- snake-dev counts end -->
 
@@ -456,9 +457,12 @@ copies prove while literal-backed nested callers and unmapped bases remain
 struct-field list elements model locally and through summaries (including
 literal callers and nested struct fields); D161 derives template path/origin
 substitutions rooted at mapped struct-field list bases, so same-field element
-copies, nested field copies, and string-element copies prove while
-literal-backed struct callers and fresh-result element writes remain `unknown`.
-Do not guess inconsistent
+copies, nested field copies, and string-element copies prove; D162 resolves
+template path leaves, container identities, and Bool/Str/Int path symbols
+through caller literal lists/structs (including nested literal lists/structs
+and string/Bool/struct elements), preserving unchanged literal elements while
+keeping literal symbolic-index writes and out-of-range literal element paths
+`unknown`. Do not guess inconsistent
 effects, drop taint conservatism, or bypass initial-field
 pairing/static-literal checks for unsupported aggregates.
 - **Imports:** per-file modules with direct `pub` imports (D109; no module
@@ -698,13 +702,13 @@ pairing/static-literal checks for unsupported aggregates.
 
 ## Immediate next slice
 
-D161 is the latest recorded slice; no further implementation slice is active.
+D162 is the latest recorded slice; no further implementation slice is active.
 Choose the next slice from the forward roadmap in `docs/plan.md`, using the
 researched staging and acceptance criteria in `docs/forward-design.md` as
 design input (for example remaining proof-lite enum/discriminant, effectful
 expression-call, loop-invariant, or interface-backed summaries,
 tuples/destructuring in Epic 8 S3, or another gated epic), record a new
-decision (D162+) covering syntax/semantics,
+decision (D163+) covering syntax/semantics,
 tests, and measurements before implementation, then update the affected
 canonical documents and run the full gate. Keep deferred
 lists and per-decision rationale in `docs/plan.md` and `docs/decisions.md`; do

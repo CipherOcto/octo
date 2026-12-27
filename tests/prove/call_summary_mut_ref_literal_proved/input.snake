@@ -1,0 +1,66 @@
+struct Point:
+    x: Int
+    y: Int
+
+struct Bag:
+    items: List[Int]
+
+struct Names:
+    texts: List[Str]
+
+def copy_elem(xs: mut ref List[Int]):
+    xs[0] = xs[1]
+
+def after_literal_list() -> Int:
+    ensures result == 2
+    xs = [1, 2]
+    copy_elem(xs)
+    return xs[0]
+
+def copy_text(xs: mut ref List[Str]):
+    xs[0] = xs[1].clone()
+
+def after_literal_str() -> Bool:
+    ensures result == True
+    xs = ["a", "b"]
+    copy_text(xs)
+    return xs[0] == "b"
+
+def copy_bools(xs: mut ref List[Bool]):
+    xs[0] = xs[1]
+
+def after_literal_bool() -> Bool:
+    ensures result == False
+    xs = [True, False]
+    copy_bools(xs)
+    return xs[0]
+
+def copy_point_xs(xs: mut ref List[Point]):
+    xs[0] = Point(xs[1].x, xs[1].y)
+
+def after_literal_point() -> Int:
+    ensures result == 3
+    xs = [Point(1, 2), Point(3, 4)]
+    copy_point_xs(xs)
+    return xs[0].x
+
+def Bag.copy_elem(self: mut ref Bag):
+    self.items[0] = self.items[1]
+
+def after_literal_bag() -> Int:
+    ensures result == 2
+    c = Bag([1, 2])
+    c.copy_elem()
+    return c.items[0]
+
+def Names.copy_text(self: mut ref Names):
+    self.texts[0] = self.texts[1].clone()
+
+def after_literal_names() -> Bool:
+    ensures result == True
+    n = Names(["a", "b"])
+    n.copy_text()
+    return n.texts[0] == "b"
+
+def main():
+    return

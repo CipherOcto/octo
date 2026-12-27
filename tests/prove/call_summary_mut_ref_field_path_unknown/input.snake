@@ -1,13 +1,13 @@
 struct Bag:
     items: List[Int]
 
-def Bag.copy_elem(self: mut ref Bag):
-    self.items[0] = self.items[1]
+def Bag.set_at(self: mut ref Bag, i: Int):
+    self.items[i] = 5
 
-def after_copy_literal() -> Int:
-    ensures result == 2
+def after_set_at_literal() -> Int:
+    ensures result == 5
     c = Bag([1, 2])
-    c.copy_elem()
+    c.set_at(0)
     return c.items[0]
 
 def main():

@@ -1,4 +1,5 @@
 after_copy_elem: ensures `result == b.items[1]`: proved
 after_nested_copy: ensures `result == o.bag.items[1]`: proved
 after_copy_text: ensures `result == true`: proved
-summary: 3 proved, 0 failed, 0 unknown
+after_copy_literal: ensures `result == 2`: proved
+summary: 4 proved, 0 failed, 0 unknown

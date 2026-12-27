@@ -745,12 +745,16 @@ def main():
   struct-field list elements read/write locally and through summaries, and
   template paths/origins rooted at mapped struct-field list bases substitute
   through the mapped caller path (covering same-field element copies and
-  string-element copies), while constant-write plus symbolic composition,
-  symbolic writes onto literal callers or conflicting keys,
-  initial-element-dependent writes from unmapped bases, literal-backed nested
-  or struct-field callers, unmapped string-origin effects, branching/unknown
-  effects, and unmodeled return shapes or call arguments stay out of fragment
-  (D148/D149/D150/D151/D152/D153/D154/D155/D156/D157/D158/D159/D160/D161). Functions with unmodeled return shapes, unmodeled call arguments,
+  string-element copies), and caller literal lists (top-level parameters and
+  struct fields) resolve template path leaves, container identities, and
+  Bool/Str/Int path symbols through their literal elements/fields (including
+  nested literal lists/structs and string/Bool elements) while preserving
+  unchanged literal elements, while constant-write plus symbolic composition,
+  symbolic writes/reads onto literal callers or conflicting keys,
+  initial-element-dependent writes from unmapped bases, out-of-range literal
+  element paths, unmapped string-origin effects, branching/unknown effects,
+  and unmodeled return shapes or call arguments stay out of fragment
+  (D148/D149/D150/D151/D152/D153/D154/D155/D156/D157/D158/D159/D160/D161/D162). Functions with unmodeled return shapes, unmodeled call arguments,
   recursive/cyclic summary dependencies, and out-of-fragment calls stay out of
   fragment. Loops without invariants, unmodeled calls,
   non-linear multiplication, other variable or zero `/`/`%` divisors

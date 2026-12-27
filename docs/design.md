@@ -708,7 +708,11 @@ def main():
   Statement calls additionally feed caller `requires` assumptions and the
   current path into summary compatibility, so disjoint earlier caller writes
   compose with summarized `mut ref` effects while unconstrained possible
-  aliases stay conservative (D197).
+  aliases stay conservative (D197). Expression and operator calls evaluate
+  under the same caller context propagated through recursive expression
+  evaluation and statement expression sites, so disjoint writes also compose
+  for calls nested in assignments, conditions, loops, returns, and other
+  expressions while unconstrained aliases stay conservative (D198).
   Unmapped
   callee-internal leaf values
   in nested struct/list summary templates (such as unmodified sibling fields)

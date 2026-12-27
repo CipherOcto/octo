@@ -1,0 +1,6 @@
+expr_const: ensures `xs[0] == 6 and xs[i] == 5`: proved
+expr_sym: ensures `xs[i] == 6 and xs[j] == 5`: proved
+expr_nested: ensures `xs[0] == 6 and xs[i] == 5 and result == 1`: proved
+expr_maybe: ensures `xs[0] == 6 and xs[i] == 5`: unknown
+expr_wrong: ensures `xs[0] == 5`: failed
+summary: 3 proved, 1 failed, 1 unknown

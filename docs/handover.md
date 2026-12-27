@@ -77,7 +77,8 @@ template identity (D190), compatible aliasable symbolic writes (D191), and
 nested summary sibling-fact preservation (D192), and summary pairing-metadata
 propagation (D193), and compatible constant and symbolic list-write composition
 (D194), path-disjoint list write keys (D195), and path-disjoint summary write
-transfer (D196), and caller-context summary writes (D197).
+transfer (D196), caller-context summary writes (D197), and expression-call
+context propagation (D198).
 
 The canonical pipeline is:
 
@@ -91,7 +92,7 @@ source(s) + imports/prelude (+ extern "C" declarations / export "C" defs)
 typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
 ```
 
-Measured on the current host (2026-12-27, current D197 suite):
+Measured on the current host (2026-12-27, current D198 suite):
 `cargo test --workspace` passes, `cargo fmt --all -- --check` is clean,
 `snake-dev audit`, `counts --check`, and `refresh --check` are clean, and the
 Clang matrix is green on Clang 19.1.7, 20.1.8, and 23.1.9 (see
@@ -111,12 +112,12 @@ the block by hand. `snake-dev audit` fails when it is stale.
 <!-- snake-dev counts begin -->
 | fact | count |
 |---|---|
-| compiler unit tests | 198 |
+| compiler unit tests | 199 |
 | UI cases | 166 |
 | run cases | 52 |
 | oracle cases | 66 |
 | trace cases | 38 |
-| prove cases | 192 |
+| prove cases | 193 |
 | wasm C exports | 32 |
 <!-- snake-dev counts end -->
 
@@ -509,7 +510,10 @@ caller argument/statement bounds, so path-disjoint defined effects cross
 summary boundaries while satisfiable-alias effects stay unknown. D197 passes
 caller `requires` and statement path context into statement-call summary
 preparation so disjoint earlier caller writes compose with summarized `mut
-ref` effects while possible aliases stay unknown. D143/D144
+ref` effects while possible aliases stay unknown. D198 propagates caller
+`requires`/path context through recursive expression and operator call
+evaluation so disjoint writes also compose for calls nested in expressions
+while unconstrained aliases stay unknown. D143/D144
 compute call summaries for same-program functions with value,
 immutable `ref`, or `mut ref` parameters whose `ensures` clauses are proved in
 a monotone fixpoint; at value call sites the result is a fresh tainted
@@ -698,8 +702,9 @@ keys disjoint when key equality is infeasible, keeping aliasing-equal
 contexts unknown; D196 carries that context through callee-requires template
 validation and summary effect transfer while unmodeled clauses stay
 conservative; D197 additionally conjoins caller `requires` and statement path
-into statement-call compatibility context while leaving expression/operator
-calls conservative. Do not
+into statement-call compatibility context; D198 propagates that caller context
+through recursive expression/operator evaluation and statement expression
+sites. Do not
 guess inconsistent effects, drop taint conservatism for arbitrary results, or
 bypass initial-field pairing/static-literal checks for unsupported aggregates.
 - **Imports:** per-file modules with direct `pub` imports (D109; no module
@@ -939,13 +944,13 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
 
 ## Immediate next slice
 
-D197 is the latest recorded slice; no further implementation slice is active.
+D198 is the latest recorded slice; no further implementation slice is active.
 Choose the next slice from the forward roadmap in `docs/plan.md`, using the
 researched staging and acceptance criteria in `docs/forward-design.md` as
 design input (for example remaining proof-lite enum/discriminant,
 loop-invariant, symbolic-list-write, or interface-backed summaries,
 tuples/destructuring in Epic 8 S3, or another gated epic), record a new
-decision (D198+) covering syntax/semantics,
+decision (D199+) covering syntax/semantics,
 tests, and measurements before implementation, then update the affected
 canonical documents and run the full gate. Keep deferred
 lists and per-decision rationale in `docs/plan.md` and `docs/decisions.md`; do

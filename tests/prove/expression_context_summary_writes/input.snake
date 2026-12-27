@@ -1,0 +1,42 @@
+def set_at(xs: mut ref List[Int], i: Int) -> Int:
+    requires i >= 0 and i < len(xs)
+    xs[i] = 5
+    return 0
+
+def expr_const(xs: List[Int], i: Int) -> Int:
+    requires i >= 1 and i < len(xs)
+    ensures xs[0] == 6 and xs[i] == 5
+    xs[0] = 6
+    y = set_at(xs, i)
+    return y
+
+def expr_sym(xs: List[Int], i: Int, j: Int) -> Int:
+    requires i >= 0 and j >= 0 and i < j and j < len(xs)
+    ensures xs[i] == 6 and xs[j] == 5
+    xs[i] = 6
+    y = set_at(xs, j)
+    return y
+
+def expr_nested(xs: List[Int], i: Int) -> Int:
+    requires i >= 1 and i < len(xs)
+    ensures xs[0] == 6 and xs[i] == 5 and result == 1
+    xs[0] = 6
+    y = set_at(xs, i) + 1
+    return y
+
+def expr_maybe(xs: List[Int], i: Int) -> Int:
+    requires i >= 0 and i < len(xs)
+    ensures xs[0] == 6 and xs[i] == 5
+    xs[0] = 6
+    y = set_at(xs, i)
+    return y
+
+def expr_wrong(xs: List[Int], i: Int) -> Int:
+    requires i >= 1 and i < len(xs)
+    ensures xs[0] == 5
+    xs[0] = 6
+    y = set_at(xs, i)
+    return y
+
+def main():
+    return

@@ -9333,3 +9333,53 @@ Solution implemented in the driver/compiler:
   `git diff --check`, `snake-dev audit`, `snake-dev counts --check`,
   `snake-dev refresh --check`, `cargo test --workspace`, and
   `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).
+
+## D198 — Proof-lite expression-call context propagation — 2026-12-27 — accepted
+
+- **Slice scope:** Epic 9 S2/S4 continuation. D197 passed caller `requires` and
+  statement path context into statement-call summaries, but function and
+  operator calls evaluated inside expressions still prepared their summaries
+  with no caller context, so an assignment RHS or nested expression call could
+  not compose disjoint earlier caller writes with a summarized `mut ref`
+  effect. `eval_expr` now accepts an optional proof context and propagates it
+  through recursive expression evaluation, function-summary argument/result
+  calls, reverse operator calls, and short-circuit method calls; statement
+  expression sites supply `requires_assumptions` plus the current state path.
+  Caller constant-before-symbolic and symbolic-before-symbolic disjoint writes
+  prove through expression calls, while unconstrained possibly-aliasing writes
+  stay `unknown` and wrong postconditions remain `failed`. No CLI,
+  report-format, language, runtime, or codegen change.
+- **Semantics and soundness:** `eval_expr` threads `Option<&BF>` context to
+  nested subexpressions, `prepare_summary_call` argument evaluation, callee
+  clause evaluation, `ReverseCall`, and `ShortCircuitForwardCall`/
+  `ShortCircuitReverseCall` via `eval_short_circuit_method`. `place_chain`
+  and `eval_loop_cond` also accept and forward optional context for index and
+  loop-condition expressions. Statement paths, assignment/compound/swap/
+  parallel RHS evaluation, match scrutinees, return values, conditionals,
+  loops, assertions, invariants, and discarded expressions construct the
+  caller context (`requires_assumptions` conjoined with `state.path`), while
+  top-level requires/ensures analysis and template validation pass `None`.
+  Context facts remain assumptions on non-trapping proof paths only, matching
+  D196/D197. New fixture `expression_context_summary_writes` proves constant,
+  symbolic, and nested binary expression-call writes, fails a wrong
+  postcondition, and keeps an unconstrained possibly-aliasing caller write
+  `unknown`.
+- **Implementation:** `crates/compiler/src/prove.rs` adds the `eval_expr`
+  context parameter and propagation, extends `prepare_summary_call`,
+  `eval_short_circuit_method`, `place_chain`, and `eval_loop_cond` with
+  optional context, and passes caller context from statement expression sites.
+  Adds unit test `transfers_caller_context_through_expression_calls` and prove
+  fixture `expression_context_summary_writes` (3 proved, 1 failed, 1 unknown).
+  Derived counts: 199 compiler unit tests, 166 UI cases, 52 run cases, 66
+  oracle cases, 38 trace cases, 193 prove cases, 32 wasm C exports.
+- **Canonical docs:** `docs/design.md` records expression-call context
+  propagation; `docs/forward-design.md` updates Epic 9 current state and S2
+  staging; `docs/plan.md` adds the D198 milestone row and range;
+  `docs/handover.md` updates current state, suite version, proof-lite pitfalls,
+  next-slice wording, and counts block; `AGENTS.md` records the
+  invariant/status; `README.md` updates the decision range;
+  `crates/devtool/tests/devtool.rs` updates count expectations.
+- **Verification (measured 2026-12-27):** `cargo fmt --all -- --check`,
+  `git diff --check`, `snake-dev audit`, `snake-dev counts --check`,
+  `snake-dev refresh --check`, `cargo test --workspace`, and
+  `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).

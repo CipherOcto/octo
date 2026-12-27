@@ -954,8 +954,9 @@ summary transfers (D193), compatible constant/symbolic list-write
 composition for direct lists, reads, and summary transfers (D194), and
 proof-context-disjoint constant/symbolic write keys such as `i >= 1` or
 `i < j` (D195), and callee-requires-context template validation and
-path-disjoint summary write transfer (D196), and caller-context summary write
-composition for statement calls (D197).
+path-disjoint summary write transfer (D196), caller-context summary write
+composition for statement calls (D197), and caller-context propagation through
+expression and operator summary calls (D198).
 Recorded gaps
 include conflicting aliasable symbolic list keys, further symbolic-write
 composition, deeper paths, other variable/zero
@@ -1091,7 +1092,8 @@ is optional and cannot hide diagnostics. Every new fragment rule needs:
   context (requires, path, statement bounds); D196 validates and transfers
   path-disjoint summary templates under instantiated callee requires and
   caller bounds; D197 also conjoins caller `requires` and statement path
-  context into statement-call summary compatibility;
+  context into statement-call summary compatibility; D198 propagates that
+  caller context through recursive expression and operator call evaluation;
   D141 adds bounded
   symbolic list-index reads with non-trapping bounds, alias keys, and
   tainted-counterexample fallback; D142 adds exact symbolic list-element
@@ -1236,7 +1238,9 @@ is optional and cannot hide diagnostics. Every new fragment rule needs:
   cross `mut ref` summary boundaries while satisfiable-alias effects stay
   unknown; D197 passes caller `requires`/path context into statement-call
   summary preparation so disjoint caller writes compose with summarized
-  `mut ref` effects while unconstrained aliases stay unknown.
+  `mut ref` effects while unconstrained aliases stay unknown; D198 propagates
+  that context through expression and operator summary calls while unconstrained
+  aliases stay unknown.
   Loop-invariant and
   interface-backed/effectful summaries remain open. Exit: summary assumption fixtures,
   cyclic/unknown fallbacks, invariant base/step fixtures, docs updated,

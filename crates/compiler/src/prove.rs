@@ -1726,9 +1726,42 @@ fn eval_expr(
             origin: None,
         })),
         ExprKind::Clone { expr } => eval_expr(expr, env, bounds, fresh),
-        ExprKind::ReverseCall { .. }
-        | ExprKind::ShortCircuitReverseCall { .. }
-        | ExprKind::ShortCircuitForwardCall { .. } => None,
+        ExprKind::ReverseCall {
+            callee,
+            receiver,
+            operand,
+            ..
+        } => {
+            // D170: source order is left operand then receiver, while the
+            // callee receives `[receiver, operand]`.
+            let left = eval_expr(operand, env, bounds, fresh)?;
+            let right = eval_expr(receiver, env, bounds, fresh)?;
+            let summary = fresh.summaries.get(callee)?.clone();
+            let arg_syms = [right, left];
+            let arg_locals = [
+                match &receiver.kind {
+                    ExprKind::Local(local) => Some(*local as u32),
+                    _ => None,
+                },
+                match &operand.kind {
+                    ExprKind::Local(local) => Some(*local as u32),
+                    _ => None,
+                },
+            ];
+            let prepared = prepare_summary_call_with_args(
+                &summary,
+                &arg_syms,
+                &arg_locals,
+                bounds,
+                fresh,
+                true,
+            )?;
+            for (local, value) in prepared.updates {
+                env.insert(local, value);
+            }
+            prepared.result
+        }
+        ExprKind::ShortCircuitReverseCall { .. } | ExprKind::ShortCircuitForwardCall { .. } => None,
     }
 }
 
@@ -3066,6 +3099,31 @@ fn prepare_summary_call(
     for arg in args {
         arg_syms.push(eval_expr(arg, env, bounds, fresh)?);
     }
+    let arg_locals: Vec<Option<u32>> = args
+        .iter()
+        .map(|arg| match &arg.kind {
+            ExprKind::Local(local) => Some(*local as u32),
+            _ => None,
+        })
+        .collect();
+    prepare_summary_call_with_args(summary, &arg_syms, &arg_locals, bounds, fresh, want_result)
+}
+
+/// Call-summary evaluation over already-evaluated argument symbols (D170);
+/// `arg_locals` identifies caller locals for `mut ref` writeback. Reverse
+/// operator calls use this to evaluate the left operand before the receiver
+/// while still mapping callee parameters in receiver-first order.
+fn prepare_summary_call_with_args(
+    summary: &FunctionSummary,
+    arg_syms: &[Sym],
+    arg_locals: &[Option<u32>],
+    bounds: &mut Vec<BF>,
+    fresh: &mut Fresh,
+    want_result: bool,
+) -> Option<PreparedCall> {
+    if arg_syms.len() != summary.params.len() || arg_locals.len() != summary.params.len() {
+        return None;
+    }
     let args_tainted = arg_syms.iter().any(|sym| fresh.sym_tainted(sym));
     let mut pre_callee: BTreeMap<u32, Sym> = summary
         .params
@@ -3083,10 +3141,7 @@ fn prepare_summary_call(
         if matches!(effect, Some(MutRefEffect::Preserved)) {
             continue;
         }
-        let ExprKind::Local(local) = &args.get(arg_index)?.kind else {
-            return None;
-        };
-        let local = *local as u32;
+        let local = arg_locals.get(arg_index).copied().flatten()?;
         let value = match effect {
             Some(MutRefEffect::Template { template, initial }) => {
                 instantiate_template(template, initial, &caller, &mut pre_callee)
@@ -7423,6 +7478,35 @@ mod tests {
         );
         assert_eq!(
             wrong_pick.provenance.unknown_causes,
+            vec![UnknownCause::OutOfFragment]
+        );
+    }
+
+    #[test]
+    fn models_reverse_operator_calls_through_summaries() {
+        let report = report_for(
+            "struct Wrap:\n    v: Int\n\ndef Wrap.op_radd(self: Wrap, left: Int) -> Int:\n    return self.v + left\n\ndef Wrap.op_rmul(self: Wrap, left: Int) -> Int:\n    if left > 0:\n        return self.v * left\n    return 0\n\ndef add_reverse(w: Wrap) -> Int:\n    ensures result == w.v + 1\n    return 1 + w\n\ndef literal_reverse() -> Int:\n    ensures result == 2\n    return 1 + Wrap(1)\n\ndef wrong_reverse(w: Wrap) -> Int:\n    ensures result == w.v + 2\n    return 1 + w\n\ndef branching_reverse(w: Wrap) -> Int:\n    ensures result >= 0\n    return 2 * w\n\ndef main():\n    return\n",
+        );
+        for function in ["add_reverse", "literal_reverse"] {
+            assert_eq!(
+                clause(&report, function).verdict,
+                Verdict::Proved,
+                "{function} should prove"
+            );
+        }
+        assert_eq!(
+            clause(&report, "wrong_reverse").verdict,
+            Verdict::Failed,
+            "exact reverse call templates report genuine failures"
+        );
+        let branching = clause(&report, "branching_reverse");
+        assert_eq!(
+            branching.verdict,
+            Verdict::Unknown,
+            "branching reverse results stay unknown"
+        );
+        assert_eq!(
+            branching.provenance.unknown_causes,
             vec![UnknownCause::OutOfFragment]
         );
     }

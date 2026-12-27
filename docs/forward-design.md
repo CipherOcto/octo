@@ -919,7 +919,9 @@ independent of the mutated value while dependent clauses stay `unknown`
 (D168), and path-backed havocked list identities preserving constant-index
 reads/writes across loop and call-effect havoc while tainting elements read
 under tainted havoc bases and summary values derived from tainted arguments
-(D169). Recorded gaps
+(D169), and ordinary reverse operator call summaries preserving left-before-
+receiver evaluation order and receiver-first parameters while short-circuit
+operator forms stay out of fragment (D170). Recorded gaps
 include unmodeled symbolic list places/writes (including conflicting symbolic
 keys and constant-plus-symbolic composition), deeper paths, other variable/zero
 divisors, unmapped string-origin effects/complex symbolic list
@@ -1114,7 +1116,10 @@ is optional and cannot hide diagnostics. Every new fragment rule needs:
   `ensures` assumptions while proving tautologies and unaffected-local facts;
   D169 gives havocked lists deterministic path bases so constant-index
   element reads/writes survive loop and call havoc, with tainted element reads
-  and argument-derived summary taint preserving the unknown boundary.
+  and argument-derived summary taint preserving the unknown boundary; D170
+  evaluates ordinary reverse operator calls through summaries with
+  left-before-receiver evaluation order and receiver-first parameters, leaving
+  short-circuit operator forms out of fragment.
   Loop-invariant and
   interface-backed/effectful summaries remain open. Exit: summary assumption fixtures,
   cyclic/unknown fallbacks, invariant base/step fixtures, docs updated,

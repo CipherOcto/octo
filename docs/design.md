@@ -725,7 +725,11 @@ def main():
   parameter-list and struct-parameter offsets, so constant-index reads/writes
   survive loop and call-effect havoc; elements read from a tainted havoc base
   and summary effects/results derived from tainted arguments are tainted so
-  dependent counterexamples still report `unknown` (D169). Return-`None`
+  dependent counterexamples still report `unknown` (D169). Ordinary reverse
+  operator calls evaluate the left operand before the receiver while mapping
+  callee parameters in receiver-first order and reuse call-summary exact/
+  tainted results and `mut ref` effects; short-circuit reverse/forward
+  operator forms remain out of fragment (D170). Return-`None`
   functions can also carry
   summaries, and a function-call expression statement handled by a proved
   summary preserves the caller's symbolic state while assuming only proved
@@ -785,7 +789,7 @@ def main():
   element paths, unmapped string-origin effects, branching/unknown effects
   beyond the D168 tainted-havoc fallback, and unmodeled return shapes or call
   arguments stay out of fragment
-  (D148/D149/D150/D151/D152/D153/D154/D155/D156/D157/D158/D159/D160/D161/D162/D163/D164/D165/D166/D167/D168/D169). Functions with unmodeled return shapes, unmodeled call arguments,
+  (D148/D149/D150/D151/D152/D153/D154/D155/D156/D157/D158/D159/D160/D161/D162/D163/D164/D165/D166/D167/D168/D169/D170). Functions with unmodeled return shapes, unmodeled call arguments,
   recursive/cyclic summary dependencies, and out-of-fragment calls stay out of
   fragment. Loops without invariants, unmodeled calls,
   non-linear multiplication, other variable or zero `/`/`%` divisors

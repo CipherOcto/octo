@@ -1,0 +1,4 @@
+add_reverse: ensures `result == w.v + 1`: proved
+literal_reverse: ensures `result == 2`: proved
+side_reverse: ensures `result == w.v + 1`: proved
+summary: 3 proved, 0 failed, 0 unknown

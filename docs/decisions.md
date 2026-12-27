@@ -8048,3 +8048,43 @@ Solution implemented in the driver/compiler:
   `git diff --check`, `snake-dev audit`, `snake-dev counts --check`,
   `snake-dev refresh --check`, `cargo test --workspace`, and
   `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).
+
+## D170 — Proof-lite reverse operator call summaries — 2026-12-27 — accepted
+
+- **Slice scope:** Epic 9 S4 continuation for operator-overload expression
+  calls. Ordinary `ReverseCall` expressions (`left + user` desugared to
+  `user.op_radd(left)`) now evaluate through the same-program call summary
+  infrastructure as ordinary calls: the left operand is evaluated first, then
+  the receiver, while callee parameters receive `[receiver, operand]` in
+  declaration order. Exact return templates, tainted fallback results, and
+  `mut ref` effect writeback apply with reverse-call evaluation order; short
+  circuit `ShortCircuitReverseCall`/`ShortCircuitForwardCall` forms remain out
+  of fragment. No CLI, report-format, language, runtime, or codegen change.
+- **Semantics and soundness:** `prepare_summary_call` factors an inner
+  `prepare_summary_call_with_args` over pre-evaluated argument symbols and
+  optional caller locals. `eval_expr` for `ReverseCall` evaluates `operand`
+  then `receiver`, builds receiver-first argument symbols/locals, and invokes
+  the shared summary preparation/taint/effect logic. Missing summaries, missing
+  local targets for `mut ref` parameters, and short-circuit forms remain
+  `unknown`; exact templates report genuine `failed` clauses, branching
+  methods keep tainted arbitrary results (`unknown`), and tainted arguments
+  propagate taint into reverse-call results/effects.
+- **Implementation:** `crates/compiler/src/prove.rs` extracts
+  `prepare_summary_call_with_args`, adds the `ExprKind::ReverseCall` summary
+  evaluation path, adds unit test
+  `models_reverse_operator_calls_through_summaries`, repurposes prove fixture
+  `reverse_unknown` to a branching reverse method (still unknown), and adds
+  `reverse_operator_proved` (parameter, literal, and pre-evaluated variable
+  reverse calls). Derived counts: 171 compiler unit tests, 166 UI cases, 52 run
+  cases, 66 oracle cases, 38 trace cases, 164 prove cases, 32 wasm C exports.
+- **Canonical docs:** `docs/design.md` records reverse-call summary evaluation
+  and short-circuit exclusion; `docs/forward-design.md` updates Epic 9 current
+  state and S4 staging; `docs/plan.md` adds the D170 milestone row and range;
+  `docs/handover.md` updates current state, suite version, proof-lite pitfalls,
+  next-slice wording, and counts block; `AGENTS.md` records the invariant/
+  status; `README.md` updates the decision range;
+  `crates/devtool/tests/devtool.rs` updates count expectations.
+- **Verification (measured 2026-12-27):** `cargo fmt --all -- --check`,
+  `git diff --check`, `snake-dev audit`, `snake-dev counts --check`,
+  `snake-dev refresh --check`, `cargo test --workspace`, and
+  `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).

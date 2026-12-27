@@ -3858,6 +3858,16 @@ impl<'a> FnCtx<'a> {
         let mut covered = vec![false; variants.len()];
         let mut lowered_arms = Vec::new();
         for arm in arms {
+            if let Some(guard) = &arm.guard {
+                self.diags.push(
+                    Diagnostic::new(
+                        Code::Type,
+                        guard.span(),
+                        "match guards are only supported for tuple matches",
+                    )
+                    .with_hint("remove the guard or match a tuple value"),
+                );
+            }
             let pattern = &arm.pattern;
             let (qualifier, name, name_span, bindings) = match pattern {
                 ast::Pattern::Variant {
@@ -4176,11 +4186,24 @@ impl<'a> FnCtx<'a> {
             });
         }
         if patterns_ok && !plans.is_empty() {
-            let rows: Vec<Vec<Pat>> = plans.iter().map(|plan| vec![plan.pat.clone()]).collect();
+            // Guarded arms do not cover their pattern space for later-arm
+            // reachability or whole-match exhaustiveness (D217).
+            let coverage_rows: Vec<Vec<Pat>> = arms
+                .iter()
+                .zip(plans.iter())
+                .filter(|(arm, _)| arm.guard.is_none())
+                .map(|(_, plan)| vec![plan.pat.clone()])
+                .collect();
             for (index, arm) in arms.iter().enumerate() {
+                let prior_rows: Vec<Vec<Pat>> = arms[..index]
+                    .iter()
+                    .zip(plans[..index].iter())
+                    .filter(|(arm, _)| arm.guard.is_none())
+                    .map(|(_, plan)| vec![plan.pat.clone()])
+                    .collect();
                 if !tuple_match_useful(
-                    &rows[..index],
-                    &rows[index],
+                    &prior_rows,
+                    std::slice::from_ref(&plans[index].pat),
                     std::slice::from_ref(&scrutinee_ty),
                 ) {
                     self.diags.push(
@@ -4189,7 +4212,11 @@ impl<'a> FnCtx<'a> {
                     );
                 }
             }
-            if tuple_match_useful(&rows, &[Pat::Wild], std::slice::from_ref(&scrutinee_ty)) {
+            if tuple_match_useful(
+                &coverage_rows,
+                &[Pat::Wild],
+                std::slice::from_ref(&scrutinee_ty),
+            ) {
                 self.diags.push(
                     Diagnostic::new(Code::Match, span, "non-exhaustive match: missing pattern")
                         .with_hint("cover every tuple element case or add a `case _:` arm"),
@@ -4213,6 +4240,66 @@ impl<'a> FnCtx<'a> {
         };
         let mut lowered_arms = Vec::with_capacity(arms.len());
         for (arm, plan) in arms.iter().zip(plans.iter()) {
+            let guard_parts = if arm.guard.is_some() {
+                self.push_scope();
+                let src = self.declare(
+                    "__guard_src",
+                    scrutinee_ty.clone(),
+                    arm.span,
+                    LocalKind::Local,
+                    true,
+                );
+                let mut guard_targets = Vec::with_capacity(plan.targets.len());
+                for target in &plan.targets {
+                    let local = match &target.binding {
+                        None => None,
+                        Some((name, binding_span, duplicate)) => Some(self.declare(
+                            name,
+                            target.ty.clone(),
+                            *binding_span,
+                            LocalKind::Local,
+                            *duplicate,
+                        )),
+                    };
+                    guard_targets.push(hir::DestructureTarget {
+                        path: target.path.clone(),
+                        local,
+                    });
+                }
+                let guard_ast = arm.guard.as_ref().expect("guarded arm");
+                let cond = match self.resolve_expr(guard_ast, Some(&Ty::Bool)) {
+                    Some(expr) if expr.ty == Ty::Bool => expr,
+                    Some(expr) => {
+                        self.diags.push(
+                            Diagnostic::new(
+                                Code::Type,
+                                expr.span,
+                                format!("match guard requires Bool, found `{}`", expr.ty.display()),
+                            )
+                            .with_hint("match guards are boolean expressions"),
+                        );
+                        hir::Expr {
+                            kind: hir::ExprKind::Bool(false),
+                            ty: Ty::Bool,
+                            span: expr.span,
+                        }
+                    }
+                    None => hir::Expr {
+                        kind: hir::ExprKind::Bool(false),
+                        ty: Ty::Bool,
+                        span: guard_ast.span(),
+                    },
+                };
+                let locals = self.pop_scope();
+                Some(TupleGuardParts {
+                    locals,
+                    src,
+                    targets: guard_targets,
+                    cond,
+                })
+            } else {
+                None
+            };
             self.push_scope();
             let mut targets = Vec::with_capacity(plan.targets.len());
             for target in &plan.targets {
@@ -4235,7 +4322,7 @@ impl<'a> FnCtx<'a> {
                 value: hidden_expr.clone(),
                 targets,
             };
-            let mut guards = Vec::with_capacity(plan.tests.len());
+            let mut tests = Vec::with_capacity(plan.tests.len());
             for test in &plan.tests {
                 let lhs =
                     tuple_match_field_expr(&hidden_expr, &scrutinee_ty, &test.path, test.span);
@@ -4256,7 +4343,7 @@ impl<'a> FnCtx<'a> {
                         span: test.span,
                     },
                 };
-                guards.push(hir::Expr {
+                tests.push(hir::Expr {
                     kind: hir::ExprKind::Binary {
                         op: BinOp::Eq,
                         lhs: Box::new(lhs),
@@ -4275,7 +4362,11 @@ impl<'a> FnCtx<'a> {
                     body,
                 },
             ];
-            lowered_arms.push((guards, then_body));
+            lowered_arms.push(LoweredTupleArm {
+                tests,
+                then_body,
+                guard: guard_parts,
+            });
         }
         let hidden_locals = self.pop_scope();
         let assign = hir::Stmt::Assign {
@@ -4283,33 +4374,68 @@ impl<'a> FnCtx<'a> {
             expr: scrutinee,
             span,
         };
-        // Build the arm test chain backwards. The final arm becomes the
-        // unconditional `else` because exhaustiveness was checked over the
-        // matrix above; earlier irrefutable arms stop the chain.
+        // Build the arm test chain backwards. The final unguarded arm becomes
+        // the unconditional `else` because exhaustiveness was checked over the
+        // unguarded matrix above; earlier irrefutable arms stop the chain.
         let mut chain: Vec<hir::Stmt> = Vec::new();
         let total = lowered_arms.len();
-        for (index, (guards, then_body)) in lowered_arms.into_iter().enumerate().rev() {
+        for (index, arm) in lowered_arms.into_iter().enumerate().rev() {
             let is_last = index + 1 == total;
-            if is_last || guards.is_empty() {
-                chain = then_body;
-            } else {
-                let mut guard_iter = guards.into_iter();
-                let mut cond = guard_iter.next().expect("guarded arm has a test");
-                for rhs in guard_iter {
-                    cond = hir::Expr {
+            let tests = combine_tuple_match_tests(arm.tests, span);
+            if let Some(guard_parts) = arm.guard {
+                let cond = match tests {
+                    Some(tests) => hir::Expr {
                         kind: hir::ExprKind::Binary {
                             op: BinOp::And,
-                            lhs: Box::new(cond),
-                            rhs: Box::new(rhs),
+                            lhs: Box::new(tests),
+                            rhs: Box::new(guard_parts.cond),
                         },
                         ty: Ty::Bool,
                         span,
-                    };
-                }
+                    },
+                    None => guard_parts.cond,
+                };
+                let clone = hir::Expr {
+                    kind: hir::ExprKind::Clone {
+                        expr: Box::new(hidden_expr.clone()),
+                    },
+                    ty: scrutinee_ty.clone(),
+                    span,
+                };
+                let assign_src = hir::Stmt::Assign {
+                    local: guard_parts.src,
+                    expr: clone,
+                    span,
+                };
+                let destructure = hir::Stmt::Destructure {
+                    value: hir::Expr {
+                        kind: hir::ExprKind::Local(guard_parts.src),
+                        ty: scrutinee_ty.clone(),
+                        span,
+                    },
+                    targets: guard_parts.targets,
+                };
+                let else_body = if chain.is_empty() { None } else { Some(chain) };
+                let guarded = hir::Stmt::Block {
+                    locals: guard_parts.locals,
+                    body: vec![
+                        assign_src,
+                        destructure,
+                        hir::Stmt::If {
+                            cond,
+                            then_body: arm.then_body,
+                            else_body,
+                        },
+                    ],
+                };
+                chain = vec![guarded];
+            } else if is_last || tests.is_none() {
+                chain = arm.then_body;
+            } else {
                 chain = vec![hir::Stmt::If {
-                    cond,
-                    then_body,
-                    else_body: Some(chain),
+                    cond: tests.expect("refutable unguarded arm"),
+                    then_body: arm.then_body,
+                    else_body: if chain.is_empty() { None } else { Some(chain) },
                 }];
             }
         }
@@ -10950,6 +11076,33 @@ struct TupleMatchArmPlan {
     tests: Vec<TupleMatchTest>,
 }
 
+struct TupleGuardParts {
+    locals: Vec<LocalId>,
+    src: LocalId,
+    targets: Vec<hir::DestructureTarget>,
+    cond: hir::Expr,
+}
+
+struct LoweredTupleArm {
+    tests: Vec<hir::Expr>,
+    then_body: Vec<hir::Stmt>,
+    guard: Option<TupleGuardParts>,
+}
+
+fn combine_tuple_match_tests(tests: Vec<hir::Expr>, span: Span) -> Option<hir::Expr> {
+    let mut iter = tests.into_iter();
+    let first = iter.next()?;
+    Some(iter.fold(first, |lhs, rhs| hir::Expr {
+        kind: hir::ExprKind::Binary {
+            op: BinOp::And,
+            lhs: Box::new(lhs),
+            rhs: Box::new(rhs),
+        },
+        ty: Ty::Bool,
+        span,
+    }))
+}
+
 fn tuple_match_field_expr(base: &hir::Expr, ty: &Ty, path: &[usize], span: Span) -> hir::Expr {
     let mut current = base.clone();
     let mut current_ty = ty.clone();
@@ -14992,6 +15145,72 @@ def secret() -> Int:
                 "def f(p: (Int, Int)) -> Int:\n    match p:\n        case (x, x):\n            return x\n\ndef main():\n    return\n",
                 Code::Name,
                 "duplicate pattern binding `x`",
+            ),
+        ];
+        for (source, code, message) in cases {
+            let diags = resolve_str(source).unwrap_err();
+            assert!(
+                diags
+                    .iter()
+                    .any(|diag| diag.code == code && diag.message.contains(message)),
+                "missing {code:?} containing `{message}` in {diags:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn resolves_tuple_match_guards_and_diagnostics() {
+        let source = r#"def classify(p: (Int, Str)) -> Int:
+    requires p.0 >= 0
+    ensures result >= 0
+    match p:
+        case (0, s) if s == "zero":
+            return 10
+        case (0, s):
+            return 20
+        case (x, s) if x > 5:
+            return x
+        case (x, _):
+            return x
+
+def main():
+    print(classify((0, "zero")))
+"#;
+        let hir = resolve_str(source).unwrap();
+        let classify = hir
+            .functions
+            .iter()
+            .find(|function| function.name == "classify")
+            .unwrap();
+        assert!(
+            classify
+                .locals
+                .iter()
+                .any(|local| local.hidden && local.name == "__guard_src")
+        );
+        assert!(
+            !format!("{:?}", classify.body).contains("Stmt::Match"),
+            "guarded tuple match lowers to If/Clone/Destructure"
+        );
+
+        let later_reachable = "def f(p: (Int, Int)) -> Int:\n    match p:\n        case (x, y) if x > 0:\n            return x\n        case (x, y):\n            return y\n\ndef main():\n    print(f((1, 2)))\n";
+        resolve_str(later_reachable).expect("guarded arm does not cover later arms");
+
+        let cases: [(&str, Code, &str); 3] = [
+            (
+                "def f(e: Option[Int]) -> Int:\n    match e:\n        case Some(v) if v > 0:\n            return v\n        case Some(v):\n            return 0\n        case None:\n            return 0\n\ndef main():\n    print(f(Some(1)))\n",
+                Code::Type,
+                "match guards are only supported for tuple matches",
+            ),
+            (
+                "def f(p: (Int, Int)) -> Int:\n    match p:\n        case (x, y) if x:\n            return x\n        case (x, y):\n            return y\n\ndef main():\n    print(f((1, 2)))\n",
+                Code::Type,
+                "match guard requires Bool, found `Int`",
+            ),
+            (
+                "def f(p: (Int, Int)):\n    match p:\n        case (x, y) if x > 0:\n            print(x)\n\ndef main():\n    f((1, 2))\n",
+                Code::Match,
+                "non-exhaustive match: missing pattern",
             ),
         ];
         for (source, code, message) in cases {

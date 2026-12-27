@@ -1359,9 +1359,16 @@ impl<'a> Parser<'a> {
                 .expect_kind(TokenKind::Case, "`case`")
                 .map_err(|d| d.with_hint("each arm starts with `case Pattern:`"))?;
             let pattern = self.parse_pattern()?;
+            let guard = if self.at(&TokenKind::If) {
+                self.bump();
+                Some(self.parse_expr()?)
+            } else {
+                None
+            };
             let body = self.parse_block()?;
             arms.push(MatchArm {
                 pattern,
+                guard,
                 body,
                 span: arm_span,
             });
@@ -2539,6 +2546,21 @@ mod tests {
                 .unwrap_err();
         assert_eq!(err.code, Code::Syntax);
         assert!(err.message.contains("at least two elements"));
+    }
+
+    #[test]
+    fn parses_tuple_match_guards() {
+        let program = parse_str(
+            "def main():\n    p = (1, 2)\n    match p:\n        case (x, y) if x < y:\n            print(1)\n        case (x, y):\n            print(y)\n",
+        )
+        .unwrap();
+        let Stmt::Match { arms, .. } = &program.functions[0].body[1] else {
+            panic!("expected match statement");
+        };
+        assert_eq!(arms.len(), 2);
+        let guard = arms[0].guard.as_ref().expect("first arm has guard");
+        assert!(matches!(guard, Expr::Binary { .. }));
+        assert!(arms[1].guard.is_none());
     }
 
     #[test]

@@ -290,6 +290,8 @@ pub enum Stmt {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MatchArm {
     pub pattern: Pattern,
+    /// Optional tuple-match guard `if expr` (D217).
+    pub guard: Option<Expr>,
     pub body: Vec<Stmt>,
     pub span: Span,
 }

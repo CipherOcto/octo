@@ -1,0 +1,20 @@
+def classify(p: (Int, Int)) -> Int:
+    requires p.0 >= 0 and p.1 >= 0
+    ensures result >= 0
+    match p:
+        case (x, y) if x > y:
+            return x
+        case (x, y):
+            return y
+
+def fallback(p: (Int, Str)) -> Int:
+    requires p.0 == 0 and p.1 == "a"
+    ensures result == 1
+    match p:
+        case (0, s) if s == "a":
+            return 1
+        case (_, _):
+            return 0
+
+def main():
+    return

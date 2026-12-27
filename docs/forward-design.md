@@ -734,7 +734,8 @@ D204), parenthesized irrefutable tuple destructuring statements
 literal, binding, and nested tuple patterns plus matrix
 reachability/exhaustiveness diagnostics (D207), and structural tuple
 equality/inequality over recursively equality-comparable elements (D211),
-and lexicographic tuple ordering over tuples of `Int` (D212) exist;
+lexicographic tuple ordering over tuples of `Int` (D212), and guarded tuple
+match arms (D217) exist;
 custom indexing read and simple variable-target assignment methods
 (`op_index_get`/`op_index_set`) exist (D128), while custom-index projections,
 `.clone()`, and compound/swap/parallel targets remain rejected;
@@ -816,10 +817,15 @@ comparisons with both tuple operands evaluated once. D212 adds lexicographic
 of `Int`, using the same single-evaluation field/comparison lowering. D213
 adds irrefutable tuple patterns in enum/Option/Result variant fields (for
 example `case Pair.P((a, b)):`), lowered through hidden field locals and
-arm-prefix `Destructure` statements. Tuple function parameter patterns/`let`
-syntax, enum patterns nested inside tuple patterns, or-patterns, guards, and
-reference patterns/`ref` bindings remain deferred unless their scoping,
-borrow-check, and non-escaping semantics are specified.
+arm-prefix `Destructure` statements. D217 adds guarded tuple arms
+(`case Pattern if expr:`): guard expressions resolve with pattern bindings in
+scope, guard bindings are evaluated from a cloned scrutinee so failed guards
+fall through without consuming affine values, guarded arms do not cover
+patterns for reachability/exhaustiveness, and non-Bool or enum guards are
+rejected. Tuple function parameter patterns/`let` syntax, enum patterns
+nested inside tuple patterns, or-patterns, reference patterns/`ref` bindings,
+and enum match guards remain deferred unless their scoping, borrow-check, and
+non-escaping semantics are specified.
 
 **Custom indexing.** Model indexing as explicit desugaring through ordinary
 methods, not a new place form first. For reads, `x[i]` may desugar to a
@@ -894,11 +900,13 @@ interpreter parity, and proof updates.
   tuple `==`/`!=` over recursively equality-comparable elements, and D212 adds
   lexicographic tuple ordering over integer tuples; D213 adds tuple patterns
   in enum/Option/Result variant fields through hidden field locals and
-  arm-prefix `Destructure` lowering. Exit: parser disambiguation fixtures
-  covering D042/D043 forms, move/drop tests, UI diagnostics, run, oracle, and
-  trace fixtures, formatter/outline support; parameter/`let` patterns,
-  or-patterns, guards, enum patterns nested inside tuple patterns, and
-  reference patterns remain deferred.
+  arm-prefix `Destructure` lowering; D217 adds guarded tuple match arms with
+  binding scope, cloned-scrutinee non-consuming fallthrough, Bool-guard
+  diagnostics, and coverage exclusion for guarded arms. Exit: parser
+  disambiguation fixtures covering D042/D043 forms, move/drop tests, UI
+  diagnostics, run, oracle, and trace fixtures, formatter/outline support;
+  parameter/`let` patterns, or-patterns, enum match guards, enum patterns
+  nested inside tuple patterns, and reference patterns remain deferred.
 - **S4 — custom indexing read/write.** Explicit method protocol, evaluation
   order, place-write desugaring, rejection of projections. Exit: bounds/trap
   span tests, evaluation-order side-effect tests, borrow/move diagnostics,

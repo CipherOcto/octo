@@ -320,8 +320,9 @@ here.
 | Post-M4 | CFG move/drop-state analysis | D214 |
 | Post-M4 | Public contract signatures in module interfaces | D215 |
 | Post-M4 | Canonical module interface text serialization | D216 |
+| Post-M4 | Guarded tuple match arms | D217 |
 
-## Future goals — direction and roadmap (D106–D216)
+## Future goals — direction and roadmap (D106–D217)
 
 Current state and D106 guardrails are recorded in `docs/decisions.md` D106;
 the post-M4 direction review is D107; external surveys and LLVM backend
@@ -389,7 +390,9 @@ semantics, tests, and measurements.
      carries public `requires`/`ensures` contract clause texts in interfaces
      with the v4 format/fingerprint prefix; D216 adds canonical text parsing
      with format/fingerprint/canonicality validation (still in-memory/cache-only
-     without persistence or linker consumption);
+     without persistence or linker consumption); D217 adds guarded tuple match
+     arms with binding scopes, non-consuming cloned-scrutinee fallthrough,
+     Bool-guard diagnostics, and guarded-arm coverage exclusion;
      interface-driven cross-module linking and globs remain deferred.
 3. **User-defined generics and monomorphization (D106; first slice
    implemented in D111; generic methods/associated functions in D122;

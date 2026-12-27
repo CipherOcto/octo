@@ -10153,3 +10153,51 @@ Solution implemented in the driver/compiler:
   `git diff --check`, `octo-dev audit`, `octo-dev counts --check`,
   `octo-dev refresh --check`, `cargo test --workspace`, and
   `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).
+
+## D217 — Guarded tuple match arms — 2026-12-27 — accepted
+
+- **Slice scope:** Epic 8 S3 tuple-pattern slice following D206/D207/D213.
+  Tuple `match` arms accept an optional `if expr` guard (`case Pattern if
+  guard:`) whose expression can reference the arm's pattern bindings.
+  Enum/Option/Result match guards remain rejected, and no enum-guard semantics
+  are added.
+- **Semantics:** guard expressions must have type `Bool` (`E0004` otherwise);
+  guards on enum/Option/Result matches are `E0004` (with existing duplicate
+  variant diagnostics if repeated). Guarded arms do not contribute pattern
+  coverage to later-arm reachability or whole-match exhaustiveness, but remain
+  reachable until an earlier unguarded arm covers them. Lowering evaluates
+  pattern-literal tests and the guard from a cloned scrutinee destructured
+  into guard-scope bindings, then either executes the body by destructuring
+  the original hidden scrutinee or falls through to the next arm without
+  consuming affine scrutinee values. Multiple guards on repeated fallthrough
+  arms each see their own cloned bindings, and all existing ownership/drop
+  lowering, interpreter, LLVM, CFG, and proof paths are reused.
+- **Implementation:** `crates/compiler/src/ast.rs` adds `MatchArm.guard`;
+  `parser.rs` parses an optional `if` expression after the pattern before the
+  body; `resolve.rs` resolves guards in a cloned-scrutinee guard scope with
+  guard bindings, combines pattern-literal tests with the guard condition,
+  excludes guarded arms from tuple-matrix coverage, and emits non-Bool/enum
+  guard diagnostics.
+- **Tests:** parser unit test `parses_tuple_match_guards`; resolver unit test
+  `resolves_tuple_match_guards_and_diagnostics` (guard lowering without
+  residual `Stmt::Match`, later-arm reachability, enum guard rejection,
+  non-Bool guard rejection, guarded-wildcard non-exhaustiveness); fixtures
+  `tests/run/match_tuple_guard` and `tests/oracle/match_tuple_guard` (literal
+  and binding guards, repeated guard fallthrough, nested tuples, affine string
+  bindings), `tests/ui/match_tuple_guard_non_bool`,
+  `tests/ui/match_tuple_guard_enum`, and
+  `tests/prove/match_tuple_guard_proved` (symbolic guarded tuple match with
+  affine string fallthrough verified). Derived counts: 224 compiler unit
+  tests, 183 UI cases, 59 run cases, 73 oracle cases, 41 trace cases, 205
+  prove cases, 32 wasm C exports.
+- **Canonical docs:** `docs/design.md` records guarded tuple match arms;
+  `docs/forward-design.md` updates Epic 8/9 current state and S3 staging;
+  `docs/plan.md` adds the D217 milestone row and range; `docs/handover.md`
+  updates current state, suite version, pitfalls, and next-slice wording;
+  `AGENTS.md` records the tuple-match guard invariant and decision list;
+  `README.md` updates the decision range;
+  `crates/devtool/tests/devtool.rs` updates count expectations.
+- **Verification (measured 2026-12-27):** `cargo fmt --all -- --check`,
+  `git diff --check`, `octo-dev audit`, `octo-dev counts --check`,
+  `octo-dev refresh --check`, `cargo test --workspace`, and
+  `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).

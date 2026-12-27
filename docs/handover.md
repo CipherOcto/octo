@@ -91,7 +91,8 @@ tuple modeling (D208), structural tuple equality/inequality (D211),
 lexicographic tuple ordering (D212), tuple patterns in enum variant fields
 (D213), CFG block liveness analysis (D210), CFG move/drop-state analysis
 (D214), public contract signatures in canonical module interfaces (D215), and
-canonical module interface text parsing/validation (D216).
+canonical module interface text parsing/validation (D216), and guarded tuple
+match arms (D217).
 
 The canonical pipeline is:
 
@@ -105,7 +106,7 @@ source(s) + imports/prelude (+ extern "C" declarations / export "C" defs)
 typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
 ```
 
-Measured on the current host (2026-12-27, current D216 suite):
+Measured on the current host (2026-12-27, current D217 suite):
 `cargo test --workspace` passes, `cargo fmt --all -- --check` is clean,
 `octo-dev audit`, `counts --check`, and `refresh --check` are clean, and the
 Clang matrix is green on Clang 19.1.7, 20.1.8, and 23.1.9 (see
@@ -125,12 +126,12 @@ the block by hand. `octo-dev audit` fails when it is stale.
 <!-- octo-dev counts begin -->
 | fact | count |
 |---|---|
-| compiler unit tests | 222 |
-| UI cases | 181 |
-| run cases | 58 |
-| oracle cases | 72 |
+| compiler unit tests | 224 |
+| UI cases | 183 |
+| run cases | 59 |
+| oracle cases | 73 |
 | trace cases | 41 |
-| prove cases | 204 |
+| prove cases | 205 |
 | wasm C exports | 32 |
 <!-- octo-dev counts end -->
 
@@ -181,10 +182,14 @@ are recorded in `docs/benchmarks.md`; matrix details are in
   existing borrow/MIR/interpreter/LLVM/CFG/proof paths stay in parity; enum
   matches remain variant-based and reject wildcard/literal patterns as
   variant patterns, while D213 allows tuple/destructure patterns (nested
-  tuples and `_`) in variant fields such as `case Pair.P((a, b)):`. Partial
+  tuples and `_`) in variant fields such as `case Pair.P((a, b)):`. D217 adds
+  guarded tuple arms (`case Pattern if expr:`): guards may reference arm
+  bindings, evaluate against a cloned scrutinee so false guards fall through
+  without consuming affine values, are excluded from reachability coverage
+  and exhaustiveness, and reject non-Bool/enum guards (`E0004`). Partial
   moves out of place chains, `print`/`len`, tuple `ref` elements,
-  tuple/pattern parameter or `let` syntax, or-patterns, guards, reference
-  patterns, enum patterns nested inside tuple patterns, and tuple
+  tuple/pattern parameter or `let` syntax, or-patterns, reference patterns,
+  enum patterns nested inside tuple patterns, and tuple
   const/ABI/extern/export forms remain rejected. Proof-lite (D208) models
   structural tuples through the shared symbolic field/path machinery
   (parameters, literals, numeric fields, nested tuple/struct/list shapes,
@@ -1041,13 +1046,13 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
 
 ## Immediate next slice
 
-D216 is the latest recorded slice (canonical module interface text
-serialization); no further implementation slice is active. Choose the
+D217 is the latest recorded slice (guarded tuple match arms); no further
+implementation slice is active. Choose the
 next slice from the forward roadmap in `docs/plan.md`, using the researched
 staging and acceptance criteria in `docs/forward-design.md` as design input
 (for example remaining proof-lite enum/discriminant or interface-backed
 summaries, CFG dataflow-consumer migration or closures in Epic 8, or another
-gated epic), record a new decision (D217+) covering syntax/semantics, tests,
+gated epic), record a new decision (D218+) covering syntax/semantics, tests,
 and measurements before implementation, then update the affected canonical
 documents and run the full gate. Keep deferred
 lists and per-decision rationale in `docs/plan.md` and `docs/decisions.md`; do

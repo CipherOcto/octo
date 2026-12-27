@@ -1,0 +1,3 @@
+error[E0004]: match guard requires Bool, found `Int`
+  --> tests/ui/match_tuple_guard_non_bool/input.octo:3:24
+  help: match guards are boolean expressions

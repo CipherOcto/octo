@@ -1,0 +1,39 @@
+def classify(p: (Int, Str)) -> Int:
+    requires p.0 >= 0
+    ensures result >= 0
+    match p:
+        case (0, s) if s == "zero":
+            return 10
+        case (0, s) if s != "zero":
+            return 20
+        case (x, s) if x > 5:
+            return x
+        case (x, _):
+            return x
+
+def nested(p: ((Int, Int), Int)) -> Int:
+    match p:
+        case ((0, y), z) if y + z > 5:
+            return y * 10 + z
+        case ((x, y), z) if x > y:
+            return x
+        case ((_, _), z):
+            return z
+
+def with_str(p: (Int, Str)) -> Str:
+    match p:
+        case (0, s) if s == "a":
+            return s + "!"
+        case (_, s):
+            return s + "?"
+
+def main():
+    print(classify((0, "zero")))
+    print(classify((0, "other")))
+    print(classify((7, "x")))
+    print(classify((2, "x")))
+    print(nested(((0, 4), 2)))
+    print(nested(((5, 2), 0)))
+    print(nested(((1, 2), 9)))
+    print(with_str((0, "a")))
+    print(with_str((0, "b")))

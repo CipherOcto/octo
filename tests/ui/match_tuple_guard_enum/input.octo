@@ -1,0 +1,11 @@
+def f(e: Option[Int]) -> Int:
+    match e:
+        case Some(v) if v > 0:
+            return v
+        case Some(v):
+            return 0
+        case None:
+            return 0
+
+def main():
+    print(f(Some(1)))

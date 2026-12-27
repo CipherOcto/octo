@@ -237,14 +237,19 @@ the handover counts block.
   exhaustiveness diagnostics (`E0007`) run before lowering, shape/literal
   type errors are `E0004`, and lowering reuses `Block`/`Assign`/`If`/
   `Destructure` with the final exhaustive arm as the unconditional `else`;
-  enum/Option/Result matches stay variant-based and reject
-  wildcard/literal/tuple patterns as variant patterns. D213 allows
+  D217 adds guarded tuple arms `case Pattern if expr:` whose guards may use
+  pattern bindings, evaluate via a cloned scrutinee so failed guards fall
+  through without consuming affine values, exclude guarded arms from arm
+  reachability coverage/exhaustiveness, and reject non-Bool guards and
+  guards on enum/Option/Result matches (`E0004`); enum/Option/Result matches
+  stay variant-based and reject wildcard/literal/tuple patterns as variant
+  patterns. D213 allows
   irrefutable tuple patterns (nested tuples and `_`) in enum/Option/Result
   variant fields such as `case Pair.P((a, b)):`, lowering each tuple field to
   a hidden field local plus an arm-prefix `Destructure` with `E0004` shape/
   arity diagnostics and `E0003` duplicate names. Do not add tuple ordering for
   non-integer tuples, `print`/`len`, tuple `ref` elements, tuple/pattern
-  parameter or `let` patterns, or-patterns, guards, reference patterns, enum
+  parameter or `let` patterns, or-patterns, reference patterns, enum
   patterns nested inside tuple patterns, tuple/pattern destructuring with
   partial moves, or tuple const/ABI/extern/export forms without a new recorded
   decision and tests.
@@ -656,7 +661,7 @@ the handover counts block.
   only after the language stabilizes.
 - **Generics, meta-programming, and acceleration status (D106, D107, D108,
   D109, D110, D111, D112, D113, D122, D123, D126, D127, D128, D129, D130,
-  D131, D132, D133, D134, D135, D136, D137, D138, D139, D140, D141, D142, D143, D144, D145, D146, D147, D148, D149, D150, D151, D152, D153, D154, D155, D156, D157, D158, D159, D160, D161, D162, D163, D164, D165, D166, D167, D168, D169, D170, D171, D172, D173, D174, D175, D176, D177, D178, D179, D180, D181, D182, D183, D184, D185, D186, D187, D188, D189, D190, D191, D192, D193, D194, D195, D196, D197, D198, D199, D200, D201, D202, D203, D204, D205, D206, D207, D208, D209, D210, D211, D212, D213, D214, D215, D216):** built-in
+  D131, D132, D133, D134, D135, D136, D137, D138, D139, D140, D141, D142, D143, D144, D145, D146, D147, D148, D149, D150, D151, D152, D153, D154, D155, D156, D157, D158, D159, D160, D161, D162, D163, D164, D165, D166, D167, D168, D169, D170, D171, D172, D173, D174, D175, D176, D177, D178, D179, D180, D181, D182, D183, D184, D185, D186, D187, D188, D189, D190, D191, D192, D193, D194, D195, D196, D197, D198, D199, D200, D201, D202, D203, D204, D205, D206, D207, D208, D209, D210, D211, D212, D213, D214, D215, D216, D217):** built-in
   `List[T]`/`Option[T]`/`Result[T, E]` generics, top-level generic functions
   and methods with monomorphization (D111/D122), explicit call-site type
   arguments (D123), user-declared generic structs/enums with concrete
@@ -716,7 +721,8 @@ the handover counts block.
   match patterns with pattern-matrix reachability/exhaustiveness (D207),
   proof-lite structural tuple modeling (D208), structural tuple equality and
   inequality (D211), lexicographic tuple ordering (D212), tuple patterns in
-  enum variant fields (D213), CFG predecessor/dominance/frontier/back-edge
+  enum variant fields (D213), guarded tuple match arms (D217), CFG
+  predecessor/dominance/frontier/back-edge
   analyses (D209), CFG block liveness analysis (D210), and CFG move/drop-state
   analysis (D214) exist;
   traits/bounds and generic ABI/export signatures remain future work ordered

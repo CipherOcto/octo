@@ -293,8 +293,13 @@ def main():
   matches stay variant-based, and D213 allows tuple patterns (including nested
   tuples and `_`) in variant fields such as `case Pair.P((a, b)):`, lowering
   each tuple field to a hidden field local plus an arm-prefix `Destructure`
-  while arity/shape errors stay `E0004`; or-patterns, guards, reference
-  patterns, and enum patterns nested inside tuple patterns remain deferred.
+  while arity/shape errors stay `E0004`; D217 adds optional tuple-match
+  guards (`case Pattern if expr:`), which resolve in a scope containing the
+  arm's pattern bindings, evaluate through a cloned scrutinee so a false guard
+  falls through without consuming affine values, and exclude guarded arms
+  from reachability coverage and exhaustiveness; non-Bool guards and guards on
+  enum/Option/Result matches are `E0004`. Or-patterns, reference patterns, and
+  enum patterns nested inside tuple patterns remain deferred.
   Structural tuple
   values and numeric field places exist (D204), and D211 adds structural
   tuple equality (`==`/`!=`) for tuples whose elements are recursively
@@ -391,7 +396,8 @@ def main():
   single-expression parentheses remain grouping while one-element tuples are
   syntax errors. `.clone()` clones affine elements; parenthesized tuple
   destructuring statements are D206, tuple match patterns with
-  pattern-matrix reachability/exhaustiveness are D207, and D211 adds
+  pattern-matrix reachability/exhaustiveness are D207, tuple match guards are
+  D217, and D211 adds
   `==`/`!=` over tuples whose elements are recursively `Int`, `Bool`, `Str`,
   or tuples (evaluating both tuple operands once, reading fields and comparing
   elements left-to-right; mismatched or unsupported element types are
@@ -679,7 +685,7 @@ def main():
   (writes, compound, swap/parallel, D063/D065/D069/D070/D072/D073/D075).
   Structural tuples (D208) use the same symbolic field/path representation for
   tuple parameters, literals, numeric fields, nested tuple/struct/list shapes,
-  destructuring bindings, tuple return summaries, D207 tuple match guards, and
+  destructuring bindings, tuple return summaries, D207 tuple match tests/guards, D217 user match guards, and
   D211 structural tuple equality/inequality and D212 tuple ordering, while
   tuple elements outside the modeled fragment (such as vectors) keep dependent
   clauses honestly `unknown`.
@@ -1643,9 +1649,10 @@ path in trap strings) and snapshotted exactly.
   implements bounded structural tuples and numeric field access, D206 adds
   parenthesized tuple destructuring statements, D207 adds tuple match
   patterns with matrix reachability/exhaustiveness, D211 adds structural
-  tuple equality/inequality, and D212 adds integer-tuple ordering). Tuple
-  `ref` elements, or-patterns, guards, reference patterns, and mixed
-  enum/tuple nested patterns remain deferred.
+  tuple equality/inequality, D212 adds integer-tuple ordering, and D217 adds
+  guarded tuple match arms). Tuple `ref` elements, or-patterns, enum match
+  guards, reference patterns, and mixed enum/tuple nested patterns remain
+  deferred.
   Language-level floats,
   tensors, threads/parallel runtime APIs beyond D115's structured
   `parallel_map`, shared mutable state/atomics, and GPU/AI features remain out

@@ -95,7 +95,8 @@ canonical module interface text parsing/validation (D216), guarded tuple
 match arms (D217), persisted/validated module interface cache artifacts
 (D218), multi-module native static-library separate compilation (D219), and
 multi-module freestanding wasm library separate compilation (D220), and
-multi-module generated Rust crate module-archive reuse (D221).
+multi-module generated Rust crate module-archive reuse (D221), and canonical
+nonlinear monomial identities in proof-lite (D222).
 
 The canonical pipeline is:
 
@@ -109,7 +110,7 @@ source(s) + imports/prelude (+ extern "C" declarations / export "C" defs)
 typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
 ```
 
-Measured on the current host (2026-12-27, current D221 suite):
+Measured on the current host (2026-12-27, current D222 suite):
 `cargo test --workspace` passes, `cargo fmt --all -- --check` is clean,
 `octo-dev audit`, `counts --check`, and `refresh --check` are clean, and the
 Clang matrix is green on Clang 19.1.7, 20.1.8, and 23.1.9 (see
@@ -134,7 +135,7 @@ the block by hand. `octo-dev audit` fails when it is stale.
 | run cases | 59 |
 | oracle cases | 73 |
 | trace cases | 41 |
-| prove cases | 205 |
+| prove cases | 206 |
 | wasm C exports | 32 |
 <!-- octo-dev counts end -->
 
@@ -493,8 +494,12 @@ are recorded in `docs/benchmarks.md`; matrix details are in
   out of fragment. D200 models nonlinear `a * b` with a fresh product symbol
   and only context-proven sign/lower bounds (same/opposite signs, exact zero,
   `a * b >= a` when `a >= 0 and b >= 1`, `a * b >= -a` when `a <= 0 and
-  b <= -1`) plus syntactic square/negated-square signs; do not assert
-  nonlinear product equalities or infer sign from unknown operands. D201
+  b <= -1`) plus syntactic square/negated-square signs; D222 canonicalizes
+  product factors into sorted primitive linear factors with scalar scales so
+  commutative, associative, constant-scaled, and negated products share one
+  opaque product variable while unknown-sign products taint the variable;
+  do not assert general nonlinear product equalities or infer sign from
+  unknown operands. D201
   additionally returns exact variable-divisor quotient `0` and remainder `x`
   when the proof context proves the divisor sign and `|x| < |d|`, while
   other variable-divisor results keep the D199 bounds model. D202 also models
@@ -622,7 +627,9 @@ bounds for variable `/`/`%` divisors when the current proof context proves
 positive or negative operand signs, keeping unknown-sign divisors out of
 fragment. D200 adds sound sign and lower-bound facts for nonlinear
 multiplication from context-proven operand signs and syntactic square/negated
-square factors while keeping unknown signs out of fragment. D201 returns
+square factors while keeping unknown signs out of fragment; D222 adds shared
+canonical monomial identities for commutative, associative, scaled, and
+negated products while tainting unknown-sign products. D201 returns
 exact quotient `0` and remainder `x` for variable divisors when the proof
 context proves the divisor sign and `|x| < |d|`. D202 adds dividend-sign
 remainder bounds and `|r| <= |x|` when the context proves a nonzero divisor
@@ -822,7 +829,9 @@ through recursive expression/operator evaluation and statement expression
 sites; D199 uses solver-proven context facts to bound variable-divisor `/`
 and `%` results by sign and magnitude while keeping unknown signs unknown;
 D200 adds context-proven sign and lower-bound facts for nonlinear
-multiplication; D201 returns exact small-dividend quotient/remainder
+multiplication, and D222 shares canonical monomial product identities across
+commutative, associative, scaled, and negated forms while tainting
+unknown-sign products; D201 returns exact small-dividend quotient/remainder
 identities when `|x| < |d|` is context-proven; D202 bounds remainders for
 context-proven nonzero divisors with unknown sign; D203 returns exact zero
 for context-zero dividends with context-proven nonzero divisors. Do not
@@ -1065,13 +1074,13 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
 
 ## Immediate next slice
 
-D221 is the latest recorded slice (multi-module generated Rust crate module
-archive reuse); no further implementation slice is active. Choose the
+D222 is the latest recorded slice (proof-lite canonical nonlinear monomial
+identities); no further implementation slice is active. Choose the
 next slice from the forward roadmap in `docs/plan.md`, using the researched
 staging and acceptance criteria in `docs/forward-design.md` as design input
 (for example remaining proof-lite enum/discriminant or interface-backed
 summaries, CFG dataflow-consumer migration or closures in Epic 8, or another
-gated epic), record a new decision (D222+) covering syntax/semantics, tests,
+gated epic), record a new decision (D223+) covering syntax/semantics, tests,
 and measurements before implementation, then update the affected canonical
 documents and run the full gate. Keep deferred
 lists and per-decision rationale in `docs/plan.md` and `docs/decisions.md`; do

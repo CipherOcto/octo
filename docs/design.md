@@ -781,8 +781,12 @@ def main():
   unknown divisor signs stay out of fragment (D199). Non-linear multiplication
   of two symbolic integers gains sound sign and lower-bound facts when the
   proof context or syntactic square/negated-square structure establishes the
-  operand sign relation, without asserting the nonlinear product equality
-  (D200). A variable divisor also returns exact quotient `0` and remainder
+  operand sign relation, without asserting the nonlinear product equality;
+  D222 canonicalizes product factors into sorted primitive linear factors with
+  scalar scales so commutative, associative, constant-scaled, and negated
+  forms share one opaque product variable, while unknown-sign products taint
+  the variable so dependent counterexamples stay `unknown` (D200/D222). A
+  variable divisor also returns exact quotient `0` and remainder
   dividend `x` when the context proves the divisor sign and `|x| < |d|`
   (D201). When the context proves `d != 0` and the dividend sign but not the
   divisor sign, remainder `%` still adds the dividend-sign bounds and
@@ -995,7 +999,7 @@ def main():
   (D148/D149/D150/D151/D152/D153/D154/D155/D156/D157/D158/D159/D160/D161/D162/D163/D164/D165/D166/D167/D168/D169/D170/D171/D172/D173/D174/D175/D176/D177/D178/D179/D180/D181/D182/D183/D184/D185/D186/D187/D188/D189/D190/D191/D192/D193). Functions with unmodeled return shapes, unmodeled call arguments,
   recursive/cyclic summary dependencies, and out-of-fragment calls stay out of
   fragment. Loops without invariants, unmodeled calls,
-  unknown-sign nonlinear multiplication beyond D200 sign/lower-bound facts,
+  unknown-sign nonlinear multiplication beyond D200/D222 sign, lower-bound, and canonical monomial identities,
   unknown-sign or zero `/`/`%` divisors (D066/D077/D140/D199), unknown-content
   string
   equality beyond

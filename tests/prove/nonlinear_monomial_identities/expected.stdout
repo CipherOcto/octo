@@ -1,0 +1,8 @@
+mul_commutes: ensures `result == true`: proved
+mul_associates: ensures `result == true`: proved
+mul_scaled_commutes: ensures `result == true`: proved
+mul_negation: ensures `result == true`: proved
+mul_triple_commutes: ensures `result == true`: proved
+mul_unknown_equality: ensures `result == true`: unknown
+mul_unknown_zero: ensures `result == false`: unknown
+summary: 5 proved, 0 failed, 2 unknown

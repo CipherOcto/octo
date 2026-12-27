@@ -1,0 +1,30 @@
+def mul_commutes(x: Int, y: Int) -> Bool:
+    ensures result == True
+    return x * y == y * x
+
+def mul_associates(x: Int, y: Int, z: Int) -> Bool:
+    ensures result == True
+    return (x * y) * z == x * (y * z)
+
+def mul_scaled_commutes(x: Int, y: Int) -> Bool:
+    ensures result == True
+    return (2 * x) * y == x * (y * 2)
+
+def mul_negation(x: Int, y: Int) -> Bool:
+    ensures result == True
+    return (0 - x) * y == 0 - (x * y)
+
+def mul_triple_commutes(x: Int, y: Int, z: Int) -> Bool:
+    ensures result == True
+    return x * y * z == z * x * y
+
+def mul_unknown_equality(x: Int, y: Int, z: Int) -> Bool:
+    ensures result == True
+    return x * y == y * z
+
+def mul_unknown_zero(x: Int, y: Int) -> Bool:
+    ensures result == False
+    return x * y == 0
+
+def main():
+    return

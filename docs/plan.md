@@ -325,8 +325,9 @@ here.
 | Post-M4 | Multi-module native static-library separate compilation | D219 |
 | Post-M4 | Multi-module freestanding wasm library separate compilation | D220 |
 | Post-M4 | Multi-module generated Rust crate module archive path | D221 |
+| Post-M4 | Proof-lite canonical nonlinear monomial identities | D222 |
 
-## Future goals — direction and roadmap (D106–D221)
+## Future goals — direction and roadmap (D106–D222)
 
 Current state and D106 guardrails are recorded in `docs/decisions.md` D106;
 the post-M4 direction review is D107; external surveys and LLVM backend
@@ -404,7 +405,11 @@ semantics, tests, and measurements.
      per-module `wobj-`/`iface-` cache and `wasm-` module cache path for
      multi-module freestanding wasm32 libraries; D221 routes multi-module
      `--rust-crate` archive builds through the native scoped module library
-     path; interface-driven cross-module linking and globs remain deferred.
+     path; D222 canonicalizes proof-lite nonlinear products into sorted
+     primitive linear factors with scalar scales, sharing one monomial symbol
+     across commutative/associative/scaled/negated forms while tainting
+     unknown-sign products; interface-driven cross-module linking and globs
+     remain deferred.
 3. **User-defined generics and monomorphization (D106; first slice
    implemented in D111; generic methods/associated functions in D122;
    explicit call-site type arguments in D123; generic user structs/enums in

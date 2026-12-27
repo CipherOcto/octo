@@ -603,6 +603,75 @@ impl Lin {
     }
 }
 
+/// Primitive normalized linear factor used as a canonical monomial key
+/// (D222): coefficients in deterministic `BTreeMap` order plus constant.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+struct LinFactor {
+    coeffs: Vec<(LinVar, i128)>,
+    constant: i128,
+}
+
+fn gcd_i128(mut a: i128, mut b: i128) -> Option<i128> {
+    a = a.checked_abs()?;
+    b = b.checked_abs()?;
+    while b != 0 {
+        let rem = a % b;
+        a = b;
+        b = rem;
+    }
+    Some(a)
+}
+
+/// Extract a primitive factor and scalar scale from a non-constant linear
+/// expression (D222): divide all coefficients and the constant by their gcd and
+/// normalize the first nonzero coefficient positive.
+fn normalize_lin_factor(lin: &Lin) -> Option<(i128, LinFactor)> {
+    if lin.coeffs.is_empty() {
+        return None;
+    }
+    let mut gcd = 0i128;
+    for &coef in lin.coeffs.values() {
+        if coef != 0 {
+            gcd = gcd_i128(gcd, coef)?;
+        }
+    }
+    if lin.constant != 0 {
+        gcd = gcd_i128(gcd, lin.constant)?;
+    }
+    if gcd == 0 {
+        return None;
+    }
+    let first_negative = lin
+        .coeffs
+        .values()
+        .find(|&&coef| coef != 0)
+        .is_some_and(|&coef| coef < 0);
+    let sign = if first_negative { -1i128 } else { 1i128 };
+    let scale = sign.checked_mul(gcd)?;
+    let mut coeffs = Vec::with_capacity(lin.coeffs.len());
+    for (&var, &coef) in &lin.coeffs {
+        let divided = coef.checked_div(gcd)?;
+        let normalized = sign.checked_mul(divided)?;
+        if normalized != 0 {
+            coeffs.push((var, normalized));
+        }
+    }
+    let constant = sign.checked_mul(lin.constant.checked_div(gcd)?)?;
+    Some((scale, LinFactor { coeffs, constant }))
+}
+
+fn decompose_lin_factor(lin: &Lin, fresh: &Fresh) -> Option<(i128, Vec<LinFactor>)> {
+    if lin.constant == 0
+        && lin.coeffs.len() == 1
+        && let Some((&var, &coef)) = lin.coeffs.iter().next()
+        && let Some(factors) = fresh.product_terms.get(&var)
+    {
+        return Some((coef, factors.clone()));
+    }
+    let (scale, factor) = normalize_lin_factor(lin)?;
+    Some((scale, vec![factor]))
+}
+
 #[derive(Clone, Debug, PartialEq)]
 enum BF {
     Const(bool),
@@ -1233,6 +1302,13 @@ struct Fresh {
     /// Positions of `mut ref` parameters per function id, used to conservatively
     /// havoc caller locals mutated by calls in loop bodies/conditions (D172).
     mut_ref_sites: BTreeMap<u32, Vec<usize>>,
+    /// Canonical multiplicative monomial -> deterministic product variable
+    /// (D222). Products are keyed by sorted primitive linear factors after
+    /// extracting constant scales, so commutative/associative/negated forms
+    /// share one variable while unknown-sign products stay tainted.
+    nonlinear_products: BTreeMap<Vec<LinFactor>, LinVar>,
+    /// Product variable id -> its canonical factor list (D222).
+    product_terms: BTreeMap<LinVar, Vec<LinFactor>>,
 }
 
 impl Fresh {
@@ -1255,6 +1331,8 @@ impl Fresh {
             enum_payloads: BTreeMap::new(),
             havoc_list_next: 0,
             tainted_list_offsets: BTreeSet::new(),
+            nonlinear_products: BTreeMap::new(),
+            product_terms: BTreeMap::new(),
         }
     }
 
@@ -4575,10 +4653,15 @@ fn context_proves(context: &BF, goal: &BF, fresh: &Fresh) -> bool {
     sat_bf(&bf_and(parts)) == SatResult::Unsat
 }
 
-/// Model non-linear multiplication of two symbolic integers with sign and
-/// magnitude bounds when the current proof context proves operand signs
-/// (D200). No nonlinear product equality is asserted; only sound sign and
-/// lower-bound facts are added, keeping unknown signs `unknown`.
+/// Model non-linear multiplication of two symbolic integers with canonical
+/// monomial identity and sign/magnitude bounds (D200/D222).
+///
+/// Product factors are primitively normalized and multiplied as a canonical
+/// sorted monomial, so commutative, associative, constant-scaled, and negated
+/// product forms share one opaque variable. When the proof context proves
+/// operand signs, sound sign and lower-bound facts are added; when signs stay
+/// unknown the product variable is tainted so any dependent counterexample is
+/// reported `unknown` instead of `failed`.
 fn eval_nonlinear_mul(
     a: Lin,
     b: Lin,
@@ -4586,26 +4669,47 @@ fn eval_nonlinear_mul(
     fresh: &mut Fresh,
     context: Option<&BF>,
 ) -> Option<Lin> {
-    let context = context_with_bounds(context, bounds)?;
-    let a_nonneg = context_proves(&context, &bf_le(a.neg()?), fresh);
-    let a_nonpos = context_proves(&context, &bf_le(a.clone()), fresh);
-    let b_nonneg = context_proves(&context, &bf_le(b.neg()?), fresh);
-    let b_nonpos = context_proves(&context, &bf_le(b.clone()), fresh);
+    let context_opt = context_with_bounds(context, bounds);
+    let (a_nonneg, a_nonpos, b_nonneg, b_nonpos, a_ge_one, b_ge_one, a_le_neg_one, b_le_neg_one) =
+        if let Some(context) = context_opt.as_ref() {
+            (
+                context_proves(context, &bf_le(a.neg()?), fresh),
+                context_proves(context, &bf_le(a.clone()), fresh),
+                context_proves(context, &bf_le(b.neg()?), fresh),
+                context_proves(context, &bf_le(b.clone()), fresh),
+                context_proves(context, &bf_not(bf_le(a.clone())), fresh),
+                context_proves(context, &bf_not(bf_le(b.clone())), fresh),
+                context_proves(context, &bf_le(a.clone().add_const(1)?), fresh),
+                context_proves(context, &bf_le(b.clone().add_const(1)?), fresh),
+            )
+        } else {
+            (false, false, false, false, false, false, false, false)
+        };
     if (a_nonneg && a_nonpos) || (b_nonneg && b_nonpos) {
         return Some(Lin::constant(0));
     }
-    let a_ge_one = context_proves(&context, &bf_not(bf_le(a.clone())), fresh);
-    let b_ge_one = context_proves(&context, &bf_not(bf_le(b.clone())), fresh);
-    let a_le_neg_one = context_proves(&context, &bf_le(a.clone().add_const(1)?), fresh);
-    let b_le_neg_one = context_proves(&context, &bf_le(b.clone().add_const(1)?), fresh);
     let same_linear = a == b;
     let opposite_linear = a == b.neg()? || b == a.neg()?;
     let nonnegative = same_linear || (a_nonneg && b_nonneg) || (a_nonpos && b_nonpos);
     let nonpositive = opposite_linear || (a_nonneg && b_nonpos) || (a_nonpos && b_nonneg);
-    if !nonnegative && !nonpositive {
-        return None;
+
+    let (scale_a, mut factors) = decompose_lin_factor(&a, fresh)?;
+    let (scale_b, factors_b) = decompose_lin_factor(&b, fresh)?;
+    factors.extend(factors_b);
+    factors.sort();
+    let scale = scale_a.checked_mul(scale_b)?;
+    if scale == 0 || factors.is_empty() {
+        return Some(Lin::constant(0));
     }
-    let product = Lin::var(fresh.next_id());
+    let var = if let Some(&var) = fresh.nonlinear_products.get(&factors) {
+        var
+    } else {
+        let var = fresh.next_id();
+        fresh.nonlinear_products.insert(factors.clone(), var);
+        fresh.product_terms.insert(var, factors);
+        var
+    };
+    let product = Lin::var(var).scale(scale)?;
     if nonnegative {
         bounds.push(bf_le(product.neg()?));
     }
@@ -4627,6 +4731,9 @@ fn eval_nonlinear_mul(
     if b_nonpos && a_le_neg_one {
         // a * b >= -b
         bounds.push(bf_le(product.clone().add(&b)?.neg()?));
+    }
+    if !nonnegative && !nonpositive {
+        fresh.taint_sym(&Sym::Int(product.clone()));
     }
     Some(product)
 }
@@ -9015,7 +9122,7 @@ mod tests {
     #[test]
     fn models_nonlinear_multiplication_sign_bounds() {
         let report = report_for(
-            "def mul_nonneg(x: Int, y: Int) -> Int:\n    requires x >= 0 and y >= 0\n    ensures result >= 0\n    return x * y\n\ndef mul_nonpos_both(x: Int, y: Int) -> Int:\n    requires x <= 0 and y <= 0\n    ensures result >= 0\n    return x * y\n\ndef mul_mixed_nonneg_nonpos(x: Int, y: Int) -> Int:\n    requires x >= 0 and y <= 0\n    ensures result <= 0\n    return x * y\n\ndef mul_mixed_nonpos_nonneg(x: Int, y: Int) -> Int:\n    requires x <= 0 and y >= 0\n    ensures result <= 0\n    return x * y\n\ndef mul_zero_operand(x: Int, y: Int) -> Int:\n    requires x == 0\n    ensures result == 0\n    return x * y\n\ndef mul_square(x: Int) -> Int:\n    ensures result >= 0\n    return x * x\n\ndef mul_neg_square(x: Int) -> Int:\n    ensures result <= 0\n    return x * (0 - x)\n\ndef mul_magnitude(x: Int, y: Int) -> Int:\n    requires x >= 0 and y >= 1\n    ensures result >= x\n    return x * y\n\ndef mul_magnitude_neg(x: Int, y: Int) -> Int:\n    requires x <= 0 and y <= -1\n    ensures result >= 0 - x\n    return x * y\n\ndef mul_unknown(x: Int, y: Int) -> Int:\n    ensures result >= 0\n    return x * y\n\ndef mul_wrong(x: Int, y: Int) -> Int:\n    requires x >= 0 and y >= 0\n    ensures result >= 1\n    return x * y\n\ndef main():\n    return\n",
+            "def mul_nonneg(x: Int, y: Int) -> Int:\n    requires x >= 0 and y >= 0\n    ensures result >= 0\n    return x * y\n\ndef mul_nonpos_both(x: Int, y: Int) -> Int:\n    requires x <= 0 and y <= 0\n    ensures result >= 0\n    return x * y\n\ndef mul_mixed_nonneg_nonpos(x: Int, y: Int) -> Int:\n    requires x >= 0 and y <= 0\n    ensures result <= 0\n    return x * y\n\ndef mul_mixed_nonpos_nonneg(x: Int, y: Int) -> Int:\n    requires x <= 0 and y >= 0\n    ensures result <= 0\n    return x * y\n\ndef mul_zero_operand(x: Int, y: Int) -> Int:\n    requires x == 0\n    ensures result == 0\n    return x * y\n\ndef mul_square(x: Int) -> Int:\n    ensures result >= 0\n    return x * x\n\ndef mul_neg_square(x: Int) -> Int:\n    ensures result <= 0\n    return x * (0 - x)\n\ndef mul_magnitude(x: Int, y: Int) -> Int:\n    requires x >= 0 and y >= 1\n    ensures result >= x\n    return x * y\n\ndef mul_magnitude_neg(x: Int, y: Int) -> Int:\n    requires x <= 0 and y <= -1\n    ensures result >= 0 - x\n    return x * y\n\ndef mul_unknown(x: Int, y: Int) -> Int:\n    ensures result >= 0\n    return x * y\n\ndef mul_wrong(x: Int, y: Int) -> Int:\n    requires x >= 0 and y >= 0\n    ensures result >= 1\n    return x * y\n\ndef mul_commutes(x: Int, y: Int) -> Bool:\n    ensures result == True\n    return x * y == y * x\n\ndef mul_associates(x: Int, y: Int, z: Int) -> Bool:\n    ensures result == True\n    return (x * y) * z == x * (y * z)\n\ndef mul_scaled_commutes(x: Int, y: Int) -> Bool:\n    ensures result == True\n    return (2 * x) * y == x * (y * 2)\n\ndef mul_negation(x: Int, y: Int) -> Bool:\n    ensures result == True\n    return (0 - x) * y == 0 - (x * y)\n\ndef mul_unknown_equality(x: Int, y: Int, z: Int) -> Bool:\n    ensures result == True\n    return x * y == y * z\n\ndef main():\n    return\n",
         );
         for function in [
             "mul_nonneg",
@@ -9027,6 +9134,10 @@ mod tests {
             "mul_neg_square",
             "mul_magnitude",
             "mul_magnitude_neg",
+            "mul_commutes",
+            "mul_associates",
+            "mul_scaled_commutes",
+            "mul_negation",
         ] {
             assert_eq!(
                 clause(&report, function).verdict,
@@ -9035,12 +9146,18 @@ mod tests {
             );
         }
         assert_eq!(clause(&report, "mul_wrong").verdict, Verdict::Failed);
-        let unknown = clause(&report, "mul_unknown");
-        assert_eq!(unknown.verdict, Verdict::Unknown);
-        assert_eq!(
-            unknown.provenance.unknown_causes,
-            vec![UnknownCause::OutOfFragment]
-        );
+        for function in ["mul_unknown", "mul_unknown_equality"] {
+            let unknown = clause(&report, function);
+            assert_eq!(
+                unknown.verdict,
+                Verdict::Unknown,
+                "{function} should be unknown"
+            );
+            assert_eq!(
+                unknown.provenance.unknown_causes,
+                vec![UnknownCause::OutOfFragment]
+            );
+        }
     }
 
     #[test]

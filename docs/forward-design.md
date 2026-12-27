@@ -1034,7 +1034,8 @@ path-disjoint summary write transfer (D196), caller-context summary write
 composition for statement calls (D197), caller-context propagation through
 expression and operator summary calls (D198), context-proven sign and
 magnitude bounds for variable divisors (D199), context-proven sign/lower
-bounds for nonlinear multiplication (D200), exact small-dividend
+bounds and canonical monomial identities for nonlinear multiplication
+(D200/D222), exact small-dividend
 division/remainder identities (D201), nonzero-divisor remainder bounds with
 context-proven nonzero divisors (D202), context-proven zero-dividend
 exact identities (D203), and structural tuple parameter/literal/field/nested
@@ -1044,7 +1045,7 @@ ordering (D208/D211/D212).
 Recorded gaps
 include conflicting aliasable symbolic list keys, further symbolic-write
 composition, deeper paths, unknown-sign or zero
-divisors and nonlinear quotient/remainder/product identities, unmapped
+divisors and general nonlinear quotient/remainder/product identities, unmapped
 string-origin effects/complex symbolic list
 writes/effectful or interface-backed separate-compilation summaries, loop
 invariants, remaining
@@ -1182,7 +1183,10 @@ is optional and cannot hide diagnostics. Every new fragment rule needs:
   D199 adds sign and magnitude bounds for variable `/`/`%` divisors when the
   context proves positive or negative divisor/dividend signs; D200 adds
   context-proven sign and lower-bound facts for nonlinear multiplication;
-  D201 returns exact quotient `0`/remainder `x` when the context proves
+  D222 canonicalizes scaled primitive linear factors into one shared monomial
+  symbol so commutative, associative, scaled, and negated nonlinear products
+  prove while unknown-sign products stay tainted; D201 returns exact quotient
+  `0`/remainder `x` when the context proves
   divisor sign and `|x| < |d|`; D202 bounds remainders from dividend sign and
   `|r| <= |x|` when the context proves a nonzero divisor without its sign;
   D203 returns exact `0` for `/`/`%` on context-zero dividends with proven
@@ -1339,7 +1343,10 @@ is optional and cannot hide diagnostics. Every new fragment rule needs:
   aliases stay unknown; D199 adds solver-proven sign/magnitude bounds for
   variable divisors while unknown-sign divisions remain unknown; D200 adds
   solver-proven sign/lower bounds for nonlinear multiplication while unknown
-  operand signs stay unknown; D201 adds exact small-dividend quotient/
+  operand signs stay unknown, and D222 adds canonical primitive-factor
+  monomial identity for commutative, associative, scaled, and negated
+  products while keeping unknown-sign products tainted; D201 adds exact
+  small-dividend quotient/
   remainder identities when `|x| < |d|` is context-proven; D202 adds
   dividend-sign remainder bounds for context-proven nonzero divisors with
   unknown sign while unknown nonzero evidence stays unknown; D203 adds exact

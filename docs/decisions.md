@@ -10385,3 +10385,45 @@ Solution implemented in the driver/compiler:
   `git diff --check`, `octo-dev audit`, `octo-dev counts --check`,
   `octo-dev refresh --check`, `cargo test --workspace`, and
   `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).
+## D222 — Proof-lite canonical nonlinear monomial identities — 2026-12-27 — accepted
+
+- **Slice scope:** Epic 9 S2 continuation. Non-linear multiplication of
+  symbolic integers previously created independent fresh product symbols for
+  each syntactic `a * b` (D200), so commutative, associative, constant-scaled,
+  and negated forms of the same product could not be recognized as equal.
+  Products now canonicalize into a sorted multiset of primitive linear factors
+  with one scalar scale and share a single opaque product variable per
+  monomial, while retaining D200 sign/lower-bound inference and taint
+  conservatism for unknown-sign products. No CLI, report-format, language,
+  runtime, or codegen change.
+- **Semantics and soundness:** `eval_nonlinear_mul` decomposes each operand
+  into a scalar scale plus primitive normalized linear factors (dividing
+  coefficients and constants by their gcd and normalizing the first nonzero
+  coefficient positive), flattening already-modeled product factors when an
+  operand is an exact scalar multiple of a product variable. Factors sort
+  deterministically into a monomial key; the first occurrence creates a fresh
+  product variable, and repeated monomial forms reuse it. Sign bounds are
+  added as in D200; when neither nonnegative nor nonpositive is proven, the
+  product symbol is tainted so dependent counterexamples report `unknown`
+  rather than `failed`. No general nonlinear product equality is asserted.
+- **Implementation:** `crates/compiler/src/prove.rs` adds `LinFactor`,
+  `gcd_i128`, `normalize_lin_factor`, and `decompose_lin_factor`, adds
+  `nonlinear_products`/`product_terms` maps to `Fresh`, and rewrites
+  `eval_nonlinear_mul`.
+- **Tests:** extends compiler unit test
+  `models_nonlinear_multiplication_sign_bounds` with commutative, associative,
+  scaled, negated, and unknown-equality cases; adds prove fixture
+  `nonlinear_monomial_identities` (5 proved, 0 failed, 2 unknown). Derived
+  counts: 226 compiler unit tests, 183 UI cases, 59 run cases, 73 oracle cases,
+  41 trace cases, 206 prove cases, 32 wasm C exports.
+- **Canonical docs:** `docs/design.md` records canonical monomial identities
+  and unknown-sign taint; `docs/forward-design.md` updates Epic 9 current
+  state and S2 staging; `docs/plan.md` adds the D222 milestone row and range;
+  `docs/handover.md` updates current state, suite version, proof-lite
+  pitfalls, next-slice wording, and counts block; `AGENTS.md` records the
+  invariant/status; `README.md` updates the decision range;
+  `crates/devtool/tests/devtool.rs` updates count expectations.
+- **Verification (measured 2026-12-27):** `cargo fmt --all -- --check`,
+  `git diff --check`, `octo-dev audit`, `octo-dev counts --check`,
+  `octo-dev refresh --check`, `cargo test --workspace`, and
+  `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).

@@ -12,10 +12,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use crate::hir::{self, LocalKind};
 
 /// Canonical interface format version (D129). Part of every fingerprint.
-pub const INTERFACE_FORMAT: &str = "snake-module-interface-v2";
+pub const INTERFACE_FORMAT: &str = "snake-module-interface-v3";
 
 /// Prefix used for deterministic 128-bit interface fingerprints.
-pub const FINGERPRINT_PREFIX: &str = "snake-iface-v2:";
+pub const FINGERPRINT_PREFIX: &str = "snake-iface-v3:";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum InterfaceParamMode {
@@ -45,6 +45,8 @@ pub struct InterfaceParam {
 pub struct InterfaceField {
     pub name: String,
     pub ty: String,
+    /// Declared with `pub` (D133 field visibility).
+    pub visible: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -131,7 +133,10 @@ impl InterfaceItem {
             } => {
                 let fields = fields
                     .iter()
-                    .map(|field| format!("{}: {}", field.name, field.ty))
+                    .map(|field| {
+                        let visibility = if field.visible { "pub " } else { "" };
+                        format!("{visibility}{}: {}", field.name, field.ty)
+                    })
                     .collect::<Vec<_>>()
                     .join(", ");
                 format!(
@@ -516,6 +521,7 @@ pub(crate) fn build(
                 .map(|field| InterfaceField {
                     name: field.name.clone(),
                     ty: field.ty.display(),
+                    visible: field.visible,
                 })
                 .collect(),
         };
@@ -1065,6 +1071,7 @@ fn build_struct_item(def: &hir::StructDef) -> InterfaceItem {
             .map(|field| InterfaceField {
                 name: field.name.clone(),
                 ty: field.ty.display(),
+                visible: field.visible,
             })
             .collect(),
     }
@@ -1268,10 +1275,34 @@ pub def Box.get[T](self: ref Box[T], fallback: T) -> T:
     }
 
     #[test]
+    fn tracks_struct_field_visibility_in_render_and_fingerprint() {
+        let source = r#"module app
+pub struct Point:
+    pub x: Int
+    hidden: Bool
+
+pub def make() -> Point:
+    return Point(1, True)
+
+def main():
+    print(0)
+"#;
+        let interfaces = interfaces_for(source);
+        let interface = &interfaces[0];
+        let rendered = interface.render();
+        assert!(rendered.contains("pub struct Point fields(pub x: Int, hidden: Bool)\n"));
+        let changed_source = source.replace("    pub x: Int", "    x: Int");
+        let changed = interfaces_for(&changed_source);
+        assert_ne!(changed[0].fingerprint, interface.fingerprint);
+        assert_ne!(changed[0].render(), interface.render());
+        changed[0].validate().expect("changed interface validates");
+    }
+
+    #[test]
     fn tracks_module_imports_and_public_visibility() {
         let lib = r#"module lib
 pub struct Bag:
-    n: Int
+    pub n: Int
 pub def make(n: Int) -> Bag:
     return Bag(n)
 struct Secret:
@@ -1304,7 +1335,7 @@ def main():
         assert!(app_interface.items.is_empty());
         assert!(lib_interface.imports.is_empty());
         let lib_render = lib_interface.render();
-        assert!(lib_render.contains("pub struct Bag fields(n: Int)\n"));
+        assert!(lib_render.contains("pub struct Bag fields(pub n: Int)\n"));
         assert!(
             lib_render.contains("pub def make(n: value Int) -> Bag symbol snake_fn_m3_lib_make\n")
         );
@@ -1317,7 +1348,7 @@ def main():
         let base = r#"module base
 pub const LIMIT: Int = 3
 pub struct Bag:
-    n: Int
+    pub n: Int
 pub def make(n: Int) -> Bag:
     return Bag(n)
 def secret() -> Int:
@@ -1358,7 +1389,7 @@ def main():
         );
         let mid_render = mid_interface.render();
         assert!(mid_render.contains("reexport base pub const LIMIT: Int = 3\n"));
-        assert!(mid_render.contains("reexport base pub struct Bag fields(n: Int)\n"));
+        assert!(mid_render.contains("reexport base pub struct Bag fields(pub n: Int)\n"));
         assert!(mid_render.contains(
             "reexport base pub def make(n: value Int) -> Bag symbol snake_fn_m4_base_make\n"
         ));

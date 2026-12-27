@@ -1573,6 +1573,7 @@ pub fn resolve_modules(
                 name: field.name.clone(),
                 ty,
                 span: field.name_span,
+                visible: field.visible,
             });
         }
         structs.push(hir::StructDef {
@@ -2206,6 +2207,7 @@ pub fn resolve_modules(
             constants: &resolved_constants[module_idx],
             module_aliases: &module_aliases[module_idx],
             module_exports: &module_exports,
+            current_module: module_names[module_idx].to_string(),
             type_params: type_params_map,
             in_ensures: false,
             has_result: false,
@@ -2391,6 +2393,7 @@ pub fn resolve_modules(
             constants: &resolved_constants[entry_module],
             module_aliases: &module_aliases[entry_module],
             module_exports: &module_exports,
+            current_module: module_names[entry_module].to_string(),
             type_params: HashMap::new(),
             in_ensures: false,
             has_result: false,
@@ -2539,6 +2542,7 @@ struct FnCtx<'a> {
     constants: &'a HashMap<String, hir::ConstValue>,
     module_aliases: &'a HashMap<String, usize>,
     module_exports: &'a [ModuleExports],
+    current_module: String,
     type_params: HashMap<String, Ty>,
     in_ensures: bool,
     has_result: bool,
@@ -2618,6 +2622,30 @@ impl<'a> FnCtx<'a> {
             hir::ConstValue::Str(value) => (hir::ExprKind::Str(value.clone()), Ty::Str),
         };
         hir::Expr { kind, ty, span }
+    }
+
+    fn check_struct_constructible(&mut self, name: &str, def: &hir::StructDef, span: Span) -> bool {
+        if def.module.as_str() == self.current_module.as_str() {
+            return true;
+        }
+        if let Some(field) = def.fields.iter().find(|field| !field.visible) {
+            self.diags.push(
+                Diagnostic::new(
+                    Code::Name,
+                    span,
+                    format!(
+                        "cannot construct struct `{name}` from outside module `{}`: field `{}` is private",
+                        def.module, field.name
+                    ),
+                )
+                .with_hint(format!(
+                    "mark the field `pub` in module `{}` or provide a public constructor function",
+                    def.module
+                )),
+            );
+            return false;
+        }
+        true
     }
 
     fn declare(
@@ -4464,6 +4492,23 @@ impl<'a> FnCtx<'a> {
             );
             return None;
         };
+        if !def.fields[index].visible && def.module.as_str() != self.current_module.as_str() {
+            self.diags.push(
+                Diagnostic::new(
+                    Code::Name,
+                    field_span,
+                    format!(
+                        "field `{field}` of struct `{struct_name}` is private to module `{}`",
+                        def.module
+                    ),
+                )
+                .with_hint(format!(
+                    "mark the field `pub` in module `{}` or access it through a method",
+                    def.module
+                )),
+            );
+            return None;
+        }
         let ast_subst: HashMap<String, Ty> = def
             .type_params
             .iter()
@@ -7451,6 +7496,9 @@ impl<'a> FnCtx<'a> {
                     return None;
                 };
                 let def = def.clone();
+                if !self.check_struct_constructible(name, &def, call.callee_span) {
+                    return None;
+                }
                 if !def.type_params.is_empty() {
                     return self.resolve_struct_variant(name, &def, call, expected);
                 }
@@ -9210,13 +9258,105 @@ pub def LIMIT(x: Int) -> Int:
     }
 
     #[test]
+    fn enforces_struct_field_visibility_across_modules() {
+        let base = r#"module base
+pub struct Point:
+    pub x: Int
+    pub y: Int
+
+pub struct Locked:
+    pub x: Int
+    hidden: Int
+
+pub struct Box[T]:
+    value: T
+
+pub def make(x: Int) -> Locked:
+    return Locked(x, x + 1)
+
+pub def Locked.secret(self: ref Locked) -> Int:
+    return self.hidden
+
+pub def make_box[T](x: T) -> Box[T]:
+    return Box(x)
+
+pub def Box.get[T](self: ref Box[T]) -> T:
+    return self.value.clone()
+"#;
+        let ok_app = r#"module app
+import "base.snake"
+def main():
+    p = Point(1, 2)
+    print(p.x + p.y)
+    b = make(3)
+    print(b.x)
+    print(b.secret())
+    g = make_box(4)
+    print(g.get())
+"#;
+        let modules = [
+            ("app", true, ok_app, &[("base", false)][..]),
+            ("base", false, base, &[][..]),
+        ];
+        resolve_graph(&modules).expect("public fields and private-field methods compile");
+
+        let private_access = r#"module app
+import "base.snake"
+def main():
+    b = make(3)
+    print(b.hidden)
+"#;
+        let modules = [
+            ("app", true, private_access, &[("base", false)][..]),
+            ("base", false, base, &[][..]),
+        ];
+        let diags = resolve_graph(&modules).unwrap_err();
+        assert!(diags.iter().any(|diag| {
+            diag.code == Code::Name
+                && diag
+                    .message
+                    .contains("field `hidden` of struct `Locked` is private")
+        }));
+
+        let private_construct = r#"module app
+import "base.snake"
+def main():
+    b = Locked(1, 2)
+    print(b.x)
+"#;
+        let modules = [
+            ("app", true, private_construct, &[("base", false)][..]),
+            ("base", false, base, &[][..]),
+        ];
+        let diags = resolve_graph(&modules).unwrap_err();
+        assert!(diags.iter().any(|diag| diag.code == Code::Name
+            && diag.message.contains("cannot construct struct `Locked`")
+            && diag.message.contains("field `hidden` is private")));
+
+        let generic_private = r#"module app
+import "base.snake"
+def main():
+    g = Box(1)
+    print(g.value)
+"#;
+        let modules = [
+            ("app", true, generic_private, &[("base", false)][..]),
+            ("base", false, base, &[][..]),
+        ];
+        let diags = resolve_graph(&modules).unwrap_err();
+        assert!(diags.iter().any(|diag| diag.code == Code::Name
+            && diag.message.contains("cannot construct struct `Box`")
+            && diag.message.contains("field `value` is private")));
+    }
+
+    #[test]
     fn resolves_qualified_module_alias_members() {
         let util = r#"module util
 pub const BASE: Int = 7
 
 pub struct Pair:
-    a: Int
-    b: Int
+    pub a: Int
+    pub b: Int
 
 pub enum Color:
     Red

@@ -506,8 +506,9 @@ fn render_outline(target: &str, program: &ast::Program) -> String {
                 outline_type_params(&decl.type_params)
             ));
             for field in &decl.fields {
+                let visibility = if field.visible { "pub " } else { "" };
                 out.push_str(&format!(
-                    "    {}: {}\n",
+                    "    {visibility}{}: {}\n",
                     field.name,
                     outline_type(&field.ty)
                 ));

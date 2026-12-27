@@ -233,15 +233,22 @@ the handover counts block.
   malformed aliases are `E0001`, alias/collision conflicts are `E0008`, and
   missing/private members or alias-as-value are `E0003`. Do not add
   separate compilation for those other targets, alias-only imports, qualified
-  type annotations, qualified `parallel_map` workers, `module.name` syntax,
-  globs, or field-level visibility without a new recorded decision and tests.
+  type annotations, qualified `parallel_map` workers, `module.name` syntax, or
+  globs without a new recorded decision and tests.
   `pub import "path"` (optionally `as alias`, where the alias stays local)
   re-exports the target module's public names through the importing module
   (D132): closure follows only explicit `pub import` edges transitively,
   carries public types and their public members, excludes private/export-only
   items and externs, uses ordinary visibility/collision checks (`E0008`), and
   ordinary imports remain non-transitive; interfaces emit canonical
-  `re_exports` records and v2 format/fingerprint prefixes.
+  `re_exports` records and v3 format/fingerprint prefixes.
+  Struct fields are module-private unless marked `pub field: Type` (D133):
+  cross-module field access and positional construction require public fields
+  (`E0003`), same-module methods/construction keep access, re-exported and
+  monomorphized types retain field visibility, public enum variants/fields stay
+  public, and interfaces/outline carry the field visibility marker; do not add
+  field-level construction/privacy rules beyond this without a new recorded
+  decision and tests.
 - **CFG analysis view (D130):** `crates/compiler/src/cfg.rs` derives a typed
   CFG over structured MIR with explicit terminators/edges for branches, loops,
   matches, returns, break/continue, Check pass/trap splits, and `Fallible`
@@ -349,7 +356,7 @@ the handover counts block.
   a C ABI (`extern "C"`), linked by Clang. Port the runtime to the new language
   only after the language stabilizes.
 - **Generics, meta-programming, and acceleration status (D106, D107, D108,
-  D109, D110, D111, D112, D113, D122, D123, D126, D127, D128, D129, D130, D131, D132):** built-in
+  D109, D110, D111, D112, D113, D122, D123, D126, D127, D128, D129, D130, D131, D132, D133):** built-in
   `List[T]`/`Option[T]`/`Result[T, E]` generics, top-level generic functions
   and methods with monomorphization (D111/D122), explicit call-site type
   arguments (D123), user-declared generic structs/enums with concrete

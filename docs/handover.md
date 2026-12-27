@@ -26,8 +26,8 @@ operator methods over the forward/reverse/unary/in-place families (D127),
 and custom indexing read/simple-assignment methods (D128), and the canonical
 in-memory module interface/fingerprint foundation (D129), the derived
 typed CFG analysis view over structured MIR (D130), qualified module
-access with import aliases (D131), and explicit `pub import` re-exports with
-visibility closure (D132).
+access with import aliases (D131), explicit `pub import` re-exports with
+visibility closure (D132), and struct field visibility (D133).
 
 The canonical pipeline is:
 
@@ -41,7 +41,7 @@ source(s) + imports/prelude (+ extern "C" declarations / export "C" defs)
 typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
 ```
 
-Measured on the current host (2026-12-26, current D132 suite):
+Measured on the current host (2026-12-26, current D133 suite):
 `cargo test --workspace` passes, `cargo fmt --all -- --check` is clean,
 `snake-dev audit`, `counts --check`, and `refresh --check` are clean, and the
 Clang matrix is green on Clang 19.1.7, 20.1.8, and 23.1.9 (see
@@ -61,8 +61,8 @@ the block by hand. `snake-dev audit` fails when it is stale.
 <!-- snake-dev counts begin -->
 | fact | count |
 |---|---|
-| compiler unit tests | 136 |
-| UI cases | 160 |
+| compiler unit tests | 139 |
+| UI cases | 162 |
 | run cases | 49 |
 | oracle cases | 62 |
 | trace cases | 35 |
@@ -173,6 +173,16 @@ are recorded in `docs/benchmarks.md`; matrix details are in
   annotations, qualified `parallel_map` workers, `module.name` syntax, globs,
   and field visibility deferred without a new decision; explicit re-exports
   are handled by D132 below.
+- **Struct field visibility (D133):** struct fields are module-private unless
+  marked `pub` (`pub name: Type`). Cross-module field access and positional
+  struct construction require every accessed/constructed field to be public
+  (`E0003` with distinct access/construction hints otherwise); the declaring
+  module and its methods/associated functions keep access, public constructor
+  functions/methods may expose private-field structs, re-exported types keep
+  declaring-module field visibility, generic monomorphization preserves field
+  visibility, and enum variants/fields keep existing public behavior. `pub`
+  field markers participate in interface render/fingerprints (format/prefix
+  v3) and `snake-dev outline`; keep resolver checks and docs/tests in sync.
 - **Public re-exports (D132):** `pub import "path"` (optionally with a local
   `as alias` that is not re-exported) re-exports the target module's public
   names through the importing module. Re-export closure follows only explicit
@@ -182,25 +192,27 @@ are recorded in `docs/benchmarks.md`; matrix details are in
   Ordinary imports stay non-transitive and aliases stay module-local;
   re-exported names use normal import visibility/collision checks (`E0008`).
   Interfaces carry canonical `re_exports` (`source` + `InterfaceItem`) and use
-  format/prefix v2 (`snake-module-interface-v2`/`snake-iface-v2:`) so source
+  format/prefix v3 (`snake-module-interface-v3`/`snake-iface-v3:`) so source
   public signature/name changes invalidate re-exporting module fingerprints;
-  keep validation and tests in sync, and add globs or field visibility only with
-  a new decision/tests.
-- **Module interfaces (D129, D132):** resolution builds a canonical
+  keep validation and tests in sync, and add globs only with a new
+  decision/tests.
+- **Module interfaces (D129, D132, D133):** resolution builds a canonical
   `ModuleInterface` per source module before monomorphization and attaches
   them to `Program::interfaces`; `crates/compiler/src/interface.rs` owns item
   ordering (`kind:name`), sorted unique imports, sorted unique re-export
   records, canonical render, and the versioned 128-bit FNV-1a fingerprint
-  (`snake-module-interface-v2`/`snake-iface-v2:`). Only public declarations,
+  (`snake-module-interface-v3`/`snake-iface-v3:`). Only public declarations,
   exported ABI functions (even if private), and externs are included; private
   declarations, tests, and synthetic monomorphized items are excluded.
   Re-export records contain only public items from source modules (no
-  export-only/private/extern items). Bodies/comments/source paths do not affect
-  fingerprints, while public signatures/fields/constants/imports and re-export
-  targets do. HIR carries declaring module/visibility metadata for this
-  grouping. Nothing consumes interfaces for linking/caching yet; keep
-  validation and tests in sync and add interface-driven behavior only with a
-  new decision/tests.
+  export-only/private/extern items). Struct fields render with a `pub ` marker
+  when visible and carry visibility in the fingerprint. Bodies/comments/source
+  paths do not affect fingerprints, while public signatures/fields/constants/
+  imports and re-export targets do. HIR carries declaring module/visibility
+  metadata for this grouping and `FieldDef::visible`; monomorphization carries
+  it to concrete structs. Nothing consumes interfaces for linking/caching yet;
+  keep validation and tests in sync and add interface-driven behavior only with
+  a new decision/tests.
 - **CFG analysis view (D130):** `crates/compiler/src/cfg.rs` derives blocks and
   explicit terminators/edges from structured MIR for `If`, `Loop`,
   `ForRange`/`ForList`, `Match`, `Return`, `Break`/`Continue`, `Check`
@@ -520,11 +532,11 @@ are recorded in `docs/benchmarks.md`; matrix details are in
 
 ## Immediate next slice
 
-D132 is the latest recorded slice; no further implementation slice is active.
+D133 is the latest recorded slice; no further implementation slice is active.
 Choose the next slice from the forward roadmap in `docs/plan.md`, using the
 researched staging and acceptance criteria in `docs/forward-design.md` as
 design input (for example the remaining generic traits/bounds slice or
-another gated epic), record a new decision (D133+) covering
+another gated epic), record a new decision (D134+) covering
 syntax/semantics, tests, and measurements before implementation, then update
 the affected canonical documents and run the full gate. Keep deferred lists
 and per-decision rationale in `docs/plan.md` and `docs/decisions.md`; do not

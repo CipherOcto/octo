@@ -2,8 +2,8 @@ module util
 import prelude
 
 pub struct Pair:
-    a: Int
-    b: Int
+    pub a: Int
+    pub b: Int
 
 def helper(x: Int) -> Int:
     return x * 2

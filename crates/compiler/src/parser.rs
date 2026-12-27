@@ -334,9 +334,15 @@ impl<'a> Parser<'a> {
             if self.at(&TokenKind::Eof) {
                 return Err(self.unexpected("dedent to end the struct"));
             }
+            let visible = if self.at(&TokenKind::Pub) {
+                self.bump();
+                true
+            } else {
+                false
+            };
             let (field_name, field_span) = self
                 .expect_ident("field name")
-                .map_err(|d| d.with_hint("fields are written `name: Type`"))?;
+                .map_err(|d| d.with_hint("fields are written `[pub] name: Type`"))?;
             self.expect_kind(TokenKind::Colon, "`:` after field name")?;
             let ty = self.parse_type()?;
             self.expect_kind(TokenKind::Newline, "newline after field")
@@ -344,6 +350,7 @@ impl<'a> Parser<'a> {
             fields.push(FieldDecl {
                 name: field_name,
                 name_span: field_span,
+                visible,
                 ty,
             });
         }
@@ -1825,6 +1832,21 @@ mod tests {
         );
         let err = parse_str("pub export \"C\" def f():\n    return\n").unwrap_err();
         assert_eq!(err.code, Code::Syntax);
+    }
+
+    #[test]
+    fn parses_struct_field_visibility() {
+        let program =
+            parse_str("pub struct Pair:\n    pub a: Int\n    b: Bool\n\ndef main():\n    return\n")
+                .unwrap();
+        let fields = &program.structs[0].fields;
+        assert_eq!(fields.len(), 2);
+        assert!(fields[0].visible);
+        assert!(!fields[1].visible);
+        let err =
+            parse_str("pub struct Bad:\n    pub : Int\n\ndef main():\n    return\n").unwrap_err();
+        assert_eq!(err.code, Code::Syntax);
+        assert!(err.message.contains("expected field name"));
     }
 
     #[test]

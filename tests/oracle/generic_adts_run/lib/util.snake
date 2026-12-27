@@ -2,11 +2,11 @@ module util
 import prelude
 
 pub struct Box[T]:
-    value: T
+    pub value: T
 
 pub struct Pair[A, B]:
-    first: A
-    second: B
+    pub first: A
+    pub second: B
 
 pub enum Maybe[T]:
     Some(T)

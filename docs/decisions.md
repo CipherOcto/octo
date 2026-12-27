@@ -6169,3 +6169,64 @@ Solution implemented in the driver/compiler:
   `git diff --check`, `snake-dev audit`, `snake-dev counts --check`,
   `snake-dev refresh --check`, `cargo test --workspace`, and
   `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).
+
+
+## D133 — Struct field visibility with `pub` fields — 2026-12-26 — accepted
+
+- **Slice scope:** complete the field-visibility portion of Epic 7 S4. Struct
+  fields are now module-private by default and become accessible outside the
+  declaring module only when marked `pub` (`pub name: Type`). Enum variants and
+  their positional fields remain accessible through a public enum. Re-exported
+  types retain the declaring module's field visibility; generic monomorphization
+  copies field visibility; globs and interface-driven caching/linking remain
+  deferred. No downstream borrow/MIR/LLVM/interpreter/proof paths change apart
+  from carrying the new HIR metadata.
+- **Semantics and diagnostics:** within the declaring module, fields remain
+  freely readable/writable and structs remain constructible regardless of
+  visibility. Outside the declaring module, reading a private field and calling
+  positional struct construction when any field is private are `E0003`
+  (`Code::Name`) diagnostics with distinct hints (`mark the field pub` /
+  `provide a public constructor function`); private-field structs remain
+  usable through public constructor functions/methods that live in the
+  declaring module, and public fields are accessed/constructed normally.
+  Qualified module-alias and re-exported type paths reuse the same checks
+  because they resolve through the existing struct definition/type tables.
+  Existing `exposed_private_type` validation remains for all public struct
+  fields (private fields are not yet allowed to expose private user types).
+- **Interface and tooling:** `InterfaceField` carries `visible`, struct field
+  rendering uses a `pub ` prefix for public fields and no prefix for private
+  fields, and the canonical payload/fingerprint advances to
+  `snake-module-interface-v3`/`snake-iface-v3:`. Interface validation continues
+  to cross-check fields against HIR; changing field visibility changes the
+  fingerprint. `snake-dev outline` prints `pub ` on public fields. Existing
+  multi-module fixtures that construct/access fields across modules were
+  updated with `pub` fields; single-module fixtures keep unmarked (now private)
+  fields because same-module access is unchanged.
+- **Tests (measured 2026-12-26):** parser unit test
+  `parses_struct_field_visibility` (public/private field parsing and malformed
+  `pub` field rejection); resolver unit test
+  `enforces_struct_field_visibility_across_modules` (public field
+  construction/access, private-field struct via constructor function/method,
+  private field access `E0003`, private field construction `E0003`, generic
+  private-field construction `E0003`); interface unit test
+  `tracks_struct_field_visibility_in_render_and_fingerprint` (canonical
+  `pub x: Int` rendering and visibility-change fingerprint invalidation).
+  Added UI fixtures `tests/ui/module_private_field_access` and
+  `tests/ui/module_private_field_construct`; `snake-dev` outline test covers
+  public field rendering; formatter sweep and existing run/oracle fixtures cover
+  public `pub` fields and private-field methods. Derived counts are 139
+  compiler unit tests, 162 UI cases, 49 run cases, 62 oracle cases, 35 trace
+  cases, 108 prove cases, and 32 wasm C exports. No IR snapshot changes.
+- **Canonical docs:** `docs/design.md` records `[pub] field: Type` syntax,
+  module-private default, cross-module construction/access rules, enum
+  exception, and interface v3 field markers; `docs/forward-design.md` updates
+  only the Epic 7 current-state line; `docs/plan.md` adds the D133 milestone
+  row, updates the range, and updates roadmap step 2; `docs/handover.md`
+  updates current state, counts block, pitfalls, and next-slice wording;
+  `AGENTS.md` records the field visibility and v3 interface invariants plus the
+  status list; `README.md` mentions `pub` field visibility and updates the
+  decision range.
+- **Verification (measured 2026-12-26):** `cargo fmt --all -- --check`,
+  `git diff --check`, `snake-dev audit`, `snake-dev counts --check`,
+  `snake-dev refresh --check`, `cargo test --workspace`, and
+  `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).

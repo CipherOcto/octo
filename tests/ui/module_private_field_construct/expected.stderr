@@ -1,0 +1,6 @@
+error[E0003]: cannot construct struct `Point` from outside module `base`: field `y` is private
+  --> tests/ui/module_private_field_construct/input.snake:5:9
+  help: mark the field `pub` in module `base` or provide a public constructor function
+error[E0003]: unknown variable `p`
+  --> tests/ui/module_private_field_construct/input.snake:6:11
+  help: assign to it before use

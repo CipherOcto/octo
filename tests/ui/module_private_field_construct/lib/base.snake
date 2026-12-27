@@ -1,0 +1,5 @@
+module base
+
+pub struct Point:
+    pub x: Int
+    y: Int

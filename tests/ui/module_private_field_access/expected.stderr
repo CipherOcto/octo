@@ -1,0 +1,3 @@
+error[E0003]: field `y` of struct `Point` is private to module `base`
+  --> tests/ui/module_private_field_access/input.snake:7:13
+  help: mark the field `pub` in module `base` or access it through a method

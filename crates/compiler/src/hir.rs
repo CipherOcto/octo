@@ -123,6 +123,8 @@ pub struct FieldDef {
     pub name: String,
     pub ty: Ty,
     pub span: Span,
+    /// Declared with `pub` (D133 field visibility).
+    pub visible: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

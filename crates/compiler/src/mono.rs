@@ -990,6 +990,7 @@ impl Mono {
                     name: field.name.clone(),
                     ty: field_ty,
                     span: field.span,
+                    visible: field.visible,
                 });
             }
             self.extra_structs[index] = hir::StructDef {

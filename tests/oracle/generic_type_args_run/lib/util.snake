@@ -2,7 +2,7 @@ module util
 import prelude
 
 pub struct Box:
-    v: Int
+    pub v: Int
 
 pub enum Crate:
     Full

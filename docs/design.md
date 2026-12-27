@@ -81,8 +81,14 @@ def main():
 - Top-level declarations (`def`, `export "C" def`, `extern "C":`,
   `struct`, `enum`, `const`) may appear in any order. `export "C" def name(...):`
   defines a normal function plus a C-ABI export wrapper for Rust callers
-  (D021). `struct Name:` has indented `field: Type` lines; `enum Name:` has indented
-  variants `Name` or `Name(Type, ...)`. Structs are constructed positionally;
+  (D021). `struct Name:` has indented `[pub] field: Type` lines; a `pub`
+  field is visible outside its declaring module, while an unmarked field is
+  module-private (`E0003` on cross-module field access or positional
+  construction; the declaring module and its methods retain access, and
+  private-field structs can be returned/constructed through public functions
+  or methods) (D133). `enum Name:` has indented
+  variants `Name` or `Name(Type, ...)`; enum variants and their fields remain
+  accessible through a public enum. Structs are constructed positionally;
   user enum variants are qualified (`Shape.Line(1, 2)`).
 - Locals are inferred from first assignment (`x = expr`) or declared with an
   annotation (`x: Type = expr`). Annotations enable deferred construction
@@ -117,14 +123,14 @@ def main():
   declared in their owner type's module, public declarations cannot expose
   private user types, and `main`/tests are entry-module-only (D109). Resolution
   also derives a canonical in-memory module interface per source module before
-  monomorphization (public structs/enums/fields/variants, public functions/
-  methods/associated functions, public constants, exported ABI functions,
-  extern declarations, sorted direct imports, and canonical re-export records
-  for `pub import` edges) with a versioned deterministic fingerprint
-  (`snake-module-interface-v2`/`snake-iface-v2:` since D132); interfaces
-  exclude private declarations, tests, synthetic monomorphized items, and
-  export-only private functions from re-exports, and are not yet consumed by
-  linking or caches (D129, D132). Imports may bind a qualifier alias with
+  monomorphization (public structs/enums with field visibility/variants,
+  public functions/methods/associated functions, public constants, exported
+  ABI functions, extern declarations, sorted direct imports, and canonical
+  re-export records for `pub import` edges) with a versioned deterministic
+  fingerprint (`snake-module-interface-v3`/`snake-iface-v3:` since D133);
+  interfaces exclude private declarations, tests, synthetic monomorphized
+  items, and export-only private functions from re-exports, and are not yet
+  consumed by linking or caches (D129, D132, D133). Imports may bind a qualifier alias with
   `import "relative/path.snake" as alias` or `import prelude as alias` (D131):
   the alias occupies the importing module's top-level namespace while the
   import keeps its existing unqualified public-name behavior (so user type
@@ -138,8 +144,8 @@ def main():
   `E0003`, malformed aliases are `E0001`, and alias collisions with
   declarations/imports/other aliases/reserved or user type names are `E0008`.
   Alias-only imports, qualified type annotations, qualified `parallel_map`
-  worker names, qualified `module.name` syntax, re-exports/globs, and
-  field-level visibility are not part of D131. A `pub import` edge (with or
+  worker names, qualified `module.name` syntax, and globs are not part of
+  D131. A `pub import` edge (with or
   without a local `as alias` qualifier) additionally re-exports the target
   module's public names to its own direct importers (D132): re-export closure
   follows only explicit `pub import` edges transitively, includes public
@@ -149,7 +155,11 @@ def main():
   module-local. Re-exported names participate in normal import visibility and
   collision checks (`E0008`); ordinary non-`pub` imports remain non-transitive.
   Missing files, cycles, empty/absolute paths, duplicate/reserved module
-  names, and other import errors are `E0008` (D014, D109).
+  names, and other import errors are `E0008` (D014, D109). Struct field
+  visibility (`pub field`, D133) applies through re-exported types with the
+  declaring module's visibility, is preserved by monomorphization, and appears
+  in canonical interfaces as a `pub ` field marker (hence the v3 format bump);
+  globs remain deferred.
 - No exceptions. `return`, `break`, and `continue` are the only non-local
   control flow in the first slice; `break`/`continue` outside a loop is
   diagnosed (`E0005`).

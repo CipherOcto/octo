@@ -585,7 +585,8 @@ qualified module access with import aliases (D131), and explicit `pub import`
 public re-exports with transitive visibility closure in resolver/interface
 fingerprints (D132). Single-module programs, libraries, wasm32, generated
 Rust crates, and `emit` use the whole-program path. Interface-driven
-caching/linking, globs, and field-level visibility remain deferred; ordinary
+caching/linking and globs remain deferred; struct field visibility (`pub`
+fields with module-private unmarked fields) is implemented in D133; ordinary
 imports stay non-transitive and type names stay program-global.
 
 ### Goals

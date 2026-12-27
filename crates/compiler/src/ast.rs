@@ -104,6 +104,9 @@ pub struct StructDecl {
 pub struct FieldDecl {
     pub name: String,
     pub name_span: Span,
+    /// Declared with `pub`: accessible/constructible outside the declaring
+    /// module (D133). Unmarked fields are module-private.
+    pub visible: bool,
     pub ty: TypeAnn,
 }
 

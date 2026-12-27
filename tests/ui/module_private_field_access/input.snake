@@ -1,0 +1,7 @@
+module app
+import "lib/base.snake"
+
+def main():
+    p = make(1, 2)
+    print(p.x)
+    print(p.y)

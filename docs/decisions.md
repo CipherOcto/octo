@@ -7480,3 +7480,50 @@ Solution implemented in the driver/compiler:
   `git diff --check`, `snake-dev audit`, `snake-dev counts --check`,
   `snake-dev refresh --check`, `cargo test --workspace`, and
   `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).
+
+## D157 — Proof-lite mut-ref list value replacements — 2026-12-26 — accepted
+
+- **Slice scope:** Epic 9 S4 continuation adding list value-replacement
+  effects to `mut ref` summaries. When a callee replaces a `mut ref List`
+  parameter (or struct list field) with another list parameter or a list
+  value whose modeled length differs from the initial target length, the
+  replacement list template is instantiated as a fresh value: the callee list
+  parameter length variable and length-derived element identities substitute
+  with the caller argument length, constant and symbolic writes instantiate
+  through caller scalar/string/list arguments, and preserved element shape
+  carries over. Fresh/tainted list results, symbolic havoc, and collisions
+  between substituted symbolic keys stay `unknown`; in-place constant and
+  symbolic writes retain the D153/D154 composition path. No CLI,
+  report-format, language, runtime, or codegen change.
+- **Substitution and soundness:** scalar list parameters contribute their
+  symbolic length variable through `param_syms`, and
+  `template_valid_for_function` validates `List` parameters with identity
+  length symbols. `instantiate_list_template` treats a template whose length
+  differs from the initial target as a value replacement and calls
+  `instantiate_list_value`, which instantiates lengths, nested writes, and
+  symbolic write keys/values through all substitution maps while rejecting
+  symbolic havoc and duplicate substituted keys. `instantiate_new_sym` uses
+  `instantiate_list_value` for list values, so nested list/struct/enum values
+  are handled recursively; static list literals retain the D151/D156 path.
+- **Implementation:** `crates/compiler/src/prove.rs` adds
+  `instantiate_list_value`, list-parameter mapping in `instantiate_template`
+  and `template_valid_for_function`, value-replacement dispatch in
+  `instantiate_list_template`, recursive list handling in
+  `instantiate_new_sym`, adds unit test
+  `summarizes_mut_ref_list_value_replacements`, and adds prove fixtures
+  `call_summary_mut_ref_list_replace_proved` (list parameter replacement,
+  element identity, written source list, struct list field replacement) and
+  `call_summary_mut_ref_list_replace_unknown` (fresh-result list replacement).
+  Derived counts: 160 compiler unit tests, 166 UI cases, 52 run cases, 66
+  oracle cases, 38 trace cases, 141 prove cases, 32 wasm C exports.
+- **Canonical docs:** `docs/design.md` records list value-replacement
+  composition and fallbacks; `docs/forward-design.md` updates Epic 9 current
+  state, gaps, and S4 staging; `docs/plan.md` adds the D157 milestone row and
+  range; `docs/handover.md` updates current state, suite version, proof-lite
+  pitfalls, next-slice wording, and counts block; `AGENTS.md` records the
+  invariant/status; `README.md` updates the decision range;
+  `crates/devtool/tests/devtool.rs` updates count expectations.
+- **Verification (measured 2026-12-26):** `cargo fmt --all -- --check`,
+  `git diff --check`, `snake-dev audit`, `snake-dev counts --check`,
+  `snake-dev refresh --check`, `cargo test --workspace`, and
+  `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).

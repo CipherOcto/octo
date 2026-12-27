@@ -1,0 +1,13 @@
+def fresh_list() -> List[Int]:
+    return [1]
+
+def replace_fresh(xs: mut ref List[Int]):
+    xs = fresh_list()
+
+def after_replace_fresh(xs: List[Int]) -> Bool:
+    ensures result == True
+    replace_fresh(xs)
+    return len(xs) == len(xs)
+
+def main():
+    return

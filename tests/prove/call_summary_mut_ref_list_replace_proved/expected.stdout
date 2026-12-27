@@ -1,0 +1,5 @@
+after_replace: ensures `result == true`: proved
+after_replace_item: ensures `result == true`: proved
+after_replace_written: ensures `result == true`: proved
+after_bag_replace: ensures `result == true`: proved
+summary: 4 proved, 0 failed, 0 unknown

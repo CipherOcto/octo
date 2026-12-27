@@ -1,0 +1,39 @@
+struct Bag:
+    items: List[Int]
+
+def replace(xs: mut ref List[Int], ys: List[Int]):
+    xs = ys
+
+def after_replace(ys: List[Int]) -> Bool:
+    ensures result == True
+    xs = [9, 8, 7]
+    replace(xs, ys.clone())
+    return len(xs) == len(ys)
+
+def after_replace_item(ys: List[Int]) -> Bool:
+    ensures result == True
+    xs = [9, 8, 7]
+    replace(xs, ys.clone())
+    return xs[0] == ys[0]
+
+def replace_written(xs: mut ref List[Int], ys: List[Int]):
+    ys[0] = 42
+    xs = ys
+
+def after_replace_written(ys: List[Int]) -> Bool:
+    ensures result == True
+    xs = [9]
+    replace_written(xs, ys.clone())
+    return xs[0] == 42 and len(xs) == len(ys)
+
+def Bag.replace(self: mut ref Bag, ys: List[Int]):
+    self.items = ys
+
+def after_bag_replace(b: Bag, ys: List[Int]) -> Bool:
+    ensures result == True
+    c = b
+    c.replace(ys.clone())
+    return len(c.items) == len(ys)
+
+def main():
+    return

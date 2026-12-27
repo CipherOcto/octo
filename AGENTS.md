@@ -435,7 +435,9 @@ the handover counts block.
   fresh-result strings, branching effects, and unmapped origins stay unknown
   (D155); the same origin substitution threads through new-value templates so
   parameter-backed strings compose into list element writes, list literal
-  resets, and known enum payload literals (D156).
+  resets, and known enum payload literals (D156); changed-length list value
+  templates instantiate as fresh lists with substituted length/element
+  identity and writes for list-parameter replacement effects (D157).
 - **No exceptions or unwinding.** Bugs, bounds failures, and failed contracts
   abort with a source-located message. No proof assistant, no dependent types,
   no verified backend, no self-hosting in the prototype.
@@ -445,7 +447,7 @@ the handover counts block.
   only after the language stabilizes.
 - **Generics, meta-programming, and acceleration status (D106, D107, D108,
   D109, D110, D111, D112, D113, D122, D123, D126, D127, D128, D129, D130,
-  D131, D132, D133, D134, D135, D136, D137, D138, D139, D140, D141, D142, D143, D144, D145, D146, D147, D148, D149, D150, D151, D152, D153, D154, D155, D156):** built-in
+  D131, D132, D133, D134, D135, D136, D137, D138, D139, D140, D141, D142, D143, D144, D145, D146, D147, D148, D149, D150, D151, D152, D153, D154, D155, D156, D157):** built-in
   `List[T]`/`Option[T]`/`Result[T, E]` generics, top-level generic functions
   and methods with monomorphization (D111/D122), explicit call-site type
   arguments (D123), user-declared generic structs/enums with concrete
@@ -467,7 +469,8 @@ the handover counts block.
   mutating calls (D152), parameter-backed list element-write effects (D153),
   single symbolic-index list element-write effects (D154), and
   parameter-backed string length/origin effects (D155), and parameter-backed
-  string container values (D156) exist;
+  string container values (D156), and list value-replacement effects (D157)
+  exist;
   traits/bounds and generic ABI/export signatures remain future work ordered
   after named
   modules/separate compilation (D107; named module/visibility/stable symbols

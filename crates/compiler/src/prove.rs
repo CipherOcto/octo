@@ -1610,6 +1610,10 @@ fn instantiate_template(
                 let origin = str_origin(value)?;
                 insert_str_origin(&mut str_sub, param_id as u64, origin)?;
             }
+            Sym::List(list) => {
+                let param_id = LIST_LEN_BASE + id;
+                int_sub.insert(LENGTH_VAR_TAG | param_id as LinVar, list.len.clone());
+            }
             _ => {}
         }
     }
@@ -1847,8 +1851,15 @@ fn instantiate_list_template(
     let (Sym::List(ilist), Sym::List(clist)) = (initial, caller) else {
         return None;
     };
-    if template.symbolic_havoc || template.len != ilist.len {
+    if template.symbolic_havoc {
         return None;
+    }
+    if template.len != ilist.len {
+        // D157: a changed length means the callee replaced the list value
+        // (for example assigning another list parameter); instantiate the
+        // replacement list as a fresh value instead of composing writes into
+        // the caller's original list.
+        return instantiate_list_value(template, int_sub, bool_sub, str_sub);
     }
     if !template.symbolic_writes.is_empty() {
         // D154: a single exact symbolic-index write transfers only onto a
@@ -1887,6 +1898,44 @@ fn instantiate_list_template(
         }
     }
     Some(Sym::List(out))
+}
+
+fn instantiate_list_value(
+    list: &ListVal,
+    int_sub: &BTreeMap<LinVar, Lin>,
+    bool_sub: &BTreeMap<LinVar, BF>,
+    str_sub: &BTreeMap<u64, StrOrigin>,
+) -> Option<Sym> {
+    if list.symbolic_havoc {
+        return None;
+    }
+    if list.items.is_some() {
+        return instantiate_static_list(list, int_sub, bool_sub, str_sub);
+    }
+    let len = instantiate_lin(&list.len, int_sub)?;
+    let mut writes = BTreeMap::new();
+    for (&index, value) in &list.writes {
+        writes.insert(
+            index,
+            instantiate_new_sym(value, int_sub, bool_sub, str_sub)?,
+        );
+    }
+    let mut symbolic_writes = BTreeMap::new();
+    for (index, value) in &list.symbolic_writes {
+        let index = instantiate_lin(index, int_sub)?;
+        let value = instantiate_new_sym(value, int_sub, bool_sub, str_sub)?;
+        if symbolic_writes.insert(index, value).is_some() {
+            return None;
+        }
+    }
+    Some(Sym::List(ListVal {
+        len,
+        items: None,
+        elem_shape: list.elem_shape.clone(),
+        writes,
+        symbolic_writes,
+        symbolic_havoc: false,
+    }))
 }
 
 fn instantiate_static_list(
@@ -1959,7 +2008,7 @@ fn instantiate_new_sym(
             }))
         }
         Sym::Str(value) => Some(Sym::Str(instantiate_str_value(value, int_sub, str_sub)?)),
-        Sym::List(list) => instantiate_static_list(list, int_sub, bool_sub, str_sub),
+        Sym::List(list) => instantiate_list_value(list, int_sub, bool_sub, str_sub),
     }
 }
 
@@ -4553,6 +4602,20 @@ fn template_valid_for_function(template: &Sym, initial: &Sym, function: &Functio
                     }),
                 );
             }
+            Ty::List(_) => {
+                let id = LIST_LEN_BASE + param as u32;
+                param_syms.insert(
+                    param as u32,
+                    Sym::List(ListVal {
+                        len: Lin::length_var(id),
+                        items: None,
+                        elem_shape: None,
+                        writes: BTreeMap::new(),
+                        symbolic_writes: BTreeMap::new(),
+                        symbolic_havoc: false,
+                    }),
+                );
+            }
             _ => {}
         }
     }
@@ -5934,6 +5997,31 @@ mod tests {
             );
         }
         let clause = clause(&report, "after_fresh_item");
+        assert_eq!(clause.verdict, Verdict::Unknown);
+        assert_eq!(
+            clause.provenance.unknown_causes,
+            vec![UnknownCause::OutOfFragment]
+        );
+    }
+
+    #[test]
+    fn summarizes_mut_ref_list_value_replacements() {
+        let report = report_for(
+            "struct Bag:\n    items: List[Int]\n\ndef replace(xs: mut ref List[Int], ys: List[Int]):\n    xs = ys\n\ndef after_replace(ys: List[Int]) -> Bool:\n    ensures result == True\n    xs = [9, 8, 7]\n    replace(xs, ys.clone())\n    return len(xs) == len(ys)\n\ndef after_replace_item(ys: List[Int]) -> Bool:\n    ensures result == True\n    xs = [9, 8, 7]\n    replace(xs, ys.clone())\n    return xs[0] == ys[0]\n\ndef replace_written(xs: mut ref List[Int], ys: List[Int]):\n    ys[0] = 42\n    xs = ys\n\ndef after_replace_written(ys: List[Int]) -> Bool:\n    ensures result == True\n    xs = [9]\n    replace_written(xs, ys.clone())\n    return xs[0] == 42 and len(xs) == len(ys)\n\ndef Bag.replace(self: mut ref Bag, ys: List[Int]):\n    self.items = ys\n\ndef after_bag_replace(b: Bag, ys: List[Int]) -> Bool:\n    ensures result == True\n    c = b\n    c.replace(ys.clone())\n    return len(c.items) == len(ys)\n\ndef fresh_list() -> List[Int]:\n    return [1]\n\ndef replace_fresh(xs: mut ref List[Int]):\n    xs = fresh_list()\n\ndef after_replace_fresh(xs: List[Int]) -> Bool:\n    ensures result == True\n    replace_fresh(xs)\n    return len(xs) == len(xs)\n\ndef main():\n    return\n",
+        );
+        for function in [
+            "after_replace",
+            "after_replace_item",
+            "after_replace_written",
+            "after_bag_replace",
+        ] {
+            assert_eq!(
+                clause(&report, function).verdict,
+                Verdict::Proved,
+                "{function} should prove"
+            );
+        }
+        let clause = clause(&report, "after_replace_fresh");
         assert_eq!(clause.verdict, Verdict::Unknown);
         assert_eq!(
             clause.provenance.unknown_causes,

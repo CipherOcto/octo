@@ -49,7 +49,8 @@ summaries with preserved parameters and scalar statement effect transfer
 (D151), and mutable symbolic-environment evaluation for nested mutating
 calls (D152), parameter-backed list element-write effects (D153), and
 single symbolic-index list element-write effects (D154), parameter-backed
-string effect templates (D155), and container string effect templates (D156).
+string effect templates (D155), container string effect templates (D156), and
+list value-replacement effects (D157).
 
 The canonical pipeline is:
 
@@ -63,7 +64,7 @@ source(s) + imports/prelude (+ extern "C" declarations / export "C" defs)
 typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
 ```
 
-Measured on the current host (2026-12-26, current D156 suite):
+Measured on the current host (2026-12-26, current D157 suite):
 `cargo test --workspace` passes, `cargo fmt --all -- --check` is clean,
 `snake-dev audit`, `counts --check`, and `refresh --check` are clean, and the
 Clang matrix is green on Clang 19.1.7, 20.1.8, and 23.1.9 (see
@@ -83,12 +84,12 @@ the block by hand. `snake-dev audit` fails when it is stale.
 <!-- snake-dev counts begin -->
 | fact | count |
 |---|---|
-| compiler unit tests | 159 |
+| compiler unit tests | 160 |
 | UI cases | 166 |
 | run cases | 52 |
 | oracle cases | 66 |
 | trace cases | 38 |
-| prove cases | 139 |
+| prove cases | 141 |
 | wasm C exports | 32 |
 <!-- snake-dev counts end -->
 
@@ -440,6 +441,10 @@ literals and other string parameters; D156 threads string-origin substitution
 through new-value templates so parameter-backed strings compose into list
 element writes, list literal resets, and known enum payload literals, while
 fresh-result strings, branching effects, and unmapped origins remain `unknown`.
+D157 models list value replacements by instantiating changed-length list
+templates as fresh lists whose length and element identities map to caller
+list parameters and whose modeled writes instantiate through caller arguments;
+fresh/tainted list results and symbolic havoc remain `unknown`.
 Do not guess inconsistent
 effects, drop taint conservatism, or bypass initial-field
 pairing/static-literal checks for unsupported aggregates.
@@ -680,13 +685,13 @@ pairing/static-literal checks for unsupported aggregates.
 
 ## Immediate next slice
 
-D156 is the latest recorded slice; no further implementation slice is active.
+D157 is the latest recorded slice; no further implementation slice is active.
 Choose the next slice from the forward roadmap in `docs/plan.md`, using the
 researched staging and acceptance criteria in `docs/forward-design.md` as
 design input (for example remaining proof-lite enum/discriminant, effectful
 expression-call, loop-invariant, or interface-backed summaries,
 tuples/destructuring in Epic 8 S3, or another gated epic), record a new
-decision (D157+) covering syntax/semantics,
+decision (D158+) covering syntax/semantics,
 tests, and measurements before implementation, then update the affected
 canonical documents and run the full gate. Keep deferred
 lists and per-decision rationale in `docs/plan.md` and `docs/decisions.md`; do

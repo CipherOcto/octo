@@ -1,0 +1,3 @@
+error[E0004]: tuple pattern expects 2 element(s), found 3
+  --> tests/ui/match_tuple_pattern_shape/input.octo:3:18
+  help: match the 2-element tuple shape of the value

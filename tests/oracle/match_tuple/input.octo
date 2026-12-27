@@ -1,0 +1,40 @@
+def label(p: ((Int, Str), Bool)) -> Str:
+    match p:
+        case ((1, "a"), True):
+            return "leaf"
+        case ((n, s), True):
+            return s
+        case (_, False):
+            return "false"
+
+def pick(p: (Int, Bool)) -> Int:
+    match p:
+        case (1, True):
+            return 10
+        case (1, False):
+            return 20
+        case (2, _):
+            return 30
+        case (n, _):
+            return n
+
+def kind(p: (Int, Bool)) -> Int:
+    match p:
+        case (-1, True):
+            return 1
+        case (_, True):
+            return 2
+        case (_, False):
+            return 3
+
+def main():
+    print(label(((1, "a"), True)))
+    print(label(((2, "b"), True)))
+    print(label(((3, "c"), False)))
+    print(pick((1, True)))
+    print(pick((1, False)))
+    print(pick((2, False)))
+    print(pick((7, False)))
+    print(kind((-1, True)))
+    print(kind((0, True)))
+    print(kind((-1, False)))

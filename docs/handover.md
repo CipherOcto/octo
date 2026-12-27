@@ -84,7 +84,8 @@ identities (D201), nonzero-divisor remainder bounds (D202), zero-dividend
 division/remainder identities (D203), structural tuple types/literals with numeric field places
 (D204), the Octo 🐙 rebrand (`octo` CLI/tooling, `.octo` sources,
 `octo_*` runtime/IR symbols, and `octo.toml` manifests, D205), and
-parenthesized tuple destructuring statements (D206).
+parenthesized tuple destructuring statements (D206), and tuple match patterns
+with pattern-matrix reachability/exhaustiveness (D207).
 
 The canonical pipeline is:
 
@@ -98,7 +99,7 @@ source(s) + imports/prelude (+ extern "C" declarations / export "C" defs)
 typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
 ```
 
-Measured on the current host (2026-12-27, current D206 suite):
+Measured on the current host (2026-12-27, current D207 suite):
 `cargo test --workspace` passes, `cargo fmt --all -- --check` is clean,
 `octo-dev audit`, `counts --check`, and `refresh --check` are clean, and the
 Clang matrix is green on Clang 19.1.7, 20.1.8, and 23.1.9 (see
@@ -118,12 +119,12 @@ the block by hand. `octo-dev audit` fails when it is stale.
 <!-- octo-dev counts begin -->
 | fact | count |
 |---|---|
-| compiler unit tests | 208 |
-| UI cases | 173 |
-| run cases | 54 |
-| oracle cases | 68 |
-| trace cases | 40 |
-| prove cases | 199 |
+| compiler unit tests | 210 |
+| UI cases | 178 |
+| run cases | 55 |
+| oracle cases | 69 |
+| trace cases | 41 |
+| prove cases | 200 |
 | wasm C exports | 32 |
 <!-- octo-dev counts end -->
 
@@ -164,12 +165,19 @@ are recorded in `docs/benchmarks.md`; matrix details are in
   RHS once, consume affine RHS tuples as a whole, and drop wildcard affine
   leaves; the LLVM path uses `extractvalue` chains and sets destination drop
   flags, and RHS traps are recorded in the CFG view. Keep
-  D042/D043 unparenthesized forms unchanged. Tuple match
-  patterns/exhaustiveness, partial moves out of place chains, tuple
-  equality/ordering, `print`/`len`, tuple `ref` elements, and tuple
-  const/ABI/extern/export forms remain rejected. Tuple literals and
-  destructuring evaluate RHS side effects in proof-lite and then report
-  `unknown`; keep tuple IR keys/helpers deterministic if extending the slice.
+  D042/D043 unparenthesized forms unchanged. Tuple `match` patterns (D207)
+  reuse parenthesized tuple syntax with literals, bindings, `_`, and nested
+  tuples, run matrix reachability/exhaustiveness diagnostics before lowering,
+  and lower to hidden-local `Block`/`Assign`/`If`/`Destructure` statements so
+  existing borrow/MIR/interpreter/LLVM/CFG/proof paths stay in parity; enum
+  matches remain variant-based and reject wildcard/literal/tuple patterns.
+  Partial moves out of place chains, tuple equality/ordering, `print`/`len`,
+  tuple `ref` elements, tuple/pattern parameter or `let` syntax, or-patterns,
+  guards, reference patterns, mixed enum/tuple nested patterns, and tuple
+  const/ABI/extern/export forms remain rejected. Tuple literals,
+  destructuring, and tuple matches evaluate side effects in proof-lite and
+  then report `unknown`; keep tuple IR keys/helpers deterministic if extending
+  the slice.
 - **Runtime embedding:** both runtime archives are compiled by
   `crates/compiler/build.rs` and embedded with `include_bytes!`; do not turn
   `octo-runtime` into a normal Cargo dependency (test builds unwind and use
@@ -1004,15 +1012,16 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
 
 ## Immediate next slice
 
-D206 is the latest recorded slice (parenthesized tuple destructuring
-statements); no further implementation slice is active. Choose the next slice
-from the forward roadmap in `docs/plan.md`, using the researched staging and
-acceptance criteria in `docs/forward-design.md` as design input (for example
-tuple match patterns and exhaustiveness in Epic 8 S3, remaining proof-lite
-enum/discriminant, loop-invariant, symbolic-list-write, or interface-backed
-summaries, or another gated epic), record a new decision (D207+) covering
-syntax/semantics, tests, and measurements before implementation, then update
-the affected canonical documents and run the full gate. Keep deferred
+D207 is the latest recorded slice (tuple match patterns and pattern-matrix
+reachability/exhaustiveness); no further implementation slice is active.
+Choose the next slice from the forward roadmap in `docs/plan.md`, using the
+researched staging and acceptance criteria in `docs/forward-design.md` as
+design input (for example remaining proof-lite enum/discriminant,
+loop-invariant, symbolic-list-write, or interface-backed summaries, Epic 8
+custom indexing or closures, or another gated epic), record a new decision
+(D208+) covering syntax/semantics, tests, and measurements before
+implementation, then update the affected canonical documents and run the full
+gate. Keep deferred
 lists and per-decision rationale in `docs/plan.md` and `docs/decisions.md`; do
 not expand this handover into a milestone archive.
 

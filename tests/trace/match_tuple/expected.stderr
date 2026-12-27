@@ -1,0 +1,12 @@
+call main() | locals: (none)
+  call classify((1, true)) | locals: p=(1, true)
+  return 1 | locals: p=(1, true)
+print 1
+  call classify((5, false)) | locals: p=(5, false)
+  assign n = 5 | locals: p=(5, false), n=5
+  return 5 | locals: p=(5, false), n=5
+print 5
+  call classify((9, true)) | locals: p=(9, true)
+  return 2 | locals: p=(9, true)
+print 2
+return | locals: (none)

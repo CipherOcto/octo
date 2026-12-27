@@ -274,10 +274,19 @@ def main():
   left-to-right; duplicate or already-declared names are rejected, wildcard
   leaves are dropped, and affine RHS tuples are consumed as a whole (moving
   elements into bound locals and rejecting partial moves out of place chains).
-  Unparenthesized D042/D043 forms are unchanged. Structural tuple values and
-  numeric field places exist (D204), while tuple match patterns,
-  exhaustiveness, closures, traits, and dynamic dispatch are deferred beyond
-  M3.
+  Unparenthesized D042/D043 forms are unchanged. Tuple `match` patterns
+  (D207) match tuple scrutinees with parenthesized patterns (at least two
+  entries), `_` wildcards, identifier bindings, `Int`/`Bool`/`Str` literals,
+  and nested tuples; the scrutinee is evaluated once, literal tests select
+  the arm through the existing control-flow path, the whole tuple is
+  consumed into binding locals (dropping `_` leaves), and matrix-level
+  reachability/exhaustiveness checks report unreachable arms and missing
+  patterns (`E0007`) before lowering while shape/literal type errors are
+  `E0004`; literal/negated integer patterns are supported, enum matches keep
+  their variant-pattern rules, and or-patterns, guards, reference patterns,
+  and mixed enum/tuple nested patterns remain deferred. Structural tuple
+  values and numeric field places exist (D204), while tuple equality/ordering,
+  closures, traits, and dynamic dispatch are deferred beyond M3.
 - Custom indexing (D128): for user struct/enum values with no built-in
   List/Vector rule, `value[index]` desugars to the ordinary instance method
   call `value.op_index_get(index)` (2 parameters, non-`None` return, receiver
@@ -366,7 +375,8 @@ def main():
   out-of-range fields are `E0003`, numeric fields are not callable, and
   single-expression parentheses remain grouping while one-element tuples are
   syntax errors. `.clone()` clones affine elements; parenthesized tuple
-  destructuring statements are D206. Tuple match patterns/exhaustiveness,
+  destructuring statements are D206 and tuple match patterns with
+  pattern-matrix reachability/exhaustiveness are D207. Tuple
   equality/ordering, `print`/`len`, tuple `ref` elements, and tuple
   const/ABI/extern/export forms remain deferred.
 - Fixed-width SIMD vectors (D114): `Vector[T, N]` with element type `Int` or
@@ -1596,10 +1606,13 @@ path in trap strings) and snapshotted exactly.
   remain deferred (D106, D126, D127); closures,
   overloadable built-in types, reverse unary operator methods,
   vector-lane targets for overloaded compound operators,
-  tuple match patterns/exhaustiveness, and custom-index projections or
-  compound/swap/parallel targets (D204 implements bounded structural tuples
-  and numeric field access, and D206 adds parenthesized tuple destructuring
-  statements). Language-level floats,
+  and custom-index projections or compound/swap/parallel targets (D204
+  implements bounded structural tuples and numeric field access, D206 adds
+  parenthesized tuple destructuring statements, and D207 adds tuple match
+  patterns with matrix reachability/exhaustiveness). Tuple
+  equality/ordering, tuple `ref` elements, or-patterns, guards, reference
+  patterns, and mixed enum/tuple nested patterns remain deferred.
+  Language-level floats,
   tensors, threads/parallel runtime APIs beyond D115's structured
   `parallel_map`, shared mutable state/atomics, and GPU/AI features remain out
   of scope for the prototype; D112 establishes a staged acceleration direction

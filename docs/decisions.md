@@ -9724,3 +9724,64 @@ Solution implemented in the driver/compiler:
   `git diff --check`, `octo-dev audit`, `octo-dev counts --check`,
   `octo-dev refresh --check`, `cargo test --workspace`, and
   `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).
+
+
+## D207 — Tuple match patterns and pattern-matrix exhaustiveness — 2026-12-27 — accepted
+
+- **Slice scope:** Epic 8 S3 final slice. Extends `match` to structural tuple
+  scrutinees with parenthesized tuple patterns, `_` wildcards, identifier
+  bindings, `Int`/`Bool`/`Str` literals, and nested tuple patterns, plus
+  matrix-level reachability and exhaustiveness diagnostics before lowering.
+  Enum/Option/Result matches keep their variant-pattern rules; tuple equality
+  or ordering, `print`/`len`, tuple `ref` elements, tuple/pattern parameter
+  syntax or `let` patterns, or-patterns, guards, reference patterns, and
+  mixed enum/tuple nested patterns remain deferred.
+- **Syntax and diagnostics:** tuple patterns reuse the parenthesized D204
+  shape with at least two elements; pattern atoms are `_`, identifiers,
+  `-`-prefixed or bare integer literals, booleans, strings, and nested
+  tuples. The resolver checks tuple shapes/arities and literal element types
+  (`E0004`), rejects duplicate arm bindings (`E0003`), checks reachability of
+  each arm against earlier rows and exhaustiveness against all rows with a
+  Maranget-style usefulness test over tuple/Bool finite constructors and
+  open Int/Str constructors (`E0007`), and reports non-exhaustive
+  (`missing pattern`) and unreachable arms. Wildcard/literal/tuple patterns
+  on enum scrutinees and variant patterns on tuple scrutinees are rejected
+  with `E0004`.
+- **Semantics and lowering:** the scrutinee is evaluated once into a hidden
+  block local; each arm has a guard built from element literal comparisons
+  (nested tuple paths use numeric field reads) and consumes the whole tuple
+  through the existing D206 `Destructure` statement into binding locals or
+  wildcard drops, preserving D038/D204/D206 move/drop and partial-move rules.
+  The arm guards lower to nested `If` statements with the final exhaustive
+  arm as the unconditional `else`, so no new HIR/MIR/interpreter/LLVM opcode
+  is introduced; interpreter, native, trace, CFG trap collection, and
+  proof-lite reuse existing paths (proof-lite reports `unknown` after
+  evaluating side effects). Binding locals are logged left-to-right in trace
+  order and hidden scrutinee locals stay invisible.
+- **Implementation:** `ast.rs` replaces the pattern struct with a `Pattern`
+  enum; `parser.rs` parses tuple/literal/wildcard/ident/variant patterns;
+  `resolve.rs` plans tuple arms, implements matrix usefulness diagnostics,
+  and lowers tuple matches to HIR `Block`/`Assign`/`If`/`Destructure`;
+  downstream borrow, lowering, MIR, interpreter, LLVM, CFG, and proof-lite
+  paths remain unchanged apart from using the new AST pattern shape.
+- **Tests:** parser unit test `parses_tuple_match_patterns`; resolver unit
+  test `resolves_tuple_match_patterns_and_matrix_diagnostics`; fixtures
+  `tests/run/match_tuple`, `tests/oracle/match_tuple`,
+  `tests/trace/match_tuple`, `tests/ui/match_tuple_non_exhaustive`,
+  `tests/ui/match_tuple_unreachable`,
+  `tests/ui/match_tuple_literal_mismatch`,
+  `tests/ui/match_tuple_pattern_shape`, `tests/ui/ir_match_tuple`, and
+  `tests/prove/tuple_match_unknown`. Derived counts: 210 compiler unit
+  tests, 178 UI cases, 55 run cases, 69 oracle cases, 41 trace cases, 200
+  prove cases, 32 wasm C exports.
+- **Canonical docs:** `docs/design.md` records tuple match semantics and
+  remaining deferred tuple features; `docs/forward-design.md` updates Epic 8
+  current state and marks the S3 pattern-matrix work delivered;
+  `docs/plan.md` adds the D207 milestone row and range; `docs/handover.md`
+  updates current state, suite version, pitfalls, and next-slice wording;
+  `AGENTS.md` records the invariant/status; `README.md` updates the decision
+  range; `crates/devtool/tests/devtool.rs` updates count expectations.
+- **Verification (measured 2026-12-27):** `cargo fmt --all -- --check`,
+  `git diff --check`, `octo-dev audit`, `octo-dev counts --check`,
+  `octo-dev refresh --check`, `cargo test --workspace`, and
+  `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).

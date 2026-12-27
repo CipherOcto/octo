@@ -1,0 +1,11 @@
+def f(x: Int) -> Int:
+    match (x, True):
+        case (_, True):
+            return 1
+        case (1, True):
+            return 2
+        case (_, False):
+            return 3
+
+def main():
+    print(f(1))

@@ -1381,18 +1381,88 @@ impl<'a> Parser<'a> {
     }
 
     fn parse_pattern(&mut self) -> Result<Pattern, Diagnostic> {
-        let (first, first_span) = self.expect_ident("pattern").map_err(|d| {
-            d.with_hint("patterns look like `Some(x)`, `None`, or `Shape.Circle(r)`")
-        })?;
-        let (qualifier, name, name_span) = if self.at(&TokenKind::Dot) {
-            self.bump();
-            let (second, second_span) = self
-                .expect_ident("variant name after `.`")
-                .map_err(|d| d.with_hint("write `Enum.Variant`"))?;
-            (Some(first), second, second_span)
-        } else {
-            (None, first, first_span)
-        };
+        match &self.peek().kind {
+            TokenKind::LParen => self.parse_tuple_match_pattern(),
+            TokenKind::Minus => {
+                let span = self.bump().span;
+                match &self.peek().kind {
+                    TokenKind::Int(value) => {
+                        let value = *value;
+                        self.bump();
+                        let Some(value) = value.checked_neg() else {
+                            return Err(Diagnostic::new(
+                                Code::Syntax,
+                                span,
+                                "integer pattern literal out of range",
+                            ));
+                        };
+                        Ok(Pattern::Int { value, span })
+                    }
+                    _ => Err(self
+                        .unexpected("integer literal after `-` in pattern")
+                        .with_hint("negative patterns look like `-1`")),
+                }
+            }
+            TokenKind::Int(value) => {
+                let value = *value;
+                let span = self.bump().span;
+                Ok(Pattern::Int { value, span })
+            }
+            TokenKind::True => {
+                let span = self.bump().span;
+                Ok(Pattern::Bool { value: true, span })
+            }
+            TokenKind::False => {
+                let span = self.bump().span;
+                Ok(Pattern::Bool { value: false, span })
+            }
+            TokenKind::Str(value) => {
+                let value = value.clone();
+                let span = self.bump().span;
+                Ok(Pattern::Str { value, span })
+            }
+            TokenKind::Ident(_) => {
+                let (first, first_span) = self.expect_ident("pattern")?;
+                if self.at(&TokenKind::Dot) {
+                    self.bump();
+                    let (second, second_span) = self
+                        .expect_ident("variant name after `.`")
+                        .map_err(|d| d.with_hint("write `Enum.Variant`"))?;
+                    let bindings = self.parse_pattern_bindings()?;
+                    return Ok(Pattern::Variant {
+                        qualifier: Some(first),
+                        name: second,
+                        name_span: second_span,
+                        bindings,
+                        span: first_span,
+                    });
+                }
+                if self.at(&TokenKind::LParen) {
+                    let bindings = self.parse_pattern_bindings()?;
+                    return Ok(Pattern::Variant {
+                        qualifier: None,
+                        name: first,
+                        name_span: first_span,
+                        bindings,
+                        span: first_span,
+                    });
+                }
+                if first == "_" {
+                    Ok(Pattern::Wildcard { span: first_span })
+                } else {
+                    Ok(Pattern::Ident {
+                        name: first,
+                        span: first_span,
+                    })
+                }
+            }
+            _ => Err(self.unexpected("pattern").with_hint(
+                "patterns look like `_`, literals, `(p1, p2)`, `Some(x)`, `None`, or `Shape.Circle(r)`",
+            )),
+        }
+    }
+
+    fn parse_pattern_bindings(&mut self) -> Result<Vec<Binding>, Diagnostic> {
         let mut bindings = Vec::new();
         if self.at(&TokenKind::LParen) {
             self.bump();
@@ -1418,13 +1488,42 @@ impl<'a> Parser<'a> {
             }
             self.expect_kind(TokenKind::RParen, "`)` after pattern bindings")?;
         }
-        Ok(Pattern {
-            qualifier,
-            name,
-            name_span,
-            bindings,
-            span: first_span,
-        })
+        Ok(bindings)
+    }
+
+    fn parse_tuple_match_pattern(&mut self) -> Result<Pattern, Diagnostic> {
+        let span = self.expect_kind(TokenKind::LParen, "`(` to start tuple pattern")?;
+        if self.at(&TokenKind::RParen) {
+            return Err(Diagnostic::new(
+                Code::Syntax,
+                span,
+                "tuple pattern requires at least two elements",
+            )
+            .with_hint("write `(p1, p2)`"));
+        }
+        let mut elems = Vec::new();
+        loop {
+            elems.push(self.parse_pattern()?);
+            if self.at(&TokenKind::Comma) {
+                self.bump();
+                if self.at(&TokenKind::RParen) {
+                    break;
+                }
+                continue;
+            }
+            break;
+        }
+        self.expect_kind(TokenKind::RParen, "`)` to close tuple pattern")
+            .map_err(|d| d.with_hint("separate tuple pattern elements with `,`"))?;
+        if elems.len() < 2 {
+            return Err(Diagnostic::new(
+                Code::Syntax,
+                span,
+                "tuple pattern requires at least two elements",
+            )
+            .with_hint("write `(p1, p2)`"));
+        }
+        Ok(Pattern::Tuple { elems, span })
     }
 
     fn parse_expr(&mut self) -> Result<Expr, Diagnostic> {
@@ -2409,6 +2508,40 @@ mod tests {
         assert!(err.message.contains("expected `:` after constant name"));
         let err = parse_str("pub const\ndef main():\n    return\n").unwrap_err();
         assert_eq!(err.code, Code::Syntax);
+    }
+
+    #[test]
+    fn parses_tuple_match_patterns() {
+        let program = parse_str(
+            "def main():\n    p = (1, True)\n    match p:\n        case (1, True):\n            print(1)\n        case ((-2, \"a\"), _):\n            print(2)\n",
+        )
+        .unwrap();
+        let Stmt::Match { arms, .. } = &program.functions[0].body[1] else {
+            panic!("expected match statement");
+        };
+        assert_eq!(arms.len(), 2);
+        match &arms[0].pattern {
+            Pattern::Tuple { elems, .. } => {
+                assert!(matches!(elems[0], Pattern::Int { value: 1, .. }));
+                assert!(matches!(elems[1], Pattern::Bool { value: true, .. }));
+            }
+            other => panic!("expected tuple pattern, found {other:?}"),
+        }
+        match &arms[1].pattern {
+            Pattern::Tuple { elems, .. } => match &elems[0] {
+                Pattern::Tuple { elems: inner, .. } => {
+                    assert!(matches!(inner[0], Pattern::Int { value: -2, .. }));
+                    assert!(matches!(inner[1], Pattern::Str { .. }));
+                }
+                other => panic!("expected nested tuple pattern, found {other:?}"),
+            },
+            other => panic!("expected tuple pattern, found {other:?}"),
+        }
+        let err =
+            parse_str("def main():\n    match (1, 2):\n        case (1):\n            return\n")
+                .unwrap_err();
+        assert_eq!(err.code, Code::Syntax);
+        assert!(err.message.contains("at least two elements"));
     }
 
     #[test]

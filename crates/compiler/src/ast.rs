@@ -295,14 +295,44 @@ pub struct MatchArm {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Pattern {
+pub enum Pattern {
+    /// Bare identifier pattern: an enum variant (`None`) or, for tuple
+    /// matches, a binding name (D207).
+    Ident { name: String, span: Span },
+    /// Variant pattern with optional enum qualifier and bindings.
     /// `Some(x)` / `None` have no qualifier; `Shape.Circle(r)` has
     /// `qualifier = Some("Shape")`.
-    pub qualifier: Option<String>,
-    pub name: String,
-    pub name_span: Span,
-    pub bindings: Vec<Binding>,
-    pub span: Span,
+    Variant {
+        qualifier: Option<String>,
+        name: String,
+        name_span: Span,
+        bindings: Vec<Binding>,
+        span: Span,
+    },
+    /// Wildcard `_`.
+    Wildcard { span: Span },
+    /// Integer literal pattern in a tuple match (D207).
+    Int { value: i64, span: Span },
+    /// Boolean literal pattern in a tuple match (D207).
+    Bool { value: bool, span: Span },
+    /// String literal pattern in a tuple match (D207).
+    Str { value: String, span: Span },
+    /// Parenthesized tuple pattern with at least two elements (D207).
+    Tuple { elems: Vec<Pattern>, span: Span },
+}
+
+impl Pattern {
+    pub fn span(&self) -> Span {
+        match self {
+            Pattern::Ident { span, .. }
+            | Pattern::Variant { span, .. }
+            | Pattern::Wildcard { span }
+            | Pattern::Int { span, .. }
+            | Pattern::Bool { span, .. }
+            | Pattern::Str { span, .. }
+            | Pattern::Tuple { span, .. } => *span,
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

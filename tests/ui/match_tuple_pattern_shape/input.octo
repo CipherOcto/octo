@@ -1,0 +1,9 @@
+def f(p: (Int, (Bool, Str))) -> Int:
+    match p:
+        case (1, (True, "a", "b")):
+            return 1
+        case _:
+            return 0
+
+def main():
+    print(f((1, (True, "x" + ""))))

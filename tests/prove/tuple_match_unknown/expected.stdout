@@ -1,0 +1,2 @@
+absish: ensures `result >= 0`: unknown
+summary: 0 proved, 0 failed, 1 unknown

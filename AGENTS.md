@@ -223,10 +223,19 @@ the handover counts block.
   elements and dropping wildcard affine leaves), and leave unparenthesized
   D042/D043 forms unchanged; partial place-chain moves stay rejected, and
   proof-lite treats destructuring as `unknown` after evaluating RHS side
-  effects. Do not add tuple match patterns/exhaustiveness, tuple/pattern
-  destructuring with partial moves, tuple equality/ordering, `print`/`len`,
-  tuple `ref` elements, or tuple const/ABI/extern/export forms without a new
-  recorded decision and tests.
+  effects. Tuple `match` patterns (D207) accept tuple scrutinees with
+  parenthesized patterns (at least two entries), `_` wildcards, identifier
+  bindings, `Int`/`Bool`/`Str` literals, and nested tuple patterns; the
+  scrutinee evaluates once into a hidden local, matrix-style reachability and
+  exhaustiveness diagnostics (`E0007`) run before lowering, shape/literal
+  type errors are `E0004`, and lowering reuses `Block`/`Assign`/`If`/
+  `Destructure` with the final exhaustive arm as the unconditional `else`;
+  enum/Option/Result matches stay variant-based and reject
+  wildcard/literal/tuple patterns. Do not add tuple equality/ordering,
+  `print`/`len`, tuple `ref` elements, tuple/pattern parameter or `let`
+  patterns, or-patterns, guards, reference patterns, mixed enum/tuple nested
+  patterns, tuple/pattern destructuring with partial moves, or tuple
+  const/ABI/extern/export forms without a new recorded decision and tests.
 - **Compound assignment (D039):** `target op= value` supports `+=`, `-=`,
   `*=`, `/=`, `%=` on locals and D038 place chains (`Int` all five, `Str`
   `+=` only). RHS is evaluated before target index expressions, target
@@ -622,7 +631,7 @@ the handover counts block.
   only after the language stabilizes.
 - **Generics, meta-programming, and acceleration status (D106, D107, D108,
   D109, D110, D111, D112, D113, D122, D123, D126, D127, D128, D129, D130,
-  D131, D132, D133, D134, D135, D136, D137, D138, D139, D140, D141, D142, D143, D144, D145, D146, D147, D148, D149, D150, D151, D152, D153, D154, D155, D156, D157, D158, D159, D160, D161, D162, D163, D164, D165, D166, D167, D168, D169, D170, D171, D172, D173, D174, D175, D176, D177, D178, D179, D180, D181, D182, D183, D184, D185, D186, D187, D188, D189, D190, D191, D192, D193, D194, D195, D196, D197, D198, D199, D200, D201, D202, D203, D204, D205, D206):** built-in
+  D131, D132, D133, D134, D135, D136, D137, D138, D139, D140, D141, D142, D143, D144, D145, D146, D147, D148, D149, D150, D151, D152, D153, D154, D155, D156, D157, D158, D159, D160, D161, D162, D163, D164, D165, D166, D167, D168, D169, D170, D171, D172, D173, D174, D175, D176, D177, D178, D179, D180, D181, D182, D183, D184, D185, D186, D187, D188, D189, D190, D191, D192, D193, D194, D195, D196, D197, D198, D199, D200, D201, D202, D203, D204, D205, D206, D207):** built-in
   `List[T]`/`Option[T]`/`Result[T, E]` generics, top-level generic functions
   and methods with monomorphization (D111/D122), explicit call-site type
   arguments (D123), user-declared generic structs/enums with concrete
@@ -678,8 +687,9 @@ the handover counts block.
   (D200), small-dividend division/remainder identities (D201), and
   nonzero-divisor remainder bounds (D202), zero-dividend division/remainder
   identities (D203), structural tuple types/literals with numeric field
-  places (D204), and parenthesized tuple destructuring statements (D206)
-  exist;
+  places (D204), parenthesized tuple destructuring statements (D206), and
+  tuple match patterns with pattern-matrix reachability/exhaustiveness
+  (D207) exist;
   traits/bounds and generic ABI/export signatures remain future work ordered
   after named
   modules/separate compilation (D107; named module/visibility/stable symbols

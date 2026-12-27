@@ -1,0 +1,9 @@
+def f(p: (Int, Bool)) -> Int:
+    match p:
+        case (True, 1):
+            return 1
+        case _:
+            return 0
+
+def main():
+    print(f((1, True)))

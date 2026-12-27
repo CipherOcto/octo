@@ -719,8 +719,10 @@ the concrete linkage choice must be validated for native and wasm toolchains.
 Current state: no closures or general pattern matrix; patterns are existing
 match forms for enum/Option/Result types (D037/D109), while structural tuple
 types, parenthesized tuple literals, numeric tuple field access (`tuple.0`,
-D204), and parenthesized irrefutable tuple destructuring statements
-(`(p1, p2, ...) = expr`, D206) exist;
+D204), parenthesized irrefutable tuple destructuring statements
+(`(p1, p2, ...) = expr`, D206), and tuple `match` patterns with wildcard,
+literal, binding, and nested tuple patterns plus matrix
+reachability/exhaustiveness diagnostics (D207) exist;
 custom indexing read and simple variable-target assignment methods
 (`op_index_get`/`op_index_set`) exist (D128), while custom-index projections,
 `.clone()`, and compound/swap/parallel targets remain rejected;
@@ -786,12 +788,15 @@ parity, and diagnostics; tuple values remain whole-value affine (no partial
 moves). D206 adds irrefutable parenthesized tuple destructuring statements
 with nested patterns and `_` wildcards that declare fresh locals, consume
 whole affine RHS tuples, and drop wildcard affine leaves; partial moves out of
-place chains stay rejected. Tuple match patterns, wildcard/literal patterns in
-`match`, and exhaustiveness/reachability over the finite pattern matrix remain
-the next S3 slice, with matrix-level diagnostics before lowering. Tuple
-function parameter patterns/`let` syntax and reference patterns/`ref` bindings
-remain deferred unless their scoping, borrow-check, and non-escaping semantics
-are specified.
+place chains stay rejected. D207 adds tuple `match` patterns with `_`,
+bindings, `Int`/`Bool`/`Str` literals, and nested tuples, evaluating the
+scrutinee once, lowering guards to existing `If`/`Destructure` statements,
+and running matrix-level reachability/exhaustiveness diagnostics before
+lowering while keeping enum/Option/Result matches variant-based. Tuple
+equality/ordering, tuple function parameter patterns/`let` syntax, mixed
+enum/tuple nested patterns, or-patterns, guards, and reference
+patterns/`ref` bindings remain deferred unless their scoping, borrow-check,
+and non-escaping semantics are specified.
 
 **Custom indexing.** Model indexing as explicit desugaring through ordinary
 methods, not a new place form first. For reads, `x[i]` may desugar to a
@@ -859,10 +864,14 @@ interpreter parity, and proof updates.
   and outline support). D206 adds parenthesized irrefutable destructuring
   statements with nested patterns, `_` wildcards, fresh local bindings,
   whole-tuple affine consumption, wildcard affine drops, diagnostics, and
-  run/oracle/trace/IR/proof fixtures. Remaining work: tuple match patterns and
-  match exhaustiveness/reachability. Exit: parser disambiguation fixtures
-  covering D042/D043 forms, move/drop tests, UI diagnostics, run, oracle, and
-  trace fixtures, formatter/outline support.
+  run/oracle/trace/IR/proof fixtures. D207 completes the S3 pattern-matrix
+  slice with tuple `match` patterns, wildcard/literal/binding/nested tuple
+  patterns, and matrix reachability/exhaustiveness diagnostics lowered
+  through existing control-flow/destructuring forms. Exit: parser
+  disambiguation fixtures covering D042/D043 forms, move/drop tests, UI
+  diagnostics, run, oracle, and trace fixtures, formatter/outline support;
+  tuple equality/ordering, parameter/`let` patterns, or-patterns, guards,
+  mixed enum/tuple nested patterns, and reference patterns remain deferred.
 - **S4 — custom indexing read/write.** Explicit method protocol, evaluation
   order, place-write desugaring, rejection of projections. Exit: bounds/trap
   span tests, evaluation-order side-effect tests, borrow/move diagnostics,

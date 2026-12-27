@@ -1,0 +1,3 @@
+error[E0007]: non-exhaustive match: missing pattern
+  --> tests/ui/match_tuple_non_exhaustive/input.octo:2:5
+  help: cover every tuple element case or add a `case _:` arm

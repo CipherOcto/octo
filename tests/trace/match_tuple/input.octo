@@ -1,0 +1,13 @@
+def classify(p: (Int, Bool)) -> Int:
+    match p:
+        case (1, True):
+            return 1
+        case (n, False):
+            return n
+        case (_, True):
+            return 2
+
+def main():
+    print(classify((1, True)))
+    print(classify((5, False)))
+    print(classify((9, True)))

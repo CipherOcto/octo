@@ -1,0 +1,6 @@
+error[E0004]: literal pattern has type `Bool`, expected `Int`
+  --> tests/ui/match_tuple_literal_mismatch/input.octo:3:15
+  help: tuple patterns must match the element type
+error[E0004]: literal pattern has type `Int`, expected `Bool`
+  --> tests/ui/match_tuple_literal_mismatch/input.octo:3:21
+  help: tuple patterns must match the element type

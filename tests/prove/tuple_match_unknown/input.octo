@@ -1,0 +1,10 @@
+def absish(p: (Int, Bool)) -> Int:
+    ensures result >= 0
+    match p:
+        case (x, True):
+            return x - x
+        case (x, False):
+            return 0 - x + x
+
+def main():
+    print(absish((3, True)))

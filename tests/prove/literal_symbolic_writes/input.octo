@@ -1,0 +1,84 @@
+struct Point:
+    x: Int
+
+def write_read(i: Int) -> Int:
+    requires i >= 0 and i < 2
+    ensures result == 5
+    xs = [1, 2]
+    xs[i] = 5
+    return xs[i]
+
+def write_param(x: Int, i: Int) -> Int:
+    requires i >= 0 and i < 2
+    ensures result == x
+    xs = [1, 2]
+    xs[i] = x
+    return xs[i]
+
+def write_two_same(i: Int) -> Int:
+    requires i >= 0 and i < 2
+    ensures result == 6
+    xs = [1, 2]
+    xs[i] = 5
+    xs[i] = 6
+    return xs[i]
+
+def write_two_distinct(i: Int, j: Int) -> Int:
+    requires i >= 0 and i < 2 and j >= 0 and j < 2 and i != j
+    ensures result == 5
+    xs = [1, 2]
+    xs[i] = 5
+    xs[j] = 6
+    return xs[i]
+
+def write_constant_same(i: Int) -> Int:
+    requires i == 0
+    ensures result == 5
+    xs = [1, 2]
+    xs[i] = 5
+    return xs[0]
+
+def write_other_slot(i: Int) -> Int:
+    requires i == 1
+    ensures result == 1
+    xs = [1, 2]
+    xs[i] = 5
+    return xs[0]
+
+def write_bool(i: Int) -> Bool:
+    requires i >= 0 and i < 2
+    ensures result == True
+    xs = [True, False]
+    xs[i] = True
+    return xs[i]
+
+def write_str(i: Int) -> Int:
+    requires i >= 0 and i < 2
+    ensures result == 1
+    xs = ["a", "bb"]
+    xs[i] = "c"
+    return len(xs[i])
+
+def write_struct(i: Int) -> Int:
+    requires i >= 0 and i < 2
+    ensures result == 9
+    xs = [Point(1), Point(2)]
+    xs[i] = Point(9)
+    return xs[i].x
+
+def write_wrong(i: Int) -> Int:
+    requires i >= 0 and i < 2
+    ensures result == 5
+    xs = [1, 2]
+    xs[i] = 5
+    return xs[0]
+
+def nested_write(i: Int) -> Int:
+    requires i >= 0 and i < 2
+    ensures result == 5
+    xs = [[1], [2]]
+    xs[i][0] = 5
+    return xs[i][0]
+
+def main():
+    return

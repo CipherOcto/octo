@@ -2,5 +2,5 @@ param_elem: ensures `result >= 0`: unknown
 symbolic_index: ensures `result >= 0`: failed
 out_of_bounds: ensures `result >= 0`: unknown
 call_elem: ensures `result == 3`: proved
-mutate_elem: ensures `result == 5`: unknown
-summary: 1 proved, 1 failed, 3 unknown
+mutate_elem: ensures `result == 5`: failed
+summary: 1 proved, 2 failed, 2 unknown

@@ -961,8 +961,9 @@ variable constant path refinement (D140), bounded symbolic list-index reads
 with conservative abstraction fallback (D141), exact symbolic list-element
 writes with alias-havoc fallback (D142), exact conditional scalar element
 selection for symbolic indices on literal-backed scalar, structural, and
-known-variant enum lists, known-origin string lists, and recursively uniform
-literal-backed nested lists (D226/D227/D228/D229/D230), intra-program proved
+known-variant enum lists, known-origin string lists, recursively uniform
+literal-backed nested lists, and direct symbolic-index writes into
+literal-backed lists (D226/D227/D228/D229/D230/D231), intra-program proved
 value-call
 summaries (D143), immutable-ref/return-`None`/statement-call summaries
 (D144), deterministic repeated-match enum payload reuse keyed by
@@ -1053,8 +1054,9 @@ include conflicting aliasable symbolic list keys, further symbolic-write
 composition, deeper paths, unknown-sign or zero
 divisors with unknown sign and general nonlinear quotient/remainder/product identities, unmapped
 string-origin effects/complex symbolic list
-writes/ragged or nested-enum literal-list shapes and opaque cross-literal string
-content/effectful or interface-backed separate-compilation summaries, loop
+writes/nested literal-list symbolic-index writes, ragged or nested-enum
+literal-list shapes, and opaque cross-literal string content/effectful or
+interface-backed separate-compilation summaries, loop
 invariants, remaining
 enum equality/discriminant reasoning beyond repeated-match payload identity,
 and other explicit out-of-fragment cases.
@@ -1217,7 +1219,12 @@ is optional and cannot hide diagnostics. Every new fragment rule needs:
   mutually compatible (fresh fixed-slot list results with conditional element
   equations for constant and symbolic inner indices), while ragged/conflicting
   literal-list shapes, nested-list enum elements, larger literals, and opaque
-  cross-literal string content stay out of fragment; D208
+  cross-literal string content stay out of fragment, and D231 models direct
+  symbolic-index writes into literal-backed lists by rebuilding every fixed
+  slot as a fresh symbol with conditional
+  `index == k => slot' == value` / `index != k => slot' == old slot` facts after
+  validating value/slot shape compatibility, while nested literal-list symbolic
+  writes stay out of fragment; D208
   models structural tuples
   (parameters, literals, fields, nested shapes, destructuring bindings, and
   tuple matches) through the shared symbolic field/path machinery while
@@ -1234,7 +1241,11 @@ is optional and cannot hide diagnostics. Every new fragment rule needs:
   enum shapes and recursively uniform nested literal-list shapes, while ragged
   or conflicting list shapes, nested-list enum elements, larger lists, and
   opaque cross-literal string content stay out of fragment
-  (D226/D227/D228/D229/D230). Remaining
+  (D226/D227/D228/D229/D230), and D231 models direct symbolic-index writes into
+  literal-backed lists through conditional old/new slot equations, so constant
+  and symbolic reads observe updated values and multiple writes compose under
+  context disjointness while nested literal-list symbolic writes stay out of
+  fragment. Remaining
   deeper-place/write precision stays open. Exit: new positive/negative prove
   fixtures, interpreter/native trap parity, no regressions in existing
   verdicts.

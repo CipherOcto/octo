@@ -1011,17 +1011,19 @@ def main():
   equality beyond
   D082/D086/D088/D089/D090/D091/D092/D093/D094
   length/origin/congruence/cancellation/empty-literal reasoning, unmodeled
-  symbolic list places/writes (literal-backed lists or alias-changing write
-  states), ragged or conflicting nested-list literal shapes, nested-list enum
-  elements, lists larger than the selection cap, and paths outside the D075
-  path bounds (or unmodeled out-of-range indices) are out of fragment and
-  yield `unknown`, while small invariant
+  symbolic list places/writes (nested literal-list symbolic-index writes or
+  alias-changing write states), ragged or conflicting nested-list literal
+  shapes, nested-list enum elements, lists larger than the selection cap, and
+  paths outside the D075 path bounds (or unmodeled out-of-range indices) are
+  out of fragment and yield `unknown`, while small invariant
   `Int`/`Bool`/string/struct/tuple/known-enum literal-backed lists and
   recursively uniform literal-backed nested-list shapes select exactly through
   conditional element and leaf field equations for symbolic indices
-  (D226/D227/D228/D229/D230), with cross-literal string content equality that
-  remains on the opaque-content boundary reported `unknown`; obligations
-  beyond
+  (D226/D227/D228/D229/D230), and direct symbolic-index writes into
+  literal-backed lists rebuild fixed slots with conditional old/new equations
+  so later constant and symbolic reads see exact updated values (D231), with
+  cross-literal string content equality that remains on the opaque-content
+  boundary reported `unknown`; obligations beyond
   the solver's expansion/node limits or needing
   reasoning beyond single-row integer cuts also stay `unknown` (D077/D078).
   The solver is in-tree

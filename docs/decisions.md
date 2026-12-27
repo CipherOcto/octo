@@ -10735,3 +10735,47 @@ Solution implemented in the driver/compiler:
   `git diff --check`, `octo-dev audit`, `octo-dev counts --check`,
   `octo-dev refresh --check`, `cargo test --workspace`, and
   `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).
+
+## D231 — Proof-lite literal-backed symbolic list index writes — 2026-12-27 — accepted
+
+- **Slice scope:** Epic 9 S2 continuation following D230. Direct
+  symbolic-index element writes into small literal-backed lists now model
+  exact updated element values for later constant and symbolic reads, covering
+  parameter/literal values, repeated writes to the same key, distinct-index
+  writes under context disjointness, boolean/string/struct literals, and
+  constant-index reads of updated or untouched slots. Nested literal-list
+  symbolic writes remain out of fragment; no CLI, report-format, language,
+  runtime, or codegen change.
+- **Semantics and soundness:** after validating that every old slot and the
+  written value are selectable with mutually compatible fixed list/struct/enum
+  shapes, `symbolic_literal_list_store` adds non-trapping index bounds into a
+  local buffer and rebuilds each slot `k` as a fresh selectable symbol with
+  `index == k => slot' == value` and `index != k => slot' == old slot`
+  conditional equations. Bounds and facts are committed only after every slot
+  is built, so unsupported or ragged value shapes leave the write out of
+  fragment without partial constraints. Existing literal selection then reads
+  the rebuilt slots exactly, so false postconditions now report `failed`
+  instead of staying `unknown`.
+- **Implementation:** `crates/compiler/src/prove.rs` adds
+  `symbolic_literal_list_store` and routes `PlaceStep::SymbolicIndex` writes on
+  `items.is_some()` lists to it while leaving nested rest paths and
+  parameter-backed list storage on their existing D142 paths.
+- **Tests:** new compiler unit test
+  `models_symbolic_index_writes_into_literal_lists`; new prove fixture
+  `literal_symbolic_writes` (9 proved, 1 failed, 1 unknown). Updated
+  `list_element_unknown` (`mutate_elem` now `failed`) and `list_place_unknown`
+  (`symbolic_index_assign` now `failed`, exit 1) to reflect the stronger
+  model. Derived counts: 235 compiler unit tests, 183 UI cases, 59 run cases,
+  73 oracle cases, 41 trace cases, 215 prove cases, 32 wasm C exports.
+- **Canonical docs:** `docs/design.md` records direct literal-list
+  symbolic-index writes and remaining nested-write boundary;
+  `docs/forward-design.md` updates Epic 9 current state, S2 staging, and
+  recorded gaps; `docs/plan.md` adds the D231 milestone row and range;
+  `docs/handover.md` updates current state, suite version, proof-lite pitfalls,
+  next-slice wording, and counts block; `AGENTS.md` records the
+  invariant/status; `README.md` updates the decision range;
+  `crates/devtool/tests/devtool.rs` updates count expectations.
+- **Verification (measured 2026-12-27):** `cargo fmt --all -- --check`,
+  `git diff --check`, `octo-dev audit`, `octo-dev counts --check`,
+  `octo-dev refresh --check`, `cargo test --workspace`, and
+  `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).

@@ -4801,6 +4801,70 @@ fn symbolic_list_store(
     false
 }
 
+/// Exact symbolic-index write into a literal-backed list (D231). Every literal
+/// slot is rebuilt as a fresh selectable symbol constrained by
+/// `index == k => slot' == value` and `index != k => slot' == old slot`.
+/// Shape compatibility across the value and all old slots is validated before
+/// any facts are committed, so unsupported shapes leave the write out of
+/// fragment without adding partial constraints.
+fn symbolic_literal_list_store(
+    list: &mut ListVal,
+    index: Lin,
+    value: Sym,
+    bounds: &mut Vec<BF>,
+    fresh: &mut Fresh,
+) -> bool {
+    let Some(items) = list.items.as_ref() else {
+        return false;
+    };
+    if list.symbolic_havoc || !literal_selectable(&value) {
+        return false;
+    }
+    let Some(value_shape) = literal_shape(&value) else {
+        return false;
+    };
+    let mut new_bounds = Vec::new();
+    if list_symbolic_index_bounds(list, &index, &mut new_bounds).is_none() {
+        return false;
+    }
+    let mut checked = Vec::with_capacity(items.len());
+    for (position, item) in items.iter().enumerate() {
+        let Some(item) = item.as_ref() else {
+            return false;
+        };
+        if !literal_selectable(item) {
+            return false;
+        }
+        let Some(mut item_shape) = literal_shape(item) else {
+            return false;
+        };
+        if merge_literal_shape(&mut item_shape, &value_shape).is_none() {
+            return false;
+        }
+        let Some(condition) = lin_equality_bf(&index, &Lin::constant(position as i128)) else {
+            return false;
+        };
+        checked.push((item.clone(), condition));
+    }
+    let mut new_items = Vec::with_capacity(checked.len());
+    for (old, condition) in checked {
+        let Some(slot) = fresh.fresh_literal_like(&old) else {
+            return false;
+        };
+        if conditional_symbol_equal(&slot, &value, &condition, &mut new_bounds, fresh).is_none() {
+            return false;
+        }
+        let not_condition = bf_not(condition);
+        if conditional_symbol_equal(&slot, &old, &not_condition, &mut new_bounds, fresh).is_none() {
+            return false;
+        }
+        new_items.push(Some(slot));
+    }
+    list.items = Some(new_items);
+    bounds.extend(new_bounds);
+    true
+}
+
 fn lin_equality_bf(left: &Lin, right: &Lin) -> Option<BF> {
     let diff = left.sub(right)?;
     Some(bf_and(vec![bf_le(diff.clone()), bf_le(diff.neg()?)]))
@@ -5747,6 +5811,12 @@ fn write_place_path(
             let Sym::List(list) = sym else {
                 return false;
             };
+            if list.items.is_some() {
+                if !rest.is_empty() {
+                    return false;
+                }
+                return symbolic_literal_list_store(list, index.clone(), value, bounds, fresh);
+            }
             if rest.is_empty() {
                 let stored = symbolic_list_store(list, index.clone(), value, bounds, context);
                 if stored {
@@ -9794,6 +9864,37 @@ mod tests {
                 "{function} should stay out of fragment"
             );
         }
+    }
+
+    #[test]
+    fn models_symbolic_index_writes_into_literal_lists() {
+        let report = report_for(
+            "struct Point:\n    x: Int\n\ndef write_read(i: Int) -> Int:\n    requires i >= 0 and i < 2\n    ensures result == 5\n    xs = [1, 2]\n    xs[i] = 5\n    return xs[i]\n\ndef write_param(x: Int, i: Int) -> Int:\n    requires i >= 0 and i < 2\n    ensures result == x\n    xs = [1, 2]\n    xs[i] = x\n    return xs[i]\n\ndef write_two_same(i: Int) -> Int:\n    requires i >= 0 and i < 2\n    ensures result == 6\n    xs = [1, 2]\n    xs[i] = 5\n    xs[i] = 6\n    return xs[i]\n\ndef write_two_distinct(i: Int, j: Int) -> Int:\n    requires i >= 0 and i < 2 and j >= 0 and j < 2 and i != j\n    ensures result == 5\n    xs = [1, 2]\n    xs[i] = 5\n    xs[j] = 6\n    return xs[i]\n\ndef write_constant_same(i: Int) -> Int:\n    requires i == 0\n    ensures result == 5\n    xs = [1, 2]\n    xs[i] = 5\n    return xs[0]\n\ndef write_other_slot(i: Int) -> Int:\n    requires i == 1\n    ensures result == 1\n    xs = [1, 2]\n    xs[i] = 5\n    return xs[0]\n\ndef write_bool(i: Int) -> Bool:\n    requires i >= 0 and i < 2\n    ensures result == True\n    xs = [True, False]\n    xs[i] = True\n    return xs[i]\n\ndef write_str(i: Int) -> Int:\n    requires i >= 0 and i < 2\n    ensures result == 1\n    xs = [\"a\", \"bb\"]\n    xs[i] = \"c\"\n    return len(xs[i])\n\ndef write_struct(i: Int) -> Int:\n    requires i >= 0 and i < 2\n    ensures result == 9\n    xs = [Point(1), Point(2)]\n    xs[i] = Point(9)\n    return xs[i].x\n\ndef write_wrong(i: Int) -> Int:\n    requires i >= 0 and i < 2\n    ensures result == 5\n    xs = [1, 2]\n    xs[i] = 5\n    return xs[0]\n\ndef nested_write(i: Int) -> Int:\n    requires i >= 0 and i < 2\n    ensures result == 5\n    xs = [[1], [2]]\n    xs[i][0] = 5\n    return xs[i][0]\n\ndef main():\n    return\n",
+        );
+        for function in [
+            "write_read",
+            "write_param",
+            "write_two_same",
+            "write_two_distinct",
+            "write_constant_same",
+            "write_other_slot",
+            "write_bool",
+            "write_str",
+            "write_struct",
+        ] {
+            assert_eq!(
+                clause(&report, function).verdict,
+                Verdict::Proved,
+                "{function} should prove"
+            );
+        }
+        assert_eq!(clause(&report, "write_wrong").verdict, Verdict::Failed);
+        let unknown = clause(&report, "nested_write");
+        assert_eq!(unknown.verdict, Verdict::Unknown);
+        assert_eq!(
+            unknown.provenance.unknown_causes,
+            vec![UnknownCause::OutOfFragment]
+        );
     }
 
     #[test]

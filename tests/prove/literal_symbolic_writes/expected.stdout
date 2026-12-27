@@ -1,0 +1,12 @@
+write_read: ensures `result == 5`: proved
+write_param: ensures `result == x`: proved
+write_two_same: ensures `result == 6`: proved
+write_two_distinct: ensures `result == 5`: proved
+write_constant_same: ensures `result == 5`: proved
+write_other_slot: ensures `result == 1`: proved
+write_bool: ensures `result == true`: proved
+write_str: ensures `result == 1`: proved
+write_struct: ensures `result == 9`: proved
+write_wrong: ensures `result == 5`: failed
+nested_write: ensures `result == 5`: unknown
+summary: 9 proved, 1 failed, 1 unknown

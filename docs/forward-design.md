@@ -733,7 +733,9 @@ overloaded compound targets remain rejected; forward user `and`/`or` with a
 eager; reverse unary operators are absent; structured MIR remains the
 executable form, with a
 derived validated CFG analysis view over control flow, checks, and trap sites
-(D130) and no analysis consumer migrated yet.
+(D130), with deterministic predecessor/dominator/immediate-dominator/
+dominance-frontier/back-edge analyses and differential path-enumeration tests
+(D209), while no dataflow consumer is migrated yet.
 
 ### Goals
 
@@ -880,8 +882,12 @@ interpreter parity, and proof updates.
   structured-worker integration plan, no escaping heap closure. Exit: borrow/
   capture diagnostics, move/drop tests, run, oracle, and trace fixtures, formatter/
   outline support.
-- **S6 — CFG analysis view.** Typed CFG builder/validator, analysis adoption,
-  differential tests. Exit: CFG unit tests, agreement tests across
+- **S6 — CFG analysis view.** D130 delivers the typed CFG builder/validator;
+  D209 adds deterministic predecessor, dominator, immediate-dominator,
+  dominance-frontier, and back-edge analyses with differential simple-path
+  agreement tests over branch/loop/check/trap control flow. Remaining work:
+  migrate a dataflow consumer (liveness/move-drop/dominance-driven refinement)
+  onto the view with parity tests. Exit: CFG unit tests, agreement tests across
   branch/loop/check/trap fixtures, no change to default IR/interpreter output.
 
 ### Open questions requiring a decision

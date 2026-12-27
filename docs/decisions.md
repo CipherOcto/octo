@@ -9827,3 +9827,42 @@ Solution implemented in the driver/compiler:
   `git diff --check`, `octo-dev audit`, `octo-dev counts --check`,
   `octo-dev refresh --check`, `cargo test --workspace`, and
   `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).
+
+
+## D209 — CFG predecessor, dominance, frontier, and back-edge analyses — 2026-12-27 — accepted
+
+- **Slice scope:** Epic 8 S6 analysis-adoption slice on the existing derived
+  CFG view. Adds deterministic `predecessors` (deduplicated and ordered),
+  `dominators`, `immediate_dominators`, `dominance_frontier`, and `back_edges`
+  queries over reachable blocks while preserving the analysis-only contract:
+  no codegen, interpreter, MIR, IR, proof, or default-output change.
+- **Semantics:** dominators use a block-id-ordered fixed point with entry
+  dominating itself, unreachable blocks having empty dominator sets and `None`
+  immediate dominators, and immediate dominators identified as the strict
+  dominator dominated by every other strict dominator. Dominance frontiers
+  follow the standard immediate-dominator walk for reachable merge blocks with
+  at least two reachable predecessors; back edges emit `(tail, head)` pairs
+  where the head dominates the tail, skipping self-edges. Out-of-range targets
+  are ignored defensively, while valid graphs are expected to pass
+  `Cfg::validate`.
+- **Implementation:** `crates/compiler/src/cfg.rs` adds the five public query
+  methods reusing existing `successors`/`reachable` and canonical terminators;
+  no new CFG node or edge shape is introduced.
+- **Tests:** cfg.rs unit tests
+  `computes_predecessors_dominators_frontiers_and_back_edges` and
+  `dominators_agree_with_simple_path_enumeration`; the latter differentially
+  checks dominator sets against bounded simple-path enumeration over a
+  branch/check CFG, and the former checks dominance/frontier/back-edge
+  invariants over branch, loop, check, and trap control flow. Derived counts:
+  213 compiler unit tests, 178 UI cases, 55 run cases, 69 oracle cases, 41
+  trace cases, 201 prove cases, 32 wasm C exports.
+- **Canonical docs:** `docs/design.md` updates the derived CFG description;
+  `docs/forward-design.md` updates Epic 8 current state and S6 staging;
+  `docs/plan.md` adds the D209 milestone row and range; `docs/handover.md`
+  updates current state, suite version, pitfalls, and next-slice wording;
+  `AGENTS.md` records the CFG query surface; `README.md` updates the decision
+  range; `crates/devtool/tests/devtool.rs` updates count expectations.
+- **Verification (measured 2026-12-27):** `cargo fmt --all -- --check`,
+  `git diff --check`, `octo-dev audit`, `octo-dev counts --check`,
+  `octo-dev refresh --check`, `cargo test --workspace`, and
+  `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).

@@ -25,7 +25,8 @@ user structs/enums with concrete monomorphized instances (D126), and generic
 operator methods over the forward/reverse/unary/in-place families (D127),
 and custom indexing read/simple-assignment methods (D128), and the canonical
 in-memory module interface/fingerprint foundation (D129), the derived
-typed CFG analysis view over structured MIR (D130), qualified module
+typed CFG analysis view over structured MIR (D130) with dominance analysis
+queries (D209), qualified module
 access with import aliases (D131), explicit `pub import` re-exports with
 visibility closure (D132), struct field visibility (D133), and
 content-addressed caching for native static-library archives, freestanding
@@ -100,7 +101,7 @@ source(s) + imports/prelude (+ extern "C" declarations / export "C" defs)
 typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
 ```
 
-Measured on the current host (2026-12-27, current D208 suite):
+Measured on the current host (2026-12-27, current D209 suite):
 `cargo test --workspace` passes, `cargo fmt --all -- --check` is clean,
 `octo-dev audit`, `counts --check`, and `refresh --check` are clean, and the
 Clang matrix is green on Clang 19.1.7, 20.1.8, and 23.1.9 (see
@@ -120,7 +121,7 @@ the block by hand. `octo-dev audit` fails when it is stale.
 <!-- octo-dev counts begin -->
 | fact | count |
 |---|---|
-| compiler unit tests | 211 |
+| compiler unit tests | 213 |
 | UI cases | 178 |
 | run cases | 55 |
 | oracle cases | 69 |
@@ -317,12 +318,15 @@ are recorded in `docs/benchmarks.md`; matrix details are in
   pass/trap splits, and statements with canonical trap sites (`Fallible`
   normal/trap edges; trap descriptions reuse `trap::Trap`). `Cfg::validate`
   checks block ids, edge targets, match-arm uniqueness, and trap-block shape;
-  `successors`/`reachable`/`trap_sites` expose queries. Structured MIR remains
-  executable; the CFG view is analysis-only, calls are opaque for interprocedural
-  traps, unreachable MIR continuations may form disconnected blocks, and no
-  dataflow consumer or codegen/interpreter path uses it yet. Keep it derived
-  from MIR and update tests when MIR control flow changes; do not replace
-  structured MIR with it without a new decision.
+  `successors`/`reachable`/`predecessors`/`trap_sites` expose queries, and
+  D209 adds deterministic `dominators`, `immediate_dominators`,
+  `dominance_frontier`, and `back_edges` over reachable blocks (unreachable
+  blocks have empty dominator sets) with differential simple-path tests.
+  Structured MIR remains executable; the CFG view is analysis-only, calls are
+  opaque for interprocedural traps, unreachable MIR continuations may form
+  disconnected blocks, and no dataflow consumer or codegen/interpreter path
+  uses it yet. Keep it derived from MIR and update tests when MIR control flow
+  changes; do not replace structured MIR with it without a new decision.
 - **Swap statements (D042):** `place1, place2 = place2, place1` parses to
   `Stmt::Swap` only in the exact reversed two-place form; other multi-target
   forms parse to D043 `ParallelAssign`. Both places are evaluated once (left
@@ -1016,14 +1020,15 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
 
 ## Immediate next slice
 
-D208 is the latest recorded slice (proof-lite structural tuple modeling); no
-further implementation slice is active. Choose the next slice from the
-forward roadmap in `docs/plan.md`, using the researched staging and acceptance
-criteria in `docs/forward-design.md` as design input (for example remaining
-proof-lite enum/discriminant or interface-backed summaries, Epic 8 custom
-indexing or closures, or another gated epic), record a new decision (D209+)
-covering syntax/semantics, tests, and measurements before implementation,
-then update the affected canonical documents and run the full gate. Keep deferred
+D209 is the latest recorded slice (CFG predecessor, dominance, frontier, and
+back-edge analyses); no further implementation slice is active. Choose the
+next slice from the forward roadmap in `docs/plan.md`, using the researched
+staging and acceptance criteria in `docs/forward-design.md` as design input
+(for example remaining proof-lite enum/discriminant or interface-backed
+summaries, CFG dataflow-consumer migration or closures in Epic 8, or another
+gated epic), record a new decision (D210+) covering syntax/semantics, tests,
+and measurements before implementation, then update the affected canonical
+documents and run the full gate. Keep deferred
 lists and per-decision rationale in `docs/plan.md` and `docs/decisions.md`; do
 not expand this handover into a milestone archive.
 

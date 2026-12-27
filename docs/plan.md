@@ -312,8 +312,9 @@ here.
 | Post-M4 | Parenthesized tuple destructuring statements | D206 |
 | Post-M4 | Tuple match patterns and pattern-matrix exhaustiveness | D207 |
 | Post-M4 | Proof-lite structural tuple modeling | D208 |
+| Post-M4 | CFG predecessor, dominance, frontier, and back-edge analyses | D209 |
 
-## Future goals — direction and roadmap (D106–D208)
+## Future goals — direction and roadmap (D106–D209)
 
 Current state and D106 guardrails are recorded in `docs/decisions.md` D106;
 the post-M4 direction review is D107; external surveys and LLVM backend

@@ -1261,8 +1261,11 @@ source(s) + imports/prelude
   analysis view over structured MIR (blocks and explicit edges for branches,
   joins, loops, matches, returns, break/continue, runtime checks, and trap
   sites) with validation, while structured MIR remains the executable form and
-  the CFG has no codegen/interpreter consumer yet. Proof-lite consumes typed
-  HIR through a separate `prove` stage; it does not alter MIR.
+  the CFG has no codegen/interpreter consumer yet. D209 adds deterministic
+  predecessor, dominator, immediate-dominator, dominance-frontier, and
+  back-edge queries over reachable blocks (unreachable blocks have empty
+  dominator sets) without changing execution. Proof-lite consumes typed HIR
+  through a separate `prove` stage; it does not alter MIR.
 - Package manifest (D033): `octo.toml` in the current directory supplies
   `[package] name = "<name>"` and `entry = "<path>"`. When `<file>` is omitted,
   `check`/`build`/`run`/`trace`/`test`/`prove`/`emit` (and `fmt`, D034) use

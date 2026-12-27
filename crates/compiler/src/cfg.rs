@@ -190,6 +190,150 @@ impl Cfg {
         out
     }
 
+    /// Predecessor block lists in deterministic block-id order with duplicate
+    /// edges collapsed and out-of-range targets ignored.
+    pub fn predecessors(&self) -> Vec<Vec<BlockId>> {
+        let mut preds: Vec<BTreeSet<BlockId>> = vec![BTreeSet::new(); self.blocks.len()];
+        for (id, block) in self.blocks.iter().enumerate() {
+            for target in block.terminator.successors() {
+                if target < self.blocks.len() {
+                    preds[target].insert(id);
+                }
+            }
+        }
+        preds
+            .into_iter()
+            .map(|set| set.into_iter().collect())
+            .collect()
+    }
+
+    /// Dominator sets over reachable blocks (D209). The entry dominates only
+    /// itself; unreachable blocks have empty sets. Deterministic fixed point
+    /// over block ids.
+    pub fn dominators(&self) -> Vec<BTreeSet<BlockId>> {
+        let reachable: BTreeSet<BlockId> = self.reachable().into_iter().collect();
+        let preds = self.predecessors();
+        let mut dom: Vec<BTreeSet<BlockId>> = self
+            .blocks
+            .iter()
+            .enumerate()
+            .map(|(id, _)| {
+                if id == self.entry {
+                    BTreeSet::from([id])
+                } else if reachable.contains(&id) {
+                    reachable.clone()
+                } else {
+                    BTreeSet::new()
+                }
+            })
+            .collect();
+        let mut changed = true;
+        while changed {
+            changed = false;
+            for id in 0..self.blocks.len() {
+                if id == self.entry || !reachable.contains(&id) {
+                    continue;
+                }
+                let reachable_preds: Vec<BlockId> = preds[id]
+                    .iter()
+                    .copied()
+                    .filter(|pred| reachable.contains(pred))
+                    .collect();
+                let mut next = if reachable_preds.is_empty() {
+                    BTreeSet::new()
+                } else {
+                    let mut iter = reachable_preds.iter();
+                    let mut acc = dom[*iter.next().expect("non-empty predecessors")].clone();
+                    for pred in iter {
+                        acc = acc.intersection(&dom[*pred]).copied().collect();
+                    }
+                    acc
+                };
+                next.insert(id);
+                if next != dom[id] {
+                    dom[id] = next;
+                    changed = true;
+                }
+            }
+        }
+        dom
+    }
+
+    /// Immediate dominator per block (D209): `None` for the entry and
+    /// unreachable blocks.
+    pub fn immediate_dominators(&self) -> Vec<Option<BlockId>> {
+        let dom = self.dominators();
+        (0..self.blocks.len())
+            .map(|id| {
+                if id == self.entry || dom[id].is_empty() {
+                    return None;
+                }
+                let strict: Vec<BlockId> = dom[id]
+                    .iter()
+                    .copied()
+                    .filter(|candidate| *candidate != id)
+                    .collect();
+                strict.iter().copied().find(|candidate| {
+                    strict
+                        .iter()
+                        .all(|other| other == candidate || dom[*candidate].contains(other))
+                })
+            })
+            .collect()
+    }
+
+    /// Dominance frontier per block for reachable blocks (D209), computed
+    /// from immediate dominators in deterministic order.
+    pub fn dominance_frontier(&self) -> Vec<BTreeSet<BlockId>> {
+        let reachable: BTreeSet<BlockId> = self.reachable().into_iter().collect();
+        let preds = self.predecessors();
+        let idom = self.immediate_dominators();
+        let mut frontier: Vec<BTreeSet<BlockId>> = vec![BTreeSet::new(); self.blocks.len()];
+        for block in 0..self.blocks.len() {
+            if !reachable.contains(&block) {
+                continue;
+            }
+            let reachable_preds: Vec<BlockId> = preds[block]
+                .iter()
+                .copied()
+                .filter(|pred| reachable.contains(pred))
+                .collect();
+            if reachable_preds.len() < 2 {
+                continue;
+            }
+            let stop = idom[block];
+            for pred in reachable_preds {
+                let mut runner = Some(pred);
+                while let Some(current) = runner {
+                    if Some(current) == stop {
+                        break;
+                    }
+                    frontier[current].insert(block);
+                    runner = idom[current];
+                }
+            }
+        }
+        frontier
+    }
+
+    /// Back edges `(tail, head)` where the head dominates the tail, in
+    /// deterministic block order (D209).
+    pub fn back_edges(&self) -> Vec<(BlockId, BlockId)> {
+        let dom = self.dominators();
+        let mut out = Vec::new();
+        for (id, block) in self.blocks.iter().enumerate() {
+            if dom[id].is_empty() {
+                continue;
+            }
+            for target in block.terminator.successors() {
+                if target < self.blocks.len() && dom[target].contains(&id) && target != id {
+                    out.push((id, target));
+                }
+            }
+        }
+        out
+    }
+
     /// All trap sites recorded in trap exit blocks, in block order.
     pub fn trap_sites(&self) -> Vec<&Trap> {
         let mut out = Vec::new();
@@ -950,5 +1094,169 @@ def main():
             }
         }
         assert!(empty_trap.validate().is_err());
+    }
+    fn all_simple_paths(cfg: &Cfg, target: BlockId) -> Vec<Vec<BlockId>> {
+        fn walk(
+            cfg: &Cfg,
+            current: BlockId,
+            target: BlockId,
+            path: &mut Vec<BlockId>,
+            out: &mut Vec<Vec<BlockId>>,
+        ) {
+            if current == target {
+                out.push(path.clone());
+                return;
+            }
+            for next in cfg.successors(current) {
+                if next < cfg.blocks.len() && !path.contains(&next) {
+                    path.push(next);
+                    walk(cfg, next, target, path, out);
+                    path.pop();
+                }
+            }
+        }
+        let mut out = Vec::new();
+        let mut path = vec![cfg.entry];
+        walk(cfg, cfg.entry, target, &mut path, &mut out);
+        out
+    }
+
+    fn path_dominators(cfg: &Cfg, target: BlockId) -> BTreeSet<BlockId> {
+        let paths = all_simple_paths(cfg, target);
+        let Some(first) = paths.first() else {
+            return BTreeSet::new();
+        };
+        let mut dom: BTreeSet<BlockId> = first.iter().copied().collect();
+        for path in &paths[1..] {
+            let blocks: BTreeSet<BlockId> = path.iter().copied().collect();
+            dom = dom.intersection(&blocks).copied().collect();
+        }
+        dom
+    }
+
+    #[test]
+    fn computes_predecessors_dominators_frontiers_and_back_edges() {
+        let source = r#"def diamond(x: Bool) -> Int:
+    y = 0
+    if x:
+        y = 1
+    else:
+        y = 2
+    if y > 1:
+        return 1
+    return 0
+
+def loop(n: Int) -> Int:
+    requires n >= 0
+    assert n >= 0
+    total = 0
+    i = 0
+    while i < n:
+        total = total + i
+        i = i + 1
+    return total
+
+def main():
+    print(diamond(True))
+    print(loop(3))
+"#;
+        for cfg in cfgs_for(source) {
+            cfg.validate().expect("CFG validates");
+            let dom = cfg.dominators();
+            let idom = cfg.immediate_dominators();
+            let reachable: BTreeSet<BlockId> = cfg.reachable().into_iter().collect();
+            for id in 0..cfg.blocks.len() {
+                if !reachable.contains(&id) {
+                    assert!(dom[id].is_empty());
+                    assert_eq!(idom[id], None);
+                    continue;
+                }
+                assert!(dom[id].contains(&id));
+                assert!(dom[id].contains(&cfg.entry));
+                if id != cfg.entry {
+                    let immediate = idom[id].expect("reachable non-entry has idom");
+                    assert!(immediate != id);
+                    assert!(dom[id].contains(&immediate));
+                    for other in dom[id].iter().copied().filter(|other| *other != id) {
+                        if other != immediate {
+                            assert!(
+                                dom[immediate].contains(&other),
+                                "idom {immediate} should be dominated by strict dominator {other}"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+
+        let diamond = cfg_for(source, "diamond");
+        let dom = diamond.dominators();
+        let idom = diamond.immediate_dominators();
+        let preds = diamond.predecessors();
+        let branch = diamond
+            .blocks
+            .iter()
+            .position(|block| matches!(block.terminator, Terminator::Branch { .. }))
+            .expect("branch block");
+        let successors = diamond.successors(branch);
+        assert_eq!(successors.len(), 2);
+        if successors[0] != successors[1] {
+            assert!(!dom[successors[0]].contains(&successors[1]));
+            assert!(!dom[successors[1]].contains(&successors[0]));
+        }
+        let merge = (0..diamond.blocks.len())
+            .find(|id| *id != diamond.entry && preds[*id].len() >= 2)
+            .expect("merge block");
+        let frontier = diamond.dominance_frontier();
+        for pred in &preds[merge] {
+            if Some(*pred) != idom[merge] {
+                assert!(
+                    frontier[*pred].contains(&merge),
+                    "merge {merge} should be in frontier of {pred}"
+                );
+            }
+        }
+
+        let loop_cfg = cfg_for(source, "loop");
+        let backs = loop_cfg.back_edges();
+        assert!(!backs.is_empty(), "loop CFG should have a back edge");
+        let loop_dom = loop_cfg.dominators();
+        for (tail, head) in &backs {
+            assert!(loop_dom[*head].contains(tail));
+        }
+    }
+
+    #[test]
+    fn dominators_agree_with_simple_path_enumeration() {
+        let source = r#"def tiny(x: Int) -> Int:
+    assert x >= 0
+    if x > 0:
+        x = x + 1
+    else:
+        x = x - 1
+    if x == 2:
+        x = 0
+    return x
+
+def main():
+    print(tiny(3))
+"#;
+        for cfg in cfgs_for(source) {
+            cfg.validate().expect("CFG validates");
+            let dom = cfg.dominators();
+            let reachable: BTreeSet<BlockId> = cfg.reachable().into_iter().collect();
+            for id in 0..cfg.blocks.len() {
+                if reachable.contains(&id) {
+                    assert_eq!(
+                        dom[id],
+                        path_dominators(&cfg, id),
+                        "dominators for block {id} in `{}`",
+                        cfg.name
+                    );
+                } else {
+                    assert!(dom[id].is_empty());
+                }
+            }
+        }
     }
 }

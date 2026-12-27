@@ -906,8 +906,9 @@ substitution for nested string copies (D159), and deterministic disjoint
 struct-parameter field path symbols for struct-field list element effects
 (D160), derived path/origin substitutions rooted at mapped struct-field
 list bases (D161), and literal-backed caller list/struct path resolution for
-element/field copies including nested lists, strings, and Bool elements (D162).
-Recorded gaps
+element/field copies including nested lists, strings, and Bool elements (D162),
+and value/immutable-`ref`-parameter struct field/list-field resolution against
+symbolic or literal caller arguments (D163). Recorded gaps
 include unmodeled symbolic list places/writes (including conflicting symbolic
 keys and constant-plus-symbolic composition), deeper paths, other variable/zero
 divisors, unmapped string-origin effects/complex symbolic list
@@ -1081,7 +1082,10 @@ is optional and cannot hide diagnostics. Every new fragment rule needs:
   path symbols through caller literal lists/structs (including nested literal
   lists and string/Bool/struct elements), preserving unchanged literal
   elements while keeping literal symbolic-index writes and out-of-range
-  literal element paths unknown.
+  literal element paths unknown; D163 resolves value-parameter struct fields,
+  nested fields, and modeled list fields/elements against symbolic or literal
+  caller argument structs while keeping enum value parameters and literal
+  value-list element references unknown.
   Loop-invariant and
   interface-backed/effectful summaries remain open. Exit: summary assumption fixtures,
   cyclic/unknown fallbacks, invariant base/step fixtures, docs updated,

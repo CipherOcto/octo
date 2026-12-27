@@ -7744,3 +7744,50 @@ Solution implemented in the driver/compiler:
   `git diff --check`, `snake-dev audit`, `snake-dev counts --check`,
   `snake-dev refresh --check`, `cargo test --workspace`, and
   `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).
+
+## D163 — Proof-lite value-parameter struct fields — 2026-12-27 — accepted
+
+- **Slice scope:** Epic 9 S2/S4 continuation resolving summary-template paths
+  that read fields of value or immutable-`ref` struct parameters against the
+  caller's argument struct. Scalar, Bool, Str, nested struct, and list-field
+  element/container references through such a parameter now prove for both
+  symbolic and literal caller structs, including multiple struct parameters,
+  list field copies, immutable-`ref` receiver fields, and the existing
+  `compound_overload_unknown`/`reverse_inplace_unknown` overload cases
+  (repurposed to branching methods that stay unknown). Value enum
+  parameters and literal value-list element references remain `unknown` (the
+  latter is the next recorded gap). No CLI, report-format, language, runtime,
+  or codegen change.
+- **Substitution and soundness:** every struct-typed callee parameter gets a
+  root path base at its deterministic per-parameter offset, and
+  `resolve_literal_base` walks template field/index steps through the caller
+  argument struct (symbolic or literal); symbolic parameter-backed list fields
+  resolve constant indices through deterministic list-element symbols, while
+  out-of-range literal fields, unmodeled fields, and enum value parameters
+  fail closed. Template validation (`template_valid_for_function`) mirrors
+  `analyze_function` by building deterministic struct-parameter symbols with
+  the same `TypeDefs`, so valid struct-parameter effect templates are accepted
+  and unmapped variables still reject the summary.
+- **Implementation:** `crates/compiler/src/prove.rs` adds struct-parameter
+  root bases in `instantiate_template`, extends `literal_path_value` with
+  deterministic list-element fallback for modeled parameter-backed list
+  fields, passes `TypeDefs` and `Ty::Struct` deterministic symbols into
+  `template_valid_for_function`, adds unit test
+  `substitutes_value_parameter_struct_fields`, and adds prove fixtures
+  `call_summary_mut_ref_value_params_proved` (symbolic/literal struct fields,
+  immutable-`ref` fields, reverse in-place `ref` receiver fields, multiple
+  parameters, nested fields, list-field elements and copies) and
+  `call_summary_mut_ref_value_params_unknown` (value enum parameter). Derived
+  counts: 166 compiler unit tests, 166 UI cases, 52 run cases, 66 oracle
+  cases, 38 trace cases, 153 prove cases, 32 wasm C exports.
+- **Canonical docs:** `docs/design.md` records value-parameter struct/base
+  resolution and fallbacks; `docs/forward-design.md` updates Epic 9 current
+  state, gaps, and S2/S4 staging; `docs/plan.md` adds the D163 milestone row
+  and range; `docs/handover.md` updates current state, suite version,
+  proof-lite pitfalls, next-slice wording, and counts block; `AGENTS.md`
+  records the invariant/status; `README.md` updates the decision range;
+  `crates/devtool/tests/devtool.rs` updates count expectations.
+- **Verification (measured 2026-12-27):** `cargo fmt --all -- --check`,
+  `git diff --check`, `snake-dev audit`, `snake-dev counts --check`,
+  `snake-dev refresh --check`, `cargo test --workspace`, and
+  `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).

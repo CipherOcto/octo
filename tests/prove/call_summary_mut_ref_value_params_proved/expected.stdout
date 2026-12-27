@@ -1,0 +1,10 @@
+after_symbolic: ensures `result == q.y`: proved
+after_literal_point: ensures `result == 4`: proved
+after_ref_param: ensures `result == p.x + q.x`: proved
+after_multi: ensures `result == a.x + b.y`: proved
+after_symbolic_outer: ensures `result == true`: proved
+after_literal_outer: ensures `result == 3`: proved
+after_copy_all: ensures `result == q.items[1]`: proved
+after_copy_all_literal: ensures `result == 6`: proved
+after_reverse_inplace: ensures `result == 4`: proved
+summary: 9 proved, 0 failed, 0 unknown

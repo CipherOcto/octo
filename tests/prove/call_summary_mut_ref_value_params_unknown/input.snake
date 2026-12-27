@@ -1,0 +1,22 @@
+enum Wrap:
+    Has(Int)
+    Empty
+
+struct Point:
+    x: Int
+
+def Point.from_wrap(self: mut ref Point, w: Wrap):
+    match w:
+        case Wrap.Has(v):
+            self.x = v
+        case Wrap.Empty:
+            self.x = 0
+
+def after_wrap(p: Point, w: Wrap) -> Int:
+    ensures result >= 0
+    r = p
+    r.from_wrap(w)
+    return r.x
+
+def main():
+    return

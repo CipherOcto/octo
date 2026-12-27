@@ -1679,6 +1679,30 @@ fn instantiate_template(
     collect_initial_scalar_maps(initial, caller, &mut int_sub, &mut bool_sub, &mut str_sub)?;
     let mut literal_bases = Vec::new();
     collect_literal_list_bases(initial, caller, &mut literal_bases);
+    // D163: root value-parameter struct fields at their deterministic
+    // per-parameter path offset so template paths resolve against the caller
+    // argument struct (symbolic or literal).
+    for (&id, sym) in param_syms {
+        if !matches!(sym, Sym::Struct(_)) {
+            continue;
+        }
+        let Some(base_param) = id.checked_add(STRUCT_PARAM_BASE) else {
+            continue;
+        };
+        if base_param >= STRUCT_PARAM_BASE + STRUCT_PARAM_MAX {
+            continue;
+        }
+        let Some(offset) = base_param.checked_mul(LIST_INDEX_MAX) else {
+            continue;
+        };
+        literal_bases.push(LiteralListBase {
+            kind: LiteralBaseKind::Path {
+                offset,
+                steps: Vec::new(),
+            },
+            value: sym.clone(),
+        });
+    }
     add_template_path_maps(
         template,
         &list_bases,
@@ -2254,8 +2278,11 @@ fn literal_path_value(sym: &Sym, steps: &[PathStep]) -> Option<Sym> {
             let index = usize::try_from(*index).ok()?;
             let item = if let Some(items) = &list.items {
                 items.get(index)?.clone()?
+            } else if let Some(value) = list.writes.get(&index) {
+                value.clone()
             } else {
-                list.writes.get(&index)?.clone()
+                let var = list_param_elem_var(&list.len, index)?;
+                list_param_elem_value(list, var)?
             };
             literal_path_value(&item, rest)
         }
@@ -5326,7 +5353,7 @@ fn analyze_function<'a>(
         }
         if first == initial {
             mut_effects.insert(param, MutRefEffect::Preserved);
-        } else if template_valid_for_function(first, initial, function) {
+        } else if template_valid_for_function(first, initial, function, defs) {
             mut_effects.insert(
                 param,
                 MutRefEffect::Template {
@@ -5346,7 +5373,12 @@ fn analyze_function<'a>(
 
 /// Check that an effect template only references callee scalar parameters and
 /// initial scalar leaves of the parameter itself (D148/D150).
-fn template_valid_for_function(template: &Sym, initial: &Sym, function: &Function) -> bool {
+fn template_valid_for_function(
+    template: &Sym,
+    initial: &Sym,
+    function: &Function,
+    defs: TypeDefs<'_>,
+) -> bool {
     let mut param_syms = BTreeMap::new();
     for &param in &function.params {
         let Some(local) = function.locals.get(param as usize) else {
@@ -5383,6 +5415,18 @@ fn template_valid_for_function(template: &Sym, initial: &Sym, function: &Functio
                         symbolic_havoc: false,
                     }),
                 );
+            }
+            Ty::Struct(_) => {
+                let ty = local.ty.clone();
+                let deterministic = (param as u32)
+                    .checked_add(STRUCT_PARAM_BASE)
+                    .filter(|base_param| *base_param < STRUCT_PARAM_BASE + STRUCT_PARAM_MAX)
+                    .and_then(|base_param| base_param.checked_mul(LIST_INDEX_MAX))
+                    .and_then(|offset| path_id(offset, &[]))
+                    .and_then(|base| deterministic_param_sym(&ty, base, defs, PATH_MAX_STEPS));
+                if let Some(sym) = deterministic {
+                    param_syms.insert(param as u32, sym);
+                }
             }
             _ => {}
         }
@@ -6873,6 +6917,36 @@ mod tests {
                 "{function} should prove"
             );
         }
+    }
+
+    #[test]
+    fn substitutes_value_parameter_struct_fields() {
+        let report = report_for(
+            "struct Point:\n    x: Int\n    y: Int\n\nstruct Inner:\n    value: Int\n\nstruct Outer:\n    inner: Inner\n    flag: Bool\n    text: Str\n    items: List[Int]\n\nstruct Bag:\n    items: List[Int]\n\ndef Point.copy_from(self: mut ref Point, q: Point):\n    self.x = q.y\n\ndef after_symbolic(p: Point, q: Point) -> Int:\n    ensures result == q.y\n    r = p\n    r.copy_from(q)\n    return r.x\n\ndef after_literal_point() -> Int:\n    ensures result == 4\n    p = Point(1, 2)\n    q = Point(3, 4)\n    p.copy_from(q)\n    return p.x\n\ndef Point.add_ref(self: mut ref Point, other: ref Point):\n    self.x = self.x + other.x\n\ndef after_ref_param(p: Point, q: Point) -> Int:\n    ensures result == p.x + q.x\n    r = p\n    r.add_ref(q)\n    return r.x\n\ndef Point.copy_sum(self: mut ref Point, a: Point, b: Point):\n    self.x = a.x + b.y\n\ndef after_multi(p: Point, a: Point, b: Point) -> Int:\n    ensures result == a.x + b.y\n    r = p\n    r.copy_sum(a, b)\n    return r.x\n\ndef Outer.copy_from(self: mut ref Outer, q: Outer):\n    self.inner.value = q.inner.value\n    self.flag = q.flag\n    self.text = q.text.clone()\n    self.items[0] = q.items[1]\n\ndef after_symbolic_outer(o: Outer, q: Outer) -> Bool:\n    ensures result == True\n    r = o.clone()\n    r.copy_from(q.clone())\n    return r.inner.value == q.inner.value and r.flag == q.flag and r.text == q.text and r.items[0] == q.items[1]\n\ndef after_literal_outer() -> Int:\n    ensures result == 3\n    p = Outer(Inner(1), True, \"a\", [1, 2])\n    q = Outer(Inner(3), False, \"b\", [5, 6])\n    p.copy_from(q)\n    return p.inner.value\n\ndef Bag.copy_all(self: mut ref Bag, q: Bag):\n    self.items = q.items.clone()\n\ndef after_copy_all(b: Bag, q: Bag) -> Int:\n    ensures result == q.items[1]\n    r = b\n    r.copy_all(q)\n    return r.items[1]\n\ndef after_copy_all_literal() -> Int:\n    ensures result == 6\n    b = Bag([1])\n    q = Bag([5, 6])\n    b.copy_all(q)\n    return b.items[1]\n\nstruct Acc:\n    v: Int\n\ndef Acc.op_iradd(self: ref Acc, target: mut ref Int) -> None:\n    target = target + self.v\n\ndef after_reverse_inplace() -> Int:\n    ensures result == 4\n    a = Acc(2)\n    n = 2\n    n += a\n    return n\n\nenum Wrap:\n    Has(Int)\n    Empty\n\ndef Point.from_wrap(self: mut ref Point, w: Wrap):\n    match w:\n        case Wrap.Has(v):\n            self.x = v\n        case Wrap.Empty:\n            self.x = 0\n\ndef after_wrap(p: Point, w: Wrap) -> Int:\n    ensures result >= 0\n    r = p\n    r.from_wrap(w)\n    return r.x\n\ndef main():\n    return\n",
+        );
+        for function in [
+            "after_symbolic",
+            "after_literal_point",
+            "after_ref_param",
+            "after_multi",
+            "after_symbolic_outer",
+            "after_literal_outer",
+            "after_copy_all",
+            "after_copy_all_literal",
+            "after_reverse_inplace",
+        ] {
+            assert_eq!(
+                clause(&report, function).verdict,
+                Verdict::Proved,
+                "{function} should prove"
+            );
+        }
+        let clause = clause(&report, "after_wrap");
+        assert_eq!(clause.verdict, Verdict::Unknown);
+        assert_eq!(
+            clause.provenance.unknown_causes,
+            vec![UnknownCause::OutOfFragment]
+        );
     }
 
     #[test]

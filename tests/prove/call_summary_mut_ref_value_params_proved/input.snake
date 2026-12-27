@@ -1,0 +1,100 @@
+struct Point:
+    x: Int
+    y: Int
+
+struct Inner:
+    value: Int
+
+struct Outer:
+    inner: Inner
+    flag: Bool
+    text: Str
+    items: List[Int]
+
+struct Bag:
+    items: List[Int]
+
+def Point.copy_from(self: mut ref Point, q: Point):
+    self.x = q.y
+
+def after_symbolic(p: Point, q: Point) -> Int:
+    ensures result == q.y
+    r = p
+    r.copy_from(q)
+    return r.x
+
+def after_literal_point() -> Int:
+    ensures result == 4
+    p = Point(1, 2)
+    q = Point(3, 4)
+    p.copy_from(q)
+    return p.x
+
+def Point.add_ref(self: mut ref Point, other: ref Point):
+    self.x = self.x + other.x
+
+def after_ref_param(p: Point, q: Point) -> Int:
+    ensures result == p.x + q.x
+    r = p
+    r.add_ref(q)
+    return r.x
+
+def Point.copy_sum(self: mut ref Point, a: Point, b: Point):
+    self.x = a.x + b.y
+
+def after_multi(p: Point, a: Point, b: Point) -> Int:
+    ensures result == a.x + b.y
+    r = p
+    r.copy_sum(a, b)
+    return r.x
+
+def Outer.copy_from(self: mut ref Outer, q: Outer):
+    self.inner.value = q.inner.value
+    self.flag = q.flag
+    self.text = q.text.clone()
+    self.items[0] = q.items[1]
+
+def after_symbolic_outer(o: Outer, q: Outer) -> Bool:
+    ensures result == True
+    r = o.clone()
+    r.copy_from(q.clone())
+    return r.inner.value == q.inner.value and r.flag == q.flag and r.text == q.text and r.items[0] == q.items[1]
+
+def after_literal_outer() -> Int:
+    ensures result == 3
+    p = Outer(Inner(1), True, "a", [1, 2])
+    q = Outer(Inner(3), False, "b", [5, 6])
+    p.copy_from(q)
+    return p.inner.value
+
+def Bag.copy_all(self: mut ref Bag, q: Bag):
+    self.items = q.items.clone()
+
+def after_copy_all(b: Bag, q: Bag) -> Int:
+    ensures result == q.items[1]
+    r = b
+    r.copy_all(q)
+    return r.items[1]
+
+def after_copy_all_literal() -> Int:
+    ensures result == 6
+    b = Bag([1])
+    q = Bag([5, 6])
+    b.copy_all(q)
+    return b.items[1]
+
+struct Acc:
+    v: Int
+
+def Acc.op_iradd(self: ref Acc, target: mut ref Int) -> None:
+    target = target + self.v
+
+def after_reverse_inplace() -> Int:
+    ensures result == 4
+    a = Acc(2)
+    n = 2
+    n += a
+    return n
+
+def main():
+    return

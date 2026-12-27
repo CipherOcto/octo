@@ -266,8 +266,9 @@ here.
 | Post-M4 | Proof-lite struct-parameter field path symbols | D160 |
 | Post-M4 | Proof-lite derived struct-field path substitution | D161 |
 | Post-M4 | Proof-lite literal-backed caller paths | D162 |
+| Post-M4 | Proof-lite value-parameter struct fields | D163 |
 
-## Future goals — direction and roadmap (D106–D162)
+## Future goals — direction and roadmap (D106–D163)
 
 Current state and D106 guardrails are recorded in `docs/decisions.md` D106;
 the post-M4 direction review is D107; external surveys and LLVM backend

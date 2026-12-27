@@ -2,7 +2,8 @@ struct Acc:
     v: Int
 
 def Acc.op_iradd(self: ref Acc, target: mut ref Int) -> None:
-    target = target + self.v
+    if self.v > 0:
+        target = target + self.v
 
 def add_acc() -> Int:
     ensures result == 4

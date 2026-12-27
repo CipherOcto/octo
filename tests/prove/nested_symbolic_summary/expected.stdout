@@ -1,0 +1,9 @@
+after_cell: ensures `xs[i][0] == 5`: proved
+after_same_cell: ensures `xs[i][0] == 5`: proved
+after_pair: ensures `xs[i][0] == 5 and xs[i][1] == 6`: proved
+after_neighbor: ensures `xs[i][0] == 5 and xs[i + 1][0] == 6`: proved
+after_deep: ensures `xs[i][0][1] == 9`: proved
+wrong_cell: ensures `xs[i][0] == 9`: unknown
+alias_outer_cells: ensures `xs[i][0] == 5`: unknown
+after_copy_cell: ensures `xs[i][0] == xs[i][1]`: unknown
+summary: 5 proved, 0 failed, 3 unknown

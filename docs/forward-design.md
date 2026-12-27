@@ -941,8 +941,10 @@ through synthesized fresh-shape nested elements with taint conservatism
 (D183), multi-key symbolic-list summary transfer with disjoint-key,
 duplicate-key, alias, and mixed-constant boundaries (D184), and linear
 equality path refinement with exact-coefficient division and chained
-substitution (D185/D186), and deterministic arbitrary element reads for
-unwritten elements of freshly modeled nested lists (D187).
+substitution (D185/D186), deterministic arbitrary element reads for
+unwritten elements of freshly modeled nested lists (D187), and nested
+fresh-shape list-template materialization in `mut ref` symbolic summaries
+(D188).
 Recorded gaps
 include aliasable/conflicting symbolic list keys, further symbolic-write
 composition, deeper paths, other variable/zero
@@ -1059,6 +1061,8 @@ is optional and cannot hide diagnostics. Every new fragment rule needs:
   equality refinement to linear equalities using exact coefficient division
   and chained substitutions; D187 adds deterministic fresh-shape element
   reads keyed by list length variable and index with taint conservatism;
+  D188 materializes nested fresh-shape list templates as fresh tainted caller
+  identities so symbolic outer-index writes transfer their inner writes;
   D141 adds bounded
   symbolic list-index reads with non-trapping bounds, alias keys, and
   tainted-counterexample fallback; D142 adds exact symbolic list-element
@@ -1178,7 +1182,9 @@ is optional and cannot hide diagnostics. Every new fragment rule needs:
   transfers multiple symbolic-index summary writes onto pristine
   parameter-backed caller lists with disjoint/constant key rules and literal
   callers with distinct constant keys, rejecting duplicates, aliases, and
-  mixed keys.
+  mixed keys; D188 materializes nested fresh-shape list templates in
+  symbolic summary writes as fresh tainted caller identities, preserving
+  exact inner constant writes across outer symbolic keys.
   Loop-invariant and
   interface-backed/effectful summaries remain open. Exit: summary assumption fixtures,
   cyclic/unknown fallbacks, invariant base/step fixtures, docs updated,

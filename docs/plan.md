@@ -291,8 +291,9 @@ here.
 | Post-M4 | Proof-lite linear equality path refinement | D185 |
 | Post-M4 | Proof-lite scaled-coefficient linear equality refinement | D186 |
 | Post-M4 | Proof-lite deterministic fresh nested-list element reads | D187 |
+| Post-M4 | Proof-lite nested fresh-shape list summary transfer | D188 |
 
-## Future goals — direction and roadmap (D106–D187)
+## Future goals — direction and roadmap (D106–D188)
 
 Current state and D106 guardrails are recorded in `docs/decisions.md` D106;
 the post-M4 direction review is D107; external surveys and LLVM backend

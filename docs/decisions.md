@@ -8849,3 +8849,52 @@ Solution implemented in the driver/compiler:
   `git diff --check`, `snake-dev audit`, `snake-dev counts --check`,
   `snake-dev refresh --check`, `cargo test --workspace`, and
   `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).
+
+## D188 — Proof-lite nested fresh-shape list summary transfer — 2026-12-27 — accepted
+
+- **Slice scope:** Epic 9 S2 symbolic-list-write continuation. `mut ref`
+  list summaries for nested symbolic-index writes (for example
+  `xs[i][0] = 5`) previously could not be instantiated because the inner
+  nested list template carries a callee-internal fresh-shape length identity;
+  template validation rejected it and calls conservatively havoc'd the
+  argument. Template instantiation now threads the caller fresh allocator and
+  materializes nested fresh-shape list templates as fresh tainted caller list
+  identities while preserving their exact constant/symbolic writes. Nested
+  single-cell, multi-cell, multi-outer-key disjoint, and deeper nested writes
+  transfer through `mut ref` summaries; mismatched values, aliasable outer
+  keys, and copy-valued inner writes stay `unknown`. No CLI, report-format,
+  language, runtime, or codegen change.
+- **Semantics and soundness:** `instantiate_template`,
+  `instantiate_template_sym`, `instantiate_value_template`,
+  `instantiate_new_sym`, `instantiate_list_template`,
+  `instantiate_literal_list`, `instantiate_list_value`,
+  `instantiate_static_list`, and `instantiate_enum_value` take `&mut Fresh`.
+  `instantiate_list_value` maps an unmapped fresh-shape list length
+  (`fresh_shape_list`) to a fresh caller length variable and taints the
+  materialized list, preserving exact `writes`/`symbolic_writes`; other
+  unmapped lengths still fail conservatively. Template validity checks use a
+  temporary fresh allocator. Existing symbolic-key distinctness rules govern
+  outer keys, so aliasing outer indices remain unknown, and scalar/dependent
+  values that cannot instantiate stay conservative. Runtime probes confirmed
+  nested writes and read-back; proof proves nested cell/pair/neighbor/deep
+  writes and same-key updates, and keeps wrong, aliasable-outer, and
+  copy-valued postconditions unknown rather than claiming them.
+- **Implementation:** `crates/compiler/src/prove.rs` threads `&mut Fresh`
+  through template instantiation and adds the fresh-shape fallback in
+  `instantiate_list_value`; adds unit test
+  `summarizes_nested_symbolic_list_effects` and prove fixture
+  `nested_symbolic_summary` (5 proved, 0 failed, 3 unknown). Derived counts:
+  189 compiler unit tests, 166 UI cases, 52 run cases, 66 oracle cases, 38
+  trace cases, 183 prove cases, 32 wasm C exports.
+- **Canonical docs:** `docs/design.md` records nested fresh-shape list
+  template materialization in `mut ref` symbolic summaries;
+  `docs/forward-design.md` updates Epic 9 current state and S2/S4 staging;
+  `docs/plan.md` adds the D188 milestone row and range; `docs/handover.md`
+  updates current state, suite version, proof-lite pitfalls, next-slice
+  wording, and counts block; `AGENTS.md` records the invariant/status;
+  `README.md` updates the decision range; `crates/devtool/tests/devtool.rs`
+  updates count expectations.
+- **Verification (measured 2026-12-27):** `cargo fmt --all -- --check`,
+  `git diff --check`, `snake-dev audit`, `snake-dev counts --check`,
+  `snake-dev refresh --check`, `cargo test --workspace`, and
+  `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).

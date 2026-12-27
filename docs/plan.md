@@ -237,8 +237,9 @@ here.
 | Post-M4 | Qualified module access with import aliases | D131 |
 | Post-M4 | Explicit `pub import` re-exports and visibility closure | D132 |
 | Post-M4 | Struct field visibility (`pub` fields) | D133 |
+| Post-M4 | Library/wasm/Rust-crate artifact caching | D134 |
 
-## Future goals — direction and roadmap (D106–D133)
+## Future goals — direction and roadmap (D106–D134)
 
 Current state and D106 guardrails are recorded in `docs/decisions.md` D106;
 the post-M4 direction review is D107; external surveys and LLVM backend
@@ -296,8 +297,12 @@ semantics, tests, and measurements.
      program-global type names; D132 adds explicit `pub import` public
      re-exports with transitive visibility closure and interface re-export
      records; D133 adds `pub` struct field visibility with module-private
-     unmarked fields and interface v3 field markers; interface-driven
-     caching/linking and globs remain deferred.
+     unmarked fields and interface v3 field markers; D134 content-address
+     caches native static-library archives, freestanding wasm library modules,
+     and generated Rust crate archives by IR, toolchain identity, profile
+     flags, and linked runtime identity while keeping `--link` native builds
+     uncached; interface-driven cross-module linking/caching and globs remain
+     deferred.
 3. **User-defined generics and monomorphization (D106; first slice
    implemented in D111; generic methods/associated functions in D122;
    explicit call-site type arguments in D123; generic user structs/enums in

@@ -222,7 +222,10 @@ the handover counts block.
   module objects as `obj-<digest>`, and caches executables as `exe-<digest>`
   under the D030 cache controls; `--link` builds bypass both caches (D110).
   Single-module programs, `emit`, libraries, wasm32, and generated Rust
-  crates keep the whole-program path and existing cache format.
+  crates keep the whole-program path and existing cache format; D134 adds
+  content-addressed whole-artifact caching for native static-library archives
+  (`lib-<digest>`), freestanding wasm library modules (`wasm-<digest>`), and
+  generated `--rust-crate` archives (reusing the library cache).
   `import "path" as alias` / `import prelude as alias` binds a module
   qualifier in the importing module's top-level namespace while retaining the
   unqualified public-name import (D131): qualified access covers public
@@ -356,7 +359,7 @@ the handover counts block.
   a C ABI (`extern "C"`), linked by Clang. Port the runtime to the new language
   only after the language stabilizes.
 - **Generics, meta-programming, and acceleration status (D106, D107, D108,
-  D109, D110, D111, D112, D113, D122, D123, D126, D127, D128, D129, D130, D131, D132, D133):** built-in
+  D109, D110, D111, D112, D113, D122, D123, D126, D127, D128, D129, D130, D131, D132, D133, D134):** built-in
   `List[T]`/`Option[T]`/`Result[T, E]` generics, top-level generic functions
   and methods with monomorphization (D111/D122), explicit call-site type
   arguments (D123), user-declared generic structs/enums with concrete
@@ -509,10 +512,15 @@ the handover counts block.
   keyed by IR, Clang path/version, runtime digest, and compile flags; entries
   live under `$XDG_CACHE_HOME/snake` or `$HOME/.cache/snake`. `SNAKE_CACHE=0`
   disables the cache, `SNAKE_CACHE_DIR` overrides the directory (empty is an
-  error), and tests should isolate caches with `SNAKE_CACHE_DIR`. `--link`,
-  library, wasm, and `--rust-crate` builds bypass the cache. `crates/compiler/build.rs`
-  exposes the embedded runtime digest as `SNAKE_RUNTIME_DIGEST`; keep its
-  digest helper in sync with `driver::cache_digest`.
+  error), and tests should isolate caches with `SNAKE_CACHE_DIR`. `--link`
+  builds bypass the cache; D134 caches native static-library archives
+  (`lib-<digest>`, keyed by IR, Clang path/version, `ar` path/version, and
+  flags), freestanding wasm library modules (`wasm-<digest>`, keyed by target
+  triple, IR, Clang path/version, embedded wasm runtime digest, flags, and
+  runtime export symbols), and generated `--rust-crate` archives (library
+  cache). `crates/compiler/build.rs` exposes the embedded runtime digests as
+  `SNAKE_RUNTIME_DIGEST` and `SNAKE_WASM_RUNTIME_DIGEST`; keep its digest
+  helper in sync with `driver::cache_digest`.
 - Record development-loop timings with
   `cargo test -p snake-cli --test baseline -- --ignored --nocapture` and
   append dated results to `docs/benchmarks.md`; the harness makes no timing

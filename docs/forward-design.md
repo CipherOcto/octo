@@ -584,10 +584,13 @@ fingerprints captured before monomorphization (D129, validation only), plus
 qualified module access with import aliases (D131), and explicit `pub import`
 public re-exports with transitive visibility closure in resolver/interface
 fingerprints (D132). Single-module programs, libraries, wasm32, generated
-Rust crates, and `emit` use the whole-program path. Interface-driven
-caching/linking and globs remain deferred; struct field visibility (`pub`
-fields with module-private unmarked fields) is implemented in D133; ordinary
-imports stay non-transitive and type names stay program-global.
+Rust crates, and `emit` use the whole-program path; native static-library
+archives, freestanding wasm library modules, and generated Rust crate archives
+are content-addressed cached by IR, toolchain identity, profile flags, and
+linked runtime identity (D134). Interface-driven cross-module linking/caching
+and globs remain deferred; struct field visibility (`pub` fields with
+module-private unmarked fields) is implemented in D133; ordinary imports stay
+non-transitive and type names stay program-global.
 
 ### Goals
 
@@ -639,9 +642,10 @@ digest, Clang/LLVM identity, target/CPU/opt profile, flags, and dependency
 interface fingerprints. Executable/library/wasm/crate cache keys include every
 linked object/artifact key and toolchain identity. Any path embedded in
 generated IR remains part of the relevant key so two source paths cannot
-collide with different trap/check strings. Cache bypass rules (`--link`,
-libraries, wasm, crates today) are revisited one target at a time with tests
-proving hit/miss equivalence.
+collide with different trap/check strings. Cache bypass rules stay explicit
+(`--link` native executables remain uncached; D134 caches libraries, wasm, and
+crate archives) and are revisited one target at a time with tests proving
+hit/miss equivalence.
 
 **Generic instantiations across modules.** Before cross-module generic
 separate compilation, decide the ownership/linkage rule. Proposed direction:

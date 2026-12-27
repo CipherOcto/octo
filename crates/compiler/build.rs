@@ -133,6 +133,9 @@ fn main() {
              install the `wasm32-unknown-unknown` rustup target"
         );
     }
+    let wasm_bytes = std::fs::read(&wasm_object).expect("read embedded wasm runtime object");
+    let wasm_digest = cache_digest(&[b"embedded-wasm-runtime", wasm_bytes.as_slice()]);
+    println!("cargo:rustc-env=SNAKE_WASM_RUNTIME_DIGEST={wasm_digest}");
 }
 
 fn run(mut command: Command, what: &str) {

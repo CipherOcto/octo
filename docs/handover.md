@@ -27,7 +27,9 @@ and custom indexing read/simple-assignment methods (D128), and the canonical
 in-memory module interface/fingerprint foundation (D129), the derived
 typed CFG analysis view over structured MIR (D130), qualified module
 access with import aliases (D131), explicit `pub import` re-exports with
-visibility closure (D132), and struct field visibility (D133).
+visibility closure (D132), struct field visibility (D133), and
+content-addressed caching for native static-library archives, freestanding
+wasm library modules, and generated Rust crate archives (D134).
 
 The canonical pipeline is:
 
@@ -41,7 +43,7 @@ source(s) + imports/prelude (+ extern "C" declarations / export "C" defs)
 typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
 ```
 
-Measured on the current host (2026-12-26, current D133 suite):
+Measured on the current host (2026-12-26, current D134 suite):
 `cargo test --workspace` passes, `cargo fmt --all -- --check` is clean,
 `snake-dev audit`, `counts --check`, and `refresh --check` are clean, and the
 Clang matrix is green on Clang 19.1.7, 20.1.8, and 23.1.9 (see
@@ -415,20 +417,26 @@ are recorded in `docs/benchmarks.md`; matrix details are in
   Native IR must stay byte-identical: wasm-only attributes/`@llvm.used` are
   gated on `Target::Wasm32`. `--target` requires `--library`; do not add
   `run`/WASI/host imports without a new decision.
-- **Warm executable cache pitfalls (D030):** cache entries are keyed by
-  format version `snake-exe-cache-v1`, emitted textual IR, resolved Clang path
-  and `--version` output, runtime identity, and `CLANG_COMPILE_FLAGS`. The
-  embedded runtime digest is computed once in `crates/compiler/build.rs`
-  (`cargo:rustc-env=SNAKE_RUNTIME_DIGEST`) using the same two-pass digest as
-  `driver::cache_digest`; keep those two helpers in sync when changing the
-  digest. Do not hash the multi-MB embedded archive per lookup (measured: warm
-  builds regressed from ~18 ms to ~74 ms when it was hashed per run). An
-  external `SNAKE_RUNTIME` is content-hashed. `SNAKE_CACHE_DIR=""` must stay an
-  explicit error, not a silent fallback. Linked (`--link`), library, wasm, and
-  `--rust-crate` builds intentionally bypass the cache; `run` executes a cache
-  hit directly, so do not delete the cached path on exit (only temporary
-  uncached executables are removed). Tests use a logging wrapper passed via
-  `SNAKE_CLANG` that records args to `SNAKE_CLANG_LOG`.
+- **Warm executable cache pitfalls (D030, D134):** cache entries are keyed by
+  format version, emitted textual IR, resolved Clang path and `--version`
+  output, runtime identity where linked, and `CLANG_COMPILE_FLAGS`. Native
+  static-library archives use `snake-lib-cache-v1`/`lib-<digest>` with the
+  resolved `ar` path and `--version` added to the key; freestanding wasm
+  libraries use `snake-wasm-lib-cache-v1`/`wasm-<digest>` with the target
+  triple, embedded wasm runtime digest, and runtime export symbols added;
+  generated `--rust-crate` builds reuse the cached library archive. The
+  embedded runtime digests are computed once in `crates/compiler/build.rs`
+  (`cargo:rustc-env=SNAKE_RUNTIME_DIGEST` and
+  `SNAKE_WASM_RUNTIME_DIGEST`) using the same two-pass digest as
+  `driver::cache_digest`; keep those helpers in sync when changing the digest.
+  Do not hash the multi-MB embedded archive per lookup (measured: warm builds
+  regressed from ~18 ms to ~74 ms when it was hashed per run). An external
+  `SNAKE_RUNTIME` is content-hashed. `SNAKE_CACHE_DIR=""` must stay an explicit
+  error, not a silent fallback. Linked (`--link`) builds intentionally bypass
+  the cache; `run` executes a cache hit directly, so do not delete the cached
+  path on exit (only temporary uncached executables are removed). Tests use
+  logging wrappers passed via `SNAKE_CLANG`/`AR` that record args to
+  `SNAKE_CLANG_LOG`/`SNAKE_AR_LOG`.
 - **Formatter pitfalls (D034):** `snake fmt` is deliberately line-oriented
   because the parser accepts one statement/declaration header per physical
   line; it must preserve the lexer token-kind stream and be idempotent
@@ -453,7 +461,8 @@ are recorded in `docs/benchmarks.md`; matrix details are in
   file is exit 2. Do not add dependencies, profiles, workspaces, or upward
   discovery without a new decision; multi-module native executables use the
   content-addressed module object cache (D110), while single-module programs
-  remain one translation unit (D030 caches executables).
+  remain one translation unit (D030 caches executables; D134 caches library,
+  wasm, and generated crate artifacts).
 - **Check-stripping pitfalls (D032):** `--strip-checks <proved|all>` is only
   on `build`/`run`/`emit`; `proved` runs proof-lite on typed HIR before
   lowering and removes `Ensures` MIR checks matching a proved clause by
@@ -532,11 +541,11 @@ are recorded in `docs/benchmarks.md`; matrix details are in
 
 ## Immediate next slice
 
-D133 is the latest recorded slice; no further implementation slice is active.
+D134 is the latest recorded slice; no further implementation slice is active.
 Choose the next slice from the forward roadmap in `docs/plan.md`, using the
 researched staging and acceptance criteria in `docs/forward-design.md` as
 design input (for example the remaining generic traits/bounds slice or
-another gated epic), record a new decision (D134+) covering
+another gated epic), record a new decision (D135+) covering
 syntax/semantics, tests, and measurements before implementation, then update
 the affected canonical documents and run the full gate. Keep deferred lists
 and per-decision rationale in `docs/plan.md` and `docs/decisions.md`; do not

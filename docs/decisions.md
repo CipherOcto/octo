@@ -6230,3 +6230,58 @@ Solution implemented in the driver/compiler:
   `git diff --check`, `snake-dev audit`, `snake-dev counts --check`,
   `snake-dev refresh --check`, `cargo test --workspace`, and
   `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).
+
+## D134 — Content-addressed library, wasm, and Rust-crate artifact caching — 2026-12-26 — accepted
+
+- **Slice scope:** implement Epic 7 S2 caching for native static-library
+  archives, freestanding wasm library modules, and generated Rust crate
+  archives. The existing whole-program compile paths and `--link` uncached
+  behavior remain; no separate-compilation, interface-driven link, or
+  cross-module generic change is added.
+- **Cache behavior:** native static-library builds (`build --library`, and the
+  archive emitted by `build --rust-crate`, which shares
+  `compile_ll_to_library_with_profile`) store the archive atomically as
+  `lib-<digest>` under the D030 cache root. The key covers the library cache
+  format (`snake-lib-cache-v1`), emitted library-mode IR, resolved Clang path
+  and `--version`, resolved `ar` path and `--version`, and profile compile
+  flags. Freestanding wasm library builds store the module as
+  `wasm-<digest>` keyed by the wasm cache format (`snake-wasm-lib-cache-v1`),
+  target triple, library-mode IR, Clang path/version, embedded wasm runtime
+  digest (`SNAKE_WASM_RUNTIME_DIGEST` from `build.rs`), profile compile flags,
+  and runtime export symbols. Warm builds copy the cached artifact to `-o`;
+  `SNAKE_CACHE=0`/`off`/`false` compiles fresh without populating the cache and
+  `SNAKE_CACHE_DIR` validation still applies. `--link` remains rejected for
+  library builds and bypassed for native executables. Output-parent validation,
+  error messages, archive member determinism (`snake.o`), and generated Rust
+  crate file emission are preserved.
+- **Implementation:** `crates/compiler/src/driver.rs` adds
+  `LIB_CACHE_FORMAT`/`WASM_LIB_CACHE_FORMAT`, `resolve_ar_info`,
+  `library_cache_key`, `wasm_library_cache_key`, `ensure_output_parent`, and
+  `install_cached_artifact`, and splits library/wasm compilation into cached
+  wrappers plus uncached `compile_ll_to_library_at`/
+  `compile_ll_to_wasm_library_at` helpers. `crates/compiler/build.rs` exports
+  `SNAKE_WASM_RUNTIME_DIGEST` using the existing two-pass digest helper
+  (kept in sync with `driver::cache_digest`). No compiler IR, HIR, MIR,
+  interpreter, runtime, or language-surface change is added.
+- **Tests (measured 2026-12-26):** `crates/cli/tests/cache.rs` adds
+  `library_builds_use_cached_archive_and_preserve_path_sensitivity` (cold
+  archive build, warm clang/ar `--version`-only hit, byte-identical archive,
+  different source path cache miss, `--opt 2` profile isolation,
+  `SNAKE_CACHE=0` bypass, no temporary leftovers),
+  `wasm_library_builds_use_cached_module` (cold/warm byte-identical wasm
+  module, optimized `--opt 2` cache entry and hit, `SNAKE_CACHE=0` bypass),
+  and `rust_crate_build_reuses_cached_library_archive` (cold generated crate,
+  warm crate reuses cached archive without compiling or running `ar rcs`,
+  byte-identical archive and generated files). Existing cache/module suites and
+  formatter sweep remain green; derived counts are unchanged.
+- **Canonical docs:** `docs/design.md` records the library artifact cache and
+  revised bypass rules; `docs/forward-design.md` updates Epic 7 current state
+  and cache-bypass wording; `docs/plan.md` adds the D134 milestone row, updates
+  the range, and updates roadmap step 2; `docs/handover.md` updates current
+  state, suite version, cache pitfalls, and next-slice wording; `AGENTS.md`
+  records D134 cache keys/digests and the status list; `README.md` updates the
+  decision range.
+- **Verification (measured 2026-12-26):** `cargo fmt --all -- --check`,
+  `git diff --check`, `snake-dev audit`, `snake-dev counts --check`,
+  `snake-dev refresh --check`, `cargo test --workspace`, and
+  `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).

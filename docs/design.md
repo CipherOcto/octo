@@ -973,8 +973,9 @@ source(s) + imports/prelude
   opt-in `--opt <0|1|2|3|s|z>` (non-default levels use `-O<n>` without `-g`)
   and `--cpu <generic|native|x86-64-v2|x86-64-v3|x86-64-v4|wasm-simd128>`;
   CPU choices are validated per target and render `-march=...` on native or
-  `-msimd128` on wasm. Compile flags are part of every native executable and
-  module object cache key, so profiles are cache-isolated. Optimized wasm
+  `-msimd128` on wasm. Compile flags are part of every native executable,
+  module object, static-library, and wasm-library cache key, so profiles are
+  cache-isolated. Optimized wasm
   builds compile IR to an object with the selected flags and link at `-O0` to
   avoid the host Clang driver's external old `wasm-opt` post-link step; the
   default `-O0` wasm path is a single invocation. No LTO/PGO or
@@ -987,11 +988,23 @@ source(s) + imports/prelude
   flags. Entries are written atomically under `$XDG_CACHE_HOME/snake` (or
   `$HOME/.cache/snake`; `SNAKE_CACHE_DIR` override, empty value is an error;
   `SNAKE_CACHE=0`/`off`/`false` disables). `build` copies the cached
-  executable to `-o`; `run` executes it directly on a hit. `--link`, library,
-  wasm, and `--rust-crate` builds bypass the cache. The cache is host-local
-  build hygiene, not a semantic optimization: the executable is byte-identical
-  to the one the same Clang/runtime/flags would produce. `snake check` and IR
-  emission are already ~1 ms; only Clang invocation is cached.
+  executable to `-o`; `run` executes it directly on a hit. `--link` builds
+  bypass the cache (D030/D110). The cache is host-local build hygiene, not a
+  semantic optimization: the executable is byte-identical to the one the same
+  Clang/runtime/flags would produce. `snake check` and IR emission are already
+  ~1 ms; only Clang invocation is cached.
+- Library artifact cache (D134): native static-library builds
+  (`--library`, and the archive compiled for `--rust-crate`) content-address
+  the archive as `lib-<digest>` keyed by the library cache format, emitted
+  library-mode IR, resolved Clang path and `--version`, resolved `ar` path and
+  `--version`, and compile flags. Freestanding wasm library builds
+  (`--library --target wasm32-unknown-unknown`) content-address the module as
+  `wasm-<digest>` keyed by the wasm cache format, target triple, emitted
+  library-mode IR, Clang path/version, embedded wasm runtime digest, compile
+  flags, and runtime export symbols. Both use the D030 cache root/controls,
+  write entries atomically, copy the cached artifact to `-o` on a hit, and
+  bypass the cache under `SNAKE_CACHE=0`/`off`/`false`; `--link` remains
+  rejected for library builds.
 - Module object cache and separate compilation (D110): native executable
   `build`/`run` for a program with more than one code-bearing module emits one
   scoped LLVM IR text per module (`emit_module`/`emit_modules`): each defines
@@ -1006,7 +1019,8 @@ source(s) + imports/prelude
   recompiles only its own object and relinks against cached unchanged-module
   objects. `--link` builds bypass both caches per D030 and compile fresh
   objects before linking. Single-module programs, `emit`, libraries, wasm32,
-  and generated Rust crates keep the whole-program path.
+  and generated Rust crates keep the whole-program path (D134 caches the
+  whole-artifact libraries, wasm modules, and crate archives).
 - Rust interop linking extends the driver with user `--link <library>` entries:
   the emitted `.ll` object is linked with the user libraries followed by the
   snake runtime archive. Shared libraries (`.so`) are canonicalized and get
@@ -1097,7 +1111,8 @@ source(s) + imports/prelude
   IR/object per module, cross-declare other modules' stable function
   symbols, and cache objects/executables separately (D110); single-module
   programs, `emit`, libraries, wasm32, and generated Rust crates keep the
-  whole-program IR path.
+  whole-program IR path (with whole-artifact caching for library, wasm, and
+  generated crate archives in D134).
 
 ## 6. Bootstrap and runtime
 

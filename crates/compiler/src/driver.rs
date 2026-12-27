@@ -111,6 +111,23 @@ pub fn resolve_clang() -> Result<String, String> {
     resolve_clang_info().map(|(command, _)| command)
 }
 
+/// Resolve the archive tool (`$AR` or `ar`) and its version output.
+fn resolve_ar_info() -> Result<(String, String), String> {
+    let ar = std::env::var("AR").unwrap_or_else(|_| "ar".to_string());
+    let output = Command::new(&ar)
+        .arg("--version")
+        .output()
+        .map_err(|error| format!("failed to run ar (`{ar}`): {error}"))?;
+    if !output.status.success() {
+        return Err(format!(
+            "ar (`{ar}`) failed `--version` with status {}: {}",
+            output.status,
+            String::from_utf8_lossy(&output.stderr).trim_end()
+        ));
+    }
+    Ok((ar, String::from_utf8_lossy(&output.stdout).into_owned()))
+}
+
 /// Format version for the native executable cache. Bump this whenever the
 /// cache layout, compile flags, or key composition changes (D030).
 const EXE_CACHE_FORMAT: &str = "snake-exe-cache-v1";
@@ -120,6 +137,12 @@ const MODULE_OBJ_CACHE_FORMAT: &str = "snake-module-obj-cache-v1";
 
 /// Format version for the separate-compilation module executable cache (D110).
 const MODULE_EXE_CACHE_FORMAT: &str = "snake-module-exe-cache-v1";
+
+/// Format version for the native static-library archive cache (D134).
+const LIB_CACHE_FORMAT: &str = "snake-lib-cache-v1";
+
+/// Format version for the freestanding wasm library cache (D134).
+const WASM_LIB_CACHE_FORMAT: &str = "snake-wasm-lib-cache-v1";
 
 /// Resolve the executable cache root, or `None` when caching is disabled.
 ///
@@ -163,6 +186,10 @@ fn exe_cache_root() -> Result<Option<PathBuf>, String> {
 
 /// Digest of the embedded runtime archive, computed once by `build.rs`.
 const EMBEDDED_RUNTIME_DIGEST: &str = env!("SNAKE_RUNTIME_DIGEST");
+
+/// Digest of the embedded freestanding wasm32 runtime object, computed by
+/// `build.rs` (D134).
+const EMBEDDED_WASM_RUNTIME_DIGEST: &str = env!("SNAKE_WASM_RUNTIME_DIGEST");
 
 /// The compact runtime identity that participates in a native executable's
 /// cache key: the build-time digest for the embedded runtime, or a content
@@ -251,6 +278,53 @@ fn module_exe_cache_key(
     }
     let refs: Vec<&[u8]> = parts.iter().map(Vec::as_slice).collect();
     Ok(cache_digest(&refs))
+}
+
+fn library_cache_key(
+    ir: &str,
+    clang: &str,
+    clang_version: &str,
+    ar: &str,
+    ar_version: &str,
+    profile: TargetProfile,
+) -> String {
+    let mut parts: Vec<Vec<u8>> = vec![
+        LIB_CACHE_FORMAT.as_bytes().to_vec(),
+        ir.as_bytes().to_vec(),
+        clang.as_bytes().to_vec(),
+        clang_version.as_bytes().to_vec(),
+        ar.as_bytes().to_vec(),
+        ar_version.as_bytes().to_vec(),
+    ];
+    for flag in profile.clang_flags() {
+        parts.push(flag.into_bytes());
+    }
+    let refs: Vec<&[u8]> = parts.iter().map(Vec::as_slice).collect();
+    cache_digest(&refs)
+}
+
+fn wasm_library_cache_key(
+    ir: &str,
+    clang: &str,
+    clang_version: &str,
+    profile: TargetProfile,
+) -> String {
+    let mut parts: Vec<Vec<u8>> = vec![
+        WASM_LIB_CACHE_FORMAT.as_bytes().to_vec(),
+        WASM_TARGET_TRIPLE.as_bytes().to_vec(),
+        ir.as_bytes().to_vec(),
+        clang.as_bytes().to_vec(),
+        clang_version.as_bytes().to_vec(),
+        EMBEDDED_WASM_RUNTIME_DIGEST.as_bytes().to_vec(),
+    ];
+    for flag in profile.clang_flags() {
+        parts.push(flag.into_bytes());
+    }
+    for symbol in WASM_RUNTIME_EXPORT_SYMBOLS {
+        parts.push(symbol.as_bytes().to_vec());
+    }
+    let refs: Vec<&[u8]> = parts.iter().map(Vec::as_slice).collect();
+    cache_digest(&refs)
 }
 
 fn exe_cache_key(
@@ -831,6 +905,10 @@ pub fn compile_ll_to_library(ir: &str, output: &Path) -> Result<(), String> {
 }
 
 /// Like [`compile_ll_to_library`] with an explicit D112 profile.
+///
+/// Native static-library archives are content-addressed cached as
+/// `lib-<digest>` keyed by IR, Clang path/version, `ar` path/version, and
+/// profile flags (D134); warm builds copy the cached archive to `output`.
 pub fn compile_ll_to_library_with_profile(
     ir: &str,
     output: &Path,
@@ -838,16 +916,54 @@ pub fn compile_ll_to_library_with_profile(
 ) -> Result<(), String> {
     require_target(profile, TargetKind::Native, "native library")?;
     profile.validate()?;
-    if let Some(parent) = output.parent()
-        && !parent.as_os_str().is_empty()
-        && !parent.is_dir()
-    {
-        return Err(format!(
-            "output directory `{}` does not exist",
-            parent.display()
-        ));
+    ensure_output_parent(output)?;
+    let Some(root) = exe_cache_root()? else {
+        let clang = resolve_clang()?;
+        let ar = std::env::var("AR").unwrap_or_else(|_| "ar".to_string());
+        return compile_ll_to_library_at(ir, output, &clang, &ar, profile);
+    };
+    let (clang, clang_version) = resolve_clang_info()?;
+    let (ar, ar_version) = resolve_ar_info()?;
+    let key = library_cache_key(ir, &clang, &clang_version, &ar, &ar_version, profile);
+    std::fs::create_dir_all(&root).map_err(|error| {
+        format!(
+            "cannot create library cache directory `{}`: {error}",
+            root.display()
+        )
+    })?;
+    let target = root.join(format!("lib-{key}"));
+    if target.is_file() {
+        return install_cached_artifact(&target, output, "archive");
     }
-    let clang = resolve_clang()?;
+    let counter = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
+    let temporary = root.join(format!(".tmp-lib-{}-{key}-{counter}", std::process::id()));
+    if let Err(error) = compile_ll_to_library_at(ir, &temporary, &clang, &ar, profile) {
+        let _ = std::fs::remove_file(&temporary);
+        return Err(error);
+    }
+    match std::fs::rename(&temporary, &target) {
+        Ok(()) => {}
+        Err(_) if target.is_file() => {
+            let _ = std::fs::remove_file(&temporary);
+        }
+        Err(error) => {
+            let _ = std::fs::remove_file(&temporary);
+            return Err(format!(
+                "cannot store cached library archive `{}`: {error}",
+                target.display()
+            ));
+        }
+    }
+    install_cached_artifact(&target, output, "archive")
+}
+
+fn compile_ll_to_library_at(
+    ir: &str,
+    output: &Path,
+    clang: &str,
+    ar: &str,
+    profile: TargetProfile,
+) -> Result<(), String> {
     // Build inside a unique directory with deterministic member names so the
     // archive is reproducible and never embeds a temporary pid-based name.
     let counter = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
@@ -867,7 +983,7 @@ pub fn compile_ll_to_library_with_profile(
             format!("cannot write temporary IR `{}`: {error}", ll_path.display())
         })?;
 
-        let mut command = Command::new(&clang);
+        let mut command = Command::new(clang);
         command
             .args(profile.clang_flags())
             .args(["-fPIC", "-c"])
@@ -885,8 +1001,7 @@ pub fn compile_ll_to_library_with_profile(
             ));
         }
 
-        let ar = std::env::var("AR").unwrap_or_else(|_| "ar".to_string());
-        let process = Command::new(&ar)
+        let process = Command::new(ar)
             .args(["rcs"])
             .arg(&archive_path)
             .arg(&obj_path)
@@ -910,6 +1025,29 @@ pub fn compile_ll_to_library_with_profile(
     result
 }
 
+fn ensure_output_parent(output: &Path) -> Result<(), String> {
+    if let Some(parent) = output.parent()
+        && !parent.as_os_str().is_empty()
+        && !parent.is_dir()
+    {
+        return Err(format!(
+            "output directory `{}` does not exist",
+            parent.display()
+        ));
+    }
+    Ok(())
+}
+
+fn install_cached_artifact(cached: &Path, output: &Path, what: &str) -> Result<(), String> {
+    if cached != output {
+        std::fs::copy(cached, output).map_err(|error| {
+            let _ = std::fs::remove_file(output);
+            format!("cannot write {what} to `{}`: {error}", output.display())
+        })?;
+    }
+    Ok(())
+}
+
 /// Compile library-mode LLVM IR text into a freestanding
 /// `wasm32-unknown-unknown` WebAssembly module at `output` (D029).
 ///
@@ -927,6 +1065,11 @@ pub fn compile_ll_to_wasm_library(ir: &str, output: &Path) -> Result<(), String>
 }
 
 /// Like [`compile_ll_to_wasm_library`] with an explicit D112 profile.
+///
+/// Freestanding wasm libraries are content-addressed cached as
+/// `wasm-<digest>` keyed by target triple, IR, Clang path/version, embedded
+/// wasm runtime digest, profile flags, and runtime export symbols (D134);
+/// warm builds copy the cached module to `output`.
 pub fn compile_ll_to_wasm_library_with_profile(
     ir: &str,
     output: &Path,
@@ -934,16 +1077,51 @@ pub fn compile_ll_to_wasm_library_with_profile(
 ) -> Result<(), String> {
     require_target(profile, TargetKind::Wasm32, "wasm library")?;
     profile.validate()?;
-    if let Some(parent) = output.parent()
-        && !parent.as_os_str().is_empty()
-        && !parent.is_dir()
-    {
-        return Err(format!(
-            "output directory `{}` does not exist",
-            parent.display()
-        ));
+    ensure_output_parent(output)?;
+    let Some(root) = exe_cache_root()? else {
+        let clang = resolve_clang()?;
+        return compile_ll_to_wasm_library_at(ir, output, &clang, profile);
+    };
+    let (clang, clang_version) = resolve_clang_info()?;
+    let key = wasm_library_cache_key(ir, &clang, &clang_version, profile);
+    std::fs::create_dir_all(&root).map_err(|error| {
+        format!(
+            "cannot create wasm library cache directory `{}`: {error}",
+            root.display()
+        )
+    })?;
+    let target = root.join(format!("wasm-{key}"));
+    if target.is_file() {
+        return install_cached_artifact(&target, output, "wasm module");
     }
-    let clang = resolve_clang()?;
+    let counter = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
+    let temporary = root.join(format!(".tmp-wasm-{}-{key}-{counter}", std::process::id()));
+    if let Err(error) = compile_ll_to_wasm_library_at(ir, &temporary, &clang, profile) {
+        let _ = std::fs::remove_file(&temporary);
+        return Err(error);
+    }
+    match std::fs::rename(&temporary, &target) {
+        Ok(()) => {}
+        Err(_) if target.is_file() => {
+            let _ = std::fs::remove_file(&temporary);
+        }
+        Err(error) => {
+            let _ = std::fs::remove_file(&temporary);
+            return Err(format!(
+                "cannot store cached wasm module `{}`: {error}",
+                target.display()
+            ));
+        }
+    }
+    install_cached_artifact(&target, output, "wasm module")
+}
+
+fn compile_ll_to_wasm_library_at(
+    ir: &str,
+    output: &Path,
+    clang: &str,
+    profile: TargetProfile,
+) -> Result<(), String> {
     let ll_path = temp_path("ll");
     let object_path = temp_path("o");
     let runtime_path = temp_path("o");
@@ -974,7 +1152,7 @@ pub fn compile_ll_to_wasm_library_with_profile(
         })?;
 
         if profile.opt == OptLevel::O0 {
-            let mut command = Command::new(&clang);
+            let mut command = Command::new(clang);
             command
                 .arg(format!("--target={WASM_TARGET_TRIPLE}"))
                 .args(profile.clang_flags())
@@ -994,7 +1172,7 @@ pub fn compile_ll_to_wasm_library_with_profile(
         // Clang link driver makes it invoke an external `wasm-opt` when one is
         // present on PATH (host quirk: an old Binaryen rejects `v128.const`),
         // while LLVM already performed the requested optimization above.
-        let mut compile = Command::new(&clang);
+        let mut compile = Command::new(clang);
         compile
             .arg(format!("--target={WASM_TARGET_TRIPLE}"))
             .args(profile.clang_flags())
@@ -1004,7 +1182,7 @@ pub fn compile_ll_to_wasm_library_with_profile(
             .arg(&object_path);
         run_clang(&mut compile)?;
 
-        let mut link = Command::new(&clang);
+        let mut link = Command::new(clang);
         link.arg(format!("--target={WASM_TARGET_TRIPLE}"))
             .arg("-O0")
             .arg("-nostdlib")

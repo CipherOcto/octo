@@ -3778,9 +3778,6 @@ fn collect_modified_stmts(stmts: &[Stmt], out: &mut BTreeSet<u32>) {
 }
 
 fn base_function_summary(function: &Function, defs: TypeDefs<'_>) -> Option<FunctionSummary> {
-    if function.requires.is_empty() && function.ensures.is_empty() {
-        return None;
-    }
     for &param in &function.params {
         let local = function.locals.get(param as usize)?;
         if local.kind.is_mut_ref() {
@@ -5145,7 +5142,12 @@ mod tests {
         let report = report_for(
             "def inc(x: Int) -> Int:\n    ensures result == x + 1\n    return x + 1\n\ndef ref_inc(x: ref Int) -> Int:\n    ensures result == x + 1\n    return x + 1\n\ndef use_ref_inc(x: Int) -> Int:\n    ensures result == x + 1\n    return ref_inc(x)\n\ndef mut_inc(x: mut ref Int) -> Int:\n    ensures result == x\n    return x\n\ndef use_mut_inc(x: Int) -> Int:\n    ensures result == x\n    y = x\n    return mut_inc(y)\n\ndef ignore(x: Int, y: Int) -> Int:\n    ensures result == y\n    inc(x)\n    return y\n\ndef require_nonempty(xs: ref List[Int]) -> None:\n    requires len(xs) >= 1\n    ensures len(xs) >= 1\n    return\n\ndef after_require(xs: List[Int]) -> Int:\n    ensures len(xs) >= 1\n    require_nonempty(xs)\n    return len(xs)\n\ndef after_require_wrong(xs: List[Int]) -> Int:\n    ensures len(xs) >= 2\n    require_nonempty(xs)\n    return len(xs)\n\ndef missing(x: Int) -> Int:\n    return x\n\ndef unknown_statement(x: Int, y: Int) -> Int:\n    ensures result == y\n    missing(x)\n    return y\n\ndef main():\n    return\n",
         );
-        for function in ["use_ref_inc", "ignore", "after_require"] {
+        for function in [
+            "use_ref_inc",
+            "ignore",
+            "after_require",
+            "unknown_statement",
+        ] {
             assert_eq!(
                 clause(&report, function).verdict,
                 Verdict::Proved,
@@ -5156,18 +5158,12 @@ mod tests {
             clause(&report, "after_require_wrong").verdict,
             Verdict::Failed
         );
-        for function in ["use_mut_inc", "unknown_statement"] {
-            let clause = clause(&report, function);
-            assert_eq!(
-                clause.verdict,
-                Verdict::Unknown,
-                "{function} should be unknown"
-            );
-            assert_eq!(
-                clause.provenance.unknown_causes,
-                vec![UnknownCause::OutOfFragment]
-            );
-        }
+        let use_mut_inc = clause(&report, "use_mut_inc");
+        assert_eq!(use_mut_inc.verdict, Verdict::Unknown);
+        assert_eq!(
+            use_mut_inc.provenance.unknown_causes,
+            vec![UnknownCause::OutOfFragment]
+        );
     }
 
     #[test]
@@ -5214,7 +5210,28 @@ mod tests {
                 "{function} should prove"
             );
         }
-        for function in ["after_plain", "after_mut"] {
+        assert_eq!(clause(&report, "after_plain").verdict, Verdict::Failed);
+        let after_mut = clause(&report, "after_mut");
+        assert_eq!(after_mut.verdict, Verdict::Unknown);
+        assert_eq!(
+            after_mut.provenance.unknown_causes,
+            vec![UnknownCause::OutOfFragment]
+        );
+    }
+
+    #[test]
+    fn summarizes_clause_free_functions_conservatively() {
+        let report = report_for(
+            "def identity(x: Int) -> Int:\n    return x\n\ndef identity_option(o: Option[Int]) -> Option[Int]:\n    return o\n\ndef after_identity(x: Int, y: Int) -> Int:\n    ensures result == y\n    identity(x)\n    return y\n\ndef classify_identity(o: Option[Int]) -> Int:\n    ensures result >= 0\n    p = identity_option(o)\n    match p:\n        case Some(v):\n            return 1\n        case None:\n            return 0\n\ndef dependent(x: Int) -> Int:\n    ensures result == x\n    return identity(x)\n\ndef vec_id(v: Vector[Int, 4]) -> Vector[Int, 4]:\n    return v\n\ndef after_vec(v: Vector[Int, 4], y: Int) -> Int:\n    ensures result == y\n    vec_id(v)\n    return y\n\ndef main():\n    return\n",
+        );
+        for function in ["after_identity", "classify_identity"] {
+            assert_eq!(
+                clause(&report, function).verdict,
+                Verdict::Proved,
+                "{function} should prove"
+            );
+        }
+        for function in ["dependent", "after_vec"] {
             let clause = clause(&report, function);
             assert_eq!(
                 clause.verdict,

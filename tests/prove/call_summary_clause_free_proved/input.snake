@@ -1,0 +1,30 @@
+def identity(x: Int) -> Int:
+    return x
+
+def identity_option(o: Option[Int]) -> Option[Int]:
+    return o
+
+def after_identity(x: Int, y: Int) -> Int:
+    ensures result == y
+    identity(x)
+    return y
+
+def classify_identity(o: Option[Int]) -> Int:
+    ensures result >= 0
+    p = identity_option(o)
+    match p:
+        case Some(v):
+            return 1
+        case None:
+            return 0
+
+def chain(x: Int, y: Int) -> Int:
+    ensures result == y
+    identity(x)
+    identity_option(Some(1))
+    return y
+
+def main():
+    print(after_identity(1, 2))
+    print(classify_identity(Some(3)))
+    print(chain(1, 4))

@@ -712,10 +712,13 @@ def main():
   summary preserves the caller's symbolic state while assuming only proved
   `ensures` clauses that do not mention the discarded result; clauses
   mentioning `result` are skipped so the ignored result cannot taint later
-  proofs (D144). Functions with `requires` or `ensures` clauses are summarized
-  even when no `ensures` is proved, and callee `requires` clauses are assumed
-  at call sites on non-trapping paths (D146). Functions with no summary,
-  `mut ref` callees, and recursive/cyclic summary dependencies stay out of
+  proofs (D144). All same-program functions with value or immutable-`ref`
+  parameters and a modeled or `None` return shape are summarized, including
+  clause-free functions; clauses without proved `ensures` contribute no
+  postcondition assumptions, and callee `requires` clauses are assumed at
+  call sites on non-trapping paths (D146/D147). Functions with `mut ref`
+  parameters or unmodeled return shapes, unmodeled call arguments,
+  recursive/cyclic summary dependencies, and out-of-fragment calls stay out of
   fragment. Loops without invariants, unmodeled calls,
   non-linear multiplication, other variable or zero `/`/`%` divisors
   (D066/D077/D140), unknown-content string

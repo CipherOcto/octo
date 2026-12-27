@@ -1,0 +1,4 @@
+after_identity: ensures `result == y`: proved
+classify_identity: ensures `result >= 0`: proved
+chain: ensures `result == y`: proved
+summary: 3 proved, 0 failed, 0 unknown

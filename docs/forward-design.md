@@ -886,12 +886,13 @@ with conservative abstraction fallback (D141), exact symbolic list-element
 writes with alias-havoc fallback (D142), intra-program proved value-call
 summaries (D143), immutable-ref/return-`None`/statement-call summaries
 (D144), deterministic repeated-match enum payload reuse keyed by
-discriminant/variant/field (D145), and call-site `requires` assumptions with
-requires-only summary coverage (D146). Recorded gaps include unmodeled
-symbolic list places/writes, deeper paths, other variable/zero divisors,
-`mut ref`/effectful or cross-module call summaries, loop invariants, remaining
-enum equality/discriminant reasoning beyond repeated-match payload identity,
-and other explicit out-of-fragment cases.
+discriminant/variant/field (D145), call-site `requires` assumptions with
+requires-only summary coverage (D146), and clause-free summary coverage
+(D147). Recorded gaps include unmodeled symbolic list places/writes, deeper
+paths, other variable/zero divisors, `mut ref`/effectful or interface-backed
+separate-compilation summaries, loop invariants, remaining enum
+equality/discriminant reasoning beyond repeated-match payload identity, and
+other explicit out-of-fragment cases.
 
 ### Goals
 
@@ -1018,8 +1019,10 @@ is optional and cannot hide diagnostics. Every new fragment rule needs:
   summary-backed call statements while preserving caller state and skipping
   result-dependent clauses; D146 summarizes `requires`/`ensures` functions
   even without proved `ensures` and assumes callee `requires` at call sites on
-  non-trapping paths. `mut ref`, loop-invariant, and cross-module/effectful
-  summaries remain open. Exit: summary assumption fixtures,
+  non-trapping paths; D147 extends summary coverage to clause-free
+  value/immutable-`ref` functions with modeled or `None` returns, keeping
+  call results arbitrary/tainted and statement state preservation. `mut ref`,
+  loop-invariant, and interface-backed/effectful summaries remain open. Exit: summary assumption fixtures,
   cyclic/unknown fallbacks, invariant base/step fixtures, docs updated,
   stripping tests confirm only proved checks can be removed.
 - **S5 — cross-module strings/effects/other recorded gaps (each decision).**

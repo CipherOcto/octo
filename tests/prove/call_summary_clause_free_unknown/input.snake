@@ -1,0 +1,18 @@
+def identity(x: Int) -> Int:
+    return x
+
+def dependent(x: Int) -> Int:
+    ensures result == x
+    return identity(x)
+
+def vec_id(v: Vector[Int, 4]) -> Vector[Int, 4]:
+    return v
+
+def after_vec(v: Vector[Int, 4], y: Int) -> Int:
+    ensures result == y
+    vec_id(v)
+    return y
+
+def main():
+    print(dependent(1))
+    print(after_vec([1, 2, 3, 4], 2))

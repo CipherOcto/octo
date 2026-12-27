@@ -7000,3 +7000,57 @@ Solution implemented in the driver/compiler:
   `git diff --check`, `snake-dev audit`, `snake-dev counts --check`,
   `snake-dev refresh --check`, `cargo test --workspace`, and
   `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).
+
+## D147 — Proof-lite clause-free call summary coverage — 2026-12-26 — accepted
+
+- **Slice scope:** final Epic 9 S4 summary-coverage slice. All same-program
+  functions with value or immutable-`ref` parameters and a modeled or `None`
+  return shape are now summarized even when they declare no `requires` or
+  `ensures` clauses. Clause-free calls carry empty clause assumptions, return
+  an arbitrary tainted result for value calls, and preserve caller state for
+  statement calls; `mut ref` parameters, unmodeled return shapes, and
+  unmodeled call arguments still fall back to `unknown`. No CLI,
+  report-format, language, runtime, or codegen change.
+- **Summary eligibility:** `base_function_summary` no longer rejects functions
+  whose `requires` and `ensures` are both empty. Every eligible function
+  enters the monotone fixpoint with its `requires` expressions and an empty
+  proved-`ensures` set; functions with `mut ref` parameters or no modeled
+  `FieldShape`/`Ty::None` return shape remain unsummarized. No-clause
+  summaries give no postcondition assumptions beyond the always-sound empty
+  clause set.
+- **Semantics and soundness:** a clause-free summary still models a value call
+  as a fresh arbitrary tainted result (so a dependent counterexample is
+  `unknown`, not a guessed body result) and a statement call as preserving
+  caller state because summarized callees take only value/immutable-`ref`
+  parameters. Since `requires`/`ensures` are empty, the call adds no
+  assumptions; call arguments must still evaluate in the modeled env. The
+  change makes previously conservative `unknown` clauses precise, including
+  independent facts after clause-free calls and clauses whose returned
+  constants make the goal unconditional.
+- **Implementation:** `crates/compiler/src/prove.rs` removes the no-clause
+  rejection in `base_function_summary`, updates
+  `models_immutable_ref_and_statement_call_summaries` and
+  `assumes_call_preconditions_and_summarizes_requires_only_functions` for the
+  new behavior, and adds unit test
+  `summarizes_clause_free_functions_conservatively`. New prove fixtures
+  `call_summary_clause_free_proved` (statement state preservation, enum result
+  classification, chained clause-free calls) and
+  `call_summary_clause_free_unknown` (tainted arbitrary result dependence and
+  unmodeled `Vector` return shape). Updates existing fixtures whose verdicts
+  become more precise: `call_precondition_unknown` (`after_plain` now
+  `failed`), `call_summary_statement_unknown` (`unknown_call` now `proved`),
+  `for_list_unknown` (`call_list` now `proved`), and `match_unknown`
+  (`via_call` now `proved`). Derived counts: 154 compiler unit tests, 166 UI
+  cases, 52 run cases, 66 oracle cases, 38 trace cases, 129 prove cases, 32
+  wasm C exports.
+- **Canonical docs:** `docs/design.md` records clause-free summary coverage
+  and tainted results; `docs/forward-design.md` updates Epic 9 current state
+  and S4 staging; `docs/plan.md` adds the D147 milestone row and range;
+  `docs/handover.md` updates current state, suite version, proof-lite
+  pitfalls, next-slice wording, and counts block; `AGENTS.md` records the
+  invariant/status; `README.md` updates the decision range;
+  `crates/devtool/tests/devtool.rs` updates count expectations.
+- **Verification (measured 2026-12-26):** `cargo fmt --all -- --check`,
+  `git diff --check`, `snake-dev audit`, `snake-dev counts --check`,
+  `snake-dev refresh --check`, `cargo test --workspace`, and
+  `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).

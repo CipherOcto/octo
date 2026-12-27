@@ -1,2 +1,2 @@
-after_wrap: ensures `result >= 0`: unknown
-summary: 0 proved, 0 failed, 1 unknown
+after_wrap: ensures `result >= 0`: failed
+summary: 0 proved, 1 failed, 0 unknown

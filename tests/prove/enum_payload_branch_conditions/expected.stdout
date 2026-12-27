@@ -1,0 +1,16 @@
+payload_lit: ensures `result == 1`: proved
+payload_none: ensures `result == 0`: proved
+payload_cond_lit: ensures `result == 10`: proved
+payload_cond_other: ensures `result == 20`: proved
+payload_cond_wrong: ensures `result == 10`: failed
+named_lit_probe: ensures `result == 1`: proved
+named_other_probe: ensures `result == 2`: proved
+flag_true_probe: ensures `result == 1`: proved
+flag_false_probe: ensures `result == 2`: proved
+payload_opaque_wrong: ensures `result == 0`: failed
+payload_wrong_lit: ensures `result == 99`: failed
+bump_payload_lit: ensures `result == 1`: proved
+bump_payload_other: ensures `result == 2`: proved
+bump_payload_wrong: ensures `result == 3`: failed
+nested_enum_lit: ensures `result == 1`: unknown
+summary: 10 proved, 4 failed, 1 unknown

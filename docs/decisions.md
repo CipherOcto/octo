@@ -11121,3 +11121,66 @@ Solution implemented in the driver/compiler:
   `git diff --check`, `octo-dev audit`, `octo-dev counts --check`,
   `octo-dev refresh --check`, `cargo test --workspace`, and
   `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).
+
+## D239 — Proof-lite branch-summary enum payload conditions — 2026-12-27 — accepted
+
+- **Slice scope:** Epic 9 S4 continuation following D238. Branch-summary
+  conditions and return/effect templates (D233/D234) that read payload fields
+  bound by matches on direct enum/Option/Result parameters now map those
+  payload symbols to caller payload symbols. Known literal enum arguments use
+  their modeled payload field; opaque enum arguments reuse the deterministic
+  caller payload symbol keyed by `(caller discriminant, variant, field index)`
+  from the D145 cache. This proves payload-extracting helpers,
+  payload-conditioned returns, and payload-guarded `mut ref` effects for
+  `Int`/`Bool`/`Str` payloads, while unsupported nested enum expressions (for
+  example matching a tuple field) stay `unknown` and impossible known-literal
+  postconditions report `failed` as in D145. The slice also fixes a summary
+  soundness bug: equality path refinement could simplify caller-visible branch
+  guards away from exported summary conditions; exported conditions now use a
+  separate unrefined path while internal reasoning keeps the refined path. No
+  CLI, report-format, language, runtime, or codegen change.
+- **Semantics and soundness:** `FunctionAnalysis`/`FunctionSummary` record
+  `enum_payloads` maps from `(discriminant, variant, field index)` to modeled
+  payload symbols. Capture validates and instantiates cases with identity
+  payload substitutions for payloads rooted at direct enum parameters.
+  Call-site instantiation maps each such payload through caller literal
+  payload fields or `Fresh::enum_payload_like` (sharing the D145 deterministic
+  payload cache, using the template shape) and instantiates conditions and
+  templates with the same substitutions. Symbolic `State` carries
+  `summary_path` alongside `path`; branch, match-arm, assert, bound, and loop
+  updates maintain both, while `refine_state` substitutes only `path`.
+  Return/effect case capture stores `summary_path` as the exported condition,
+  preventing equality branch guards such as `if x == 1` or `if v == 1` from
+  being erased.
+- **Implementation:** `crates/compiler/src/prove.rs` adds
+  `FunctionAnalysis`/`FunctionSummary.enum_payloads`,
+  `Fresh::fresh_for_template`, `Fresh::enum_payload_like`,
+  `extend_enum_payload_identity_maps`, `extend_enum_payload_caller_maps`,
+  `instantiate_value_template_with_maps`, `instantiate_template_with_maps`,
+  and `State.summary_path`; threads payload maps through return/effect case
+  capture and instantiation.
+- **Tests:** new compiler unit tests
+  `models_enum_payload_branch_conditions_in_summaries` and
+  `preserves_equality_branch_guards_in_summaries`; new prove fixture
+  `enum_payload_branch_conditions` (10 proved, 4 failed, 1 unknown) covering
+  Int/Str/Bool payload conditions, known and opaque payload failures,
+  payload-guarded `mut ref` effects, and the nested-enum conservative boundary.
+  Updated stronger verdict expectations in unit test
+  `substitutes_value_parameter_struct_fields` (`after_wrap` is now `failed`
+  because an arbitrary `Has(v)` payload may be negative per D145) and prove
+  fixture `call_summary_mut_ref_value_params_unknown` (`after_wrap` now
+  `failed`, exit 1). Derived counts: 244 compiler unit tests, 183 UI cases, 59
+  run cases, 73 oracle cases, 41 trace cases, 223 prove cases, 32 wasm C
+  exports.
+- **Canonical docs:** `docs/design.md` records enum-payload summary mapping and
+  unrefined exported summary guards for D233/D234/D239; `docs/forward-design.md`
+  updates Epic 9 current state, S4 staging, and recorded gaps; `docs/plan.md`
+  adds the D239 milestone row and range; `docs/handover.md` updates current
+  state, suite version, proof-lite pitfalls, next-slice wording, and counts
+  block; `AGENTS.md` records the invariant/status; `README.md` updates the
+  decision range; `crates/devtool/tests/devtool.rs` updates count
+  expectations.
+- **Verification (measured 2026-12-27):** `cargo fmt --all -- --check`,
+  `git diff --check`, `octo-dev audit`, `octo-dev counts --check`,
+  `octo-dev refresh --check`, `cargo test --workspace`, and
+  `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).

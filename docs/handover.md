@@ -108,8 +108,9 @@ return-expression summaries (D233), and branching `mut ref` effect summaries
 (D234), branch-summary path conditions over struct/parameter fields (D235),
 and enum/Option/Result discriminant condition mapping with exhaustive case
 disjunctions (D236), and string-equality branch-condition predicate
-instantiation (D237), and struct-field/list-element string-condition predicate
-mapping (D238).
+instantiation (D237), struct-field/list-element string-condition predicate
+mapping (D238), and direct enum-parameter payload template/condition mapping
+with unrefined summary guards (D239).
 
 The canonical pipeline is:
 
@@ -123,7 +124,7 @@ source(s) + imports/prelude (+ extern "C" declarations / export "C" defs)
 typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
 ```
 
-Measured on the current host (2026-12-27, current D238 suite):
+Measured on the current host (2026-12-27, current D239 suite):
 `cargo test --workspace` passes, `cargo fmt --all -- --check` is clean,
 `octo-dev audit`, `counts --check`, and `refresh --check` are clean, and the
 Clang matrix is green on Clang 19.1.7, 20.1.8, and 23.1.9 (see
@@ -143,12 +144,12 @@ the block by hand. `octo-dev audit` fails when it is stale.
 <!-- octo-dev counts begin -->
 | fact | count |
 |---|---|
-| compiler unit tests | 242 |
+| compiler unit tests | 244 |
 | UI cases | 183 |
 | run cases | 59 |
 | oracle cases | 73 |
 | trace cases | 41 |
-| prove cases | 222 |
+| prove cases | 223 |
 | wasm C exports | 32 |
 <!-- octo-dev counts end -->
 
@@ -597,7 +598,14 @@ are recorded in `docs/benchmarks.md`; matrix details are in
   string-content condition predicate origins through the same struct-field
   and list-element path substitutions as their templates, proving
   string-field and list-element branch helpers for `requires`-guarded and
-  literal callers while unmapped origins stay `unknown`.
+  literal callers while unmapped origins stay `unknown`. D239 maps direct
+  enum-parameter payload symbols in branch conditions and templates to caller
+  literal payloads or deterministic caller payloads keyed by discriminant,
+  variant, and field index, proving payload-extracting helpers and
+  payload-guarded effects for known and opaque enum arguments while
+  unsupported nested enum expressions stay `unknown`. Exporting summary
+  conditions uses an unrefined path so equality branch guards survive
+  equality refinement instead of being simplified away.
   Do not claim a failure from the parameter-list abstraction. D142 models symbolic list-element writes only on a pristine
   parameter-backed list (no constant/other symbolic writes) or as updates to
   the same already-tracked symbolic key, adding the same non-trapping bounds;
@@ -1171,13 +1179,14 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
 
 ## Immediate next slice
 
-D238 is the latest recorded slice (proof-lite branch-summary string-field
-conditions); no further implementation slice is active. Choose the
+D239 is the latest recorded slice (proof-lite branch-summary enum-payload
+conditions and unrefined summary guards); no further implementation slice is
+active. Choose the
 next slice from the forward roadmap in `docs/plan.md`, using the researched
 staging and acceptance criteria in `docs/forward-design.md` as design input
 (for example remaining proof-lite enum/discriminant or interface-backed
 summaries, CFG dataflow-consumer migration or closures in Epic 8, or another
-gated epic), record a new decision (D238+) covering syntax/semantics, tests,
+gated epic), record a new decision (D239+) covering syntax/semantics, tests,
 and measurements before implementation, then update the affected canonical
 documents and run the full gate. Keep deferred
 lists and per-decision rationale in `docs/plan.md` and `docs/decisions.md`; do

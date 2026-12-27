@@ -969,8 +969,9 @@ summaries (D233), branching `mut ref` effect case summaries (D234), and
 branch-summary path conditions over struct/parameter fields (D235), enum/
 Option/Result discriminant condition mapping with exhaustive case disjunctions
 (D236), string-equality branch-condition predicate instantiation (D237),
-and struct-field/list-element string-condition predicate mapping (D238),
-intra-program proved value-call
+struct-field/list-element string-condition predicate mapping (D238), and
+direct enum-parameter payload template/condition mapping with unrefined
+summary guards (D239), intra-program proved value-call
 summaries (D143), immutable-ref/return-`None`/statement-call summaries
 (D144), deterministic repeated-match enum payload reuse keyed by
 discriminant/variant/field (D145), call-site `requires` assumptions with
@@ -1011,7 +1012,8 @@ struct-field and literal parameter paths through shared parameter mappings
 (D235), enum/Option/Result discriminant condition mapping with exhaustive
 case-condition disjunctions (D236), string-equality branch-condition
 predicate instantiation (D237), struct-field/list-element string-condition
-predicate mapping (D238), and a conservative tainted-havoc
+predicate mapping (D238), direct enum-parameter payload template/condition
+mapping (D239), and a conservative tainted-havoc
 fallback for unknown or uninstantiable `mut ref` effects that proves clauses
 independent of the mutated value while dependent clauses stay `unknown`
 (D168), and path-backed havocked list identities preserving constant-index
@@ -1298,6 +1300,13 @@ is optional and cannot hide diagnostics. Every new fragment rule needs:
   same struct-field and list-element path substitutions as their templates,
   proving string-field and list-element branch helpers for `requires`-guarded
   and literal callers while unmapped origins stay `unknown`.
+  D239 maps enum payload symbols from direct enum-parameter matches through
+  caller literal payloads or the deterministic caller payload cache in both
+  return/effect templates and conditions, so payload-extracting helpers and
+  payload-guarded effects prove for known and opaque enum arguments while
+  unsupported nested enum expressions stay `unknown`; it also keeps exported
+  summary conditions on an unrefined path so equality branch guards cannot be
+  simplified away.
   Remaining
   deeper-place/write precision stays open. Exit: new positive/negative prove
   fixtures, interpreter/native trap parity, no regressions in existing

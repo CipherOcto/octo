@@ -397,6 +397,9 @@ struct FunctionAnalysis {
     /// Opaque string-content equality predicates created while analyzing the
     /// function, keyed by predicate variable id (D237).
     opaque_predicates: BTreeMap<LinVar, (StrOrigin, StrOrigin)>,
+    /// Deterministic enum payload symbols created while analyzing matches,
+    /// keyed by `(discriminant, variant, field index)` (D239).
+    enum_payloads: BTreeMap<(Lin, u32, usize), Option<Sym>>,
 }
 
 /// Variable ids in `Lin` are 64-bit so modeled length symbols can live in a
@@ -1287,6 +1290,9 @@ struct FunctionSummary {
     /// Opaque string-content equality predicates referenced by summary
     /// conditions, keyed by predicate variable id (D237).
     opaque_predicates: BTreeMap<LinVar, (StrOrigin, StrOrigin)>,
+    /// Deterministic enum payload symbols referenced by summary conditions or
+    /// templates, keyed by `(discriminant, variant, field index)` (D239).
+    enum_payloads: BTreeMap<(Lin, u32, usize), Option<Sym>>,
     /// Callee `requires` clause expressions, assumed at call sites on
     /// non-trapping paths (D146).
     requires: Vec<Expr>,
@@ -1520,6 +1526,66 @@ impl Fresh {
                 })
             }
         }
+    }
+
+    /// Fresh arbitrary caller symbol with the same modeled shape as a callee
+    /// template symbol (D239), used for opaque enum payload entries.
+    fn fresh_for_template(&mut self, sym: &Sym) -> Option<Sym> {
+        match sym {
+            Sym::Int(_) => Some(Sym::Int(Lin::var(self.next_id()))),
+            Sym::Bool(_) => Some(Sym::Bool(BF::Var(self.next_id() as LinVar))),
+            Sym::List(list) => Some(Sym::List(ListVal {
+                len: Lin::length_var(self.next_id()),
+                items: None,
+                elem_shape: list.elem_shape.clone(),
+                writes: BTreeMap::new(),
+                symbolic_writes: BTreeMap::new(),
+                symbolic_havoc: false,
+                symbolic_initial: BTreeMap::new(),
+            })),
+            Sym::Enum(_) => {
+                let id = self.next_id();
+                Some(Sym::Enum(EnumVal {
+                    variant: None,
+                    disc: Some(Lin::var(id)),
+                    fields: Vec::new(),
+                }))
+            }
+            Sym::Struct(value) => {
+                let mut fields = Vec::with_capacity(value.fields.len());
+                for field in &value.fields {
+                    fields.push(Some(self.fresh_for_template(field.as_ref()?)?));
+                }
+                Some(Sym::Struct(StructVal { fields }))
+            }
+            Sym::Str(_) => {
+                let id = self.next_id();
+                Some(Sym::Str(StrVal {
+                    len: Lin::length_var(id),
+                    content: None,
+                    origin: Some(StrOrigin::Atom(id as u64)),
+                }))
+            }
+        }
+    }
+
+    /// Deterministic caller payload symbol for an opaque enum, shared with
+    /// caller match arms through the same `(disc, variant, index)` cache key
+    /// used by D145 (D239).
+    fn enum_payload_like(
+        &mut self,
+        disc: &Lin,
+        variant: u32,
+        index: usize,
+        template: &Sym,
+    ) -> Option<Sym> {
+        let key = (disc.clone(), variant, index);
+        if let Some(cached) = self.enum_payloads.get(&key) {
+            return cached.clone();
+        }
+        let sym = self.fresh_for_template(template)?;
+        self.enum_payloads.insert(key, Some(sym.clone()));
+        Some(sym)
     }
 
     /// Fresh result shape for D230 literal selection over nested list shapes.
@@ -2453,6 +2519,29 @@ fn instantiate_template(
     )
 }
 
+/// Instantiate an effect template using already-built substitutions.
+fn instantiate_template_with_maps(
+    template: &Sym,
+    initial: &Sym,
+    caller: &Sym,
+    maps: &TemplateMaps,
+    bounds: &mut Vec<BF>,
+    fresh: &mut Fresh,
+    context: Option<&BF>,
+) -> Option<Sym> {
+    let mut syn = SyntheticVars::new(fresh, bounds, context);
+    instantiate_template_sym(
+        template,
+        initial,
+        caller,
+        &maps.int_sub,
+        &maps.bool_sub,
+        &maps.str_sub,
+        &maps.sym_sub,
+        &mut syn,
+    )
+}
+
 struct TemplateMaps {
     int_sub: BTreeMap<LinVar, Lin>,
     bool_sub: BTreeMap<LinVar, BF>,
@@ -2668,6 +2757,105 @@ fn build_summary_maps(
     })
 }
 
+/// Recognize callee enum-payload entries rooted at direct enum parameters and
+/// map their template symbols to themselves during function analysis (D239),
+/// so payload-derived templates and conditions are marshallable.
+fn extend_enum_payload_identity_maps(
+    enum_payloads: &BTreeMap<(Lin, u32, usize), Option<Sym>>,
+    param_syms: &BTreeMap<u32, Sym>,
+    maps: &mut TemplateMaps,
+) -> Option<()> {
+    for (disc, entry) in enum_payloads {
+        let Some(sym) = entry else { continue };
+        let Some(var) = single_lin_var(&disc.0) else {
+            continue;
+        };
+        let Some(raw) = var.checked_sub(ENUM_DISC_BASE as LinVar) else {
+            continue;
+        };
+        let Ok(param) = u32::try_from(raw) else {
+            continue;
+        };
+        if !matches!(param_syms.get(&param), Some(Sym::Enum(_))) {
+            continue;
+        }
+        collect_initial_scalar_maps(
+            sym,
+            sym,
+            &mut maps.int_sub,
+            &mut maps.bool_sub,
+            &mut maps.str_sub,
+        )?;
+    }
+    Some(())
+}
+
+/// Map callee enum-payload entries to caller payload symbols for direct enum
+/// parameters (D239): known literal variants use their caller payload field,
+/// while opaque enum arguments reuse the deterministic caller payload keyed by
+/// `(caller discriminant, variant, index)`.
+fn extend_enum_payload_caller_maps(
+    enum_payloads: &BTreeMap<(Lin, u32, usize), Option<Sym>>,
+    param_syms: &BTreeMap<u32, Sym>,
+    maps: &mut TemplateMaps,
+    fresh: &mut Fresh,
+) -> Option<()> {
+    for ((disc, variant, index), entry) in enum_payloads {
+        let Some(template_sym) = entry else { continue };
+        let Some(var) = single_lin_var(disc) else {
+            continue;
+        };
+        let Some(raw) = var.checked_sub(ENUM_DISC_BASE as LinVar) else {
+            continue;
+        };
+        let Ok(param) = u32::try_from(raw) else {
+            continue;
+        };
+        let Some(Sym::Enum(caller_enum)) = param_syms.get(&param) else {
+            continue;
+        };
+        let caller_payload = match caller_enum.variant {
+            Some(known) if known == *variant => caller_enum
+                .fields
+                .get(*index)
+                .and_then(|field| field.clone())?,
+            _ => match &caller_enum.disc {
+                Some(caller_disc) => {
+                    fresh.enum_payload_like(caller_disc, *variant, *index, template_sym)?
+                }
+                None => fresh.fresh_for_template(template_sym)?,
+            },
+        };
+        collect_initial_scalar_maps(
+            template_sym,
+            &caller_payload,
+            &mut maps.int_sub,
+            &mut maps.bool_sub,
+            &mut maps.str_sub,
+        )?;
+    }
+    Some(())
+}
+
+/// Instantiate a value template using already-built substitutions.
+fn instantiate_value_template_with_maps(
+    template: &Sym,
+    maps: &TemplateMaps,
+    bounds: &mut Vec<BF>,
+    fresh: &mut Fresh,
+    context: Option<&BF>,
+) -> Option<Sym> {
+    let mut syn = SyntheticVars::new(fresh, bounds, context);
+    instantiate_new_sym(
+        template,
+        &maps.int_sub,
+        &maps.bool_sub,
+        &maps.str_sub,
+        &maps.sym_sub,
+        &mut syn,
+    )
+}
+
 /// Instantiate a pure return-value template over callee parameters (D167).
 /// Exact parameter aliases pass through unchanged; all other modeled values
 /// build fresh symbols while preserving caller list/struct/string identities.
@@ -2679,15 +2867,7 @@ fn instantiate_value_template(
     context: Option<&BF>,
 ) -> Option<Sym> {
     let maps = build_template_maps(template, None, param_syms)?;
-    let mut syn = SyntheticVars::new(fresh, bounds, context);
-    instantiate_new_sym(
-        template,
-        &maps.int_sub,
-        &maps.bool_sub,
-        &maps.str_sub,
-        &maps.sym_sub,
-        &mut syn,
-    )
+    instantiate_value_template_with_maps(template, &maps, bounds, fresh, context)
 }
 
 /// Derive path substitutions for template symbols rooted at already-mapped
@@ -4155,6 +4335,7 @@ fn instantiate_mut_ref_cases(
     caller: &Sym,
     param_syms: &BTreeMap<u32, Sym>,
     opaque_predicates: &BTreeMap<LinVar, (StrOrigin, StrOrigin)>,
+    enum_payloads: &BTreeMap<(Lin, u32, usize), Option<Sym>>,
     bounds: &mut Vec<BF>,
     fresh: &mut Fresh,
     context: Option<&BF>,
@@ -4165,13 +4346,14 @@ fn instantiate_mut_ref_cases(
     let mut staged_bounds = Vec::new();
     let mut instantiated = Vec::with_capacity(cases.len());
     for case in cases {
-        let maps = build_condition_template_maps(
+        let mut maps = build_condition_template_maps(
             &case.template,
             &case.condition,
             opaque_predicates,
             Some((initial, caller)),
             param_syms,
         )?;
+        extend_enum_payload_caller_maps(enum_payloads, param_syms, &mut maps, fresh)?;
         let condition = instantiate_bf_with_fresh(
             &case.condition,
             &maps.int_sub,
@@ -4183,11 +4365,11 @@ fn instantiate_mut_ref_cases(
         let vars_before = fresh.symbolic_vars.len();
         let offsets_before = fresh.tainted_list_offsets.len();
         let mut case_bounds = Vec::new();
-        let value = instantiate_template(
+        let value = instantiate_template_with_maps(
             &case.template,
             initial,
             caller,
-            param_syms,
+            &maps,
             &mut case_bounds,
             fresh,
             context,
@@ -4238,13 +4420,14 @@ fn instantiate_return_cases(
     let mut staged_bounds = Vec::new();
     let mut conditions = Vec::with_capacity(summary.ret_cases.len());
     for case in &summary.ret_cases {
-        let maps = build_condition_template_maps(
+        let mut maps = build_condition_template_maps(
             &case.template,
             &case.condition,
             &summary.opaque_predicates,
             None,
             param_syms,
         )?;
+        extend_enum_payload_caller_maps(&summary.enum_payloads, param_syms, &mut maps, fresh)?;
         let condition = instantiate_bf_with_fresh(
             &case.condition,
             &maps.int_sub,
@@ -4253,9 +4436,9 @@ fn instantiate_return_cases(
             &summary.opaque_predicates,
             fresh,
         )?;
-        let value = instantiate_value_template(
+        let value = instantiate_value_template_with_maps(
             &case.template,
-            param_syms,
+            &maps,
             &mut staged_bounds,
             fresh,
             context,
@@ -4453,6 +4636,7 @@ fn prepare_summary_call_with_args(
                 &caller,
                 &pre_call,
                 &summary.opaque_predicates,
+                &summary.enum_payloads,
                 bounds,
                 fresh,
                 Some(&effect_context),
@@ -6479,6 +6663,8 @@ fn refine_state(state: &mut State, refinements: &[(LinVar, Lin)]) {
         if let Some(path) = bf_substitute_lin(&state.path, var, &replacement) {
             state.path = path;
         }
+        // `summary_path` intentionally stays unrefined so exported summary
+        // conditions retain the caller-visible branch guard (D239).
         for later in pending[index + 1..].iter_mut() {
             if let Some(updated) = later.1.substitute_lin_var(var, &replacement) {
                 later.1 = updated;
@@ -6491,6 +6677,10 @@ fn refine_state(state: &mut State, refinements: &[(LinVar, Lin)]) {
 struct State {
     env: BTreeMap<u32, Sym>,
     path: BF,
+    /// Unrefined path conditions used when exporting branch-summary cases
+    /// (D239): equality refinements simplify `path` for internal reasoning but
+    /// must not erase caller-visible guards from summary conditions.
+    summary_path: BF,
     ok: bool,
     unknown_causes: Vec<UnknownCause>,
 }
@@ -6540,7 +6730,10 @@ fn apply_bounds(state: &mut State, bounds: Vec<BF>) {
         return;
     }
     let path = std::mem::replace(&mut state.path, BF::Const(true));
-    state.path = bf_and(vec![path, bf_and(bounds)]);
+    let summary_path = std::mem::replace(&mut state.summary_path, BF::Const(true));
+    let joined = bf_and(bounds);
+    state.path = bf_and(vec![path, joined.clone()]);
+    state.summary_path = bf_and(vec![summary_path, joined]);
 }
 
 fn with_assumption_bounds(assumptions: &BF, bounds: &[BF]) -> BF {
@@ -6790,7 +6983,8 @@ impl<'a> ExecCtx<'a> {
                             continue;
                         };
                         let mut arm_state = state.clone();
-                        arm_state.path = bf_and(vec![arm_state.path, eq]);
+                        arm_state.path = bf_and(vec![arm_state.path, eq.clone()]);
+                        arm_state.summary_path = bf_and(vec![arm_state.summary_path, eq]);
                         self.bind_match_arm(&mut arm_state, arm, None, Some(&disc));
                         let flow = self.exec_stmts(&arm.body, vec![arm_state]);
                         normal.extend(flow.normal);
@@ -7539,9 +7733,14 @@ impl<'a> ExecCtx<'a> {
                             collect_refinements(cond, false, &base.env, &mut else_refinements);
                             let mut then_state = base.clone();
                             then_state.path = bf_and(vec![then_state.path, bf.clone()]);
+                            then_state.summary_path =
+                                bf_and(vec![then_state.summary_path, bf.clone()]);
                             refine_state(&mut then_state, &then_refinements);
                             let mut else_state = base;
-                            else_state.path = bf_and(vec![else_state.path, bf_not(bf)]);
+                            let negated = bf_not(bf);
+                            else_state.path = bf_and(vec![else_state.path, negated.clone()]);
+                            else_state.summary_path =
+                                bf_and(vec![else_state.summary_path, negated]);
                             refine_state(&mut else_state, &else_refinements);
                             then_states.push(then_state);
                             else_states.push(else_state);
@@ -7752,7 +7951,8 @@ impl<'a> ExecCtx<'a> {
                     ) {
                         Some(Sym::Bool(bf)) => {
                             apply_bounds(&mut state, bounds);
-                            state.path = bf_and(vec![state.path, bf]);
+                            state.path = bf_and(vec![state.path, bf.clone()]);
+                            state.summary_path = bf_and(vec![state.summary_path, bf]);
                             let mut refinements = Vec::new();
                             collect_refinements(cond, true, &mut state.env, &mut refinements);
                             refine_state(&mut state, &refinements);
@@ -7884,17 +8084,25 @@ impl<'a> ExecCtx<'a> {
             _ => return vec![state.unknown()],
         };
         let mut assumptions_path = vec![state.path.clone()];
+        let mut assumptions_summary_path = vec![state.summary_path.clone()];
         assumptions_path.extend(havoc_invariants.clone());
+        assumptions_summary_path.extend(havoc_invariants.clone());
         assumptions_path.push(cond_bf.clone());
+        assumptions_summary_path.push(cond_bf.clone());
         if !havoc_bounds.is_empty() {
-            assumptions_path.push(bf_and(havoc_bounds.clone()));
+            let joined = bf_and(havoc_bounds.clone());
+            assumptions_path.push(joined.clone());
+            assumptions_summary_path.push(joined);
         }
         if !cond_bounds.is_empty() {
-            assumptions_path.push(bf_and(cond_bounds.clone()));
+            let joined = bf_and(cond_bounds.clone());
+            assumptions_path.push(joined.clone());
+            assumptions_summary_path.push(joined);
         }
         let body_start = State {
             env: havoc_env.clone(),
             path: bf_and(assumptions_path),
+            summary_path: bf_and(assumptions_summary_path),
             ok: true,
             unknown_causes: Vec::new(),
         };
@@ -8030,17 +8238,27 @@ impl<'a> ExecCtx<'a> {
             }
         }
         let mut exit_path = vec![state.path.clone()];
-        exit_path.extend(havoc_invariants);
-        if !havoc_bounds.is_empty() {
-            exit_path.push(bf_and(havoc_bounds));
-        }
-        if !cond_bounds.is_empty() {
-            exit_path.push(bf_and(cond_bounds));
-        }
-        exit_path.push(bf_not(cond_bf));
+        let mut exit_summary_path = vec![state.summary_path.clone()];
+        let exit_tail = havoc_invariants
+            .into_iter()
+            .chain(
+                (!havoc_bounds.is_empty())
+                    .then(|| bf_and(havoc_bounds))
+                    .into_iter(),
+            )
+            .chain(
+                (!cond_bounds.is_empty())
+                    .then(|| bf_and(cond_bounds))
+                    .into_iter(),
+            )
+            .chain(std::iter::once(bf_not(cond_bf)))
+            .collect::<Vec<_>>();
+        exit_path.extend(exit_tail.clone());
+        exit_summary_path.extend(exit_tail);
         let mut exit_state = State {
             env: havoc_env,
             path: bf_and(exit_path),
+            summary_path: bf_and(exit_summary_path),
             ok: true,
             unknown_causes: Vec::new(),
         };
@@ -8488,6 +8706,7 @@ fn base_function_summary(function: &Function, defs: TypeDefs<'_>) -> Option<Func
         mut_ref_params,
         mut_effects: BTreeMap::new(),
         opaque_predicates: BTreeMap::new(),
+        enum_payloads: BTreeMap::new(),
     })
 }
 
@@ -8523,6 +8742,7 @@ fn compute_function_summaries(program: &Program) -> BTreeMap<u32, FunctionSummar
                     ret_template: analysis.result_template,
                     ret_cases: analysis.return_cases,
                     opaque_predicates: analysis.opaque_predicates,
+                    enum_payloads: analysis.enum_payloads,
                     mut_effects: analysis.mut_effects,
                     ..base
                 },
@@ -8691,6 +8911,7 @@ fn analyze_function<'a>(
     let mut initial_state = State {
         env: initial_env,
         path: BF::Const(true),
+        summary_path: BF::Const(true),
         ok: true,
         unknown_causes: Vec::new(),
     };
@@ -8820,6 +9041,7 @@ fn analyze_function<'a>(
         .map(|(pair, &id)| (id, pair.clone()))
         .collect();
     let opaque_ids: BTreeSet<LinVar> = opaque_predicates.keys().copied().collect();
+    let enum_payloads: BTreeMap<(Lin, u32, usize), Option<Sym>> = ctx.fresh.enum_payloads.clone();
     let mut return_cases = Vec::new();
     if result_template.is_none()
         && function.ret_ty != Ty::None
@@ -8836,9 +9058,9 @@ fn analyze_function<'a>(
                 valid = false;
                 break;
             };
-            let Some(maps) = build_condition_template_maps(
+            let Some(mut maps) = build_condition_template_maps(
                 template,
-                &state.path,
+                &state.summary_path,
                 &opaque_predicates,
                 None,
                 &param_syms,
@@ -8846,14 +9068,23 @@ fn analyze_function<'a>(
                 valid = false;
                 break;
             };
-            if !bf_condition_marshallable(&state.path, &maps.int_sub, &maps.bool_sub, &opaque_ids) {
+            if extend_enum_payload_identity_maps(&enum_payloads, &param_syms, &mut maps).is_none() {
+                valid = false;
+                break;
+            }
+            if !bf_condition_marshallable(
+                &state.summary_path,
+                &maps.int_sub,
+                &maps.bool_sub,
+                &opaque_ids,
+            ) {
                 valid = false;
                 break;
             }
             let mut case_bounds = Vec::new();
-            let Some(instantiated) = instantiate_value_template(
+            let Some(instantiated) = instantiate_value_template_with_maps(
                 template,
-                &param_syms,
+                &maps,
                 &mut case_bounds,
                 &mut ctx.fresh,
                 None,
@@ -8868,7 +9099,7 @@ fn analyze_function<'a>(
                 break;
             }
             cases.push(ReturnCase {
-                condition: state.path.clone(),
+                condition: state.summary_path.clone(),
                 template: template.clone(),
             });
         }
@@ -8900,9 +9131,9 @@ fn analyze_function<'a>(
                     valid = false;
                     break;
                 };
-                let Some(maps) = build_condition_template_maps(
+                let Some(mut maps) = build_condition_template_maps(
                     template,
-                    &state.path,
+                    &state.summary_path,
                     &opaque_predicates,
                     Some((initial, initial)),
                     &effect_param_syms,
@@ -8910,8 +9141,14 @@ fn analyze_function<'a>(
                     valid = false;
                     break;
                 };
+                if extend_enum_payload_identity_maps(&enum_payloads, &effect_param_syms, &mut maps)
+                    .is_none()
+                {
+                    valid = false;
+                    break;
+                }
                 if !bf_condition_marshallable(
-                    &state.path,
+                    &state.summary_path,
                     &maps.int_sub,
                     &maps.bool_sub,
                     &opaque_ids,
@@ -8921,11 +9158,11 @@ fn analyze_function<'a>(
                 }
                 let mut temp_fresh = Fresh::new(0x6500_0000);
                 let mut temp_bounds = Vec::new();
-                let Some(instantiated) = instantiate_template(
+                let Some(instantiated) = instantiate_template_with_maps(
                     template,
                     initial,
                     initial,
-                    &effect_param_syms,
+                    &maps,
                     &mut temp_bounds,
                     &mut temp_fresh,
                     None,
@@ -8938,7 +9175,7 @@ fn analyze_function<'a>(
                     break;
                 }
                 cases.push(MutRefCase {
-                    condition: state.path.clone(),
+                    condition: state.summary_path.clone(),
                     template: template.clone(),
                 });
             }
@@ -8979,6 +9216,7 @@ fn analyze_function<'a>(
         result_template,
         return_cases,
         opaque_predicates,
+        enum_payloads,
     }
 }
 
@@ -12644,12 +12882,7 @@ def main():
                 "{function} should prove"
             );
         }
-        let clause = clause(&report, "after_wrap");
-        assert_eq!(clause.verdict, Verdict::Unknown);
-        assert_eq!(
-            clause.provenance.unknown_causes,
-            vec![UnknownCause::OutOfFragment]
-        );
+        assert_eq!(clause(&report, "after_wrap").verdict, Verdict::Failed);
     }
 
     #[test]
@@ -12891,6 +13124,59 @@ def main():
     }
 
     #[test]
+    fn models_enum_payload_branch_conditions_in_summaries() {
+        let report = report_for(
+            "import prelude\n\nenum Maybe:\n    None\n    Some(Int)\n\nenum Flag:\n    Off\n    On(Bool)\n\ndef pick_payload(m: Maybe) -> Int:\n    match m:\n        case Maybe.Some(v):\n            return v\n        case Maybe.None:\n            return 0\n\ndef payload_lit() -> Int:\n    ensures result == 1\n    m = Maybe.Some(1)\n    return pick_payload(m)\n\ndef pick_payload_cond(m: Maybe) -> Int:\n    match m:\n        case Maybe.Some(v):\n            if v == 1:\n                return 10\n            return 20\n        case Maybe.None:\n            return 30\n\ndef payload_cond_other() -> Int:\n    ensures result == 20\n    m = Maybe.Some(2)\n    return pick_payload_cond(m)\n\ndef payload_cond_wrong() -> Int:\n    ensures result == 10\n    m = Maybe.Some(2)\n    return pick_payload_cond(m)\n\ndef pick_flag(f: Flag) -> Int:\n    match f:\n        case Flag.On(b):\n            if b:\n                return 1\n            return 2\n        case Flag.Off:\n            return 0\n\ndef flag_false_probe() -> Int:\n    ensures result == 2\n    f = Flag.On(False)\n    return pick_flag(f)\n\ndef bump_payload_cond(m: Maybe, x: mut ref Int):\n    match m:\n        case Maybe.Some(v):\n            if v == 1:\n                x = x + 1\n            else:\n                x = x + 2\n        case Maybe.None:\n            return\n\ndef bump_payload_lit() -> Int:\n    ensures result == 1\n    y = 0\n    m = Maybe.Some(1)\n    bump_payload_cond(m, y)\n    return y\n\ndef bump_payload_wrong() -> Int:\n    ensures result == 3\n    y = 0\n    m = Maybe.Some(1)\n    bump_payload_cond(m, y)\n    return y\n\ndef pick_nested_enum(w: (Maybe, Int)) -> Int:\n    match w.0:\n        case Maybe.Some(v):\n            if v == 1:\n                return 1\n            return 2\n        case Maybe.None:\n            return 3\n\ndef nested_enum_lit() -> Int:\n    ensures result == 1\n    w = (Maybe.Some(1), 0)\n    return pick_nested_enum(w)\n\ndef main():\n    return\n",
+        );
+        for function in [
+            "payload_lit",
+            "payload_cond_other",
+            "flag_false_probe",
+            "bump_payload_lit",
+        ] {
+            assert_eq!(
+                clause(&report, function).verdict,
+                Verdict::Proved,
+                "{function} should prove"
+            );
+        }
+        for function in ["payload_cond_wrong", "bump_payload_wrong"] {
+            assert_eq!(
+                clause(&report, function).verdict,
+                Verdict::Failed,
+                "{function} should fail"
+            );
+        }
+        let nested = clause(&report, "nested_enum_lit");
+        assert_eq!(nested.verdict, Verdict::Unknown);
+        assert_eq!(
+            nested.provenance.unknown_causes,
+            vec![UnknownCause::OutOfFragment]
+        );
+    }
+
+    #[test]
+    fn preserves_equality_branch_guards_in_summaries() {
+        let report = report_for(
+            "import prelude\n\ndef pick(x: Int) -> Int:\n    if x == 1:\n        return 1\n    return 2\n\ndef pick_lit_wrong() -> Int:\n    ensures result == 1\n    return pick(2)\n\ndef pick_lit_right() -> Int:\n    ensures result == 2\n    return pick(2)\n\ndef pick_param_wrong(x: Int) -> Int:\n    ensures result == 1\n    return pick(x)\n\ndef pick_requires(x: Int) -> Int:\n    requires x == 1\n    ensures result == 1\n    return pick(x)\n\ndef main():\n    return\n",
+        );
+        for function in ["pick_lit_right", "pick_requires"] {
+            assert_eq!(
+                clause(&report, function).verdict,
+                Verdict::Proved,
+                "{function} should prove"
+            );
+        }
+        for function in ["pick_lit_wrong", "pick_param_wrong"] {
+            assert_eq!(
+                clause(&report, function).verdict,
+                Verdict::Failed,
+                "{function} should fail"
+            );
+        }
+    }
+
+    #[test]
     fn models_reverse_operator_calls_through_summaries() {
         let report = report_for(
             "struct Wrap:\n    v: Int\n\ndef Wrap.op_radd(self: Wrap, left: Int) -> Int:\n    return self.v + left\n\ndef Wrap.op_rmul(self: Wrap, left: Int) -> Int:\n    if left > 0:\n        return self.v * left\n    return 0\n\ndef add_reverse(w: Wrap) -> Int:\n    ensures result == w.v + 1\n    return 1 + w\n\ndef literal_reverse() -> Int:\n    ensures result == 2\n    return 1 + Wrap(1)\n\ndef wrong_reverse(w: Wrap) -> Int:\n    ensures result == w.v + 2\n    return 1 + w\n\ndef branching_reverse(w: Wrap) -> Int:\n    ensures result >= 0\n    return 2 * w\n\ndef main():\n    return\n",
@@ -13072,6 +13358,7 @@ def main():
         let state = State {
             env: BTreeMap::new(),
             path: BF::Const(true),
+            summary_path: BF::Const(true),
             ok: true,
             unknown_causes: Vec::new(),
         };

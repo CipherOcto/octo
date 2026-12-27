@@ -1,0 +1,149 @@
+import prelude
+
+enum Maybe:
+    None
+    Some(Int)
+
+enum Named:
+    Empty
+    Named(Str)
+
+enum Flag:
+    Off
+    On(Bool)
+
+def pick_payload(m: Maybe) -> Int:
+    match m:
+        case Maybe.Some(v):
+            return v
+        case Maybe.None:
+            return 0
+
+def payload_lit() -> Int:
+    ensures result == 1
+    m = Maybe.Some(1)
+    return pick_payload(m)
+
+def payload_none() -> Int:
+    ensures result == 0
+    m = Maybe.None
+    return pick_payload(m)
+
+def pick_payload_cond(m: Maybe) -> Int:
+    match m:
+        case Maybe.Some(v):
+            if v == 1:
+                return 10
+            return 20
+        case Maybe.None:
+            return 30
+
+def payload_cond_lit() -> Int:
+    ensures result == 10
+    m = Maybe.Some(1)
+    return pick_payload_cond(m)
+
+def payload_cond_other() -> Int:
+    ensures result == 20
+    m = Maybe.Some(2)
+    return pick_payload_cond(m)
+
+def payload_cond_wrong() -> Int:
+    ensures result == 10
+    m = Maybe.Some(2)
+    return pick_payload_cond(m)
+
+def pick_named(n: Named) -> Int:
+    match n:
+        case Named.Named(s):
+            if s == "a":
+                return 1
+            return 2
+        case Named.Empty:
+            return 0
+
+def named_lit_probe() -> Int:
+    ensures result == 1
+    n = Named.Named("a")
+    return pick_named(n)
+
+def named_other_probe() -> Int:
+    ensures result == 2
+    n = Named.Named("b")
+    return pick_named(n)
+
+def pick_flag(f: Flag) -> Int:
+    match f:
+        case Flag.On(b):
+            if b:
+                return 1
+            return 2
+        case Flag.Off:
+            return 0
+
+def flag_true_probe() -> Int:
+    ensures result == 1
+    f = Flag.On(True)
+    return pick_flag(f)
+
+def flag_false_probe() -> Int:
+    ensures result == 2
+    f = Flag.On(False)
+    return pick_flag(f)
+
+def payload_opaque_wrong(m: Maybe) -> Int:
+    ensures result == 0
+    return pick_payload(m)
+
+def payload_wrong_lit() -> Int:
+    ensures result == 99
+    m = Maybe.Some(1)
+    return pick_payload(m)
+
+def bump_payload_cond(m: Maybe, x: mut ref Int):
+    match m:
+        case Maybe.Some(v):
+            if v == 1:
+                x = x + 1
+            else:
+                x = x + 2
+        case Maybe.None:
+            return
+
+def bump_payload_lit() -> Int:
+    ensures result == 1
+    y = 0
+    m = Maybe.Some(1)
+    bump_payload_cond(m, y)
+    return y
+
+def bump_payload_other() -> Int:
+    ensures result == 2
+    y = 0
+    m = Maybe.Some(5)
+    bump_payload_cond(m, y)
+    return y
+
+def bump_payload_wrong() -> Int:
+    ensures result == 3
+    y = 0
+    m = Maybe.Some(1)
+    bump_payload_cond(m, y)
+    return y
+
+def pick_nested_enum(w: (Maybe, Int)) -> Int:
+    match w.0:
+        case Maybe.Some(v):
+            if v == 1:
+                return 1
+            return 2
+        case Maybe.None:
+            return 3
+
+def nested_enum_lit() -> Int:
+    ensures result == 1
+    w = (Maybe.Some(1), 0)
+    return pick_nested_enum(w)
+
+def main():
+    return

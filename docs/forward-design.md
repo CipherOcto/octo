@@ -938,8 +938,10 @@ expression-statement effect evaluation (D180), nested place-chain
 index-read side-effect modeling (D181), constant-index writes on freshly
 modeled nested lists with read-back (D182), deeper constant-index writes
 through synthesized fresh-shape nested elements with taint conservatism
-(D183), and multi-key symbolic-list summary transfer with disjoint-key,
-duplicate-key, alias, and mixed-constant boundaries (D184).
+(D183), multi-key symbolic-list summary transfer with disjoint-key,
+duplicate-key, alias, and mixed-constant boundaries (D184), and linear
+equality path refinement for `±1`-coefficient variables with chained
+substitution (D185).
 Recorded gaps
 include aliasable/conflicting symbolic list keys, further symbolic-write
 composition, deeper paths, other variable/zero
@@ -1052,7 +1054,9 @@ is optional and cannot hide diagnostics. Every new fragment rule needs:
 - **S2 — path/place/index and divisor precision (D140/D141 slices).**
   Symbolic index/length constraints, deeper places, nonzero divisor proofs
   with branch fallback. D140 adds exact constant-multiple variable-divisor
-  identities and equality refinement into constants; D141 adds bounded
+  identities and equality refinement into constants; D185 generalizes
+  equality refinement to multi-variable linear equalities with a `±1`
+  variable coefficient and chained substitutions; D141 adds bounded
   symbolic list-index reads with non-trapping bounds, alias keys, and
   tainted-counterexample fallback; D142 adds exact symbolic list-element
   writes for pristine/same-key cases with alias-havoc fallback; D173 tracks

@@ -8719,3 +8719,49 @@ Solution implemented in the driver/compiler:
   `git diff --check`, `snake-dev audit`, `snake-dev counts --check`,
   `snake-dev refresh --check`, `cargo test --workspace`, and
   `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).
+
+
+## D185 — Proof-lite linear equality path refinement — 2026-12-27 — accepted
+
+- **Slice scope:** Epic 9 S2 path/refinement precision continuation. Path
+  refinement previously handled only single-variable equalities that resolve
+  to an integer constant (D140), so equalities such as `b == a + 1` did not
+  rewrite environment symbols or path conditions. Proof-lite now refines one
+  `+1`/`-1`-coefficient variable of a multi-variable linear equality implied by
+  `requires`, an `if`/`else` branch, or an `assert` to the negated linear rest,
+  while preserving existing single-variable constant refinement (including
+  divisible non-unit coefficients). This lets local symbolic list writes
+  through related parameters be recognized as disjoint and lets callers pass
+  constant-offset parameter pairs to summarized `mut ref` callees. No CLI,
+  report-format, language, runtime, or codegen change.
+- **Semantics and soundness:** `collect_refinements` records
+  `(LinVar, Lin)` replacements, deriving a replacement only when the equality
+  difference has a `±1` coefficient variable and negating the remaining linear
+  expression; existing single-variable constant extraction is unchanged.
+  `substitute_sym`, `refine_state`, and initial `requires` refinement apply
+  sequential replacements through `Lin::substitute_lin_var` /
+  `bf_substitute_lin`, updating later pending replacements so chained
+  equalities eliminate variables without reintroducing them. Disjunctions,
+  non-unit multi-variable coefficients, and non-equality conditions remain
+  unrefined. Runtime probes confirmed `xs[a]`/`xs[b]` writes with `b == a + 1`
+  produce values 5/6 and sum 11; proof proves local/caller/branch/chained
+  cases, reports `failed` for wrong arithmetic expectations, and keeps an
+  unrelated `a + 1` read unknown.
+- **Implementation:** `crates/compiler/src/prove.rs` generalizes
+  `collect_refinements`/`refine_state`/`substitute_sym`, adds linear
+  substitution helpers, removes obsolete constant-only helpers, adds unit
+  test `refines_linear_path_equalities`, and adds prove fixture
+  `linear_equality_refinement` (6 proved, 1 failed, 1 unknown). Derived
+  counts: 186 compiler unit tests, 166 UI cases, 52 run cases, 66 oracle
+  cases, 38 trace cases, 180 prove cases, 32 wasm C exports.
+- **Canonical docs:** `docs/design.md` records linear equality path
+  refinement; `docs/forward-design.md` updates Epic 9 current state and S2
+  staging; `docs/plan.md` adds the D185 milestone row and range;
+  `docs/handover.md` updates current state, suite version, proof-lite
+  pitfalls, next-slice wording, and counts block; `AGENTS.md` records the
+  invariant/status; `README.md` updates the decision range;
+  `crates/devtool/tests/devtool.rs` updates count expectations.
+- **Verification (measured 2026-12-27):** `cargo fmt --all -- --check`,
+  `git diff --check`, `snake-dev audit`, `snake-dev counts --check`,
+  `snake-dev refresh --check`, `cargo test --workspace`, and
+  `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).

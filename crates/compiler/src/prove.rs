@@ -573,10 +573,11 @@ impl Lin {
         }
     }
 
-    fn substitute_var(&self, var: LinVar, value: i128) -> Option<Self> {
+    fn substitute_lin_var(&self, var: LinVar, replacement: &Lin) -> Option<Self> {
         let mut out = self.clone();
         if let Some(coef) = out.coeffs.remove(&var) {
-            out.constant = out.constant.checked_add(coef.checked_mul(value)?)?;
+            let scaled = replacement.scale(coef)?;
+            out = out.add(&scaled)?;
         }
         Some(out)
     }
@@ -646,23 +647,23 @@ fn bf_le(lin: Lin) -> BF {
     }
 }
 
-fn bf_substitute_var(value: &BF, var: LinVar, constant: i128) -> Option<BF> {
+fn bf_substitute_lin(value: &BF, var: LinVar, replacement: &Lin) -> Option<BF> {
     Some(match value {
         BF::Const(_) | BF::Var(_) => value.clone(),
-        BF::Le(lin) => bf_le(lin.substitute_var(var, constant)?),
+        BF::Le(lin) => bf_le(lin.substitute_lin_var(var, replacement)?),
         BF::And(values) => bf_and(
             values
                 .iter()
-                .map(|item| bf_substitute_var(item, var, constant))
+                .map(|item| bf_substitute_lin(item, var, replacement))
                 .collect::<Option<Vec<_>>>()?,
         ),
         BF::Or(values) => bf_or(
             values
                 .iter()
-                .map(|item| bf_substitute_var(item, var, constant))
+                .map(|item| bf_substitute_lin(item, var, replacement))
                 .collect::<Option<Vec<_>>>()?,
         ),
-        BF::Not(inner) => bf_not(bf_substitute_var(inner, var, constant)?),
+        BF::Not(inner) => bf_not(bf_substitute_lin(inner, var, replacement)?),
     })
 }
 
@@ -4339,15 +4340,17 @@ fn eval_linear_int(expr: &Expr, env: &BTreeMap<u32, Sym>) -> Option<Lin> {
     }
 }
 
-/// Collect `variable == constant` facts implied when `expr` has truth value
-/// `truth` on the current path (D140). Only single-variable linear equalities
-/// with an exactly divisible constant are used; every reported fact is a
-/// logical consequence of the branch condition, so substitution is sound.
+/// Collect linear equality facts implied when `expr` has truth value
+/// `truth` on the current path (D140/D185). A single-variable equality with an
+/// exactly divisible constant is reported as before; a multi-variable equality
+/// refines one variable whose coefficient is `+1` or `-1` to the negated rest
+/// of the linear expression. Every reported fact is a logical consequence of
+/// the branch condition, so substitution into the environment is sound.
 fn collect_refinements(
     expr: &Expr,
     truth: bool,
     env: &BTreeMap<u32, Sym>,
-    out: &mut Vec<(LinVar, i128)>,
+    out: &mut Vec<(LinVar, Lin)>,
 ) {
     match &expr.kind {
         ExprKind::Unary {
@@ -4372,19 +4375,35 @@ fn collect_refinements(
                 let Some(diff) = left.sub(&right) else {
                     return;
                 };
-                if diff.coeffs.len() != 1 {
+                if diff.coeffs.len() == 1 {
+                    let (&var, &coef) = diff.coeffs.iter().next().expect("one coefficient");
+                    if coef == 0 {
+                        return;
+                    }
+                    let Some(neg_const) = diff.constant.checked_neg() else {
+                        return;
+                    };
+                    if neg_const % coef == 0 {
+                        out.push((var, Lin::constant(neg_const / coef)));
+                    }
                     return;
                 }
-                let (&var, &coef) = diff.coeffs.iter().next().expect("one coefficient");
-                if coef == 0 {
+                if diff.coeffs.len() < 2 {
                     return;
                 }
-                let Some(neg_const) = diff.constant.checked_neg() else {
+                let Some((&var, &coef)) = diff
+                    .coeffs
+                    .iter()
+                    .find(|&(_, &coef)| coef == 1 || coef == -1)
+                else {
                     return;
                 };
-                if neg_const % coef == 0 {
-                    out.push((var, neg_const / coef));
-                }
+                let mut rest = diff;
+                rest.coeffs.remove(&var);
+                let Some(replacement) = (if coef == 1 { rest.neg() } else { Some(rest) }) else {
+                    return;
+                };
+                out.push((var, replacement));
             }
             BinOp::And if truth => {
                 collect_refinements(lhs, true, env, out);
@@ -4400,17 +4419,17 @@ fn collect_refinements(
     }
 }
 
-fn substitute_sym(sym: &Sym, var: LinVar, replacement: i128) -> Option<Sym> {
+fn substitute_sym(sym: &Sym, var: LinVar, replacement: &Lin) -> Option<Sym> {
     Some(match sym {
-        Sym::Int(lin) => Sym::Int(lin.substitute_var(var, replacement)?),
-        Sym::Bool(bf) => Sym::Bool(bf_substitute_var(bf, var, replacement)?),
+        Sym::Int(lin) => Sym::Int(lin.substitute_lin_var(var, replacement)?),
+        Sym::Bool(bf) => Sym::Bool(bf_substitute_lin(bf, var, replacement)?),
         Sym::Str(value) => Sym::Str(StrVal {
-            len: value.len.substitute_var(var, replacement)?,
+            len: value.len.substitute_lin_var(var, replacement)?,
             content: value.content.clone(),
             origin: value.origin.clone(),
         }),
         Sym::List(list) => Sym::List(ListVal {
-            len: list.len.substitute_var(var, replacement)?,
+            len: list.len.substitute_lin_var(var, replacement)?,
             items: match &list.items {
                 Some(items) => Some(
                     items
@@ -4432,7 +4451,7 @@ fn substitute_sym(sym: &Sym, var: LinVar, replacement: i128) -> Option<Sym> {
             symbolic_writes: {
                 let mut out = BTreeMap::new();
                 for (key, sym) in &list.symbolic_writes {
-                    let key = key.substitute_var(var, replacement)?;
+                    let key = key.substitute_lin_var(var, replacement)?;
                     let sym = substitute_sym(sym, var, replacement)?;
                     if out.insert(key, sym).is_some() {
                         return None;
@@ -4456,7 +4475,7 @@ fn substitute_sym(sym: &Sym, var: LinVar, replacement: i128) -> Option<Sym> {
         Sym::Enum(value) => Sym::Enum(EnumVal {
             variant: value.variant,
             disc: match &value.disc {
-                Some(disc) => Some(disc.substitute_var(var, replacement)?),
+                Some(disc) => Some(disc.substitute_lin_var(var, replacement)?),
                 None => None,
             },
             fields: value
@@ -4472,15 +4491,22 @@ fn substitute_sym(sym: &Sym, var: LinVar, replacement: i128) -> Option<Sym> {
     })
 }
 
-fn refine_state(state: &mut State, refinements: &[(LinVar, i128)]) {
-    for &(var, value) in refinements {
+fn refine_state(state: &mut State, refinements: &[(LinVar, Lin)]) {
+    let mut pending = refinements.to_vec();
+    for index in 0..pending.len() {
+        let (var, replacement) = pending[index].clone();
         for sym in state.env.values_mut() {
-            if let Some(updated) = substitute_sym(sym, var, value) {
+            if let Some(updated) = substitute_sym(sym, var, &replacement) {
                 *sym = updated;
             }
         }
-        if let Some(path) = bf_substitute_var(&state.path, var, value) {
+        if let Some(path) = bf_substitute_lin(&state.path, var, &replacement) {
             state.path = path;
+        }
+        for later in pending[index + 1..].iter_mut() {
+            if let Some(updated) = later.1.substitute_lin_var(var, &replacement) {
+                later.1 = updated;
+            }
         }
     }
 }
@@ -6367,10 +6393,17 @@ fn analyze_function<'a>(
     }
     ctx.requires_assumptions = assumptions.clone();
     if !poisoned_requires {
-        for var in initial_env.values_mut() {
-            for &(id, value) in &initial_refinements {
-                if let Some(updated) = substitute_sym(var, id, value) {
-                    *var = updated;
+        let mut pending = initial_refinements;
+        for index in 0..pending.len() {
+            let (var, replacement) = pending[index].clone();
+            for sym in initial_env.values_mut() {
+                if let Some(updated) = substitute_sym(sym, var, &replacement) {
+                    *sym = updated;
+                }
+            }
+            for later in pending[index + 1..].iter_mut() {
+                if let Some(updated) = later.1.substitute_lin_var(var, &replacement) {
+                    later.1 = updated;
                 }
             }
         }
@@ -7775,6 +7808,27 @@ mod tests {
             unknown.provenance.unknown_causes,
             vec![UnknownCause::OutOfFragment]
         );
+    }
+
+    #[test]
+    fn refines_linear_path_equalities() {
+        let report = report_for(
+            "def set_two_keys(xs: mut ref List[Int], a: Int, b: Int) -> Int:\n    requires a >= 0 and b == a + 1 and a < len(xs) and b < len(xs)\n    xs[a] = 5\n    xs[b] = 6\n    return 0\n\ndef caller_param_pair(xs: List[Int], i: Int) -> Int:\n    requires i >= 0 and i + 1 < len(xs)\n    ensures xs[i] == 5 and xs[i + 1] == 6\n    set_two_keys(xs, i, i + 1)\n    return 0\n\ndef local_pair(xs: List[Int], a: Int, b: Int) -> Int:\n    requires a >= 0 and b == a + 1 and b < len(xs)\n    ensures result == 11\n    xs[a] = 5\n    xs[b] = 6\n    return xs[a] + xs[b]\n\ndef chained_eq(x: Int, y: Int, z: Int) -> Int:\n    requires x == y + 1 and y == z + 1\n    ensures result == 2\n    return x - z\n\ndef offset_first_minus(x: Int, y: Int) -> Int:\n    requires x + 1 == y\n    ensures x == y - 1\n    return 0\n\ndef offset_failed(x: Int, y: Int) -> Int:\n    requires x == y + 1\n    ensures result == 2\n    return x - y\n\ndef offset_wrong(xs: List[Int], a: Int, b: Int) -> Int:\n    requires a >= 0 and b == a + 2 and a + 1 < len(xs)\n    ensures result == 5\n    xs[a] = 5\n    xs[b] = 6\n    return xs[a + 1]\n\ndef main():\n    return\n",
+        );
+        for function in [
+            "caller_param_pair",
+            "local_pair",
+            "chained_eq",
+            "offset_first_minus",
+        ] {
+            assert_eq!(
+                clause(&report, function).verdict,
+                Verdict::Proved,
+                "{function} should prove"
+            );
+        }
+        assert_eq!(clause(&report, "offset_failed").verdict, Verdict::Failed);
+        assert_eq!(clause(&report, "offset_wrong").verdict, Verdict::Unknown);
     }
 
     #[test]

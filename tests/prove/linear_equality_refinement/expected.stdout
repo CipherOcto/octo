@@ -1,0 +1,9 @@
+caller_param_pair: ensures `xs[i] == 5 and xs[i + 1] == 6`: proved
+local_pair: ensures `result == 11`: proved
+branch_offsets: ensures `result == 6`: proved
+chained_eq: ensures `result == 2`: proved
+offset_first_minus: ensures `x == y - 1`: proved
+offset_distinct: ensures `result == 6`: proved
+offset_failed: ensures `result == 2`: failed
+offset_wrong: ensures `result == 5`: unknown
+summary: 6 proved, 1 failed, 1 unknown

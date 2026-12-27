@@ -1,0 +1,59 @@
+def set_two_keys(xs: mut ref List[Int], a: Int, b: Int) -> Int:
+    requires a >= 0 and b == a + 1 and a < len(xs) and b < len(xs)
+    xs[a] = 5
+    xs[b] = 6
+    return 0
+
+def caller_param_pair(xs: List[Int], i: Int) -> Int:
+    requires i >= 0 and i + 1 < len(xs)
+    ensures xs[i] == 5 and xs[i + 1] == 6
+    set_two_keys(xs, i, i + 1)
+    return 0
+
+def local_pair(xs: List[Int], a: Int, b: Int) -> Int:
+    requires a >= 0 and b == a + 1 and b < len(xs)
+    ensures result == 11
+    xs[a] = 5
+    xs[b] = 6
+    return xs[a] + xs[b]
+
+def branch_offsets(xs: List[Int], a: Int, b: Int) -> Int:
+    requires a >= 0 and a + 1 < len(xs)
+    ensures result == 6
+    if b == a + 1:
+        xs[a] = 5
+        xs[b] = 6
+        return xs[b]
+    return 6
+
+def chained_eq(x: Int, y: Int, z: Int) -> Int:
+    requires x == y + 1 and y == z + 1
+    ensures result == 2
+    return x - z
+
+def offset_first_minus(x: Int, y: Int) -> Int:
+    requires x + 1 == y
+    ensures x == y - 1
+    return 0
+
+def offset_distinct(xs: List[Int], a: Int, b: Int) -> Int:
+    requires a >= 0 and b == a + 2 and b < len(xs)
+    ensures result == 6
+    xs[a] = 5
+    xs[b] = 6
+    return xs[b]
+
+def offset_failed(x: Int, y: Int) -> Int:
+    requires x == y + 1
+    ensures result == 2
+    return x - y
+
+def offset_wrong(xs: List[Int], a: Int, b: Int) -> Int:
+    requires a >= 0 and b == a + 2 and a + 1 < len(xs)
+    ensures result == 5
+    xs[a] = 5
+    xs[b] = 6
+    return xs[a + 1]
+
+def main():
+    return

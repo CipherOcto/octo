@@ -790,16 +790,18 @@ def main():
   dividend `x` when the context proves the divisor sign and `|x| < |d|`
   (D201). When the context proves `d != 0` and the dividend sign but not the
   divisor sign, remainder `%` still adds the dividend-sign bounds and
-  `|r| <= |x|` while unknown-sign quotient stays out of fragment (D202). A
-  dividend proven zero by context bounds returns exact `0` for `/` and `%`
-  whenever the divisor is context-proven nonzero, even with unknown divisor
-  sign (D203). When the divisor sign and dividend sign are both context-proven,
+  `|r| <= |x|` (D202), and quotient `/` gains magnitude bounds `|q| <= |x|`
+  (conditioned on the dividend sign when it is unknown) without inferring a
+  divisor sign or the quotient/remainder identity (D244). A dividend proven
+  zero by context bounds returns exact `0` for `/` and `%` whenever the
+  divisor is context-proven nonzero, even with unknown divisor sign (D203).
+  When the divisor sign and dividend sign are both context-proven,
   variable-divisor `/` and `%` share quotient/remainder symbols linked by the
   exact truncating identity `q * d + r == x` through the canonical nonlinear
   product monomial; when only the divisor sign is proven, conditional quotient
   and remainder sign/magnitude bounds and the same shared identity still
-  model both signs of the dividend while keeping unknown-sign divisors out of
-  fragment (D223/D224/D225).
+  model both signs of the dividend while keeping the exact shared identity out
+  of fragment for unknown-sign divisors (D223/D224/D225/D244).
   Unmapped
   callee-internal leaf values
   in nested struct/list summary templates (such as unmodified sibling fields)
@@ -1043,10 +1045,10 @@ def main():
   symbolic writes/reads onto literal callers or conflicting keys,
   initial-element-dependent writes from unmapped bases, out-of-range literal
   element paths, unmapped string-origin effects, branching/unknown effects
-  beyond the D168 tainted-havoc fallback and D234/D235/D236/D237/D238/D239/D240/D241/D242/D243 parameter-derived
+  beyond the D168 tainted-havoc fallback and D234/D235/D236/D237/D238/D239/D240/D241/D242/D243/D244 parameter-derived
   cases, and unmodeled return shapes or call
   arguments stay out of fragment
-  (D148/D149/D150/D151/D152/D153/D154/D155/D156/D157/D158/D159/D160/D161/D162/D163/D164/D165/D166/D167/D168/D169/D170/D171/D172/D173/D174/D175/D176/D177/D178/D179/D180/D181/D182/D183/D184/D185/D186/D187/D188/D189/D190/D191/D192/D193/D233/D234/D235/D236/D237/D238/D239/D240/D241/D242/D243). Functions with unmodeled return shapes, unmodeled call arguments,
+  (D148/D149/D150/D151/D152/D153/D154/D155/D156/D157/D158/D159/D160/D161/D162/D163/D164/D165/D166/D167/D168/D169/D170/D171/D172/D173/D174/D175/D176/D177/D178/D179/D180/D181/D182/D183/D184/D185/D186/D187/D188/D189/D190/D191/D192/D193/D233/D234/D235/D236/D237/D238/D239/D240/D241/D242/D243/D244). Functions with unmodeled return shapes, unmodeled call arguments,
   recursive/cyclic summary dependencies, and out-of-fragment calls stay out of
   fragment. Loops without invariants, unmodeled calls,
   unknown-sign nonlinear multiplication beyond D200/D222 sign, lower-bound, and canonical monomial identities,

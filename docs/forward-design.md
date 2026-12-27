@@ -1235,7 +1235,9 @@ is optional and cannot hide diagnostics. Every new fragment rule needs:
   quotient bounds to unknown-sign dividends when the divisor sign is proven,
   keeping the product tainted conservatively; D225 adds conditional remainder
   sign/magnitude bounds for unknown-sign dividends when the divisor sign is
-  proven; D226 selects scalar `Int`/`Bool` literal-list elements for symbolic
+  proven; D244 adds quotient magnitude bounds `|q| <= |x|` (conditional on the
+  dividend sign when unknown) for context-proven nonzero divisors with unknown
+  sign while keeping the exact shared product identity out of fragment; D226 selects scalar `Int`/`Bool` literal-list elements for symbolic
   indices through conditional equality equations and non-trapping bounds, and
   D227 extends exact recursive conditional selection to tuple/struct elements
   built from those scalars, and D228 extends it to known-variant enum/Option/
@@ -1325,7 +1327,9 @@ is optional and cannot hide diagnostics. Every new fragment rule needs:
   summary conditions on an unrefined path so equality branch guards cannot be
   simplified away. D240 extends payload mapping through already-mapped enum
   symbols for struct fields, literal list elements, and tuple elements,
-  keeping symbolic-index list matches `unknown`. D242 adds ragged nested
+  keeping symbolic-index list matches `unknown`. D244 adds unknown-sign
+  nonzero divisor quotient magnitude bounds while keeping the exact shared
+  quotient/remainder identity conservative. D242 adds ragged nested
   literal-list symbolic-index reads through widest-alternative union results
   with conditional length and slot equations while conflicting shapes and
   shape-changing ragged writes stay `unknown`. D243 allows opaque-enum
@@ -1496,7 +1500,9 @@ is optional and cannot hide diagnostics. Every new fragment rule needs:
   to unknown-sign dividends when the divisor sign is proven, with the product
   kept conservatively tainted; D225 adds conditional remainder sign and
   magnitude bounds (`x >= 0 => 0 <= r <= x`, `x <= 0 => x <= r <= 0`) for
-  unknown-sign dividends with a proven divisor sign.
+  unknown-sign dividends with a proven divisor sign; D244 adds quotient
+  magnitude bounds for context-proven nonzero divisors with unknown sign
+  without asserting the shared quotient/remainder product identity.
   Loop-invariant and
   interface-backed/effectful summaries remain open. Exit: summary assumption fixtures,
   cyclic/unknown fallbacks, invariant base/step fixtures, docs updated,

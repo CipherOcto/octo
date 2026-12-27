@@ -81,7 +81,8 @@ propagation (D193), and compatible constant and symbolic list-write composition
 transfer (D196), caller-context summary writes (D197), expression-call
 context propagation (D198), variable-divisor sign bounds (D199), nonlinear
 multiplication sign bounds (D200), small-dividend division/remainder
-identities (D201), nonzero-divisor remainder bounds (D202), zero-dividend
+identities (D201), nonzero-divisor remainder bounds (D202), unknown-sign
+nonzero-divisor quotient magnitude bounds (D244), zero-dividend
 division/remainder identities (D203), structural tuple types/literals with numeric field places
 (D204), the Octo 🐙 rebrand (`octo` CLI/tooling, `.octo` sources,
 `octo_*` runtime/IR symbols, and `octo.toml` manifests, D205), and
@@ -128,7 +129,7 @@ source(s) + imports/prelude (+ extern "C" declarations / export "C" defs)
 typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
 ```
 
-Measured on the current host (2026-12-27, current D243 suite):
+Measured on the current host (2026-12-27, current D244 suite):
 `cargo test --workspace` passes, `cargo fmt --all -- --check` is clean,
 `octo-dev audit`, `counts --check`, and `refresh --check` are clean, and the
 Clang matrix is green on Clang 19.1.7, 20.1.8, and 23.1.9 (see
@@ -148,12 +149,12 @@ the block by hand. `octo-dev audit` fails when it is stale.
 <!-- octo-dev counts begin -->
 | fact | count |
 |---|---|
-| compiler unit tests | 248 |
+| compiler unit tests | 249 |
 | UI cases | 183 |
 | run cases | 59 |
 | oracle cases | 73 |
 | trace cases | 41 |
-| prove cases | 227 |
+| prove cases | 228 |
 | wasm C exports | 32 |
 <!-- octo-dev counts end -->
 
@@ -522,8 +523,11 @@ are recorded in `docs/benchmarks.md`; matrix details are in
   when the proof context proves the divisor sign and `|x| < |d|`, while
   other variable-divisor results keep the D199 bounds model. D202 also models
   `%` with unknown divisor sign when the context proves `d != 0` and the
-  dividend sign, adding only dividend-sign bounds and `|r| <= |x|`; do not
-  model unknown-sign quotient or divisors without nonzero evidence. D203
+  dividend sign, adding dividend-sign bounds and `|r| <= |x|` (D202); D244 adds
+  quotient magnitude bounds `|q| <= |x|` (conditioned on the dividend sign
+  when unknown) for context-proven nonzero divisors with unknown sign without
+  inferring a divisor sign or the exact quotient/remainder product identity;
+  do not model divisors without nonzero evidence. D203
   returns exact `0` for `/`/`%` when the context proves both dividend bounds
   (`x <= 0 and x >= 0`) and a nonzero divisor, regardless of divisor sign.
   D223 links variable-divisor quotient and remainder symbols with the exact
@@ -619,7 +623,9 @@ are recorded in `docs/benchmarks.md`; matrix details are in
   by building widest-alternative union list results with a fresh length
   variable and conditional length/slot equations; conflicting shapes,
   shape-changing ragged writes, nested-list enum writes, and ragged
-  out-of-bounds writes stay `unknown`. D243 allows opaque-enum conditional
+  out-of-bounds writes stay `unknown`. D244 adds quotient magnitude bounds for
+  context-proven nonzero variable divisors with unknown sign while keeping the
+  exact shared quotient/remainder product identity out of fragment. D243 allows opaque-enum conditional
   equality without cached payload entries to relate discriminants while
   skipping payload transfer, enabling nested selections over payload-free
   variants and strengthening D233/D234 summary case instantiation; payload
@@ -957,7 +963,9 @@ identity `q * d + r == x` when divisor and dividend signs are proven; D224
 extends the shared relation and conditional quotient bounds to unknown-sign
 dividends with a proven divisor sign, keeping the product tainted
 conservatively; D225 adds conditional remainder sign and magnitude bounds for
-unknown-sign dividends with a proven divisor sign. Do not
+unknown-sign dividends with a proven divisor sign; D244 adds unknown-sign
+nonzero divisor quotient magnitude bounds while keeping the shared product
+identity out of fragment. Do not
 guess inconsistent effects, drop taint conservatism for arbitrary results, or
 bypass initial-field pairing/static-literal checks for unsupported aggregates.
 - **Imports:** per-file modules with direct `pub` imports (D109; no module
@@ -1197,14 +1205,14 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
 
 ## Immediate next slice
 
-D243 is the latest recorded slice (proof-lite payload-free opaque enum
-conditional discriminant relation); no further implementation slice is
-active. Choose the next slice from the forward roadmap in `docs/plan.md`,
-using the researched staging and acceptance criteria in
-`docs/forward-design.md` as design input (for example remaining proof-lite
-enum/discriminant or interface-backed summaries, CFG dataflow-consumer
-migration or closures in Epic 8, or another gated epic), record a new
-decision (D243+) covering syntax/semantics, tests,
+D244 is the latest recorded slice (proof-lite unknown-sign nonzero divisor
+quotient magnitude bounds); no further implementation slice is active. Choose
+the next slice from the forward roadmap in `docs/plan.md`, using the
+researched staging and acceptance criteria in `docs/forward-design.md` as
+design input (for example remaining proof-lite enum/discriminant or
+interface-backed summaries, CFG dataflow-consumer migration or closures in
+Epic 8, or another gated epic), record a new decision (D244+) covering
+syntax/semantics, tests,
 and measurements before implementation, then update the affected canonical
 documents and run the full gate. Keep deferred
 lists and per-decision rationale in `docs/plan.md` and `docs/decisions.md`; do

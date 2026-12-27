@@ -347,8 +347,9 @@ here.
 | Post-M4 | Proof-lite nested enum literal-list symbolic reads | D241 |
 | Post-M4 | Proof-lite ragged nested literal-list symbolic reads | D242 |
 | Post-M4 | Proof-lite payload-free opaque enum conditional discriminants | D243 |
+| Post-M4 | Proof-lite unknown-sign nonzero divisor quotient bounds | D244 |
 
-## Future goals — direction and roadmap (D106–D243)
+## Future goals — direction and roadmap (D106–D244)
 
 Current state and D106 guardrails are recorded in `docs/decisions.md` D106;
 the post-M4 direction review is D107; external surveys and LLVM backend
@@ -435,7 +436,8 @@ semantics, tests, and measurements.
      and conditional quotient bounds to unknown-sign dividends when the
      divisor sign is proven, with the product kept conservatively tainted;
      D225 adds conditional remainder sign/magnitude bounds for unknown-sign
-     dividends when the divisor sign is proven; D226 models symbolic-index
+     dividends when the divisor sign is proven; D244 adds quotient magnitude
+     bounds for context-proven nonzero divisors with unknown sign; D226 models symbolic-index
      reads on small scalar literal-backed lists through conditional element
      equalities and non-trapping bounds; D227 extends exact symbolic selection
      recursively to tuple/struct literal elements; D228 extends it to

@@ -6005,9 +6005,47 @@ fn eval_variable_divmod(
         return Some(Lin::constant(0));
     }
     if !divisor_positive && !divisor_negative {
-        // The divisor sign is unknown, but a nonzero divisor still gives the
-        // remainder the dividend's sign and magnitude bound |r| <= |x|.
-        if quotient || !divisor_nonzero || !(dividend_nonnegative || dividend_nonpositive) {
+        // The divisor sign is unknown, but a nonzero integer divisor satisfies
+        // |d| >= 1, so truncating division has |q| <= |x| and the remainder
+        // has the dividend's sign and magnitude |r| <= |x| (D244/D202).
+        if !divisor_nonzero {
+            return None;
+        }
+        if quotient {
+            let q = Lin::var(fresh.next_id());
+            if dividend_nonnegative {
+                // -x <= q <= x
+                bounds.push(bf_le(q.clone().add(&dividend)?.neg()?));
+                bounds.push(bf_le(q.clone().sub(&dividend)?));
+            } else if dividend_nonpositive {
+                // x <= q <= -x
+                bounds.push(bf_le(dividend.clone().sub(&q)?));
+                bounds.push(bf_le(q.clone().add(&dividend)?));
+            } else {
+                let x_nonpos = bf_le(dividend.clone());
+                let x_nonneg = bf_le(dividend.neg()?);
+                // x >= 0 => -x <= q <= x.
+                bounds.push(bf_or(vec![
+                    bf_not(x_nonneg.clone()),
+                    bf_le(q.clone().add(&dividend)?.neg()?),
+                ]));
+                bounds.push(bf_or(vec![
+                    bf_not(x_nonneg),
+                    bf_le(q.clone().sub(&dividend)?),
+                ]));
+                // x <= 0 => x <= q <= -x.
+                bounds.push(bf_or(vec![
+                    bf_not(x_nonpos.clone()),
+                    bf_le(dividend.clone().sub(&q)?),
+                ]));
+                bounds.push(bf_or(vec![
+                    bf_not(x_nonpos),
+                    bf_le(q.clone().add(&dividend)?),
+                ]));
+            }
+            return Some(q);
+        }
+        if !(dividend_nonnegative || dividend_nonpositive) {
             return None;
         }
         let r = Lin::var(fresh.next_id());
@@ -11020,16 +11058,45 @@ mod tests {
             clause(&report, "mod_nonzero_wrong").verdict,
             Verdict::Failed
         );
-        for function in ["div_nonzero_unknown_sign", "mod_unknown_divisor_nonzero"] {
-            let unknown = clause(&report, function);
+        assert_eq!(
+            clause(&report, "div_nonzero_unknown_sign").verdict,
+            Verdict::Failed,
+            "unknown-sign divisor can make a nonneg quotient negative"
+        );
+        let unknown = clause(&report, "mod_unknown_divisor_nonzero");
+        assert_eq!(
+            unknown.verdict,
+            Verdict::Unknown,
+            "zero divisor stays unknown"
+        );
+        assert_eq!(
+            unknown.provenance.unknown_causes,
+            vec![UnknownCause::OutOfFragment]
+        );
+    }
+
+    #[test]
+    fn models_unknown_sign_divisor_quotient_bounds() {
+        let report = report_for(
+            "import prelude\n\ndef q_mag_nonneg(x: Int, d: Int) -> Int:\n    requires x >= 0 and d != 0\n    ensures result >= 0 - x and result <= x\n    return x / d\n\ndef q_mag_nonpos(x: Int, d: Int) -> Int:\n    requires x <= 0 and d != 0\n    ensures result >= x and result <= 0 - x\n    return x / d\n\ndef q_mag_small(x: Int, d: Int) -> Int:\n    requires x >= 0 and x <= 5 and d != 0\n    ensures result >= 0 - 5 and result <= 5\n    return x / d\n\ndef q_mag_unknown_dividend(x: Int, d: Int) -> Int:\n    requires d != 0\n    ensures x >= 0 and result >= 0 - x and result <= x or x <= 0 and result >= x and result <= 0 - x\n    return x / d\n\ndef q_mag_wrong_sign(x: Int, d: Int) -> Int:\n    requires x >= 0 and d != 0\n    ensures result >= 0\n    return x / d\n\ndef q_mag_wrong_upper(x: Int, d: Int) -> Int:\n    requires x >= 0 and d != 0\n    ensures result <= x - 1\n    return x / d\n\ndef main():\n    return\n",
+        );
+        for function in [
+            "q_mag_nonneg",
+            "q_mag_nonpos",
+            "q_mag_small",
+            "q_mag_unknown_dividend",
+        ] {
             assert_eq!(
-                unknown.verdict,
-                Verdict::Unknown,
-                "{function} should be unknown"
+                clause(&report, function).verdict,
+                Verdict::Proved,
+                "{function} should prove"
             );
+        }
+        for function in ["q_mag_wrong_sign", "q_mag_wrong_upper"] {
             assert_eq!(
-                unknown.provenance.unknown_causes,
-                vec![UnknownCause::OutOfFragment]
+                clause(&report, function).verdict,
+                Verdict::Failed,
+                "{function} should fail"
             );
         }
     }

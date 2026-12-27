@@ -11369,3 +11369,43 @@ Solution implemented in the driver/compiler:
   `git diff --check`, `octo-dev audit`, `octo-dev counts --check`,
   `octo-dev refresh --check`, `cargo test --workspace`, and
   `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).
+
+## D244 — Proof-lite unknown-sign nonzero divisor quotient bounds — 2026-12-27 — accepted
+
+- **Slice scope:** Epic 9 S2 continuation following D243. Variable-divisor
+  quotient `/` now models sound magnitude bounds when the proof context proves
+  the divisor is nonzero but does not prove its sign: with `x >= 0`, `-x <= q
+  <= x`; with `x <= 0`, `x <= q <= -x`; with unknown dividend sign, the
+  corresponding bounds are conditional on `x >= 0` / `x <= 0`. No divisor sign,
+  quotient sign, or exact `q * d + r == x` product identity is inferred, and
+  divisors without context-proven nonzero evidence remain out of fragment. No
+  CLI, report-format, language, runtime, or codegen change.
+- **Semantics and soundness:** for integer `d != 0`, `|d| >= 1`, and truncating
+  toward zero gives `|trunc(x / d)| <= |x|`, so the magnitude bounds hold for
+  every nonzero divisor regardless of its sign. Unknown-sign divisors still
+  keep the D202 remainder behavior unchanged; sharing quotient/remainder
+  symbols and the exact product identity stay gated on a proven divisor sign.
+- **Implementation:** `crates/compiler/src/prove.rs` extends the unknown-sign
+  branch of `eval_variable_divmod` to return a bounded quotient symbol when
+  `divisor_nonzero` is context-proven, leaving the remainder branch unchanged.
+- **Tests:** new compiler unit test
+  `models_unknown_sign_divisor_quotient_bounds`; new prove fixture
+  `unknown_sign_divisor_quotient` (4 proved, 2 failed) covering nonnegative,
+  nonpositive, small-range, and unknown-dividend-sign conditional bounds plus
+  genuine wrong-sign/wrong-upper failures. Updated stronger expectations in
+  prove fixture `nonzero_divisor_remainder` (`div_nonzero_unknown_sign` now
+  failed because an unknown-sign divisor can make a nonnegative-dividend
+  quotient negative) and unit test `models_nonzero_divisor_remainder_bounds`.
+  Derived counts: 249 compiler unit tests, 183 UI cases, 59 run cases, 73
+  oracle cases, 41 trace cases, 228 prove cases, 32 wasm C exports.
+- **Canonical docs:** `docs/design.md` records quotient magnitude bounds for
+  unknown-sign nonzero divisors (D244); `docs/forward-design.md` updates Epic 9
+  current state, S2/S4 staging, and recorded gaps; `docs/plan.md` adds the D244
+  milestone row and range; `docs/handover.md` updates current state, suite
+  version, proof-lite pitfalls, next-slice wording, and counts block;
+  `AGENTS.md` records the invariant/status; `README.md` updates the decision
+  range; `crates/devtool/tests/devtool.rs` updates count expectations.
+- **Verification (measured 2026-12-27):** `cargo fmt --all -- --check`,
+  `git diff --check`, `octo-dev audit`, `octo-dev counts --check`,
+  `octo-dev refresh --check`, `cargo test --workspace`, and
+  `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).

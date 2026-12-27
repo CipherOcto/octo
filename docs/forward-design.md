@@ -923,7 +923,10 @@ under tainted havoc bases and summary values derived from tainted arguments
 receiver evaluation order and receiver-first parameters (D170), and
 short-circuit forward/reverse boolean operator calls modeling decisive
 operands and contract-free, `mut ref`-free operator-method summaries while
-contract-bearing or effectful operator methods stay out of fragment (D171).
+contract-bearing or effectful operator methods stay out of fragment (D171),
+and loop preservation havoc covering locals mutated by summarized or
+unmodeled calls and operators with `mut ref` arguments in conditions,
+invariants, and bodies (D172).
 Recorded gaps
 include unmodeled symbolic list places/writes (including conflicting symbolic
 keys and constant-plus-symbolic composition), deeper paths, other variable/zero
@@ -998,7 +1001,9 @@ boundary.
 **Loop invariants.** Do not prove loop bodies without explicit invariants.
 When invariants exist, check base/entry and preservation/step obligations with
 the bounded fragment; a missing or out-of-fragment invariant yields `unknown`,
-never unchecked substitution. Bounded unrolling must be explicit and budgeted
+never unchecked substitution. Preservation havocs locals mutated through
+calls or operators with `mut ref` arguments as conservatively as direct
+assignments (D172), so a stale pre-loop value cannot prove an invariant. Bounded unrolling must be explicit and budgeted
 if ever added, and must not claim a general loop property.
 
 **Budgets, caching, and soundness discipline.** Use deterministic step/node/
@@ -1125,7 +1130,10 @@ is optional and cannot hide diagnostics. Every new fragment rule needs:
   models short-circuit forward/reverse boolean operator calls, returning
   decisive constant operands without the method call and summarizing
   contract-free, `mut ref`-free operator methods while rejecting contract or
-  effectful methods conservatively.
+  effectful methods conservatively; D172 expands loop-preservation havoc to
+  locals mutated by calls/operators with `mut ref` arguments in conditions,
+  invariants, and bodies, preventing stale pre-loop values from proving
+  invariants.
   Loop-invariant and
   interface-backed/effectful summaries remain open. Exit: summary assumption fixtures,
   cyclic/unknown fallbacks, invariant base/step fixtures, docs updated,

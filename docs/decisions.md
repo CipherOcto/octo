@@ -8137,3 +8137,53 @@ Solution implemented in the driver/compiler:
   `git diff --check`, `snake-dev audit`, `snake-dev counts --check`,
   `snake-dev refresh --check`, `cargo test --workspace`, and
   `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).
+
+
+## D172 — Proof-lite loop call-mutation havoc — 2026-12-27 — accepted
+
+- **Slice scope:** Soundness fix for proof-lite loop invariant preservation.
+  Loop preservation previously havoced only locals assigned directly in the
+  loop body; a local mutated only through a summarized or unmodeled call with
+  a `mut ref` argument (including method receivers, operator calls, or nested
+  expressions and loop conditions) kept its stale pre-loop value during
+  preservation checking. A loop such as `while i < n: inc(x); i = i + 1`
+  with `requires x == 0`, invariant `x <= 5`, and body `inc(x)` could prove an
+  invalid postcondition using the stale pre-loop `x`. Loop analysis now
+  conservatively havocs every local roots passed to `mut ref` parameters by
+  any call/operator expression in loop conditions, invariants, and bodies.
+  No CLI, report-format, language, runtime, or codegen change.
+- **Semantics and soundness:** `collect_mut_ref_sites` derives each HIR
+  function's `mut ref` parameter positions from `Function.locals` kinds and is
+  threaded into proof analysis. `collect_mutated_expr` recursively scans all
+  expression forms, mapping each `ExprKind::Call` user function, `ReverseCall`,
+  `ShortCircuitReverseCall`/`ShortCircuitForwardCall` receiver/operand, and
+  `OperatorCompoundPlace` target/value argument order to the callee's `mut ref`
+  parameter positions and adding the root locals of those arguments.
+  `collect_modified_stmts` scans every statement's embedded expressions
+  (assignments, places, swaps, parallel targets, returns, conditions,
+  matches, assertions, nested loops/matches) in addition to direct targets,
+  and loop invariant setup adds the current loop condition and invariants.
+  Missing/unmodeled function signatures are still covered because sites come
+  from HIR declarations rather than summary availability. Unaffected loop
+  proofs remain proved; counterexamples from call-mutated locals stay
+  `unknown` with `LoopInvariant`.
+- **Implementation:** `crates/compiler/src/prove.rs` adds
+  `Fresh::mut_ref_sites`, `collect_mut_ref_sites`, `collect_call_mutated_locals`,
+  `collect_mutated_expr`, extended `collect_modified_stmts`, and threads the
+  sites through `prove`, `strip_proved_checks`, `compute_function_summaries`,
+  and `analyze_function`. Adds unit test `havocs_loop_call_mutated_locals`
+  (direct call, method call, condition call, and unaffected invariant), adds
+  prove fixtures `loop_call_havoc_unknown` and `loop_call_havoc_proved`.
+  Derived counts: 173 compiler unit tests, 166 UI cases, 52 run cases, 66
+  oracle cases, 38 trace cases, 167 prove cases, 32 wasm C exports.
+- **Canonical docs:** `docs/design.md` records loop call-mutation havoc;
+  `docs/forward-design.md` updates Epic 9 current state and loop-invariant
+  guidance; `docs/plan.md` adds the D172 milestone row and range;
+  `docs/handover.md` updates current state, suite version, proof-lite
+  pitfalls, next-slice wording, and counts block; `AGENTS.md` records the
+  invariant/status; `README.md` updates the decision range;
+  `crates/devtool/tests/devtool.rs` updates count expectations.
+- **Verification (measured 2026-12-27):** `cargo fmt --all -- --check`,
+  `git diff --check`, `snake-dev audit`, `snake-dev counts --check`,
+  `snake-dev refresh --check`, `cargo test --workspace`, and
+  `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).

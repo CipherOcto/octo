@@ -1,0 +1,5 @@
+bad_call: ensures `result <= 5`: unknown
+bad_method: ensures `result <= 5`: unknown
+bad_cond: ensures `result <= 5`: unknown
+unaffected: ensures `result == n`: proved
+summary: 1 proved, 0 failed, 3 unknown

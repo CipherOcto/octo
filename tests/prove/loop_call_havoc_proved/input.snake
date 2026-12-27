@@ -1,0 +1,15 @@
+def inc(x: mut ref Int):
+    x = x + 1
+
+def count_with_side(x: Int, n: Int) -> Int:
+    requires n >= 0
+    ensures result == n
+    i = 0
+    while i < n:
+        invariant i >= 0 and i <= n
+        inc(x)
+        i = i + 1
+    return i
+
+def main():
+    return

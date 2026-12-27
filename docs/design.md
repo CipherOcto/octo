@@ -607,9 +607,12 @@ def main():
   from `if`/`return`. `while`,
   range-`for`, and `for ... in list` loops are analyzed only with explicit
   invariants (entry and preservation obligations, invariant assumed at loop
-  exit); range-`for` models once-evaluated bounds and the hidden iteration
-  counter (D051), and `for ... in list` models list lengths with an arbitrary
-  fresh `Int`/`Bool` element per iteration (D052). Pure list literals retain
+  exit); the preservation havoc includes every local mutated by direct
+  statements or by calls/operators with `mut ref` arguments in loop
+  conditions, invariants, and bodies (D172); range-`for` models
+  once-evaluated bounds and the hidden iteration counter (D051), and
+  `for ... in list` models list lengths with an arbitrary fresh `Int`/`Bool`
+  element per iteration (D052). Pure list literals retain
   modeled element symbols for constant-index reads (D057), and constant-index
   places update literal-backed lists (D058). Constant-index reads of
   parameter lists yield deterministic arbitrary element symbols (D061):
@@ -795,7 +798,7 @@ def main():
   element paths, unmapped string-origin effects, branching/unknown effects
   beyond the D168 tainted-havoc fallback, and unmodeled return shapes or call
   arguments stay out of fragment
-  (D148/D149/D150/D151/D152/D153/D154/D155/D156/D157/D158/D159/D160/D161/D162/D163/D164/D165/D166/D167/D168/D169/D170/D171). Functions with unmodeled return shapes, unmodeled call arguments,
+  (D148/D149/D150/D151/D152/D153/D154/D155/D156/D157/D158/D159/D160/D161/D162/D163/D164/D165/D166/D167/D168/D169/D170/D171/D172). Functions with unmodeled return shapes, unmodeled call arguments,
   recursive/cyclic summary dependencies, and out-of-fragment calls stay out of
   fragment. Loops without invariants, unmodeled calls,
   non-linear multiplication, other variable or zero `/`/`%` divisors

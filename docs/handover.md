@@ -58,8 +58,9 @@ derived struct-field path substitution (D161), literal-backed caller paths
 parameter/field value transfer (D166), pure return-expression templates
 (D167), conservative tainted-havoc fallback for unknown/uninstantiable
 `mut ref` effects (D168), path-backed havoc lists with tainted element reads
-(D169), reverse operator call summaries (D170), and short-circuit operator
-call summaries (D171).
+(D169), reverse operator call summaries (D170), short-circuit operator call
+summaries (D171), and loop call-mutation havoc for invariant preservation
+(D172).
 
 The canonical pipeline is:
 
@@ -73,7 +74,7 @@ source(s) + imports/prelude (+ extern "C" declarations / export "C" defs)
 typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
 ```
 
-Measured on the current host (2026-12-27, current D171 suite):
+Measured on the current host (2026-12-27, current D172 suite):
 `cargo test --workspace` passes, `cargo fmt --all -- --check` is clean,
 `snake-dev audit`, `counts --check`, and `refresh --check` are clean, and the
 Clang matrix is green on Clang 19.1.7, 20.1.8, and 23.1.9 (see
@@ -93,12 +94,12 @@ the block by hand. `snake-dev audit` fails when it is stale.
 <!-- snake-dev counts begin -->
 | fact | count |
 |---|---|
-| compiler unit tests | 172 |
+| compiler unit tests | 173 |
 | UI cases | 166 |
 | run cases | 52 |
 | oracle cases | 66 |
 | trace cases | 38 |
-| prove cases | 165 |
+| prove cases | 167 |
 | wasm C exports | 32 |
 <!-- snake-dev counts end -->
 
@@ -422,7 +423,10 @@ reverse boolean operator calls evaluate operands in source order, return a
 decisive constant Bool without calling the method (and without evaluating the
 reverse receiver), and otherwise summarize contract-free, `mut ref`-free
 operator methods by combining the Bool operand with the method result; methods
-with contracts or `mut ref` parameters stay out of fragment (D171). A counterexample
+with contracts or `mut ref` parameters stay out of fragment (D171). Loop
+preservation havocs every local mutated by direct statements or by
+calls/operators with `mut ref` arguments in loop conditions, invariants, and
+bodies so a stale pre-loop value cannot prove an invariant (D172). A counterexample
 depending on an arbitrary summary result or havoc is `unknown`, not `failed`;
 only validated exact return templates are untainted. Do not use unproved
 callee `ensures` as assumptions or bypass taint. D145 reuses
@@ -517,7 +521,9 @@ derived from tainted arguments; D170 models ordinary reverse operator calls
 through summaries in left-before-receiver order; D171 models short-circuit
 forward/reverse boolean operator calls for decisive operands and
 contract-free, `mut ref`-free summarized methods while rejecting contract or
-effectful methods. Do not
+effectful methods; D172 expands loop-preservation havoc to locals mutated
+through calls/operators with `mut ref` arguments in conditions, invariants,
+and bodies. Do not
 guess inconsistent effects, drop taint conservatism for arbitrary results, or
 bypass initial-field pairing/static-literal checks for unsupported aggregates.
 - **Imports:** per-file modules with direct `pub` imports (D109; no module
@@ -757,13 +763,13 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
 
 ## Immediate next slice
 
-D171 is the latest recorded slice; no further implementation slice is active.
+D172 is the latest recorded slice; no further implementation slice is active.
 Choose the next slice from the forward roadmap in `docs/plan.md`, using the
 researched staging and acceptance criteria in `docs/forward-design.md` as
 design input (for example remaining proof-lite enum/discriminant,
 loop-invariant, symbolic-list-write, or interface-backed summaries,
 tuples/destructuring in Epic 8 S3, or another gated epic), record a new
-decision (D171+) covering syntax/semantics,
+decision (D172+) covering syntax/semantics,
 tests, and measurements before implementation, then update the affected
 canonical documents and run the full gate. Keep deferred
 lists and per-decision rationale in `docs/plan.md` and `docs/decisions.md`; do

@@ -326,11 +326,12 @@ pub fn strip_proved_checks(hir: &Program, mir: &mut MirProgram) -> usize {
     let mut proved: Vec<(String, Span)> = Vec::new();
     let defs = hir.defs();
     let summaries = compute_function_summaries(hir);
+    let mut_ref_sites = collect_mut_ref_sites(hir);
     for function in &hir.functions {
         if function.ensures.is_empty() {
             continue;
         }
-        let analysis = analyze_function(function, defs, &summaries);
+        let analysis = analyze_function(function, defs, &summaries, &mut_ref_sites);
         for (clause, verdict) in function.ensures.iter().zip(analysis.ensures.iter()) {
             if *verdict == Verdict::Proved {
                 proved.push((function.name.clone(), clause.span));
@@ -365,11 +366,12 @@ pub fn prove(program: &Program) -> Report {
     let mut clauses = Vec::new();
     let defs = program.defs();
     let summaries = compute_function_summaries(program);
+    let mut_ref_sites = collect_mut_ref_sites(program);
     for function in &program.functions {
         if function.requires.is_empty() && function.ensures.is_empty() {
             continue;
         }
-        let analysis = analyze_function(function, defs, &summaries);
+        let analysis = analyze_function(function, defs, &summaries, &mut_ref_sites);
         for (index, clause) in function.ensures.iter().enumerate() {
             clauses.push(ClauseReport {
                 function: function.name.clone(),
@@ -1188,6 +1190,9 @@ struct Fresh {
     /// abstraction or unknown call effect; element reads under these bases
     /// taint their deterministic symbols (D168/D169).
     tainted_list_offsets: BTreeSet<u32>,
+    /// Positions of `mut ref` parameters per function id, used to conservatively
+    /// havoc caller locals mutated by calls in loop bodies/conditions (D172).
+    mut_ref_sites: BTreeMap<u32, Vec<usize>>,
 }
 
 impl Fresh {
@@ -1195,6 +1200,7 @@ impl Fresh {
         Self {
             next,
             opaque: BTreeMap::new(),
+            mut_ref_sites: BTreeMap::new(),
             origins: Vec::new(),
             concat_origins: Vec::new(),
             congruence: BTreeSet::new(),
@@ -1211,9 +1217,14 @@ impl Fresh {
         }
     }
 
-    fn with_summaries(next: u32, summaries: BTreeMap<u32, FunctionSummary>) -> Self {
+    fn with_summaries(
+        next: u32,
+        summaries: BTreeMap<u32, FunctionSummary>,
+        mut_ref_sites: BTreeMap<u32, Vec<usize>>,
+    ) -> Self {
         let mut fresh = Self::new(next);
         fresh.summaries = summaries;
+        fresh.mut_ref_sites = mut_ref_sites;
         fresh
     }
 
@@ -5255,7 +5266,10 @@ impl<'a> ExecCtx<'a> {
         }
 
         let mut modified = BTreeSet::new();
-        collect_modified_stmts(body, &mut modified);
+        collect_modified_stmts(body, &self.fresh.mut_ref_sites, &mut modified);
+        for invariant in invariants {
+            collect_mutated_expr(&invariant.expr, &self.fresh.mut_ref_sites, &mut modified);
+        }
         match cond {
             LoopCondition::ForRange { var, .. } => {
                 modified.insert(*var);
@@ -5264,7 +5278,9 @@ impl<'a> ExecCtx<'a> {
                 modified.insert(*var);
                 modified.insert(*index);
             }
-            LoopCondition::While(_) => {}
+            LoopCondition::While(expr) => {
+                collect_mutated_expr(expr, &self.fresh.mut_ref_sites, &mut modified);
+            }
         }
         let mut havoc_env = state.env.clone();
         for id in modified {
@@ -5493,21 +5509,154 @@ fn expr_has_no_user_call(expr: &Expr) -> bool {
     }
 }
 
-fn collect_modified_stmts(stmts: &[Stmt], out: &mut BTreeSet<u32>) {
+fn collect_mut_ref_sites(program: &Program) -> BTreeMap<u32, Vec<usize>> {
+    let mut sites = BTreeMap::new();
+    for (id, function) in program.functions.iter().enumerate() {
+        let positions: Vec<usize> = function
+            .params
+            .iter()
+            .enumerate()
+            .filter_map(|(index, &param)| {
+                function
+                    .locals
+                    .get(param as usize)
+                    .filter(|local| local.kind.is_mut_ref())
+                    .map(|_| index)
+            })
+            .collect();
+        if !positions.is_empty() {
+            sites.insert(id as u32, positions);
+        }
+    }
+    sites
+}
+
+fn collect_call_mutated_locals(
+    callee: FunctionId,
+    args: &[&Expr],
+    sites: &BTreeMap<u32, Vec<usize>>,
+    out: &mut BTreeSet<u32>,
+) {
+    if let Some(positions) = sites.get(&callee) {
+        for &position in positions {
+            if let Some(arg) = args.get(position)
+                && let Some(local) = arg.place_root_local()
+            {
+                out.insert(local);
+            }
+        }
+    }
+}
+
+fn collect_mutated_expr(expr: &Expr, sites: &BTreeMap<u32, Vec<usize>>, out: &mut BTreeSet<u32>) {
+    match &expr.kind {
+        ExprKind::Call { callee, args, .. } => {
+            if let Callee::Function(id) = callee {
+                let arg_refs: Vec<&Expr> = args.iter().collect();
+                collect_call_mutated_locals(*id, &arg_refs, sites, out);
+            }
+            for arg in args {
+                collect_mutated_expr(arg, sites, out);
+            }
+        }
+        ExprKind::ReverseCall {
+            callee,
+            receiver,
+            operand,
+            ..
+        }
+        | ExprKind::ShortCircuitReverseCall {
+            callee,
+            receiver,
+            operand,
+            ..
+        }
+        | ExprKind::ShortCircuitForwardCall {
+            callee,
+            receiver,
+            operand,
+            ..
+        } => {
+            collect_call_mutated_locals(
+                *callee,
+                &[receiver.as_ref(), operand.as_ref()],
+                sites,
+                out,
+            );
+            collect_mutated_expr(receiver, sites, out);
+            collect_mutated_expr(operand, sites, out);
+        }
+        ExprKind::Unary { expr, .. } | ExprKind::Clone { expr } => {
+            collect_mutated_expr(expr, sites, out);
+        }
+        ExprKind::Binary { lhs, rhs, .. } => {
+            collect_mutated_expr(lhs, sites, out);
+            collect_mutated_expr(rhs, sites, out);
+        }
+        ExprKind::Field { base, .. } => collect_mutated_expr(base, sites, out),
+        ExprKind::Index { base, index } => {
+            collect_mutated_expr(base, sites, out);
+            collect_mutated_expr(index, sites, out);
+        }
+        ExprKind::ListLit(items) => {
+            for item in items {
+                collect_mutated_expr(item, sites, out);
+            }
+        }
+        ExprKind::StructLit { fields, .. } | ExprKind::EnumLit { fields, .. } => {
+            for field in fields {
+                collect_mutated_expr(field, sites, out);
+            }
+        }
+        ExprKind::Int(_) | ExprKind::Bool(_) | ExprKind::Str(_) | ExprKind::Local(_) => {}
+    }
+}
+
+fn collect_modified_stmts(
+    stmts: &[Stmt],
+    sites: &BTreeMap<u32, Vec<usize>>,
+    out: &mut BTreeSet<u32>,
+) {
     for stmt in stmts {
         match stmt {
-            Stmt::Block { body, .. } | Stmt::While { body, .. } => {
-                collect_modified_stmts(body, out)
-            }
-            Stmt::Assign { local, .. } => {
+            Stmt::Block { body, .. } => collect_modified_stmts(body, sites, out),
+            Stmt::Assign { local, expr, .. } => {
                 out.insert(*local as u32);
+                collect_mutated_expr(expr, sites, out);
             }
-            Stmt::AssignPlace { target, .. }
-            | Stmt::CompoundAssign { target, .. }
-            | Stmt::OperatorCompoundPlace { target, .. } => {
+            Stmt::AssignPlace { target, value, .. } => {
                 if let Some(local) = target.place_root_local() {
                     out.insert(local);
                 }
+                collect_mutated_expr(target, sites, out);
+                collect_mutated_expr(value, sites, out);
+            }
+            Stmt::CompoundAssign { target, value, .. } => {
+                if let Some(local) = target.place_root_local() {
+                    out.insert(local);
+                }
+                collect_mutated_expr(target, sites, out);
+                collect_mutated_expr(value, sites, out);
+            }
+            Stmt::OperatorCompoundPlace {
+                target,
+                value,
+                method,
+                shape,
+                ..
+            } => {
+                if let Some(local) = target.place_root_local() {
+                    out.insert(local);
+                }
+                let args: [&Expr; 2] = match shape {
+                    crate::hir::CompoundPlaceShape::ForwardInPlace
+                    | crate::hir::CompoundPlaceShape::ForwardBinary => [target, value],
+                    crate::hir::CompoundPlaceShape::ReverseInPlace
+                    | crate::hir::CompoundPlaceShape::ReverseBinary => [value, target],
+                };
+                collect_call_mutated_locals(*method, &args, sites, out);
+                collect_mutated_expr(target, sites, out);
+                collect_mutated_expr(value, sites, out);
             }
             Stmt::Swap { first, second, .. } => {
                 if let Some(local) = first.place_root_local() {
@@ -5516,42 +5665,84 @@ fn collect_modified_stmts(stmts: &[Stmt], out: &mut BTreeSet<u32>) {
                 if let Some(local) = second.place_root_local() {
                     out.insert(local);
                 }
+                collect_mutated_expr(first, sites, out);
+                collect_mutated_expr(second, sites, out);
             }
-            Stmt::ParallelAssign { targets, .. } => {
+            Stmt::ParallelAssign {
+                targets, values, ..
+            } => {
                 for target in targets {
                     if let Some(local) = target.place_root_local() {
                         out.insert(local);
                     }
+                    collect_mutated_expr(target, sites, out);
+                }
+                for value in values {
+                    collect_mutated_expr(value, sites, out);
+                }
+            }
+            Stmt::Expr(expr) => collect_mutated_expr(expr, sites, out),
+            Stmt::Return { value, .. } => {
+                if let Some(expr) = value {
+                    collect_mutated_expr(expr, sites, out);
                 }
             }
             Stmt::If {
+                cond,
                 then_body,
                 else_body,
+            } => {
+                collect_mutated_expr(cond, sites, out);
+                collect_modified_stmts(then_body, sites, out);
+                if let Some(body) = else_body {
+                    collect_modified_stmts(body, sites, out);
+                }
+            }
+            Stmt::While {
+                cond,
+                invariants,
+                body,
+            } => {
+                collect_mutated_expr(cond, sites, out);
+                for invariant in invariants {
+                    collect_mutated_expr(&invariant.expr, sites, out);
+                }
+                collect_modified_stmts(body, sites, out);
+            }
+            Stmt::For {
+                var,
+                invariants,
+                body,
                 ..
             } => {
-                collect_modified_stmts(then_body, out);
-                if let Some(body) = else_body {
-                    collect_modified_stmts(body, out);
+                out.insert(*var as u32);
+                for invariant in invariants {
+                    collect_mutated_expr(&invariant.expr, sites, out);
                 }
+                collect_modified_stmts(body, sites, out);
             }
-            Stmt::For { var, body, .. } => {
+            Stmt::ForList {
+                var,
+                invariants,
+                body,
+                ..
+            } => {
                 out.insert(*var as u32);
-                collect_modified_stmts(body, out);
+                for invariant in invariants {
+                    collect_mutated_expr(&invariant.expr, sites, out);
+                }
+                collect_modified_stmts(body, sites, out);
             }
-            Stmt::ForList { var, body, .. } => {
-                out.insert(*var as u32);
-                collect_modified_stmts(body, out);
-            }
-            Stmt::Match { arms, .. } => {
+            Stmt::Match {
+                scrutinee, arms, ..
+            } => {
+                collect_mutated_expr(scrutinee, sites, out);
                 for arm in arms {
-                    collect_modified_stmts(&arm.body, out);
+                    collect_modified_stmts(&arm.body, sites, out);
                 }
             }
-            Stmt::Expr(_)
-            | Stmt::Return { .. }
-            | Stmt::Break(_)
-            | Stmt::Continue(_)
-            | Stmt::Assert { .. } => {}
+            Stmt::Break(_) | Stmt::Continue(_) => {}
+            Stmt::Assert { cond, .. } => collect_mutated_expr(cond, sites, out),
         }
     }
 }
@@ -5590,6 +5781,7 @@ fn base_function_summary(function: &Function, defs: TypeDefs<'_>) -> Option<Func
 
 fn compute_function_summaries(program: &Program) -> BTreeMap<u32, FunctionSummary> {
     let defs = program.defs();
+    let mut_ref_sites = collect_mut_ref_sites(program);
     let mut summaries: BTreeMap<u32, FunctionSummary> = BTreeMap::new();
     let max_rounds = program.functions.len()
         + program
@@ -5604,7 +5796,7 @@ fn compute_function_summaries(program: &Program) -> BTreeMap<u32, FunctionSummar
             let Some(base) = base_function_summary(function, defs) else {
                 continue;
             };
-            let analysis = analyze_function(function, defs, &summaries);
+            let analysis = analyze_function(function, defs, &summaries, &mut_ref_sites);
             let ensures: Vec<Expr> = function
                 .ensures
                 .iter()
@@ -5635,6 +5827,7 @@ fn analyze_function<'a>(
     function: &'a Function,
     defs: TypeDefs<'a>,
     summaries: &BTreeMap<u32, FunctionSummary>,
+    mut_ref_sites: &BTreeMap<u32, Vec<usize>>,
 ) -> FunctionAnalysis {
     let mut ctx = ExecCtx {
         function,
@@ -5642,7 +5835,7 @@ fn analyze_function<'a>(
         requires_assumptions: BF::Const(true),
         returns: Vec::new(),
         return_values: Vec::new(),
-        fresh: Fresh::with_summaries(0x4000_0000, summaries.clone()),
+        fresh: Fresh::with_summaries(0x4000_0000, summaries.clone(), mut_ref_sites.clone()),
         steps: 0,
     };
     let mut initial_env = BTreeMap::new();
@@ -7666,6 +7859,30 @@ mod tests {
             contract.provenance.unknown_causes,
             vec![UnknownCause::OutOfFragment]
         );
+    }
+
+    #[test]
+    fn havocs_loop_call_mutated_locals() {
+        let report = report_for(
+            "struct Counter:\n    n: Int\n\ndef inc(x: mut ref Int):\n    x = x + 1\n\ndef Counter.advance(self: mut ref Counter):\n    self.n = self.n + 1\n\ndef bump_below(x: mut ref Int) -> Bool:\n    x = x + 1\n    return x < 100\n\ndef bad_call(x: Int, n: Int) -> Int:\n    requires x == 0 and n >= 0\n    ensures result <= 5\n    i = 0\n    while i < n:\n        invariant x >= 0 and x <= 5\n        inc(x)\n        i = i + 1\n    return x\n\ndef bad_method(c: Counter, n: Int) -> Int:\n    requires c.n == 0 and n >= 0\n    ensures result <= 5\n    i = 0\n    while i < n:\n        invariant c.n >= 0 and c.n <= 5\n        c.advance()\n        i = i + 1\n    return c.n\n\ndef bad_cond(x: Int) -> Int:\n    requires x == 0\n    ensures result <= 5\n    while bump_below(x):\n        invariant x <= 5\n        assert True\n    return x\n\ndef unaffected(x: Int, n: Int) -> Int:\n    requires n >= 0\n    ensures result == n\n    i = 0\n    while i < n:\n        invariant i >= 0 and i <= n\n        inc(x)\n        i = i + 1\n    return i\n\ndef main():\n    return\n",
+        );
+        assert_eq!(
+            clause(&report, "unaffected").verdict,
+            Verdict::Proved,
+            "unaffected loop invariants still prove"
+        );
+        for function in ["bad_call", "bad_method", "bad_cond"] {
+            let clause = clause(&report, function);
+            assert_eq!(
+                clause.verdict,
+                Verdict::Unknown,
+                "{function} must not prove an invariant from a stale pre-loop value"
+            );
+            assert_eq!(
+                clause.provenance.unknown_causes,
+                vec![UnknownCause::LoopInvariant]
+            );
+        }
     }
 
     #[test]

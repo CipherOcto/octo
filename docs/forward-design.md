@@ -802,10 +802,13 @@ structural tuple `==`/`!=` for tuples whose elements are recursively `Int`,
 `Bool`, `Str`, or tuples, lowering to existing field reads and scalar
 comparisons with both tuple operands evaluated once. D212 adds lexicographic
 `<`/`<=`/`>`/`>=` for tuples whose elements are recursively `Int` or tuples
-of `Int`, using the same single-evaluation field/comparison lowering. Tuple
-function parameter patterns/`let` syntax, mixed enum/tuple nested patterns,
-or-patterns, guards, and reference patterns/`ref` bindings remain deferred
-unless their scoping, borrow-check, and non-escaping semantics are specified.
+of `Int`, using the same single-evaluation field/comparison lowering. D213
+adds irrefutable tuple patterns in enum/Option/Result variant fields (for
+example `case Pair.P((a, b)):`), lowered through hidden field locals and
+arm-prefix `Destructure` statements. Tuple function parameter patterns/`let`
+syntax, enum patterns nested inside tuple patterns, or-patterns, guards, and
+reference patterns/`ref` bindings remain deferred unless their scoping,
+borrow-check, and non-escaping semantics are specified.
 
 **Custom indexing.** Model indexing as explicit desugaring through ordinary
 methods, not a new place form first. For reads, `x[i]` may desugar to a
@@ -878,11 +881,13 @@ interpreter parity, and proof updates.
   patterns, and matrix reachability/exhaustiveness diagnostics lowered
   through existing control-flow/destructuring forms; D211 adds structural
   tuple `==`/`!=` over recursively equality-comparable elements, and D212 adds
-  lexicographic tuple ordering over integer tuples. Exit: parser
-  disambiguation fixtures covering D042/D043 forms, move/drop tests, UI
-  diagnostics, run, oracle, and trace fixtures, formatter/outline support;
-  parameter/`let` patterns, or-patterns, guards, mixed enum/tuple nested
-  patterns, and reference patterns remain deferred.
+  lexicographic tuple ordering over integer tuples; D213 adds tuple patterns
+  in enum/Option/Result variant fields through hidden field locals and
+  arm-prefix `Destructure` lowering. Exit: parser disambiguation fixtures
+  covering D042/D043 forms, move/drop tests, UI diagnostics, run, oracle, and
+  trace fixtures, formatter/outline support; parameter/`let` patterns,
+  or-patterns, guards, enum patterns nested inside tuple patterns, and
+  reference patterns remain deferred.
 - **S4 — custom indexing read/write.** Explicit method protocol, evaluation
   order, place-write desugaring, rejection of projections. Exit: bounds/trap
   span tests, evaluation-order side-effect tests, borrow/move diagnostics,

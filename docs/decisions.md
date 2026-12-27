@@ -9990,3 +9990,43 @@ Solution implemented in the driver/compiler:
   `git diff --check`, `octo-dev audit`, `octo-dev counts --check`,
   `octo-dev refresh --check`, `cargo test --workspace`, and
   `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).
+
+
+## D213 — Tuple patterns in enum variant fields — 2026-12-27 — accepted
+
+- **Slice scope:** follows D206/D207/D211/D212. Enum, `Option`, and `Result`
+  match arms remain variant-based, but variant field patterns may now be
+  irrefutable parenthesized tuple patterns (identifiers, `_`, and nested
+  tuples), for example `case Pair.P((a, b)):` or `case Some((a, _)):`.
+  Wildcard/literal patterns as top-level variant patterns remain rejected,
+  and enum patterns nested inside tuple patterns remain deferred.
+- **Implementation:** AST `Pattern::Variant.bindings` now holds
+  `DestructurePattern` values parsed with the existing D206 tuple-pattern
+  element parser. Resolver validates tuple field shapes/arities through
+  `collect_destructure_pattern` (`E0004`), detects duplicate binding names
+  across fields and nested tuples (`E0003`), allocates one hidden field local
+  per variant field for `MatchArm.bindings`, declares tuple leaf locals in the
+  arm scope, and prepends a `hir::Stmt::Destructure` consuming the hidden
+  field local inside an arm-local `Block` so existing borrow, MIR,
+  interpreter, LLVM, CFG, and proof paths stay in parity.
+- **Tests:** parser unit test `parses_enum_variant_tuple_patterns`; resolver
+  unit test `resolves_tuple_patterns_in_enum_variant_fields`; fixtures
+  `tests/run/match_enum_tuple_pattern` and
+  `tests/oracle/match_enum_tuple_pattern` (tuple/nested tuple payloads,
+  affine string binding, wildcard leaves, `Option` tuple payload),
+  `tests/ui/match_enum_tuple_pattern_shape` (tuple arity diagnostic), and
+  `tests/prove/match_enum_tuple_pattern_proved` (symbolic and literal payload
+  destructuring). Derived counts: 218 compiler unit tests, 181 UI cases, 58
+  run cases, 72 oracle cases, 41 trace cases, 204 prove cases, 32 wasm C
+  exports.
+- **Canonical docs:** `docs/design.md` records tuple patterns in variant
+  fields; `docs/forward-design.md` updates Epic 8 current state/S3 staging;
+  `docs/plan.md` adds the D213 milestone row and range; `docs/handover.md`
+  updates current state, suite version, pitfalls, and next-slice wording;
+  `AGENTS.md` records the pattern invariant and decision list; `README.md`
+  updates the decision range; `crates/devtool/tests/devtool.rs` updates count
+  expectations.
+- **Verification (measured 2026-12-27):** `cargo fmt --all -- --check`,
+  `git diff --check`, `octo-dev audit`, `octo-dev counts --check`,
+  `octo-dev refresh --check`, `cargo test --workspace`, and
+  `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).

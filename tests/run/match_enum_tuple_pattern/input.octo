@@ -1,0 +1,31 @@
+enum Pair:
+    Two((Int, Str))
+    Nested(((Int, Int), Bool))
+    Empty
+
+def inspect(p: Pair) -> Int:
+    match p:
+        case Pair.Two((a, s)):
+            print(s)
+            return a
+        case Pair.Nested(((a, b), flag)):
+            if flag:
+                return a + b
+            return a - b
+        case Pair.Empty:
+            return 0
+
+def maybe(o: Option[(Int, Int)]) -> Int:
+    match o:
+        case Some((a, _)):
+            return a
+        case None:
+            return 0
+
+def main():
+    print(inspect(Pair.Two((7, "hi" + ""))))
+    print(inspect(Pair.Nested(((10, 4), True))))
+    print(inspect(Pair.Nested(((10, 4), False))))
+    print(inspect(Pair.Empty))
+    print(maybe(Some((3, 9))))
+    print(maybe(None))

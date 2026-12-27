@@ -1,0 +1,23 @@
+enum Pair:
+    Two((Int, Int))
+    Empty
+
+def unpack(p: Pair) -> Int:
+    ensures result == 0
+    match p:
+        case Pair.Two((a, b)):
+            return a - b + b - a
+        case Pair.Empty:
+            return 0
+
+def known() -> Int:
+    ensures result == 7
+    p = Pair.Two((3, 4))
+    match p:
+        case Pair.Two((a, b)):
+            return a + b
+        case Pair.Empty:
+            return 0
+
+def main():
+    return

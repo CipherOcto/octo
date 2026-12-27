@@ -4016,35 +4016,103 @@ impl<'a> FnCtx<'a> {
             self.push_scope();
             let mut lowered_bindings = Vec::new();
             let mut seen_names = HashSet::new();
+            let mut tuple_locals: Vec<LocalId> = Vec::new();
+            let mut destructures: Vec<hir::Stmt> = Vec::new();
             for (binding_index, binding) in bindings.iter().enumerate() {
                 let ty = field_tys.get(binding_index).cloned().unwrap_or(Ty::Int);
-                let is_wildcard = binding.name == "_";
-                let duplicate = !is_wildcard && !seen_names.insert(binding.name.clone());
-                if duplicate {
-                    self.diags.push(
-                        Diagnostic::new(
-                            Code::Name,
-                            binding.span,
-                            format!("duplicate pattern binding `{}`", binding.name),
-                        )
-                        .with_hint("use distinct binding names"),
-                    );
+                match binding {
+                    ast::DestructurePattern::Bind { name, span } => {
+                        let is_wildcard = name == "_";
+                        let duplicate = !is_wildcard && !seen_names.insert(name.clone());
+                        if duplicate {
+                            self.diags.push(
+                                Diagnostic::new(
+                                    Code::Name,
+                                    *span,
+                                    format!("duplicate pattern binding `{name}`"),
+                                )
+                                .with_hint("use distinct binding names"),
+                            );
+                        }
+                        let id = self.declare(
+                            name,
+                            ty,
+                            *span,
+                            LocalKind::Local,
+                            is_wildcard || duplicate,
+                        );
+                        lowered_bindings.push(id);
+                    }
+                    ast::DestructurePattern::Wildcard { span } => {
+                        let id = self.declare("_", ty, *span, LocalKind::Local, true);
+                        lowered_bindings.push(id);
+                    }
+                    ast::DestructurePattern::Tuple { span, .. } => {
+                        let mut entries: Vec<(Vec<usize>, Option<(String, Span)>, Ty)> = Vec::new();
+                        let mut path = Vec::new();
+                        let ok =
+                            self.collect_destructure_pattern(binding, &ty, &mut path, &mut entries);
+                        let field_local = self.declare(
+                            "__match_field",
+                            ty.clone(),
+                            *span,
+                            LocalKind::Local,
+                            true,
+                        );
+                        lowered_bindings.push(field_local);
+                        if ok {
+                            let mut targets = Vec::with_capacity(entries.len());
+                            for (path, binding, entry_ty) in entries {
+                                let local = match binding {
+                                    None => None,
+                                    Some((name, binding_span)) => {
+                                        let duplicate =
+                                            !name.eq("_") && !seen_names.insert(name.clone());
+                                        if duplicate {
+                                            self.diags.push(
+                                                Diagnostic::new(
+                                                    Code::Name,
+                                                    binding_span,
+                                                    format!("duplicate pattern binding `{name}`"),
+                                                )
+                                                .with_hint("use distinct binding names"),
+                                            );
+                                        }
+                                        let id = self.declare(
+                                            &name,
+                                            entry_ty,
+                                            binding_span,
+                                            LocalKind::Local,
+                                            duplicate,
+                                        );
+                                        tuple_locals.push(id);
+                                        Some(id)
+                                    }
+                                };
+                                targets.push(hir::DestructureTarget { path, local });
+                            }
+                            let value = hir::Expr {
+                                kind: hir::ExprKind::Local(field_local),
+                                ty: ty.clone(),
+                                span: *span,
+                            };
+                            destructures.push(hir::Stmt::Destructure { value, targets });
+                        }
+                    }
                 }
-                let id = self.declare(
-                    &binding.name,
-                    ty,
-                    binding.span,
-                    LocalKind::Local,
-                    is_wildcard || duplicate,
-                );
-                lowered_bindings.push(id);
             }
             let body = self.resolve_block(&arm.body);
-            let binding_scope = self.pop_scope();
-            // Bindings are the only locals in the arm binding scope.
-            if bindings.len() != binding_scope.len() {
-                lowered_bindings = binding_scope;
-            }
+            self.pop_scope();
+            let body = if destructures.is_empty() {
+                body
+            } else {
+                let mut wrapped = destructures;
+                wrapped.extend(body);
+                vec![hir::Stmt::Block {
+                    locals: tuple_locals,
+                    body: wrapped,
+                }]
+            };
             lowered_arms.push(hir::MatchArm {
                 variant: index as u32,
                 bindings: lowered_bindings,
@@ -15004,6 +15072,55 @@ def secret() -> Int:
                 "def main():\n    print((1, [1]) <= (1, [1]))\n",
                 Code::Type,
                 "operator `<=` is not supported for type `(Int, List[Int])`",
+            ),
+        ];
+        for (source, code, message) in cases {
+            let diags = resolve_str(source).unwrap_err();
+            assert!(
+                diags
+                    .iter()
+                    .any(|diag| diag.code == code && diag.message.contains(message)),
+                "missing {code:?} containing `{message}` in {diags:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn resolves_tuple_patterns_in_enum_variant_fields() {
+        let hir = resolve_str(
+            "enum Pair:\n    Two((Int, Str))\n    Empty\n\ndef f(p: Pair) -> Int:\n    match p:\n        case Pair.Two((a, s)):\n            print(s)\n            return a\n        case Pair.Empty:\n            return 0\n\ndef g(o: Option[(Int, Int)]) -> Int:\n    match o:\n        case Some((a, _)):\n            return a\n        case None:\n            return 0\n\ndef main():\n    return\n",
+        )
+        .unwrap();
+        let f = hir.functions.iter().find(|f| f.name == "f").unwrap();
+        let hir::Stmt::Block { body, .. } = &f.body[0] else {
+            panic!("expected root block");
+        };
+        let hir::Stmt::Match { arms, .. } = &body[0] else {
+            panic!("expected HIR match");
+        };
+        assert_eq!(arms[0].bindings.len(), 1);
+        let field_local = arms[0].bindings[0];
+        assert!(f.locals[field_local as usize].hidden);
+        assert!(matches!(
+            arms[0].body.as_slice(),
+            [hir::Stmt::Block { body, .. }] if matches!(body[0], hir::Stmt::Destructure { .. })
+        ));
+
+        let cases: [(&str, Code, &str); 3] = [
+            (
+                "enum E:\n    P((Int, Int))\n\ndef main():\n    match E.P((1, 2)):\n        case E.P((a, b, c)):\n            print(a)\n",
+                Code::Type,
+                "tuple pattern expects 2 element(s), found 3",
+            ),
+            (
+                "enum E:\n    A(Int)\n\ndef main():\n    match E.A(1):\n        case E.A((a, b)):\n            print(a)\n",
+                Code::Type,
+                "tuple pattern expects a tuple value, found `Int`",
+            ),
+            (
+                "enum E:\n    P((Int, Int))\n\ndef main():\n    match E.P((1, 2)):\n        case E.P((a, a)):\n            print(a)\n",
+                Code::Name,
+                "duplicate pattern binding `a`",
             ),
         ];
         for (source, code, message) in cases {

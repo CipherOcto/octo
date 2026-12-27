@@ -306,7 +306,7 @@ pub enum Pattern {
         qualifier: Option<String>,
         name: String,
         name_span: Span,
-        bindings: Vec<Binding>,
+        bindings: Vec<DestructurePattern>,
         span: Span,
     },
     /// Wildcard `_`.
@@ -333,12 +333,6 @@ impl Pattern {
             | Pattern::Tuple { span, .. } => *span,
         }
     }
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Binding {
-    pub name: String,
-    pub span: Span,
 }
 
 /// An irrefutable parenthesized tuple destructuring pattern element (D206).

@@ -282,9 +282,13 @@ def main():
   consumed into binding locals (dropping `_` leaves), and matrix-level
   reachability/exhaustiveness checks report unreachable arms and missing
   patterns (`E0007`) before lowering while shape/literal type errors are
-  `E0004`; literal/negated integer patterns are supported, enum matches keep
-  their variant-pattern rules, and or-patterns, guards, reference patterns,
-  and mixed enum/tuple nested patterns remain deferred. Structural tuple
+  `E0004`; literal/negated integer patterns are supported. Enum/Option/Result
+  matches stay variant-based, and D213 allows tuple patterns (including nested
+  tuples and `_`) in variant fields such as `case Pair.P((a, b)):`, lowering
+  each tuple field to a hidden field local plus an arm-prefix `Destructure`
+  while arity/shape errors stay `E0004`; or-patterns, guards, reference
+  patterns, and enum patterns nested inside tuple patterns remain deferred.
+  Structural tuple
   values and numeric field places exist (D204), and D211 adds structural
   tuple equality (`==`/`!=`) for tuples whose elements are recursively
   `Int`/`Bool`/`Str` or tuples, and D212 adds lexicographic tuple ordering

@@ -41,10 +41,10 @@
 //! The parser stops at the first syntax error (`E0001`).
 
 use crate::ast::{
-    BinOp, Binding, Call, Clause, ConstDecl, DestructurePattern, EnumDecl, ExportSpec, Expr,
-    ExternBlock, ExternFunction, FieldDecl, Function, ImportDecl, ImportTarget, MatchArm,
-    ModuleDecl, Param, Pattern, Program, Stmt, StructDecl, TestDecl, TypeAnn, TypeAnnKind,
-    TypeParam, UnaryOp, VariantDecl,
+    BinOp, Call, Clause, ConstDecl, DestructurePattern, EnumDecl, ExportSpec, Expr, ExternBlock,
+    ExternFunction, FieldDecl, Function, ImportDecl, ImportTarget, MatchArm, ModuleDecl, Param,
+    Pattern, Program, Stmt, StructDecl, TestDecl, TypeAnn, TypeAnnKind, TypeParam, UnaryOp,
+    VariantDecl,
 };
 use crate::diag::{Code, Diagnostic, Span};
 use crate::lexer::{Token, TokenKind};
@@ -1462,20 +1462,17 @@ impl<'a> Parser<'a> {
         }
     }
 
-    fn parse_pattern_bindings(&mut self) -> Result<Vec<Binding>, Diagnostic> {
+    fn parse_pattern_bindings(&mut self) -> Result<Vec<DestructurePattern>, Diagnostic> {
         let mut bindings = Vec::new();
         if self.at(&TokenKind::LParen) {
             self.bump();
             if !self.at(&TokenKind::RParen) {
                 loop {
-                    let (binding_name, binding_span) =
-                        self.expect_ident("binding name").map_err(|d| {
-                            d.with_hint("bind variant fields with identifiers, e.g. `Some(v)`")
-                        })?;
-                    bindings.push(Binding {
-                        name: binding_name,
-                        span: binding_span,
-                    });
+                    bindings.push(self.parse_destructure_elem().map_err(|d| {
+                        d.with_hint(
+                            "bind variant fields with identifiers or tuple patterns, e.g. `Some(v)` or `Pair.P((a, b))`",
+                        )
+                    })?);
                     if self.at(&TokenKind::Comma) {
                         self.bump();
                         if self.at(&TokenKind::RParen) {
@@ -2540,6 +2537,32 @@ mod tests {
         let err =
             parse_str("def main():\n    match (1, 2):\n        case (1):\n            return\n")
                 .unwrap_err();
+        assert_eq!(err.code, Code::Syntax);
+        assert!(err.message.contains("at least two elements"));
+    }
+
+    #[test]
+    fn parses_enum_variant_tuple_patterns() {
+        let program = parse_str(
+            "enum E:\n    P((Int, Str))\n\ndef main():\n    match E.P((1, \"x\")):\n        case E.P((a, s)):\n            print(a)\n",
+        )
+        .unwrap();
+        let Stmt::Match { arms, .. } = &program.functions[0].body[0] else {
+            panic!("expected match statement");
+        };
+        let Pattern::Variant { bindings, .. } = &arms[0].pattern else {
+            panic!("expected variant pattern");
+        };
+        assert_eq!(bindings.len(), 1);
+        let DestructurePattern::Tuple { elems, .. } = &bindings[0] else {
+            panic!("expected tuple field pattern");
+        };
+        assert!(matches!(elems[0], DestructurePattern::Bind { ref name, .. } if name == "a"));
+        assert!(matches!(elems[1], DestructurePattern::Bind { ref name, .. } if name == "s"));
+        let err = parse_str(
+            "def main():\n    match Some((1, 2)):\n        case Some((a)):\n            return\n",
+        )
+        .unwrap_err();
         assert_eq!(err.code, Code::Syntax);
         assert!(err.message.contains("at least two elements"));
     }

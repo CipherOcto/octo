@@ -1,0 +1,7 @@
+enum E:
+    P((Int, Int))
+
+def main():
+    match E.P((1, 2)):
+        case E.P((a, b, c)):
+            return

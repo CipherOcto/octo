@@ -1,0 +1,62 @@
+def set_disjoint(xs: mut ref List[Int], i: Int, j: Int) -> Int:
+    requires i >= 0 and j >= 0 and i < j and j < len(xs)
+    xs[i] = 5
+    xs[j] = 6
+    return 0
+
+def callee_self(xs: List[Int], i: Int, j: Int) -> Int:
+    requires i >= 0 and j >= 0 and i < j and j < len(xs)
+    ensures xs[i] == 5 and xs[j] == 6
+    xs[i] = 5
+    xs[j] = 6
+    return 0
+
+def caller_const(xs: List[Int]) -> Int:
+    requires len(xs) >= 2
+    ensures xs[0] == 5 and xs[1] == 6
+    set_disjoint(xs, 0, 1)
+    return 0
+
+def caller_disjoint(xs: List[Int], i: Int, j: Int) -> Int:
+    requires i >= 0 and j >= 0 and i < j and j < len(xs)
+    ensures xs[i] == 5 and xs[j] == 6
+    set_disjoint(xs, i, j)
+    return 0
+
+def caller_no_requires(xs: List[Int], i: Int, j: Int) -> Int:
+    ensures xs[i] == 5 and xs[j] == 6
+    set_disjoint(xs, i, j)
+    return 0
+
+def caller_wrong(xs: List[Int], i: Int, j: Int) -> Int:
+    requires i >= 0 and j >= 0 and i < j and j < len(xs)
+    ensures xs[j] == 5
+    set_disjoint(xs, i, j)
+    return 0
+
+def set_bound(xs: mut ref List[Int], i: Int) -> Int:
+    requires i >= 1 and i < len(xs)
+    xs[0] = 5
+    xs[i] = 6
+    return 0
+
+def caller_bound(xs: List[Int], i: Int) -> Int:
+    requires i >= 1 and i < len(xs)
+    ensures xs[0] == 5 and xs[i] == 6
+    set_bound(xs, i)
+    return 0
+
+def set_alias_maybe(xs: mut ref List[Int], i: Int, j: Int) -> Int:
+    requires i >= 0 and j >= 0 and i <= j and j < len(xs)
+    xs[i] = 5
+    xs[j] = 6
+    return 0
+
+def caller_alias_maybe(xs: List[Int], i: Int, j: Int) -> Int:
+    requires i >= 0 and j >= 0 and i <= j and j < len(xs)
+    ensures xs[i] == 5 and xs[j] == 6
+    set_alias_maybe(xs, i, j)
+    return 0
+
+def main():
+    return

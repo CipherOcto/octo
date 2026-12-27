@@ -2039,16 +2039,18 @@ fn eval_short_circuit_method(
 struct SyntheticVars<'a> {
     fresh: &'a mut Fresh,
     bounds: &'a mut Vec<BF>,
+    context: Option<BF>,
     ints: BTreeMap<LinVar, Lin>,
     bools: BTreeMap<LinVar, BF>,
     atoms: BTreeMap<u64, StrOrigin>,
 }
 
 impl<'a> SyntheticVars<'a> {
-    fn new(fresh: &'a mut Fresh, bounds: &'a mut Vec<BF>) -> Self {
+    fn new(fresh: &'a mut Fresh, bounds: &'a mut Vec<BF>, context: Option<&BF>) -> Self {
         Self {
             fresh,
             bounds,
+            context: context.cloned(),
             ints: BTreeMap::new(),
             bools: BTreeMap::new(),
             atoms: BTreeMap::new(),
@@ -2202,9 +2204,10 @@ fn instantiate_template(
     param_syms: &BTreeMap<u32, Sym>,
     bounds: &mut Vec<BF>,
     fresh: &mut Fresh,
+    context: Option<&BF>,
 ) -> Option<Sym> {
     let maps = build_template_maps(template, Some((initial, caller)), param_syms)?;
-    let mut syn = SyntheticVars::new(fresh, bounds);
+    let mut syn = SyntheticVars::new(fresh, bounds, context);
     instantiate_template_sym(
         template,
         initial,
@@ -2353,9 +2356,10 @@ fn instantiate_value_template(
     param_syms: &BTreeMap<u32, Sym>,
     bounds: &mut Vec<BF>,
     fresh: &mut Fresh,
+    context: Option<&BF>,
 ) -> Option<Sym> {
     let maps = build_template_maps(template, None, param_syms)?;
-    let mut syn = SyntheticVars::new(fresh, bounds);
+    let mut syn = SyntheticVars::new(fresh, bounds, context);
     instantiate_new_sym(
         template,
         &maps.int_sub,
@@ -3170,8 +3174,13 @@ fn literal_list_base<'a>(
 /// Apply one constant-index write to a modeled list, updating literal items
 /// or the constant writes map (D165). D194 allows mixed constant and symbolic
 /// writes when every possibly aliasing entry stores the same value.
-fn apply_constant_list_write(list: &ListVal, index: usize, value: Sym) -> Option<Sym> {
-    if list.symbolic_havoc || !constant_key_compatible(list, index, &value, None) {
+fn apply_constant_list_write(
+    list: &ListVal,
+    index: usize,
+    value: Sym,
+    context: Option<&BF>,
+) -> Option<Sym> {
+    if list.symbolic_havoc || !constant_key_compatible(list, index, &value, context) {
         return None;
     }
     let mut out = list.clone();
@@ -3297,7 +3306,7 @@ fn instantiate_list_template(
                 let slot = items.get_mut(index)?;
                 *slot = Some(new_value);
             } else {
-                if !constant_key_compatible(&base_caller, index, &new_value, None) {
+                if !constant_key_compatible(&base_caller, index, &new_value, syn.context.as_ref()) {
                     return None;
                 }
                 base_caller.writes.insert(index, new_value);
@@ -3318,7 +3327,7 @@ fn instantiate_list_template(
                 let slot = items.get_mut(index)?;
                 *slot = Some(new_value);
             } else {
-                if !constant_key_compatible(&base_caller, index, &new_value, None) {
+                if !constant_key_compatible(&base_caller, index, &new_value, syn.context.as_ref()) {
                     return None;
                 }
                 base_caller.writes.insert(index, new_value);
@@ -3344,14 +3353,14 @@ fn instantiate_list_template(
                 return None;
             }
             let index = usize::try_from(constant).ok()?;
-            return apply_constant_list_write(clist, index, value);
+            return apply_constant_list_write(clist, index, value, syn.context.as_ref());
         }
         if clist.items.is_some() || clist.symbolic_havoc {
             return None;
         }
         let mut out = clist.clone();
         let had_write = out.symbolic_writes.contains_key(&index);
-        if !symbolic_key_compatible(&out, &index, &value, None) {
+        if !symbolic_key_compatible(&out, &index, &value, syn.context.as_ref()) {
             return None;
         }
         out.symbolic_writes.insert(index.clone(), value);
@@ -3391,7 +3400,7 @@ fn instantiate_list_template(
             let Sym::List(list) = current else {
                 return None;
             };
-            current = apply_constant_list_write(&list, index, value)?;
+            current = apply_constant_list_write(&list, index, value, syn.context.as_ref())?;
         }
         return Some(current);
     }
@@ -3404,7 +3413,7 @@ fn instantiate_list_template(
     let mut out = clist.clone();
     for (index, value, caller_initial) in instantiated {
         let had_write = out.symbolic_writes.contains_key(&index);
-        if !symbolic_key_compatible(&out, &index, &value, None) {
+        if !symbolic_key_compatible(&out, &index, &value, syn.context.as_ref()) {
             return None;
         }
         out.symbolic_writes.insert(index.clone(), value);
@@ -3793,6 +3802,28 @@ fn prepare_summary_call_with_args(
     let mut post_callee = pre_call.clone();
     let mut updates: Vec<(u32, Sym)> = Vec::new();
     let mut exact_effects = true;
+    // D196: evaluate callee `requires` before effect instantiation so the
+    // assumed preconditions (together with caller argument bounds) form the
+    // proof context used to prove template write keys disjoint.
+    for clause in &summary.requires {
+        let mut clause_bounds = Vec::new();
+        let may_mutate = expr_may_mutate_locals(clause, &fresh.mut_ref_sites);
+        match eval_expr(clause, &mut requires_env, &mut clause_bounds, fresh) {
+            Some(Sym::Bool(bf)) => {
+                bounds.extend(clause_bounds);
+                bounds.push(bf);
+            }
+            _ => {
+                // D178: requires side effects at call sites are part of the
+                // callee effect summary; a failed mutating clause must not be
+                // ignored against a stale environment.
+                if may_mutate {
+                    return None;
+                }
+            }
+        }
+    }
+    let effect_context = bf_and(vec![bf_and(bounds.clone())]);
     for param in &summary.mut_ref_params {
         let arg_index = summary.params.iter().position(|id| id == param)?;
         let caller = pre_call.get(param)?.clone();
@@ -3802,9 +3833,15 @@ fn prepare_summary_call_with_args(
         }
         let local = arg_locals.get(arg_index).copied().flatten()?;
         let value = match effect {
-            Some(MutRefEffect::Template { template, initial }) => {
-                instantiate_template(template, initial, &caller, &pre_call, bounds, fresh)
-            }
+            Some(MutRefEffect::Template { template, initial }) => instantiate_template(
+                template,
+                initial,
+                &caller,
+                &pre_call,
+                bounds,
+                fresh,
+                Some(&effect_context),
+            ),
             Some(MutRefEffect::Preserved) | None => None,
         };
         let value = match value {
@@ -3828,30 +3865,10 @@ fn prepare_summary_call_with_args(
         post_callee.insert(*param, value.clone());
         updates.push((local, value));
     }
-    for clause in &summary.requires {
-        let mut clause_bounds = Vec::new();
-        let may_mutate = expr_may_mutate_locals(clause, &fresh.mut_ref_sites);
-        match eval_expr(clause, &mut requires_env, &mut clause_bounds, fresh) {
-            Some(Sym::Bool(bf)) => {
-                bounds.extend(clause_bounds);
-                bounds.push(bf);
-            }
-            _ => {
-                // D178: requires side effects at call sites are part of the
-                // callee effect summary; a failed mutating clause must not be
-                // ignored against a stale environment.
-                if may_mutate {
-                    return None;
-                }
-            }
-        }
-    }
     let result = if want_result {
-        let result = match summary
-            .ret_template
-            .as_ref()
-            .and_then(|template| instantiate_value_template(template, &pre_call, bounds, fresh))
-        {
+        let result = match summary.ret_template.as_ref().and_then(|template| {
+            instantiate_value_template(template, &pre_call, bounds, fresh, Some(&effect_context))
+        }) {
             Some(result) => result,
             None => {
                 let result = fresh.fresh_for_shape(summary.ret_shape.as_ref()?)?;
@@ -7064,8 +7081,14 @@ fn analyze_function<'a>(
         if same && let Some(sym) = first {
             let param_syms = identity_param_syms(function, defs);
             let mut result_bounds = Vec::new();
-            if instantiate_value_template(&sym, &param_syms, &mut result_bounds, &mut ctx.fresh)
-                .is_some()
+            if instantiate_value_template(
+                &sym,
+                &param_syms,
+                &mut result_bounds,
+                &mut ctx.fresh,
+                None,
+            )
+            .is_some()
             {
                 result_template = Some(sym);
             }
@@ -7187,6 +7210,23 @@ fn template_valid_for_function(
     let param_syms = identity_param_syms(function, defs);
     let mut fresh = Fresh::new(0x6400_0000);
     let mut bounds = Vec::new();
+    // D196: validate path-disjoint template keys under the callee's own
+    // `requires` assumptions.
+    let mut requires_env = param_syms.clone();
+    let mut context_parts = Vec::new();
+    for clause in &function.requires {
+        let mut clause_bounds = Vec::new();
+        if let Some(Sym::Bool(bf)) = eval_expr(
+            &clause.expr,
+            &mut requires_env,
+            &mut clause_bounds,
+            &mut fresh,
+        ) {
+            context_parts.extend(clause_bounds);
+            context_parts.push(bf);
+        }
+    }
+    let context = bf_and(context_parts);
     instantiate_template(
         template,
         initial,
@@ -7194,6 +7234,7 @@ fn template_valid_for_function(
         &param_syms,
         &mut bounds,
         &mut fresh,
+        Some(&context),
     )
     .is_some()
 }
@@ -8682,6 +8723,95 @@ def main():
             Verdict::Failed
         );
         let unknown = clause(&report, "direct_maybe_alias_conflict");
+        assert_eq!(unknown.verdict, Verdict::Unknown);
+        assert_eq!(
+            unknown.provenance.unknown_causes,
+            vec![UnknownCause::OutOfFragment]
+        );
+    }
+
+    #[test]
+    fn transfers_path_disjoint_summary_writes() {
+        let report = report_for(
+            "def set_disjoint(xs: mut ref List[Int], i: Int, j: Int) -> Int:
+    requires i >= 0 and j >= 0 and i < j and j < len(xs)
+    xs[i] = 5
+    xs[j] = 6
+    return 0
+
+def callee_self(xs: List[Int], i: Int, j: Int) -> Int:
+    requires i >= 0 and j >= 0 and i < j and j < len(xs)
+    ensures xs[i] == 5 and xs[j] == 6
+    xs[i] = 5
+    xs[j] = 6
+    return 0
+
+def caller_const(xs: List[Int]) -> Int:
+    requires len(xs) >= 2
+    ensures xs[0] == 5 and xs[1] == 6
+    set_disjoint(xs, 0, 1)
+    return 0
+
+def caller_disjoint(xs: List[Int], i: Int, j: Int) -> Int:
+    requires i >= 0 and j >= 0 and i < j and j < len(xs)
+    ensures xs[i] == 5 and xs[j] == 6
+    set_disjoint(xs, i, j)
+    return 0
+
+def caller_no_requires(xs: List[Int], i: Int, j: Int) -> Int:
+    ensures xs[i] == 5 and xs[j] == 6
+    set_disjoint(xs, i, j)
+    return 0
+
+def caller_wrong(xs: List[Int], i: Int, j: Int) -> Int:
+    requires i >= 0 and j >= 0 and i < j and j < len(xs)
+    ensures xs[j] == 5
+    set_disjoint(xs, i, j)
+    return 0
+
+def set_bound(xs: mut ref List[Int], i: Int) -> Int:
+    requires i >= 1 and i < len(xs)
+    xs[0] = 5
+    xs[i] = 6
+    return 0
+
+def caller_bound(xs: List[Int], i: Int) -> Int:
+    requires i >= 1 and i < len(xs)
+    ensures xs[0] == 5 and xs[i] == 6
+    set_bound(xs, i)
+    return 0
+
+def set_alias_maybe(xs: mut ref List[Int], i: Int, j: Int) -> Int:
+    requires i >= 0 and j >= 0 and i <= j and j < len(xs)
+    xs[i] = 5
+    xs[j] = 6
+    return 0
+
+def caller_alias_maybe(xs: List[Int], i: Int, j: Int) -> Int:
+    requires i >= 0 and j >= 0 and i <= j and j < len(xs)
+    ensures xs[i] == 5 and xs[j] == 6
+    set_alias_maybe(xs, i, j)
+    return 0
+
+def main():
+    return
+",
+        );
+        for function in [
+            "callee_self",
+            "caller_const",
+            "caller_disjoint",
+            "caller_no_requires",
+            "caller_bound",
+        ] {
+            assert_eq!(
+                clause(&report, function).verdict,
+                Verdict::Proved,
+                "{function} should prove"
+            );
+        }
+        assert_eq!(clause(&report, "caller_wrong").verdict, Verdict::Failed);
+        let unknown = clause(&report, "caller_alias_maybe");
         assert_eq!(unknown.verdict, Verdict::Unknown);
         assert_eq!(
             unknown.provenance.unknown_causes,

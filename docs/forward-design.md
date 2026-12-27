@@ -953,7 +953,8 @@ preserves untouched sibling facts across in-place nested summary updates
 summary transfers (D193), compatible constant/symbolic list-write
 composition for direct lists, reads, and summary transfers (D194), and
 proof-context-disjoint constant/symbolic write keys such as `i >= 1` or
-`i < j` (D195).
+`i < j` (D195), and callee-requires-context template validation and
+path-disjoint summary write transfer (D196).
 Recorded gaps
 include conflicting aliasable symbolic list keys, further symbolic-write
 composition, deeper paths, other variable/zero
@@ -1086,7 +1087,9 @@ is optional and cannot hide diagnostics. Every new fragment rule needs:
   aliasing entry stores the same value while keeping conflicting values and
   untracked constant reads unknown; D195 proves linear constant/symbolic
   write keys disjoint when equality is infeasible under the current proof
-  context (requires, path, statement bounds);
+  context (requires, path, statement bounds); D196 validates and transfers
+  path-disjoint summary templates under instantiated callee requires and
+  caller bounds;
   D141 adds bounded
   symbolic list-index reads with non-trapping bounds, alias keys, and
   tainted-counterexample fallback; D142 adds exact symbolic list-element
@@ -1225,7 +1228,11 @@ is optional and cannot hide diagnostics. Every new fragment rule needs:
   symbolic writes/reads and mixed summary transfers while conflicting values
   and untracked constant reads stay unknown; D195 uses current proof context
   to prove differing constant/symbolic write keys disjoint under constraints
-  such as `i >= 1` or `i < j` while aliasing-equal contexts stay unknown.
+  such as `i >= 1` or `i < j` while aliasing-equal contexts stay unknown;
+  D196 threads callee-requires and caller-bound context through summary
+  template validation and effect transfer so path-disjoint differing writes
+  cross `mut ref` summary boundaries while satisfiable-alias effects stay
+  unknown.
   Loop-invariant and
   interface-backed/effectful summaries remain open. Exit: summary assumption fixtures,
   cyclic/unknown fallbacks, invariant base/step fixtures, docs updated,

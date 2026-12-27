@@ -9234,3 +9234,56 @@ Solution implemented in the driver/compiler:
   `git diff --check`, `snake-dev audit`, `snake-dev counts --check`,
   `snake-dev refresh --check`, `cargo test --workspace`, and
   `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).
+
+## D196 — Proof-lite path-disjoint summary write transfer — 2026-12-27 — accepted
+
+- **Slice scope:** Epic 9 S2/S4 continuation. D195 proved disjoint list write
+  keys in direct function bodies using the current proof context, but a
+  `mut ref` callee whose symbolic writes are disjoint under its own `requires`
+  (for example `requires i < j` with `xs[i] = 5; xs[j] = 6`) was not
+  summarized because template validation and caller instantiation lacked that
+  context. Template validation now evaluates the callee's evaluable `requires`
+  clauses under identity parameter symbols, and call-site effect/result
+  template instantiation uses the evaluated callee `requires` assumptions plus
+  current argument/statement bounds as its compatibility context. Disjoint
+  defined effects transfer through summaries for constant or symbolic caller
+  indices and for mixed constant/symbolic effects; satisfiable-alias effects
+  still stay `unknown`. No CLI, report-format, language, runtime, or codegen
+  change.
+- **Semantics and soundness:** `SyntheticVars` carries an optional cloned proof
+  context used by template symbolic/constant compatibility checks. In
+  `prepare_summary_call_with_args`, callee `requires` clauses are evaluated
+  before effect instantiation with the existing sequential `requires_env`
+  handling and bounds collection, then combined into an effect context; moving
+  requires evaluation earlier preserves its side-effect/assumption ordering
+  relative to caller updates because only bounds and assumptions are produced
+  there. `template_valid_for_function` evaluates only clauses that model
+  successfully and ignores unmodeled clauses, so validation never assumes an
+  unavailable fact. Context-disjointness still uses solver `Unsat` of linear
+  key equality conjoined with the context; `Sat`/`Unknown` remains
+  conservative. New fixture `path_disjoint_summary_writes` proves direct callee
+  self-checking, constant caller arguments, symbolic caller constraints,
+  call-site requires-only assumptions, and constant-versus-symbolic disjoint
+  transfer, fails a wrong postcondition, and keeps a non-strict `i <= j`
+  potentially-aliasing summary `unknown`.
+- **Implementation:** `crates/compiler/src/prove.rs` adds a context field to
+  `SyntheticVars`, threads optional context through `instantiate_template` and
+  `instantiate_value_template`, applies it in summary-template compatibility
+  and `apply_constant_list_write`, reorders callee `requires` evaluation ahead
+  of effect instantiation in `prepare_summary_call_with_args`, and evaluates
+  callee `requires` in `template_valid_for_function`. Adds unit test
+  `transfers_path_disjoint_summary_writes` and prove fixture
+  `path_disjoint_summary_writes` (5 proved, 1 failed, 1 unknown). Derived
+  counts: 197 compiler unit tests, 166 UI cases, 52 run cases, 66 oracle
+  cases, 38 trace cases, 191 prove cases, 32 wasm C exports.
+- **Canonical docs:** `docs/design.md` records context-proved disjoint summary
+  write transfer; `docs/forward-design.md` updates Epic 9 current state and
+  S2/S4 staging; `docs/plan.md` adds the D196 milestone row and range;
+  `docs/handover.md` updates current state, suite version, proof-lite
+  pitfalls, next-slice wording, and counts block; `AGENTS.md` records the
+  invariant/status; `README.md` updates the decision range;
+  `crates/devtool/tests/devtool.rs` updates count expectations.
+- **Verification (measured 2026-12-27):** `cargo fmt --all -- --check`,
+  `git diff --check`, `snake-dev audit`, `snake-dev counts --check`,
+  `snake-dev refresh --check`, `cargo test --workspace`, and
+  `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).

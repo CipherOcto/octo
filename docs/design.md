@@ -701,7 +701,11 @@ def main():
   the current proof context (requires assumptions, path, and statement
   bounds), so constrained constant/symbolic writes with differing values
   compose exactly while satisfiable-equal contexts stay conservative
-  (D195). Unmapped
+  (D195). `mut ref` summary templates also validate and transfer with an
+  optional proof context built from evaluable callee `requires` clauses plus
+  caller argument/statement bounds, so path-disjoint defined effects transfer
+  through summaries while satisfiable-alias effects stay conservative (D196).
+  Unmapped
   callee-internal leaf values
   in nested struct/list summary templates (such as unmodified sibling fields)
   materialize as fresh tainted caller symbols, so exact assigned struct fields

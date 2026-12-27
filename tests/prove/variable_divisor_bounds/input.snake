@@ -1,0 +1,52 @@
+def div_var_nonneg(x: Int, d: Int) -> Int:
+    requires x >= 0 and d > 0
+    ensures result >= 0
+    return x / d
+
+def div_var_nonpos(x: Int, d: Int) -> Int:
+    requires x <= 0 and d > 0
+    ensures result <= 0
+    return x / d
+
+def div_var_bound(x: Int, d: Int) -> Int:
+    requires x >= 0 and x <= 10 and d > 0
+    ensures result <= 10
+    return x / d
+
+def div_var_neg_divisor(x: Int, d: Int) -> Int:
+    requires x >= 0 and d < 0
+    ensures result <= 0
+    return x / d
+
+def div_var_neg_both(x: Int, d: Int) -> Int:
+    requires x <= 0 and d < 0
+    ensures result >= 0
+    return x / d
+
+def mod_var_nonneg(x: Int, d: Int) -> Int:
+    requires x >= 0 and x <= 10 and d > 0
+    ensures result >= 0 and result <= 10 and result < d
+    return x % d
+
+def mod_var_nonpos(x: Int, d: Int) -> Int:
+    requires x <= 0 and d > 0
+    ensures result <= 0
+    return x % d
+
+def mod_var_neg_divisor(x: Int, d: Int) -> Int:
+    requires x >= 0 and x <= 10 and d < 0
+    ensures result >= 0 and result <= 10 and result < 0 - d
+    return x % d
+
+def mod_var_unknown_sign(x: Int, d: Int) -> Int:
+    requires x >= 0
+    ensures result >= 0
+    return x % d
+
+def div_var_wrong(x: Int, d: Int) -> Int:
+    requires x >= 0 and d > 0
+    ensures result >= 1
+    return x / d
+
+def main():
+    return

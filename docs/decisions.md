@@ -9383,3 +9383,49 @@ Solution implemented in the driver/compiler:
   `git diff --check`, `snake-dev audit`, `snake-dev counts --check`,
   `snake-dev refresh --check`, `cargo test --workspace`, and
   `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).
+
+## D199 — Proof-lite variable-divisor sign bounds — 2026-12-27 — accepted
+
+- **Slice scope:** Epic 9 S2 continuation. Proof-lite modeled variable `/`/`%`
+  divisors only for exact linear constant-multiple dividends, leaving sign or
+  magnitude facts with variable divisors `unknown`. When the current proof
+  context proves the divisor is strictly positive or negative, truncating
+  division and remainder now add sound sign and magnitude bounds derived from
+  the dividend sign (quotient sign and `|q| <= |x|` for known-sign operands;
+  remainder sign and `|r| <= min(|x|, |d| - 1)`), while unknown divisor signs,
+  zero divisors, nonlinear multiplication, and exact quotient/remainder
+  identities stay `unknown`/unmodeled. No CLI, report-format, language,
+  runtime, or codegen change.
+- **Semantics and soundness:** `eval_binary` and `eval_divmod` accept the
+  optional proof context (propagated by D198); variable divisors fall back to
+  `eval_variable_divmod`, which combines caller context and accumulated
+  expression bounds and uses the internal linear solver to prove divisor and
+  dividend signs before adding linear bounds. Quotient sign/magnitude bounds
+  are added only from the proven divisor sign (and dividend sign when known),
+  and remainder bounds use truncation-toward-zero facts that hold for every
+  nonzero divisor and dividend; no nonlinear equality linking quotient,
+  divisor, and remainder is asserted. Missing sign context returns `None` so
+  unconstrained variable divisors remain out of fragment. New fixture
+  `variable_divisor_bounds` proves positive/negative divisor and dividend
+  combinations, dividend-magnitude quotient bounds, positive/negative divisor
+  remainder bounds and magnitude limits, fails a wrong stronger quotient
+  bound, and keeps an unconstrained divisor sign `unknown`.
+- **Implementation:** `crates/compiler/src/prove.rs` threads context through
+  `eval_binary` and `eval_divmod`, adds `eval_variable_divmod` with solver-
+  proved sign/magnitude bounds for quotient and remainder, and updates
+  `eval_binary` call sites. Adds unit test
+  `models_variable_divisor_sign_bounds` and prove fixture
+  `variable_divisor_bounds` (8 proved, 1 failed, 1 unknown). Derived counts:
+  200 compiler unit tests, 166 UI cases, 52 run cases, 66 oracle cases, 38
+  trace cases, 194 prove cases, 32 wasm C exports.
+- **Canonical docs:** `docs/design.md` records variable-divisor sign/magnitude
+  bounds; `docs/forward-design.md` updates Epic 9 current state and S2
+  staging; `docs/plan.md` adds the D199 milestone row and range;
+  `docs/handover.md` updates current state, suite version, proof-lite pitfalls,
+  next-slice wording, and counts block; `AGENTS.md` records the
+  invariant/status; `README.md` updates the decision range;
+  `crates/devtool/tests/devtool.rs` updates count expectations.
+- **Verification (measured 2026-12-27):** `cargo fmt --all -- --check`,
+  `git diff --check`, `snake-dev audit`, `snake-dev counts --check`,
+  `snake-dev refresh --check`, `cargo test --workspace`, and
+  `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).

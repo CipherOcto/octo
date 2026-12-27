@@ -955,12 +955,14 @@ composition for direct lists, reads, and summary transfers (D194), and
 proof-context-disjoint constant/symbolic write keys such as `i >= 1` or
 `i < j` (D195), and callee-requires-context template validation and
 path-disjoint summary write transfer (D196), caller-context summary write
-composition for statement calls (D197), and caller-context propagation through
-expression and operator summary calls (D198).
+composition for statement calls (D197), caller-context propagation through
+expression and operator summary calls (D198), and context-proven sign and
+magnitude bounds for variable divisors (D199).
 Recorded gaps
 include conflicting aliasable symbolic list keys, further symbolic-write
-composition, deeper paths, other variable/zero
-divisors, unmapped string-origin effects/complex symbolic list
+composition, deeper paths, unknown-sign or zero
+divisors and nonlinear quotient/remainder identities, unmapped string-origin
+effects/complex symbolic list
 writes/effectful or interface-backed separate-compilation summaries, loop
 invariants, remaining
 enum equality/discriminant reasoning beyond repeated-match payload identity,
@@ -1094,6 +1096,8 @@ is optional and cannot hide diagnostics. Every new fragment rule needs:
   caller bounds; D197 also conjoins caller `requires` and statement path
   context into statement-call summary compatibility; D198 propagates that
   caller context through recursive expression and operator call evaluation;
+  D199 adds sign and magnitude bounds for variable `/`/`%` divisors when the
+  context proves positive or negative divisor/dividend signs;
   D141 adds bounded
   symbolic list-index reads with non-trapping bounds, alias keys, and
   tainted-counterexample fallback; D142 adds exact symbolic list-element
@@ -1240,7 +1244,8 @@ is optional and cannot hide diagnostics. Every new fragment rule needs:
   summary preparation so disjoint caller writes compose with summarized
   `mut ref` effects while unconstrained aliases stay unknown; D198 propagates
   that context through expression and operator summary calls while unconstrained
-  aliases stay unknown.
+  aliases stay unknown; D199 adds solver-proven sign/magnitude bounds for
+  variable divisors while unknown-sign divisions remain unknown.
   Loop-invariant and
   interface-backed/effectful summaries remain open. Exit: summary assumption fixtures,
   cyclic/unknown fallbacks, invariant base/step fixtures, docs updated,

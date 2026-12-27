@@ -1761,13 +1761,13 @@ fn eval_expr(
                     };
                     bounds.push(implied);
                 }
-                eval_binary(*op, Sym::Bool(left_bf), right, bounds, fresh)
+                eval_binary(*op, Sym::Bool(left_bf), right, bounds, fresh, context)
             } else {
                 let left = eval_expr(lhs, env, bounds, fresh, context)?;
                 let rhs_mutated = mutated_locals(rhs, &fresh.mut_ref_sites);
                 let right = eval_expr(rhs, env, bounds, fresh, context)?;
                 let left = refresh_deferred_local(lhs, &rhs_mutated, env, left)?;
-                eval_binary(*op, left, right, bounds, fresh)
+                eval_binary(*op, left, right, bounds, fresh, context)
             }
         }
         ExprKind::EnumLit {
@@ -4425,6 +4425,7 @@ fn eval_divmod(
     quotient: bool,
     bounds: &mut Vec<BF>,
     fresh: &mut Fresh,
+    context: Option<&BF>,
 ) -> Option<Lin> {
     if let Some(factor) = divisible_multiple(&dividend, &divisor) {
         // A zero divisor traps and is excluded from non-trapping proof paths;
@@ -4435,14 +4436,16 @@ fn eval_divmod(
             Lin::constant(0)
         });
     }
-    let divisor = divisor.constant_value()?;
-    if divisor == 0 {
+    let Some(divisor_const) = divisor.constant_value() else {
+        return eval_variable_divmod(dividend, divisor, quotient, bounds, fresh, context);
+    };
+    if divisor_const == 0 {
         return None;
     }
-    if divisor == 1 {
+    if divisor_const == 1 {
         return Some(if quotient { dividend } else { Lin::constant(0) });
     }
-    if divisor == -1 {
+    if divisor_const == -1 {
         return Some(if quotient {
             dividend.neg()?
         } else {
@@ -4451,19 +4454,19 @@ fn eval_divmod(
     }
     if let Some(value) = dividend.constant_value() {
         let result = if quotient {
-            value / divisor
+            value / divisor_const
         } else {
-            value % divisor
+            value % divisor_const
         };
         return Some(Lin::constant(result));
     }
     let q = Lin::var(fresh.next_id());
     let r = Lin::var(fresh.next_id());
-    let scaled = q.scale(divisor)?;
+    let scaled = q.scale(divisor_const)?;
     let diff = r.clone().sub(&dividend)?.add(&scaled)?;
     bounds.push(bf_le(diff.clone()));
     bounds.push(bf_le(diff.neg()?));
-    let max_rem = divisor.abs().checked_sub(1)?;
+    let max_rem = divisor_const.abs().checked_sub(1)?;
     bounds.push(bf_le(r.clone().add_const(-max_rem)?));
     bounds.push(bf_le(r.neg()?.add_const(-max_rem)?));
     let dividend_negative = bf_le(dividend.clone().add_const(1)?);
@@ -4475,12 +4478,97 @@ fn eval_divmod(
     Some(if quotient { q } else { r })
 }
 
+/// Model a variable-divisor division or remainder with sign and magnitude
+/// bounds when the current proof context proves the divisor sign (D199).
+/// The exact remainder equation is nonlinear, so no equality linking quotient,
+/// divisor, and remainder is asserted; only truncating-division facts derived
+/// from operand signs are added, keeping unproven sign cases `unknown`.
+fn eval_variable_divmod(
+    dividend: Lin,
+    divisor: Lin,
+    quotient: bool,
+    bounds: &mut Vec<BF>,
+    fresh: &mut Fresh,
+    context: Option<&BF>,
+) -> Option<Lin> {
+    let context = context_with_bounds(context, bounds)?;
+    let proves = |goal: &BF, fresh: &Fresh| -> bool {
+        let mut parts = vec![context.clone()];
+        let axioms = fresh.axioms_bf();
+        if axioms != BF::Const(true) {
+            parts.push(axioms);
+        }
+        parts.push(bf_not(goal.clone()));
+        sat_bf(&bf_and(parts)) == SatResult::Unsat
+    };
+    let divisor_positive = proves(&bf_not(bf_le(divisor.clone())), fresh);
+    let divisor_negative = if divisor_positive {
+        false
+    } else {
+        proves(&bf_not(bf_le(divisor.neg()?)), fresh)
+    };
+    if !divisor_positive && !divisor_negative {
+        return None;
+    }
+    let dividend_nonnegative = proves(&bf_le(dividend.neg()?), fresh);
+    let dividend_nonpositive = if dividend_nonnegative {
+        false
+    } else {
+        proves(&bf_le(dividend.clone()), fresh)
+    };
+    let q = Lin::var(fresh.next_id());
+    let r = Lin::var(fresh.next_id());
+    if quotient {
+        if divisor_positive {
+            if dividend_nonnegative {
+                // 0 <= q <= x
+                bounds.push(bf_le(q.neg()?));
+                bounds.push(bf_le(q.clone().sub(&dividend)?));
+            } else if dividend_nonpositive {
+                // x <= q <= 0
+                bounds.push(bf_le(dividend.clone().sub(&q)?));
+                bounds.push(bf_le(q.clone()));
+            }
+        } else if dividend_nonnegative {
+            // -x <= q <= 0
+            bounds.push(bf_le(q.clone().add(&dividend)?.neg()?));
+            bounds.push(bf_le(q.clone()));
+        } else if dividend_nonpositive {
+            // 0 <= q <= -x
+            bounds.push(bf_le(q.neg()?));
+            bounds.push(bf_le(q.clone().add(&dividend)?));
+        }
+        Some(q)
+    } else {
+        // Truncating remainder has the dividend's sign and magnitude below
+        // |divisor|, so |r| <= |x| and |r| <= |d| - 1.
+        if dividend_nonnegative {
+            bounds.push(bf_le(r.neg()?));
+            bounds.push(bf_le(r.clone().sub(&dividend)?));
+        } else if dividend_nonpositive {
+            bounds.push(bf_le(r.clone()));
+            bounds.push(bf_le(dividend.clone().sub(&r)?));
+        }
+        if divisor_positive {
+            // 1 - d <= r <= d - 1
+            bounds.push(bf_le(Lin::constant(1).sub(&divisor)?.sub(&r)?));
+            bounds.push(bf_le(r.clone().sub(&divisor)?.add_const(1)?));
+        } else {
+            // 1 + d <= r <= -d - 1
+            bounds.push(bf_le(Lin::constant(1).add(&divisor)?.sub(&r)?));
+            bounds.push(bf_le(r.clone().add(&divisor)?.add_const(1)?));
+        }
+        Some(r)
+    }
+}
+
 fn eval_binary(
     op: BinOp,
     left: Sym,
     right: Sym,
     bounds: &mut Vec<BF>,
     fresh: &mut Fresh,
+    context: Option<&BF>,
 ) -> Option<Sym> {
     match op {
         BinOp::Add => match (left, right) {
@@ -4505,11 +4593,15 @@ fn eval_binary(
             _ => None,
         },
         BinOp::Div => match (left, right) {
-            (Sym::Int(a), Sym::Int(b)) => Some(Sym::Int(eval_divmod(a, b, true, bounds, fresh)?)),
+            (Sym::Int(a), Sym::Int(b)) => {
+                Some(Sym::Int(eval_divmod(a, b, true, bounds, fresh, context)?))
+            }
             _ => None,
         },
         BinOp::Mod => match (left, right) {
-            (Sym::Int(a), Sym::Int(b)) => Some(Sym::Int(eval_divmod(a, b, false, bounds, fresh)?)),
+            (Sym::Int(a), Sym::Int(b)) => {
+                Some(Sym::Int(eval_divmod(a, b, false, bounds, fresh, context)?))
+            }
             _ => None,
         },
         BinOp::And => match (left, right) {
@@ -5186,7 +5278,14 @@ fn eval_loop_cond(
             let Sym::Int(index) = env.get(var)?.clone() else {
                 return None;
             };
-            eval_binary(BinOp::Lt, Sym::Int(index), end.clone(), bounds, fresh)
+            eval_binary(
+                BinOp::Lt,
+                Sym::Int(index),
+                end.clone(),
+                bounds,
+                fresh,
+                context,
+            )
         }
         LoopCondition::ForList { index, len, .. } => {
             let Sym::Int(index) = env.get(index)?.clone() else {
@@ -5198,6 +5297,7 @@ fn eval_loop_cond(
                 Sym::Int(len.clone()),
                 bounds,
                 fresh,
+                context,
             )
         }
     }
@@ -5576,7 +5676,14 @@ impl<'a> ExecCtx<'a> {
                             normal.push(state.unknown());
                             continue;
                         };
-                        match eval_binary(*op, old, rhs, &mut bounds, &mut self.fresh) {
+                        match eval_binary(
+                            *op,
+                            old,
+                            rhs,
+                            &mut bounds,
+                            &mut self.fresh,
+                            Some(&context),
+                        ) {
                             Some(sym) => {
                                 apply_bounds(&mut state, bounds);
                                 state.env.insert(id, sym);
@@ -5637,7 +5744,14 @@ impl<'a> ExecCtx<'a> {
                         bf_and(vec![self.requires_assumptions.clone(), state.path.clone()]);
                     let updated = state.env.get(&root).cloned().and_then(|mut base| {
                         let old = read_place_path(&base, &path, &mut bounds, &mut self.fresh)?;
-                        let result = eval_binary(*op, old, rhs, &mut bounds, &mut self.fresh)?;
+                        let result = eval_binary(
+                            *op,
+                            old,
+                            rhs,
+                            &mut bounds,
+                            &mut self.fresh,
+                            Some(&context),
+                        )?;
                         write_place_path(
                             &mut base,
                             &path,
@@ -8498,6 +8612,36 @@ mod tests {
             );
         }
         let unknown = clause(&report, "unknown");
+        assert_eq!(unknown.verdict, Verdict::Unknown);
+        assert_eq!(
+            unknown.provenance.unknown_causes,
+            vec![UnknownCause::OutOfFragment]
+        );
+    }
+
+    #[test]
+    fn models_variable_divisor_sign_bounds() {
+        let report = report_for(
+            "def div_var_nonneg(x: Int, d: Int) -> Int:\n    requires x >= 0 and d > 0\n    ensures result >= 0\n    return x / d\n\ndef div_var_nonpos(x: Int, d: Int) -> Int:\n    requires x <= 0 and d > 0\n    ensures result <= 0\n    return x / d\n\ndef div_var_bound(x: Int, d: Int) -> Int:\n    requires x >= 0 and x <= 10 and d > 0\n    ensures result <= 10\n    return x / d\n\ndef div_var_neg_divisor(x: Int, d: Int) -> Int:\n    requires x >= 0 and d < 0\n    ensures result <= 0\n    return x / d\n\ndef div_var_neg_both(x: Int, d: Int) -> Int:\n    requires x <= 0 and d < 0\n    ensures result >= 0\n    return x / d\n\ndef mod_var_nonneg(x: Int, d: Int) -> Int:\n    requires x >= 0 and x <= 10 and d > 0\n    ensures result >= 0 and result <= 10 and result < d\n    return x % d\n\ndef mod_var_nonpos(x: Int, d: Int) -> Int:\n    requires x <= 0 and d > 0\n    ensures result <= 0\n    return x % d\n\ndef mod_var_neg_divisor(x: Int, d: Int) -> Int:\n    requires x >= 0 and x <= 10 and d < 0\n    ensures result >= 0 and result <= 10 and result < 0 - d\n    return x % d\n\ndef mod_var_unknown_sign(x: Int, d: Int) -> Int:\n    requires x >= 0\n    ensures result >= 0\n    return x % d\n\ndef div_var_wrong(x: Int, d: Int) -> Int:\n    requires x >= 0 and d > 0\n    ensures result >= 1\n    return x / d\n\ndef main():\n    return\n",
+        );
+        for function in [
+            "div_var_nonneg",
+            "div_var_nonpos",
+            "div_var_bound",
+            "div_var_neg_divisor",
+            "div_var_neg_both",
+            "mod_var_nonneg",
+            "mod_var_nonpos",
+            "mod_var_neg_divisor",
+        ] {
+            assert_eq!(
+                clause(&report, function).verdict,
+                Verdict::Proved,
+                "{function} should prove"
+            );
+        }
+        assert_eq!(clause(&report, "div_var_wrong").verdict, Verdict::Failed);
+        let unknown = clause(&report, "mod_var_unknown_sign");
         assert_eq!(unknown.verdict, Verdict::Unknown);
         assert_eq!(
             unknown.provenance.unknown_causes,

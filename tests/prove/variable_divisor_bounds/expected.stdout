@@ -1,0 +1,11 @@
+div_var_nonneg: ensures `result >= 0`: proved
+div_var_nonpos: ensures `result <= 0`: proved
+div_var_bound: ensures `result <= 10`: proved
+div_var_neg_divisor: ensures `result <= 0`: proved
+div_var_neg_both: ensures `result >= 0`: proved
+mod_var_nonneg: ensures `result >= 0 and result <= 10 and result < d`: proved
+mod_var_nonpos: ensures `result <= 0`: proved
+mod_var_neg_divisor: ensures `result >= 0 and result <= 10 and result < 0 - d`: proved
+mod_var_unknown_sign: ensures `result >= 0`: unknown
+div_var_wrong: ensures `result >= 1`: failed
+summary: 8 proved, 1 failed, 1 unknown

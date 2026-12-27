@@ -713,6 +713,9 @@ def main():
   evaluation and statement expression sites, so disjoint writes also compose
   for calls nested in assignments, conditions, loops, returns, and other
   expressions while unconstrained aliases stay conservative (D198).
+  Variable `/`/`%` divisors with context-proven positive or negative signs
+  gain sound sign and magnitude bounds for quotient and remainder, while
+  unknown divisor signs stay out of fragment (D199).
   Unmapped
   callee-internal leaf values
   in nested struct/list summary templates (such as unmodified sibling fields)
@@ -785,8 +788,13 @@ def main():
   divisor `d` is modeled for `/` and `%` when the dividend is an exact linear
   constant multiple `k * d` (including `0` and the same linear expression),
   giving quotient `k` and remainder `0` on non-trapping paths where `d` is
-  nonzero; single-variable constant equalities implied by `requires`, an
-  `if`/`else` branch, or an `assert` substitute that constant into later
+  nonzero; when the current proof context proves a variable divisor strictly
+  positive or negative, truncating `/` and `%` add sign and magnitude bounds
+  derived from the proven operand signs (`|q| <= |x|`, remainder sign follows
+  the dividend, `|r| <= min(|x|, |d| - 1)`) without asserting the nonlinear
+  quotient/remainder identity (D199); single-variable constant equalities
+  implied by `requires`, an `if`/`else` branch, or an `assert` substitute that
+  constant into later
   environment expressions and path conditions (D140), and linear equalities
   refine the first variable whose coefficient exactly divides every remaining
   coefficient and the constant to the negated rest divided by that
@@ -913,8 +921,8 @@ def main():
   (D148/D149/D150/D151/D152/D153/D154/D155/D156/D157/D158/D159/D160/D161/D162/D163/D164/D165/D166/D167/D168/D169/D170/D171/D172/D173/D174/D175/D176/D177/D178/D179/D180/D181/D182/D183/D184/D185/D186/D187/D188/D189/D190/D191/D192/D193). Functions with unmodeled return shapes, unmodeled call arguments,
   recursive/cyclic summary dependencies, and out-of-fragment calls stay out of
   fragment. Loops without invariants, unmodeled calls,
-  non-linear multiplication, other variable or zero `/`/`%` divisors
-  (D066/D077/D140), unknown-content string
+  non-linear multiplication, unknown-sign or zero `/`/`%` divisors
+  (D066/D077/D140/D199), unknown-content string
   equality beyond
   D082/D086/D088/D089/D090/D091/D092/D093/D094
   length/origin/congruence/cancellation/empty-literal reasoning, unmodeled

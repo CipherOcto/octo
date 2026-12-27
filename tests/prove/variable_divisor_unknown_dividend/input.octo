@@ -1,0 +1,40 @@
+def identity_pos_div(x: Int, d: Int) -> Bool:
+    requires d > 0
+    ensures result == True
+    return (x / d) * d + x % d == x
+
+def identity_neg_div(x: Int, d: Int) -> Bool:
+    requires d < 0
+    ensures result == True
+    return (x / d) * d + x % d == x
+
+def identity_bind(x: Int, d: Int) -> Bool:
+    requires d > 0
+    ensures result == True
+    q = x / d
+    r = x % d
+    return q * d + r == x
+
+def sign_conditional_pos(x: Int, d: Int) -> Bool:
+    requires d > 0
+    ensures result == True
+    q = x / d
+    if x >= 0:
+        return q >= 0 and q <= x
+    return q <= 0 and q >= x
+
+def sign_conditional_neg(x: Int, d: Int) -> Bool:
+    requires d < 0
+    ensures result == True
+    q = x / d
+    if x >= 0:
+        return q <= 0 and q >= 0 - x
+    return q >= 0 and q <= 0 - x
+
+def missing_remainder_unknown(x: Int, d: Int) -> Bool:
+    requires d > 0
+    ensures result == False
+    return (x / d) * d == x
+
+def main():
+    return

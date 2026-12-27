@@ -344,7 +344,9 @@ the handover counts block.
   divisors regardless of divisor sign (D203), and D223 links variable-divisor
   quotient and remainder symbols with the exact truncating identity
   `q * d + r == x` through the canonical nonlinear product monomial when
-  divisor and dividend signs are proven;
+  divisor and dividend signs are proven, and D224 extends the shared relation
+  and conditional quotient bounds to unknown-sign dividends when only the
+  divisor sign is proven while keeping the product tainted conservatively;
   `mut ref` list
   summaries transfer multiple symbolic-index
   writes onto parameter-backed or literal caller lists under
@@ -567,7 +569,10 @@ the handover counts block.
   quotient and remainder symbols when divisor and dividend signs are proven,
   asserting the exact truncating identity `q * d + r == x` through the D222
   canonical monomial product while unknown-sign divisors stay on the
-  D199/D202 bounds/out-of-fragment behavior (D223). Symbolic list-index reads on modeled parameter-backed lists add non-trapping
+  D199/D202 bounds/out-of-fragment behavior (D223). When only the divisor
+  sign is proven, conditional quotient bounds and the shared `q * d + r == x`
+  relation still cover unknown-sign dividends, with the nonlinear product
+  tainted conservatively (D224). Symbolic list-index reads on modeled parameter-backed lists add non-trapping
   bounds and deterministic arbitrary elements keyed by list identity and index
   expression; counterexamples depending on that abstraction stay `unknown`
   (D141). Symbolic list-element writes are exact on pristine lists, updates of
@@ -679,7 +684,7 @@ the handover counts block.
   only after the language stabilizes.
 - **Generics, meta-programming, and acceleration status (D106, D107, D108,
   D109, D110, D111, D112, D113, D122, D123, D126, D127, D128, D129, D130,
-  D131, D132, D133, D134, D135, D136, D137, D138, D139, D140, D141, D142, D143, D144, D145, D146, D147, D148, D149, D150, D151, D152, D153, D154, D155, D156, D157, D158, D159, D160, D161, D162, D163, D164, D165, D166, D167, D168, D169, D170, D171, D172, D173, D174, D175, D176, D177, D178, D179, D180, D181, D182, D183, D184, D185, D186, D187, D188, D189, D190, D191, D192, D193, D194, D195, D196, D197, D198, D199, D200, D201, D202, D203, D204, D205, D206, D207, D208, D209, D210, D211, D212, D213, D214, D215, D216, D217, D218, D219, D220, D221, D222, D223):** built-in
+  D131, D132, D133, D134, D135, D136, D137, D138, D139, D140, D141, D142, D143, D144, D145, D146, D147, D148, D149, D150, D151, D152, D153, D154, D155, D156, D157, D158, D159, D160, D161, D162, D163, D164, D165, D166, D167, D168, D169, D170, D171, D172, D173, D174, D175, D176, D177, D178, D179, D180, D181, D182, D183, D184, D185, D186, D187, D188, D189, D190, D191, D192, D193, D194, D195, D196, D197, D198, D199, D200, D201, D202, D203, D204, D205, D206, D207, D208, D209, D210, D211, D212, D213, D214, D215, D216, D217, D218, D219, D220, D221, D222, D223, D224):** built-in
   `List[T]`/`Option[T]`/`Result[T, E]` generics, top-level generic functions
   and methods with monomorphization (D111/D122), explicit call-site type
   arguments (D123), user-declared generic structs/enums with concrete
@@ -733,7 +738,8 @@ the handover counts block.
   writes (D197), expression-call context propagation (D198),
   variable-divisor sign bounds (D199), nonlinear multiplication sign bounds
   (D200), canonical nonlinear monomial identities (D222), variable-divisor
-  quotient/remainder relations (D223), small-dividend
+  quotient/remainder relations (D223), unknown-dividend-sign variable-divisor
+  relations (D224), small-dividend
   division/remainder identities (D201), and
   nonzero-divisor remainder bounds (D202), zero-dividend division/remainder
   identities (D203), structural tuple types/literals with numeric field

@@ -4824,75 +4824,102 @@ fn eval_variable_divmod(
     if abs_less {
         return Some(if quotient { Lin::constant(0) } else { dividend });
     }
-    let (q, r) = if dividend_nonnegative || dividend_nonpositive {
-        let key = (dividend.clone(), divisor.clone());
-        let (q_var, r_var) = if let Some(&(q_var, r_var)) = fresh.divmod_pairs.get(&key) {
-            (q_var, r_var)
-        } else {
-            let q_var = fresh.next_id();
-            let r_var = fresh.next_id();
-            fresh.divmod_pairs.insert(key, (q_var, r_var));
-            (q_var, r_var)
-        };
-        let q = Lin::var(q_var);
-        let r = Lin::var(r_var);
-        // Truncating quotient sign follows dividend/divisor sign agreement.
-        if dividend_nonnegative {
-            if divisor_positive {
-                // 0 <= q <= x
-                bounds.push(bf_le(q.neg()?));
-                bounds.push(bf_le(q.clone().sub(&dividend)?));
-            } else {
-                // -x <= q <= 0
-                bounds.push(bf_le(q.clone().add(&dividend)?.neg()?));
-                bounds.push(bf_le(q.clone()));
-            }
-            // r has the dividend's sign and magnitude below |divisor|:
-            // 0 <= r <= x and |r| <= |d| - 1.
-            bounds.push(bf_le(r.neg()?));
-            bounds.push(bf_le(r.clone().sub(&dividend)?));
-        } else {
-            if divisor_positive {
-                // x <= q <= 0
-                bounds.push(bf_le(dividend.clone().sub(&q)?));
-                bounds.push(bf_le(q.clone()));
-            } else {
-                // 0 <= q <= -x
-                bounds.push(bf_le(q.neg()?));
-                bounds.push(bf_le(q.clone().add(&dividend)?));
-            }
-            // x <= r <= 0 and |r| <= |d| - 1.
-            bounds.push(bf_le(r.clone()));
-            bounds.push(bf_le(dividend.clone().sub(&r)?));
-        }
-        if divisor_positive {
-            // 1 - d <= r <= d - 1
-            bounds.push(bf_le(Lin::constant(1).sub(&divisor)?.sub(&r)?));
-            bounds.push(bf_le(r.clone().sub(&divisor)?.add_const(1)?));
-        } else {
-            // 1 + d <= r <= -d - 1
-            bounds.push(bf_le(Lin::constant(1).add(&divisor)?.sub(&r)?));
-            bounds.push(bf_le(r.clone().add(&divisor)?.add_const(1)?));
-        }
-        // Exact truncating identity q * d + r == x via the canonical
-        // nonlinear product monomial (D222/D223).
-        let product_context = with_assumption_bounds(&context, bounds);
-        let product = eval_nonlinear_mul(
-            q.clone(),
-            divisor.clone(),
-            bounds,
-            fresh,
-            Some(&product_context),
-        )?;
-        let diff = product.add(&r)?.sub(&dividend)?;
-        bounds.push(bf_le(diff.clone()));
-        bounds.push(bf_le(diff.neg()?));
-        (q, r)
+    let key = (dividend.clone(), divisor.clone());
+    let (q_var, r_var) = if let Some(&(q_var, r_var)) = fresh.divmod_pairs.get(&key) {
+        (q_var, r_var)
     } else {
-        let q = Lin::var(fresh.next_id());
-        let r = Lin::var(fresh.next_id());
-        (q, r)
+        let q_var = fresh.next_id();
+        let r_var = fresh.next_id();
+        fresh.divmod_pairs.insert(key, (q_var, r_var));
+        (q_var, r_var)
     };
+    let q = Lin::var(q_var);
+    let r = Lin::var(r_var);
+    if dividend_nonnegative {
+        if divisor_positive {
+            // 0 <= q <= x
+            bounds.push(bf_le(q.neg()?));
+            bounds.push(bf_le(q.clone().sub(&dividend)?));
+        } else {
+            // -x <= q <= 0
+            bounds.push(bf_le(q.clone().add(&dividend)?.neg()?));
+            bounds.push(bf_le(q.clone()));
+        }
+        // r has the dividend's sign and magnitude below |divisor|:
+        // 0 <= r <= x and |r| <= |d| - 1.
+        bounds.push(bf_le(r.neg()?));
+        bounds.push(bf_le(r.clone().sub(&dividend)?));
+    } else if dividend_nonpositive {
+        if divisor_positive {
+            // x <= q <= 0
+            bounds.push(bf_le(dividend.clone().sub(&q)?));
+            bounds.push(bf_le(q.clone()));
+        } else {
+            // 0 <= q <= -x
+            bounds.push(bf_le(q.neg()?));
+            bounds.push(bf_le(q.clone().add(&dividend)?));
+        }
+        // x <= r <= 0 and |r| <= |d| - 1.
+        bounds.push(bf_le(r.clone()));
+        bounds.push(bf_le(dividend.clone().sub(&r)?));
+    } else if divisor_positive {
+        // Dividend sign is unknown; encode the truncating quotient bounds
+        // conditionally on the dividend sign (D224).
+        let x_nonpos = bf_le(dividend.clone());
+        let x_nonneg = bf_le(dividend.neg()?);
+        // x >= 0 => 0 <= q <= x.
+        bounds.push(bf_or(vec![bf_not(x_nonneg.clone()), bf_le(q.neg()?)]));
+        bounds.push(bf_or(vec![
+            bf_not(x_nonneg),
+            bf_le(q.clone().sub(&dividend)?),
+        ]));
+        // x <= 0 => x <= q <= 0.
+        bounds.push(bf_or(vec![bf_not(x_nonpos.clone()), bf_le(q.clone())]));
+        bounds.push(bf_or(vec![
+            bf_not(x_nonpos),
+            bf_le(dividend.clone().sub(&q)?),
+        ]));
+    } else {
+        // Dividend sign is unknown and divisor is negative: x >= 0 => -x <=
+        // q <= 0; x <= 0 => 0 <= q <= -x.
+        let x_nonpos = bf_le(dividend.clone());
+        let x_nonneg = bf_le(dividend.neg()?);
+        // x >= 0 => -x <= q <= 0.
+        bounds.push(bf_or(vec![bf_not(x_nonneg.clone()), bf_le(q.clone())]));
+        bounds.push(bf_or(vec![
+            bf_not(x_nonneg),
+            bf_le(q.clone().add(&dividend)?.neg()?),
+        ]));
+        // x <= 0 => 0 <= q <= -x.
+        bounds.push(bf_or(vec![bf_not(x_nonpos.clone()), bf_le(q.neg()?)]));
+        bounds.push(bf_or(vec![
+            bf_not(x_nonpos),
+            bf_le(q.clone().add(&dividend)?),
+        ]));
+    }
+    if divisor_positive {
+        // 1 - d <= r <= d - 1
+        bounds.push(bf_le(Lin::constant(1).sub(&divisor)?.sub(&r)?));
+        bounds.push(bf_le(r.clone().sub(&divisor)?.add_const(1)?));
+    } else {
+        // 1 + d <= r <= -d - 1
+        bounds.push(bf_le(Lin::constant(1).add(&divisor)?.sub(&r)?));
+        bounds.push(bf_le(r.clone().add(&divisor)?.add_const(1)?));
+    }
+    // Exact truncating identity q * d + r == x via the canonical nonlinear
+    // product monomial (D222/D223/D224); unknown dividend sign keeps the
+    // product tainted conservatively.
+    let product_context = with_assumption_bounds(&context, bounds);
+    let product = eval_nonlinear_mul(
+        q.clone(),
+        divisor.clone(),
+        bounds,
+        fresh,
+        Some(&product_context),
+    )?;
+    let diff = product.add(&r)?.sub(&dividend)?;
+    bounds.push(bf_le(diff.clone()));
+    bounds.push(bf_le(diff.neg()?));
     Some(if quotient { q } else { r })
 }
 
@@ -9217,6 +9244,32 @@ mod tests {
             Verdict::Failed
         );
         let unknown = clause(&report, "divmod_unknown_divisor");
+        assert_eq!(unknown.verdict, Verdict::Unknown);
+        assert_eq!(
+            unknown.provenance.unknown_causes,
+            vec![UnknownCause::OutOfFragment]
+        );
+    }
+
+    #[test]
+    fn models_variable_divisor_relation_for_unknown_dividend_sign() {
+        let report = report_for(
+            "def identity_pos_div(x: Int, d: Int) -> Bool:\n    requires d > 0\n    ensures result == True\n    return (x / d) * d + x % d == x\n\ndef identity_neg_div(x: Int, d: Int) -> Bool:\n    requires d < 0\n    ensures result == True\n    return (x / d) * d + x % d == x\n\ndef identity_bind(x: Int, d: Int) -> Bool:\n    requires d > 0\n    ensures result == True\n    q = x / d\n    r = x % d\n    return q * d + r == x\n\ndef sign_conditional_pos(x: Int, d: Int) -> Bool:\n    requires d > 0\n    ensures result == True\n    q = x / d\n    if x >= 0:\n        return q >= 0 and q <= x\n    return q <= 0 and q >= x\n\ndef sign_conditional_neg(x: Int, d: Int) -> Bool:\n    requires d < 0\n    ensures result == True\n    q = x / d\n    if x >= 0:\n        return q <= 0 and q >= 0 - x\n    return q >= 0 and q <= 0 - x\n\ndef missing_remainder_unknown(x: Int, d: Int) -> Bool:\n    requires d > 0\n    ensures result == False\n    return (x / d) * d == x\n\ndef main():\n    return\n",
+        );
+        for function in [
+            "identity_pos_div",
+            "identity_neg_div",
+            "identity_bind",
+            "sign_conditional_pos",
+            "sign_conditional_neg",
+        ] {
+            assert_eq!(
+                clause(&report, function).verdict,
+                Verdict::Proved,
+                "{function} should prove"
+            );
+        }
+        let unknown = clause(&report, "missing_remainder_unknown");
         assert_eq!(unknown.verdict, Verdict::Unknown);
         assert_eq!(
             unknown.provenance.unknown_causes,

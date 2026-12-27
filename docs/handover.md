@@ -97,7 +97,8 @@ match arms (D217), persisted/validated module interface cache artifacts
 multi-module freestanding wasm library separate compilation (D220), and
 multi-module generated Rust crate module-archive reuse (D221), and canonical
 nonlinear monomial identities in proof-lite (D222), and exact variable-divisor
-quotient/remainder relations (D223).
+quotient/remainder relations (D223), and unknown-dividend-sign relation
+extensions (D224).
 
 The canonical pipeline is:
 
@@ -111,7 +112,7 @@ source(s) + imports/prelude (+ extern "C" declarations / export "C" defs)
 typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
 ```
 
-Measured on the current host (2026-12-27, current D223 suite):
+Measured on the current host (2026-12-27, current D224 suite):
 `cargo test --workspace` passes, `cargo fmt --all -- --check` is clean,
 `octo-dev audit`, `counts --check`, and `refresh --check` are clean, and the
 Clang matrix is green on Clang 19.1.7, 20.1.8, and 23.1.9 (see
@@ -131,12 +132,12 @@ the block by hand. `octo-dev audit` fails when it is stale.
 <!-- octo-dev counts begin -->
 | fact | count |
 |---|---|
-| compiler unit tests | 227 |
+| compiler unit tests | 228 |
 | UI cases | 183 |
 | run cases | 59 |
 | oracle cases | 73 |
 | trace cases | 41 |
-| prove cases | 207 |
+| prove cases | 208 |
 | wasm C exports | 32 |
 <!-- octo-dev counts end -->
 
@@ -512,7 +513,10 @@ are recorded in `docs/benchmarks.md`; matrix details are in
   D223 links variable-divisor quotient and remainder symbols with the exact
   truncating identity `q * d + r == x` through the D222 canonical monomial
   product when divisor and dividend signs are proven, while unknown-sign
-  divisors keep the D199/D202 bounds or out-of-fragment behavior.
+  divisors keep the D199/D202 bounds or out-of-fragment behavior. D224
+  extends the same shared relation and conditional quotient bounds to
+  unknown-sign dividends when the divisor sign is proven, keeping the
+  nonlinear product tainted conservatively.
   D141 models symbolic list-index reads on parameter-backed lists with an
   element shape by adding non-trapping bounds (`0 <= index`, `index + 1 <=
   len(list)`) and using a deterministic arbitrary element keyed by list
@@ -643,7 +647,9 @@ returns exact `0` for `/` and `%` on context-zero dividends with proven
 nonzero divisors even when divisor sign is unknown. D223 shares quotient and
 remainder symbols for proven-sign variable divisors and asserts the exact
 truncating identity `q * d + r == x` via the D222 canonical monomial product.
-D143/D144
+D224 extends that relation and conditional quotient bounds to unknown-sign
+dividends when the divisor sign is proven while keeping the product tainted
+conservatively. D143/D144
 compute call summaries for same-program functions with value,
 immutable `ref`, or `mut ref` parameters whose `ensures` clauses are proved in
 a monotone fixpoint; at value call sites the result is a fresh tainted
@@ -844,7 +850,10 @@ identities when `|x| < |d|` is context-proven; D202 bounds remainders for
 context-proven nonzero divisors with unknown sign; D203 returns exact zero
 for context-zero dividends with context-proven nonzero divisors; D223 links
 variable-divisor quotient and remainder symbols by the exact truncating
-identity `q * d + r == x` when divisor and dividend signs are proven. Do not
+identity `q * d + r == x` when divisor and dividend signs are proven; D224
+extends the shared relation and conditional quotient bounds to unknown-sign
+dividends with a proven divisor sign, keeping the product tainted
+conservatively. Do not
 guess inconsistent effects, drop taint conservatism for arbitrary results, or
 bypass initial-field pairing/static-literal checks for unsupported aggregates.
 - **Imports:** per-file modules with direct `pub` imports (D109; no module
@@ -1084,13 +1093,13 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
 
 ## Immediate next slice
 
-D223 is the latest recorded slice (proof-lite variable-divisor quotient and
-remainder relation); no further implementation slice is active. Choose the
+D224 is the latest recorded slice (proof-lite variable-divisor relation for
+unknown-sign dividends); no further implementation slice is active. Choose the
 next slice from the forward roadmap in `docs/plan.md`, using the researched
 staging and acceptance criteria in `docs/forward-design.md` as design input
 (for example remaining proof-lite enum/discriminant or interface-backed
 summaries, CFG dataflow-consumer migration or closures in Epic 8, or another
-gated epic), record a new decision (D224+) covering syntax/semantics, tests,
+gated epic), record a new decision (D225+) covering syntax/semantics, tests,
 and measurements before implementation, then update the affected canonical
 documents and run the full gate. Keep deferred
 lists and per-decision rationale in `docs/plan.md` and `docs/decisions.md`; do

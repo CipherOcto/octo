@@ -1,0 +1,7 @@
+identity_pos_div: ensures `result == true`: proved
+identity_neg_div: ensures `result == true`: proved
+identity_bind: ensures `result == true`: proved
+sign_conditional_pos: ensures `result == true`: proved
+sign_conditional_neg: ensures `result == true`: proved
+missing_remainder_unknown: ensures `result == false`: unknown
+summary: 5 proved, 0 failed, 1 unknown

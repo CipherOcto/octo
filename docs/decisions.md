@@ -10469,3 +10469,39 @@ Solution implemented in the driver/compiler:
   `git diff --check`, `octo-dev audit`, `octo-dev counts --check`,
   `octo-dev refresh --check`, `cargo test --workspace`, and
   `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).
+## D224 — Proof-lite variable-divisor relation for unknown-sign dividends — 2026-12-27 — accepted
+
+- **Slice scope:** Epic 9 S2 continuation following D223. The shared
+  variable-divisor quotient/remainder identity now also applies when only the
+  divisor sign is context-proven and the dividend sign is unknown:
+  `(x / d) * d + x % d == x` and related quotient bounds prove without a
+  dividend-sign precondition. Unknown divisor sign keeps the D199/D202
+  bounds/out-of-fragment behavior; no CLI, report-format, language, runtime,
+  or codegen change.
+- **Semantics and soundness:** with proven divisor sign, `(q, r)` is shared
+  by exact `(dividend, divisor)` linear key and constrained by divisor-based
+  `|r| <= |d| - 1` bounds plus the exact identity `q * d + r == x` through the
+  D222 canonical monomial. When the dividend sign is unknown, quotient bounds
+  are encoded conditionally (`x >= 0 => 0 <= q <= |x|` for positive divisor and
+  the corresponding negative-divisor sign cases) as disjunctive linear facts.
+  The product of unconstrained sign is tainted so dependent counterexamples
+  report `unknown` instead of `failed`.
+- **Implementation:** `crates/compiler/src/prove.rs` generalizes the shared
+  pair branch in `eval_variable_divmod`, adds conditional quotient bounds for
+  unknown-sign dividends, and keeps the exact product identity.
+- **Tests:** new compiler unit test
+  `models_variable_divisor_relation_for_unknown_dividend_sign`; new prove
+  fixture `variable_divisor_unknown_dividend` (5 proved, 0 failed, 1 unknown).
+  Derived counts: 228 compiler unit tests, 183 UI cases, 59 run cases, 73
+  oracle cases, 41 trace cases, 208 prove cases, 32 wasm C exports.
+- **Canonical docs:** `docs/design.md` records conditional bounds and the
+  shared relation for unknown-sign dividends; `docs/forward-design.md`
+  updates Epic 9 current state and S2 staging; `docs/plan.md` adds the D224
+  milestone row and range; `docs/handover.md` updates current state, suite
+  version, proof-lite pitfalls, next-slice wording, and counts block;
+  `AGENTS.md` records the invariant/status; `README.md` updates the decision
+  range; `crates/devtool/tests/devtool.rs` updates count expectations.
+- **Verification (measured 2026-12-27):** `cargo fmt --all -- --check`,
+  `git diff --check`, `octo-dev audit`, `octo-dev counts --check`,
+  `octo-dev refresh --check`, `cargo test --workspace`, and
+  `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).

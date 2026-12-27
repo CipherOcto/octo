@@ -1039,7 +1039,8 @@ bounds and canonical monomial identities for nonlinear multiplication
 division/remainder identities (D201), nonzero-divisor remainder bounds with
 context-proven nonzero divisors (D202), context-proven zero-dividend
 exact identities (D203), exact shared quotient/remainder relations for
-context-proven variable-divisor signs (D223), and structural tuple parameter/literal/field/nested
+context-proven variable-divisor signs (D223) and the same identity for
+unknown-sign dividends with a proven divisor sign (D224), and structural tuple parameter/literal/field/nested
 modeling with destructuring bindings, tuple return summaries, D207 tuple
 match guards, D211 structural tuple equality/inequality, and D212 tuple
 ordering (D208/D211/D212).
@@ -1194,7 +1195,9 @@ is optional and cannot hide diagnostics. Every new fragment rule needs:
   nonzero divisors regardless of divisor sign; D223 links variable-divisor
   quotient and remainder symbols with the exact truncating identity
   `q * d + r == x` when divisor and dividend signs are proven, using the D222
-  canonical monomial product; D208 models structural tuples
+  canonical monomial product; D224 extends the exact relation and conditional
+  quotient bounds to unknown-sign dividends when the divisor sign is proven,
+  keeping the product tainted conservatively; D208 models structural tuples
   (parameters, literals, fields, nested shapes, destructuring bindings, and
   tuple matches) through the shared symbolic field/path machinery while
   out-of-fragment elements stay unknown;
@@ -1359,7 +1362,9 @@ is optional and cannot hide diagnostics. Every new fragment rule needs:
   symbols for proven-sign variable divisors by the exact truncating identity
   `q * d + r == x` through the D222 canonical monomial product, while
   unknown-sign divisors keep the D199/D202 bounds or out-of-fragment
-  behavior.
+  behavior; D224 extends the shared relation and conditional quotient bounds
+  to unknown-sign dividends when the divisor sign is proven, with the product
+  kept conservatively tainted.
   Loop-invariant and
   interface-backed/effectful summaries remain open. Exit: summary assumption fixtures,
   cyclic/unknown fallbacks, invariant base/step fixtures, docs updated,

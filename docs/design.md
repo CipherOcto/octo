@@ -796,7 +796,9 @@ def main():
   sign (D203). When the divisor sign and dividend sign are both context-proven,
   variable-divisor `/` and `%` share quotient/remainder symbols linked by the
   exact truncating identity `q * d + r == x` through the canonical nonlinear
-  product monomial (D223).
+  product monomial; when only the divisor sign is proven, conditional quotient
+  bounds and the same shared identity still model both signs of the dividend
+  while keeping unknown-sign divisors out of fragment (D223/D224).
   Unmapped
   callee-internal leaf values
   in nested struct/list summary templates (such as unmodified sibling fields)

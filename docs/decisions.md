@@ -11270,3 +11270,56 @@ Solution implemented in the driver/compiler:
   `git diff --check`, `octo-dev audit`, `octo-dev counts --check`,
   `octo-dev refresh --check`, `cargo test --workspace`, and
   `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).
+
+## D242 — Proof-lite ragged nested literal-list symbolic reads — 2026-12-27 — accepted
+
+- **Slice scope:** Epic 9 S2 continuation following D241. Literal-backed
+  nested-list symbolic-index reads now support ragged nested lists such as
+  `[[1], [2, 3]]` or `[[Wrap.Has(1)], [Wrap.Empty, Wrap.Has(3)]]`, covering
+  `len(xs[i])`, constant/symbolic inner indices, ragged enum matches, deeper
+  ragged nests, and ragged writes at a valid constant inner index while
+  conflicting shapes, shape-changing ragged writes, ragged out-of-bounds
+  writes, and ragged enum payload-list selections stay `unknown`. No CLI,
+  report-format, language, runtime, or codegen change.
+- **Semantics and soundness:** selection prevalidation allows nested list
+  alternatives of different lengths through a ragged shape merge that
+  recursively merges common positions and extends with longer slots while
+  keeping struct arities and repeated variant arities strict. Result symbols
+  are built by a union constructor that models lists up to the widest
+  alternative at every position: uniform lengths keep a constant modeled
+  length, ragged lengths use a fresh length variable related to each
+  alternative's length under its selection condition, shared known literal
+  string content stays exact, structs recurse field-by-field, and enums stay
+  opaque for D241 conditional discriminant/payload transfer. List conditional
+  equality requires the union model to cover every item slot, relates the full
+  length under the selection condition, and constrains the common slot prefix;
+  extra union slots are unobservable through the non-trapping index bounds.
+  Strict store shape merging is unchanged so shape-changing writes stay out of
+  fragment.
+- **Implementation:** `crates/compiler/src/prove.rs` adds
+  `merge_literal_shape_ragged` and `Fresh::fresh_literal_union`, routes
+  `literal_symbolic_element` through them, and extends the list branch of
+  `conditional_symbol_equal`.
+- **Tests:** new compiler unit test
+  `models_ragged_nested_literal_symbolic_reads`; new prove fixture
+  `ragged_nested_literal_index` (7 proved, 2 failed, 1 unknown) covering ragged
+  length bounds, constant/symbolic inner reads, ragged second-slot selection,
+  ragged enum matches, nested ragged depth, ragged constant-index writes, wrong
+  postconditions, and a conservative out-of-bounds write. Updated stronger
+  expectations in prove fixture `literal_nested_list_index` (`nested_ragged`
+  now proved; 11 proved, 1 failed, 0 unknown) and unit test
+  `models_symbolic_index_reads_on_nested_literal_lists`.
+  Derived counts: 247 compiler unit tests, 183 UI cases, 59 run cases, 73
+  oracle cases, 41 trace cases, 226 prove cases, 32 wasm C exports.
+- **Canonical docs:** `docs/design.md` records ragged nested literal-list
+  selection for D226-D232/D242 and keeps conflicting shapes and ragged
+  shape-changing writes out of fragment; `docs/forward-design.md` updates
+  Epic 9 current state, S2 staging, and recorded gaps; `docs/plan.md` adds the
+  D242 milestone row and range; `docs/handover.md` updates current state,
+  suite version, proof-lite pitfalls, next-slice wording, and counts block;
+  `AGENTS.md` records the invariant/status; `README.md` updates the decision
+  range; `crates/devtool/tests/devtool.rs` updates count expectations.
+- **Verification (measured 2026-12-27):** `cargo fmt --all -- --check`,
+  `git diff --check`, `octo-dev audit`, `octo-dev counts --check`,
+  `octo-dev refresh --check`, `cargo test --workspace`, and
+  `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).

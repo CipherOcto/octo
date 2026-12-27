@@ -345,8 +345,9 @@ here.
 | Post-M4 | Proof-lite branch-summary enum payload conditions | D239 |
 | Post-M4 | Proof-lite nested enum payload branch conditions | D240 |
 | Post-M4 | Proof-lite nested enum literal-list symbolic reads | D241 |
+| Post-M4 | Proof-lite ragged nested literal-list symbolic reads | D242 |
 
-## Future goals — direction and roadmap (D106–D241)
+## Future goals — direction and roadmap (D106–D242)
 
 Current state and D106 guardrails are recorded in `docs/decisions.md` D106;
 the post-M4 direction review is D107; external surveys and LLVM backend
@@ -443,7 +444,10 @@ semantics, tests, and measurements.
      length/equality implications otherwise, leaving opaque cross-literal
      content unknown; D230 extends exact selection recursively to compatible
      literal-backed nested lists with fixed-slot conditional element
-     equations, leaving ragged shapes and nested enum elements unknown;
+     equations, leaving ragged shapes and nested enum elements unknown; D242
+     extends literal-backed nested-list symbolic reads to ragged nested list
+     lengths through widest-alternative union results with conditional length
+     and slot equations;
      D231 models direct symbolic-index writes into literal-backed lists through
      conditional old/new slot equations; D232 extends those symbolic-index
      writes to nested literal-list paths through slot-clone updates and
@@ -468,6 +472,8 @@ semantics, tests, and measurements.
      D240 maps payloads through mapped enum paths for struct/tuple fields and
      literal list elements; D241 selects nested enum elements in literal-backed
      nested-list symbolic reads via conditional discriminant/payload transfer;
+     D242 supports ragged nested literal-list symbolic reads through
+     widest-alternative union results and conditional length/slot equations;
      interface-driven cross-module linking and
      globs remain
      deferred.

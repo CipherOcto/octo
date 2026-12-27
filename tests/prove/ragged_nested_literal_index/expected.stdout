@@ -1,0 +1,11 @@
+ragged_len: ensures `result >= 1 and result <= 3`: proved
+ragged_const: ensures `result >= 1 and result <= 3`: proved
+ragged_symbolic: ensures `result >= 1 and result <= 3`: proved
+ragged_second: ensures `result == 3`: proved
+ragged_enum: ensures `result == 0 or result == 1 or result == 3`: proved
+ragged_depth: ensures `result >= 1 and result <= 3`: proved
+ragged_write: ensures `result == 9`: proved
+ragged_wrong: ensures `result == 2`: failed
+ragged_enum_wrong: ensures `result == 3`: failed
+ragged_oob_write: ensures `result == 9`: unknown
+summary: 7 proved, 2 failed, 1 unknown

@@ -1,0 +1,78 @@
+import prelude
+
+enum Wrap:
+    Has(Int)
+    Empty
+
+def ragged_len(i: Int) -> Int:
+    requires i >= 0 and i < 2
+    ensures result >= 1 and result <= 3
+    xs = [[1], [2, 3]]
+    return len(xs[i])
+
+def ragged_const(i: Int) -> Int:
+    requires i >= 0 and i < 2
+    ensures result >= 1 and result <= 3
+    xs = [[1], [2, 3]]
+    return xs[i][0]
+
+def ragged_symbolic(i: Int, j: Int) -> Int:
+    requires i >= 0 and i < 2 and j >= 0 and j < 2
+    ensures result >= 1 and result <= 3
+    xs = [[1], [2, 3]]
+    return xs[i][j]
+
+def ragged_second(i: Int) -> Int:
+    requires i >= 0 and i < 2
+    ensures result == 3
+    xs = [[1], [2, 3]]
+    return xs[i][1]
+
+def ragged_enum(i: Int, j: Int) -> Int:
+    requires i >= 0 and i < 2 and j >= 0 and j < 2
+    ensures result == 0 or result == 1 or result == 3
+    xs = [[Wrap.Has(1)], [Wrap.Empty, Wrap.Has(3)]]
+    match xs[i][j]:
+        case Wrap.Has(v):
+            return v
+        case Wrap.Empty:
+            return 0
+
+def ragged_depth(i: Int, j: Int) -> Int:
+    requires i >= 0 and i < 2 and j >= 0 and j < 2
+    ensures result >= 1 and result <= 3
+    xs = [[[1]], [[2, 3]]]
+    return xs[i][0][j]
+
+def ragged_write(i: Int) -> Int:
+    requires i >= 0 and i < 2
+    ensures result == 9
+    xs = [[1], [2, 3]]
+    xs[i][0] = 9
+    return xs[i][0]
+
+def ragged_wrong(i: Int, j: Int) -> Int:
+    requires i >= 0 and i < 2 and j >= 0 and j < 2
+    ensures result == 2
+    xs = [[1], [2, 3]]
+    return xs[i][j]
+
+def ragged_enum_wrong(i: Int, j: Int) -> Int:
+    requires i == 0 and j == 0
+    ensures result == 3
+    xs = [[Wrap.Has(1)], [Wrap.Empty, Wrap.Has(3)]]
+    match xs[i][j]:
+        case Wrap.Has(v):
+            return v
+        case Wrap.Empty:
+            return 0
+
+def ragged_oob_write(i: Int) -> Int:
+    requires i >= 0 and i < 2
+    ensures result == 9
+    xs = [[1], [2, 3]]
+    xs[i][1] = 9
+    return xs[i][1]
+
+def main():
+    return

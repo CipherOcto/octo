@@ -1624,6 +1624,115 @@ impl Fresh {
         }
     }
 
+    /// Fresh result shape for D242 ragged literal selection over nested lists.
+    /// Alternatives of compatible kinds share one fresh symbol shaped to the
+    /// widest list alternative at every position: uniform list lengths keep a
+    /// constant modeled length, while ragged lengths use a fresh length
+    /// variable constrained per selection condition by the caller. Shared
+    /// known literal string content stays exact; other leaves reuse
+    /// `fresh_like`, structs recurse field-by-field, and enums stay opaque.
+    fn fresh_literal_union(&mut self, alternatives: &[&Sym]) -> Option<Sym> {
+        let first = *alternatives.first()?;
+        match first {
+            Sym::Int(_) | Sym::Bool(_) => Some(self.fresh_like(first)),
+            Sym::Str(_) => {
+                let mut chosen: Option<&str> = None;
+                let mut homogeneous = true;
+                for alternative in alternatives {
+                    let Sym::Str(value) = alternative else {
+                        return None;
+                    };
+                    let Some(content) = value.content.as_deref() else {
+                        homogeneous = false;
+                        break;
+                    };
+                    match chosen {
+                        None => chosen = Some(content),
+                        Some(previous) if previous == content => {}
+                        Some(_) => {
+                            homogeneous = false;
+                            break;
+                        }
+                    }
+                }
+                if homogeneous && let Some(content) = chosen {
+                    Some(Sym::Str(StrVal {
+                        len: Lin::constant(content.len() as i128),
+                        content: Some(content.to_string()),
+                        origin: None,
+                    }))
+                } else {
+                    Some(self.fresh_like(first))
+                }
+            }
+            Sym::Struct(value) => {
+                let mut fields = Vec::with_capacity(value.fields.len());
+                for index in 0..value.fields.len() {
+                    let mut nested = Vec::with_capacity(alternatives.len());
+                    for alternative in alternatives {
+                        let Sym::Struct(other) = alternative else {
+                            return None;
+                        };
+                        nested.push(other.fields.get(index)?.as_ref()?);
+                    }
+                    fields.push(Some(self.fresh_literal_union(&nested)?));
+                }
+                Some(Sym::Struct(StructVal { fields }))
+            }
+            Sym::Enum(_) => Some(self.fresh_like(first)),
+            Sym::List(_) => {
+                let mut max_len = 0usize;
+                let mut uniform = true;
+                let mut first_len = None;
+                for alternative in alternatives {
+                    let Sym::List(list) = alternative else {
+                        return None;
+                    };
+                    let items = list.items.as_ref()?;
+                    if items.len() > LITERAL_SYMBOLIC_READ_MAX {
+                        return None;
+                    }
+                    match first_len {
+                        None => first_len = Some(items.len()),
+                        Some(len) if len != items.len() => uniform = false,
+                        Some(_) => {}
+                    }
+                    max_len = max_len.max(items.len());
+                }
+                let len = if uniform {
+                    Lin::constant(max_len as i128)
+                } else {
+                    Lin::length_var(self.next_id())
+                };
+                let mut slots = Vec::with_capacity(max_len);
+                for position in 0..max_len {
+                    let mut nested = Vec::with_capacity(alternatives.len());
+                    for alternative in alternatives {
+                        let Sym::List(list) = alternative else {
+                            return None;
+                        };
+                        let items = list.items.as_ref()?;
+                        if let Some(Some(item)) = items.get(position) {
+                            nested.push(item);
+                        } else if items.len() > position {
+                            return None;
+                        }
+                    }
+                    slots.push(Some(self.fresh_literal_union(&nested)?));
+                }
+                Some(Sym::List(ListVal {
+                    len,
+                    items: Some(slots),
+                    elem_shape: None,
+                    writes: BTreeMap::new(),
+                    symbolic_writes: BTreeMap::new(),
+                    symbolic_havoc: false,
+                    symbolic_initial: BTreeMap::new(),
+                }))
+            }
+        }
+    }
+
     fn symbolic_index_depends(&self, formulas: &[&BF]) -> bool {
         if self.symbolic_vars.is_empty() {
             return false;
@@ -5052,7 +5161,7 @@ fn literal_symbolic_element(
             return None;
         }
         let item_shape = literal_shape(item)?;
-        merge_literal_shape(&mut shape, &item_shape)?;
+        merge_literal_shape_ragged(&mut shape, &item_shape)?;
     }
     list_symbolic_index_bounds(list, index, bounds)?;
     let result = if let Some(text) = homogeneous_literal_string(items) {
@@ -5062,7 +5171,11 @@ fn literal_symbolic_element(
             origin: None,
         })
     } else {
-        fresh.fresh_literal_like(first)?
+        let alternatives = items
+            .iter()
+            .map(|item| item.as_ref())
+            .collect::<Option<Vec<_>>>()?;
+        fresh.fresh_literal_union(&alternatives)?
     };
     for (position, item) in items.iter().enumerate() {
         let item = item.as_ref()?;
@@ -5147,6 +5260,54 @@ fn literal_shape(sym: &Sym) -> Option<LiteralShape> {
             }
             Some(LiteralShape::Enum(variants))
         }
+    }
+}
+
+/// Merge one alternative's ragged selection shape into an accumulated shape
+/// (D242). Lists may have different lengths: common positions must merge
+/// recursively and longer alternatives extend the shape with their remaining
+/// slots, while struct arities and repeated enum variant arities still match.
+fn merge_literal_shape_ragged(into: &mut LiteralShape, next: &LiteralShape) -> Option<()> {
+    match (into, next) {
+        (LiteralShape::Leaf, LiteralShape::Leaf) => Some(()),
+        (LiteralShape::List(into_items), LiteralShape::List(next_items)) => {
+            let common = into_items.len().min(next_items.len());
+            for index in 0..common {
+                merge_literal_shape_ragged(&mut into_items[index], &next_items[index])?;
+            }
+            if into_items.len() < next_items.len() {
+                into_items.extend(next_items[into_items.len()..].iter().cloned());
+            }
+            Some(())
+        }
+        (LiteralShape::Struct(into_fields), LiteralShape::Struct(next_fields)) => {
+            if into_fields.len() != next_fields.len() {
+                return None;
+            }
+            for (existing, incoming) in into_fields.iter_mut().zip(next_fields) {
+                merge_literal_shape_ragged(existing, incoming)?;
+            }
+            Some(())
+        }
+        (LiteralShape::Enum(into_variants), LiteralShape::Enum(next_variants)) => {
+            for (variant, next_fields) in next_variants {
+                match into_variants.get_mut(variant) {
+                    Some(existing_fields) => {
+                        if existing_fields.len() != next_fields.len() {
+                            return None;
+                        }
+                        for (existing, incoming) in existing_fields.iter_mut().zip(next_fields) {
+                            merge_literal_shape_ragged(existing, incoming)?;
+                        }
+                    }
+                    None => {
+                        into_variants.insert(*variant, next_fields.clone());
+                    }
+                }
+            }
+            Some(())
+        }
+        _ => None,
     }
 }
 
@@ -5270,7 +5431,11 @@ fn conditional_symbol_equal(
         (Sym::List(rs), Sym::List(is)) => {
             let result_items = rs.items.as_ref()?;
             let item_items = is.items.as_ref()?;
-            if result_items.len() != item_items.len() {
+            // D242: ragged selection unions model up to the widest alternative
+            // and relate the full length under the selection condition, so
+            // shorter alternatives only constrain their common prefix while
+            // extra result slots remain unobservable through the proved bounds.
+            if result_items.len() < item_items.len() {
                 return None;
             }
             let len_equal = lin_equality_bf(&rs.len, &is.len)?;
@@ -10698,6 +10863,7 @@ mod tests {
             "nested_bag",
             "nested_depth3",
             "nested_enum",
+            "nested_ragged",
         ] {
             assert_eq!(
                 clause(&report, function).verdict,
@@ -10706,10 +10872,39 @@ mod tests {
             );
         }
         assert_eq!(clause(&report, "nested_wrong").verdict, Verdict::Failed);
-        let ragged = clause(&report, "nested_ragged");
-        assert_eq!(ragged.verdict, Verdict::Unknown);
+    }
+
+    #[test]
+    fn models_ragged_nested_literal_symbolic_reads() {
+        let report = report_for(
+            "enum Wrap:\n    Has(Int)\n    Empty\n\ndef ragged_len(i: Int) -> Int:\n    requires i >= 0 and i < 2\n    ensures result >= 1 and result <= 3\n    xs = [[1], [2, 3]]\n    return len(xs[i])\n\ndef ragged_const(i: Int) -> Int:\n    requires i >= 0 and i < 2\n    ensures result >= 1 and result <= 3\n    xs = [[1], [2, 3]]\n    return xs[i][0]\n\ndef ragged_symbolic(i: Int, j: Int) -> Int:\n    requires i >= 0 and i < 2 and j >= 0 and j < 2\n    ensures result >= 1 and result <= 3\n    xs = [[1], [2, 3]]\n    return xs[i][j]\n\ndef ragged_second(i: Int) -> Int:\n    requires i >= 0 and i < 2\n    ensures result == 3\n    xs = [[1], [2, 3]]\n    return xs[i][1]\n\ndef ragged_enum(i: Int, j: Int) -> Int:\n    requires i >= 0 and i < 2 and j >= 0 and j < 2\n    ensures result == 0 or result == 1 or result == 3\n    xs = [[Wrap.Has(1)], [Wrap.Empty, Wrap.Has(3)]]\n    match xs[i][j]:\n        case Wrap.Has(v):\n            return v\n        case Wrap.Empty:\n            return 0\n\ndef ragged_depth(i: Int, j: Int) -> Int:\n    requires i >= 0 and i < 2 and j >= 0 and j < 2\n    ensures result >= 1 and result <= 3\n    xs = [[[1]], [[2, 3]]]\n    return xs[i][0][j]\n\ndef ragged_write(i: Int) -> Int:\n    requires i >= 0 and i < 2\n    ensures result == 9\n    xs = [[1], [2, 3]]\n    xs[i][0] = 9\n    return xs[i][0]\n\ndef ragged_wrong(i: Int, j: Int) -> Int:\n    requires i >= 0 and i < 2 and j >= 0 and j < 2\n    ensures result == 2\n    xs = [[1], [2, 3]]\n    return xs[i][j]\n\ndef ragged_enum_wrong(i: Int, j: Int) -> Int:\n    requires i == 0 and j == 0\n    ensures result == 3\n    xs = [[Wrap.Has(1)], [Wrap.Empty, Wrap.Has(3)]]\n    match xs[i][j]:\n        case Wrap.Has(v):\n            return v\n        case Wrap.Empty:\n            return 0\n\ndef ragged_oob_write(i: Int) -> Int:\n    requires i >= 0 and i < 2\n    ensures result == 9\n    xs = [[1], [2, 3]]\n    xs[i][1] = 9\n    return xs[i][1]\n\ndef main():\n    return\n",
+        );
+        for function in [
+            "ragged_len",
+            "ragged_const",
+            "ragged_symbolic",
+            "ragged_second",
+            "ragged_enum",
+            "ragged_depth",
+            "ragged_write",
+        ] {
+            assert_eq!(
+                clause(&report, function).verdict,
+                Verdict::Proved,
+                "{function} should prove"
+            );
+        }
+        for function in ["ragged_wrong", "ragged_enum_wrong"] {
+            assert_eq!(
+                clause(&report, function).verdict,
+                Verdict::Failed,
+                "{function} should fail"
+            );
+        }
+        let oob = clause(&report, "ragged_oob_write");
+        assert_eq!(oob.verdict, Verdict::Unknown);
         assert_eq!(
-            ragged.provenance.unknown_causes,
+            oob.provenance.unknown_causes,
             vec![UnknownCause::OutOfFragment]
         );
     }

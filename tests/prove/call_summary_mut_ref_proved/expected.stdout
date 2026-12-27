@@ -1,0 +1,6 @@
+after_mut_require: ensures `x >= 0`: proved
+after_touch_len: ensures `len(xs) >= 1`: proved
+post_bump: ensures `result == x + 1`: proved
+post_bump_call: ensures `result == x + 2`: proved
+after_flip: ensures `result != c`: proved
+summary: 5 proved, 0 failed, 0 unknown

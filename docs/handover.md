@@ -41,7 +41,9 @@ symbolic list-element writes with alias-havoc fallback (D142),
 intra-program proved value-call summaries (D143), immutable-ref/
 statement-call summaries (D144), repeated-match enum payload preservation
 (D145), call-site `requires` assumptions with requires-only summary coverage
-(D146), and clause-free call summary coverage (D147).
+(D146), clause-free call summary coverage (D147), and `mut ref` call
+summaries with preserved parameters and scalar statement effect transfer
+(D148).
 
 The canonical pipeline is:
 
@@ -55,7 +57,7 @@ source(s) + imports/prelude (+ extern "C" declarations / export "C" defs)
 typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
 ```
 
-Measured on the current host (2026-12-26, current D147 suite):
+Measured on the current host (2026-12-26, current D148 suite):
 `cargo test --workspace` passes, `cargo fmt --all -- --check` is clean,
 `snake-dev audit`, `counts --check`, and `refresh --check` are clean, and the
 Clang matrix is green on Clang 19.1.7, 20.1.8, and 23.1.9 (see
@@ -75,12 +77,12 @@ the block by hand. `snake-dev audit` fails when it is stale.
 <!-- snake-dev counts begin -->
 | fact | count |
 |---|---|
-| compiler unit tests | 154 |
+| compiler unit tests | 155 |
 | UI cases | 166 |
 | run cases | 52 |
 | oracle cases | 66 |
 | trace cases | 38 |
-| prove cases | 129 |
+| prove cases | 131 |
 | wasm C exports | 32 |
 <!-- snake-dev counts end -->
 
@@ -372,40 +374,42 @@ are recorded in `docs/benchmarks.md`; matrix details are in
   unrelated symbolic reads use a tainted arbitrary element and alias-changing
   writes/constant reads leave the state `unknown`. Genuine mismatches after an
   exact symbolic write still report `failed`; do not relax the pristine /
-  same-key guard or drop taint tracking. D143/D144 compute call summaries
-  only for same-program functions whose parameters are value or immutable
-  `ref` parameters (no `mut ref`) and whose `ensures` clauses are proved in a
-  monotone fixpoint; at value call sites the result is a fresh tainted
-  arbitrary symbol and proved callee `ensures` clauses are assumed with
-  parameters mapped to evaluated argument symbols and `result` to the fresh
-  result. Return-`None` functions can also carry summaries; a function-call
-  expression statement handled by a proved summary preserves caller state
-  and assumes only proved `ensures` clauses that do not mention the discarded
-  result, while clauses mentioning `result` are skipped so the ignored result
-  cannot taint later proofs. Functions without a proved summary, `mut ref`
-  callees, and recursive/cyclic summary dependencies stay `unknown`; a
-  counterexample depending on a summary result is `unknown`, not `failed`.
-  Do not use unproved callee `ensures` as assumptions or bypass taint.
-  D145 reuses deterministic arbitrary payload symbols across repeated matches
-  on the same unknown-variant enum value, keyed by `(discriminant, variant,
-  field index)`; repeated/nested/copied/cloned/list-element matches therefore
-  alias payloads, while unsupported payload types stay unmodeled and yield
-  `unknown`. Do not key payloads only by variant/field or bypass the
-  discriminant identity; arbitrary payload counterexamples may still fail
-  when they depend only on payload values. D146 summarizes same-program
-  value/immutable-`ref` functions with any `requires` or `ensures` clauses
-  (even when no `ensures` is proved), models their results as arbitrary
-  tainted symbols, and assumes callee `requires` expressions at call sites on
-  non-trapping paths (mapped through argument symbols, including in statement
-  calls). Functions with no clauses and `mut ref` callees remain out of
-  fragment; do not assume unproved `ensures`, and keep unsupported `requires`
-  evaluation conservative. D147 summarizes every same-program
-  value/immutable-`ref` function with a modeled or `None` return shape,
-  including clause-free functions, with empty clause assumptions and an
-  arbitrary tainted result for value calls; call arguments that cannot be
-  modeled, `mut ref` parameters, and unmodeled return shapes still fall back
-  to `unknown`. Do not drop result taint or treat a clause-free call as having
-  proved postconditions.
+  same-key guard or drop taint tracking. D143/D144 compute call summaries for same-program functions with value,
+immutable `ref`, or `mut ref` parameters whose `ensures` clauses are proved in
+a monotone fixpoint; at value call sites the result is a fresh tainted
+arbitrary symbol and proved callee `ensures` clauses are assumed with
+parameters mapped to evaluated argument symbols and `result` to the fresh
+result. Return-`None` functions can also carry summaries; a function-call
+expression statement handled by a proved summary preserves caller state and
+assumes only proved `ensures` clauses that do not mention the discarded
+result, while clauses mentioning `result` are skipped so the ignored result
+cannot taint later proofs. Functions without a proved summary, unknown
+`mut ref` effects, and recursive/cyclic summary dependencies stay `unknown`; a
+counterexample depending on a summary result is `unknown`, not `failed`. Do
+not use unproved callee `ensures` as assumptions or bypass taint. D145 reuses
+deterministic arbitrary payload symbols across repeated matches on the same
+unknown-variant enum value, keyed by `(discriminant, variant, field index)`;
+repeated/nested/copied/cloned/list-element matches therefore alias payloads,
+while unsupported payload types stay unmodeled and yield `unknown`. Do not key
+payloads only by variant/field or bypass the discriminant identity; arbitrary
+payload counterexamples may still fail when they depend only on payload
+values. D146 summarizes same-program functions with any `requires` or
+`ensures` clauses (even when no `ensures` is proved), models their results as
+arbitrary tainted symbols, and assumes callee `requires` expressions at call
+sites on non-trapping paths (mapped through argument symbols, including in
+statement calls); do not assume unproved `ensures`, and keep unsupported
+`requires` evaluation conservative. D147 summarizes every same-program
+function with a modeled or `None` return shape, including clause-free
+functions, with empty clause assumptions and an arbitrary tainted result for
+value calls; call arguments that cannot be modeled and unmodeled return shapes
+still fall back to `unknown`. Do not drop result taint or treat a clause-free
+call as having proved postconditions. D148 records per-parameter `mut ref`
+effects: unchanged parameters are preserved, and straight-line scalar
+`Int`/`Bool` final values expressed solely in callee parameter locals transfer
+to caller locals on statement calls (with post-call `ensures` evaluated under
+transferred state). Expression calls with scalar mutations and
+branching/unknown effects remain `unknown`; do not write back effects from
+expression calls or guess inconsistent effects.
 - **Imports:** per-file modules with direct `pub` imports (D109; no module
   qualifier syntax yet); deterministic DFS load order; repeated normalized
   paths load once; missing/absolute/empty/cycle/duplicate-module-name paths
@@ -643,12 +647,13 @@ are recorded in `docs/benchmarks.md`; matrix details are in
 
 ## Immediate next slice
 
-D147 is the latest recorded slice; no further implementation slice is active.
+D148 is the latest recorded slice; no further implementation slice is active.
 Choose the next slice from the forward roadmap in `docs/plan.md`, using the
 researched staging and acceptance criteria in `docs/forward-design.md` as
-design input (for example remaining proof-lite enum/discriminant or
-loop-invariant/interface-backed summaries, tuples/destructuring in Epic 8 S3,
-or another gated epic), record a new decision (D148+) covering syntax/semantics,
+design input (for example remaining proof-lite enum/discriminant, effectful
+expression-call, loop-invariant, or interface-backed summaries,
+tuples/destructuring in Epic 8 S3, or another gated epic), record a new
+decision (D149+) covering syntax/semantics,
 tests, and measurements before implementation, then update the affected
 canonical documents and run the full gate. Keep deferred
 lists and per-decision rationale in `docs/plan.md` and `docs/decisions.md`; do

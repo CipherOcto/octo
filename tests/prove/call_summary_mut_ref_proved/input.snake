@@ -1,0 +1,49 @@
+def need_pos(x: mut ref Int) -> None:
+    requires x >= 0
+    return
+
+def after_mut_require(x: Int) -> Int:
+    ensures x >= 0
+    y = x
+    need_pos(y)
+    return 0
+
+def touch_len(xs: mut ref List[Int]) -> None:
+    requires len(xs) >= 1
+    return
+
+def after_touch_len(xs: List[Int]) -> Int:
+    ensures len(xs) >= 1
+    touch_len(xs)
+    return len(xs)
+
+def bump(x: mut ref Int):
+    x = x + 1
+
+def post_bump(x: Int) -> Int:
+    ensures result == x + 1
+    y = x
+    bump(y)
+    return y
+
+def bump_call(x: mut ref Int):
+    bump(x)
+
+def post_bump_call(x: Int) -> Int:
+    ensures result == x + 2
+    y = x
+    bump_call(y)
+    bump(y)
+    return y
+
+def flip(x: mut ref Bool):
+    x = not x
+
+def after_flip(c: Bool) -> Bool:
+    ensures result != c
+    b = c
+    flip(b)
+    return b
+
+def main():
+    return

@@ -887,12 +887,13 @@ writes with alias-havoc fallback (D142), intra-program proved value-call
 summaries (D143), immutable-ref/return-`None`/statement-call summaries
 (D144), deterministic repeated-match enum payload reuse keyed by
 discriminant/variant/field (D145), call-site `requires` assumptions with
-requires-only summary coverage (D146), and clause-free summary coverage
-(D147). Recorded gaps include unmodeled symbolic list places/writes, deeper
-paths, other variable/zero divisors, `mut ref`/effectful or interface-backed
-separate-compilation summaries, loop invariants, remaining enum
-equality/discriminant reasoning beyond repeated-match payload identity, and
-other explicit out-of-fragment cases.
+requires-only summary coverage (D146), clause-free summary coverage (D147),
+and `mut ref` summary coverage with preserved parameters and scalar statement
+effect transfer (D148). Recorded gaps include unmodeled symbolic list
+places/writes, deeper paths, other variable/zero divisors, effectful/mutating
+expression calls or interface-backed separate-compilation summaries, loop
+invariants, remaining enum equality/discriminant reasoning beyond
+repeated-match payload identity, and other explicit out-of-fragment cases.
 
 ### Goals
 
@@ -1021,8 +1022,12 @@ is optional and cannot hide diagnostics. Every new fragment rule needs:
   even without proved `ensures` and assumes callee `requires` at call sites on
   non-trapping paths; D147 extends summary coverage to clause-free
   value/immutable-`ref` functions with modeled or `None` returns, keeping
-  call results arbitrary/tainted and statement state preservation. `mut ref`,
-  loop-invariant, and interface-backed/effectful summaries remain open. Exit: summary assumption fixtures,
+  call results arbitrary/tainted and statement state preservation; D148 adds
+  `mut ref` summaries that preserve unchanged parameters and transfer
+  straight-line scalar `Int`/`Bool` effects into caller locals for statement
+  calls, while mutating expression calls and branching/unknown effects stay
+  unknown. Loop-invariant and interface-backed/effectful summaries remain
+  open. Exit: summary assumption fixtures,
   cyclic/unknown fallbacks, invariant base/step fixtures, docs updated,
   stripping tests confirm only proved checks can be removed.
 - **S5 — cross-module strings/effects/other recorded gaps (each decision).**

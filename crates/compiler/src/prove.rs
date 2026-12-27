@@ -386,6 +386,8 @@ pub fn prove(program: &Program) -> Report {
 struct FunctionAnalysis {
     ensures: Vec<Verdict>,
     provenance: Vec<ClauseProvenance>,
+    /// Known `mut ref` parameter effects for summary instantiation (D148).
+    mut_effects: BTreeMap<u32, MutRefEffect>,
 }
 
 /// Variable ids in `Lin` are 64-bit so modeled length symbols can live in a
@@ -576,7 +578,7 @@ impl Lin {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 enum BF {
     Const(bool),
     Var(LinVar),
@@ -671,14 +673,14 @@ const STR_LEN_BASE: u32 = 0x2800_0000;
 const LIST_PARAM_MAX: u32 = 1024;
 const LIST_INDEX_MAX: u32 = 4096;
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 enum FieldShape {
     Leaf(Ty),
     List(Box<FieldShape>),
     Struct(Vec<FieldShape>),
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 struct ListVal {
     /// Modeled list length.
     len: Lin,
@@ -700,13 +702,13 @@ struct ListVal {
     symbolic_havoc: bool,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 struct StructVal {
     /// Modeled fields; `None` entries are out-of-fragment field values.
     fields: Vec<Option<Sym>>,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 struct EnumVal {
     /// Known variant index for enum literals; `None` when the variant is
     /// arbitrary (parameter or fresh havoc symbol).
@@ -719,7 +721,7 @@ struct EnumVal {
     fields: Vec<Option<Sym>>,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 enum Sym {
     Int(Lin),
     Bool(BF),
@@ -738,7 +740,7 @@ enum Sym {
 /// Longest concatenated literal content retained for string equality.
 const STR_CONTENT_CAP: usize = 256;
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 struct StrVal {
     len: Lin,
     content: Option<String>,
@@ -1056,7 +1058,19 @@ fn collect_sym_vars(sym: &Sym, out: &mut BTreeSet<LinVar>) {
     }
 }
 
-#[derive(Clone)]
+/// Caller-visible effect of a summarized `mut ref` parameter (D148).
+#[derive(Clone, Debug, PartialEq)]
+enum MutRefEffect {
+    /// The parameter's final symbolic value equals its initial value, so the
+    /// caller's variable is unchanged.
+    Preserved,
+    /// The parameter's final symbolic value is a scalar template expressed in
+    /// callee parameter locals; statement calls substitute caller arguments
+    /// and update the referenced caller local.
+    Scalar(Sym),
+}
+
+#[derive(Clone, Debug, PartialEq)]
 struct FunctionSummary {
     /// Callee parameter local ids in declaration order.
     params: Vec<u32>,
@@ -1072,6 +1086,12 @@ struct FunctionSummary {
     /// Proved `ensures` clause expressions (exposed as assumptions at call
     /// sites, D143).
     ensures: Vec<Expr>,
+    /// Callee `mut ref` parameter local ids (D148).
+    mut_ref_params: Vec<u32>,
+    /// Known per-parameter effects for `mut ref` parameters; a missing entry
+    /// means the effect is unknown and summary calls with that parameter stay
+    /// out of fragment (D148).
+    mut_effects: BTreeMap<u32, MutRefEffect>,
 }
 
 struct Fresh {
@@ -1555,6 +1575,71 @@ fn eval_expr(
     }
 }
 
+/// Substitute callee parameter locals in a scalar effect template with caller
+/// argument symbols (D148).
+fn instantiate_scalar_template(template: &Sym, param_syms: &BTreeMap<u32, Sym>) -> Option<Sym> {
+    let mut int_sub = BTreeMap::new();
+    let mut bool_sub = BTreeMap::new();
+    for (&id, sym) in param_syms {
+        match sym {
+            Sym::Int(lin) => {
+                int_sub.insert(id, lin.clone());
+            }
+            Sym::Bool(bf) => {
+                bool_sub.insert(id, bf.clone());
+            }
+            _ => {}
+        }
+    }
+    match template {
+        Sym::Int(lin) => Some(Sym::Int(instantiate_lin(lin, &int_sub)?)),
+        Sym::Bool(bf) => Some(Sym::Bool(instantiate_bf(bf, &int_sub, &bool_sub)?)),
+        _ => None,
+    }
+}
+
+fn instantiate_lin(lin: &Lin, int_sub: &BTreeMap<u32, Lin>) -> Option<Lin> {
+    let mut out = Lin::constant(lin.constant);
+    for (&var, &coef) in &lin.coeffs {
+        if var > u32::MAX as u64 {
+            return None;
+        }
+        let caller = int_sub.get(&(var as u32))?;
+        out = out.add(&caller.scale(coef)?)?;
+    }
+    Some(out)
+}
+
+fn instantiate_bf(
+    bf: &BF,
+    int_sub: &BTreeMap<u32, Lin>,
+    bool_sub: &BTreeMap<u32, BF>,
+) -> Option<BF> {
+    Some(match bf {
+        BF::Const(value) => BF::Const(*value),
+        BF::Var(id) => {
+            if *id > u32::MAX as u64 {
+                return None;
+            }
+            bool_sub.get(&(*id as u32))?.clone()
+        }
+        BF::Le(lin) => bf_le(instantiate_lin(lin, int_sub)?),
+        BF::And(values) => bf_and(
+            values
+                .iter()
+                .map(|value| instantiate_bf(value, int_sub, bool_sub))
+                .collect::<Option<Vec<_>>>()?,
+        ),
+        BF::Or(values) => bf_or(
+            values
+                .iter()
+                .map(|value| instantiate_bf(value, int_sub, bool_sub))
+                .collect::<Option<Vec<_>>>()?,
+        ),
+        BF::Not(inner) => bf_not(instantiate_bf(inner, int_sub, bool_sub)?),
+    })
+}
+
 fn eval_summary_call(
     id: FunctionId,
     args: &[Expr],
@@ -1565,6 +1650,17 @@ fn eval_summary_call(
     let summary = fresh.summaries.get(&(id as u32))?.clone();
     if args.len() != summary.params.len() {
         return None;
+    }
+    for param in &summary.mut_ref_params {
+        if !matches!(
+            summary.mut_effects.get(param),
+            Some(MutRefEffect::Preserved)
+        ) {
+            // Expression calls cannot write mutated `mut ref` arguments back
+            // into the caller environment, so only preserved effects apply
+            // (D148).
+            return None;
+        }
     }
     let mut arg_syms = Vec::with_capacity(args.len());
     for arg in args {
@@ -1604,7 +1700,7 @@ fn eval_summary_call(
 fn eval_statement_call(
     id: FunctionId,
     args: &[Expr],
-    env: &BTreeMap<u32, Sym>,
+    env: &mut BTreeMap<u32, Sym>,
     bounds: &mut Vec<BF>,
     fresh: &mut Fresh,
 ) -> Option<()> {
@@ -1614,15 +1710,34 @@ fn eval_statement_call(
     }
     let mut arg_syms = Vec::with_capacity(args.len());
     for arg in args {
-        arg_syms.push(eval_expr(arg, env, bounds, fresh)?);
+        arg_syms.push(eval_expr(arg, &*env, bounds, fresh)?);
     }
-    let mut callee_env = BTreeMap::new();
-    for (param_local, sym) in summary.params.iter().zip(arg_syms) {
-        callee_env.insert(*param_local, sym);
+    let pre_callee: BTreeMap<u32, Sym> = summary
+        .params
+        .iter()
+        .copied()
+        .zip(arg_syms.iter().cloned())
+        .collect();
+    let mut post_callee = pre_callee.clone();
+    let mut updates: Vec<(u32, Sym)> = Vec::new();
+    for param in &summary.mut_ref_params {
+        match summary.mut_effects.get(param) {
+            Some(MutRefEffect::Preserved) => {}
+            Some(MutRefEffect::Scalar(template)) => {
+                let arg_index = summary.params.iter().position(|id| id == param)?;
+                let ExprKind::Local(local) = &args.get(arg_index)?.kind else {
+                    return None;
+                };
+                let value = instantiate_scalar_template(template, &pre_callee)?;
+                post_callee.insert(*param, value.clone());
+                updates.push((*local as u32, value));
+            }
+            None => return None,
+        }
     }
     for clause in &summary.requires {
         let mut clause_bounds = Vec::new();
-        if let Some(Sym::Bool(bf)) = eval_expr(clause, &callee_env, &mut clause_bounds, fresh) {
+        if let Some(Sym::Bool(bf)) = eval_expr(clause, &pre_callee, &mut clause_bounds, fresh) {
             bounds.extend(clause_bounds);
             bounds.push(bf);
         }
@@ -1635,10 +1750,13 @@ fn eval_statement_call(
             continue;
         }
         let mut clause_bounds = Vec::new();
-        if let Some(Sym::Bool(bf)) = eval_expr(clause, &callee_env, &mut clause_bounds, fresh) {
+        if let Some(Sym::Bool(bf)) = eval_expr(clause, &post_callee, &mut clause_bounds, fresh) {
             bounds.extend(clause_bounds);
             bounds.push(bf);
         }
+    }
+    for (local, value) in updates {
+        env.insert(local, value);
     }
     Some(())
 }
@@ -3134,8 +3252,14 @@ impl<'a> ExecCtx<'a> {
                             continue;
                         }
                         let mut bounds = Vec::new();
-                        if eval_statement_call(*id, args, &state.env, &mut bounds, &mut self.fresh)
-                            .is_some()
+                        if eval_statement_call(
+                            *id,
+                            args,
+                            &mut state.env,
+                            &mut bounds,
+                            &mut self.fresh,
+                        )
+                        .is_some()
                         {
                             apply_bounds(&mut state, bounds);
                             normal.push(state);
@@ -3778,12 +3902,17 @@ fn collect_modified_stmts(stmts: &[Stmt], out: &mut BTreeSet<u32>) {
 }
 
 fn base_function_summary(function: &Function, defs: TypeDefs<'_>) -> Option<FunctionSummary> {
-    for &param in &function.params {
-        let local = function.locals.get(param as usize)?;
-        if local.kind.is_mut_ref() {
-            return None;
-        }
-    }
+    let mut_ref_params = function
+        .params
+        .iter()
+        .filter(|&&param| {
+            function
+                .locals
+                .get(param as usize)
+                .is_some_and(|local| local.kind.is_mut_ref())
+        })
+        .map(|param| *param as u32)
+        .collect();
     let ret_shape = match &function.ret_ty {
         Ty::None => None,
         ty => Some(field_shape(ty, defs, PATH_MAX_STEPS)?),
@@ -3798,6 +3927,8 @@ fn base_function_summary(function: &Function, defs: TypeDefs<'_>) -> Option<Func
             .map(|clause| clause.expr.clone())
             .collect(),
         ensures: Vec::new(),
+        mut_ref_params,
+        mut_effects: BTreeMap::new(),
     })
 }
 
@@ -3825,25 +3956,20 @@ fn compute_function_summaries(program: &Program) -> BTreeMap<u32, FunctionSummar
                 .filter(|(_, verdict)| **verdict == Verdict::Proved)
                 .map(|(clause, _)| clause.expr.clone())
                 .collect();
-            next.insert(id as u32, FunctionSummary { ensures, ..base });
+            next.insert(
+                id as u32,
+                FunctionSummary {
+                    ensures,
+                    mut_effects: analysis.mut_effects,
+                    ..base
+                },
+            );
         }
-        let before = (
-            summaries.len(),
-            summaries
-                .values()
-                .map(|summary| summary.ensures.len())
-                .sum::<usize>(),
-        );
-        let after = (
-            next.len(),
-            next.values()
-                .map(|summary| summary.ensures.len())
-                .sum::<usize>(),
-        );
-        summaries = next;
-        if after == before {
+        if next == summaries {
+            summaries = next;
             break;
         }
+        summaries = next;
     }
     summaries
 }
@@ -3939,6 +4065,21 @@ fn analyze_function<'a>(
             }
         }
     }
+    let mut_ref_params: Vec<u32> = function
+        .params
+        .iter()
+        .filter(|&&param| {
+            function
+                .locals
+                .get(param as usize)
+                .is_some_and(|local| local.kind.is_mut_ref())
+        })
+        .map(|param| *param as u32)
+        .collect();
+    let initial_mut: BTreeMap<u32, Sym> = mut_ref_params
+        .iter()
+        .filter_map(|&param| initial_env.get(&param).map(|sym| (param, sym.clone())))
+        .collect();
     let mut initial_states = Vec::new();
     // Initialize any directly declared root locals? They are unset until
     // assigned; symbolic reads of unset locals are out of fragment.
@@ -4005,9 +4146,73 @@ fn analyze_function<'a>(
         ensures_provenance.push(ClauseProvenance::for_verdict(verdict, &unknown_causes));
     }
 
+    let mut mut_effects = BTreeMap::new();
+    for (&param, initial) in &initial_mut {
+        if return_states.is_empty() || return_states.iter().any(|state| !state.ok) {
+            continue;
+        }
+        let Some(first) = return_states[0].env.get(&param) else {
+            continue;
+        };
+        if return_states
+            .iter()
+            .any(|state| state.env.get(&param) != Some(first))
+        {
+            continue;
+        }
+        if first == initial {
+            mut_effects.insert(param, MutRefEffect::Preserved);
+        } else if scalar_template_valid(first, function) {
+            mut_effects.insert(param, MutRefEffect::Scalar(first.clone()));
+        }
+    }
+
     FunctionAnalysis {
         ensures: ensures_verdicts,
         provenance: ensures_provenance,
+        mut_effects,
+    }
+}
+
+/// Check that a scalar effect template only references callee parameters of
+/// matching type, so it can be substituted with caller argument symbols at
+/// call sites (D148).
+fn scalar_template_valid(sym: &Sym, function: &Function) -> bool {
+    let mut int_params = BTreeSet::new();
+    let mut bool_params = BTreeSet::new();
+    for &param in &function.params {
+        if let Some(local) = function.locals.get(param as usize) {
+            match &local.ty {
+                Ty::Int => {
+                    int_params.insert(param as u32);
+                }
+                Ty::Bool => {
+                    bool_params.insert(param as u32);
+                }
+                _ => {}
+            }
+        }
+    }
+    match sym {
+        Sym::Int(lin) => lin.coeffs.keys().all(|var| var_is_param(var, &int_params)),
+        Sym::Bool(bf) => bf_template_valid(bf, &int_params, &bool_params),
+        _ => false,
+    }
+}
+
+fn var_is_param(var: &LinVar, params: &BTreeSet<u32>) -> bool {
+    *var <= u32::MAX as u64 && params.contains(&(*var as u32))
+}
+
+fn bf_template_valid(bf: &BF, int_params: &BTreeSet<u32>, bool_params: &BTreeSet<u32>) -> bool {
+    match bf {
+        BF::Const(_) => true,
+        BF::Var(id) => var_is_param(id, bool_params),
+        BF::Le(lin) => lin.coeffs.keys().all(|var| var_is_param(var, int_params)),
+        BF::And(values) | BF::Or(values) => values
+            .iter()
+            .all(|value| bf_template_valid(value, int_params, bool_params)),
+        BF::Not(inner) => bf_template_valid(inner, int_params, bool_params),
     }
 }
 
@@ -5158,12 +5363,40 @@ mod tests {
             clause(&report, "after_require_wrong").verdict,
             Verdict::Failed
         );
-        let use_mut_inc = clause(&report, "use_mut_inc");
-        assert_eq!(use_mut_inc.verdict, Verdict::Unknown);
-        assert_eq!(
-            use_mut_inc.provenance.unknown_causes,
-            vec![UnknownCause::OutOfFragment]
+        assert_eq!(clause(&report, "use_mut_inc").verdict, Verdict::Proved);
+    }
+
+    #[test]
+    fn summarizes_mut_ref_calls_and_scalar_effects() {
+        let report = report_for(
+            "def need_pos(x: mut ref Int) -> None:\n    requires x >= 0\n    return\n\ndef after_mut_require(x: Int) -> Int:\n    ensures x >= 0\n    y = x\n    need_pos(y)\n    return 0\n\ndef touch_len(xs: mut ref List[Int]) -> None:\n    requires len(xs) >= 1\n    return\n\ndef after_touch_len(xs: List[Int]) -> Int:\n    ensures len(xs) >= 1\n    touch_len(xs)\n    return len(xs)\n\ndef bump(x: mut ref Int):\n    x = x + 1\n\ndef post_bump(x: Int) -> Int:\n    ensures result == x + 1\n    y = x\n    bump(y)\n    return y\n\ndef post_bump_twice(x: Int) -> Int:\n    ensures result == x + 2\n    y = x\n    bump(y)\n    bump(y)\n    return y\n\ndef bump_call(x: mut ref Int):\n    bump(x)\n\ndef post_bump_call(x: Int) -> Int:\n    ensures result == x + 2\n    y = x\n    bump_call(y)\n    bump(y)\n    return y\n\ndef bump_inc_expr(x: mut ref Int) -> Int:\n    x = x + 1\n    return x\n\ndef after_mut_expr(x: Int) -> Int:\n    ensures result == x\n    y = x\n    z = bump_inc_expr(y)\n    return y\n\ndef branch_mut(x: mut ref Int, c: Bool):\n    if c:\n        x = x + 1\n    else:\n        x = x + 2\n\ndef after_branch_mut(x: Int, c: Bool) -> Int:\n    ensures result == x\n    y = x\n    branch_mut(y, c)\n    return y\n\ndef flip(x: mut ref Bool):\n    x = not x\n\ndef after_flip(c: Bool) -> Bool:\n    ensures result != c\n    b = c\n    flip(b)\n    return b\n\ndef main():\n    return\n",
         );
+        for function in [
+            "after_mut_require",
+            "after_touch_len",
+            "post_bump",
+            "post_bump_twice",
+            "post_bump_call",
+            "after_flip",
+        ] {
+            assert_eq!(
+                clause(&report, function).verdict,
+                Verdict::Proved,
+                "{function} should prove"
+            );
+        }
+        for function in ["after_mut_expr", "after_branch_mut"] {
+            let clause = clause(&report, function);
+            assert_eq!(
+                clause.verdict,
+                Verdict::Unknown,
+                "{function} should stay unknown"
+            );
+            assert_eq!(
+                clause.provenance.unknown_causes,
+                vec![UnknownCause::OutOfFragment]
+            );
+        }
     }
 
     #[test]
@@ -5211,12 +5444,7 @@ mod tests {
             );
         }
         assert_eq!(clause(&report, "after_plain").verdict, Verdict::Failed);
-        let after_mut = clause(&report, "after_mut");
-        assert_eq!(after_mut.verdict, Verdict::Unknown);
-        assert_eq!(
-            after_mut.provenance.unknown_causes,
-            vec![UnknownCause::OutOfFragment]
-        );
+        assert_eq!(clause(&report, "after_mut").verdict, Verdict::Proved);
     }
 
     #[test]

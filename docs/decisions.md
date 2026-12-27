@@ -7054,3 +7054,66 @@ Solution implemented in the driver/compiler:
   `git diff --check`, `snake-dev audit`, `snake-dev counts --check`,
   `snake-dev refresh --check`, `cargo test --workspace`, and
   `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).
+
+## D148 — Proof-lite mut-ref call summaries and scalar effects — 2026-12-26 — accepted
+
+- **Slice scope:** Epic 9 S4 continuation adding `mut ref` parameters to
+  proof-lite call summaries. A summarized `mut ref` parameter is either
+  preserved (its final symbolic value equals its initial value) or has a
+  straight-line scalar `Int`/`Bool` effect template expressed solely in callee
+  parameter locals. Statement calls transfer scalar effects to the caller's
+  referenced local and evaluate post-call `ensures` clauses under the
+  transferred state; unchanged `mut ref` parameters preserve caller state,
+  including for expression calls. Expression calls with scalar mutations,
+  branching/inconsistent effects, and non-scalar changed effects stay
+  `unknown`. No CLI, report-format, language, runtime, or codegen change.
+- **Summary eligibility and effect extraction:** `base_function_summary` no
+  longer rejects `mut ref` parameters and records their local ids. During
+  `analyze_function`, effects are computed from all reachable return states:
+  non-ok, missing, or disagreeing final parameter symbols yield no effect; a
+  final symbol equal to the post-`requires` initial symbol is `Preserved`;
+  otherwise an `Int`/`Bool` template referencing only matching-type callee
+  parameter locals is stored as `Scalar`. Templates referencing fresh,
+  length, path, or non-parameter variables are rejected, as are changed
+  non-scalar values. Summary fixpoint convergence now compares full summaries
+  (including effects) rather than only counts.
+- **Soundness and fallbacks:** at statement-call sites, arguments evaluate
+  before effects; `requires` clauses are evaluated against pre-call parameter
+  symbols, scalar effects are instantiated against those symbols for both
+  the post-state `ensures` environment and caller-local writeback, and
+  updates are applied only after all clause evaluations succeed. Preserved
+  `mut ref` arguments keep caller state unchanged under any added assumptions.
+  Missing/unknown effects reject the summary call (`unknown`), expression
+  calls with scalar effects reject the summary (`unknown`) because they
+  cannot write back into the caller env, and multi-path differing effects stay
+  `unknown`. Tainted arbitrary-value call results and the rule against
+  assuming unproved `ensures` are unchanged.
+- **Implementation:** `crates/compiler/src/prove.rs` adds `MutRefEffect`,
+  `FunctionSummary.mut_ref_params`/`mut_effects`, `FunctionAnalysis.mut_effects`,
+  effect extraction and scalar-template validation, scalar instantiation for
+  `Int`/`Bool` symbols, writeback in `eval_statement_call`, preserved-only
+  gating in `eval_summary_call`, and `PartialEq` derives on internal symbol
+  types for fixpoint convergence. Unit tests update
+  `models_immutable_ref_and_statement_call_summaries` (`use_mut_inc` now
+  proved) and `assumes_call_preconditions_and_summarizes_requires_only_functions`
+  (`after_mut` now proved), and add
+  `summarizes_mut_ref_calls_and_scalar_effects` (preserved `mut ref` requires
+  assumptions, scalar Int/Bool writeback and chained calls, and conservative
+  expression-call/branching fallbacks). New prove fixtures
+  `call_summary_mut_ref_proved` and `call_summary_mut_ref_unknown`; existing
+  `call_precondition_unknown` updates `after_mut` from `unknown` to `proved`
+  and `call_summary_statement_unknown` updates `after_mut_reset` from
+  `unknown` to `proved`.
+  Derived counts: 155 compiler unit tests, 166 UI cases, 52 run cases, 66
+  oracle cases, 38 trace cases, 131 prove cases, 32 wasm C exports.
+- **Canonical docs:** `docs/design.md` records `mut ref` summary/effect
+  semantics and expression-call fallbacks; `docs/forward-design.md` updates
+  Epic 9 current state, gaps, and S4 staging; `docs/plan.md` adds the D148
+  milestone row and range; `docs/handover.md` updates current state, suite
+  version, proof-lite pitfalls, next-slice wording, and counts block;
+  `AGENTS.md` records the invariant/status; `README.md` updates the decision
+  range; `crates/devtool/tests/devtool.rs` updates count expectations.
+- **Verification (measured 2026-12-26):** `cargo fmt --all -- --check`,
+  `git diff --check`, `snake-dev audit`, `snake-dev counts --check`,
+  `snake-dev refresh --check`, `cargo test --workspace`, and
+  `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).

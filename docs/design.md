@@ -701,9 +701,9 @@ def main():
   while symbolic writes exist leaves the modeled state (`unknown`), and
   symbolic reads at unrelated keys use fresh arbitrary tainted elements whose
   counterexamples stay `unknown` (D142). For a call to a same-program function
-  whose parameters are value or immutable `ref` parameters (no `mut ref`
-  parameters) and whose `ensures` clauses are proved in a monotone summary
-  fixpoint, proof-lite models the call result as an arbitrary tainted value and
+  whose parameters are value, immutable `ref`, or `mut ref` parameters and
+  whose `ensures` clauses are proved in a monotone summary fixpoint, proof-lite
+  models the call result as an arbitrary tainted value and
   assumes those proved `ensures` clauses at the call site with the callee's
   parameters mapped to the evaluated argument symbols and `result` mapped to
   the fresh result symbol (D143); a counterexample depending on that result is
@@ -712,12 +712,18 @@ def main():
   summary preserves the caller's symbolic state while assuming only proved
   `ensures` clauses that do not mention the discarded result; clauses
   mentioning `result` are skipped so the ignored result cannot taint later
-  proofs (D144). All same-program functions with value or immutable-`ref`
+  proofs (D144). All same-program functions with value/`ref`/`mut ref`
   parameters and a modeled or `None` return shape are summarized, including
   clause-free functions; clauses without proved `ensures` contribute no
   postcondition assumptions, and callee `requires` clauses are assumed at
-  call sites on non-trapping paths (D146/D147). Functions with `mut ref`
-  parameters or unmodeled return shapes, unmodeled call arguments,
+  call sites on non-trapping paths (D146/D147/D148). For `mut ref` parameters,
+  summaries track a per-parameter effect: unchanged parameters are preserved
+  and scalar `Int`/`Bool` parameters assigned a straight-line template over
+  callee parameter locals are transferred to the caller local by statement
+  calls, with post-call `ensures` evaluated under the transferred state;
+  expression calls with scalar mutations, branching/unknown effects, and
+  unmodeled return shapes or call arguments stay out of fragment
+  (D148). Functions with unmodeled return shapes, unmodeled call arguments,
   recursive/cyclic summary dependencies, and out-of-fragment calls stay out of
   fragment. Loops without invariants, unmodeled calls,
   non-linear multiplication, other variable or zero `/`/`%` divisors

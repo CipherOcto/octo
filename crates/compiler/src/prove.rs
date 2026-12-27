@@ -581,6 +581,26 @@ impl Lin {
         }
         Some(out)
     }
+
+    fn div_exact(&self, divisor: i128) -> Option<Self> {
+        if divisor == 0 {
+            return None;
+        }
+        let mut coeffs = BTreeMap::new();
+        for (&id, &coef) in &self.coeffs {
+            if coef.checked_rem(divisor)? != 0 {
+                return None;
+            }
+            coeffs.insert(id, coef.checked_div(divisor)?);
+        }
+        if self.constant.checked_rem(divisor)? != 0 {
+            return None;
+        }
+        Some(Self {
+            coeffs,
+            constant: self.constant.checked_div(divisor)?,
+        })
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -4341,11 +4361,12 @@ fn eval_linear_int(expr: &Expr, env: &BTreeMap<u32, Sym>) -> Option<Lin> {
 }
 
 /// Collect linear equality facts implied when `expr` has truth value
-/// `truth` on the current path (D140/D185). A single-variable equality with an
-/// exactly divisible constant is reported as before; a multi-variable equality
-/// refines one variable whose coefficient is `+1` or `-1` to the negated rest
-/// of the linear expression. Every reported fact is a logical consequence of
-/// the branch condition, so substitution into the environment is sound.
+/// `truth` on the current path (D140/D185/D186). For a linear equality, the
+/// first variable whose coefficient exactly divides every remaining
+/// coefficient and the constant is refined to the negated rest divided by
+/// that coefficient (subsuming single-variable constant refinement). Every
+/// reported fact is a logical consequence of the branch condition, so
+/// substitution into the environment is sound.
 fn collect_refinements(
     expr: &Expr,
     truth: bool,
@@ -4375,35 +4396,18 @@ fn collect_refinements(
                 let Some(diff) = left.sub(&right) else {
                     return;
                 };
-                if diff.coeffs.len() == 1 {
-                    let (&var, &coef) = diff.coeffs.iter().next().expect("one coefficient");
+                for (&var, &coef) in &diff.coeffs {
                     if coef == 0 {
-                        return;
+                        continue;
                     }
-                    let Some(neg_const) = diff.constant.checked_neg() else {
-                        return;
+                    let mut rest = diff.clone();
+                    rest.coeffs.remove(&var);
+                    let Some(replacement) = rest.neg().and_then(|rest| rest.div_exact(coef)) else {
+                        continue;
                     };
-                    if neg_const % coef == 0 {
-                        out.push((var, Lin::constant(neg_const / coef)));
-                    }
+                    out.push((var, replacement));
                     return;
                 }
-                if diff.coeffs.len() < 2 {
-                    return;
-                }
-                let Some((&var, &coef)) = diff
-                    .coeffs
-                    .iter()
-                    .find(|&(_, &coef)| coef == 1 || coef == -1)
-                else {
-                    return;
-                };
-                let mut rest = diff;
-                rest.coeffs.remove(&var);
-                let Some(replacement) = (if coef == 1 { rest.neg() } else { Some(rest) }) else {
-                    return;
-                };
-                out.push((var, replacement));
             }
             BinOp::And if truth => {
                 collect_refinements(lhs, true, env, out);
@@ -7829,6 +7833,25 @@ mod tests {
         }
         assert_eq!(clause(&report, "offset_failed").verdict, Verdict::Failed);
         assert_eq!(clause(&report, "offset_wrong").verdict, Verdict::Unknown);
+    }
+
+    #[test]
+    fn refines_scaled_linear_equalities() {
+        let report = report_for(
+            "def scaled_same_key(xs: List[Int], a: Int, b: Int) -> Int:\n    requires a >= 0 and b >= 0 and a < len(xs) and b < len(xs) and 2 * a == 2 * b\n    ensures result == 6\n    xs[a] = 5\n    xs[b] = 6\n    return xs[b]\n\ndef scaled_offset(xs: List[Int], a: Int, b: Int) -> Int:\n    requires a >= 0 and b >= 0 and b + 1 < len(xs) and 2 * a == 2 * b + 2\n    ensures result == 11\n    xs[a] = 5\n    xs[b] = 6\n    return xs[a] + xs[b]\n\ndef scaled_chained(x: Int, y: Int, z: Int) -> Int:\n    requires 2 * x == 2 * y + 2 and 3 * y == 3 * z + 3\n    ensures result == 2\n    return x - z\n\ndef scaled_failed(x: Int, y: Int) -> Int:\n    requires 2 * x == 2 * y + 2\n    ensures x == y\n    return 0\n\ndef scaled_nondivisible(xs: List[Int], a: Int, b: Int) -> Int:\n    requires a >= 0 and b >= 0 and a < len(xs) and b < len(xs) and 2 * a == 3 * b\n    ensures result == 6\n    xs[a] = 5\n    xs[b] = 6\n    return xs[b]\n\ndef main():\n    return\n",
+        );
+        for function in ["scaled_same_key", "scaled_offset", "scaled_chained"] {
+            assert_eq!(
+                clause(&report, function).verdict,
+                Verdict::Proved,
+                "{function} should prove"
+            );
+        }
+        assert_eq!(clause(&report, "scaled_failed").verdict, Verdict::Failed);
+        assert_eq!(
+            clause(&report, "scaled_nondivisible").verdict,
+            Verdict::Unknown
+        );
     }
 
     #[test]

@@ -68,8 +68,8 @@ tracking (D178), list-literal item side-effect modeling (D179), and
 discarded expression-statement side effects (D180), nested place-chain
 index-read side effects (D181), nested fresh-list constant-index writes
 (D182), deeper fresh-list constant-index writes (D183), multi-key
-symbolic-list summary transfer (D184), and linear equality path refinement
-(D185).
+symbolic-list summary transfer (D184), linear equality path refinement
+(D185), and scaled-coefficient linear equality refinement (D186).
 
 The canonical pipeline is:
 
@@ -83,7 +83,7 @@ source(s) + imports/prelude (+ extern "C" declarations / export "C" defs)
 typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
 ```
 
-Measured on the current host (2026-12-27, current D185 suite):
+Measured on the current host (2026-12-27, current D186 suite):
 `cargo test --workspace` passes, `cargo fmt --all -- --check` is clean,
 `snake-dev audit`, `counts --check`, and `refresh --check` are clean, and the
 Clang matrix is green on Clang 19.1.7, 20.1.8, and 23.1.9 (see
@@ -103,12 +103,12 @@ the block by hand. `snake-dev audit` fails when it is stale.
 <!-- snake-dev counts begin -->
 | fact | count |
 |---|---|
-| compiler unit tests | 186 |
+| compiler unit tests | 187 |
 | UI cases | 166 |
 | run cases | 52 |
 | oracle cases | 66 |
 | trace cases | 38 |
-| prove cases | 180 |
+| prove cases | 181 |
 | wasm C exports | 32 |
 <!-- snake-dev counts end -->
 
@@ -384,11 +384,12 @@ are recorded in `docs/benchmarks.md`; matrix details are in
   remainder `0` on non-trapping paths; zero-divisor traps stay excluded from
   those paths. Single-variable `var == constant` facts from `requires`, `if`
   branches, or `assert` refine the variable to that constant in later
-  expressions and path conditions; D185 additionally refines one `+1`/`-1`-
-  coefficient variable of a multi-variable linear equality to the negated
-  linear rest and composes chained refinements through pending replacements.
-  Do not refine from disjunctions or non-unit multi-variable coefficients, and
-  keep other variable divisors out of fragment.
+  expressions and path conditions; D185/D186 additionally refine the first
+  variable whose coefficient exactly divides every remaining coefficient and
+  constant to the negated rest divided by that coefficient, and compose
+  chained refinements through pending replacements. Do not refine from
+  disjunctions or non-exact divisions, and keep other variable divisors out of
+  fragment.
   D141 models symbolic list-index reads on parameter-backed lists with an
   element shape by adding non-trapping bounds (`0 <= index`, `index + 1 <=
   len(list)`) and using a deterministic arbitrary element keyed by list
@@ -455,8 +456,11 @@ single-variable constants to multi-variable linear equalities with a `±1`
 variable coefficient, updating later pending replacements for chained
 equalities; equalities such as `b == a + 1` now make local symbolic keys
 disjoint and flow through parameter-pair summary transfer, while
-disjunctions, non-unit multi-variable coefficients, and unreliable unrelated
-index reads stay unrefined or unknown. D143/D144 compute call summaries for same-program functions with value,
+disjunctions, non-exact divisions, and unreliable unrelated index reads stay
+unrefined or unknown. D186 generalizes coefficient selection to any variable
+whose coefficient exactly divides the remaining linear coefficients and
+constant, handling scaled equalities such as `2 * a == 2 * b + 2` and
+negative scales while leaving non-divisible scaled equalities unrefined. D143/D144 compute call summaries for same-program functions with value,
 immutable `ref`, or `mut ref` parameters whose `ensures` clauses are proved in
 a monotone fixpoint; at value call sites the result is a fresh tainted
 arbitrary symbol and proved callee `ensures` clauses are assumed with
@@ -615,7 +619,7 @@ symbolic-index writes from `mut ref` list summaries under distinct/disjoint
 key rules, keeping aliases, duplicates, mixed keys, and non-pristine callers
 unknown; D185 generalizes path refinement to multi-variable linear
 equalities with a `±1` variable coefficient and composes chained
-substitutions. Do not
+substitutions and exact coefficient division (D185/D186). Do not
 guess inconsistent effects, drop taint conservatism for arbitrary results, or
 bypass initial-field pairing/static-literal checks for unsupported aggregates.
 - **Imports:** per-file modules with direct `pub` imports (D109; no module
@@ -855,13 +859,13 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
 
 ## Immediate next slice
 
-D185 is the latest recorded slice; no further implementation slice is active.
+D186 is the latest recorded slice; no further implementation slice is active.
 Choose the next slice from the forward roadmap in `docs/plan.md`, using the
 researched staging and acceptance criteria in `docs/forward-design.md` as
 design input (for example remaining proof-lite enum/discriminant,
 loop-invariant, symbolic-list-write, or interface-backed summaries,
 tuples/destructuring in Epic 8 S3, or another gated epic), record a new
-decision (D186+) covering syntax/semantics,
+decision (D187+) covering syntax/semantics,
 tests, and measurements before implementation, then update the affected
 canonical documents and run the full gate. Keep deferred
 lists and per-decision rationale in `docs/plan.md` and `docs/decisions.md`; do

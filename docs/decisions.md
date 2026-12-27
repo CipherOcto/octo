@@ -8765,3 +8765,43 @@ Solution implemented in the driver/compiler:
   `git diff --check`, `snake-dev audit`, `snake-dev counts --check`,
   `snake-dev refresh --check`, `cargo test --workspace`, and
   `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).
+
+
+## D186 — Proof-lite scaled-coefficient linear equality refinement — 2026-12-27 — accepted
+
+- **Slice scope:** Epic 9 S2 refinement continuation after D185. Linear
+  equality refinement previously required a `+1`/`-1` variable coefficient for
+  multi-variable equalities, so scaled relations such as `2 * a == 2 * b` or
+  `2 * a == 2 * b + 2` did not rewrite symbols or symbolic list keys. Proof-
+  lite now refines the first variable whose nonzero coefficient exactly
+  divides every remaining coefficient and the constant, producing the negated
+  rest divided by that coefficient; single-variable constant refinement is
+  subsumed with the same behavior. No CLI, report-format, language, runtime,
+  or codegen change.
+- **Semantics and soundness:** `Lin::div_exact` performs checked division of
+  every coefficient and the constant; `collect_refinements` selects the first
+  variable (in deterministic coefficient-map order) whose rest negates and
+  divides exactly, skipping variables without exact divisibility. Non-divisible
+  scaled equalities such as `2 * a == 3 * b` remain unrefined; chained
+  refinements still compose through pending replacements. Runtime probes and
+  existing fixtures remain green; proof proves same-key and offset scaled
+  symbolic writes, branch refinement, chained scaled equalities, and negative
+  scale cases, reports `failed` for a wrong scaled equality expectation, and
+  keeps a non-divisible scaled key case unknown.
+- **Implementation:** `crates/compiler/src/prove.rs` adds `Lin::div_exact`,
+  generalizes `collect_refinements`, adds unit test
+  `refines_scaled_linear_equalities`, and adds prove fixture
+  `scaled_coefficient_refinement` (5 proved, 1 failed, 1 unknown). Derived
+  counts: 187 compiler unit tests, 166 UI cases, 52 run cases, 66 oracle
+  cases, 38 trace cases, 181 prove cases, 32 wasm C exports.
+- **Canonical docs:** `docs/design.md` records exact-coefficient linear
+  refinement; `docs/forward-design.md` updates Epic 9 current state and S2
+  staging; `docs/plan.md` adds the D186 milestone row and range;
+  `docs/handover.md` updates current state, suite version, proof-lite
+  pitfalls, next-slice wording, and counts block; `AGENTS.md` records the
+  invariant/status; `README.md` updates the decision range;
+  `crates/devtool/tests/devtool.rs` updates count expectations.
+- **Verification (measured 2026-12-27):** `cargo fmt --all -- --check`,
+  `git diff --check`, `snake-dev audit`, `snake-dev counts --check`,
+  `snake-dev refresh --check`, `cargo test --workspace`, and
+  `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).

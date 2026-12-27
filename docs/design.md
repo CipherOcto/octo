@@ -736,10 +736,11 @@ def main():
   giving quotient `k` and remainder `0` on non-trapping paths where `d` is
   nonzero; single-variable constant equalities implied by `requires`, an
   `if`/`else` branch, or an `assert` substitute that constant into later
-  environment expressions and path conditions (D140), and multi-variable
-  linear equalities refine one `+1`/`-1`-coefficient variable to the negated
-  linear rest, updating later pending replacements for chained equalities
-  (D185). A symbolic read of a
+  environment expressions and path conditions (D140), and linear equalities
+  refine the first variable whose coefficient exactly divides every remaining
+  coefficient and the constant to the negated rest divided by that
+  coefficient, updating later pending replacements for chained equalities
+  (D185/D186). A symbolic read of a
   modeled parameter-backed list with an element shape adds the non-trapping
   bounds `0 <= index` and `index + 1 <= len(list)` to the path and uses a
   deterministic arbitrary element symbol keyed by list identity and index
@@ -850,7 +851,7 @@ def main():
   element paths, unmapped string-origin effects, branching/unknown effects
   beyond the D168 tainted-havoc fallback, and unmodeled return shapes or call
   arguments stay out of fragment
-  (D148/D149/D150/D151/D152/D153/D154/D155/D156/D157/D158/D159/D160/D161/D162/D163/D164/D165/D166/D167/D168/D169/D170/D171/D172/D173/D174/D175/D176/D177/D178/D179/D180/D181/D182/D183/D184/D185). Functions with unmodeled return shapes, unmodeled call arguments,
+  (D148/D149/D150/D151/D152/D153/D154/D155/D156/D157/D158/D159/D160/D161/D162/D163/D164/D165/D166/D167/D168/D169/D170/D171/D172/D173/D174/D175/D176/D177/D178/D179/D180/D181/D182/D183/D184/D185/D186). Functions with unmodeled return shapes, unmodeled call arguments,
   recursive/cyclic summary dependencies, and out-of-fragment calls stay out of
   fragment. Loops without invariants, unmodeled calls,
   non-linear multiplication, other variable or zero `/`/`%` divisors

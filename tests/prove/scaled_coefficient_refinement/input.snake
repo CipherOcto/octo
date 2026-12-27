@@ -1,0 +1,49 @@
+def scaled_same_key(xs: List[Int], a: Int, b: Int) -> Int:
+    requires a >= 0 and b >= 0 and a < len(xs) and b < len(xs) and 2 * a == 2 * b
+    ensures result == 6
+    xs[a] = 5
+    xs[b] = 6
+    return xs[b]
+
+def scaled_offset(xs: List[Int], a: Int, b: Int) -> Int:
+    requires a >= 0 and b >= 0 and b + 1 < len(xs) and 2 * a == 2 * b + 2
+    ensures result == 11
+    xs[a] = 5
+    xs[b] = 6
+    return xs[a] + xs[b]
+
+def branch_scaled(xs: List[Int], a: Int, b: Int) -> Int:
+    requires a >= 0 and b >= 0 and a < len(xs) and b < len(xs)
+    ensures result == 5
+    if 2 * a == 2 * b + 2:
+        xs[a] = 5
+        xs[b] = 6
+        return xs[a]
+    return 5
+
+def scaled_chained(x: Int, y: Int, z: Int) -> Int:
+    requires 2 * x == 2 * y + 2 and 3 * y == 3 * z + 3
+    ensures result == 2
+    return x - z
+
+def scaled_negative(xs: List[Int], a: Int, b: Int) -> Int:
+    requires a >= 0 and b >= 0 and a < len(xs) and b < len(xs) and -2 * a == -2 * b
+    ensures result == 8
+    xs[a] = 8
+    xs[b] = 8
+    return xs[b]
+
+def scaled_failed(x: Int, y: Int) -> Int:
+    requires 2 * x == 2 * y + 2
+    ensures x == y
+    return 0
+
+def scaled_nondivisible(xs: List[Int], a: Int, b: Int) -> Int:
+    requires a >= 0 and b >= 0 and a < len(xs) and b < len(xs) and 2 * a == 3 * b
+    ensures result == 6
+    xs[a] = 5
+    xs[b] = 6
+    return xs[b]
+
+def main():
+    return

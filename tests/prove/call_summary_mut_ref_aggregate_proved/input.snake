@@ -1,0 +1,63 @@
+struct Point:
+    x: Int
+    y: Int
+
+struct Flag:
+    on: Bool
+    n: Int
+
+enum Shape:
+    Circle(Int)
+    Empty
+
+def Point.bump(self: mut ref Point, dx: Int):
+    self.x = self.x + dx
+
+def Point.shift(self: mut ref Point):
+    self.y = self.x + self.y
+
+def Point.reset(self: mut ref Point, v: Int):
+    self = Point(v, v)
+
+def Flag.refresh(self: mut ref Flag):
+    self.on = self.n > 0
+
+def Shape.clear(self: mut ref Shape):
+    self = Shape.Empty
+
+def after_bump(p: Point, dx: Int) -> Int:
+    ensures result == p.x + dx
+    q = p
+    q.bump(dx)
+    return q.x
+
+def after_shift(p: Point) -> Int:
+    ensures result == p.x + p.y
+    q = p
+    q.shift()
+    return q.y
+
+def after_reset(p: Point, v: Int) -> Int:
+    ensures result == v
+    q = p
+    q.reset(v)
+    return q.x + q.y - v
+
+def after_refresh(f: Flag) -> Bool:
+    ensures result == (f.n > 0)
+    g = f
+    g.refresh()
+    return g.on
+
+def after_clear(s: Shape) -> Int:
+    ensures result == 0
+    t = s
+    t.clear()
+    match t:
+        case Shape.Circle(r):
+            return r
+        case Shape.Empty:
+            return 0
+
+def main():
+    return

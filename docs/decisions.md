@@ -7160,3 +7160,54 @@ Solution implemented in the driver/compiler:
   `git diff --check`, `snake-dev audit`, `snake-dev counts --check`,
   `snake-dev refresh --check`, `cargo test --workspace`, and
   `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).
+
+## D150 — Proof-lite mut-ref aggregate effect transfer — 2026-12-26 — accepted
+
+- **Slice scope:** Epic 9 S4 continuation generalizing `mut ref` effect
+  transfer from scalar parameters to modeled struct and enum values. A changed
+  parameter stores a `Template { template, initial }` pair; unchanged
+  parameters remain `Preserved`. Templates support `Int`/`Bool` leaves
+  expressed over callee scalar parameters and initial scalar fields of the
+  same parameter, including cross-field expressions and nested structs, plus
+  known-variant enum/struct constructor literals using those leaves. Changed
+  strings/lists, unknown-variant enums, branching/inconsistent effects, nested
+  mutating expressions, and unmodeled shapes remain `unknown`. No CLI,
+  report-format, language, runtime, or codegen change.
+- **Pairing and soundness:** at call sites `instantiate_template` builds
+  variable substitution maps from callee scalar parameters to caller argument
+  symbols and from every initial scalar leaf of the mut ref parameter to the
+  corresponding caller argument field/leaf, then instantiates `Int`/`Bool`,
+  recursive `Struct`, and known-variant `Enum` templates. Any template subtree
+  structurally equal to the corresponding initial subtree passes the caller
+  argument subtree through unchanged, preserving arbitrary non-scalar fields
+  without inventing symbols. Missing mappings, shape mismatches, changed
+  strings/lists, or unknown variants reject the call (`unknown`); updates are
+  applied only after pre-call `requires` and post-call `ensures` evaluation
+  succeed, and summary fixpoint convergence still compares full summaries.
+  During extraction, a changed template is accepted only when validation with
+  identity parameter symbols succeeds, ensuring it references only callee
+  scalar parameters and initial scalar leaves.
+- **Implementation:** `crates/compiler/src/prove.rs` replaces
+  `MutRefEffect::Scalar` with `Template { template, initial }`, adds
+  `collect_initial_scalar_maps`, `instantiate_template`,
+  `instantiate_template_sym`, and `instantiate_new_sym`, updates call-site
+  preparation and effect validation, and adds unit test
+  `summarizes_mut_ref_aggregate_effects` (field mutation, cross-field
+  expressions, scalar constructor reset, Bool field from Int comparison, and
+  enum reset). New prove fixtures
+  `call_summary_mut_ref_aggregate_proved` and
+  `call_summary_mut_ref_aggregate_unknown` (changed list field and branching
+  field mutation fallbacks). Derived counts: 156 compiler unit tests, 166 UI
+  cases, 52 run cases, 66 oracle cases, 38 trace cases, 133 prove cases, 32
+  wasm C exports.
+- **Canonical docs:** `docs/design.md` records aggregate template transfer and
+  fallbacks; `docs/forward-design.md` updates Epic 9 current state, gaps, and
+  S4 staging; `docs/plan.md` adds the D150 milestone row and range;
+  `docs/handover.md` updates current state, suite version, proof-lite
+  pitfalls, next-slice wording, and counts block; `AGENTS.md` records the
+  invariant/status; `README.md` updates the decision range;
+  `crates/devtool/tests/devtool.rs` updates count expectations.
+- **Verification (measured 2026-12-26):** `cargo fmt --all -- --check`,
+  `git diff --check`, `snake-dev audit`, `snake-dev counts --check`,
+  `snake-dev refresh --check`, `cargo test --workspace`, and
+  `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).

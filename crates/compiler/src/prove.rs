@@ -1064,10 +1064,11 @@ enum MutRefEffect {
     /// The parameter's final symbolic value equals its initial value, so the
     /// caller's variable is unchanged.
     Preserved,
-    /// The parameter's final symbolic value is a scalar template expressed in
-    /// callee parameter locals; statement calls substitute caller arguments
-    /// and update the referenced caller local.
-    Scalar(Sym),
+    /// The parameter's final symbolic value is a template expressed in callee
+    /// parameter locals and initial scalar field symbols; calls substitute
+    /// caller arguments/fields and update the referenced caller local
+    /// (D148/D150).
+    Template { template: Sym, initial: Sym },
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -1575,9 +1576,14 @@ fn eval_expr(
     }
 }
 
-/// Substitute callee parameter locals in a scalar effect template with caller
-/// argument symbols (D148).
-fn instantiate_scalar_template(template: &Sym, param_syms: &BTreeMap<u32, Sym>) -> Option<Sym> {
+/// Substitute callee parameter locals and initial scalar field symbols in an
+/// effect template with caller argument symbols (D148/D150).
+fn instantiate_template(
+    template: &Sym,
+    initial: &Sym,
+    caller: &Sym,
+    param_syms: &BTreeMap<u32, Sym>,
+) -> Option<Sym> {
     let mut int_sub = BTreeMap::new();
     let mut bool_sub = BTreeMap::new();
     for (&id, sym) in param_syms {
@@ -1591,10 +1597,159 @@ fn instantiate_scalar_template(template: &Sym, param_syms: &BTreeMap<u32, Sym>) 
             _ => {}
         }
     }
+    collect_initial_scalar_maps(initial, caller, &mut int_sub, &mut bool_sub)?;
+    instantiate_template_sym(template, initial, caller, &int_sub, &bool_sub)
+}
+
+fn single_lin_var(lin: &Lin) -> Option<LinVar> {
+    if lin.constant != 0 || lin.coeffs.len() != 1 {
+        return None;
+    }
+    let (&var, &coef) = lin.coeffs.iter().next()?;
+    (coef == 1).then_some(var)
+}
+
+fn collect_initial_scalar_maps(
+    initial: &Sym,
+    caller: &Sym,
+    int_sub: &mut BTreeMap<u32, Lin>,
+    bool_sub: &mut BTreeMap<u32, BF>,
+) -> Option<()> {
+    match (initial, caller) {
+        (Sym::Int(ilin), Sym::Int(clin)) => {
+            let var = single_lin_var(ilin)?;
+            if var > u32::MAX as u64 {
+                return None;
+            }
+            int_sub.insert(var as u32, clin.clone());
+        }
+        (Sym::Bool(ibf), Sym::Bool(cbf)) => {
+            let BF::Var(var) = ibf else {
+                return None;
+            };
+            if *var > u32::MAX as u64 {
+                return None;
+            }
+            bool_sub.insert(*var as u32, cbf.clone());
+        }
+        (Sym::Struct(ist), Sym::Struct(cst)) => {
+            if ist.fields.len() != cst.fields.len() {
+                return None;
+            }
+            for (initial_field, caller_field) in ist.fields.iter().zip(&cst.fields) {
+                match (initial_field, caller_field) {
+                    (Some(initial_field), Some(caller_field)) => {
+                        collect_initial_scalar_maps(
+                            initial_field,
+                            caller_field,
+                            int_sub,
+                            bool_sub,
+                        )?;
+                    }
+                    (None, None) => {}
+                    _ => return None,
+                }
+            }
+        }
+        (Sym::Str(_), Sym::Str(_))
+        | (Sym::List(_), Sym::List(_))
+        | (Sym::Enum(_), Sym::Enum(_)) => {}
+        _ => return None,
+    }
+    Some(())
+}
+
+fn instantiate_template_sym(
+    template: &Sym,
+    initial: &Sym,
+    caller: &Sym,
+    int_sub: &BTreeMap<u32, Lin>,
+    bool_sub: &BTreeMap<u32, BF>,
+) -> Option<Sym> {
+    if template == initial {
+        return Some(caller.clone());
+    }
     match template {
-        Sym::Int(lin) => Some(Sym::Int(instantiate_lin(lin, &int_sub)?)),
-        Sym::Bool(bf) => Some(Sym::Bool(instantiate_bf(bf, &int_sub, &bool_sub)?)),
-        _ => None,
+        Sym::Int(lin) => Some(Sym::Int(instantiate_lin(lin, int_sub)?)),
+        Sym::Bool(bf) => Some(Sym::Bool(instantiate_bf(bf, int_sub, bool_sub)?)),
+        Sym::Struct(ts) => {
+            let (Sym::Struct(is), Sym::Struct(cs)) = (initial, caller) else {
+                return None;
+            };
+            if ts.fields.len() != is.fields.len() || ts.fields.len() != cs.fields.len() {
+                return None;
+            }
+            let mut fields = Vec::with_capacity(ts.fields.len());
+            for ((tf, inf), cf) in ts.fields.iter().zip(&is.fields).zip(&cs.fields) {
+                match (tf, inf, cf) {
+                    (None, _, _) => fields.push(None),
+                    (Some(tf), Some(inf), Some(cf)) => fields.push(Some(instantiate_template_sym(
+                        tf, inf, cf, int_sub, bool_sub,
+                    )?)),
+                    _ => return None,
+                }
+            }
+            Some(Sym::Struct(StructVal { fields }))
+        }
+        Sym::Enum(te) => {
+            let variant = te.variant?;
+            if te.disc.is_some() {
+                return None;
+            }
+            let mut fields = Vec::with_capacity(te.fields.len());
+            for field in &te.fields {
+                fields.push(match field {
+                    Some(sym) => Some(instantiate_new_sym(sym, int_sub, bool_sub)?),
+                    None => None,
+                });
+            }
+            Some(Sym::Enum(EnumVal {
+                variant: Some(variant),
+                disc: None,
+                fields,
+            }))
+        }
+        Sym::Str(_) | Sym::List(_) => None,
+    }
+}
+
+fn instantiate_new_sym(
+    template: &Sym,
+    int_sub: &BTreeMap<u32, Lin>,
+    bool_sub: &BTreeMap<u32, BF>,
+) -> Option<Sym> {
+    match template {
+        Sym::Int(lin) => Some(Sym::Int(instantiate_lin(lin, int_sub)?)),
+        Sym::Bool(bf) => Some(Sym::Bool(instantiate_bf(bf, int_sub, bool_sub)?)),
+        Sym::Struct(ts) => {
+            let mut fields = Vec::with_capacity(ts.fields.len());
+            for field in &ts.fields {
+                fields.push(match field {
+                    Some(sym) => Some(instantiate_new_sym(sym, int_sub, bool_sub)?),
+                    None => None,
+                });
+            }
+            Some(Sym::Struct(StructVal { fields }))
+        }
+        Sym::Enum(te) => {
+            let variant = te.variant?;
+            if te.disc.is_some() {
+                return None;
+            }
+            let mut fields = Vec::with_capacity(te.fields.len());
+            for field in &te.fields {
+                fields.push(match field {
+                    Some(sym) => Some(instantiate_new_sym(sym, int_sub, bool_sub)?),
+                    None => None,
+                });
+            }
+            Some(Sym::Enum(EnumVal {
+                variant: Some(variant),
+                disc: None,
+                fields,
+            }))
+        }
+        Sym::Str(_) | Sym::List(_) => None,
     }
 }
 
@@ -1674,12 +1829,13 @@ fn prepare_summary_call(
     for param in &summary.mut_ref_params {
         match summary.mut_effects.get(param) {
             Some(MutRefEffect::Preserved) => {}
-            Some(MutRefEffect::Scalar(template)) => {
+            Some(MutRefEffect::Template { template, initial }) => {
                 let arg_index = summary.params.iter().position(|id| id == param)?;
                 let ExprKind::Local(local) = &args.get(arg_index)?.kind else {
                     return None;
                 };
-                let value = instantiate_scalar_template(template, &pre_callee)?;
+                let caller = pre_callee.get(param)?;
+                let value = instantiate_template(template, initial, caller, &pre_callee)?;
                 post_callee.insert(*param, value.clone());
                 updates.push((*local as u32, value));
             }
@@ -4194,8 +4350,14 @@ fn analyze_function<'a>(
         }
         if first == initial {
             mut_effects.insert(param, MutRefEffect::Preserved);
-        } else if scalar_template_valid(first, function) {
-            mut_effects.insert(param, MutRefEffect::Scalar(first.clone()));
+        } else if template_valid_for_function(first, initial, function) {
+            mut_effects.insert(
+                param,
+                MutRefEffect::Template {
+                    template: first.clone(),
+                    initial: initial.clone(),
+                },
+            );
         }
     }
 
@@ -4206,46 +4368,25 @@ fn analyze_function<'a>(
     }
 }
 
-/// Check that a scalar effect template only references callee parameters of
-/// matching type, so it can be substituted with caller argument symbols at
-/// call sites (D148).
-fn scalar_template_valid(sym: &Sym, function: &Function) -> bool {
-    let mut int_params = BTreeSet::new();
-    let mut bool_params = BTreeSet::new();
+/// Check that an effect template only references callee scalar parameters and
+/// initial scalar leaves of the parameter itself (D148/D150).
+fn template_valid_for_function(template: &Sym, initial: &Sym, function: &Function) -> bool {
+    let mut param_syms = BTreeMap::new();
     for &param in &function.params {
-        if let Some(local) = function.locals.get(param as usize) {
-            match &local.ty {
-                Ty::Int => {
-                    int_params.insert(param as u32);
-                }
-                Ty::Bool => {
-                    bool_params.insert(param as u32);
-                }
-                _ => {}
+        let Some(local) = function.locals.get(param as usize) else {
+            continue;
+        };
+        match &local.ty {
+            Ty::Int => {
+                param_syms.insert(param as u32, Sym::Int(Lin::var(param as u32)));
             }
+            Ty::Bool => {
+                param_syms.insert(param as u32, Sym::Bool(BF::Var(param as LinVar)));
+            }
+            _ => {}
         }
     }
-    match sym {
-        Sym::Int(lin) => lin.coeffs.keys().all(|var| var_is_param(var, &int_params)),
-        Sym::Bool(bf) => bf_template_valid(bf, &int_params, &bool_params),
-        _ => false,
-    }
-}
-
-fn var_is_param(var: &LinVar, params: &BTreeSet<u32>) -> bool {
-    *var <= u32::MAX as u64 && params.contains(&(*var as u32))
-}
-
-fn bf_template_valid(bf: &BF, int_params: &BTreeSet<u32>, bool_params: &BTreeSet<u32>) -> bool {
-    match bf {
-        BF::Const(_) => true,
-        BF::Var(id) => var_is_param(id, bool_params),
-        BF::Le(lin) => lin.coeffs.keys().all(|var| var_is_param(var, int_params)),
-        BF::And(values) | BF::Or(values) => values
-            .iter()
-            .all(|value| bf_template_valid(value, int_params, bool_params)),
-        BF::Not(inner) => bf_template_valid(inner, int_params, bool_params),
-    }
+    instantiate_template(template, initial, initial, &param_syms).is_some()
 }
 
 fn bf_has_opaque(bf: &BF) -> bool {
@@ -5507,6 +5648,26 @@ mod tests {
             assert_eq!(
                 clause.provenance.unknown_causes,
                 vec![UnknownCause::OutOfFragment]
+            );
+        }
+    }
+
+    #[test]
+    fn summarizes_mut_ref_aggregate_effects() {
+        let report = report_for(
+            "struct Point:\n    x: Int\n    y: Int\n\nstruct Flag:\n    on: Bool\n    n: Int\n\nenum Shape:\n    Circle(Int)\n    Empty\n\ndef Point.bump(self: mut ref Point, dx: Int):\n    self.x = self.x + dx\n\ndef Point.shift(self: mut ref Point):\n    self.y = self.x + self.y\n\ndef Point.reset(self: mut ref Point, v: Int):\n    self = Point(v, v)\n\ndef Flag.refresh(self: mut ref Flag):\n    self.on = self.n > 0\n\ndef Shape.clear(self: mut ref Shape):\n    self = Shape.Empty\n\ndef after_bump(p: Point, dx: Int) -> Int:\n    ensures result == p.x + dx\n    q = p\n    q.bump(dx)\n    return q.x\n\ndef after_shift(p: Point) -> Int:\n    ensures result == p.x + p.y\n    q = p\n    q.shift()\n    return q.y\n\ndef after_reset(p: Point, v: Int) -> Int:\n    ensures result == v\n    q = p\n    q.reset(v)\n    return q.x + q.y - v\n\ndef after_refresh(f: Flag) -> Bool:\n    ensures result == (f.n > 0)\n    g = f\n    g.refresh()\n    return g.on\n\ndef after_clear(s: Shape) -> Int:\n    ensures result == 0\n    t = s\n    t.clear()\n    match t:\n        case Shape.Circle(r):\n            return r\n        case Shape.Empty:\n            return 0\n\ndef main():\n    return\n",
+        );
+        for function in [
+            "after_bump",
+            "after_shift",
+            "after_reset",
+            "after_refresh",
+            "after_clear",
+        ] {
+            assert_eq!(
+                clause(&report, function).verdict,
+                Verdict::Proved,
+                "{function} should prove"
             );
         }
     }

@@ -718,12 +718,14 @@ def main():
   postcondition assumptions, and callee `requires` clauses are assumed at
   call sites on non-trapping paths (D146/D147/D148). For `mut ref` parameters,
   summaries track a per-parameter effect: unchanged parameters are preserved
-  and scalar `Int`/`Bool` parameters assigned a straight-line template over
-  callee parameter locals are transferred to the caller local by statement
-  calls and by direct assignment/return expression calls, with post-call
-  `ensures` evaluated under the transferred state; nested expression calls
-  with scalar mutations, branching/unknown effects, and unmodeled return
-  shapes or call arguments stay out of fragment (D148/D149). Functions with unmodeled return shapes, unmodeled call arguments,
+  and scalar `Int`/`Bool` parameters or struct/enum values with modeled
+  straight-line `Int`/`Bool` field templates over callee parameter locals and
+  initial scalar fields are transferred to the caller local by statement calls
+  and by direct assignment/return expression calls, with post-call `ensures`
+  evaluated under the transferred state; unchanged non-scalar subfields pass
+  through structurally, while changed strings/lists, nested expression calls
+  with mutations, branching/unknown effects, and unmodeled return shapes or
+  call arguments stay out of fragment (D148/D149/D150). Functions with unmodeled return shapes, unmodeled call arguments,
   recursive/cyclic summary dependencies, and out-of-fragment calls stay out of
   fragment. Loops without invariants, unmodeled calls,
   non-linear multiplication, other variable or zero `/`/`%` divisors

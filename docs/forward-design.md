@@ -889,12 +889,14 @@ summaries (D143), immutable-ref/return-`None`/statement-call summaries
 discriminant/variant/field (D145), call-site `requires` assumptions with
 requires-only summary coverage (D146), clause-free summary coverage (D147),
 `mut ref` summary coverage with preserved parameters and scalar statement
-effect transfer (D148), and direct assignment/return mutating expression-call
-writeback (D149). Recorded gaps include unmodeled symbolic list
-places/writes, deeper paths, other variable/zero divisors, nested or
-aggregate/effectful or interface-backed separate-compilation summaries, loop
-invariants, remaining enum equality/discriminant reasoning beyond
-repeated-match payload identity, and other explicit out-of-fragment cases.
+effect transfer (D148), direct assignment/return mutating expression-call
+writeback (D149), and struct/enum aggregate `mut ref` effect transfer over
+initial scalar-field pairings (D150). Recorded gaps include unmodeled symbolic
+list places/writes, deeper paths, other variable/zero divisors, nested or
+changed-string/list/effectful or interface-backed separate-compilation
+summaries, loop invariants, remaining enum equality/discriminant reasoning
+beyond repeated-match payload identity, and other explicit out-of-fragment
+cases.
 
 ### Goals
 
@@ -1028,8 +1030,10 @@ is optional and cannot hide diagnostics. Every new fragment rule needs:
   straight-line scalar `Int`/`Bool` effects into caller locals for statement
   calls, while mutating expression calls and branching/unknown effects stay
   unknown; D149 extends scalar effect writeback to direct assignment and
-  return calls while nested mutating expressions stay unknown. Loop-invariant
-  and interface-backed/effectful/aggregate summaries remain open. Exit: summary assumption fixtures,
+  return calls while nested mutating expressions stay unknown; D150 extends
+  templates to struct/enum values with modeled scalar-field effects paired
+  against caller argument fields while changed strings/lists stay unknown.
+  Loop-invariant and interface-backed/effectful summaries remain open. Exit: summary assumption fixtures,
   cyclic/unknown fallbacks, invariant base/step fixtures, docs updated,
   stripping tests confirm only proved checks can be removed.
 - **S5 — cross-module strings/effects/other recorded gaps (each decision).**

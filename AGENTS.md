@@ -418,7 +418,10 @@ the handover counts block.
   locals on statement calls and evaluating post-call `ensures` under the
   transferred state; direct assignment/return expression calls also transfer
   scalar effects, while nested mutating expressions and branching/unknown
-  effects stay out of fragment (D148/D149).
+  effects stay out of fragment (D148/D149). Aggregate struct/enum templates
+  pair initial scalar field symbols with caller argument fields so modeled
+  `Int`/`Bool` field mutations transfer, unchanged non-scalar subfields pass
+  through, and changed strings/lists stay unknown (D150).
 - **No exceptions or unwinding.** Bugs, bounds failures, and failed contracts
   abort with a source-located message. No proof assistant, no dependent types,
   no verified backend, no self-hosting in the prototype.
@@ -428,7 +431,7 @@ the handover counts block.
   only after the language stabilizes.
 - **Generics, meta-programming, and acceleration status (D106, D107, D108,
   D109, D110, D111, D112, D113, D122, D123, D126, D127, D128, D129, D130,
-  D131, D132, D133, D134, D135, D136, D137, D138, D139, D140, D141, D142, D143, D144, D145, D146, D147, D148, D149):** built-in
+  D131, D132, D133, D134, D135, D136, D137, D138, D139, D140, D141, D142, D143, D144, D145, D146, D147, D148, D149, D150):** built-in
   `List[T]`/`Option[T]`/`Result[T, E]` generics, top-level generic functions
   and methods with monomorphization (D111/D122), explicit call-site type
   arguments (D123), user-declared generic structs/enums with concrete
@@ -443,8 +446,9 @@ the handover counts block.
   call summaries (D144), repeated-match enum payload preservation (D145), and
   call-site precondition assumptions with requires-only summary coverage
   (D146), clause-free call summary coverage (D147), `mut ref` call
-  summaries with scalar statement effects (D148), and mutating
-  expression-call writeback for direct assignment/return (D149) exist;
+  summaries with scalar statement effects (D148), mutating expression-call
+  writeback for direct assignment/return (D149), and struct/enum aggregate
+  `mut ref` effect transfer (D150) exist;
   traits/bounds and generic ABI/export signatures remain future work ordered
   after named
   modules/separate compilation (D107; named module/visibility/stable symbols

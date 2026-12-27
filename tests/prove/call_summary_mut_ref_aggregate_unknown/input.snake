@@ -1,0 +1,28 @@
+struct Point:
+    x: Int
+    y: Int
+
+struct Bag:
+    items: List[Int]
+    flag: Bool
+
+def Bag.reset(self: mut ref Bag):
+    self.items = [1, 2]
+
+def after_bag_reset(b: Bag) -> Int:
+    ensures result == 2
+    b.reset()
+    return len(b.items)
+
+def Point.maybe_bump(self: mut ref Point, c: Bool, dx: Int):
+    if c:
+        self.x = self.x + dx
+
+def after_maybe_bump(p: Point, c: Bool, dx: Int) -> Int:
+    ensures result == p.x + dx
+    q = p
+    q.maybe_bump(c, dx)
+    return q.x
+
+def main():
+    return

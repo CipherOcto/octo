@@ -10691,3 +10691,47 @@ Solution implemented in the driver/compiler:
   `git diff --check`, `octo-dev audit`, `octo-dev counts --check`,
   `octo-dev refresh --check`, `cargo test --workspace`, and
   `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).
+
+## D230 — Proof-lite literal-backed nested list symbolic reads — 2026-12-27 — accepted
+
+- **Slice scope:** Epic 9 S2 continuation following D229. Symbolic-index reads
+  on small literal-backed lists whose elements are themselves literal-backed
+  nested lists now select recursively when all alternatives have compatible
+  fixed list/struct/enum payload shapes, covering constant and symbolic inner
+  indices, repeated reads, `len`, string lengths, tuple/struct fields,
+  list-valued struct fields, and deeper nesting. Ragged/conflicting list
+  shapes and nested enum elements stay out of fragment; no CLI, report-format,
+  language, runtime, or codegen change.
+- **Semantics and soundness:** before adding any facts, `literal_shape` and
+  `merge_literal_shape` validate that every outer alternative agrees on nested
+  list arities and recursively on struct fields and repeated enum-variant
+  fields (different enum variants may coexist). A fresh result preserves exact
+  fixed list slots via `fresh_literal_like` rather than `fresh_like`'s
+  arbitrary list; `conditional_symbol_equal` then adds
+  `index == k => result.len == item.len` and recursively equates each fixed
+  slot, so inner constant/symbolic reads see exact item values while ragged or
+  shape-conflicting literals return `None` before any conditional facts are
+  added. Nested enum slots are created as unknown-variant symbols and
+  `literal_selectable` rejects them on a second selection, leaving that case
+  conservatively `unknown`.
+- **Implementation:** `crates/compiler/src/prove.rs` adds `LiteralShape`,
+  `literal_shape`, `merge_literal_shape`, `Fresh::fresh_literal_like`, list
+  support in `literal_selectable`, a `(Sym::List, Sym::List)` branch in
+  `conditional_symbol_equal`, prevalidation in `literal_symbolic_element`, and
+  nested-list payload creation for enum payloads via `fresh_literal_like`.
+- **Tests:** new compiler unit test
+  `models_symbolic_index_reads_on_nested_literal_lists`; new prove fixture
+  `literal_nested_list_index` (9 proved, 1 failed, 2 unknown). Derived counts:
+  234 compiler unit tests, 183 UI cases, 59 run cases, 73 oracle cases, 41
+  trace cases, 214 prove cases, 32 wasm C exports.
+- **Canonical docs:** `docs/design.md` records recursively uniform nested-list
+  selection and ragged/nested-enum/opaque boundaries; `docs/forward-design.md`
+  updates Epic 9 current state, S2 staging, and recorded gaps; `docs/plan.md`
+  adds the D230 milestone row and range; `docs/handover.md` updates current
+  state, suite version, proof-lite pitfalls, next-slice wording, and counts
+  block; `AGENTS.md` records the invariant/status; `README.md` updates the
+  decision range; `crates/devtool/tests/devtool.rs` updates count expectations.
+- **Verification (measured 2026-12-27):** `cargo fmt --all -- --check`,
+  `git diff --check`, `octo-dev audit`, `octo-dev counts --check`,
+  `octo-dev refresh --check`, `cargo test --workspace`, and
+  `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).

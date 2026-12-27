@@ -101,7 +101,8 @@ quotient/remainder relations (D223), and unknown-dividend-sign relation
 extensions (D224), and conditional remainder bounds for unknown-sign dividends
 (D225), and literal-backed symbolic list reads (D226), and structural literal-backed
 symbolic list reads (D227), and enum literal symbolic list reads (D228), and
-string literal symbolic list reads (D229).
+string literal symbolic list reads (D229), and nested literal list symbolic
+reads (D230).
 
 The canonical pipeline is:
 
@@ -115,7 +116,7 @@ source(s) + imports/prelude (+ extern "C" declarations / export "C" defs)
 typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
 ```
 
-Measured on the current host (2026-12-27, current D229 suite):
+Measured on the current host (2026-12-27, current D230 suite):
 `cargo test --workspace` passes, `cargo fmt --all -- --check` is clean,
 `octo-dev audit`, `counts --check`, and `refresh --check` are clean, and the
 Clang matrix is green on Clang 19.1.7, 20.1.8, and 23.1.9 (see
@@ -135,12 +136,12 @@ the block by hand. `octo-dev audit` fails when it is stale.
 <!-- octo-dev counts begin -->
 | fact | count |
 |---|---|
-| compiler unit tests | 233 |
+| compiler unit tests | 234 |
 | UI cases | 183 |
 | run cases | 59 |
 | oracle cases | 73 |
 | trace cases | 41 |
-| prove cases | 213 |
+| prove cases | 214 |
 | wasm C exports | 32 |
 <!-- octo-dev counts end -->
 
@@ -540,7 +541,12 @@ are recorded in `docs/benchmarks.md`; matrix details are in
   conditional length equality and string-origin equality implications, so
   branch-matched content, lengths, and concatenations prove while opaque
   cross-literal content equality stays `unknown` (OpaqueStringContent).
-  Larger lists and nested-list elements stay out of fragment.
+  D230 extends exact selection recursively to literal-backed nested lists
+  whose list/struct/enum payload shapes are mutually compatible: fixed-slot
+  list results use conditional element equations for constant and symbolic
+  inner indices (including repeated reads, `len`, strings, struct/tuple fields,
+  list-valued fields, and depth-3 nesting). Ragged/conflicting list shapes and
+  nested-list enum elements stay out of fragment; larger lists stay out too.
   Symbolic list writes/places remain out of fragment; do not claim a failure
   from the parameter-list abstraction. D142 models symbolic list-element writes only on a pristine
   parameter-backed list (no constant/other symbolic writes) or as updates to
@@ -1113,13 +1119,13 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
 
 ## Immediate next slice
 
-D229 is the latest recorded slice (proof-lite literal-backed string symbolic
-list reads); no further implementation slice is active. Choose the
+D230 is the latest recorded slice (proof-lite literal-backed nested list
+symbolic reads); no further implementation slice is active. Choose the
 next slice from the forward roadmap in `docs/plan.md`, using the researched
 staging and acceptance criteria in `docs/forward-design.md` as design input
 (for example remaining proof-lite enum/discriminant or interface-backed
 summaries, CFG dataflow-consumer migration or closures in Epic 8, or another
-gated epic), record a new decision (D230+) covering syntax/semantics, tests,
+gated epic), record a new decision (D231+) covering syntax/semantics, tests,
 and measurements before implementation, then update the affected canonical
 documents and run the full gate. Keep deferred
 lists and per-decision rationale in `docs/plan.md` and `docs/decisions.md`; do

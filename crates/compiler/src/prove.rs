@@ -1488,6 +1488,42 @@ impl Fresh {
         }
     }
 
+    /// Fresh result shape for D230 literal selection over nested list shapes.
+    /// Unlike `fresh_like`, literal-backed lists keep their exact uniform
+    /// length and recursively fresh item slots so conditional element equations
+    /// can be attached to each slot; scalar/string/enum leaves use `fresh_like`.
+    fn fresh_literal_like(&mut self, sym: &Sym) -> Option<Sym> {
+        match sym {
+            Sym::List(list) => {
+                let items = list.items.as_ref()?;
+                if items.len() > LITERAL_SYMBOLIC_READ_MAX {
+                    return None;
+                }
+                let mut fresh_items = Vec::with_capacity(items.len());
+                for item in items {
+                    fresh_items.push(Some(self.fresh_literal_like(item.as_ref()?)?));
+                }
+                Some(Sym::List(ListVal {
+                    len: Lin::constant(items.len() as i128),
+                    items: Some(fresh_items),
+                    elem_shape: None,
+                    writes: BTreeMap::new(),
+                    symbolic_writes: BTreeMap::new(),
+                    symbolic_havoc: false,
+                    symbolic_initial: BTreeMap::new(),
+                }))
+            }
+            Sym::Struct(value) => {
+                let mut fields = Vec::with_capacity(value.fields.len());
+                for field in &value.fields {
+                    fields.push(Some(self.fresh_literal_like(field.as_ref()?)?));
+                }
+                Some(Sym::Struct(StructVal { fields }))
+            }
+            _ => Some(self.fresh_like(sym)),
+        }
+    }
+
     fn symbolic_index_depends(&self, formulas: &[&BF]) -> bool {
         if self.symbolic_vars.is_empty() {
             return false;
@@ -4428,11 +4464,24 @@ fn literal_symbolic_element(
     if items.is_empty() || items.len() > LITERAL_SYMBOLIC_READ_MAX {
         return None;
     }
-    list_symbolic_index_bounds(list, index, bounds)?;
     let first = items.first()?.as_ref()?;
     if !literal_selectable(first) {
         return None;
     }
+    // D230: prevalidate that every literal alternative has a compatible
+    // fixed list/struct/enum shape before adding any facts. Ragged nested
+    // lists or conflicting shapes return None and stay out of fragment
+    // instead of making a non-matching position impossible.
+    let mut shape = literal_shape(first)?;
+    for item in items.iter().skip(1) {
+        let item = item.as_ref()?;
+        if !literal_selectable(item) {
+            return None;
+        }
+        let item_shape = literal_shape(item)?;
+        merge_literal_shape(&mut shape, &item_shape)?;
+    }
+    list_symbolic_index_bounds(list, index, bounds)?;
     let result = if let Some(text) = homogeneous_literal_string(items) {
         Sym::Str(StrVal {
             len: Lin::constant(text.len() as i128),
@@ -4440,27 +4489,32 @@ fn literal_symbolic_element(
             origin: None,
         })
     } else {
-        fresh.fresh_like(first)
+        fresh.fresh_literal_like(first)?
     };
     for (position, item) in items.iter().enumerate() {
         let item = item.as_ref()?;
-        if !literal_selectable(item) {
-            return None;
-        }
         let condition = lin_equality_bf(index, &Lin::constant(position as i128))?;
         conditional_symbol_equal(&result, item, &condition, bounds, fresh)?;
     }
     Some(result)
 }
 
-/// Scalar, string, and structural element shapes currently selected exactly
-/// for symbolic-index reads on literal-backed lists (D226/D227/D228/D229).
-/// Strings require known literal content or a structural origin, and enums
-/// must be known-variant literals whose payloads are themselves selectable.
+/// Scalar, string, structural, and recursively uniform literal-list element
+/// shapes currently selected exactly for symbolic-index reads on literal-backed
+/// lists (D226/D227/D228/D229/D230). Strings require known literal content or
+/// a structural origin, enums must be known-variant literals whose payloads are
+/// themselves selectable, and nested lists must be literal-backed within the
+/// selection cap.
 fn literal_selectable(sym: &Sym) -> bool {
     match sym {
         Sym::Int(_) | Sym::Bool(_) => true,
         Sym::Str(value) => value.content.is_some() || value.origin.is_some(),
+        Sym::List(list) => list.items.as_ref().is_some_and(|items| {
+            items.len() <= LITERAL_SYMBOLIC_READ_MAX
+                && items
+                    .iter()
+                    .all(|item| item.as_ref().is_some_and(literal_selectable))
+        }),
         Sym::Struct(value) => value
             .fields
             .iter()
@@ -4472,7 +4526,97 @@ fn literal_selectable(sym: &Sym) -> bool {
                     .iter()
                     .all(|field| field.as_ref().is_some_and(literal_selectable))
         }
-        _ => false,
+    }
+}
+
+/// Fixed structural/list shape of a selectable literal value (D230). Scalars
+/// and strings are `Leaf` because their lengths/contents are modeled through
+/// fresh symbols and conditional facts rather than fixed list slots.
+#[derive(Clone, Debug, PartialEq)]
+enum LiteralShape {
+    Leaf,
+    List(Vec<LiteralShape>),
+    Struct(Vec<LiteralShape>),
+    Enum(BTreeMap<u32, Vec<LiteralShape>>),
+}
+
+fn literal_shape(sym: &Sym) -> Option<LiteralShape> {
+    match sym {
+        Sym::Int(_) | Sym::Bool(_) | Sym::Str(_) => Some(LiteralShape::Leaf),
+        Sym::List(list) => {
+            let items = list.items.as_ref()?;
+            if items.len() > LITERAL_SYMBOLIC_READ_MAX {
+                return None;
+            }
+            let mut shapes = Vec::with_capacity(items.len());
+            for item in items {
+                shapes.push(literal_shape(item.as_ref()?)?);
+            }
+            Some(LiteralShape::List(shapes))
+        }
+        Sym::Struct(value) => {
+            let mut shapes = Vec::with_capacity(value.fields.len());
+            for field in &value.fields {
+                shapes.push(literal_shape(field.as_ref()?)?);
+            }
+            Some(LiteralShape::Struct(shapes))
+        }
+        Sym::Enum(value) => {
+            let variant = value.variant?;
+            let mut shapes = Vec::with_capacity(value.fields.len());
+            for field in &value.fields {
+                shapes.push(literal_shape(field.as_ref()?)?);
+            }
+            let mut variants = BTreeMap::new();
+            variants.insert(variant, shapes);
+            Some(LiteralShape::Enum(variants))
+        }
+    }
+}
+
+/// Merge one alternative's fixed shape into an accumulated shape. List and
+/// struct arities and nested list lengths must match; enum alternatives may
+/// use different variants, but repeated variants must agree field-by-field.
+fn merge_literal_shape(into: &mut LiteralShape, next: &LiteralShape) -> Option<()> {
+    match (into, next) {
+        (LiteralShape::Leaf, LiteralShape::Leaf) => Some(()),
+        (LiteralShape::List(into_items), LiteralShape::List(next_items)) => {
+            if into_items.len() != next_items.len() {
+                return None;
+            }
+            for (existing, incoming) in into_items.iter_mut().zip(next_items) {
+                merge_literal_shape(existing, incoming)?;
+            }
+            Some(())
+        }
+        (LiteralShape::Struct(into_fields), LiteralShape::Struct(next_fields)) => {
+            if into_fields.len() != next_fields.len() {
+                return None;
+            }
+            for (existing, incoming) in into_fields.iter_mut().zip(next_fields) {
+                merge_literal_shape(existing, incoming)?;
+            }
+            Some(())
+        }
+        (LiteralShape::Enum(into_variants), LiteralShape::Enum(next_variants)) => {
+            for (variant, next_fields) in next_variants {
+                match into_variants.get_mut(variant) {
+                    Some(existing_fields) => {
+                        if existing_fields.len() != next_fields.len() {
+                            return None;
+                        }
+                        for (existing, incoming) in existing_fields.iter_mut().zip(next_fields) {
+                            merge_literal_shape(existing, incoming)?;
+                        }
+                    }
+                    None => {
+                        into_variants.insert(*variant, next_fields.clone());
+                    }
+                }
+            }
+            Some(())
+        }
+        _ => None,
     }
 }
 
@@ -4494,10 +4638,11 @@ fn homogeneous_literal_string(items: &[Option<Sym>]) -> Option<String> {
     chosen
 }
 
-/// Assert `condition => result == item` for modeled scalar, structural, and
-/// enum symbols by pushing conditional equality facts over their leaves
-/// (D226/D227/D228). Enum discriminants and payloads use the D145 payload
-/// cache keyed by the result's discriminant so later matches see exact values.
+/// Assert `condition => result == item` for modeled scalar, string, structural,
+/// enum, and nested-list symbols by pushing conditional equality facts over
+/// their leaves (D226/D227/D228/D229/D230). Enum discriminants and payloads
+/// use the D145 payload cache keyed by the result's discriminant so later
+/// matches see exact values.
 fn conditional_symbol_equal(
     result: &Sym,
     item: &Sym,
@@ -4546,6 +4691,21 @@ fn conditional_symbol_equal(
             }
             Some(())
         }
+        (Sym::List(rs), Sym::List(is)) => {
+            let result_items = rs.items.as_ref()?;
+            let item_items = is.items.as_ref()?;
+            if result_items.len() != item_items.len() {
+                return None;
+            }
+            let len_equal = lin_equality_bf(&rs.len, &is.len)?;
+            bounds.push(bf_or(vec![bf_not(condition.clone()), len_equal]));
+            for (result_item, item) in result_items.iter().zip(item_items) {
+                let result_item = result_item.as_ref()?;
+                let item = item.as_ref()?;
+                conditional_symbol_equal(result_item, item, condition, bounds, fresh)?;
+            }
+            Some(())
+        }
         (Sym::Enum(re), Sym::Enum(ie)) => {
             let variant = ie.variant?;
             let disc = re.disc.as_ref()?.clone();
@@ -4561,7 +4721,7 @@ fn conditional_symbol_equal(
                     Some(Some(payload)) => payload,
                     Some(None) => return None,
                     None => {
-                        let payload = fresh.fresh_like(field);
+                        let payload = fresh.fresh_literal_like(field)?;
                         fresh.enum_payloads.insert(key, Some(payload.clone()));
                         payload
                     }
@@ -9596,6 +9756,44 @@ mod tests {
             unknown.provenance.unknown_causes,
             vec![UnknownCause::OpaqueStringContent]
         );
+    }
+
+    #[test]
+    fn models_symbolic_index_reads_on_nested_literal_lists() {
+        let report = report_for(
+            "enum Wrap:\n    Has(Int)\n    Empty\n\nstruct Bag:\n    items: List[Int]\n\ndef nested_const(i: Int) -> Int:\n    requires i >= 0 and i < 2\n    ensures result >= 1 and result <= 4\n    xs = [[1, 2], [3, 4]]\n    return xs[i][0]\n\ndef nested_symbolic(i: Int, j: Int) -> Int:\n    requires i >= 0 and i < 2 and j >= 0 and j < 2\n    ensures result >= 1 and result <= 4\n    xs = [[1, 2], [3, 4]]\n    return xs[i][j]\n\ndef nested_same(i: Int) -> Bool:\n    requires i >= 0 and i < 2\n    ensures result == True\n    xs = [[1, 2], [3, 4]]\n    return xs[i][0] == xs[i][0]\n\ndef nested_bool_cond(i: Int, j: Int) -> Bool:\n    requires i >= 0 and i < 2 and j >= 0 and j < 2\n    ensures result == True\n    xs = [[True, False], [False, True]]\n    return xs[i][j] == (i == j)\n\ndef nested_len(i: Int) -> Int:\n    requires i >= 0 and i < 2\n    ensures result == 2\n    xs = [[1, 2], [3, 4]]\n    return len(xs[i])\n\ndef nested_str_len(i: Int, j: Int) -> Int:\n    requires i >= 0 and i < 2 and j >= 0 and j < 2\n    ensures result == 1\n    xs = [[\"a\", \"b\"], [\"c\", \"d\"]]\n    return len(xs[i][j])\n\ndef nested_struct(i: Int, j: Int) -> Int:\n    requires i >= 0 and i < 2 and j >= 0 and j < 2\n    ensures result >= 1 and result <= 4\n    xs = [[(1, 2), (2, 3)], [(3, 4), (4, 1)]]\n    return xs[i][j].0\n\ndef nested_bag(i: Int, j: Int) -> Int:\n    requires i >= 0 and i < 2 and j >= 0 and j < 2\n    ensures result >= 1 and result <= 4\n    xs = [Bag([1, 2]), Bag([3, 4])]\n    return xs[i].items[j]\n\ndef nested_depth3(i: Int, j: Int, k: Int) -> Int:\n    requires i >= 0 and i < 2 and j >= 0 and j < 2 and k >= 0 and k < 2\n    ensures result >= 1 and result <= 8\n    xs = [[[1, 2], [3, 4]], [[5, 6], [7, 8]]]\n    return xs[i][j][k]\n\ndef nested_enum(i: Int, j: Int) -> Int:\n    requires i >= 0 and i < 2 and j >= 0 and j < 2\n    ensures result >= 0 and result <= 3\n    xs = [[Wrap.Has(1), Wrap.Empty], [Wrap.Empty, Wrap.Has(3)]]\n    match xs[i][j]:\n        case Wrap.Has(v):\n            return v\n        case Wrap.Empty:\n            return 0\n\ndef nested_wrong(i: Int) -> Int:\n    requires i >= 0 and i < 2\n    ensures result == 2\n    xs = [[1, 2], [3, 4]]\n    return xs[i][0]\n\ndef nested_ragged(i: Int) -> Int:\n    requires i >= 0 and i < 2\n    ensures result >= 1 and result <= 4\n    xs = [[1], [2, 3]]\n    return len(xs[i])\n\ndef main():\n    return\n",
+        );
+        for function in [
+            "nested_const",
+            "nested_symbolic",
+            "nested_same",
+            "nested_bool_cond",
+            "nested_len",
+            "nested_str_len",
+            "nested_struct",
+            "nested_bag",
+            "nested_depth3",
+        ] {
+            assert_eq!(
+                clause(&report, function).verdict,
+                Verdict::Proved,
+                "{function} should prove"
+            );
+        }
+        assert_eq!(clause(&report, "nested_wrong").verdict, Verdict::Failed);
+        for function in ["nested_enum", "nested_ragged"] {
+            let unknown = clause(&report, function);
+            assert_eq!(
+                unknown.verdict,
+                Verdict::Unknown,
+                "{function} should stay unknown"
+            );
+            assert_eq!(
+                unknown.provenance.unknown_causes,
+                vec![UnknownCause::OutOfFragment],
+                "{function} should stay out of fragment"
+            );
+        }
     }
 
     #[test]

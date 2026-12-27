@@ -1,0 +1,85 @@
+enum Wrap:
+    Has(Int)
+    Empty
+
+struct Bag:
+    items: List[Int]
+
+def nested_const(i: Int) -> Int:
+    requires i >= 0 and i < 2
+    ensures result >= 1 and result <= 4
+    xs = [[1, 2], [3, 4]]
+    return xs[i][0]
+
+def nested_symbolic(i: Int, j: Int) -> Int:
+    requires i >= 0 and i < 2 and j >= 0 and j < 2
+    ensures result >= 1 and result <= 4
+    xs = [[1, 2], [3, 4]]
+    return xs[i][j]
+
+def nested_same(i: Int) -> Bool:
+    requires i >= 0 and i < 2
+    ensures result == True
+    xs = [[1, 2], [3, 4]]
+    return xs[i][0] == xs[i][0]
+
+def nested_bool_cond(i: Int, j: Int) -> Bool:
+    requires i >= 0 and i < 2 and j >= 0 and j < 2
+    ensures result == True
+    xs = [[True, False], [False, True]]
+    return xs[i][j] == (i == j)
+
+def nested_len(i: Int) -> Int:
+    requires i >= 0 and i < 2
+    ensures result == 2
+    xs = [[1, 2], [3, 4]]
+    return len(xs[i])
+
+def nested_str_len(i: Int, j: Int) -> Int:
+    requires i >= 0 and i < 2 and j >= 0 and j < 2
+    ensures result == 1
+    xs = [["a", "b"], ["c", "d"]]
+    return len(xs[i][j])
+
+def nested_struct(i: Int, j: Int) -> Int:
+    requires i >= 0 and i < 2 and j >= 0 and j < 2
+    ensures result >= 1 and result <= 4
+    xs = [[(1, 2), (2, 3)], [(3, 4), (4, 1)]]
+    return xs[i][j].0
+
+def nested_bag(i: Int, j: Int) -> Int:
+    requires i >= 0 and i < 2 and j >= 0 and j < 2
+    ensures result >= 1 and result <= 4
+    xs = [Bag([1, 2]), Bag([3, 4])]
+    return xs[i].items[j]
+
+def nested_depth3(i: Int, j: Int, k: Int) -> Int:
+    requires i >= 0 and i < 2 and j >= 0 and j < 2 and k >= 0 and k < 2
+    ensures result >= 1 and result <= 8
+    xs = [[[1, 2], [3, 4]], [[5, 6], [7, 8]]]
+    return xs[i][j][k]
+
+def nested_enum(i: Int, j: Int) -> Int:
+    requires i >= 0 and i < 2 and j >= 0 and j < 2
+    ensures result >= 0 and result <= 3
+    xs = [[Wrap.Has(1), Wrap.Empty], [Wrap.Empty, Wrap.Has(3)]]
+    match xs[i][j]:
+        case Wrap.Has(v):
+            return v
+        case Wrap.Empty:
+            return 0
+
+def nested_wrong(i: Int) -> Int:
+    requires i >= 0 and i < 2
+    ensures result == 2
+    xs = [[1, 2], [3, 4]]
+    return xs[i][0]
+
+def nested_ragged(i: Int) -> Int:
+    requires i >= 0 and i < 2
+    ensures result >= 1 and result <= 4
+    xs = [[1], [2, 3]]
+    return len(xs[i])
+
+def main():
+    return

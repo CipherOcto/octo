@@ -333,8 +333,9 @@ here.
 | Post-M4 | Proof-lite literal-backed structural symbolic list reads | D227 |
 | Post-M4 | Proof-lite literal-backed enum symbolic list reads | D228 |
 | Post-M4 | Proof-lite literal-backed string symbolic list reads | D229 |
+| Post-M4 | Proof-lite literal-backed nested list symbolic reads | D230 |
 
-## Future goals — direction and roadmap (D106–D229)
+## Future goals — direction and roadmap (D106–D230)
 
 Current state and D106 guardrails are recorded in `docs/decisions.md` D106;
 the post-M4 direction review is D107; external surveys and LLVM backend
@@ -429,7 +430,10 @@ semantics, tests, and measurements.
      and payload facts; D229 extends it to known-content/origin string
      elements with shared literal content for homogeneous lists and conditional
      length/equality implications otherwise, leaving opaque cross-literal
-     content unknown; interface-driven cross-module linking and globs remain
+     content unknown; D230 extends exact selection recursively to compatible
+     literal-backed nested lists with fixed-slot conditional element
+     equations, leaving ragged shapes and nested enum elements unknown;
+     interface-driven cross-module linking and globs remain
      deferred.
 3. **User-defined generics and monomorphization (D106; first slice
    implemented in D111; generic methods/associated functions in D122;

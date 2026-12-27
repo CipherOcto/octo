@@ -165,7 +165,9 @@ def main():
   declaring module's visibility, is preserved by monomorphization, and appears
   in canonical interfaces as a `pub ` field marker (v3 format bump); public
   contract clause texts (`requires`/`ensures`, D215) render canonically in
-  interfaces and participate in fingerprints (v4 format bump); globs remain
+  interfaces and participate in fingerprints (v4 format bump); the canonical
+  rendered text round-trips through `ModuleInterface::parse` with format,
+  ordering, fingerprint, and canonical-text validation (D216); globs remain
   deferred.
 - No exceptions. `return`, `break`, and `continue` are the only non-local
   control flow in the first slice; `break`/`continue` outside a loop is

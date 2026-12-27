@@ -322,6 +322,115 @@ impl ModuleInterface {
         out
     }
 
+    /// Parse canonical module-interface text produced by [`ModuleInterface::render`]
+    /// (D216). The input must match the current format version and be byte-canonical
+    /// apart from an optional final newline; malformed or tampered text is rejected.
+    pub fn parse(text: &str) -> Result<ModuleInterface, String> {
+        let normalized = if text.ends_with('\n') {
+            text.to_string()
+        } else {
+            format!("{text}\n")
+        };
+        let body = normalized
+            .strip_suffix('\n')
+            .ok_or_else(|| "interface text is empty".to_string())?;
+        let lines: Vec<&str> = body.split('\n').collect();
+        if lines.first().copied() != Some(INTERFACE_FORMAT) {
+            return Err(format!(
+                "unsupported module interface format: expected `{INTERFACE_FORMAT}`"
+            ));
+        }
+        let mut module: Option<String> = None;
+        let mut imports: Vec<String> = Vec::new();
+        let mut re_exports: Vec<InterfaceReExport> = Vec::new();
+        let mut items: Vec<InterfaceItem> = Vec::new();
+        let mut fingerprint: Option<String> = None;
+        for (index, line) in lines.iter().enumerate().skip(1) {
+            if index + 1 == lines.len() {
+                if fingerprint.is_some() {
+                    return Err("interface has multiple fingerprint lines".to_string());
+                }
+                let Some(value) = line.strip_prefix("fingerprint ") else {
+                    return Err("final interface line must be `fingerprint <digest>`".to_string());
+                };
+                if value.is_empty() || value.chars().any(char::is_whitespace) {
+                    return Err("malformed interface fingerprint line".to_string());
+                }
+                fingerprint = Some(value.to_string());
+                continue;
+            }
+            if fingerprint.is_some() {
+                return Err("interface fingerprint line must be last".to_string());
+            }
+            let tokens = lex_interface_line(line, index + 1)?;
+            if tokens.is_empty() {
+                return Err(format!("interface line {} is empty", index + 1));
+            }
+            match &tokens[0] {
+                InterfaceToken::Word(word) if word == "module" => {
+                    if tokens.len() != 2 {
+                        return Err(format!("interface line {} has malformed module", index + 1));
+                    }
+                    let InterfaceToken::Word(name) = &tokens[1] else {
+                        return Err(format!("interface line {} has malformed module", index + 1));
+                    };
+                    if module.replace(name.clone()).is_some() {
+                        return Err("interface has multiple module lines".to_string());
+                    }
+                }
+                InterfaceToken::Word(word) if word == "import" => {
+                    if tokens.len() != 2 {
+                        return Err(format!("interface line {} has malformed import", index + 1));
+                    }
+                    let InterfaceToken::Word(name) = &tokens[1] else {
+                        return Err(format!("interface line {} has malformed import", index + 1));
+                    };
+                    imports.push(name.clone());
+                }
+                InterfaceToken::Word(word) if word == "reexport" => {
+                    if tokens.len() < 3 {
+                        return Err(format!(
+                            "interface line {} has malformed re-export",
+                            index + 1
+                        ));
+                    }
+                    let InterfaceToken::Word(source) = &tokens[1] else {
+                        return Err(format!(
+                            "interface line {} has malformed re-export",
+                            index + 1
+                        ));
+                    };
+                    let item = parse_interface_item(&tokens[2..])
+                        .map_err(|error| format!("interface line {}: {error}", index + 1))?;
+                    re_exports.push(InterfaceReExport {
+                        source: source.clone(),
+                        item,
+                    });
+                }
+                _ => {
+                    let item = parse_interface_item(&tokens)
+                        .map_err(|error| format!("interface line {}: {error}", index + 1))?;
+                    items.push(item);
+                }
+            }
+        }
+        let module = module.ok_or_else(|| "interface is missing a module line".to_string())?;
+        let fingerprint =
+            fingerprint.ok_or_else(|| "interface is missing a fingerprint line".to_string())?;
+        let interface = ModuleInterface {
+            module,
+            imports,
+            re_exports,
+            items,
+            fingerprint,
+        };
+        interface.validate()?;
+        if interface.render() != normalized {
+            return Err("interface text is not canonical".to_string());
+        }
+        Ok(interface)
+    }
+
     /// Check canonical ordering, uniqueness, and fingerprint consistency.
     pub fn validate(&self) -> Result<(), String> {
         if self.module.is_empty() {
@@ -1169,6 +1278,595 @@ fn build_enum_item(def: &hir::EnumDef) -> InterfaceItem {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum InterfaceToken {
+    Word(String),
+    Str(String),
+    LParen,
+    RParen,
+    LBracket,
+    RBracket,
+    Comma,
+    Colon,
+    Eq,
+    Arrow,
+}
+
+fn lex_interface_line(line: &str, line_no: usize) -> Result<Vec<InterfaceToken>, String> {
+    let chars: Vec<char> = line.chars().collect();
+    let mut index = 0usize;
+    let mut tokens = Vec::new();
+    while index < chars.len() {
+        let ch = chars[index];
+        if ch.is_whitespace() {
+            index += 1;
+            continue;
+        }
+        match ch {
+            '(' => {
+                tokens.push(InterfaceToken::LParen);
+                index += 1;
+            }
+            ')' => {
+                tokens.push(InterfaceToken::RParen);
+                index += 1;
+            }
+            '[' => {
+                tokens.push(InterfaceToken::LBracket);
+                index += 1;
+            }
+            ']' => {
+                tokens.push(InterfaceToken::RBracket);
+                index += 1;
+            }
+            ',' => {
+                tokens.push(InterfaceToken::Comma);
+                index += 1;
+            }
+            ':' => {
+                tokens.push(InterfaceToken::Colon);
+                index += 1;
+            }
+            '=' => {
+                tokens.push(InterfaceToken::Eq);
+                index += 1;
+            }
+            '-' if chars.get(index + 1) == Some(&'>') => {
+                tokens.push(InterfaceToken::Arrow);
+                index += 2;
+            }
+            '"' => {
+                tokens.push(InterfaceToken::Str(lex_interface_string(
+                    &chars, &mut index, line_no,
+                )?));
+            }
+            _ => {
+                let start = index;
+                while index < chars.len() {
+                    let current = chars[index];
+                    if current.is_whitespace()
+                        || matches!(current, '(' | ')' | '[' | ']' | ',' | ':' | '=' | '"')
+                        || (current == '-' && chars.get(index + 1) == Some(&'>'))
+                    {
+                        break;
+                    }
+                    index += 1;
+                }
+                if start == index {
+                    return Err(format!(
+                        "interface line {line_no}: unexpected character `{ch}`"
+                    ));
+                }
+                tokens.push(InterfaceToken::Word(chars[start..index].iter().collect()));
+            }
+        }
+    }
+    Ok(tokens)
+}
+
+fn lex_interface_string(
+    chars: &[char],
+    index: &mut usize,
+    line_no: usize,
+) -> Result<String, String> {
+    *index += 1; // opening quote
+    let mut out = String::new();
+    while *index < chars.len() {
+        let ch = chars[*index];
+        *index += 1;
+        if ch == '"' {
+            return Ok(out);
+        }
+        if ch != '\\' {
+            out.push(ch);
+            continue;
+        }
+        let Some(&escape) = chars.get(*index) else {
+            return Err(format!(
+                "interface line {line_no}: unterminated string escape"
+            ));
+        };
+        *index += 1;
+        match escape {
+            'n' => out.push('\n'),
+            'r' => out.push('\r'),
+            't' => out.push('\t'),
+            '\\' => out.push('\\'),
+            '"' => out.push('"'),
+            '0' => out.push('\0'),
+            'x' => {
+                let value = read_hex_chars(chars, index, 2, line_no)?;
+                out.push(
+                    char::from_u32(value)
+                        .ok_or_else(|| format!("interface line {line_no}: invalid `\\x` escape"))?,
+                );
+            }
+            'u' => {
+                if chars.get(*index) != Some(&'{') {
+                    return Err(format!(
+                        "interface line {line_no}: malformed unicode escape"
+                    ));
+                }
+                *index += 1;
+                let start = *index;
+                while *index < chars.len() && chars[*index] != '}' {
+                    *index += 1;
+                }
+                if *index >= chars.len() || *index == start {
+                    return Err(format!(
+                        "interface line {line_no}: malformed unicode escape"
+                    ));
+                }
+                let digits: String = chars[start..*index].iter().collect();
+                *index += 1;
+                let value = u32::from_str_radix(&digits, 16)
+                    .map_err(|_| format!("interface line {line_no}: malformed unicode escape"))?;
+                out.push(
+                    char::from_u32(value).ok_or_else(|| {
+                        format!("interface line {line_no}: invalid unicode scalar")
+                    })?,
+                );
+            }
+            _ => {
+                return Err(format!(
+                    "interface line {line_no}: unsupported string escape `\\{escape}`"
+                ));
+            }
+        }
+    }
+    Err(format!("interface line {line_no}: unterminated string"))
+}
+
+fn read_hex_chars(
+    chars: &[char],
+    index: &mut usize,
+    count: usize,
+    line_no: usize,
+) -> Result<u32, String> {
+    if *index + count > chars.len() {
+        return Err(format!("interface line {line_no}: incomplete hex escape"));
+    }
+    let digits: String = chars[*index..*index + count].iter().collect();
+    *index += count;
+    u32::from_str_radix(&digits, 16)
+        .map_err(|_| format!("interface line {line_no}: malformed hex escape"))
+}
+
+struct InterfaceParser<'a> {
+    tokens: &'a [InterfaceToken],
+    pos: usize,
+}
+
+impl<'a> InterfaceParser<'a> {
+    fn new(tokens: &'a [InterfaceToken]) -> Self {
+        Self { tokens, pos: 0 }
+    }
+
+    fn peek(&self) -> Option<&InterfaceToken> {
+        self.tokens.get(self.pos)
+    }
+
+    fn bump(&mut self) -> Option<&InterfaceToken> {
+        let token = self.tokens.get(self.pos);
+        if token.is_some() {
+            self.pos += 1;
+        }
+        token
+    }
+
+    fn at(&self, token: &InterfaceToken) -> bool {
+        self.peek() == Some(token)
+    }
+
+    fn peek_word(&self, word: &str) -> bool {
+        matches!(self.peek(), Some(InterfaceToken::Word(value)) if value == word)
+    }
+
+    fn expect_token(&mut self, token: InterfaceToken, what: &str) -> Result<(), String> {
+        if self.at(&token) {
+            self.pos += 1;
+            Ok(())
+        } else {
+            Err(format!("expected {what}"))
+        }
+    }
+
+    fn expect_word(&mut self, expected: &str) -> Result<(), String> {
+        if self.peek_word(expected) {
+            self.pos += 1;
+            Ok(())
+        } else {
+            Err(format!("expected `{expected}`"))
+        }
+    }
+
+    fn word(&mut self, what: &str) -> Result<String, String> {
+        match self.bump() {
+            Some(InterfaceToken::Word(value)) => Ok(value.clone()),
+            _ => Err(format!("expected {what}")),
+        }
+    }
+
+    fn string(&mut self, what: &str) -> Result<String, String> {
+        match self.bump() {
+            Some(InterfaceToken::Str(value)) => Ok(value.clone()),
+            _ => Err(format!("expected {what}")),
+        }
+    }
+
+    fn finish(&self) -> Result<(), String> {
+        if self.pos == self.tokens.len() {
+            Ok(())
+        } else {
+            Err("unexpected trailing tokens".to_string())
+        }
+    }
+
+    fn parse_type(&mut self) -> Result<String, String> {
+        match self.peek() {
+            Some(InterfaceToken::LParen) => {
+                self.pos += 1;
+                let mut elems = Vec::new();
+                if self.at(&InterfaceToken::RParen) {
+                    return Err("tuple type requires at least two elements".to_string());
+                }
+                loop {
+                    elems.push(self.parse_type()?);
+                    if self.at(&InterfaceToken::Comma) {
+                        self.pos += 1;
+                        if self.at(&InterfaceToken::RParen) {
+                            break;
+                        }
+                        continue;
+                    }
+                    break;
+                }
+                self.expect_token(InterfaceToken::RParen, "`)` in tuple type")?;
+                if elems.len() < 2 {
+                    return Err("tuple type requires at least two elements".to_string());
+                }
+                Ok(format!("({})", elems.join(", ")))
+            }
+            Some(InterfaceToken::Word(word)) if word == "mut" => {
+                self.pos += 1;
+                self.expect_word("ref")?;
+                let inner = self.parse_type()?;
+                Ok(format!("mut ref {inner}"))
+            }
+            Some(InterfaceToken::Word(word)) if word == "ref" => {
+                self.pos += 1;
+                let inner = self.parse_type()?;
+                Ok(format!("ref {inner}"))
+            }
+            Some(InterfaceToken::Word(_)) => {
+                let name = self.word("type name")?;
+                if self.at(&InterfaceToken::LBracket) {
+                    self.pos += 1;
+                    let mut args = Vec::new();
+                    if self.at(&InterfaceToken::RBracket) {
+                        return Err("generic type requires arguments".to_string());
+                    }
+                    loop {
+                        args.push(self.parse_type()?);
+                        if self.at(&InterfaceToken::Comma) {
+                            self.pos += 1;
+                            if self.at(&InterfaceToken::RBracket) {
+                                break;
+                            }
+                            continue;
+                        }
+                        break;
+                    }
+                    self.expect_token(InterfaceToken::RBracket, "`]` in generic type")?;
+                    Ok(format!("{name}[{}]", args.join(", ")))
+                } else {
+                    Ok(name)
+                }
+            }
+            _ => Err("expected type".to_string()),
+        }
+    }
+
+    fn parse_type_list(
+        &mut self,
+        close: InterfaceToken,
+        what: &str,
+    ) -> Result<Vec<String>, String> {
+        if self.at(&close) {
+            self.pos += 1;
+            return Ok(Vec::new());
+        }
+        let mut types = Vec::new();
+        loop {
+            types.push(self.parse_type()?);
+            if self.at(&InterfaceToken::Comma) {
+                self.pos += 1;
+                if self.at(&close) {
+                    break;
+                }
+                continue;
+            }
+            break;
+        }
+        self.expect_token(close, what)?;
+        Ok(types)
+    }
+
+    fn parse_type_params(&mut self) -> Result<Vec<String>, String> {
+        if !self.at(&InterfaceToken::LBracket) {
+            return Ok(Vec::new());
+        }
+        self.pos += 1;
+        let mut params = Vec::new();
+        if self.at(&InterfaceToken::RBracket) {
+            return Err("type parameter list is empty".to_string());
+        }
+        loop {
+            params.push(self.word("type parameter")?);
+            if self.at(&InterfaceToken::Comma) {
+                self.pos += 1;
+                continue;
+            }
+            break;
+        }
+        self.expect_token(InterfaceToken::RBracket, "`]` after type parameters")?;
+        Ok(params)
+    }
+
+    fn parse_params(&mut self) -> Result<Vec<InterfaceParam>, String> {
+        self.expect_token(InterfaceToken::LParen, "`(` before parameters")?;
+        if self.at(&InterfaceToken::RParen) {
+            self.pos += 1;
+            return Ok(Vec::new());
+        }
+        let mut params = Vec::new();
+        loop {
+            let name = self.word("parameter name")?;
+            self.expect_token(InterfaceToken::Colon, "`:` after parameter name")?;
+            let mode = if self.peek_word("mut") {
+                self.pos += 1;
+                self.expect_word("ref")?;
+                InterfaceParamMode::MutRef
+            } else if self.peek_word("ref") {
+                self.pos += 1;
+                InterfaceParamMode::Ref
+            } else if self.peek_word("value") {
+                self.pos += 1;
+                InterfaceParamMode::Value
+            } else {
+                return Err("expected parameter mode `value`, `ref`, or `mut ref`".to_string());
+            };
+            let ty = self.parse_type()?;
+            params.push(InterfaceParam { name, mode, ty });
+            if self.at(&InterfaceToken::Comma) {
+                self.pos += 1;
+                continue;
+            }
+            break;
+        }
+        self.expect_token(InterfaceToken::RParen, "`)` after parameters")?;
+        Ok(params)
+    }
+
+    fn parse_clause_group(&mut self, keyword: &str) -> Result<Option<Vec<String>>, String> {
+        if !self.peek_word(keyword) {
+            return Ok(None);
+        }
+        self.pos += 1;
+        self.expect_token(InterfaceToken::LParen, "`(` after clause group name")?;
+        let mut clauses = Vec::new();
+        if !self.at(&InterfaceToken::RParen) {
+            loop {
+                clauses.push(self.string("quoted clause text")?);
+                if self.at(&InterfaceToken::Comma) {
+                    self.pos += 1;
+                    continue;
+                }
+                break;
+            }
+        }
+        self.expect_token(InterfaceToken::RParen, "`)` after clauses")?;
+        Ok(Some(clauses))
+    }
+}
+
+fn parse_interface_item(tokens: &[InterfaceToken]) -> Result<InterfaceItem, String> {
+    let mut parser = InterfaceParser::new(tokens);
+    let visible = if parser.peek_word("pub") {
+        parser.pos += 1;
+        true
+    } else {
+        false
+    };
+    let keyword = parser.word("interface item keyword")?;
+    let item = match keyword.as_str() {
+        "struct" => {
+            let name = parser.word("struct name")?;
+            let type_params = parser.parse_type_params()?;
+            parser.expect_word("fields")?;
+            parser.expect_token(InterfaceToken::LParen, "`(` before fields")?;
+            let mut fields = Vec::new();
+            if !parser.at(&InterfaceToken::RParen) {
+                loop {
+                    let field_visible = if parser.peek_word("pub") {
+                        parser.pos += 1;
+                        true
+                    } else {
+                        false
+                    };
+                    let field_name = parser.word("field name")?;
+                    parser.expect_token(InterfaceToken::Colon, "`:` after field name")?;
+                    let ty = parser.parse_type()?;
+                    fields.push(InterfaceField {
+                        name: field_name,
+                        ty,
+                        visible: field_visible,
+                    });
+                    if parser.at(&InterfaceToken::Comma) {
+                        parser.pos += 1;
+                        continue;
+                    }
+                    break;
+                }
+            }
+            parser.expect_token(InterfaceToken::RParen, "`)` after fields")?;
+            InterfaceItem::Struct {
+                name,
+                type_params,
+                fields,
+            }
+        }
+        "enum" => {
+            let name = parser.word("enum name")?;
+            let type_params = parser.parse_type_params()?;
+            parser.expect_word("variants")?;
+            parser.expect_token(InterfaceToken::LParen, "`(` before variants")?;
+            let mut variants = Vec::new();
+            if !parser.at(&InterfaceToken::RParen) {
+                loop {
+                    let variant_name = parser.word("variant name")?;
+                    let fields = if parser.at(&InterfaceToken::LParen) {
+                        parser.pos += 1;
+                        parser
+                            .parse_type_list(InterfaceToken::RParen, "`)` after variant fields")?
+                    } else {
+                        Vec::new()
+                    };
+                    variants.push(InterfaceVariant {
+                        name: variant_name,
+                        fields,
+                    });
+                    if parser.at(&InterfaceToken::Comma) {
+                        parser.pos += 1;
+                        continue;
+                    }
+                    break;
+                }
+            }
+            parser.expect_token(InterfaceToken::RParen, "`)` after variants")?;
+            InterfaceItem::Enum {
+                name,
+                type_params,
+                variants,
+            }
+        }
+        "def" => {
+            let full_name = parser.word("function name")?;
+            let type_params = parser.parse_type_params()?;
+            let params = parser.parse_params()?;
+            parser.expect_token(InterfaceToken::Arrow, "`->` before return type")?;
+            let ret_ty = parser.parse_type()?;
+            parser.expect_word("symbol")?;
+            let symbol = parser.word("symbol name")?;
+            let export_abi = if parser.peek_word("export") {
+                parser.pos += 1;
+                Some(parser.string("quoted export ABI")?)
+            } else {
+                None
+            };
+            let requires = parser.parse_clause_group("requires")?.unwrap_or_default();
+            let ensures = parser.parse_clause_group("ensures")?.unwrap_or_default();
+            if let Some((owner, name)) = full_name.split_once('.') {
+                let owner = owner.to_string();
+                let name = name.to_string();
+                if params.first().is_some_and(|param| param.name == "self") {
+                    InterfaceItem::Method {
+                        owner,
+                        name,
+                        symbol,
+                        export_abi,
+                        type_params,
+                        params,
+                        ret_ty,
+                        requires,
+                        ensures,
+                    }
+                } else {
+                    InterfaceItem::AssociatedFunction {
+                        owner,
+                        name,
+                        symbol,
+                        export_abi,
+                        type_params,
+                        params,
+                        ret_ty,
+                        requires,
+                        ensures,
+                    }
+                }
+            } else {
+                InterfaceItem::Function {
+                    name: full_name,
+                    visible,
+                    symbol,
+                    export_abi,
+                    type_params,
+                    params,
+                    ret_ty,
+                    requires,
+                    ensures,
+                }
+            }
+        }
+        "const" => {
+            let name = parser.word("constant name")?;
+            parser.expect_token(InterfaceToken::Colon, "`:` after constant name")?;
+            let ty = parser.parse_type()?;
+            parser.expect_token(InterfaceToken::Eq, "`=` before constant value")?;
+            let value = match parser.bump() {
+                Some(InterfaceToken::Str(value)) => format!("{value:?}"),
+                Some(InterfaceToken::Word(value)) if value == "true" || value == "false" => {
+                    value.clone()
+                }
+                Some(InterfaceToken::Word(value)) => value
+                    .parse::<i64>()
+                    .map_err(|_| "invalid constant value".to_string())?
+                    .to_string(),
+                _ => return Err("expected constant value".to_string()),
+            };
+            InterfaceItem::Constant { name, ty, value }
+        }
+        "extern" => {
+            let abi = parser.string("quoted extern ABI")?;
+            let name = parser.word("extern name")?;
+            parser.expect_token(InterfaceToken::LParen, "`(` before extern parameters")?;
+            let params =
+                parser.parse_type_list(InterfaceToken::RParen, "`)` after extern parameters")?;
+            parser.expect_token(InterfaceToken::Arrow, "`->` before extern return type")?;
+            let ret_ty = parser.parse_type()?;
+            InterfaceItem::Extern {
+                name,
+                abi,
+                params,
+                ret_ty,
+            }
+        }
+        other => return Err(format!("unknown interface item `{other}`")),
+    };
+    parser.finish()?;
+    Ok(item)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1432,6 +2130,95 @@ def main():
         changed[0]
             .validate()
             .expect("changed contract interface validates");
+    }
+
+    #[test]
+    fn parses_canonical_interface_text_round_trip() {
+        let contract_source = r#"module app
+pub def clamp(x: Int, lo: Int, hi: Int) -> Int:
+    requires lo <= hi
+    ensures lo <= result and result <= hi
+    if x < lo:
+        return lo
+    elif x > hi:
+        return hi
+    else:
+        return x
+
+def main():
+    print(clamp(3, 0, 10))
+"#;
+        for source in [sample_source(), contract_source] {
+            let interface = &interfaces_for(source)[0];
+            let text = interface.render();
+            let parsed = ModuleInterface::parse(&text).expect("canonical text parses");
+            assert_eq!(&parsed, interface);
+            assert_eq!(parsed.render(), text);
+            let without_newline = text.strip_suffix('\n').unwrap();
+            assert_eq!(
+                ModuleInterface::parse(without_newline).expect("missing final newline is accepted"),
+                *interface
+            );
+        }
+
+        let base = r#"module base
+pub const LIMIT: Int = 3
+pub struct Bag:
+    pub n: Int
+pub def make(n: Int) -> Bag:
+    requires n >= 0
+    return Bag(n)
+"#;
+        let mid = r#"module mid
+pub import "base.octo"
+"#;
+        let app = r#"module app
+import "mid.octo"
+def main():
+    b = make(2)
+    print(b.n + LIMIT)
+"#;
+        let sources = vec![
+            "app.octo".to_string(),
+            "mid.octo".to_string(),
+            "base.octo".to_string(),
+        ];
+        let modules = vec![
+            module_input("app", app, 0, true, &["mid"]),
+            module_input_with_edges("mid", mid, 1, false, &[("base", true)]),
+            module_input("base", base, 2, false, &[]),
+        ];
+        let program = resolve::resolve_modules(&modules, &sources).expect("modules compile");
+        for interface in &program.interfaces {
+            let text = interface.render();
+            let parsed = ModuleInterface::parse(&text).expect("module text parses");
+            assert_eq!(&parsed, interface);
+            assert_eq!(parsed.render(), text);
+        }
+    }
+
+    #[test]
+    fn rejects_malformed_or_tampered_interface_text() {
+        let interface = &interfaces_for(sample_source())[0];
+        let text = interface.render();
+
+        let v3 = text.replacen(INTERFACE_FORMAT, "octo-module-interface-v3", 1);
+        assert!(ModuleInterface::parse(&v3).is_err());
+
+        let tampered = text.replace(
+            &interface.fingerprint,
+            &format!("{FINGERPRINT_PREFIX}{:032x}", 0u128),
+        );
+        assert!(ModuleInterface::parse(&tampered).is_err());
+
+        let noncanonical = text.replace("module app\n", "module  app\n");
+        assert!(ModuleInterface::parse(&noncanonical).is_err());
+
+        let malformed = text.replace("pub const LIMIT: Int = 10\n", "pub const LIMIT == 10\n");
+        assert!(ModuleInterface::parse(&malformed).is_err());
+
+        assert!(ModuleInterface::parse("").is_err());
+        assert!(ModuleInterface::parse("octo-module-interface-v4\n").is_err());
     }
 
     #[test]

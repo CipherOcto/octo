@@ -595,7 +595,10 @@ module-private unmarked fields) is implemented in D133; ordinary imports stay
 non-transitive and type names stay program-global; public contract signatures
 (`requires`/`ensures` clause texts rendered canonically in functions, methods,
 and associated functions) are included in interfaces and fingerprints with
-format/prefix v4 (D215).
+format/prefix v4 (D215), and canonical rendered interface text is parseable
+through `ModuleInterface::parse` with format, ordering, fingerprint, and
+canonical-text validation while persistence/linker consumption stays deferred
+(D216).
 
 ### Goals
 
@@ -712,7 +715,9 @@ the concrete linkage choice must be validated for native and wasm toolchains.
 ### Open questions requiring a decision
 
 - On-disk interface serialization format and whether interfaces are persisted
-  artifacts or in-memory/cache-only initially.
+  artifacts or in-memory/cache-only initially; D216 provides canonical
+  text round-trip parsing/validation, while persistence and cache/linker
+  consumption remain open.
 - Whether cross-module generic instances use link-time deduplication or a
   provider-side instantiation strategy per target.
 - Exact syntax for aliases/qualified names and whether user type names ever

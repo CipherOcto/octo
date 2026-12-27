@@ -10112,3 +10112,44 @@ Solution implemented in the driver/compiler:
   `git diff --check`, `octo-dev audit`, `octo-dev counts --check`,
   `octo-dev refresh --check`, `cargo test --workspace`, and
   `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).
+
+## D216 — Canonical module interface text serialization — 2026-12-27 — accepted
+
+- **Slice scope:** Epic 7 interface-foundation slice following D129/D215.
+  Adds `ModuleInterface::parse(&str)` to parse canonical rendered interface
+  text back into a validated `ModuleInterface` (including structs/enums,
+  functions/methods/associated functions with contract clause texts, constants,
+  externs, imports, and re-exports). Interfaces remain in-memory/cache-only:
+  no CLI, persistence format/cache behavior, linker consumption, or ABI/language
+  semantics change.
+- **Semantics:** the parser requires the exact current format line
+  (`octo-module-interface-v4`), accepts an optional single trailing newline,
+  tokenizes the canonical line grammar (including quoted/escaped clause and
+  constant strings and nested generic/tuple/ref types), reconstructs canonical
+  items, and validates ordering, uniqueness, fingerprint consistency, and exact
+  canonical rendering. Tampered fingerprints, format mismatches, noncanonical
+  whitespace, malformed items, and empty/missing fields are rejected.
+- **Implementation:** `crates/compiler/src/interface.rs` adds a zero-dependency
+  line tokenizer/string decoder, recursive type/parameter/clause-list parsers,
+  item parsers for all `InterfaceItem` variants, and
+  `ModuleInterface::parse`; method versus associated-function reconstruction
+  uses the leading `self` receiver convention.
+- **Tests:** interface unit tests
+  `parses_canonical_interface_text_round_trip` (sample interface with all item
+  kinds, contract-bearing interface, optional final newline, and multi-module
+  re-export interfaces) and `rejects_malformed_or_tampered_interface_text`
+  (format mismatch, fingerprint tamper, noncanonical whitespace, malformed
+  constant line, empty/truncated text). Derived counts: 222 compiler unit
+  tests, 181 UI cases, 58 run cases, 72 oracle cases, 41 trace cases, 204
+  prove cases, 32 wasm C exports.
+- **Canonical docs:** `docs/design.md` records canonical interface text
+  round-trip validation; `docs/forward-design.md` updates Epic 7 current
+  state and the serialization open question; `docs/plan.md` adds the D216
+  milestone row and range; `docs/handover.md` updates current state, suite
+  version, pitfalls, and next-slice wording; `AGENTS.md` records the interface
+  parsing invariant and decision list; `README.md` updates the decision range;
+  `crates/devtool/tests/devtool.rs` updates count expectations.
+- **Verification (measured 2026-12-27):** `cargo fmt --all -- --check`,
+  `git diff --check`, `octo-dev audit`, `octo-dev counts --check`,
+  `octo-dev refresh --check`, `cargo test --workspace`, and
+  `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).

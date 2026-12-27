@@ -1,0 +1,73 @@
+import prelude
+
+def pick(s: Str) -> Int:
+    if s == "a":
+        return 1
+    if s == "b":
+        return 2
+    return 3
+
+def pick_range(s: Str) -> Int:
+    ensures result >= 1 and result <= 3
+    return pick(s.clone())
+
+def pick_wrong(s: Str) -> Int:
+    ensures result == 1
+    return pick(s.clone())
+
+def pick_req(s: Str) -> Int:
+    requires s == "a"
+    ensures result == 1
+    return pick(s.clone())
+
+def pick_req_wrong(s: Str) -> Int:
+    requires s == "b"
+    ensures result == 1
+    return pick(s.clone())
+
+def pick_b() -> Int:
+    ensures result == 2
+    return pick("b")
+
+def pick_wrong_literal() -> Int:
+    ensures result == 1
+    return pick("b")
+
+def bump_if_a(x: mut ref Int, s: Str):
+    if s == "a":
+        x = x + 1
+
+def bump_range(x: Int, s: Str) -> Int:
+    requires x < 100
+    ensures result >= x
+    y = x
+    bump_if_a(y, s.clone())
+    return y
+
+def bump_req(x: Int, s: Str) -> Int:
+    requires s == "a" and x < 100
+    ensures result == x + 1
+    y = x
+    bump_if_a(y, s.clone())
+    return y
+
+def bump_lit(x: Int) -> Int:
+    requires x < 100
+    ensures result == x + 1
+    y = x
+    bump_if_a(y, "a")
+    return y
+
+def concat_if(x: mut ref Int, s: Str):
+    if s + "!" == "a!":
+        x = x + 1
+
+def concat_req(x: Int, s: Str) -> Int:
+    requires s == "a" and x < 100
+    ensures result == x + 1
+    y = x
+    concat_if(y, s.clone())
+    return y
+
+def main():
+    return

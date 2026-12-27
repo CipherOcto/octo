@@ -394,6 +394,9 @@ struct FunctionAnalysis {
     result_template: Option<Sym>,
     /// Branching return cases with parameter-only path conditions (D233).
     return_cases: Vec<ReturnCase>,
+    /// Opaque string-content equality predicates created while analyzing the
+    /// function, keyed by predicate variable id (D237).
+    opaque_predicates: BTreeMap<LinVar, (StrOrigin, StrOrigin)>,
 }
 
 /// Variable ids in `Lin` are 64-bit so modeled length symbols can live in a
@@ -1281,6 +1284,9 @@ struct FunctionSummary {
     ret_template: Option<Sym>,
     /// Branching return cases with parameter-only path conditions (D233).
     ret_cases: Vec<ReturnCase>,
+    /// Opaque string-content equality predicates referenced by summary
+    /// conditions, keyed by predicate variable id (D237).
+    opaque_predicates: BTreeMap<LinVar, (StrOrigin, StrOrigin)>,
     /// Callee `requires` clause expressions, assumed at call sites on
     /// non-trapping paths (D146).
     requires: Vec<Expr>,
@@ -3991,30 +3997,107 @@ fn instantiate_lin(lin: &Lin, int_sub: &BTreeMap<LinVar, Lin>) -> Option<Lin> {
 /// Strictly instantiate a condition BF template over mapped parameter
 /// variables only (D233); unmapped internal/opaque variables reject the case
 /// instead of introducing fresh abstraction variables.
-fn instantiate_bf_strict(
+/// Check that a summary path condition uses only mapped scalar variables and
+/// interned opaque string-content predicates (D237).
+fn bf_condition_marshallable(
     bf: &BF,
     int_sub: &BTreeMap<LinVar, Lin>,
     bool_sub: &BTreeMap<LinVar, BF>,
+    opaque_ids: &BTreeSet<LinVar>,
+) -> bool {
+    match bf {
+        BF::Const(_) => true,
+        BF::Var(id) => {
+            bool_sub.contains_key(id) || (*id & OPAQUE_VAR_TAG != 0 && opaque_ids.contains(id))
+        }
+        BF::Le(lin) => instantiate_lin(lin, int_sub).is_some(),
+        BF::And(values) | BF::Or(values) => values
+            .iter()
+            .all(|value| bf_condition_marshallable(value, int_sub, bool_sub, opaque_ids)),
+        BF::Not(inner) => bf_condition_marshallable(inner, int_sub, bool_sub, opaque_ids),
+    }
+}
+
+/// Substitute template string-origin atoms through the parameter/path origin
+/// map (D237). Literals pass through and concatenations are re-normalized.
+fn substitute_str_origin(
+    origin: &StrOrigin,
+    str_sub: &BTreeMap<u64, StrOrigin>,
+) -> Option<StrOrigin> {
+    match origin {
+        StrOrigin::Atom(atom) => str_sub.get(atom).cloned(),
+        StrOrigin::Lit(_) => Some(origin.clone()),
+        StrOrigin::Concat(parts) => {
+            let mut out = Vec::new();
+            for part in parts {
+                push_str_origin(&mut out, substitute_str_origin(part, str_sub)?);
+            }
+            Some(origin_from_pieces(&out))
+        }
+    }
+}
+
+/// Instantiate a summary path condition, mapping scalar/length variables and
+/// rebuilding opaque string-content predicates against caller origins (D237).
+fn instantiate_bf_with_fresh(
+    bf: &BF,
+    int_sub: &BTreeMap<LinVar, Lin>,
+    bool_sub: &BTreeMap<LinVar, BF>,
+    str_sub: &BTreeMap<u64, StrOrigin>,
+    opaque_predicates: &BTreeMap<LinVar, (StrOrigin, StrOrigin)>,
+    fresh: &mut Fresh,
 ) -> Option<BF> {
     Some(match bf {
         BF::Const(value) => BF::Const(*value),
-        BF::Var(id) => bool_sub.get(id)?.clone(),
+        BF::Var(id) => {
+            if let Some(mapped) = bool_sub.get(id) {
+                mapped.clone()
+            } else if *id & OPAQUE_VAR_TAG != 0 {
+                let (left, right) = opaque_predicates.get(id)?;
+                let left = substitute_str_origin(left, str_sub)?;
+                let right = substitute_str_origin(right, str_sub)?;
+                fresh.str_equality_predicate(&left, &right)
+            } else {
+                return None;
+            }
+        }
         BF::Le(lin) => bf_le(instantiate_lin(lin, int_sub)?),
         BF::And(values) => {
             let mut out = Vec::with_capacity(values.len());
             for value in values {
-                out.push(instantiate_bf_strict(value, int_sub, bool_sub)?);
+                out.push(instantiate_bf_with_fresh(
+                    value,
+                    int_sub,
+                    bool_sub,
+                    str_sub,
+                    opaque_predicates,
+                    fresh,
+                )?);
             }
             bf_and(out)
         }
         BF::Or(values) => {
             let mut out = Vec::with_capacity(values.len());
             for value in values {
-                out.push(instantiate_bf_strict(value, int_sub, bool_sub)?);
+                out.push(instantiate_bf_with_fresh(
+                    value,
+                    int_sub,
+                    bool_sub,
+                    str_sub,
+                    opaque_predicates,
+                    fresh,
+                )?);
             }
             bf_or(out)
         }
-        BF::Not(inner) => bf_not(instantiate_bf_strict(inner, int_sub, bool_sub)?),
+        BF::Not(inner) => bf_not(instantiate_bf_with_fresh(
+            inner,
+            int_sub,
+            bool_sub,
+            str_sub,
+            opaque_predicates,
+            fresh,
+        )?),
     })
 }
 
@@ -4027,6 +4110,7 @@ fn instantiate_mut_ref_cases(
     cases: &[MutRefCase],
     caller: &Sym,
     param_syms: &BTreeMap<u32, Sym>,
+    opaque_predicates: &BTreeMap<LinVar, (StrOrigin, StrOrigin)>,
     bounds: &mut Vec<BF>,
     fresh: &mut Fresh,
     context: Option<&BF>,
@@ -4043,7 +4127,14 @@ fn instantiate_mut_ref_cases(
             Some((initial, caller)),
             param_syms,
         )?;
-        let condition = instantiate_bf_strict(&case.condition, &maps.int_sub, &maps.bool_sub)?;
+        let condition = instantiate_bf_with_fresh(
+            &case.condition,
+            &maps.int_sub,
+            &maps.bool_sub,
+            &maps.str_sub,
+            opaque_predicates,
+            fresh,
+        )?;
         let vars_before = fresh.symbolic_vars.len();
         let offsets_before = fresh.tainted_list_offsets.len();
         let mut case_bounds = Vec::new();
@@ -4104,7 +4195,14 @@ fn instantiate_return_cases(
     for case in &summary.ret_cases {
         let maps =
             build_condition_template_maps(&case.template, &case.condition, None, param_syms)?;
-        let condition = instantiate_bf_strict(&case.condition, &maps.int_sub, &maps.bool_sub)?;
+        let condition = instantiate_bf_with_fresh(
+            &case.condition,
+            &maps.int_sub,
+            &maps.bool_sub,
+            &maps.str_sub,
+            &summary.opaque_predicates,
+            fresh,
+        )?;
         let value = instantiate_value_template(
             &case.template,
             param_syms,
@@ -4304,6 +4402,7 @@ fn prepare_summary_call_with_args(
                 cases,
                 &caller,
                 &pre_call,
+                &summary.opaque_predicates,
                 bounds,
                 fresh,
                 Some(&effect_context),
@@ -8338,6 +8437,7 @@ fn base_function_summary(function: &Function, defs: TypeDefs<'_>) -> Option<Func
         ensures: Vec::new(),
         mut_ref_params,
         mut_effects: BTreeMap::new(),
+        opaque_predicates: BTreeMap::new(),
     })
 }
 
@@ -8372,6 +8472,7 @@ fn compute_function_summaries(program: &Program) -> BTreeMap<u32, FunctionSummar
                     ensures,
                     ret_template: analysis.result_template,
                     ret_cases: analysis.return_cases,
+                    opaque_predicates: analysis.opaque_predicates,
                     mut_effects: analysis.mut_effects,
                     ..base
                 },
@@ -8659,6 +8760,10 @@ fn analyze_function<'a>(
         }
     }
 
+    // D237: conditions may mention interned opaque string-content predicates;
+    // capture their origin pairs so callers can rebuild them against caller
+    // string origins.
+    let opaque_ids: BTreeSet<LinVar> = ctx.fresh.opaque.values().copied().collect();
     let mut return_cases = Vec::new();
     if result_template.is_none()
         && function.ret_ty != Ty::None
@@ -8681,7 +8786,7 @@ fn analyze_function<'a>(
                 valid = false;
                 break;
             };
-            if instantiate_bf_strict(&state.path, &maps.int_sub, &maps.bool_sub).is_none() {
+            if !bf_condition_marshallable(&state.path, &maps.int_sub, &maps.bool_sub, &opaque_ids) {
                 valid = false;
                 break;
             }
@@ -8744,7 +8849,12 @@ fn analyze_function<'a>(
                     valid = false;
                     break;
                 };
-                if instantiate_bf_strict(&state.path, &maps.int_sub, &maps.bool_sub).is_none() {
+                if !bf_condition_marshallable(
+                    &state.path,
+                    &maps.int_sub,
+                    &maps.bool_sub,
+                    &opaque_ids,
+                ) {
                     valid = false;
                     break;
                 }
@@ -8795,12 +8905,19 @@ fn analyze_function<'a>(
         }
     }
 
+    let opaque_predicates = ctx
+        .fresh
+        .opaque
+        .iter()
+        .map(|(pair, &id)| (id, pair.clone()))
+        .collect();
     FunctionAnalysis {
         ensures: ensures_verdicts,
         provenance: ensures_provenance,
         mut_effects,
         result_template,
         return_cases,
+        opaque_predicates,
     }
 }
 
@@ -11426,7 +11543,7 @@ def main():
         );
         assert_eq!(
             wrong_two_str.provenance.unknown_causes,
-            vec![UnknownCause::OutOfFragment]
+            vec![UnknownCause::OpaqueStringContent]
         );
     }
 
@@ -11569,18 +11686,18 @@ def main():
             Verdict::Failed,
             "branch return cases refute impossible postconditions"
         );
-        for function in ["dependent_unknown_str", "after_vec"] {
-            let clause = clause(&report, function);
-            assert_eq!(
-                clause.verdict,
-                Verdict::Unknown,
-                "{function} should be unknown"
-            );
-            assert_eq!(
-                clause.provenance.unknown_causes,
-                vec![UnknownCause::OutOfFragment]
-            );
-        }
+        let dependent_unknown_str = clause(&report, "dependent_unknown_str");
+        assert_eq!(dependent_unknown_str.verdict, Verdict::Unknown);
+        assert_eq!(
+            dependent_unknown_str.provenance.unknown_causes,
+            vec![UnknownCause::OpaqueStringContent]
+        );
+        let after_vec = clause(&report, "after_vec");
+        assert_eq!(after_vec.verdict, Verdict::Unknown);
+        assert_eq!(
+            after_vec.provenance.unknown_causes,
+            vec![UnknownCause::OutOfFragment]
+        );
     }
 
     #[test]
@@ -12517,7 +12634,7 @@ def main():
         );
         assert_eq!(
             wrong_pick_str.provenance.unknown_causes,
-            vec![UnknownCause::OutOfFragment]
+            vec![UnknownCause::OpaqueStringContent]
         );
     }
 
@@ -12588,7 +12705,7 @@ def main():
         assert_eq!(unknown.verdict, Verdict::Unknown);
         assert_eq!(
             unknown.provenance.unknown_causes,
-            vec![UnknownCause::OutOfFragment]
+            vec![UnknownCause::OpaqueStringContent]
         );
     }
 
@@ -12642,6 +12759,42 @@ def main():
         let wrong = clause(&report, "is_empty_wrong");
         assert_eq!(wrong.verdict, Verdict::Failed);
         assert_eq!(wrong.provenance.rules, vec![ProofRule::LinearIntBoolSolver]);
+    }
+
+    #[test]
+    fn models_string_equality_branch_conditions_in_summaries() {
+        let report = report_for(
+            "import prelude\n\ndef pick(s: Str) -> Int:\n    if s == \"a\":\n        return 1\n    if s == \"b\":\n        return 2\n    return 3\n\ndef pick_range(s: Str) -> Int:\n    ensures result >= 1 and result <= 3\n    return pick(s.clone())\n\ndef pick_wrong(s: Str) -> Int:\n    ensures result == 1\n    return pick(s.clone())\n\ndef pick_req(s: Str) -> Int:\n    requires s == \"a\"\n    ensures result == 1\n    return pick(s.clone())\n\ndef pick_req_wrong(s: Str) -> Int:\n    requires s == \"b\"\n    ensures result == 1\n    return pick(s.clone())\n\ndef pick_b() -> Int:\n    ensures result == 2\n    return pick(\"b\")\n\ndef pick_wrong_literal() -> Int:\n    ensures result == 1\n    return pick(\"b\")\n\ndef bump_if_a(x: mut ref Int, s: Str):\n    if s == \"a\":\n        x = x + 1\n\ndef bump_range(x: Int, s: Str) -> Int:\n    requires x < 100\n    ensures result >= x\n    y = x\n    bump_if_a(y, s.clone())\n    return y\n\ndef bump_req(x: Int, s: Str) -> Int:\n    requires s == \"a\" and x < 100\n    ensures result == x + 1\n    y = x\n    bump_if_a(y, s.clone())\n    return y\n\ndef bump_lit(x: Int) -> Int:\n    requires x < 100\n    ensures result == x + 1\n    y = x\n    bump_if_a(y, \"a\")\n    return y\n\ndef concat_if(x: mut ref Int, s: Str):\n    if s + \"!\" == \"a!\":\n        x = x + 1\n\ndef concat_req(x: Int, s: Str) -> Int:\n    requires s == \"a\" and x < 100\n    ensures result == x + 1\n    y = x\n    concat_if(y, s.clone())\n    return y\n\ndef main():\n    return\n",
+        );
+        for function in [
+            "pick_range",
+            "pick_req",
+            "pick_b",
+            "bump_range",
+            "bump_req",
+            "bump_lit",
+            "concat_req",
+        ] {
+            assert_eq!(
+                clause(&report, function).verdict,
+                Verdict::Proved,
+                "{function} should prove"
+            );
+        }
+        let wrong_literal = clause(&report, "pick_wrong_literal");
+        assert_eq!(wrong_literal.verdict, Verdict::Failed);
+        assert_eq!(
+            wrong_literal.provenance.rules,
+            vec![ProofRule::LinearIntBoolSolver]
+        );
+        for function in ["pick_wrong", "pick_req_wrong"] {
+            let unknown = clause(&report, function);
+            assert_eq!(unknown.verdict, Verdict::Unknown);
+            assert_eq!(
+                unknown.provenance.unknown_causes,
+                vec![UnknownCause::OpaqueStringContent]
+            );
+        }
     }
 
     #[test]

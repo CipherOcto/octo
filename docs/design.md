@@ -928,7 +928,11 @@ def main():
   template, so conditions may compare fields of any parameter; D236 maps
   enum/Option/Result discriminant conditions to caller discriminants (or known
   variant constants) and adds the exhaustive disjunction of case conditions at
-  call sites. Branching
+  call sites; D237 maps interned opaque string-content equality predicates in
+  branch conditions through caller string origins (including concatenation),
+  so string-equality branches over `Str` parameters prove for literal,
+  `requires`-guarded, and caller-path predicates while unconstrained content
+  mismatches stay `unknown`. Branching
   returns with opaque/non-marshallable conditions or internal/tainted values
   keep the fresh tainted arbitrary result and dependent counterexamples stay
   `unknown`. When summarized `mut ref`
@@ -940,8 +944,9 @@ def main():
   over fields of any parameter and literal parameter elements through the same
   parameter mappings as the template, D236 maps enum/Option/Result discriminant
   conditions and records the exhaustive case-condition disjunction at call
-  sites, while opaque conditions, tainted or internal templates, and
-  unsupported final shapes keep the D168 fallback.
+  sites, D237 maps interned opaque string-content equality predicates through
+  caller string origins, while opaque non-string conditions, tainted or
+  internal templates, and unsupported final shapes keep the D168 fallback.
   When a summarized call's `mut ref` effect is unknown or cannot be
   instantiated (opaque-condition branching mutation, fresh-result assignment,
   or an uninstantiable template), the affected caller argument is conservatively
@@ -1023,10 +1028,10 @@ def main():
   symbolic writes/reads onto literal callers or conflicting keys,
   initial-element-dependent writes from unmapped bases, out-of-range literal
   element paths, unmapped string-origin effects, branching/unknown effects
-  beyond the D168 tainted-havoc fallback and D234/D235/D236 parameter-derived
+  beyond the D168 tainted-havoc fallback and D234/D235/D236/D237 parameter-derived
   cases, and unmodeled return shapes or call
   arguments stay out of fragment
-  (D148/D149/D150/D151/D152/D153/D154/D155/D156/D157/D158/D159/D160/D161/D162/D163/D164/D165/D166/D167/D168/D169/D170/D171/D172/D173/D174/D175/D176/D177/D178/D179/D180/D181/D182/D183/D184/D185/D186/D187/D188/D189/D190/D191/D192/D193/D233/D234/D235/D236). Functions with unmodeled return shapes, unmodeled call arguments,
+  (D148/D149/D150/D151/D152/D153/D154/D155/D156/D157/D158/D159/D160/D161/D162/D163/D164/D165/D166/D167/D168/D169/D170/D171/D172/D173/D174/D175/D176/D177/D178/D179/D180/D181/D182/D183/D184/D185/D186/D187/D188/D189/D190/D191/D192/D193/D233/D234/D235/D236/D237). Functions with unmodeled return shapes, unmodeled call arguments,
   recursive/cyclic summary dependencies, and out-of-fragment calls stay out of
   fragment. Loops without invariants, unmodeled calls,
   unknown-sign nonlinear multiplication beyond D200/D222 sign, lower-bound, and canonical monomial identities,

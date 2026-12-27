@@ -11023,3 +11023,55 @@ Solution implemented in the driver/compiler:
   `git diff --check`, `octo-dev audit`, `octo-dev counts --check`,
   `octo-dev refresh --check`, `cargo test --workspace`, and
   `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).
+
+## D237 — Proof-lite branch-summary string equality conditions — 2026-12-27 — accepted
+
+- **Slice scope:** Epic 9 S4 continuation following D236. Branch-summary path
+  conditions (D233 return cases and D234 `mut ref` effect cases) that compare
+  `Str` parameters against literals or concatenations now carry their interned
+  opaque content-equality predicates through `FunctionSummary` and rebuild
+  them against caller string origins at call sites. This proves string-branch
+  helpers (`pick`, `bump_if_a`) for literal callers, matching caller path or
+  `requires` predicates, balanced `mut ref` branches, and concatenation
+  conditions, while unconstrained content-dependent mismatches stay `unknown`
+  and known-literal impossible postconditions report `failed`. No CLI,
+  report-format, language, runtime, or codegen change.
+- **Semantics and soundness:** `analyze_function` records every interned
+  opaque predicate variable's origin pair in `FunctionAnalysis`/
+  `FunctionSummary.opaque_predicates`. Capture validates conditions with
+  `bf_condition_marshallable` (mapped scalar/length variables and interned
+  opaque predicates); instantiation uses `instantiate_bf_with_fresh`, which
+  substitutes string origins through the existing `str_sub` map (re-normalizing
+  concatenation pieces) and calls `Fresh::str_equality_predicate` so caller
+  predicates canonicalize and share identity with caller path/`requires`
+  predicates. Unmapped origins or anonymous opaque predicates still reject the
+  case and keep the D233/D234 conservative fallbacks.
+- **Implementation:** `crates/compiler/src/prove.rs` adds
+  `opaque_predicates` to `FunctionAnalysis`/`FunctionSummary`,
+  `bf_condition_marshallable`, `substitute_str_origin`, and
+  `instantiate_bf_with_fresh`, routes D233/D234 capture validation and case
+  instantiation through them, and removes the superseded strict scalar-only
+  condition instantiation helper.
+- **Tests:** new compiler unit test
+  `models_string_equality_branch_conditions_in_summaries`; new prove fixture
+  `string_branch_conditions` (7 proved, 1 failed, 2 unknown) covering literal,
+  `requires`-guarded, caller-path, concatenated, and `mut ref` string
+  conditions plus conservative unknown mismatches. Updated stronger provenance
+  expectations in unit tests `instantiates_pure_return_templates`,
+  `uses_proved_call_summaries_with_tainted_result_fallback`,
+  `summarizes_clause_free_functions_conservatively`, and
+  `models_branching_mut_ref_effect_summaries` (opaque string branch mismatches
+  now report `OpaqueStringContent` instead of `OutOfFragment`). Derived counts:
+  241 compiler unit tests, 183 UI cases, 59 run cases, 73 oracle cases, 41
+  trace cases, 221 prove cases, 32 wasm C exports.
+- **Canonical docs:** `docs/design.md` records string-equality branch predicate
+  mapping for D233/D234/D237; `docs/forward-design.md` updates Epic 9 current
+  state, S4 staging, and recorded gaps; `docs/plan.md` adds the D237 milestone
+  row and range; `docs/handover.md` updates current state, suite version,
+  proof-lite pitfalls, next-slice wording, and counts block; `AGENTS.md`
+  records the invariant/status; `README.md` updates the decision range;
+  `crates/devtool/tests/devtool.rs` updates count expectations.
+- **Verification (measured 2026-12-27):** `cargo fmt --all -- --check`,
+  `git diff --check`, `octo-dev audit`, `octo-dev counts --check`,
+  `octo-dev refresh --check`, `cargo test --workspace`, and
+  `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).

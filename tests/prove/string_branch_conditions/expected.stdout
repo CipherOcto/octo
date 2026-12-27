@@ -1,0 +1,11 @@
+pick_range: ensures `result >= 1 and result <= 3`: proved
+pick_wrong: ensures `result == 1`: unknown
+pick_req: ensures `result == 1`: proved
+pick_req_wrong: ensures `result == 1`: unknown
+pick_b: ensures `result == 2`: proved
+pick_wrong_literal: ensures `result == 1`: failed
+bump_range: ensures `result >= x`: proved
+bump_req: ensures `result == x + 1`: proved
+bump_lit: ensures `result == x + 1`: proved
+concat_req: ensures `result == x + 1`: proved
+summary: 7 proved, 1 failed, 2 unknown

@@ -968,7 +968,7 @@ lists, and nested symbolic-index writes into literal-backed nested lists
 summaries (D233), branching `mut ref` effect case summaries (D234), and
 branch-summary path conditions over struct/parameter fields (D235), enum/
 Option/Result discriminant condition mapping with exhaustive case disjunctions
-(D236),
+(D236), string-equality branch-condition predicate instantiation (D237),
 intra-program proved value-call
 summaries (D143), immutable-ref/return-`None`/statement-call summaries
 (D144), deterministic repeated-match enum payload reuse keyed by
@@ -1008,7 +1008,8 @@ opaque conditions, tainted/internal templates, and unsupported final shapes on
 the tainted havoc fallback (D234), branch-summary path conditions resolving
 struct-field and literal parameter paths through shared parameter mappings
 (D235), enum/Option/Result discriminant condition mapping with exhaustive
-case-condition disjunctions (D236), and a conservative tainted-havoc
+case-condition disjunctions (D236), string-equality branch-condition
+predicate instantiation (D237), and a conservative tainted-havoc
 fallback for unknown or uninstantiable `mut ref` effects that proves clauses
 independent of the mutated value while dependent clauses stay `unknown`
 (D168), and path-backed havocked list identities preserving constant-index
@@ -1286,6 +1287,11 @@ is optional and cannot hide diagnostics. Every new fragment rule needs:
   the exhaustive disjunction of case conditions at call sites, covering
   match-arm helpers and conditional `mut ref` updates over enum/Option/Result
   values while opaque non-marshallable conditions still reject the case.
+  D237 carries interned opaque string-content equality predicates from
+  branch-summary conditions and rebuilds them against caller string origins
+  (including concatenation origins), proving string-equality branches for
+  literal callers, matching caller-path/`requires` predicates, and balanced
+  `mut ref` branches, while unconstrained content mismatches stay `unknown`.
   Remaining
   deeper-place/write precision stays open. Exit: new positive/negative prove
   fixtures, interpreter/native trap parity, no regressions in existing

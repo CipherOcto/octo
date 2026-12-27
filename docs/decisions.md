@@ -7869,3 +7869,42 @@ Solution implemented in the driver/compiler:
   `git diff --check`, `snake-dev audit`, `snake-dev counts --check`,
   `snake-dev refresh --check`, `cargo test --workspace`, and
   `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).
+
+## D166 — Proof-lite enum parameter and field value transfer — 2026-12-27 — accepted
+
+- **Slice scope:** Epic 9 S2/S3/S4 continuation resolving enum values copied
+  through `mut ref` summary effect templates. Enum parameters, struct enum
+  fields, and list-enum elements can now be copied into caller-owned enum
+  positions (including literal, symbolic, nested-struct, and list callers)
+  while preserving the caller enum's discriminant and payload identity;
+  enum-dependent branching effects and unsupported payload operations stay
+  `unknown`. No CLI, report-format, language, runtime, or codegen change.
+- **Substitution and soundness:** `instantiate_enum_value` rebuilds known
+  enum-variant literals from substituted payloads and copies opaque
+  discriminant-bearing enum templates when their discriminant variable maps
+  to a caller enum symbol through `sym_sub` (direct enum parameters or
+  literal/field path resolution) or to a substituted path variable through
+  `int_sub` (parameter-backed list elements). Caller argument enums register
+  their callee discriminant key in `sym_sub`; template validation includes
+  identity enum parameter symbols so copying an enum parameter into a changed
+  aggregate validates. Unmapped enum symbols remain rejected.
+- **Implementation:** `crates/compiler/src/prove.rs` adds
+  `instantiate_enum_value`, routes `instantiate_template_sym` and
+  `instantiate_new_sym` enum cases through it, registers enum parameter
+  discriminant mappings in `instantiate_template`, and adds enum parameter
+  symbols in `template_valid_for_function`; adds unit test
+  `substitutes_enum_parameter_and_field_values` and prove fixtures
+  `call_summary_mut_ref_enum_proved` and `call_summary_mut_ref_enum_unknown`.
+  Derived counts: 169 compiler unit tests, 166 UI cases, 52 run cases, 66
+  oracle cases, 38 trace cases, 159 prove cases, 32 wasm C exports.
+- **Canonical docs:** `docs/design.md` records enum summary value transfer and
+  fallbacks; `docs/forward-design.md` updates Epic 9 current state, gaps, and
+  S2/S3/S4 staging; `docs/plan.md` adds the D166 milestone row and range;
+  `docs/handover.md` updates current state, suite version, proof-lite
+  pitfalls, next-slice wording, and counts block; `AGENTS.md` records the
+  invariant/status; `README.md` updates the decision range;
+  `crates/devtool/tests/devtool.rs` updates count expectations.
+- **Verification (measured 2026-12-27):** `cargo fmt --all -- --check`,
+  `git diff --check`, `snake-dev audit`, `snake-dev counts --check`,
+  `snake-dev refresh --check`, `cargo test --workspace`, and
+  `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).

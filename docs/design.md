@@ -756,12 +756,16 @@ def main():
   their modeled literal items (including struct/string/nested-list elements),
   and a single symbolic-index write whose instantiated index is a constant
   non-negative value transfers as a constant write onto literal or
-  parameter-backed lists (including nested targets), while constant-write plus symbolic composition,
+  parameter-backed lists (including nested targets), and enum values copied
+  from enum parameters, struct enum fields, or list-enum elements transfer to
+  caller enum positions preserving the caller discriminant and payload
+  identity (while enum-dependent branching effects remain unknown), while
+  constant-write plus symbolic composition,
   symbolic writes/reads onto literal callers or conflicting keys,
   initial-element-dependent writes from unmapped bases, out-of-range literal
   element paths, unmapped string-origin effects, branching/unknown effects,
   and unmodeled return shapes or call arguments stay out of fragment
-  (D148/D149/D150/D151/D152/D153/D154/D155/D156/D157/D158/D159/D160/D161/D162/D163/D164/D165). Functions with unmodeled return shapes, unmodeled call arguments,
+  (D148/D149/D150/D151/D152/D153/D154/D155/D156/D157/D158/D159/D160/D161/D162/D163/D164/D165/D166). Functions with unmodeled return shapes, unmodeled call arguments,
   recursive/cyclic summary dependencies, and out-of-fragment calls stay out of
   fragment. Loops without invariants, unmodeled calls,
   non-linear multiplication, other variable or zero `/`/`%` divisors

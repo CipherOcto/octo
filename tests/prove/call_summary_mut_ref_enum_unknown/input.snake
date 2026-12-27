@@ -1,0 +1,23 @@
+enum Maybe:
+    None
+    Some(Int)
+
+struct Box:
+    m: Maybe
+    x: Int
+
+def Box.set_from_wrap(self: mut ref Box, w: Maybe):
+    match w:
+        case Maybe.Some(v):
+            self.x = v
+        case Maybe.None:
+            self.x = 0
+
+def after_branching_unknown(p: Box, w: Maybe) -> Int:
+    ensures result >= 0
+    r = p.clone()
+    r.set_from_wrap(w.clone())
+    return r.x
+
+def main():
+    return

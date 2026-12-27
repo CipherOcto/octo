@@ -1707,6 +1707,15 @@ fn instantiate_template(
     // resolution and their container identity (for list value copies).
     let mut sym_sub = BTreeMap::new();
     for (&id, sym) in param_syms {
+        if matches!(sym, Sym::Enum(_)) {
+            insert_sym_sub(
+                &mut sym_sub,
+                ENUM_DISC_BASE as LinVar + id as LinVar,
+                sym.clone(),
+            )?;
+        }
+    }
+    for (&id, sym) in param_syms {
         let Sym::List(list) = sym else {
             continue;
         };
@@ -2433,26 +2442,7 @@ fn instantiate_template_sym(
             }
             Some(Sym::Struct(StructVal { fields }))
         }
-        Sym::Enum(te) => {
-            let variant = te.variant?;
-            if te.disc.is_some() {
-                return None;
-            }
-            let mut fields = Vec::with_capacity(te.fields.len());
-            for field in &te.fields {
-                fields.push(match field {
-                    Some(sym) => Some(instantiate_new_sym(
-                        sym, int_sub, bool_sub, str_sub, sym_sub,
-                    )?),
-                    None => None,
-                });
-            }
-            Some(Sym::Enum(EnumVal {
-                variant: Some(variant),
-                disc: None,
-                fields,
-            }))
-        }
+        Sym::Enum(te) => instantiate_enum_value(te, int_sub, bool_sub, str_sub, sym_sub),
         Sym::Str(value) => {
             let (Sym::Str(initial_str), Sym::Str(caller_str)) = (initial, caller) else {
                 return None;
@@ -2782,6 +2772,55 @@ fn instantiate_static_list(
     }))
 }
 
+/// Instantiate an enum template (D166): known variants rebuild modeled
+/// payloads, while an opaque enum value whose discriminant variable is mapped
+/// by `sym_sub` is copied from the caller argument verbatim, preserving its
+/// caller-side discriminant and payload identity.
+fn instantiate_enum_value(
+    te: &EnumVal,
+    int_sub: &BTreeMap<LinVar, Lin>,
+    bool_sub: &BTreeMap<LinVar, BF>,
+    str_sub: &BTreeMap<u64, StrOrigin>,
+    sym_sub: &BTreeMap<LinVar, Sym>,
+) -> Option<Sym> {
+    if let Some(variant) = te.variant {
+        if te.disc.is_some() {
+            return None;
+        }
+        let mut fields = Vec::with_capacity(te.fields.len());
+        for field in &te.fields {
+            fields.push(match field {
+                Some(sym) => Some(instantiate_new_sym(
+                    sym, int_sub, bool_sub, str_sub, sym_sub,
+                )?),
+                None => None,
+            });
+        }
+        return Some(Sym::Enum(EnumVal {
+            variant: Some(variant),
+            disc: None,
+            fields,
+        }));
+    }
+    if !te.fields.is_empty() {
+        return None;
+    }
+    let var = single_lin_var(te.disc.as_ref()?)?;
+    if let Some(sym) = sym_sub.get(&var) {
+        return match sym {
+            sym @ Sym::Enum(_) => Some(sym.clone()),
+            _ => None,
+        };
+    }
+    let mapped = int_sub.get(&var)?;
+    let mapped_var = single_lin_var(mapped)?;
+    Some(Sym::Enum(EnumVal {
+        variant: None,
+        disc: Some(Lin::var(mapped_var)),
+        fields: Vec::new(),
+    }))
+}
+
 fn instantiate_new_sym(
     template: &Sym,
     int_sub: &BTreeMap<LinVar, Lin>,
@@ -2804,26 +2843,7 @@ fn instantiate_new_sym(
             }
             Some(Sym::Struct(StructVal { fields }))
         }
-        Sym::Enum(te) => {
-            let variant = te.variant?;
-            if te.disc.is_some() {
-                return None;
-            }
-            let mut fields = Vec::with_capacity(te.fields.len());
-            for field in &te.fields {
-                fields.push(match field {
-                    Some(sym) => Some(instantiate_new_sym(
-                        sym, int_sub, bool_sub, str_sub, sym_sub,
-                    )?),
-                    None => None,
-                });
-            }
-            Some(Sym::Enum(EnumVal {
-                variant: Some(variant),
-                disc: None,
-                fields,
-            }))
-        }
+        Sym::Enum(te) => instantiate_enum_value(te, int_sub, bool_sub, str_sub, sym_sub),
         Sym::Str(value) => Some(Sym::Str(instantiate_str_value(value, int_sub, str_sub)?)),
         Sym::List(list) => instantiate_list_value(list, int_sub, bool_sub, str_sub, sym_sub),
     }
@@ -5488,6 +5508,16 @@ fn template_valid_for_function(
                     }),
                 );
             }
+            Ty::Option(_) | Ty::Result(_, _) | Ty::Enum(_) => {
+                param_syms.insert(
+                    param as u32,
+                    Sym::Enum(EnumVal {
+                        variant: None,
+                        disc: Some(Lin::var(ENUM_DISC_BASE + param as u32)),
+                        fields: Vec::new(),
+                    }),
+                );
+            }
             Ty::Struct(_) => {
                 let ty = local.ty.clone();
                 let deterministic = (param as u32)
@@ -7078,6 +7108,33 @@ mod tests {
             );
         }
         let clause = clause(&report, "after_wrap");
+        assert_eq!(clause.verdict, Verdict::Unknown);
+        assert_eq!(
+            clause.provenance.unknown_causes,
+            vec![UnknownCause::OutOfFragment]
+        );
+    }
+
+    #[test]
+    fn substitutes_enum_parameter_and_field_values() {
+        let report = report_for(
+            "enum Maybe:\n    None\n    Some(Int)\n\nstruct Box:\n    m: Maybe\n    x: Int\n\nstruct Wrap:\n    b: Box\n\ndef Box.copy_from(self: mut ref Box, other: Box):\n    self.m = other.m\n    self.x = other.x\n\ndef Box.set_maybe(self: mut ref Box, w: Maybe):\n    self.m = w\n\ndef copy_list_first(out: mut ref Box, xs: List[Maybe]):\n    out.m = xs[0].clone()\n\ndef symbolic_copy_preserves(p: Box, q: Box) -> Int:\n    ensures result == 0\n    r = p.clone()\n    r.copy_from(q.clone())\n    match q.m:\n        case Maybe.Some(v):\n            match r.m:\n                case Maybe.Some(u):\n                    return u - v\n                case Maybe.None:\n                    return 0\n        case Maybe.None:\n            return 0\n\ndef direct_symbolic_preserves(p: Box, w: Maybe) -> Int:\n    ensures result == 0\n    r = p.clone()\n    r.set_maybe(w.clone())\n    match w:\n        case Maybe.Some(v):\n            match r.m:\n                case Maybe.Some(u):\n                    return u - v\n                case Maybe.None:\n                    return 0\n        case Maybe.None:\n            return 0\n\ndef list_symbolic_preserves(p: Box, xs: List[Maybe]) -> Int:\n    ensures result == 0\n    r = p.clone()\n    copy_list_first(r, xs.clone())\n    match xs[0]:\n        case Maybe.Some(v):\n            match r.m:\n                case Maybe.Some(u):\n                    return u - v\n                case Maybe.None:\n                    return 0\n        case Maybe.None:\n            return 0\n\ndef after_literal() -> Int:\n    ensures result == 5\n    r = Box(Maybe.None, 0)\n    q = Box(Maybe.Some(5), 1)\n    r.copy_from(q)\n    match r.m:\n        case Maybe.Some(v):\n            return v\n        case Maybe.None:\n            return 0\n\ndef after_literal_field() -> Int:\n    ensures result == 7\n    r = Box(Maybe.None, 0)\n    w = Wrap(Box(Maybe.Some(7), 1))\n    r.copy_from(w.b.clone())\n    match r.m:\n        case Maybe.Some(v):\n            return v\n        case Maybe.None:\n            return 0\n\ndef after_literal_list() -> Int:\n    ensures result == 9\n    r = Box(Maybe.None, 0)\n    xs = [Maybe.Some(9)]\n    copy_list_first(r, xs)\n    match r.m:\n        case Maybe.Some(v):\n            return v\n        case Maybe.None:\n            return 0\n\ndef Box.set_from_wrap(self: mut ref Box, w: Maybe):\n    match w:\n        case Maybe.Some(v):\n            self.x = v\n        case Maybe.None:\n            self.x = 0\n\ndef after_branching_unknown(p: Box, w: Maybe) -> Int:\n    ensures result >= 0\n    r = p.clone()\n    r.set_from_wrap(w.clone())\n    return r.x\n\ndef main():\n    return\n",
+        );
+        for function in [
+            "symbolic_copy_preserves",
+            "direct_symbolic_preserves",
+            "list_symbolic_preserves",
+            "after_literal",
+            "after_literal_field",
+            "after_literal_list",
+        ] {
+            assert_eq!(
+                clause(&report, function).verdict,
+                Verdict::Proved,
+                "{function} should prove"
+            );
+        }
+        let clause = clause(&report, "after_branching_unknown");
         assert_eq!(clause.verdict, Verdict::Unknown);
         assert_eq!(
             clause.provenance.unknown_causes,

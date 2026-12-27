@@ -54,7 +54,8 @@ list value-replacement effects (D157), nested element effects (D158), and
 nested string effects (D159), struct-parameter field path symbols (D160),
 derived struct-field path substitution (D161), literal-backed caller paths
 (D162), value-parameter struct fields (D163), literal value-list arguments
-(D164), and constant-instantiated symbolic-index writes (D165).
+(D164), constant-instantiated symbolic-index writes (D165), and enum
+parameter/field value transfer (D166).
 
 The canonical pipeline is:
 
@@ -68,7 +69,7 @@ source(s) + imports/prelude (+ extern "C" declarations / export "C" defs)
 typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
 ```
 
-Measured on the current host (2026-12-27, current D165 suite):
+Measured on the current host (2026-12-27, current D166 suite):
 `cargo test --workspace` passes, `cargo fmt --all -- --check` is clean,
 `snake-dev audit`, `counts --check`, and `refresh --check` are clean, and the
 Clang matrix is green on Clang 19.1.7, 20.1.8, and 23.1.9 (see
@@ -88,12 +89,12 @@ the block by hand. `snake-dev audit` fails when it is stale.
 <!-- snake-dev counts begin -->
 | fact | count |
 |---|---|
-| compiler unit tests | 168 |
+| compiler unit tests | 169 |
 | UI cases | 166 |
 | run cases | 52 |
 | oracle cases | 66 |
 | trace cases | 38 |
-| prove cases | 157 |
+| prove cases | 159 |
 | wasm C exports | 32 |
 <!-- snake-dev counts end -->
 
@@ -472,8 +473,11 @@ value-list indices stay `unknown`; D165 converts a single symbolic-index write
 whose instantiated index is a constant non-negative value into an ordinary
 constant write on literal or parameter-backed list targets (including nested
 targets), while non-constant literal symbolic writes, out-of-range constants,
-and negative constants stay `unknown`. Do not guess inconsistent
-effects, drop taint conservatism, or bypass initial-field
+and negative constants stay `unknown`; D166 copies enum values from enum
+parameters, struct enum fields, and literal/symbolic list-enum elements into
+caller enum positions while preserving caller discriminant and payload
+identity, keeping enum-dependent branching effects `unknown`. Do not guess
+inconsistent effects, drop taint conservatism, or bypass initial-field
 pairing/static-literal checks for unsupported aggregates.
 - **Imports:** per-file modules with direct `pub` imports (D109; no module
   qualifier syntax yet); deterministic DFS load order; repeated normalized
@@ -712,7 +716,7 @@ pairing/static-literal checks for unsupported aggregates.
 
 ## Immediate next slice
 
-D165 is the latest recorded slice; no further implementation slice is active.
+D166 is the latest recorded slice; no further implementation slice is active.
 Choose the next slice from the forward roadmap in `docs/plan.md`, using the
 researched staging and acceptance criteria in `docs/forward-design.md` as
 design input (for example remaining proof-lite enum/discriminant, effectful

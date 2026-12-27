@@ -1,0 +1,7 @@
+symbolic_copy_preserves: ensures `result == 0`: proved
+direct_symbolic_preserves: ensures `result == 0`: proved
+list_symbolic_preserves: ensures `result == 0`: proved
+after_literal: ensures `result == 5`: proved
+after_literal_field: ensures `result == 7`: proved
+after_literal_list: ensures `result == 9`: proved
+summary: 6 proved, 0 failed, 0 unknown

@@ -1,0 +1,98 @@
+enum Maybe:
+    None
+    Some(Int)
+
+struct Box:
+    m: Maybe
+    x: Int
+
+struct Wrap:
+    b: Box
+
+def Box.copy_from(self: mut ref Box, other: Box):
+    self.m = other.m
+    self.x = other.x
+
+def Box.set_maybe(self: mut ref Box, w: Maybe):
+    self.m = w
+
+def copy_list_first(out: mut ref Box, xs: List[Maybe]):
+    out.m = xs[0].clone()
+
+def symbolic_copy_preserves(p: Box, q: Box) -> Int:
+    ensures result == 0
+    r = p.clone()
+    r.copy_from(q.clone())
+    match q.m:
+        case Maybe.Some(v):
+            match r.m:
+                case Maybe.Some(u):
+                    return u - v
+                case Maybe.None:
+                    return 0
+        case Maybe.None:
+            return 0
+
+def direct_symbolic_preserves(p: Box, w: Maybe) -> Int:
+    ensures result == 0
+    r = p.clone()
+    r.set_maybe(w.clone())
+    match w:
+        case Maybe.Some(v):
+            match r.m:
+                case Maybe.Some(u):
+                    return u - v
+                case Maybe.None:
+                    return 0
+        case Maybe.None:
+            return 0
+
+def list_symbolic_preserves(p: Box, xs: List[Maybe]) -> Int:
+    ensures result == 0
+    r = p.clone()
+    copy_list_first(r, xs.clone())
+    match xs[0]:
+        case Maybe.Some(v):
+            match r.m:
+                case Maybe.Some(u):
+                    return u - v
+                case Maybe.None:
+                    return 0
+        case Maybe.None:
+            return 0
+
+def after_literal() -> Int:
+    ensures result == 5
+    r = Box(Maybe.None, 0)
+    q = Box(Maybe.Some(5), 1)
+    r.copy_from(q)
+    match r.m:
+        case Maybe.Some(v):
+            return v
+        case Maybe.None:
+            return 0
+
+def after_literal_field() -> Int:
+    ensures result == 7
+    r = Box(Maybe.None, 0)
+    w = Wrap(Box(Maybe.Some(7), 1))
+    r.copy_from(w.b.clone())
+    match r.m:
+        case Maybe.Some(v):
+            return v
+        case Maybe.None:
+            return 0
+
+def after_literal_list() -> Int:
+    ensures result == 9
+    r = Box(Maybe.None, 0)
+    xs = [Maybe.Some(9)]
+    copy_list_first(r, xs)
+    match r.m:
+        case Maybe.Some(v):
+            return v
+        case Maybe.None:
+            return 0
+
+def main():
+    return

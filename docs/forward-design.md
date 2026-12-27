@@ -885,9 +885,10 @@ variable constant path refinement (D140), bounded symbolic list-index reads
 with conservative abstraction fallback (D141), exact symbolic list-element
 writes with alias-havoc fallback (D142), intra-program proved value-call
 summaries (D143), immutable-ref/return-`None`/statement-call summaries
-(D144), and deterministic repeated-match enum payload reuse keyed by
-discriminant/variant/field (D145). Recorded gaps include unmodeled symbolic
-list places/writes, deeper paths, other variable/zero divisors,
+(D144), deterministic repeated-match enum payload reuse keyed by
+discriminant/variant/field (D145), and call-site `requires` assumptions with
+requires-only summary coverage (D146). Recorded gaps include unmodeled
+symbolic list places/writes, deeper paths, other variable/zero divisors,
 `mut ref`/effectful or cross-module call summaries, loop invariants, remaining
 enum equality/discriminant reasoning beyond repeated-match payload identity,
 and other explicit out-of-fragment cases.
@@ -1015,8 +1016,10 @@ is optional and cannot hide diagnostics. Every new fragment rule needs:
   unknown fallbacks for missing/ref/recursive summaries; D144 extends summary
   eligibility to immutable `ref` and return-`None` functions and models
   summary-backed call statements while preserving caller state and skipping
-  result-dependent clauses. `mut ref`, loop-invariant, and cross-module/
-  effectful summaries remain open. Exit: summary assumption fixtures,
+  result-dependent clauses; D146 summarizes `requires`/`ensures` functions
+  even without proved `ensures` and assumes callee `requires` at call sites on
+  non-trapping paths. `mut ref`, loop-invariant, and cross-module/effectful
+  summaries remain open. Exit: summary assumption fixtures,
   cyclic/unknown fallbacks, invariant base/step fixtures, docs updated,
   stripping tests confirm only proved checks can be removed.
 - **S5 — cross-module strings/effects/other recorded gaps (each decision).**

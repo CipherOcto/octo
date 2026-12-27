@@ -39,8 +39,9 @@ divisor precision with constant path refinement (D140), bounded symbolic
 list-index reads with conservative abstraction fallback (D141), exact
 symbolic list-element writes with alias-havoc fallback (D142),
 intra-program proved value-call summaries (D143), immutable-ref/
-statement-call summaries (D144), and repeated-match enum payload preservation
-(D145).
+statement-call summaries (D144), repeated-match enum payload preservation
+(D145), and call-site `requires` assumptions with requires-only summary
+coverage (D146).
 
 The canonical pipeline is:
 
@@ -54,7 +55,7 @@ source(s) + imports/prelude (+ extern "C" declarations / export "C" defs)
 typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
 ```
 
-Measured on the current host (2026-12-26, current D145 suite):
+Measured on the current host (2026-12-26, current D146 suite):
 `cargo test --workspace` passes, `cargo fmt --all -- --check` is clean,
 `snake-dev audit`, `counts --check`, and `refresh --check` are clean, and the
 Clang matrix is green on Clang 19.1.7, 20.1.8, and 23.1.9 (see
@@ -74,12 +75,12 @@ the block by hand. `snake-dev audit` fails when it is stale.
 <!-- snake-dev counts begin -->
 | fact | count |
 |---|---|
-| compiler unit tests | 152 |
+| compiler unit tests | 153 |
 | UI cases | 166 |
 | run cases | 52 |
 | oracle cases | 66 |
 | trace cases | 38 |
-| prove cases | 125 |
+| prove cases | 127 |
 | wasm C exports | 32 |
 <!-- snake-dev counts end -->
 
@@ -391,7 +392,14 @@ are recorded in `docs/benchmarks.md`; matrix details are in
   alias payloads, while unsupported payload types stay unmodeled and yield
   `unknown`. Do not key payloads only by variant/field or bypass the
   discriminant identity; arbitrary payload counterexamples may still fail
-  when they depend only on payload values.
+  when they depend only on payload values. D146 summarizes same-program
+  value/immutable-`ref` functions with any `requires` or `ensures` clauses
+  (even when no `ensures` is proved), models their results as arbitrary
+  tainted symbols, and assumes callee `requires` expressions at call sites on
+  non-trapping paths (mapped through argument symbols, including in statement
+  calls). Functions with no clauses and `mut ref` callees remain out of
+  fragment; do not assume unproved `ensures`, and keep unsupported `requires`
+  evaluation conservative.
 - **Imports:** per-file modules with direct `pub` imports (D109; no module
   qualifier syntax yet); deterministic DFS load order; repeated normalized
   paths load once; missing/absolute/empty/cycle/duplicate-module-name paths
@@ -629,12 +637,12 @@ are recorded in `docs/benchmarks.md`; matrix details are in
 
 ## Immediate next slice
 
-D145 is the latest recorded slice; no further implementation slice is active.
+D146 is the latest recorded slice; no further implementation slice is active.
 Choose the next slice from the forward roadmap in `docs/plan.md`, using the
 researched staging and acceptance criteria in `docs/forward-design.md` as
 design input (for example remaining proof-lite enum/discriminant or
 loop-invariant/cross-module summaries, tuples/destructuring in Epic 8 S3, or
-another gated epic), record a new decision (D146+) covering syntax/semantics,
+another gated epic), record a new decision (D147+) covering syntax/semantics,
 tests, and measurements before implementation, then update the affected
 canonical documents and run the full gate. Keep deferred
 lists and per-decision rationale in `docs/plan.md` and `docs/decisions.md`; do

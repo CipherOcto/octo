@@ -6947,3 +6947,56 @@ Solution implemented in the driver/compiler:
   `git diff --check`, `snake-dev audit`, `snake-dev counts --check`,
   `snake-dev refresh --check`, `cargo test --workspace`, and
   `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).
+
+## D146 — Proof-lite call-site precondition assumptions and summary coverage — 2026-12-26 — accepted
+
+- **Slice scope:** follow-up Epic 9 S4 summary slice. Functions with any
+  `requires` or `ensures` clauses are now summarized even when no `ensures`
+  clause is proved, and callee `requires` clauses are assumed at call sites on
+  non-trapping paths (both expression and statement calls). No CLI,
+  report-format, language, runtime, or codegen change.
+- **Summary coverage:** `FunctionSummary` records the callee `requires`
+  expressions; `base_function_summary` accepts same-program functions with at
+  least one `requires` or `ensures` clause, value or immutable-`ref`
+  parameters (no `mut ref`), and a modeled return type or `Ty::None`.
+  `compute_function_summaries` retains base summaries for every candidate in
+  each fixpoint round, using `(summary count, total proved ensures)` as the
+  convergence metric so requires-only summaries enter the fixpoint and can
+  feed callers even before any `ensures` is proved. No-clause functions remain
+  unsummarized.
+- **Call-site semantics:** before evaluating proved `ensures` (and before
+  result-dependent clause skipping in statement calls), call-site summary
+  evaluation maps callee parameter locals to evaluated argument symbols and
+  evaluates each `requires` clause with ordinary proof-lite expression
+  evaluation, adding resulting boolean assumptions and clause bounds to the
+  caller path. Unsupported `requires` expressions are skipped conservatively
+  (they add no assumption), while the call result remains an arbitrary tainted
+  symbol and non-result statement clauses keep caller state unchanged.
+- **Soundness discipline:** a call whose `requires` is false traps at the
+  runtime contract check, so on non-trapping paths the callee `requires`
+  holds; assuming it at the caller is sound for `proved` and prevents
+  counterexamples that violate preconditions from being reported. Proved
+  callee `ensures` remain the only postcondition assumptions, results remain
+  tainted, `mut ref` callees stay excluded, and `strip_proved_checks` uses the
+  same summary table.
+- **Implementation:** `crates/compiler/src/prove.rs` adds
+  `FunctionSummary.requires`, updates `base_function_summary` and
+  `compute_function_summaries`, and evaluates callee `requires` in both
+  `eval_summary_call` and `eval_statement_call`; adds unit test
+  `assumes_call_preconditions_and_summarizes_requires_only_functions`. New
+  prove fixtures `call_precondition_proved` (requires-only expression and
+  statement calls, immutable-ref `None` requires, combined requires/ensures)
+  and `call_precondition_unknown` (no-clause callee and `mut ref` callee).
+  Derived counts: 153 compiler unit tests, 166 UI cases, 52 run cases, 66
+  oracle cases, 38 trace cases, 127 prove cases, 32 wasm C exports.
+- **Canonical docs:** `docs/design.md` records call-site precondition
+  assumptions and requires-only summary coverage; `docs/forward-design.md`
+  updates Epic 9 current state and S4 staging; `docs/plan.md` adds the D146
+  milestone row and range; `docs/handover.md` updates current state, suite
+  version, proof-lite pitfalls, next-slice wording, and counts block;
+  `AGENTS.md` records the invariant/status; `README.md` updates the decision
+  range; `crates/devtool/tests/devtool.rs` updates count expectations.
+- **Verification (measured 2026-12-26):** `cargo fmt --all -- --check`,
+  `git diff --check`, `snake-dev audit`, `snake-dev counts --check`,
+  `snake-dev refresh --check`, `cargo test --workspace`, and
+  `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).

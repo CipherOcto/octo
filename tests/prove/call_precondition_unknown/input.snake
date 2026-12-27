@@ -1,0 +1,21 @@
+def plain(x: Int) -> Int:
+    return x
+
+def after_plain(x: Int) -> Int:
+    ensures x >= 0
+    plain(x)
+    return 0
+
+def mut_need(x: mut ref Int) -> None:
+    requires x >= 0
+    return
+
+def after_mut(x: Int) -> Int:
+    ensures x >= 0
+    y = x
+    mut_need(y)
+    return 0
+
+def main():
+    print(after_plain(1))
+    print(after_mut(2))

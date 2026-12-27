@@ -1066,6 +1066,9 @@ struct FunctionSummary {
     /// for `None`-returning functions, which can still summarize statement
     /// calls (D144).
     ret_shape: Option<FieldShape>,
+    /// Callee `requires` clause expressions, assumed at call sites on
+    /// non-trapping paths (D146).
+    requires: Vec<Expr>,
     /// Proved `ensures` clause expressions (exposed as assumptions at call
     /// sites, D143).
     ensures: Vec<Expr>,
@@ -1087,7 +1090,7 @@ struct Fresh {
     /// Variable ids belonging to those arbitrary element abstractions. A
     /// counterexample depending on them is conservatively `unknown`.
     symbolic_vars: BTreeSet<LinVar>,
-    /// Proved contract summaries of callable functions (D143).
+    /// Contract summaries of callable functions (D143/D146).
     summaries: BTreeMap<u32, FunctionSummary>,
     /// Deterministic arbitrary payload symbols for unknown-variant matches,
     /// keyed by `(discriminant, variant, field index)` so repeated matches on
@@ -1573,6 +1576,13 @@ fn eval_summary_call(
     for (param_local, sym) in summary.params.iter().zip(arg_syms) {
         callee_env.insert(*param_local, sym);
     }
+    for clause in &summary.requires {
+        let mut clause_bounds = Vec::new();
+        if let Some(Sym::Bool(bf)) = eval_expr(clause, &callee_env, &mut clause_bounds, fresh) {
+            bounds.extend(clause_bounds);
+            bounds.push(bf);
+        }
+    }
     if let Some(result_local) = summary.result_local {
         callee_env.insert(result_local, result.clone());
     }
@@ -1586,10 +1596,11 @@ fn eval_summary_call(
     Some(result)
 }
 
-/// Evaluate a function-call expression statement through its proved summary
-/// (D144). Caller-visible state is preserved because summarized callees take
-/// only value/immutable-`ref` parameters; clauses that mention the discarded
-/// result are skipped so the ignored result cannot taint later proofs.
+/// Evaluate a function-call expression statement through its call summary
+/// (D144/D146). Caller-visible state is preserved because summarized callees
+/// take only value/immutable-`ref` parameters; callee `requires` are assumed
+/// on non-trapping paths, and clauses that mention the discarded result are
+/// skipped so the ignored result cannot taint later proofs.
 fn eval_statement_call(
     id: FunctionId,
     args: &[Expr],
@@ -1608,6 +1619,13 @@ fn eval_statement_call(
     let mut callee_env = BTreeMap::new();
     for (param_local, sym) in summary.params.iter().zip(arg_syms) {
         callee_env.insert(*param_local, sym);
+    }
+    for clause in &summary.requires {
+        let mut clause_bounds = Vec::new();
+        if let Some(Sym::Bool(bf)) = eval_expr(clause, &callee_env, &mut clause_bounds, fresh) {
+            bounds.extend(clause_bounds);
+            bounds.push(bf);
+        }
     }
     for clause in &summary.ensures {
         if summary
@@ -3760,7 +3778,7 @@ fn collect_modified_stmts(stmts: &[Stmt], out: &mut BTreeSet<u32>) {
 }
 
 fn base_function_summary(function: &Function, defs: TypeDefs<'_>) -> Option<FunctionSummary> {
-    if function.ensures.is_empty() {
+    if function.requires.is_empty() && function.ensures.is_empty() {
         return None;
     }
     for &param in &function.params {
@@ -3777,6 +3795,11 @@ fn base_function_summary(function: &Function, defs: TypeDefs<'_>) -> Option<Func
         params: function.params.iter().map(|id| *id as u32).collect(),
         result_local: function.result_local.map(|id| id as u32),
         ret_shape,
+        requires: function
+            .requires
+            .iter()
+            .map(|clause| clause.expr.clone())
+            .collect(),
         ensures: Vec::new(),
     })
 }
@@ -3784,11 +3807,12 @@ fn base_function_summary(function: &Function, defs: TypeDefs<'_>) -> Option<Func
 fn compute_function_summaries(program: &Program) -> BTreeMap<u32, FunctionSummary> {
     let defs = program.defs();
     let mut summaries: BTreeMap<u32, FunctionSummary> = BTreeMap::new();
-    let max_rounds = program
-        .functions
-        .iter()
-        .map(|function| function.ensures.len())
-        .sum::<usize>()
+    let max_rounds = program.functions.len()
+        + program
+            .functions
+            .iter()
+            .map(|function| function.ensures.len())
+            .sum::<usize>()
         + 1;
     for _ in 0..max_rounds {
         let mut next = BTreeMap::new();
@@ -3804,19 +3828,21 @@ fn compute_function_summaries(program: &Program) -> BTreeMap<u32, FunctionSummar
                 .filter(|(_, verdict)| **verdict == Verdict::Proved)
                 .map(|(clause, _)| clause.expr.clone())
                 .collect();
-            if ensures.is_empty() {
-                continue;
-            }
             next.insert(id as u32, FunctionSummary { ensures, ..base });
         }
-        let before = summaries
-            .values()
-            .map(|summary| summary.ensures.len())
-            .sum::<usize>();
-        let after = next
-            .values()
-            .map(|summary| summary.ensures.len())
-            .sum::<usize>();
+        let before = (
+            summaries.len(),
+            summaries
+                .values()
+                .map(|summary| summary.ensures.len())
+                .sum::<usize>(),
+        );
+        let after = (
+            next.len(),
+            next.values()
+                .map(|summary| summary.ensures.len())
+                .sum::<usize>(),
+        );
         summaries = next;
         if after == before {
             break;
@@ -5169,6 +5195,37 @@ mod tests {
             unsupported.provenance.unknown_causes,
             vec![UnknownCause::OutOfFragment]
         );
+    }
+
+    #[test]
+    fn assumes_call_preconditions_and_summarizes_requires_only_functions() {
+        let report = report_for(
+            "def need_pos(x: Int) -> Int:\n    requires x >= 0\n    return x\n\ndef after_need_pos(x: Int) -> Int:\n    ensures x >= 0\n    need_pos(x)\n    return 0\n\ndef after_need_pos_expr(x: Int) -> Int:\n    ensures x >= 0\n    y = need_pos(x)\n    return y - y\n\ndef need_nonempty(xs: ref List[Int]) -> None:\n    requires len(xs) >= 1\n    return\n\ndef after_need_nonempty(xs: List[Int]) -> Int:\n    ensures len(xs) >= 1\n    need_nonempty(xs)\n    return len(xs)\n\ndef checked_inc(x: Int) -> Int:\n    requires x >= 0\n    ensures result == x + 1\n    return x + 1\n\ndef after_checked(x: Int) -> Int:\n    ensures x >= 0\n    checked_inc(x)\n    return 0\n\ndef plain(x: Int) -> Int:\n    return x\n\ndef after_plain(x: Int) -> Int:\n    ensures x >= 0\n    plain(x)\n    return 0\n\ndef mut_need(x: mut ref Int) -> None:\n    requires x >= 0\n    return\n\ndef after_mut(x: Int) -> Int:\n    ensures x >= 0\n    y = x\n    mut_need(y)\n    return 0\n\ndef main():\n    return\n",
+        );
+        for function in [
+            "after_need_pos",
+            "after_need_pos_expr",
+            "after_need_nonempty",
+            "after_checked",
+        ] {
+            assert_eq!(
+                clause(&report, function).verdict,
+                Verdict::Proved,
+                "{function} should prove"
+            );
+        }
+        for function in ["after_plain", "after_mut"] {
+            let clause = clause(&report, function);
+            assert_eq!(
+                clause.verdict,
+                Verdict::Unknown,
+                "{function} should be unknown"
+            );
+            assert_eq!(
+                clause.provenance.unknown_causes,
+                vec![UnknownCause::OutOfFragment]
+            );
+        }
     }
 
     #[test]

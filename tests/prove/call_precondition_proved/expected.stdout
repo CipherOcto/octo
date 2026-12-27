@@ -1,0 +1,6 @@
+after_need_pos: ensures `x >= 0`: proved
+after_need_pos_expr: ensures `x >= 0`: proved
+after_need_nonempty: ensures `len(xs) >= 1`: proved
+checked_inc: ensures `result == x + 1`: proved
+after_checked: ensures `x >= 0`: proved
+summary: 5 proved, 0 failed, 0 unknown

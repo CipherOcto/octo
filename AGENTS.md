@@ -404,7 +404,12 @@ the handover counts block.
   remain out of fragment (D143/D144). Repeated matches on the same
   unknown-variant enum value reuse deterministic arbitrary payload symbols
   keyed by discriminant, variant, and field index while unsupported payload
-  types remain unmodeled (D145).
+  types remain unmodeled (D145). Same-program functions with any
+  `requires`/`ensures` clauses are summarized (even without proved `ensures`),
+  and callee `requires` clauses are assumed at call sites on non-trapping
+  paths, including statement calls; no-clause functions and `mut ref` callees
+  remain out of fragment, and unsupported `requires` evaluation stays
+  conservative (D146).
 - **No exceptions or unwinding.** Bugs, bounds failures, and failed contracts
   abort with a source-located message. No proof assistant, no dependent types,
   no verified backend, no self-hosting in the prototype.
@@ -414,7 +419,7 @@ the handover counts block.
   only after the language stabilizes.
 - **Generics, meta-programming, and acceleration status (D106, D107, D108,
   D109, D110, D111, D112, D113, D122, D123, D126, D127, D128, D129, D130,
-  D131, D132, D133, D134, D135, D136, D137, D138, D139, D140, D141, D142, D143, D144, D145):** built-in
+  D131, D132, D133, D134, D135, D136, D137, D138, D139, D140, D141, D142, D143, D144, D145, D146):** built-in
   `List[T]`/`Option[T]`/`Result[T, E]` generics, top-level generic functions
   and methods with monomorphization (D111/D122), explicit call-site type
   arguments (D123), user-declared generic structs/enums with concrete
@@ -426,8 +431,9 @@ the handover counts block.
   constant path refinement (D140), proof-lite bounded symbolic list-index
   reads (D141), proof-lite exact symbolic list-element writes (D142), and
   proof-lite proved value-call summaries (D143), immutable-ref/statement-
-  call summaries (D144), and repeated-match enum payload preservation (D145)
-  exist;
+  call summaries (D144), repeated-match enum payload preservation (D145), and
+  call-site precondition assumptions with requires-only summary coverage
+  (D146) exist;
   traits/bounds and generic ABI/export signatures remain future work ordered
   after named
   modules/separate compilation (D107; named module/visibility/stable symbols

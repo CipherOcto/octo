@@ -1,0 +1,38 @@
+def need_pos(x: Int) -> Int:
+    requires x >= 0
+    return x
+
+def after_need_pos(x: Int) -> Int:
+    ensures x >= 0
+    need_pos(x)
+    return 0
+
+def after_need_pos_expr(x: Int) -> Int:
+    ensures x >= 0
+    y = need_pos(x)
+    return y - y
+
+def need_nonempty(xs: ref List[Int]) -> None:
+    requires len(xs) >= 1
+    return
+
+def after_need_nonempty(xs: List[Int]) -> Int:
+    ensures len(xs) >= 1
+    need_nonempty(xs)
+    return len(xs)
+
+def checked_inc(x: Int) -> Int:
+    requires x >= 0
+    ensures result == x + 1
+    return x + 1
+
+def after_checked(x: Int) -> Int:
+    ensures x >= 0
+    checked_inc(x)
+    return 0
+
+def main():
+    print(after_need_pos(1))
+    print(after_need_pos_expr(2))
+    print(after_need_nonempty([1]))
+    print(after_checked(3))

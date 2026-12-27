@@ -597,8 +597,10 @@ non-transitive and type names stay program-global; public contract signatures
 and associated functions) are included in interfaces and fingerprints with
 format/prefix v4 (D215), and canonical rendered interface text is parseable
 through `ModuleInterface::parse` with format, ordering, fingerprint, and
-canonical-text validation while persistence/linker consumption stays deferred
-(D216).
+canonical-text validation (D216); D218 persists the canonical interface text
+alongside cached native module objects and validates it on object-cache hits,
+while linker consumption and interface-driven cross-module linking stay
+deferred.
 
 ### Goals
 
@@ -715,9 +717,10 @@ the concrete linkage choice must be validated for native and wasm toolchains.
 ### Open questions requiring a decision
 
 - On-disk interface serialization format and whether interfaces are persisted
-  artifacts or in-memory/cache-only initially; D216 provides canonical
-  text round-trip parsing/validation, while persistence and cache/linker
-  consumption remain open.
+  artifacts or in-memory/cache-only initially; D216 provides canonical text
+  round-trip parsing/validation and D218 persists/validates canonical text
+  alongside cached native module objects, while linker consumption and
+  broader persistence/artifact policy remain open.
 - Whether cross-module generic instances use link-time deduplication or a
   provider-side instantiation strategy per target.
 - Exact syntax for aliases/qualified names and whether user type names ever

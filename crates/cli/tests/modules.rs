@@ -324,6 +324,107 @@ fn module_objects_recompile_when_dependency_interface_changes() {
     assert_eq!(cache_count(&cache, "obj-"), 6);
 }
 
+fn files_with_prefix(cache: &Path, prefix: &str) -> Vec<PathBuf> {
+    let mut files: Vec<PathBuf> = fs::read_dir(cache)
+        .map(|entries| {
+            entries
+                .filter_map(|entry| entry.ok())
+                .filter(|entry| entry.file_name().to_string_lossy().starts_with(prefix))
+                .map(|entry| entry.path())
+                .collect()
+        })
+        .unwrap_or_default();
+    files.sort();
+    files
+}
+
+#[test]
+fn module_objects_validate_persisted_interface_artifacts() {
+    let dir = TempDir::new("iface-artifacts");
+    let cache = dir.path().join("cache");
+    let wrapper = write_clang_wrapper(dir.path());
+    let log = dir.path().join("clang.log");
+    let source = copy_fixture(dir.path());
+    let expected = expected_stdout();
+
+    let out1 = dir.path().join("app1");
+    let first = octo_with(&cache, &wrapper, &log)
+        .args(["build"])
+        .arg(&source)
+        .arg("-o")
+        .arg(&out1)
+        .output()
+        .expect("octo build starts");
+    assert!(first.status.success());
+    assert_eq!(run_program(&out1), expected);
+    assert_eq!(cache_count(&cache, "obj-"), 3);
+    assert_eq!(cache_count(&cache, "iface-"), 3);
+    for path in files_with_prefix(&cache, "iface-") {
+        let text = fs::read_to_string(&path).expect("read interface artifact");
+        assert!(text.starts_with("octo-module-interface-v4\nmodule "));
+        octo_compiler::interface::ModuleInterface::parse(&text)
+            .expect("persisted interface artifact is canonical");
+    }
+
+    // Removing the executable cache forces module-object reuse. A missing
+    // interface artifact invalidates only that module's object.
+    for path in files_with_prefix(&cache, "exe-") {
+        fs::remove_file(path).expect("remove executable cache");
+    }
+    let removed = files_with_prefix(&cache, "iface-").remove(0);
+    fs::remove_file(&removed).expect("remove interface artifact");
+    clear_log(&log);
+    let out2 = dir.path().join("app2");
+    let second = octo_with(&cache, &wrapper, &log)
+        .args(["build"])
+        .arg(&source)
+        .arg("-o")
+        .arg(&out2)
+        .output()
+        .expect("octo build starts");
+    assert!(second.status.success());
+    assert_eq!(run_program(&out2), expected);
+    assert_eq!(
+        compile_count(&log_lines(&log)),
+        1,
+        "only the module with a missing interface artifact should recompile: {:?}",
+        log_lines(&log)
+    );
+    assert_eq!(cache_count(&cache, "iface-"), 3);
+
+    // Corrupted/non-canonical interface text is rejected and repaired by
+    // recompiling the corresponding module object.
+    for path in files_with_prefix(&cache, "exe-") {
+        fs::remove_file(path).expect("remove executable cache");
+    }
+    let tampered = files_with_prefix(&cache, "iface-").remove(0);
+    fs::write(&tampered, "octo-module-interface-v4\nmodule tampered\n").expect("tamper");
+    clear_log(&log);
+    let out3 = dir.path().join("app3");
+    let third = octo_with(&cache, &wrapper, &log)
+        .args(["build"])
+        .arg(&source)
+        .arg("-o")
+        .arg(&out3)
+        .output()
+        .expect("octo build starts");
+    assert!(third.status.success());
+    assert_eq!(run_program(&out3), expected);
+    assert_eq!(
+        compile_count(&log_lines(&log)),
+        1,
+        "only the module with a corrupted interface artifact should recompile: {:?}",
+        log_lines(&log)
+    );
+    assert_eq!(cache_count(&cache, "iface-"), 3);
+    for path in files_with_prefix(&cache, "iface-") {
+        let text = fs::read_to_string(&path).expect("read repaired interface artifact");
+        assert_ne!(text, "octo-module-interface-v4\nmodule tampered\n");
+        octo_compiler::interface::ModuleInterface::parse(&text)
+            .expect("repaired interface artifact is canonical");
+    }
+}
+
 #[test]
 fn linked_module_builds_bypass_the_cache() {
     let dir = TempDir::new("linked");

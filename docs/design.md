@@ -1400,7 +1400,10 @@ source(s) + imports/prelude
   with `clang -O0 -g -c` and cache as `obj-<digest>` keyed by the module
   object cache format, module IR, semantic cache identity (the module's
   interface fingerprint plus its sorted direct-import fingerprints, D135),
-  Clang path/version, and compile flags. Multi-module executables cache as
+  Clang path/version, and compile flags; each cached module object also
+  persists a canonical `iface-<key>` interface text artifact validated through
+  `ModuleInterface::parse` on cache hits, and missing/corrupted artifacts
+  force recompilation of only that module object (D218). Multi-module executables cache as
   `exe-<digest>` keyed by ordered `(module name, IR, semantic identity)`
   triples, Clang path/version, runtime identity, and compile flags, using the
   D030 cache root/controls; a changed module recompiles only its own object

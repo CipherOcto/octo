@@ -321,8 +321,9 @@ here.
 | Post-M4 | Public contract signatures in module interfaces | D215 |
 | Post-M4 | Canonical module interface text serialization | D216 |
 | Post-M4 | Guarded tuple match arms | D217 |
+| Post-M4 | Persisted module interface cache artifacts | D218 |
 
-## Future goals — direction and roadmap (D106–D217)
+## Future goals — direction and roadmap (D106–D218)
 
 Current state and D106 guardrails are recorded in `docs/decisions.md` D106;
 the post-M4 direction review is D107; external surveys and LLVM backend
@@ -392,8 +393,9 @@ semantics, tests, and measurements.
      with format/fingerprint/canonicality validation (still in-memory/cache-only
      without persistence or linker consumption); D217 adds guarded tuple match
      arms with binding scopes, non-consuming cloned-scrutinee fallthrough,
-     Bool-guard diagnostics, and guarded-arm coverage exclusion;
-     interface-driven cross-module linking and globs remain deferred.
+     Bool-guard diagnostics, and guarded-arm coverage exclusion; D218 persists
+     and validates canonical interface text alongside cached native module
+     objects; interface-driven cross-module linking and globs remain deferred.
 3. **User-defined generics and monomorphization (D106; first slice
    implemented in D111; generic methods/associated functions in D122;
    explicit call-site type arguments in D123; generic user structs/enums in

@@ -91,16 +91,22 @@ pub fn module_names(program: &mir::Program) -> Vec<String> {
 }
 
 /// Emit one separate-compilation IR module per code-bearing module in stable
-/// program order (D110): `(module name, IR text, semantic cache identity)`,
-/// where the identity carries the module interface fingerprint and direct
-/// import fingerprints (D135).
-pub fn emit_modules(program: &mir::Program) -> Vec<(String, String, String)> {
+/// program order (D110): `(module name, IR text, semantic cache identity,
+/// canonical interface text)`, where the identity carries the module interface
+/// fingerprint and direct import fingerprints (D135/D218).
+pub fn emit_modules(program: &mir::Program) -> Vec<(String, String, String, String)> {
     module_names(program)
         .into_iter()
         .map(|name| {
             let ir = emit_module(program, &name);
             let identity = crate::interface::cache_identity(&program.interfaces, &name);
-            (name, ir, identity)
+            let interface_text = program
+                .interfaces
+                .iter()
+                .find(|interface| interface.module == name)
+                .map(crate::interface::ModuleInterface::render)
+                .unwrap_or_default();
+            (name, ir, identity, interface_text)
         })
         .collect()
 }
@@ -7518,6 +7524,16 @@ mod tests {
         assert!(modules[0].2.contains("iface octo-iface-v4:"));
         assert!(modules[0].2.contains("import prelude octo-iface-v4:"));
         assert!(modules[1].2.contains("iface octo-iface-v4:"));
+        assert!(
+            modules[0]
+                .3
+                .starts_with("octo-module-interface-v4\nmodule app\n")
+        );
+        assert!(
+            modules[1]
+                .3
+                .starts_with("octo-module-interface-v4\nmodule prelude\n")
+        );
         assert!(app.contains("define i32 @main() {"));
         assert!(!prelude.contains("define i32 @main()"));
         assert!(app.contains("declare i64 @octo_fn_m7_prelude_max("));

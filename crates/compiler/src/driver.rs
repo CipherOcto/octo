@@ -258,7 +258,7 @@ fn module_object_cache_key(
 }
 
 fn module_exe_cache_key(
-    modules: &[(String, String, String)],
+    modules: &[(String, String, String, String)],
     clang: &str,
     clang_version: &str,
     profile: TargetProfile,
@@ -273,7 +273,7 @@ fn module_exe_cache_key(
     for flag in profile.clang_flags() {
         parts.push(flag.into_bytes());
     }
-    for (name, ir, identity) in modules {
+    for (name, ir, identity, _) in modules {
         parts.push(name.as_bytes().to_vec());
         parts.push(ir.as_bytes().to_vec());
         parts.push(identity.as_bytes().to_vec());
@@ -492,13 +492,15 @@ fn install_cached_exe(cached: &Path, output: &Path) -> Result<(), String> {
 /// names/IR/semantic identities, Clang path/version, runtime identity, and
 /// compile flags. A changed entry module reuses unchanged imported-module
 /// objects. Returns `Ok(None)` when caching is disabled.
-pub fn cached_module_exe(modules: &[(String, String, String)]) -> Result<Option<PathBuf>, String> {
+pub fn cached_module_exe(
+    modules: &[(String, String, String, String)],
+) -> Result<Option<PathBuf>, String> {
     cached_module_exe_with_profile(modules, TargetProfile::native())
 }
 
 /// Like [`cached_module_exe`] with an explicit D112 profile.
 pub fn cached_module_exe_with_profile(
-    modules: &[(String, String, String)],
+    modules: &[(String, String, String, String)],
     profile: TargetProfile,
 ) -> Result<Option<PathBuf>, String> {
     require_target(profile, TargetKind::Native, "module executable cache")?;
@@ -552,7 +554,7 @@ pub fn cached_module_exe_with_profile(
 /// a native executable. `--link` builds bypass the executable and object
 /// caches (D030/D110).
 pub fn compile_modules_to_exe_with_links(
-    modules: &[(String, String, String)],
+    modules: &[(String, String, String, String)],
     output: &Path,
     links: &[PathBuf],
 ) -> Result<(), String> {
@@ -561,7 +563,7 @@ pub fn compile_modules_to_exe_with_links(
 
 /// Like [`compile_modules_to_exe_with_links`] with an explicit D112 profile.
 pub fn compile_modules_to_exe_with_links_profile(
-    modules: &[(String, String, String)],
+    modules: &[(String, String, String, String)],
     output: &Path,
     links: &[PathBuf],
     profile: TargetProfile,
@@ -606,7 +608,7 @@ impl ModuleObjects {
 }
 
 fn compile_modules_to_exe_at(
-    modules: &[(String, String, String)],
+    modules: &[(String, String, String, String)],
     output: &Path,
     links: &[PathBuf],
     cache_root: Option<&Path>,
@@ -621,7 +623,7 @@ fn compile_modules_to_exe_at(
 }
 
 fn build_module_objects(
-    modules: &[(String, String, String)],
+    modules: &[(String, String, String, String)],
     cache_root: Option<&Path>,
     clang: &str,
     clang_version: &str,
@@ -631,11 +633,14 @@ fn build_module_objects(
         paths: Vec::with_capacity(modules.len()),
         temporary: Vec::new(),
     };
-    for (name, ir, identity) in modules {
+    for (name, ir, identity, interface_text) in modules {
         if let Some(root) = cache_root {
             let key = module_object_cache_key(ir, identity, clang, clang_version, profile);
             let target = root.join(format!("obj-{key}"));
-            if target.is_file() {
+            let interface_artifact = root.join(format!("iface-{key}"));
+            if target.is_file()
+                && module_interface_artifact_matches(&interface_artifact, interface_text)
+            {
                 objects.paths.push(target);
                 continue;
             }
@@ -646,11 +651,11 @@ fn build_module_objects(
                 objects.cleanup();
                 return Err(format!("module `{name}`: {error}"));
             }
-            match std::fs::rename(&temporary, &target) {
-                Ok(()) => objects.paths.push(target),
+            let object_ok = match std::fs::rename(&temporary, &target) {
+                Ok(()) => true,
                 Err(_) if target.is_file() => {
                     let _ = std::fs::remove_file(&temporary);
-                    objects.paths.push(target);
+                    true
                 }
                 Err(error) => {
                     let _ = std::fs::remove_file(&temporary);
@@ -660,6 +665,15 @@ fn build_module_objects(
                         target.display()
                     ));
                 }
+            };
+            if object_ok {
+                if let Err(error) =
+                    write_module_interface_artifact(&interface_artifact, interface_text, &key)
+                {
+                    objects.cleanup();
+                    return Err(error);
+                }
+                objects.paths.push(target);
             }
         } else {
             let temporary = temp_path("o");
@@ -673,6 +687,46 @@ fn build_module_objects(
         }
     }
     Ok(objects)
+}
+
+fn module_interface_artifact_matches(path: &Path, expected: &str) -> bool {
+    let Ok(text) = std::fs::read_to_string(path) else {
+        return false;
+    };
+    if text != expected {
+        return false;
+    }
+    matches!(
+        crate::interface::ModuleInterface::parse(&text),
+        Ok(interface) if interface.render() == expected
+    )
+}
+
+fn write_module_interface_artifact(path: &Path, text: &str, key: &str) -> Result<(), String> {
+    let counter = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
+    let temporary =
+        path.with_file_name(format!(".tmp-iface-{}-{key}-{counter}", std::process::id()));
+    if let Err(error) = std::fs::write(&temporary, text) {
+        let _ = std::fs::remove_file(&temporary);
+        return Err(format!(
+            "cannot write cached module interface `{}`: {error}",
+            temporary.display()
+        ));
+    }
+    match std::fs::rename(&temporary, path) {
+        Ok(()) => Ok(()),
+        Err(_) if path.is_file() => {
+            let _ = std::fs::remove_file(&temporary);
+            Ok(())
+        }
+        Err(error) => {
+            let _ = std::fs::remove_file(&temporary);
+            Err(format!(
+                "cannot store cached module interface `{}`: {error}",
+                path.display()
+            ))
+        }
+    }
 }
 
 fn compile_ll_to_object(

@@ -189,8 +189,8 @@ pub fn code_module_names(program: &mir::Program) -> Vec<String> {
 
 /// Emit separate-compilation native executable IR, one entry per
 /// code-bearing module in stable program order (D110): `(name, IR, semantic
-/// cache identity)` (D135).
-pub fn emit_modules_ll(program: &mir::Program) -> Vec<(String, String, String)> {
+/// cache identity, canonical interface text)` (D135/D218).
+pub fn emit_modules_ll(program: &mir::Program) -> Vec<(String, String, String, String)> {
     llvm_ir::emit_modules(program)
 }
 

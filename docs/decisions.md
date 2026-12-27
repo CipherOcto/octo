@@ -10201,3 +10201,45 @@ Solution implemented in the driver/compiler:
   `git diff --check`, `octo-dev audit`, `octo-dev counts --check`,
   `octo-dev refresh --check`, `cargo test --workspace`, and
   `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).
+
+## D218 — Persisted module interface cache artifacts — 2026-12-27 — accepted
+
+- **Slice scope:** Epic 7 interface persistence follow-up to D216/D110.
+  Native separate-compilation module object cache entries now persist the
+  module's canonical interface text as `iface-<key>` alongside `obj-<key>`,
+  and object-cache hits validate the artifact through
+  `ModuleInterface::parse`. No linker consumption, interface-driven cross-module
+  linking, CLI/ABI, or whole-program target behavior changes.
+- **Semantics:** `emit_modules`/`emit_modules_ll` carry a fourth canonical
+  interface text element derived from `Program::interfaces`; module executable
+  keys ignore the extra element (so existing key composition is unchanged).
+  On a module-object cache hit, the object is reused only when the persisted
+  interface text matches the current rendered interface byte-for-byte and
+  round-trips through `ModuleInterface::parse`; a missing or corrupted
+  artifact recompiles only that module object and atomically rewrites its
+  interface artifact. Cached executable hits remain unchanged.
+- **Implementation:** `crates/compiler/src/llvm_ir.rs` and `lib.rs` extend
+  separate-compilation module tuples with canonical interface text;
+  `crates/compiler/src/driver.rs` updates module-cache tuple signatures, adds
+  `module_interface_artifact_matches` and
+  `write_module_interface_artifact`, and validates/repairs artifacts in
+  `build_module_objects`.
+- **Tests:** CLI integration test
+  `module_objects_validate_persisted_interface_artifacts` in
+  `crates/cli/tests/modules.rs` builds a three-module program, checks all
+  persisted artifacts parse canonically, then verifies that a missing artifact
+  and a tampered artifact each recompile only one module object and repair the
+  artifact while preserving executable behavior. LLVM module emission unit
+  test also checks emitted interface text. Derived counts unchanged: 224
+  compiler unit tests, 183 UI cases, 59 run cases, 73 oracle cases, 41 trace
+  cases, 205 prove cases, 32 wasm C exports.
+- **Canonical docs:** `docs/design.md` records persisted/validated module
+  object interface artifacts; `docs/forward-design.md` updates Epic 7 current
+  state and open question; `docs/plan.md` adds the D218 milestone row and
+  range; `docs/handover.md` updates current state, suite version, pitfalls,
+  and next-slice wording; `AGENTS.md` records the cache invariant and
+  decision list; `README.md` updates the decision range.
+- **Verification (measured 2026-12-27):** `cargo fmt --all -- --check`,
+  `git diff --check`, `octo-dev audit`, `octo-dev counts --check`,
+  `octo-dev refresh --check`, `cargo test --workspace`, and
+  `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).

@@ -91,8 +91,9 @@ tuple modeling (D208), structural tuple equality/inequality (D211),
 lexicographic tuple ordering (D212), tuple patterns in enum variant fields
 (D213), CFG block liveness analysis (D210), CFG move/drop-state analysis
 (D214), public contract signatures in canonical module interfaces (D215), and
-canonical module interface text parsing/validation (D216), and guarded tuple
-match arms (D217).
+canonical module interface text parsing/validation (D216), guarded tuple
+match arms (D217), and persisted/validated module interface cache artifacts
+(D218).
 
 The canonical pipeline is:
 
@@ -106,7 +107,7 @@ source(s) + imports/prelude (+ extern "C" declarations / export "C" defs)
 typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
 ```
 
-Measured on the current host (2026-12-27, current D217 suite):
+Measured on the current host (2026-12-27, current D218 suite):
 `cargo test --workspace` passes, `cargo fmt --all -- --check` is clean,
 `octo-dev audit`, `counts --check`, and `refresh --check` are clean, and the
 Clang matrix is green on Clang 19.1.7, 20.1.8, and 23.1.9 (see
@@ -320,8 +321,10 @@ are recorded in `docs/benchmarks.md`; matrix details are in
   clauses on private functions do not affect interfaces, and bodies/comments
   remain excluded. `ModuleInterface::parse` accepts only canonical
   current-version rendered text (optional trailing newline), validates
-  ordering/fingerprint/canonical spelling, and performs no persistence or
-  linker/cache consumption (D216).
+  ordering/fingerprint/canonical spelling (D216). Native separate-compilation
+  module object cache entries write `iface-<key>` canonical interface text and
+  validate it with `parse` on hits; missing or corrupted artifacts recompile
+  only that module object (D218), while linker consumption remains absent.
   Re-export records contain only public items from source modules (no
   export-only/private/extern items). Struct fields render with a `pub ` marker
   when visible and carry visibility in the fingerprint. Bodies/comments/source
@@ -1046,13 +1049,13 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
 
 ## Immediate next slice
 
-D217 is the latest recorded slice (guarded tuple match arms); no further
-implementation slice is active. Choose the
+D218 is the latest recorded slice (persisted module interface cache
+artifacts); no further implementation slice is active. Choose the
 next slice from the forward roadmap in `docs/plan.md`, using the researched
 staging and acceptance criteria in `docs/forward-design.md` as design input
 (for example remaining proof-lite enum/discriminant or interface-backed
 summaries, CFG dataflow-consumer migration or closures in Epic 8, or another
-gated epic), record a new decision (D218+) covering syntax/semantics, tests,
+gated epic), record a new decision (D219+) covering syntax/semantics, tests,
 and measurements before implementation, then update the affected canonical
 documents and run the full gate. Keep deferred
 lists and per-decision rationale in `docs/plan.md` and `docs/decisions.md`; do

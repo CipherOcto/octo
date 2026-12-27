@@ -11506,3 +11506,47 @@ Solution implemented in the driver/compiler:
   `git diff --check`, `octo-dev audit`, `octo-dev counts --check`,
   `octo-dev refresh --check`, `cargo test --workspace`, and
   `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).
+
+## D247 — Proof-lite deferred plain-local refresh for nested place-chain index steps — 2026-12-27 — accepted
+
+- **Slice scope:** Epic 9 S2 continuation following D246. `place_chain` now
+  records every plain-local index step in a place path and refreshes each from
+  the post-evaluation environment after all index expressions have run,
+  replacing the old D176 conservative out-of-fragment rejection when a later
+  index expression mutates an earlier deferred plain-local index. A refreshed
+  negative constant index stays out of fragment. Non-local index steps (calls
+  and other expressions) are not deferred. The refresh applies to writes,
+  compound place operations, swap/parallel targets, and mutating-index reads
+  that share `place_chain`. No CLI, report-format, language, runtime, or
+  codegen change.
+- **Semantics and soundness:** lowering evaluates a base place's index
+  expressions left to right, then the index expression, then the final place
+  address, so a plain copy-local index operand reads its post-mutation value.
+  Refreshing every deferred step models that order; if a refreshed local is
+  not a modeled `Int` or is a negative constant, the read/write stays out of
+  fragment. A runtime probe (`xs[i][idx_mut(i, 0)] = 5`, reading
+  `xs[1][0]`) confirmed the write targets the refreshed outer index.
+- **Implementation:** `crates/compiler/src/prove.rs` changes
+  `place_chain_inner` to record an optional deferred local per place step and
+  refreshes all recorded plain-local index steps in `place_chain` from `env`
+  after evaluation; the `ExprKind::Index` comment is updated accordingly.
+- **Tests:** extended prove fixture `deferred_operand_reads` with
+  `nested_target_literal`, `nested_target_wrong`, `nested_target_depth3`, and
+  `nested_compound`, with `nested_target` now proved (10 proved, 3 failed, 0
+  unknown); updated fixture `nested_index_side_effects` where
+  `nested_deferred_bad` now proves (3 proved, 1 failed, 0 unknown); updated
+  unit tests `models_deferred_operand_reads` and
+  `models_nested_index_side_effects`. Derived counts are unchanged: 251
+  compiler unit tests, 183 UI cases, 59 run cases, 73 oracle cases, 41 trace
+  cases, 229 prove cases, 32 wasm C exports.
+- **Canonical docs:** `docs/design.md` records deferred nested index-step
+  refresh (D247); `docs/forward-design.md` updates Epic 9 current state, S2
+  staging, and recorded gaps; `docs/plan.md` adds the D247 milestone row and
+  range; `docs/handover.md` updates current state, suite version, proof-lite
+  pitfalls, next-slice wording, and counts block; `AGENTS.md` records the
+  invariant/status; `README.md` updates the decision range; counts in
+  `crates/devtool/tests/devtool.rs` stay unchanged.
+- **Verification (measured 2026-12-27):** `cargo fmt --all -- --check`,
+  `git diff --check`, `octo-dev audit`, `octo-dev counts --check`,
+  `octo-dev refresh --check`, `cargo test --workspace`, and
+  `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).

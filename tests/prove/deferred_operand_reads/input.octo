@@ -73,5 +73,32 @@ def nested_target(xs: List[List[Int]], i: Int) -> Int:
     xs[i][idx_mut(i, 0)] = 5
     return 0
 
+def nested_target_literal() -> Int:
+    ensures result == 5
+    xs = [[1, 2], [3, 4]]
+    i = 0
+    xs[i][idx_mut(i, 0)] = 5
+    return xs[1][0]
+
+def nested_target_wrong(xs: List[List[Int]], i: Int) -> Int:
+    requires len(xs) >= 2 and i == 0 and len(xs[0]) >= 1 and len(xs[1]) >= 1
+    ensures xs[0][0] == 5
+    xs[i][idx_mut(i, 0)] = 5
+    return 0
+
+def nested_target_depth3(xs: List[List[List[Int]]], i: Int) -> Int:
+    requires len(xs) >= 2 and i == 0
+    requires len(xs[0]) >= 2 and len(xs[1]) >= 2 and len(xs[1][1]) >= 1
+    ensures xs[1][1][0] == 5
+    xs[i][i][idx_mut(i, 0)] = 5
+    return 0
+
+def nested_compound() -> Int:
+    ensures result == 8
+    xs = [[1, 2], [3, 4]]
+    i = 0
+    xs[i][idx_mut(i, 0)] += 5
+    return xs[1][0]
+
 def main():
     return

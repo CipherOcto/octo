@@ -704,8 +704,11 @@ def main():
   copy-local operands whose lowering read is deferred until after later
   sibling expressions run (binary operands, call/reverse/short-circuit call
   arguments, struct/enum literal fields, index bases, and place-assignment
-  RHS values); nested place steps whose earlier index local is mutated by a
-  later index expression stay out of fragment (D176). A struct/enum literal
+  RHS values); every plain-local nested place-chain index step is refreshed
+  from the post-evaluation environment after later index expressions run, so
+  a later index expression mutating an earlier deferred plain-local index
+  updates the read/write target instead of staying out of fragment (D176,
+  D247). A struct/enum literal
   field expression that evaluates out of fragment while able to mutate caller
   locals through `mut ref` calls invalidates the modeled environment instead
   of retaining stale locals (D177). Contract clauses evaluate in order with
@@ -726,7 +729,8 @@ def main():
   proof-lite builds the full nested place chain with D176 deferred-index rules
   and reads the final place from the post-index environment, so unrelated
   mutations in nested bases verify while a nested earlier plain-local index
-  mutated by a later index stays out of fragment (D181). Constant-index
+  mutated by a later index is refreshed to its post-mutation value (D181,
+  D247). Constant-index
   writes on freshly modeled nested lists (arbitrary fresh-shape lengths that
   are neither parameter nor path identities) record exact element values and
   read them back, while unwritten indices, other symbolic keys, deeper
@@ -807,8 +811,10 @@ def main():
   model both signs of the dividend (D223/D224/D225); D246 extends the shared
   identity and conditional remainder bounds to context-proven nonzero
   unknown-sign divisors while keeping the unknown-sign product tainted so
-  dependent counterexamples stay `unknown`
-  (D223/D224/D225/D244/D246).
+  dependent counterexamples stay `unknown` (D223/D224/D225/D244/D246). Nested
+  place-chain plain-local index steps are refreshed from the post-evaluation
+  environment after later index expression side effects, so mutating an
+  earlier deferred plain-local index updates the final place target (D247).
   Unmapped
   callee-internal leaf values
   in nested struct/list summary templates (such as unmodified sibling fields)
@@ -1052,10 +1058,10 @@ def main():
   symbolic writes/reads onto literal callers or conflicting keys,
   initial-element-dependent writes from unmapped bases, out-of-range literal
   element paths, unmapped string-origin effects, branching/unknown effects
-  beyond the D168 tainted-havoc fallback and D234/D235/D236/D237/D238/D239/D240/D241/D242/D243/D244/D245/D246 parameter-derived
+  beyond the D168 tainted-havoc fallback and D234/D235/D236/D237/D238/D239/D240/D241/D242/D243/D244/D245/D246/D247 parameter-derived
   cases, and unmodeled return shapes or call
   arguments stay out of fragment
-  (D148/D149/D150/D151/D152/D153/D154/D155/D156/D157/D158/D159/D160/D161/D162/D163/D164/D165/D166/D167/D168/D169/D170/D171/D172/D173/D174/D175/D176/D177/D178/D179/D180/D181/D182/D183/D184/D185/D186/D187/D188/D189/D190/D191/D192/D193/D233/D234/D235/D236/D237/D238/D239/D240/D241/D242/D243/D244/D245/D246). Functions with unmodeled return shapes, unmodeled call arguments,
+  (D148/D149/D150/D151/D152/D153/D154/D155/D156/D157/D158/D159/D160/D161/D162/D163/D164/D165/D166/D167/D168/D169/D170/D171/D172/D173/D174/D175/D176/D177/D178/D179/D180/D181/D182/D183/D184/D185/D186/D187/D188/D189/D190/D191/D192/D193/D233/D234/D235/D236/D237/D238/D239/D240/D241/D242/D243/D244/D245/D246/D247). Functions with unmodeled return shapes, unmodeled call arguments,
   recursive/cyclic summary dependencies, and out-of-fragment calls stay out of
   fragment. Loops without invariants, unmodeled calls,
   unknown-sign nonlinear multiplication beyond D200/D222 sign, lower-bound, and canonical monomial identities,

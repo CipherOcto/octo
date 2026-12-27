@@ -85,7 +85,8 @@ identities (D201), nonzero-divisor remainder bounds (D202), unknown-sign
 nonzero-divisor quotient magnitude bounds (D244), DNF cube
 normalization/subsumption for repeated nested symbolic writes (D245),
 unknown-sign nonzero-divisor shared identity and conditional remainder bounds
-(D246), zero-dividend
+(D246), deferred plain-local refresh for nested place-chain index steps
+(D247), zero-dividend
 division/remainder identities (D203), structural tuple types/literals with numeric field places
 (D204), the Octo 🐙 rebrand (`octo` CLI/tooling, `.octo` sources,
 `octo_*` runtime/IR symbols, and `octo.toml` manifests, D205), and
@@ -120,7 +121,8 @@ literal-list symbolic selection (D241), and ragged nested literal-list
 symbolic selection (D242), and payload-free opaque enum conditional
 discriminant relation (D243), and DNF cube normalization/subsumption for
 repeated conditional nested symbolic writes (D245), and unknown-sign
-nonzero-divisor shared identity and conditional remainder bounds (D246).
+nonzero-divisor shared identity and conditional remainder bounds (D246), and
+deferred plain-local nested place-chain index-step refresh (D247).
 
 The canonical pipeline is:
 
@@ -134,7 +136,7 @@ source(s) + imports/prelude (+ extern "C" declarations / export "C" defs)
 typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
 ```
 
-Measured on the current host (2026-12-27, current D246 suite):
+Measured on the current host (2026-12-27, current D247 suite):
 `cargo test --workspace` passes, `cargo fmt --all -- --check` is clean,
 `octo-dev audit`, `counts --check`, and `refresh --check` are clean, and the
 Clang matrix is green on Clang 19.1.7, 20.1.8, and 23.1.9 (see
@@ -535,7 +537,12 @@ are recorded in `docs/benchmarks.md`; matrix details are in
   the exact `q * d + r == x` identity and adds conditional dividend-sign
   bounds and `|r| <= |d| - 1` bounds conditional on the divisor sign, keeping
   the unknown-sign product tainted so dependent failures stay `unknown`; do
-  not model divisors without nonzero evidence. D203
+  not model divisors without nonzero evidence. Nested place-chain
+  plain-local index steps are refreshed from the post-evaluation environment
+  after later index expression side effects, so a later index expression
+  mutating an earlier plain-local index updates the final place target
+  (D247); a refreshed non-Int or negative plain-local index stays out of
+  fragment. D203
   returns exact `0` for `/`/`%` when the context proves both dividend bounds
   (`x <= 0 and x >= 0`) and a nonzero divisor, regardless of divisor sign.
   D223 links variable-divisor quotient and remainder symbols with the exact
@@ -989,7 +996,9 @@ nonzero divisor quotient magnitude bounds (D244); D246 shares
 quotient/remainder symbols with the exact truncating identity and conditional
 dividend/divisor-sign remainder bounds for context-proven nonzero unknown-sign
 divisors while keeping the unknown-sign product tainted so dependent
-counterexamples stay unknown. Do not
+counterexamples stay unknown. Nested place-chain plain-local index steps are
+refreshed from the post-evaluation environment after later index expression
+side effects (D247). Do not
 guess inconsistent effects, drop taint conservatism for arbitrary results, or
 bypass initial-field pairing/static-literal checks for unsupported aggregates.
 - **Imports:** per-file modules with direct `pub` imports (D109; no module
@@ -1229,14 +1238,14 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
 
 ## Immediate next slice
 
-D246 is the latest recorded slice (proof-lite unknown-sign nonzero divisor
-shared identity and conditional remainder bounds); no further implementation
-slice is active. Choose
+D247 is the latest recorded slice (proof-lite deferred plain-local refresh
+for nested place-chain index steps); no further implementation slice is
+active. Choose
 the next slice from the forward roadmap in `docs/plan.md`, using the
 researched staging and acceptance criteria in `docs/forward-design.md` as
 design input (for example remaining proof-lite enum/discriminant or
 interface-backed summaries, CFG dataflow-consumer migration or closures in
-Epic 8, or another gated epic), record a new decision (D247+) covering
+Epic 8, or another gated epic), record a new decision (D248+) covering
 syntax/semantics, tests,
 and measurements before implementation, then update the affected canonical
 documents and run the full gate. Keep deferred

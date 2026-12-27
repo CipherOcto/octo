@@ -6,5 +6,9 @@ cmp_after: ensures `result == true`: proved
 call_deferred: ensures `result == 27`: proved
 pack_deferred: ensures `result == 27`: proved
 assign_place: ensures `result == 2`: proved
-nested_target: ensures `xs[1][0] == 5`: unknown
-summary: 6 proved, 2 failed, 1 unknown
+nested_target: ensures `xs[1][0] == 5`: proved
+nested_target_literal: ensures `result == 5`: proved
+nested_target_wrong: ensures `xs[0][0] == 5`: failed
+nested_target_depth3: ensures `xs[1][1][0] == 5`: proved
+nested_compound: ensures `result == 8`: proved
+summary: 10 proved, 3 failed, 0 unknown

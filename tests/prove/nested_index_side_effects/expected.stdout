@@ -1,5 +1,5 @@
 nested_unrelated: ensures `result == 7`: proved
 nested_unrelated_stale: ensures `result == 1`: failed
-nested_deferred_bad: ensures `result == 7`: unknown
+nested_deferred_bad: ensures `result == 7`: proved
 nested_base_mutation: ensures `result == 7`: proved
-summary: 2 proved, 1 failed, 1 unknown
+summary: 3 proved, 1 failed, 0 unknown

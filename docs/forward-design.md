@@ -968,6 +968,7 @@ writes into literal-backed nested lists with DNF cube normalization and
 subsumption keeping repeated conditional writes within the deterministic cap
 (D226/D227/D228/D229/D230/D231/D232/D241/D242/D243/D245), unknown-sign
 nonzero-divisor shared identity and conditional remainder bounds (D246),
+refreshed deferred plain-local nested place-chain index steps (D247),
 branching pure return-expression case
 summaries (D233), branching `mut ref` effect case summaries (D234), and
 branch-summary path conditions over struct/parameter fields (D235), enum/
@@ -1243,7 +1244,11 @@ is optional and cannot hide diagnostics. Every new fragment rule needs:
   sign; D246 shares quotient/remainder symbols with the exact truncating
   identity and conditional dividend/divisor-sign remainder bounds while
   keeping the unknown-sign product tainted so dependent counterexamples stay
-  unknown; D226 selects scalar `Int`/`Bool` literal-list elements for symbolic
+  unknown; D247 refreshes deferred plain-local nested place-chain index steps
+  from the post-evaluation environment after later index expression side
+  effects, so a later index expression mutating an earlier plain-local index
+  targets the refreshed place instead of staying out of fragment; D226
+  selects scalar `Int`/`Bool` literal-list elements for symbolic
   indices through conditional equality equations and non-trapping bounds, and
   D227 extends exact recursive conditional selection to tuple/struct elements
   built from those scalars, and D228 extends it to known-variant enum/Option/
@@ -1351,7 +1356,10 @@ is optional and cannot hide diagnostics. Every new fragment rule needs:
   instantiation over opaque enum fields. D245 adds DNF cube normalization and
   subsumption pruning for repeated conditional nested symbolic-index writes,
   keeping the cube cap a measure of distinct minimal disjuncts while
-  shape-changing writes and unsupported shapes stay unknown.
+  shape-changing writes and unsupported shapes stay unknown. D247 refreshes
+  deferred plain-local nested place-chain index steps from the
+  post-evaluation environment, matching lowering when a later index
+  expression mutates an earlier plain-local index.
   Remaining
   deeper-place/write precision stays open. Exit: new positive/negative prove
   fixtures, interpreter/native trap parity, no regressions in existing
@@ -1520,7 +1528,10 @@ is optional and cannot hide diagnostics. Every new fragment rule needs:
   D246 shares quotient/remainder symbols with the exact truncating identity
   and conditional dividend/divisor-sign remainder bounds for context-proven
   nonzero unknown-sign divisors while keeping the unknown-sign product
-  tainted so dependent counterexamples stay unknown.
+  tainted so dependent counterexamples stay unknown. D247 refreshes every
+  deferred plain-local nested place-chain index step from the post-evaluation
+  environment, matching lowering's final-address evaluation after later index
+  expressions may mutate earlier plain-local indices.
   Loop-invariant and
   interface-backed/effectful summaries remain open. Exit: summary assumption fixtures,
   cyclic/unknown fallbacks, invariant base/step fixtures, docs updated,

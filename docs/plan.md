@@ -350,8 +350,9 @@ here.
 | Post-M4 | Proof-lite unknown-sign nonzero divisor quotient bounds | D244 |
 | Post-M4 | Proof-lite DNF cube subsumption for repeated nested writes | D245 |
 | Post-M4 | Proof-lite unknown-sign divisor identity and remainder bounds | D246 |
+| Post-M4 | Proof-lite deferred nested place-chain index-step refresh | D247 |
 
-## Future goals — direction and roadmap (D106–D246)
+## Future goals — direction and roadmap (D106–D247)
 
 Current state and D106 guardrails are recorded in `docs/decisions.md` D106;
 the post-M4 direction review is D107; external surveys and LLVM backend
@@ -442,7 +443,9 @@ semantics, tests, and measurements.
      bounds for context-proven nonzero divisors with unknown sign; D246 shares
      quotient/remainder symbols with the exact truncating identity and
      conditional dividend/divisor-sign remainder bounds while keeping the
-     unknown-sign product tainted; D226 models symbolic-index
+     unknown-sign product tainted; D247 refreshes deferred plain-local nested
+     place-chain index steps from the post-evaluation environment after later
+     index expression side effects; D226 models symbolic-index
      reads on small scalar literal-backed lists through conditional element
      equalities and non-trapping bounds; D227 extends exact symbolic selection
      recursively to tuple/struct literal elements; D228 extends it to
@@ -491,6 +494,8 @@ semantics, tests, and measurements.
      and conditional dividend/divisor-sign remainder bounds for context-proven
      nonzero unknown-sign divisors while keeping the unknown-sign product
      tainted;
+     D247 refreshes deferred plain-local nested place-chain index steps from
+     the post-evaluation environment after later index expression side effects;
      interface-driven cross-module linking and
      globs remain
      deferred.

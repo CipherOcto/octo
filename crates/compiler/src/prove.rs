@@ -2216,8 +2216,8 @@ fn eval_expr(
             // expressions first, then the index expression, then reads the
             // base place. If the index expression can mutate locals, build
             // the whole place chain and read it from the post-index
-            // environment; place_chain also rejects nested index locals
-            // mutated by a later index expression.
+            // environment; place_chain refreshes every plain-local index
+            // step mutated by a later index expression (D247).
             if expr_may_mutate_locals(index, &fresh.mut_ref_sites) {
                 let (root, path) = place_chain(expr, env, bounds, fresh, context)?;
                 let base = env.get(&root).cloned()?;
@@ -6482,15 +6482,30 @@ fn place_chain(
     fresh: &mut Fresh,
     context: Option<&BF>,
 ) -> Option<(u32, Vec<PlaceStep>)> {
-    let mut deferred_index_locals = BTreeSet::new();
-    place_chain_inner(
-        expr,
-        env,
-        bounds,
-        fresh,
-        context,
-        &mut deferred_index_locals,
-    )
+    let mut deferred_steps = Vec::new();
+    let (root, mut path) =
+        place_chain_inner(expr, env, bounds, fresh, context, &mut deferred_steps)?;
+    // D176/D247: lowering keeps plain copy-local index operands deferred and
+    // reads them only at final address evaluation, so a later sibling index
+    // expression that mutates such a local changes the target. Refresh each
+    // deferred plain-local step from the post-evaluation environment.
+    for (step, local) in path.iter_mut().zip(deferred_steps) {
+        let Some(local) = local else {
+            continue;
+        };
+        let Some(Sym::Int(value)) = env.get(&local) else {
+            return None;
+        };
+        *step = if let Some(value) = value.constant_value() {
+            if value < 0 {
+                return None;
+            }
+            PlaceStep::Index(usize::try_from(value).ok()?)
+        } else {
+            PlaceStep::SymbolicIndex(value.clone())
+        };
+    }
+    Some((root, path))
 }
 
 fn place_chain_inner(
@@ -6499,14 +6514,15 @@ fn place_chain_inner(
     bounds: &mut Vec<BF>,
     fresh: &mut Fresh,
     context: Option<&BF>,
-    deferred_index_locals: &mut BTreeSet<u32>,
+    deferred_steps: &mut Vec<Option<u32>>,
 ) -> Option<(u32, Vec<PlaceStep>)> {
     match &expr.kind {
         ExprKind::Local(id) => Some((*id as u32, Vec::new())),
         ExprKind::Field { base, field } => {
             let (root, mut path) =
-                place_chain_inner(base, env, bounds, fresh, context, deferred_index_locals)?;
+                place_chain_inner(base, env, bounds, fresh, context, deferred_steps)?;
             path.push(PlaceStep::Field(*field));
+            deferred_steps.push(None);
             Some((root, path))
         }
         ExprKind::Index { base, index } => {
@@ -6514,24 +6530,14 @@ fn place_chain_inner(
                 return None;
             }
             let (root, mut path) =
-                place_chain_inner(base, env, bounds, fresh, context, deferred_index_locals)?;
-            // D176: an earlier plain-local index operand is read at final
-            // place evaluation time, after this index expression runs. If
-            // this expression can mutate such an earlier index local, the
-            // stale captured index would be unsound.
-            let mutated = mutated_locals(index, &fresh.mut_ref_sites);
-            if mutated
-                .iter()
-                .any(|local| deferred_index_locals.contains(local))
-            {
-                return None;
-            }
+                place_chain_inner(base, env, bounds, fresh, context, deferred_steps)?;
             let Sym::Int(value) = eval_expr(index, env, bounds, fresh, context)? else {
                 return None;
             };
-            if let ExprKind::Local(id) = &index.kind {
-                deferred_index_locals.insert(*id as u32);
-            }
+            let deferred = match &index.kind {
+                ExprKind::Local(id) => Some(*id as u32),
+                _ => None,
+            };
             if let Some(value) = value.constant_value() {
                 if value < 0 {
                     return None;
@@ -6540,6 +6546,7 @@ fn place_chain_inner(
             } else {
                 path.push(PlaceStep::SymbolicIndex(value));
             }
+            deferred_steps.push(deferred);
             Some((root, path))
         }
         _ => None,
@@ -12027,7 +12034,11 @@ def main():
         let report = report_for(
             "def bump_zero(k: mut ref Int) -> Int:\n    k = k + 1\n    return 0\n\ndef bump_one(k: mut ref Int) -> Int:\n    k = k + 1\n    return 1\n\ndef nested_unrelated(xs: List[List[Int]], k: Int) -> Int:\n    requires len(xs) >= 1 and len(xs[0]) >= 1 and k == 0\n    ensures result == 7\n    xs[0][0] = 7\n    return xs[0][bump_zero(k)]\n\ndef nested_unrelated_stale(xs: List[List[Int]], k: Int) -> Int:\n    requires len(xs) >= 1 and len(xs[0]) >= 1 and k == 0\n    ensures result == 1\n    xs[0][0] = 7\n    return xs[0][bump_zero(k)]\n\ndef nested_deferred_bad(xs: List[List[Int]], i: Int) -> Int:\n    requires len(xs) >= 2 and len(xs[1]) >= 2 and i == 0\n    ensures result == 7\n    xs[1][1] = 7\n    return xs[i][bump_one(i)]\n\ndef nested_base_mutation(xs: List[List[Int]], k: Int) -> Int:\n    requires len(xs) >= 1 and len(xs[0]) >= 2 and k == 0\n    ensures result == 7\n    xs[0][1] = 7\n    return xs[0][bump_one(k)]\n\ndef main():\n    return\n",
         );
-        for function in ["nested_unrelated", "nested_base_mutation"] {
+        for function in [
+            "nested_unrelated",
+            "nested_deferred_bad",
+            "nested_base_mutation",
+        ] {
             assert_eq!(
                 clause(&report, function).verdict,
                 Verdict::Proved,
@@ -12037,12 +12048,6 @@ def main():
         assert_eq!(
             clause(&report, "nested_unrelated_stale").verdict,
             Verdict::Failed
-        );
-        let unknown = clause(&report, "nested_deferred_bad");
-        assert_eq!(unknown.verdict, Verdict::Unknown);
-        assert_eq!(
-            unknown.provenance.unknown_causes,
-            vec![UnknownCause::OutOfFragment]
         );
     }
 
@@ -12174,7 +12179,7 @@ def main():
     #[test]
     fn models_deferred_operand_reads() {
         let report = report_for(
-            "def bump_idx(ys: mut ref List[Int], k: Int) -> Int:\n    ys[0] = ys[0] + 10\n    return k\n\ndef read_after(xs: List[Int]) -> Int:\n    requires len(xs) >= 1 and xs[0] == 1\n    ensures result == 11\n    return xs[bump_idx(xs, 0)]\n\ndef read_after_wrong(xs: List[Int]) -> Int:\n    requires len(xs) >= 1 and xs[0] == 1\n    ensures result == 1\n    return xs[bump_idx(xs, 0)]\n\ndef bump_int(x: mut ref Int) -> Int:\n    x = x + 10\n    return 1\n\ndef add_after(x: Int) -> Int:\n    requires x == 1\n    ensures result == 12\n    return x + bump_int(x)\n\ndef add_after_wrong(x: Int) -> Int:\n    requires x == 1\n    ensures result == 2\n    return x + bump_int(x)\n\ndef cmp_after(x: Int) -> Bool:\n    requires x == 1\n    ensures result == True\n    return x > bump_int(x)\n\ndef bump_ret(x: mut ref Int) -> Int:\n    x = x + 1\n    return 7\n\ndef pair(a: Int, b: Int) -> Int:\n    return a * 10 + b\n\ndef call_deferred(x: Int) -> Int:\n    requires x == 1\n    ensures result == 27\n    return pair(x, bump_ret(x))\n\nstruct Pack:\n    a: Int\n    b: Int\n\ndef pack_deferred(x: Int) -> Int:\n    requires x == 1\n    ensures result == 27\n    p = Pack(x, bump_ret(x))\n    return p.a * 10 + p.b\n\ndef bump_ret2(x: mut ref Int) -> Int:\n    x = x + 1\n    return 0\n\ndef assign_place(xs: List[Int], x: Int) -> Int:\n    requires len(xs) >= 1 and xs[0] == 0 and x == 1\n    ensures result == 2\n    xs[bump_ret2(x)] = x\n    return xs[0]\n\ndef idx_mut(k: mut ref Int, v: Int) -> Int:\n    k = k + 1\n    return v\n\ndef nested_target(xs: List[List[Int]], i: Int) -> Int:\n    requires len(xs) >= 3 and i == 0 and len(xs[0]) >= 1 and len(xs[1]) >= 1\n    ensures xs[1][0] == 5\n    xs[i][idx_mut(i, 0)] = 5\n    return 0\n\ndef main():\n    return\n",
+            "def bump_idx(ys: mut ref List[Int], k: Int) -> Int:\n    ys[0] = ys[0] + 10\n    return k\n\ndef read_after(xs: List[Int]) -> Int:\n    requires len(xs) >= 1 and xs[0] == 1\n    ensures result == 11\n    return xs[bump_idx(xs, 0)]\n\ndef read_after_wrong(xs: List[Int]) -> Int:\n    requires len(xs) >= 1 and xs[0] == 1\n    ensures result == 1\n    return xs[bump_idx(xs, 0)]\n\ndef bump_int(x: mut ref Int) -> Int:\n    x = x + 10\n    return 1\n\ndef add_after(x: Int) -> Int:\n    requires x == 1\n    ensures result == 12\n    return x + bump_int(x)\n\ndef add_after_wrong(x: Int) -> Int:\n    requires x == 1\n    ensures result == 2\n    return x + bump_int(x)\n\ndef cmp_after(x: Int) -> Bool:\n    requires x == 1\n    ensures result == True\n    return x > bump_int(x)\n\ndef bump_ret(x: mut ref Int) -> Int:\n    x = x + 1\n    return 7\n\ndef pair(a: Int, b: Int) -> Int:\n    return a * 10 + b\n\ndef call_deferred(x: Int) -> Int:\n    requires x == 1\n    ensures result == 27\n    return pair(x, bump_ret(x))\n\nstruct Pack:\n    a: Int\n    b: Int\n\ndef pack_deferred(x: Int) -> Int:\n    requires x == 1\n    ensures result == 27\n    p = Pack(x, bump_ret(x))\n    return p.a * 10 + p.b\n\ndef bump_ret2(x: mut ref Int) -> Int:\n    x = x + 1\n    return 0\n\ndef assign_place(xs: List[Int], x: Int) -> Int:\n    requires len(xs) >= 1 and xs[0] == 0 and x == 1\n    ensures result == 2\n    xs[bump_ret2(x)] = x\n    return xs[0]\n\ndef idx_mut(k: mut ref Int, v: Int) -> Int:\n    k = k + 1\n    return v\n\ndef nested_target(xs: List[List[Int]], i: Int) -> Int:\n    requires len(xs) >= 3 and i == 0 and len(xs[0]) >= 1 and len(xs[1]) >= 1\n    ensures xs[1][0] == 5\n    xs[i][idx_mut(i, 0)] = 5\n    return 0\n\ndef nested_target_literal() -> Int:\n    ensures result == 5\n    xs = [[1, 2], [3, 4]]\n    i = 0\n    xs[i][idx_mut(i, 0)] = 5\n    return xs[1][0]\n\ndef nested_target_wrong(xs: List[List[Int]], i: Int) -> Int:\n    requires len(xs) >= 2 and i == 0 and len(xs[0]) >= 1 and len(xs[1]) >= 1\n    ensures xs[0][0] == 5\n    xs[i][idx_mut(i, 0)] = 5\n    return 0\n\ndef nested_target_depth3(xs: List[List[List[Int]]], i: Int) -> Int:\n    requires len(xs) >= 2 and i == 0\n    requires len(xs[0]) >= 2 and len(xs[1]) >= 2 and len(xs[1][1]) >= 1\n    ensures xs[1][1][0] == 5\n    xs[i][i][idx_mut(i, 0)] = 5\n    return 0\n\ndef nested_compound() -> Int:\n    ensures result == 8\n    xs = [[1, 2], [3, 4]]\n    i = 0\n    xs[i][idx_mut(i, 0)] += 5\n    return xs[1][0]\n\ndef main():\n    return\n",
         );
         for function in [
             "read_after",
@@ -12183,6 +12188,10 @@ def main():
             "call_deferred",
             "pack_deferred",
             "assign_place",
+            "nested_target",
+            "nested_target_literal",
+            "nested_target_depth3",
+            "nested_compound",
         ] {
             assert_eq!(
                 clause(&report, function).verdict,
@@ -12190,17 +12199,13 @@ def main():
                 "{function} should prove"
             );
         }
-        assert_eq!(
-            clause(&report, "add_after_wrong").verdict,
-            Verdict::Failed,
-            "a mutating right operand changes the deferred left operand"
-        );
-        let nested = clause(&report, "nested_target");
-        assert_eq!(nested.verdict, Verdict::Unknown);
-        assert_eq!(
-            nested.provenance.unknown_causes,
-            vec![UnknownCause::OutOfFragment]
-        );
+        for function in ["add_after_wrong", "nested_target_wrong"] {
+            assert_eq!(
+                clause(&report, function).verdict,
+                Verdict::Failed,
+                "{function} should fail"
+            );
+        }
     }
 
     #[test]

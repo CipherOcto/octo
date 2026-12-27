@@ -113,7 +113,8 @@ mapping (D238), and direct enum-parameter payload template/condition mapping
 with unrefined summary guards (D239), and nested enum payload mapping through
 mapped struct/tuple fields and literal list elements (D240), nested enum
 literal-list symbolic selection (D241), and ragged nested literal-list
-symbolic selection (D242).
+symbolic selection (D242), and payload-free opaque enum conditional
+discriminant relation (D243).
 
 The canonical pipeline is:
 
@@ -127,7 +128,7 @@ source(s) + imports/prelude (+ extern "C" declarations / export "C" defs)
 typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
 ```
 
-Measured on the current host (2026-12-27, current D242 suite):
+Measured on the current host (2026-12-27, current D243 suite):
 `cargo test --workspace` passes, `cargo fmt --all -- --check` is clean,
 `octo-dev audit`, `counts --check`, and `refresh --check` are clean, and the
 Clang matrix is green on Clang 19.1.7, 20.1.8, and 23.1.9 (see
@@ -147,12 +148,12 @@ the block by hand. `octo-dev audit` fails when it is stale.
 <!-- octo-dev counts begin -->
 | fact | count |
 |---|---|
-| compiler unit tests | 247 |
+| compiler unit tests | 248 |
 | UI cases | 183 |
 | run cases | 59 |
 | oracle cases | 73 |
 | trace cases | 41 |
-| prove cases | 226 |
+| prove cases | 227 |
 | wasm C exports | 32 |
 <!-- octo-dev counts end -->
 
@@ -618,7 +619,11 @@ are recorded in `docs/benchmarks.md`; matrix details are in
   by building widest-alternative union list results with a fresh length
   variable and conditional length/slot equations; conflicting shapes,
   shape-changing ragged writes, nested-list enum writes, and ragged
-  out-of-bounds writes stay `unknown`.
+  out-of-bounds writes stay `unknown`. D243 allows opaque-enum conditional
+  equality without cached payload entries to relate discriminants while
+  skipping payload transfer, enabling nested selections over payload-free
+  variants and strengthening D233/D234 summary case instantiation; payload
+  access for un-cached variants stays arbitrary/unknown.
   Do not claim a failure from the parameter-list abstraction. D142 models symbolic list-element writes only on a pristine
   parameter-backed list (no constant/other symbolic writes) or as updates to
   the same already-tracked symbolic key, adding the same non-trapping bounds;
@@ -1192,13 +1197,14 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
 
 ## Immediate next slice
 
-D242 is the latest recorded slice (proof-lite ragged nested literal-list
-symbolic reads); no further implementation slice is active. Choose the
-next slice from the forward roadmap in `docs/plan.md`, using the researched
-staging and acceptance criteria in `docs/forward-design.md` as design input
-(for example remaining proof-lite enum/discriminant or interface-backed
-summaries, CFG dataflow-consumer migration or closures in Epic 8, or another
-gated epic), record a new decision (D242+) covering syntax/semantics, tests,
+D243 is the latest recorded slice (proof-lite payload-free opaque enum
+conditional discriminant relation); no further implementation slice is
+active. Choose the next slice from the forward roadmap in `docs/plan.md`,
+using the researched staging and acceptance criteria in
+`docs/forward-design.md` as design input (for example remaining proof-lite
+enum/discriminant or interface-backed summaries, CFG dataflow-consumer
+migration or closures in Epic 8, or another gated epic), record a new
+decision (D243+) covering syntax/semantics, tests,
 and measurements before implementation, then update the affected canonical
 documents and run the full gate. Keep deferred
 lists and per-decision rationale in `docs/plan.md` and `docs/decisions.md`; do

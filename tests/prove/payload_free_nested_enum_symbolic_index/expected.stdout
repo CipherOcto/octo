@@ -1,0 +1,7 @@
+nested_color: ensures `result == 0 or result == 1`: proved
+nested_color_exact: ensures `result == 1`: proved
+nested_empty_slot: ensures `result == 0`: proved
+nested_empty_all: ensures `result == 0`: proved
+nested_empty_slot_wrong: ensures `result == 1`: failed
+nested_color_wrong: ensures `result == 0`: failed
+summary: 4 proved, 2 failed, 0 unknown

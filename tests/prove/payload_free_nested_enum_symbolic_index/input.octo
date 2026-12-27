@@ -1,0 +1,72 @@
+import prelude
+
+enum Wrap:
+    Has(Int)
+    Empty
+
+enum Color:
+    Red
+    Green
+
+def nested_color(i: Int, j: Int) -> Int:
+    requires i >= 0 and i < 2 and j >= 0 and j < 2
+    ensures result == 0 or result == 1
+    xs = [[Color.Red, Color.Green], [Color.Green, Color.Red]]
+    match xs[i][j]:
+        case Color.Red:
+            return 0
+        case Color.Green:
+            return 1
+
+def nested_color_exact(i: Int, j: Int) -> Int:
+    requires i == 0 and j == 1
+    ensures result == 1
+    xs = [[Color.Red, Color.Green], [Color.Green, Color.Red]]
+    match xs[i][j]:
+        case Color.Red:
+            return 0
+        case Color.Green:
+            return 1
+
+def nested_empty_slot(i: Int) -> Int:
+    requires i >= 0 and i < 2
+    ensures result == 0
+    xs = [[Wrap.Empty, Wrap.Has(1)], [Wrap.Empty, Wrap.Has(3)]]
+    match xs[i][0]:
+        case Wrap.Has(v):
+            return v
+        case Wrap.Empty:
+            return 0
+
+def nested_empty_all(i: Int, j: Int) -> Int:
+    requires i >= 0 and i < 2 and j >= 0 and j < 2
+    ensures result == 0
+    xs = [[Wrap.Empty, Wrap.Empty], [Wrap.Empty, Wrap.Empty]]
+    match xs[i][j]:
+        case Wrap.Has(v):
+            return v
+        case Wrap.Empty:
+            return 0
+
+def nested_empty_slot_wrong(i: Int) -> Int:
+    requires i >= 0 and i < 2
+    ensures result == 1
+    xs = [[Wrap.Empty, Wrap.Has(1)], [Wrap.Empty, Wrap.Has(3)]]
+    match xs[i][0]:
+        case Wrap.Has(v):
+            return v
+        case Wrap.Empty:
+            return 0
+
+def nested_color_wrong(i: Int, j: Int) -> Int:
+    requires i == 0 and j == 1
+    ensures result == 0
+    xs = [[Color.Red, Color.Green], [Color.Green, Color.Red]]
+    match xs[i][j]:
+        case Color.Red:
+            return 0
+        case Color.Green:
+            return 1
+
+def main():
+    return

@@ -11323,3 +11323,49 @@ Solution implemented in the driver/compiler:
   `git diff --check`, `octo-dev audit`, `octo-dev counts --check`,
   `octo-dev refresh --check`, `cargo test --workspace`, and
   `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).
+
+## D243 — Proof-lite payload-free opaque enum conditional discriminants — 2026-12-27 — accepted
+
+- **Slice scope:** Epic 9 S2/S4 continuation following D242. Conditional
+  equality between opaque enum symbols (introduced by D241 literal selection
+  and shared with D233/D234 summary case instantiation) no longer fails when
+  the source enum has no cached payload entries; it relates discriminants
+  under the selection/case condition and skips payload transfer. This enables
+  nested literal-list symbolic selection over payload-free variants (for
+  example all-payload-free enums or slots whose alternatives are all `Empty`)
+  and strengthens branching summary effect instantiation over aggregate fields
+  containing opaque payload-free enum fields. Later payload access for
+  un-cached variants remains arbitrary/unknown, so no payload facts are
+  invented. No CLI, report-format, language, runtime, or codegen change.
+- **Semantics and soundness:** when cached source payload entries exist, D241
+  still transfers each entry conditionally to the result payload cache. When
+  the source has no cached payload entries, only `condition => result_disc ==
+  source_disc` is recorded; matching the result later on a payload variant
+  allocates an arbitrary fresh payload as before, which is conservative. The
+  discriminant relation is sound for every opaque source regardless of how its
+  variant was constrained.
+- **Implementation:** `crates/compiler/src/prove.rs` changes the empty
+  payload-key path in `conditional_symbol_equal` from `None` to `Some(())`.
+- **Tests:** new compiler unit test
+  `models_payload_free_nested_enum_symbolic_index_reads`; new prove fixture
+  `payload_free_nested_enum_symbolic_index` (4 proved, 2 failed) covering
+  payload-free nested enum matches, exact selection, Empty-only slots, and
+  wrong postconditions. Updated stronger expectations in prove fixture
+  `call_summary_mut_ref_enum_unknown` (`after_branching_unknown` now failed
+  because the modeled branch effect returns an arbitrary negative `Some`
+  payload) and its unit test
+  (`after_branching_unknown` now `Failed` under the linear solver).
+  Derived counts: 248 compiler unit tests, 183 UI cases, 59 run cases, 73
+  oracle cases, 41 trace cases, 227 prove cases, 32 wasm C exports.
+- **Canonical docs:** `docs/design.md` records payload-free opaque enum
+  conditional discriminants for D226-D232/D242/D243; `docs/forward-design.md`
+  updates Epic 9 current state, S2 staging, and recorded gaps;
+  `docs/plan.md` adds the D243 milestone row and range; `docs/handover.md`
+  updates current state, suite version, proof-lite pitfalls, next-slice
+  wording, and counts block; `AGENTS.md` records the invariant/status;
+  `README.md` updates the decision range; `crates/devtool/tests/devtool.rs`
+  updates count expectations.
+- **Verification (measured 2026-12-27):** `cargo fmt --all -- --check`,
+  `git diff --check`, `octo-dev audit`, `octo-dev counts --check`,
+  `octo-dev refresh --check`, `cargo test --workspace`, and
+  `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).

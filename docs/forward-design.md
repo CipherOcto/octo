@@ -965,7 +965,7 @@ known-variant enum lists, known-origin string lists, recursively uniform and
 ragged literal-backed nested lists including nested enum elements, direct
 symbolic-index writes into literal-backed lists, and nested symbolic-index
 writes into literal-backed nested lists
-(D226/D227/D228/D229/D230/D231/D232/D241/D242), branching pure return-expression case
+(D226/D227/D228/D229/D230/D231/D232/D241/D242/D243), branching pure return-expression case
 summaries (D233), branching `mut ref` effect case summaries (D234), and
 branch-summary path conditions over struct/parameter fields (D235), enum/
 Option/Result discriminant condition mapping with exhaustive case disjunctions
@@ -974,7 +974,9 @@ struct-field/list-element string-condition predicate mapping (D238), and
 direct enum-parameter payload template/condition mapping with unrefined
 summary guards (D239), nested enum payload mapping through struct/tuple
 fields and literal list elements (D240), ragged nested literal-list
-symbolic-index selection (D242), intra-program proved value-call
+symbolic-index selection (D242), payload-free opaque enum conditional
+discriminant relation across selection and summary case instantiation (D243),
+intra-program proved value-call
 summaries (D143), immutable-ref/return-`None`/statement-call summaries
 (D144), deterministic repeated-match enum payload reuse keyed by
 discriminant/variant/field (D145), call-site `requires` assumptions with
@@ -1018,7 +1020,8 @@ predicate instantiation (D237), struct-field/list-element string-condition
 predicate mapping (D238), direct enum-parameter payload template/condition
 mapping (D239), nested enum payload mapping through mapped enum paths (D240),
 nested enum literal-list symbolic-index selection (D241), ragged nested
-literal-list symbolic-index selection (D242), and a conservative tainted-havoc
+literal-list symbolic-index selection (D242), payload-free opaque enum
+discriminant-only conditional equality (D243), and a conservative tainted-havoc
 fallback for unknown or uninstantiable `mut ref` effects that proves clauses
 independent of the mutated value while dependent clauses stay `unknown`
 (D168), and path-backed havocked list identities preserving constant-index
@@ -1249,7 +1252,9 @@ is optional and cannot hide diagnostics. Every new fragment rule needs:
   fragment; D241 extends nested literal selection to nested enum elements
   through conditional discriminant and cached payload transfer, D242 allows
   ragged nested-list lengths through widest-alternative union results with
-  conditional length and slot equations, and D231 models direct
+  conditional length and slot equations, D243 relates discriminants for opaque
+  enums with no cached payload entries while leaving later payload access
+  arbitrary/unknown, and D231 models direct
   symbolic-index writes into literal-backed lists by rebuilding every fixed
   slot as a fresh symbol with conditional
   `index == k => slot' == value` / `index != k => slot' == old slot` facts after
@@ -1274,10 +1279,11 @@ is optional and cannot hide diagnostics. Every new fragment rule needs:
   reads on small literal-backed lists exactly through conditional element and
   leaf-field equalities for scalar, string, tuple/struct, and known-variant
   enum shapes and recursively uniform or ragged nested literal-list shapes
-  including nested enum elements (D241/D242), while conflicting list shapes,
-  ragged shape-changing writes, nested-list enum writes, larger lists, and
-  opaque cross-literal string content stay out of fragment
-  (D226/D227/D228/D229/D230/D241/D242), and D231 models direct symbolic-index writes into
+  including nested enum elements and payload-free opaque variants (D241/D242/
+  D243), while conflicting list shapes, ragged shape-changing writes,
+  nested-list enum writes, larger lists, and opaque cross-literal string
+  content stay out of fragment
+  (D226/D227/D228/D229/D230/D241/D242/D243), and D231 models direct symbolic-index writes into
   literal-backed lists through conditional old/new slot equations, so constant
   and symbolic reads observe updated values and multiple writes compose under
   context disjointness; D232 extends that to nested literal-list paths by
@@ -1322,7 +1328,11 @@ is optional and cannot hide diagnostics. Every new fragment rule needs:
   keeping symbolic-index list matches `unknown`. D242 adds ragged nested
   literal-list symbolic-index reads through widest-alternative union results
   with conditional length and slot equations while conflicting shapes and
-  shape-changing ragged writes stay `unknown`.
+  shape-changing ragged writes stay `unknown`. D243 allows opaque-enum
+  conditional equality without cached payload entries so discriminant facts
+  still transfer while payload access stays conservative, enabling
+  payload-free nested selections and strengthening D233/D234 summary case
+  instantiation over opaque enum fields.
   Remaining
   deeper-place/write precision stays open. Exit: new positive/negative prove
   fixtures, interpreter/native trap parity, no regressions in existing

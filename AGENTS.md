@@ -608,8 +608,10 @@ the handover counts block.
   cross-literal content equality `unknown`. Recursively uniform literal-backed
   nested lists use fixed-slot conditional element equations (D230), ragged
   nested lists use widest-alternative union results with conditional length and
-  slot equations (D242), and nested enum elements use conditional discriminant
-  and payload transfer (D241), and direct symbolic-index writes into
+  slot equations (D242), nested enum elements use conditional discriminant
+  and payload transfer (D241), payload-free opaque enum variants relate
+  discriminants under selection conditions while payload access stays
+  arbitrary/unknown (D243), and direct symbolic-index writes into
   literal-backed lists, including nested place paths, use conditional old/new
   slot equations (D231/D232), leaving conflicting or shape-incompatible nested
   shapes, shape-changing ragged writes, nested-list enum writes, DNF-budget
@@ -745,7 +747,7 @@ the handover counts block.
   only after the language stabilizes.
 - **Generics, meta-programming, and acceleration status (D106, D107, D108,
   D109, D110, D111, D112, D113, D122, D123, D126, D127, D128, D129, D130,
-  D131, D132, D133, D134, D135, D136, D137, D138, D139, D140, D141, D142, D143, D144, D145, D146, D147, D148, D149, D150, D151, D152, D153, D154, D155, D156, D157, D158, D159, D160, D161, D162, D163, D164, D165, D166, D167, D168, D169, D170, D171, D172, D173, D174, D175, D176, D177, D178, D179, D180, D181, D182, D183, D184, D185, D186, D187, D188, D189, D190, D191, D192, D193, D194, D195, D196, D197, D198, D199, D200, D201, D202, D203, D204, D205, D206, D207, D208, D209, D210, D211, D212, D213, D214, D215, D216, D217, D218, D219, D220, D221, D222, D223, D224, D225, D226, D227, D228, D229, D230, D231, D232, D233, D234, D235, D236, D237, D238, D239, D240, D241, D242):** built-in
+  D131, D132, D133, D134, D135, D136, D137, D138, D139, D140, D141, D142, D143, D144, D145, D146, D147, D148, D149, D150, D151, D152, D153, D154, D155, D156, D157, D158, D159, D160, D161, D162, D163, D164, D165, D166, D167, D168, D169, D170, D171, D172, D173, D174, D175, D176, D177, D178, D179, D180, D181, D182, D183, D184, D185, D186, D187, D188, D189, D190, D191, D192, D193, D194, D195, D196, D197, D198, D199, D200, D201, D202, D203, D204, D205, D206, D207, D208, D209, D210, D211, D212, D213, D214, D215, D216, D217, D218, D219, D220, D221, D222, D223, D224, D225, D226, D227, D228, D229, D230, D231, D232, D233, D234, D235, D236, D237, D238, D239, D240, D241, D242, D243):** built-in
   `List[T]`/`Option[T]`/`Result[T, E]` generics, top-level generic functions
   and methods with monomorphization (D111/D122), explicit call-site type
   arguments (D123), user-declared generic structs/enums with concrete
@@ -757,9 +759,10 @@ the handover counts block.
   constant path refinement (D140), proof-lite bounded symbolic list-index
   reads (D141), proof-lite exact symbolic list-element writes (D142),
   literal-backed scalar, structural, enum, string, and nested-list symbolic
-  list reads (including ragged nested lists, D242) and direct/nested
-  symbolic-index list writes (D226/D227/D228/D229/D230/D231/D232), branching
-  pure return-expression case summaries (D233),
+  list reads (including ragged nested lists D242 and payload-free opaque
+  enum variants D243) and direct/nested symbolic-index list writes
+  (D226/D227/D228/D229/D230/D231/D232), branching pure return-expression case
+  summaries (D233),
   branching `mut ref` effect case summaries (D234), branch-summary condition
   struct/literal path resolution (D235), enum discriminant condition mapping
   with exhaustive case disjunctions (D236), string-equality branch predicate
@@ -767,7 +770,8 @@ the handover counts block.
   mapping (D238), direct enum-parameter payload template/condition mapping
   with unrefined summary guards (D239), nested enum payload mapping through
   mapped enum paths (D240), nested enum literal-list symbolic selection
-  (D241), ragged nested literal-list symbolic selection (D242), and
+  (D241), ragged nested literal-list symbolic selection (D242), payload-free
+  opaque enum conditional discriminant relation (D243), and
   proof-lite proved value-call summaries (D143), immutable-ref/statement-
   call summaries (D144), repeated-match enum payload preservation (D145), and
   call-site precondition assumptions with requires-only summary coverage
@@ -794,7 +798,8 @@ the handover counts block.
   template/condition mapping with unrefined summary guards (D239), nested
   enum payload mapping through mapped enum paths (D240), nested enum
   literal-list symbolic selection (D241), ragged nested literal-list symbolic
-  selection (D242),
+  selection (D242), payload-free opaque enum conditional discriminant relation
+  across selection and summary case instantiation (D243),
   tainted-havoc fallback for unknown
   `mut ref` effects (D168), path-backed havoc lists with tainted element reads
   (D169), reverse operator call summaries (D170), short-circuit operator call

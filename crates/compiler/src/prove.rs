@@ -5489,7 +5489,12 @@ fn conditional_symbol_equal(
                 })
                 .collect::<Option<Vec<_>>>()?;
             if payload_keys.is_empty() {
-                return None;
+                // D243: an opaque source with no cached payload entries (for
+                // example a selection slot restricted to payload-free variants
+                // like `Empty`) still relates discriminants under the
+                // selection condition; any later payload access stays
+                // arbitrary/unknown rather than making selection fail.
+                return Some(());
             }
             for (var, variant, field_index) in payload_keys {
                 let item_key = (Lin::var(var), variant, field_index);
@@ -13446,6 +13451,32 @@ def main():
     }
 
     #[test]
+    fn models_payload_free_nested_enum_symbolic_index_reads() {
+        let report = report_for(
+            "import prelude\n\nenum Wrap:\n    Has(Int)\n    Empty\n\nenum Color:\n    Red\n    Green\n\ndef nested_color(i: Int, j: Int) -> Int:\n    requires i >= 0 and i < 2 and j >= 0 and j < 2\n    ensures result == 0 or result == 1\n    xs = [[Color.Red, Color.Green], [Color.Green, Color.Red]]\n    match xs[i][j]:\n        case Color.Red:\n            return 0\n        case Color.Green:\n            return 1\n\ndef nested_color_exact(i: Int, j: Int) -> Int:\n    requires i == 0 and j == 1\n    ensures result == 1\n    xs = [[Color.Red, Color.Green], [Color.Green, Color.Red]]\n    match xs[i][j]:\n        case Color.Red:\n            return 0\n        case Color.Green:\n            return 1\n\ndef nested_empty_slot(i: Int) -> Int:\n    requires i >= 0 and i < 2\n    ensures result == 0\n    xs = [[Wrap.Empty, Wrap.Has(1)], [Wrap.Empty, Wrap.Has(3)]]\n    match xs[i][0]:\n        case Wrap.Has(v):\n            return v\n        case Wrap.Empty:\n            return 0\n\ndef nested_empty_all(i: Int, j: Int) -> Int:\n    requires i >= 0 and i < 2 and j >= 0 and j < 2\n    ensures result == 0\n    xs = [[Wrap.Empty, Wrap.Empty], [Wrap.Empty, Wrap.Empty]]\n    match xs[i][j]:\n        case Wrap.Has(v):\n            return v\n        case Wrap.Empty:\n            return 0\n\ndef nested_empty_slot_wrong(i: Int) -> Int:\n    requires i >= 0 and i < 2\n    ensures result == 1\n    xs = [[Wrap.Empty, Wrap.Has(1)], [Wrap.Empty, Wrap.Has(3)]]\n    match xs[i][0]:\n        case Wrap.Has(v):\n            return v\n        case Wrap.Empty:\n            return 0\n\ndef nested_color_wrong(i: Int, j: Int) -> Int:\n    requires i == 0 and j == 1\n    ensures result == 0\n    xs = [[Color.Red, Color.Green], [Color.Green, Color.Red]]\n    match xs[i][j]:\n        case Color.Red:\n            return 0\n        case Color.Green:\n            return 1\n\ndef main():\n    return\n",
+        );
+        for function in [
+            "nested_color",
+            "nested_color_exact",
+            "nested_empty_slot",
+            "nested_empty_all",
+        ] {
+            assert_eq!(
+                clause(&report, function).verdict,
+                Verdict::Proved,
+                "{function} should prove"
+            );
+        }
+        for function in ["nested_empty_slot_wrong", "nested_color_wrong"] {
+            assert_eq!(
+                clause(&report, function).verdict,
+                Verdict::Failed,
+                "{function} should fail"
+            );
+        }
+    }
+
+    #[test]
     fn models_reverse_operator_calls_through_summaries() {
         let report = report_for(
             "struct Wrap:\n    v: Int\n\ndef Wrap.op_radd(self: Wrap, left: Int) -> Int:\n    return self.v + left\n\ndef Wrap.op_rmul(self: Wrap, left: Int) -> Int:\n    if left > 0:\n        return self.v * left\n    return 0\n\ndef add_reverse(w: Wrap) -> Int:\n    ensures result == w.v + 1\n    return 1 + w\n\ndef literal_reverse() -> Int:\n    ensures result == 2\n    return 1 + Wrap(1)\n\ndef wrong_reverse(w: Wrap) -> Int:\n    ensures result == w.v + 2\n    return 1 + w\n\ndef branching_reverse(w: Wrap) -> Int:\n    ensures result >= 0\n    return 2 * w\n\ndef main():\n    return\n",
@@ -13562,10 +13593,10 @@ def main():
             );
         }
         let clause = clause(&report, "after_branching_unknown");
-        assert_eq!(clause.verdict, Verdict::Unknown);
+        assert_eq!(clause.verdict, Verdict::Failed);
         assert_eq!(
-            clause.provenance.unknown_causes,
-            vec![UnknownCause::OutOfFragment]
+            clause.provenance.rules,
+            vec![ProofRule::LinearIntBoolSolver]
         );
     }
 

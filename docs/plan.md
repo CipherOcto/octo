@@ -346,8 +346,9 @@ here.
 | Post-M4 | Proof-lite nested enum payload branch conditions | D240 |
 | Post-M4 | Proof-lite nested enum literal-list symbolic reads | D241 |
 | Post-M4 | Proof-lite ragged nested literal-list symbolic reads | D242 |
+| Post-M4 | Proof-lite payload-free opaque enum conditional discriminants | D243 |
 
-## Future goals — direction and roadmap (D106–D242)
+## Future goals — direction and roadmap (D106–D243)
 
 Current state and D106 guardrails are recorded in `docs/decisions.md` D106;
 the post-M4 direction review is D107; external surveys and LLVM backend
@@ -474,6 +475,8 @@ semantics, tests, and measurements.
      nested-list symbolic reads via conditional discriminant/payload transfer;
      D242 supports ragged nested literal-list symbolic reads through
      widest-alternative union results and conditional length/slot equations;
+     D243 relates payload-free opaque enum discriminants under selection and
+     summary-case conditions while leaving un-cached payload access unknown;
      interface-driven cross-module linking and
      globs remain
      deferred.

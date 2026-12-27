@@ -1,0 +1,8 @@
+lit_str_same: ensures `result == true`: proved
+lit_str_concat: ensures `result == true`: proved
+lit_str_len_range: ensures `result >= 1 and result <= 2`: proved
+lit_str_branch: ensures `result == true`: proved
+lit_str_param: ensures `result == true`: proved
+lit_str_wrong: ensures `result == 3`: failed
+lit_str_mixed_eq: ensures `result == true`: unknown
+summary: 5 proved, 1 failed, 1 unknown

@@ -100,7 +100,8 @@ nonlinear monomial identities in proof-lite (D222), and exact variable-divisor
 quotient/remainder relations (D223), and unknown-dividend-sign relation
 extensions (D224), and conditional remainder bounds for unknown-sign dividends
 (D225), and literal-backed symbolic list reads (D226), and structural literal-backed
-symbolic list reads (D227), and enum literal symbolic list reads (D228).
+symbolic list reads (D227), and enum literal symbolic list reads (D228), and
+string literal symbolic list reads (D229).
 
 The canonical pipeline is:
 
@@ -114,7 +115,7 @@ source(s) + imports/prelude (+ extern "C" declarations / export "C" defs)
 typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
 ```
 
-Measured on the current host (2026-12-27, current D228 suite):
+Measured on the current host (2026-12-27, current D229 suite):
 `cargo test --workspace` passes, `cargo fmt --all -- --check` is clean,
 `octo-dev audit`, `counts --check`, and `refresh --check` are clean, and the
 Clang matrix is green on Clang 19.1.7, 20.1.8, and 23.1.9 (see
@@ -134,12 +135,12 @@ the block by hand. `octo-dev audit` fails when it is stale.
 <!-- octo-dev counts begin -->
 | fact | count |
 |---|---|
-| compiler unit tests | 232 |
+| compiler unit tests | 233 |
 | UI cases | 183 |
 | run cases | 59 |
 | oracle cases | 73 |
 | trace cases | 41 |
-| prove cases | 212 |
+| prove cases | 213 |
 | wasm C exports | 32 |
 <!-- octo-dev counts end -->
 
@@ -533,7 +534,13 @@ are recorded in `docs/benchmarks.md`; matrix details are in
   those scalars, connecting result leaves to each item's leaves. D228 extends
   exact selection to known-variant enum/Option/Result literal elements through
   conditional discriminant and cached payload facts, including nested enum
-  payloads. Larger lists and string/list elements stay out of fragment.
+  payloads. D229 extends exact selection to string elements with known literal
+  content or structural origin: homogeneous literal strings select one shared
+  exact content and length, while mixed or parameter-backed strings add
+  conditional length equality and string-origin equality implications, so
+  branch-matched content, lengths, and concatenations prove while opaque
+  cross-literal content equality stays `unknown` (OpaqueStringContent).
+  Larger lists and nested-list elements stay out of fragment.
   Symbolic list writes/places remain out of fragment; do not claim a failure
   from the parameter-list abstraction. D142 models symbolic list-element writes only on a pristine
   parameter-backed list (no constant/other symbolic writes) or as updates to
@@ -1106,13 +1113,13 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
 
 ## Immediate next slice
 
-D228 is the latest recorded slice (proof-lite literal-backed enum symbolic
+D229 is the latest recorded slice (proof-lite literal-backed string symbolic
 list reads); no further implementation slice is active. Choose the
 next slice from the forward roadmap in `docs/plan.md`, using the researched
 staging and acceptance criteria in `docs/forward-design.md` as design input
 (for example remaining proof-lite enum/discriminant or interface-backed
 summaries, CFG dataflow-consumer migration or closures in Epic 8, or another
-gated epic), record a new decision (D229+) covering syntax/semantics, tests,
+gated epic), record a new decision (D230+) covering syntax/semantics, tests,
 and measurements before implementation, then update the affected canonical
 documents and run the full gate. Keep deferred
 lists and per-decision rationale in `docs/plan.md` and `docs/decisions.md`; do

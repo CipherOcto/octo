@@ -332,8 +332,9 @@ here.
 | Post-M4 | Proof-lite literal-backed symbolic list reads | D226 |
 | Post-M4 | Proof-lite literal-backed structural symbolic list reads | D227 |
 | Post-M4 | Proof-lite literal-backed enum symbolic list reads | D228 |
+| Post-M4 | Proof-lite literal-backed string symbolic list reads | D229 |
 
-## Future goals — direction and roadmap (D106–D228)
+## Future goals — direction and roadmap (D106–D229)
 
 Current state and D106 guardrails are recorded in `docs/decisions.md` D106;
 the post-M4 direction review is D107; external surveys and LLVM backend
@@ -425,7 +426,10 @@ semantics, tests, and measurements.
      equalities and non-trapping bounds; D227 extends exact symbolic selection
      recursively to tuple/struct literal elements; D228 extends it to
      known-variant enum/Option/Result elements with conditional discriminant
-     and payload facts; interface-driven cross-module linking and globs remain
+     and payload facts; D229 extends it to known-content/origin string
+     elements with shared literal content for homogeneous lists and conditional
+     length/equality implications otherwise, leaving opaque cross-literal
+     content unknown; interface-driven cross-module linking and globs remain
      deferred.
 3. **User-defined generics and monomorphization (D106; first slice
    implemented in D111; generic methods/associated functions in D122;

@@ -4413,10 +4413,11 @@ fn fresh_shape_list(len: &Lin) -> bool {
 const LITERAL_SYMBOLIC_READ_MAX: usize = 64;
 
 /// Exact symbolic-index read on a modeled literal-backed list (D226). The
-/// non-trapping index bounds are added, then scalar `Int`/`Bool` elements are
-/// related to a fresh result symbol by conditional equalities
-/// `index == k => result == item[k]`, which keeps the model exact for any
-/// in-range symbolic index without asserting a single chosen element.
+/// non-trapping index bounds are added, then `Int`/`Bool`/string/structural/
+/// enum elements are related to a fresh result symbol (or one shared literal
+/// string content) by conditional equalities `index == k => result == item[k]`,
+/// which keeps the model exact for any in-range symbolic index without
+/// asserting a single chosen element.
 fn literal_symbolic_element(
     items: &[Option<Sym>],
     list: &ListVal,
@@ -4432,7 +4433,15 @@ fn literal_symbolic_element(
     if !literal_selectable(first) {
         return None;
     }
-    let result = fresh.fresh_like(first);
+    let result = if let Some(text) = homogeneous_literal_string(items) {
+        Sym::Str(StrVal {
+            len: Lin::constant(text.len() as i128),
+            content: Some(text),
+            origin: None,
+        })
+    } else {
+        fresh.fresh_like(first)
+    };
     for (position, item) in items.iter().enumerate() {
         let item = item.as_ref()?;
         if !literal_selectable(item) {
@@ -4444,12 +4453,14 @@ fn literal_symbolic_element(
     Some(result)
 }
 
-/// Scalar and structural element shapes currently selected exactly for
-/// symbolic-index reads on literal-backed lists (D226/D227/D228). Enums must
-/// be known-variant literals whose payloads are themselves selectable.
+/// Scalar, string, and structural element shapes currently selected exactly
+/// for symbolic-index reads on literal-backed lists (D226/D227/D228/D229).
+/// Strings require known literal content or a structural origin, and enums
+/// must be known-variant literals whose payloads are themselves selectable.
 fn literal_selectable(sym: &Sym) -> bool {
     match sym {
         Sym::Int(_) | Sym::Bool(_) => true,
+        Sym::Str(value) => value.content.is_some() || value.origin.is_some(),
         Sym::Struct(value) => value
             .fields
             .iter()
@@ -4463,6 +4474,24 @@ fn literal_selectable(sym: &Sym) -> bool {
         }
         _ => false,
     }
+}
+
+/// If every literal item is a string with the same known literal content,
+/// return that shared content so selection can model it exactly (D229).
+fn homogeneous_literal_string(items: &[Option<Sym>]) -> Option<String> {
+    let mut chosen: Option<String> = None;
+    for item in items {
+        let Sym::Str(value) = item.as_ref()? else {
+            return None;
+        };
+        let text = value.content.as_ref()?;
+        match &chosen {
+            None => chosen = Some(text.clone()),
+            Some(previous) if previous == text => {}
+            _ => return None,
+        }
+    }
+    chosen
 }
 
 /// Assert `condition => result == item` for modeled scalar, structural, and
@@ -4502,6 +4531,18 @@ fn conditional_symbol_equal(
                     (None, None) => {}
                     _ => return None,
                 }
+            }
+            Some(())
+        }
+        (Sym::Str(rs), Sym::Str(is)) => {
+            let result_origin = str_origin(rs)?;
+            let item_origin = str_origin(is)?;
+            let len_equal = lin_equality_bf(&rs.len, &is.len)?;
+            bounds.push(bf_or(vec![bf_not(condition.clone()), len_equal]));
+            match fresh.str_equality_predicate(&result_origin, &item_origin) {
+                BF::Const(true) => {}
+                BF::Const(false) => bounds.push(bf_not(condition.clone())),
+                predicate => bounds.push(bf_or(vec![bf_not(condition.clone()), predicate])),
             }
             Some(())
         }
@@ -9471,14 +9512,14 @@ mod tests {
         assert_eq!(unknown.verdict, Verdict::Unknown);
         assert_eq!(
             unknown.provenance.unknown_causes,
-            vec![UnknownCause::OutOfFragment]
+            vec![UnknownCause::OpaqueStringContent]
         );
     }
 
     #[test]
     fn models_symbolic_index_reads_on_structural_literal_lists() {
         let report = report_for(
-            "struct Point:\n    x: Int\n    y: Int\n\nstruct Named:\n    text: Str\n\ndef lit_struct_field(i: Int) -> Int:\n    requires i >= 0 and i < 2\n    ensures result >= 1 and result <= 4\n    xs = [Point(1, 2), Point(3, 4)]\n    return xs[i].x\n\ndef lit_struct_sum_range(i: Int) -> Int:\n    requires i >= 0 and i < 2\n    ensures result >= 3 and result <= 7\n    xs = [Point(1, 2), Point(3, 4)]\n    return xs[i].x + xs[i].y\n\ndef lit_tuple(i: Int) -> Int:\n    requires i >= 0 and i < 2\n    ensures result >= 1 and result <= 3\n    xs = [(1, 2), (3, 4)]\n    return xs[i].0\n\ndef lit_nested_tuple(i: Int) -> Int:\n    requires i >= 0 and i < 2\n    ensures result >= 2 and result <= 6\n    xs = [(1, (2, 3)), (4, (5, 6))]\n    return xs[i].1.0\n\ndef lit_struct_same(i: Int) -> Bool:\n    requires i >= 0 and i < 2\n    ensures result == True\n    xs = [Point(1, 2), Point(3, 4)]\n    p = xs[i]\n    return p.x == xs[i].x\n\ndef lit_struct_wrong(i: Int) -> Int:\n    requires i >= 0 and i < 2\n    ensures result == 3\n    xs = [Point(1, 2), Point(3, 4)]\n    return xs[i].x + xs[i].y\n\ndef lit_named_unknown(i: Int) -> Bool:\n    requires i >= 0 and i < 2\n    ensures result == True\n    xs = [Named(\"a\"), Named(\"b\")]\n    return len(xs[i].text) == 1\n\ndef main():\n    return\n",
+            "struct Point:\n    x: Int\n    y: Int\n\nstruct Named:\n    text: Str\n\ndef lit_struct_field(i: Int) -> Int:\n    requires i >= 0 and i < 2\n    ensures result >= 1 and result <= 4\n    xs = [Point(1, 2), Point(3, 4)]\n    return xs[i].x\n\ndef lit_struct_sum_range(i: Int) -> Int:\n    requires i >= 0 and i < 2\n    ensures result >= 3 and result <= 7\n    xs = [Point(1, 2), Point(3, 4)]\n    return xs[i].x + xs[i].y\n\ndef lit_tuple(i: Int) -> Int:\n    requires i >= 0 and i < 2\n    ensures result >= 1 and result <= 3\n    xs = [(1, 2), (3, 4)]\n    return xs[i].0\n\ndef lit_nested_tuple(i: Int) -> Int:\n    requires i >= 0 and i < 2\n    ensures result >= 2 and result <= 6\n    xs = [(1, (2, 3)), (4, (5, 6))]\n    return xs[i].1.0\n\ndef lit_struct_same(i: Int) -> Bool:\n    requires i >= 0 and i < 2\n    ensures result == True\n    xs = [Point(1, 2), Point(3, 4)]\n    p = xs[i]\n    return p.x == xs[i].x\n\ndef lit_struct_wrong(i: Int) -> Int:\n    requires i >= 0 and i < 2\n    ensures result == 3\n    xs = [Point(1, 2), Point(3, 4)]\n    return xs[i].x + xs[i].y\n\ndef lit_named_len(i: Int) -> Bool:\n    requires i >= 0 and i < 2\n    ensures result == True\n    xs = [Named(\"a\"), Named(\"b\")]\n    return len(xs[i].text) == 1\n\ndef lit_named_mixed_eq(i: Int) -> Bool:\n    requires i >= 0 and i < 2\n    ensures result == True\n    xs = [Named(\"a\"), Named(\"b\")]\n    return xs[i].text == \"a\"\n\ndef main():\n    return\n",
         );
         for function in [
             "lit_struct_field",
@@ -9486,6 +9527,7 @@ mod tests {
             "lit_tuple",
             "lit_nested_tuple",
             "lit_struct_same",
+            "lit_named_len",
         ] {
             assert_eq!(
                 clause(&report, function).verdict,
@@ -9494,24 +9536,25 @@ mod tests {
             );
         }
         assert_eq!(clause(&report, "lit_struct_wrong").verdict, Verdict::Failed);
-        let unknown = clause(&report, "lit_named_unknown");
+        let unknown = clause(&report, "lit_named_mixed_eq");
         assert_eq!(unknown.verdict, Verdict::Unknown);
         assert_eq!(
             unknown.provenance.unknown_causes,
-            vec![UnknownCause::OutOfFragment]
+            vec![UnknownCause::OpaqueStringContent]
         );
     }
 
     #[test]
     fn models_symbolic_index_reads_on_enum_literal_lists() {
         let report = report_for(
-            "enum Wrap:\n    Has(Int)\n    Empty\n\ndef lit_option_same(i: Int) -> Int:\n    requires i >= 0 and i < 2\n    ensures result == 1\n    xs = [Some(1), Some(1)]\n    match xs[i]:\n        case Some(v):\n            return v\n        case None:\n            return 0\n\ndef lit_option_mixed(i: Int) -> Int:\n    requires i >= 0 and i < 2\n    ensures result >= 0 and result <= 2\n    xs = [Some(2), None]\n    match xs[i]:\n        case Some(v):\n            return v\n        case None:\n            return 0\n\ndef lit_wrap_mixed(i: Int) -> Int:\n    requires i >= 0 and i < 2\n    ensures result >= 10 and result <= 20\n    xs = [Wrap.Has(10), Wrap.Has(20)]\n    match xs[i]:\n        case Wrap.Has(v):\n            return v\n        case Wrap.Empty:\n            return 10\n\ndef lit_nested_option(i: Int) -> Int:\n    requires i >= 0 and i < 2\n    ensures result == 7\n    xs = [Some(Some(7)), Some(Some(7))]\n    match xs[i]:\n        case Some(inner):\n            match inner:\n                case Some(v):\n                    return v\n                case None:\n                    return 0\n        case None:\n            return 0\n\ndef lit_wrap_wrong(i: Int) -> Int:\n    requires i >= 0 and i < 2\n    ensures result >= 1\n    xs = [Wrap.Has(2), Wrap.Empty]\n    match xs[i]:\n        case Wrap.Has(v):\n            return v\n        case Wrap.Empty:\n            return 0\n\ndef lit_option_str_unknown(i: Int) -> Bool:\n    requires i >= 0 and i < 2\n    ensures result == True\n    xs = [Some(\"a\"), None]\n    match xs[i].clone():\n        case Some(s):\n            return len(s) == 1\n        case None:\n            return True\n\ndef main():\n    return\n",
+            "enum Wrap:\n    Has(Int)\n    Empty\n\ndef lit_option_same(i: Int) -> Int:\n    requires i >= 0 and i < 2\n    ensures result == 1\n    xs = [Some(1), Some(1)]\n    match xs[i]:\n        case Some(v):\n            return v\n        case None:\n            return 0\n\ndef lit_option_mixed(i: Int) -> Int:\n    requires i >= 0 and i < 2\n    ensures result >= 0 and result <= 2\n    xs = [Some(2), None]\n    match xs[i]:\n        case Some(v):\n            return v\n        case None:\n            return 0\n\ndef lit_wrap_mixed(i: Int) -> Int:\n    requires i >= 0 and i < 2\n    ensures result >= 10 and result <= 20\n    xs = [Wrap.Has(10), Wrap.Has(20)]\n    match xs[i]:\n        case Wrap.Has(v):\n            return v\n        case Wrap.Empty:\n            return 10\n\ndef lit_nested_option(i: Int) -> Int:\n    requires i >= 0 and i < 2\n    ensures result == 7\n    xs = [Some(Some(7)), Some(Some(7))]\n    match xs[i]:\n        case Some(inner):\n            match inner:\n                case Some(v):\n                    return v\n                case None:\n                    return 0\n        case None:\n            return 0\n\ndef lit_wrap_wrong(i: Int) -> Int:\n    requires i >= 0 and i < 2\n    ensures result >= 1\n    xs = [Wrap.Has(2), Wrap.Empty]\n    match xs[i]:\n        case Wrap.Has(v):\n            return v\n        case Wrap.Empty:\n            return 0\n\ndef lit_option_str_len(i: Int) -> Bool:\n    requires i >= 0 and i < 2\n    ensures result == True\n    xs = [Some(\"a\"), None]\n    match xs[i].clone():\n        case Some(s):\n            return len(s) == 1\n        case None:\n            return True\n\ndef lit_option_str_mixed(i: Int) -> Bool:\n    requires i >= 0 and i < 2\n    ensures result == True\n    xs = [Some(\"a\"), Some(\"b\")]\n    match xs[i].clone():\n        case Some(s):\n            return s == \"a\"\n        case None:\n            return True\n\ndef main():\n    return\n",
         );
         for function in [
             "lit_option_same",
             "lit_option_mixed",
             "lit_wrap_mixed",
             "lit_nested_option",
+            "lit_option_str_len",
         ] {
             assert_eq!(
                 clause(&report, function).verdict,
@@ -9520,11 +9563,38 @@ mod tests {
             );
         }
         assert_eq!(clause(&report, "lit_wrap_wrong").verdict, Verdict::Failed);
-        let unknown = clause(&report, "lit_option_str_unknown");
+        let unknown = clause(&report, "lit_option_str_mixed");
         assert_eq!(unknown.verdict, Verdict::Unknown);
         assert_eq!(
             unknown.provenance.unknown_causes,
-            vec![UnknownCause::OutOfFragment]
+            vec![UnknownCause::OpaqueStringContent]
+        );
+    }
+
+    #[test]
+    fn models_symbolic_index_reads_on_string_literal_lists() {
+        let report = report_for(
+            "def lit_str_same(i: Int) -> Bool:\n    requires i >= 0 and i < 2\n    ensures result == True\n    xs = [\"ab\", \"ab\"]\n    return xs[i] == \"ab\"\n\ndef lit_str_concat(i: Int) -> Bool:\n    requires i >= 0 and i < 2\n    ensures result == True\n    xs = [\"ab\", \"ab\"]\n    return xs[i] + \"c\" == \"abc\"\n\ndef lit_str_len_range(i: Int) -> Int:\n    requires i >= 0 and i < 2\n    ensures result >= 1 and result <= 2\n    xs = [\"a\", \"bb\"]\n    return len(xs[i])\n\ndef lit_str_branch(i: Int) -> Bool:\n    requires i >= 0 and i < 2\n    ensures result == True\n    xs = [\"a\", \"b\"]\n    if i == 0:\n        return xs[i] == \"a\"\n    return xs[i] == \"b\"\n\ndef lit_str_param(a: Str, b: Str, i: Int) -> Bool:\n    requires i >= 0 and i < 2\n    ensures result == True\n    xs = [a.clone(), b.clone()]\n    if i == 0:\n        return xs[i] == a\n    return xs[i] == b\n\ndef lit_str_wrong(i: Int) -> Int:\n    requires i >= 0 and i < 2\n    ensures result == 3\n    xs = [\"aa\", \"aa\"]\n    return len(xs[i])\n\ndef lit_str_mixed_eq(i: Int) -> Bool:\n    requires i >= 0 and i < 2\n    ensures result == True\n    xs = [\"a\", \"b\"]\n    return xs[i] == \"a\"\n\ndef main():\n    return\n",
+        );
+        for function in [
+            "lit_str_same",
+            "lit_str_concat",
+            "lit_str_len_range",
+            "lit_str_branch",
+            "lit_str_param",
+        ] {
+            assert_eq!(
+                clause(&report, function).verdict,
+                Verdict::Proved,
+                "{function} should prove"
+            );
+        }
+        assert_eq!(clause(&report, "lit_str_wrong").verdict, Verdict::Failed);
+        let unknown = clause(&report, "lit_str_mixed_eq");
+        assert_eq!(unknown.verdict, Verdict::Unknown);
+        assert_eq!(
+            unknown.provenance.unknown_causes,
+            vec![UnknownCause::OpaqueStringContent]
         );
     }
 

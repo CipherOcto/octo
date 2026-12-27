@@ -3,5 +3,6 @@ lit_option_mixed: ensures `result >= 0 and result <= 2`: proved
 lit_wrap_mixed: ensures `result >= 10 and result <= 20`: proved
 lit_nested_option: ensures `result == 7`: proved
 lit_wrap_wrong: ensures `result >= 1`: failed
-lit_option_str_unknown: ensures `result == true`: unknown
-summary: 4 proved, 1 failed, 1 unknown
+lit_option_str_len: ensures `result == true`: proved
+lit_option_str_mixed: ensures `result == true`: unknown
+summary: 5 proved, 1 failed, 1 unknown

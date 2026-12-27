@@ -56,13 +56,23 @@ def lit_wrap_wrong(i: Int) -> Int:
         case Wrap.Empty:
             return 0
 
-def lit_option_str_unknown(i: Int) -> Bool:
+def lit_option_str_len(i: Int) -> Bool:
     requires i >= 0 and i < 2
     ensures result == True
     xs = [Some("a"), None]
     match xs[i].clone():
         case Some(s):
             return len(s) == 1
+        case None:
+            return True
+
+def lit_option_str_mixed(i: Int) -> Bool:
+    requires i >= 0 and i < 2
+    ensures result == True
+    xs = [Some("a"), Some("b")]
+    match xs[i].clone():
+        case Some(s):
+            return s == "a"
         case None:
             return True
 

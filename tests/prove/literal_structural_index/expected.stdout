@@ -4,5 +4,6 @@ lit_tuple: ensures `result >= 1 and result <= 3`: proved
 lit_nested_tuple: ensures `result >= 2 and result <= 6`: proved
 lit_struct_same: ensures `result == true`: proved
 lit_struct_wrong: ensures `result == 3`: failed
-lit_named_unknown: ensures `result == true`: unknown
-summary: 5 proved, 1 failed, 1 unknown
+lit_named_len: ensures `result == true`: proved
+lit_named_mixed_eq: ensures `result == true`: unknown
+summary: 6 proved, 1 failed, 1 unknown

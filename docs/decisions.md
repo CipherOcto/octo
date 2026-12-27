@@ -10647,3 +10647,47 @@ Solution implemented in the driver/compiler:
   `git diff --check`, `octo-dev audit`, `octo-dev counts --check`,
   `octo-dev refresh --check`, `cargo test --workspace`, and
   `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).
+
+## D229 — Proof-lite literal-backed string symbolic list reads — 2026-12-27 — accepted
+
+- **Slice scope:** Epic 9 S2 continuation following D228. Symbolic-index reads
+  on small literal-backed lists of `Str` elements with known literal content
+  or a structural origin now select through conditional element facts,
+  including strings nested in tuple/struct/known-variant enum payloads. No
+  CLI, report-format, language, runtime, or codegen change.
+- **Semantics and soundness:** when every literal item is a string with the
+  same known content, the selected result is that exact string value (length
+  and content), so equality, length, and concatenation goals prove directly.
+  Otherwise the result is a fresh string symbol and each position adds
+  `index == k => result.len == item[k].len` plus
+  `index == k => str_equality_predicate(result, item[k])`; non-trapping index
+  bounds guarantee some position matches, so branch-narrowed equalities,
+  lengths, and parameter-backed clones prove while cross-literal content
+  comparisons stay on the opaque-content boundary and report `unknown`
+  (`OpaqueStringContent`). Unsupported elements, nested-list elements, and
+  lists beyond the 64-element cap still return `None` and stay out of fragment.
+- **Implementation:** `crates/compiler/src/prove.rs` admits known-content or
+  known-origin `Sym::Str` in `literal_selectable`, adds
+  `homogeneous_literal_string` for shared exact content, and adds the
+  `(Sym::Str, Sym::Str)` conditional equality path in
+  `conditional_symbol_equal`.
+- **Tests:** new compiler unit test
+  `models_symbolic_index_reads_on_string_literal_lists`; new prove fixture
+  `literal_string_index` (5 proved, 1 failed, 1 unknown). Updated
+  `literal_structural_index` and `literal_enum_index` fixtures and unit tests to
+  prove length-only string payload goals and keep a mixed cross-literal
+  equality as the `OpaqueStringContent` unknown boundary; updated the scalar
+  fixture unit test's `str_elem` unknown cause to `OpaqueStringContent`.
+  Derived counts: 233 compiler unit tests, 183 UI cases, 59 run cases, 73
+  oracle cases, 41 trace cases, 213 prove cases, 32 wasm C exports.
+- **Canonical docs:** `docs/design.md` records string literal selection and the
+  opaque cross-literal boundary; `docs/forward-design.md` updates Epic 9
+  current state, S2 staging, and recorded gaps; `docs/plan.md` adds the D229
+  milestone row and range; `docs/handover.md` updates current state, suite
+  version, proof-lite pitfalls, next-slice wording, and counts block;
+  `AGENTS.md` records the invariant/status; `README.md` updates the decision
+  range; `crates/devtool/tests/devtool.rs` updates count expectations.
+- **Verification (measured 2026-12-27):** `cargo fmt --all -- --check`,
+  `git diff --check`, `octo-dev audit`, `octo-dev counts --check`,
+  `octo-dev refresh --check`, `cargo test --workspace`, and
+  `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).

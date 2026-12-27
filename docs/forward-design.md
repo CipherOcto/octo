@@ -961,7 +961,8 @@ variable constant path refinement (D140), bounded symbolic list-index reads
 with conservative abstraction fallback (D141), exact symbolic list-element
 writes with alias-havoc fallback (D142), exact conditional scalar element
 selection for symbolic indices on literal-backed scalar, structural, and
-known-variant enum lists (D226/D227/D228), intra-program proved value-call
+known-variant enum lists and known-origin string lists (D226/D227/D228/D229),
+intra-program proved value-call
 summaries (D143), immutable-ref/return-`None`/statement-call summaries
 (D144), deterministic repeated-match enum payload reuse keyed by
 discriminant/variant/field (D145), call-site `requires` assumptions with
@@ -1051,7 +1052,8 @@ include conflicting aliasable symbolic list keys, further symbolic-write
 composition, deeper paths, unknown-sign or zero
 divisors with unknown sign and general nonlinear quotient/remainder/product identities, unmapped
 string-origin effects/complex symbolic list
-writes/string or list literal-backed symbolic reads/effectful or interface-backed separate-compilation summaries, loop
+writes/nested-list literal-backed symbolic reads and opaque cross-literal string
+content/effectful or interface-backed separate-compilation summaries, loop
 invariants, remaining
 enum equality/discriminant reasoning beyond repeated-match payload identity,
 and other explicit out-of-fragment cases.
@@ -1206,7 +1208,11 @@ is optional and cannot hide diagnostics. Every new fragment rule needs:
   D227 extends exact recursive conditional selection to tuple/struct elements
   built from those scalars, and D228 extends it to known-variant enum/Option/
   Result elements with conditional discriminant and cached payload facts,
-  while larger literals and string/list elements stay out of fragment; D208
+  D229 extends exact selection to string elements with known literal content or
+  structural origin (exact shared content for homogeneous literals; conditional
+  length equality and string-origin equality implications for mixed or
+  parameter-backed strings), while larger literals, nested-list elements, and
+  opaque cross-literal string content stay out of fragment; D208
   models structural tuples
   (parameters, literals, fields, nested shapes, destructuring bindings, and
   tuple matches) through the shared symbolic field/path machinery while
@@ -1219,9 +1225,10 @@ is optional and cannot hide diagnostics. Every new fragment rule needs:
   a nonzero constant, and D191 allows possibly aliasing keys when stored
   values agree, keeping conflicting keys unknown; D226 models symbolic-index
   reads on small literal-backed lists exactly through conditional element and
-  leaf-field equalities for scalar, tuple/struct, and known-variant enum
-  shapes, while string/list elements and larger lists stay out of fragment
-  (D226/D227/D228). Remaining
+  leaf-field equalities for scalar, string, tuple/struct, and known-variant
+  enum shapes, while nested-list elements, larger lists, and opaque
+  cross-literal string content stay out of fragment (D226/D227/D228/D229).
+  Remaining
   deeper-place/write precision stays open. Exit: new positive/negative prove
   fixtures, interpreter/native trap parity, no regressions in existing
   verdicts.

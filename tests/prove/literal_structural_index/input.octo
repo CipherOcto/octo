@@ -42,11 +42,17 @@ def lit_struct_wrong(i: Int) -> Int:
     xs = [Point(1, 2), Point(3, 4)]
     return xs[i].x + xs[i].y
 
-def lit_named_unknown(i: Int) -> Bool:
+def lit_named_len(i: Int) -> Bool:
     requires i >= 0 and i < 2
     ensures result == True
     xs = [Named("a"), Named("b")]
     return len(xs[i].text) == 1
+
+def lit_named_mixed_eq(i: Int) -> Bool:
+    requires i >= 0 and i < 2
+    ensures result == True
+    xs = [Named("a"), Named("b")]
+    return xs[i].text == "a"
 
 def main():
     return

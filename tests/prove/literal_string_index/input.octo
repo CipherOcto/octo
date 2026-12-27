@@ -1,0 +1,48 @@
+def lit_str_same(i: Int) -> Bool:
+    requires i >= 0 and i < 2
+    ensures result == True
+    xs = ["ab", "ab"]
+    return xs[i] == "ab"
+
+def lit_str_concat(i: Int) -> Bool:
+    requires i >= 0 and i < 2
+    ensures result == True
+    xs = ["ab", "ab"]
+    return xs[i] + "c" == "abc"
+
+def lit_str_len_range(i: Int) -> Int:
+    requires i >= 0 and i < 2
+    ensures result >= 1 and result <= 2
+    xs = ["a", "bb"]
+    return len(xs[i])
+
+def lit_str_branch(i: Int) -> Bool:
+    requires i >= 0 and i < 2
+    ensures result == True
+    xs = ["a", "b"]
+    if i == 0:
+        return xs[i] == "a"
+    return xs[i] == "b"
+
+def lit_str_param(a: Str, b: Str, i: Int) -> Bool:
+    requires i >= 0 and i < 2
+    ensures result == True
+    xs = [a.clone(), b.clone()]
+    if i == 0:
+        return xs[i] == a
+    return xs[i] == b
+
+def lit_str_wrong(i: Int) -> Int:
+    requires i >= 0 and i < 2
+    ensures result == 3
+    xs = ["aa", "aa"]
+    return len(xs[i])
+
+def lit_str_mixed_eq(i: Int) -> Bool:
+    requires i >= 0 and i < 2
+    ensures result == True
+    xs = ["a", "b"]
+    return xs[i] == "a"
+
+def main():
+    return

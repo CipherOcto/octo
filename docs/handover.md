@@ -92,8 +92,8 @@ lexicographic tuple ordering (D212), tuple patterns in enum variant fields
 (D213), CFG block liveness analysis (D210), CFG move/drop-state analysis
 (D214), public contract signatures in canonical module interfaces (D215), and
 canonical module interface text parsing/validation (D216), guarded tuple
-match arms (D217), and persisted/validated module interface cache artifacts
-(D218).
+match arms (D217), persisted/validated module interface cache artifacts
+(D218), and multi-module native static-library separate compilation (D219).
 
 The canonical pipeline is:
 
@@ -107,7 +107,7 @@ source(s) + imports/prelude (+ extern "C" declarations / export "C" defs)
 typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
 ```
 
-Measured on the current host (2026-12-27, current D218 suite):
+Measured on the current host (2026-12-27, current D219 suite):
 `cargo test --workspace` passes, `cargo fmt --all -- --check` is clean,
 `octo-dev audit`, `counts --check`, and `refresh --check` are clean, and the
 Clang matrix is green on Clang 19.1.7, 20.1.8, and 23.1.9 (see
@@ -127,7 +127,7 @@ the block by hand. `octo-dev audit` fails when it is stale.
 <!-- octo-dev counts begin -->
 | fact | count |
 |---|---|
-| compiler unit tests | 224 |
+| compiler unit tests | 225 |
 | UI cases | 183 |
 | run cases | 59 |
 | oracle cases | 73 |
@@ -325,6 +325,14 @@ are recorded in `docs/benchmarks.md`; matrix details are in
   module object cache entries write `iface-<key>` canonical interface text and
   validate it with `parse` on hits; missing or corrupted artifacts recompile
   only that module object (D218), while linker consumption remains absent.
+  Multi-module native static libraries (`build --library`) emit scoped
+  library IR per code-bearing module: called cross-module user functions stay
+  external, all other user functions and helpers stay `internal`, and export
+  wrappers stay global; module objects compile with `-fPIC`, cache as
+  `lobj-<key>` with validated `iface-<key>`, and archives cache as
+  `lib-<key>` keyed by ordered module-object keys and Clang/`ar` identities
+  (D219). Single-module libraries, `emit`, wasm32, Rust crates, and `--link`
+  bypass rules stay unchanged.
   Re-export records contain only public items from source modules (no
   export-only/private/extern items). Struct fields render with a `pub ` marker
   when visible and carry visibility in the fingerprint. Bodies/comments/source
@@ -1049,13 +1057,13 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
 
 ## Immediate next slice
 
-D218 is the latest recorded slice (persisted module interface cache
-artifacts); no further implementation slice is active. Choose the
+D219 is the latest recorded slice (multi-module native static-library
+separate compilation); no further implementation slice is active. Choose the
 next slice from the forward roadmap in `docs/plan.md`, using the researched
 staging and acceptance criteria in `docs/forward-design.md` as design input
 (for example remaining proof-lite enum/discriminant or interface-backed
 summaries, CFG dataflow-consumer migration or closures in Epic 8, or another
-gated epic), record a new decision (D219+) covering syntax/semantics, tests,
+gated epic), record a new decision (D220+) covering syntax/semantics, tests,
 and measurements before implementation, then update the affected canonical
 documents and run the full gate. Keep deferred
 lists and per-decision rationale in `docs/plan.md` and `docs/decisions.md`; do

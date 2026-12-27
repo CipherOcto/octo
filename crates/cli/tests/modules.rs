@@ -426,6 +426,93 @@ fn module_objects_validate_persisted_interface_artifacts() {
 }
 
 #[test]
+fn multi_module_libraries_compile_separate_objects_and_link_exports() {
+    let dir = TempDir::new("mlib");
+    let cache = dir.path().join("cache");
+    let wrapper = write_clang_wrapper(dir.path());
+    let log = dir.path().join("clang.log");
+    let root = dir.path();
+
+    let write_fixture = |tag: &str| -> PathBuf {
+        let base = root.join(tag);
+        fs::create_dir_all(base.join("lib")).expect("create lib dir");
+        fs::write(
+            base.join("lib/util.octo"),
+            format!(
+                "module util\npub def pick_{tag}(x: Int) -> Int:\n    return hidden(x)\ndef hidden(x: Int) -> Int:\n    return x\n"
+            ),
+        )
+        .expect("write util module");
+        fs::write(
+            base.join("app.octo"),
+            format!(
+                "module app\nimport \"lib/util.octo\"\nexport \"C\" def answer_{tag}(x: Int) -> Int:\n    return pick_{tag}(x)\ndef hidden(x: Int) -> Int:\n    return x\n"
+            ),
+        )
+        .expect("write entry module");
+        base.join("app.octo")
+    };
+
+    let source_a = write_fixture("a");
+    let source_b = write_fixture("b");
+    let lib_a = root.join("liba.a");
+    let lib_b = root.join("libb.a");
+    for (source, lib, what) in [
+        (&source_a, &lib_a, "library a"),
+        (&source_b, &lib_b, "library b"),
+    ] {
+        let build = octo_with(&cache, &wrapper, &log)
+            .arg("build")
+            .arg(source)
+            .arg("--library")
+            .arg("-o")
+            .arg(lib)
+            .output()
+            .expect("octo build starts");
+        assert!(
+            build.status.success(),
+            "{what} failed:\n{}",
+            String::from_utf8_lossy(&build.stderr)
+        );
+        assert!(lib.is_file(), "{what} output missing");
+        let list = Command::new("ar")
+            .arg("t")
+            .arg(lib)
+            .output()
+            .expect("ar t starts");
+        assert!(list.status.success(), "ar t failed for {what}");
+        assert_eq!(
+            String::from_utf8_lossy(&list.stdout),
+            "module-0.o\nmodule-1.o\n",
+            "{what} should contain one member per code-bearing module"
+        );
+    }
+
+    let host_source = root.join("host.c");
+    fs::write(
+        &host_source,
+        "extern long long answer_a(long long);\nextern long long answer_b(long long);\nint main(void) { return answer_a(7) == 7 && answer_b(9) == 9 ? 0 : 1; }\n",
+    )
+    .expect("write host");
+    let host = root.join("host");
+    let compile = Command::new(underlying_clang())
+        .arg(&host_source)
+        .arg(&lib_a)
+        .arg(&lib_b)
+        .arg("-o")
+        .arg(&host)
+        .output()
+        .expect("host link starts");
+    assert!(
+        compile.status.success(),
+        "multi-module library link failed:\n{}",
+        String::from_utf8_lossy(&compile.stderr)
+    );
+    let run = Command::new(&host).output().expect("run host");
+    assert_eq!(run.status.code(), Some(0), "host rejected linked libraries");
+}
+
+#[test]
 fn linked_module_builds_bypass_the_cache() {
     let dir = TempDir::new("linked");
     let cache = dir.path().join("cache");

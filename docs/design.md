@@ -1403,16 +1403,29 @@ source(s) + imports/prelude
   Clang path/version, and compile flags; each cached module object also
   persists a canonical `iface-<key>` interface text artifact validated through
   `ModuleInterface::parse` on cache hits, and missing/corrupted artifacts
-  force recompilation of only that module object (D218). Multi-module executables cache as
+  force recompilation of only that module object (D218). Multi-module native
+  static libraries (`build --library`) use the same scoped per-module path
+  (`emit_library_module`/`emit_library_modules`): each module object compiles
+  with `-fPIC` and caches as `lobj-<digest>` plus validated `iface-<key>`,
+  while only user functions called from another module keep external linkage
+  (helpers and other user functions stay internal and export wrappers stay
+  global), and the archive caches as `lib-<digest>` keyed by the module
+  library cache format, ordered module names and module-object cache keys,
+  Clang/`ar` path/version, and profile flags; cross-module references resolve
+  inside the archive and archive members are `module-<index>.o` in stable
+  program order (D219). Single-module libraries, `emit`, wasm32, and generated
+  Rust crates keep the whole-program path. Multi-module executables cache as
   `exe-<digest>` keyed by ordered `(module name, IR, semantic identity)`
   triples, Clang path/version, runtime identity, and compile flags, using the
   D030 cache root/controls; a changed module recompiles only its own object
   and relinks against cached unchanged-module objects, while a changed public
   interface also invalidates direct importers even when their IR is
   unchanged. `--link` builds bypass both caches per D030 and compile fresh
-  objects before linking. Single-module programs, `emit`, libraries, wasm32,
-  and generated Rust crates keep the whole-program path (D134 caches the
-  whole-artifact libraries, wasm modules, and crate archives).
+  objects before linking. Single-module programs, `emit`, wasm32, and
+  generated Rust crates keep the whole-program path (D134 caches the
+  whole-artifact libraries, wasm modules, and crate archives; D219 moves
+  multi-module native static libraries onto separate-compilation module
+  objects and cached archives).
 - Rust interop linking extends the driver with user `--link <library>` entries:
   the emitted `.ll` object is linked with the user libraries followed by the
   octo runtime archive. Shared libraries (`.so`) are canonicalized and get

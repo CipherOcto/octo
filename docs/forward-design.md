@@ -583,8 +583,9 @@ per-module object emission and caching for multi-module native executables
 fingerprints captured before monomorphization (D129, validation only), plus
 qualified module access with import aliases (D131), and explicit `pub import`
 public re-exports with transitive visibility closure in resolver/interface
-fingerprints (D132). Single-module programs, libraries, wasm32, generated
-Rust crates, and `emit` use the whole-program path; native static-library
+fingerprints (D132). Single-module programs and libraries, wasm32, generated
+Rust crates, and `emit` use the whole-program path; multi-module native static
+libraries use scoped per-module `-fPIC` objects and cached archives (D219); native static-library
 archives, freestanding wasm library modules, and generated Rust crate archives
 are content-addressed cached by IR, toolchain identity, profile flags, and
 linked runtime identity (D134); separate-compilation module object and
@@ -599,8 +600,9 @@ format/prefix v4 (D215), and canonical rendered interface text is parseable
 through `ModuleInterface::parse` with format, ordering, fingerprint, and
 canonical-text validation (D216); D218 persists the canonical interface text
 alongside cached native module objects and validates it on object-cache hits,
-while linker consumption and interface-driven cross-module linking stay
-deferred.
+and D219 extends scoped object/interface caching and cached archives to
+multi-module native static libraries, while linker consumption and
+interface-driven cross-module linking stay deferred.
 
 ### Goals
 
@@ -719,8 +721,9 @@ the concrete linkage choice must be validated for native and wasm toolchains.
 - On-disk interface serialization format and whether interfaces are persisted
   artifacts or in-memory/cache-only initially; D216 provides canonical text
   round-trip parsing/validation and D218 persists/validates canonical text
-  alongside cached native module objects, while linker consumption and
-  broader persistence/artifact policy remain open.
+  alongside cached native module objects and multi-module native library
+  objects (D219), while linker consumption and broader persistence/artifact
+  policy remain open.
 - Whether cross-module generic instances use link-time deduplication or a
   provider-side instantiation strategy per target.
 - Exact syntax for aliases/qualified names and whether user type names ever

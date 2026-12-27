@@ -15,7 +15,8 @@ use octo_compiler::prove;
 use octo_compiler::target::{CpuProfile, OptLevel, TargetKind, TargetProfile};
 use octo_compiler::{
     StripChecksMode, code_module_names, compile_to_hir, compile_to_mir, compile_to_mir_stripping,
-    emit_library_ll, emit_ll, emit_modules_ll, emit_wasm_library_ll, generate_rust_crate,
+    emit_library_ll, emit_library_modules_ll, emit_ll, emit_modules_ll, emit_wasm_library_ll,
+    generate_rust_crate,
 };
 
 const HELP: &str = "\
@@ -734,8 +735,13 @@ fn cmd_build(args: &[String]) -> ExitCode {
         };
     }
     let result = if library {
-        let ir = emit_library_ll(&program);
-        driver::compile_ll_to_library_with_profile(&ir, &output, profile)
+        if code_module_names(&program).len() > 1 {
+            let modules = emit_library_modules_ll(&program);
+            driver::compile_modules_to_library_with_profile(&modules, &output, profile)
+        } else {
+            let ir = emit_library_ll(&program);
+            driver::compile_ll_to_library_with_profile(&ir, &output, profile)
+        }
     } else if code_module_names(&program).len() > 1 {
         let modules = emit_modules_ll(&program);
         driver::compile_modules_to_exe_with_links_profile(&modules, &output, &links, profile)

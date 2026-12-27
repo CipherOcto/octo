@@ -555,6 +555,183 @@ fn library_builds_use_cached_archive_and_preserve_path_sensitivity() {
 }
 
 #[test]
+fn multi_module_library_caches_objects_and_archives() {
+    let dir = TempDir::new("mlib");
+    let cache = dir.path().join("cache");
+    let wrapper = write_clang_wrapper(dir.path());
+    let ar_wrapper = write_ar_wrapper(dir.path());
+    let clang_log = dir.path().join("clang.log");
+    let ar_log = dir.path().join("ar.log");
+    let root = dir.path();
+    fs::create_dir_all(root.join("lib")).expect("create lib dir");
+    let util = root.join("lib/util.octo");
+    let app = root.join("app.octo");
+    fs::write(
+        &util,
+        "module util\npub def pick(x: Int) -> Int:\n    return x\n",
+    )
+    .expect("write util module");
+    fs::write(
+        &app,
+        "module app\nimport \"lib/util.octo\"\nexport \"C\" def answer(x: Int) -> Int:\n    return pick(x)\n",
+    )
+    .expect("write app module");
+    let clear_logs = || {
+        clear_log(&clang_log);
+        fs::write(&ar_log, "").expect("clear ar log");
+    };
+
+    let out1 = root.join("lib1.a");
+    let first = octo_with_tools(&cache, &wrapper, &ar_wrapper, &clang_log, &ar_log)
+        .arg("build")
+        .arg(&app)
+        .arg("--library")
+        .arg("-o")
+        .arg(&out1)
+        .output()
+        .expect("octo build starts");
+    assert_silent_success(&first, "cold multi-module library build");
+    let archive1 = fs::read(&out1).expect("read archive");
+    assert!(archive1.starts_with(b"!<arch>\n"), "not an archive");
+    let cold_clang = log_lines(&clang_log);
+    assert_eq!(
+        cold_clang
+            .iter()
+            .filter(|line| line.contains(" -c "))
+            .count(),
+        2,
+        "cold build should compile both modules: {cold_clang:?}"
+    );
+    assert!(
+        cold_clang
+            .iter()
+            .filter(|line| line.contains(" -c "))
+            .all(|line| line.contains("-fPIC")),
+        "library module objects must be PIC: {cold_clang:?}"
+    );
+    assert!(
+        log_lines(&ar_log)
+            .iter()
+            .any(|line| line.starts_with("rcs ")),
+        "cold build should create the archive"
+    );
+    assert_eq!(cache_count(&cache, "lib-"), 1, "one cached archive");
+    assert_eq!(cache_count(&cache, "lobj-"), 2, "two cached module objects");
+    assert_eq!(cache_count(&cache, "iface-"), 2, "two interface artifacts");
+    assert!(cache_leftovers(&cache).is_empty());
+
+    let out2 = root.join("lib2.a");
+    clear_logs();
+    let second = octo_with_tools(&cache, &wrapper, &ar_wrapper, &clang_log, &ar_log)
+        .arg("build")
+        .arg(&app)
+        .arg("--library")
+        .arg("-o")
+        .arg(&out2)
+        .output()
+        .expect("octo build starts");
+    assert_silent_success(&second, "warm multi-module library build");
+    assert_eq!(
+        log_lines(&clang_log),
+        vec!["--version".to_string()],
+        "warm library build should only probe clang --version"
+    );
+    assert_eq!(
+        log_lines(&ar_log),
+        vec!["--version".to_string()],
+        "warm library build should not invoke ar rcs"
+    );
+    assert_eq!(
+        fs::read(&out2).expect("read archive"),
+        archive1,
+        "cached archive must be byte-identical"
+    );
+
+    // Editing only the imported module body keeps the entry object cached and
+    // compiles only the changed module object.
+    fs::write(
+        &util,
+        "module util\npub def pick(x: Int) -> Int:\n    y = x\n    return y\n",
+    )
+    .expect("edit util module");
+    let iface_before_edit: Vec<String> = fs::read_dir(&cache)
+        .expect("read cache")
+        .filter_map(|entry| entry.ok())
+        .map(|entry| entry.file_name().to_string_lossy().into_owned())
+        .filter(|name| name.starts_with("iface-"))
+        .collect();
+    let out3 = root.join("lib3.a");
+    clear_logs();
+    let third = octo_with_tools(&cache, &wrapper, &ar_wrapper, &clang_log, &ar_log)
+        .arg("build")
+        .arg(&app)
+        .arg("--library")
+        .arg("-o")
+        .arg(&out3)
+        .output()
+        .expect("octo build starts");
+    assert_silent_success(&third, "edited multi-module library build");
+    assert_eq!(
+        log_lines(&clang_log)
+            .iter()
+            .filter(|line| line.contains(" -c "))
+            .count(),
+        1,
+        "only the edited module should recompile: {:?}",
+        log_lines(&clang_log)
+    );
+    assert_eq!(cache_count(&cache, "lib-"), 2);
+    assert_eq!(cache_count(&cache, "lobj-"), 3);
+    assert_eq!(cache_count(&cache, "iface-"), 3);
+
+    // Removing the current edited module's persisted interface artifact and
+    // all archive entries recompiles only that module object and repairs the
+    // artifact.
+    let iface = fs::read_dir(&cache)
+        .expect("read cache")
+        .filter_map(|entry| entry.ok())
+        .map(|entry| entry.path())
+        .find(|path| {
+            let name = path
+                .file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            name.starts_with("iface-") && !iface_before_edit.contains(&name)
+        })
+        .expect("edited module interface artifact");
+    fs::remove_file(&iface).expect("remove interface artifact");
+    for entry in fs::read_dir(&cache).expect("read cache") {
+        let entry = entry.expect("cache entry");
+        if entry.file_name().to_string_lossy().starts_with("lib-") {
+            fs::remove_file(entry.path()).expect("remove archive cache");
+        }
+    }
+    let out4 = root.join("lib4.a");
+    clear_logs();
+    let fourth = octo_with_tools(&cache, &wrapper, &ar_wrapper, &clang_log, &ar_log)
+        .arg("build")
+        .arg(&app)
+        .arg("--library")
+        .arg("-o")
+        .arg(&out4)
+        .output()
+        .expect("octo build starts");
+    assert_silent_success(&fourth, "repaired multi-module library build");
+    assert_eq!(
+        log_lines(&clang_log)
+            .iter()
+            .filter(|line| line.contains(" -c "))
+            .count(),
+        1,
+        "only the module with a missing interface artifact should recompile: {:?}",
+        log_lines(&clang_log)
+    );
+    assert_eq!(cache_count(&cache, "iface-"), 3);
+    assert_eq!(cache_count(&cache, "lib-"), 1);
+    assert!(cache_leftovers(&cache).is_empty());
+}
+
+#[test]
 fn wasm_library_builds_use_cached_module() {
     let dir = TempDir::new("wasmlib");
     let cache = dir.path().join("cache");

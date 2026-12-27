@@ -10243,3 +10243,57 @@ Solution implemented in the driver/compiler:
   `git diff --check`, `octo-dev audit`, `octo-dev counts --check`,
   `octo-dev refresh --check`, `cargo test --workspace`, and
   `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).
+
+## D219 — Multi-module native static-library separate compilation — 2026-12-27 — accepted
+
+- **Slice scope:** follows D110/D134/D218. Native `build --library` programs
+  with more than one code-bearing module now emit scoped library IR per
+  module, compile `-fPIC` module objects with cached `iface-<key>` artifacts,
+  and assemble/cache the static archive instead of falling back to one
+  whole-program library IR. Single-module libraries, library `emit`, wasm32,
+  generated Rust crates, and `--link` rejection keep their existing behavior.
+- **Semantics:** scoped library modules omit `@main`; user functions in a
+  module that are called from another module keep external linkage so
+  cross-module calls resolve inside the archive, while all other user
+  functions, drop/clone helpers, and private constants remain `internal` and
+  `export "C"`/`"Rust"` wrappers stay global. Cross-module global symbols keep
+  their existing module-qualified mangled names; distinct libraries therefore
+  do not clash on internal helpers. Archive members are staged as
+  `module-<index>.o` in stable program order. Library module objects are cached
+  as `lobj-<digest>` keyed by module library-object cache format, module IR,
+  semantic cache identity, Clang path/version, `-fPIC`, and profile flags,
+  with persisted canonical `iface-<key>` validation/repair on hits. The archive
+  caches as `lib-<digest>` keyed by the module library cache format, Clang/
+  `ar` path/version, profile flags, and ordered module names plus module-object
+  cache keys; warm builds copy the cached archive, `OCTO_CACHE=0` bypasses
+  both caches, and `--link` remains rejected for libraries.
+- **Implementation:** `crates/compiler/src/llvm_ir.rs` adds
+  `emit_library_module`/`emit_library_modules` and cross-module call-symbol
+  collection for external linkage; `crates/compiler/src/lib.rs` re-exports
+  `emit_library_modules_ll`; `crates/compiler/src/driver.rs` adds library
+  module-object/archive cache keys, `ModuleObjectKind` `-fPIC` object builds,
+  and `compile_modules_to_library_with_profile`/archive staging;
+  `crates/cli/src/main.rs` routes multi-module `build --library` through the
+  scoped module path.
+- **Tests:** compiler unit test
+  `emit_library_modules_keeps_cross_module_calls_external_and_helpers_internal`;
+  CLI integration tests
+  `multi_module_libraries_compile_separate_objects_and_link_exports` in
+  `crates/cli/tests/modules.rs` (two multi-module archives linked into one C
+  host, deterministic archive members, private helper collision isolation) and
+  `multi_module_library_caches_objects_and_archives` in
+  `crates/cli/tests/cache.rs` (cold/warm caching, `-fPIC`, byte-identical
+  archives, edited-module-only recompilation, interface-artifact repair).
+  Derived counts: 225 compiler unit tests, 183 UI cases, 59 run cases, 73
+  oracle cases, 41 trace cases, 205 prove cases, 32 wasm C exports.
+- **Canonical docs:** `docs/design.md` records scoped multi-module library IR
+  and cache/artifact behavior; `docs/forward-design.md` updates Epic 7 current
+  state and open question; `docs/plan.md` adds the D219 milestone row and
+  range; `docs/handover.md` updates current state, suite version, pitfalls,
+  and next-slice wording; `AGENTS.md` records the decision range;
+  `README.md` updates the decision range;
+  `crates/devtool/tests/devtool.rs` updates count expectations.
+- **Verification (measured 2026-12-27):** `cargo fmt --all -- --check`,
+  `git diff --check`, `octo-dev audit`, `octo-dev counts --check`,
+  `octo-dev refresh --check`, `cargo test --workspace`, and
+  `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).

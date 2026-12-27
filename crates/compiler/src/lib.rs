@@ -194,6 +194,13 @@ pub fn emit_modules_ll(program: &mir::Program) -> Vec<(String, String, String, S
     llvm_ir::emit_modules(program)
 }
 
+/// Emit separate-compilation native static-library IR, one entry per
+/// code-bearing module in stable program order (D219): `(name, IR, semantic
+/// cache identity, canonical interface text)`.
+pub fn emit_library_modules_ll(program: &mir::Program) -> Vec<(String, String, String, String)> {
+    llvm_ir::emit_library_modules(program)
+}
+
 /// Lower MIR to LLVM IR text for a static library: no `@main`, all
 /// octo-internal functions/helpers `internal`, only `export "C"` wrappers
 /// global (D021/D022).

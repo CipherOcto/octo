@@ -322,8 +322,9 @@ here.
 | Post-M4 | Canonical module interface text serialization | D216 |
 | Post-M4 | Guarded tuple match arms | D217 |
 | Post-M4 | Persisted module interface cache artifacts | D218 |
+| Post-M4 | Multi-module native static-library separate compilation | D219 |
 
-## Future goals — direction and roadmap (D106–D218)
+## Future goals — direction and roadmap (D106–D219)
 
 Current state and D106 guardrails are recorded in `docs/decisions.md` D106;
 the post-M4 direction review is D107; external surveys and LLVM backend
@@ -395,7 +396,10 @@ semantics, tests, and measurements.
      arms with binding scopes, non-consuming cloned-scrutinee fallthrough,
      Bool-guard diagnostics, and guarded-arm coverage exclusion; D218 persists
      and validates canonical interface text alongside cached native module
-     objects; interface-driven cross-module linking and globs remain deferred.
+     objects; D219 moves multi-module native static libraries onto scoped
+     `-fPIC` per-module objects, cached archives, and preserved internal
+     linkage for non-cross-module functions; interface-driven cross-module
+     linking and globs remain deferred.
 3. **User-defined generics and monomorphization (D106; first slice
    implemented in D111; generic methods/associated functions in D122;
    explicit call-site type arguments in D123; generic user structs/enums in

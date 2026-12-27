@@ -140,6 +140,14 @@ const MODULE_EXE_CACHE_FORMAT: &str = "octo-module-exe-cache-v1";
 /// Format version for the native static-library archive cache (D134).
 const LIB_CACHE_FORMAT: &str = "octo-lib-cache-v1";
 
+/// Format version for separate-compilation static-library module objects
+/// (D219).
+const MODULE_LIB_OBJ_CACHE_FORMAT: &str = "octo-module-lib-obj-cache-v1";
+
+/// Format version for separate-compilation native static-library archives
+/// (D219).
+const MODULE_LIB_CACHE_FORMAT: &str = "octo-module-lib-cache-v1";
+
 /// Format version for the freestanding wasm library cache (D134).
 const WASM_LIB_CACHE_FORMAT: &str = "octo-wasm-lib-cache-v1";
 
@@ -252,6 +260,57 @@ fn module_object_cache_key(
     ];
     for flag in profile.clang_flags() {
         parts.push(flag.into_bytes());
+    }
+    let refs: Vec<&[u8]> = parts.iter().map(Vec::as_slice).collect();
+    cache_digest(&refs)
+}
+
+fn module_library_object_cache_key(
+    ir: &str,
+    interface_identity: &str,
+    clang: &str,
+    clang_version: &str,
+    profile: TargetProfile,
+) -> String {
+    let mut parts: Vec<Vec<u8>> = vec![
+        MODULE_LIB_OBJ_CACHE_FORMAT.as_bytes().to_vec(),
+        ir.as_bytes().to_vec(),
+        interface_identity.as_bytes().to_vec(),
+        clang.as_bytes().to_vec(),
+        clang_version.as_bytes().to_vec(),
+        b"-fPIC".to_vec(),
+    ];
+    for flag in profile.clang_flags() {
+        parts.push(flag.into_bytes());
+    }
+    let refs: Vec<&[u8]> = parts.iter().map(Vec::as_slice).collect();
+    cache_digest(&refs)
+}
+
+fn module_library_cache_key(
+    modules: &[(String, String, String, String)],
+    clang: &str,
+    clang_version: &str,
+    ar: &str,
+    ar_version: &str,
+    profile: TargetProfile,
+) -> String {
+    let mut parts: Vec<Vec<u8>> = vec![
+        MODULE_LIB_CACHE_FORMAT.as_bytes().to_vec(),
+        clang.as_bytes().to_vec(),
+        clang_version.as_bytes().to_vec(),
+        ar.as_bytes().to_vec(),
+        ar_version.as_bytes().to_vec(),
+    ];
+    for flag in profile.clang_flags() {
+        parts.push(flag.into_bytes());
+    }
+    for (name, ir, identity, _) in modules {
+        parts.push(name.as_bytes().to_vec());
+        parts.push(
+            module_library_object_cache_key(ir, identity, clang, clang_version, profile)
+                .into_bytes(),
+        );
     }
     let refs: Vec<&[u8]> = parts.iter().map(Vec::as_slice).collect();
     cache_digest(&refs)
@@ -594,6 +653,12 @@ pub fn compile_modules_to_exe_with_links_profile(
     )
 }
 
+#[derive(Clone, Copy)]
+enum ModuleObjectKind {
+    Executable,
+    Library,
+}
+
 struct ModuleObjects {
     paths: Vec<PathBuf>,
     temporary: Vec<PathBuf>,
@@ -616,13 +681,21 @@ fn compile_modules_to_exe_at(
     clang_version: &str,
     profile: TargetProfile,
 ) -> Result<(), String> {
-    let objects = build_module_objects(modules, cache_root, clang, clang_version, profile)?;
+    let objects = build_module_objects(
+        ModuleObjectKind::Executable,
+        modules,
+        cache_root,
+        clang,
+        clang_version,
+        profile,
+    )?;
     let result = link_objects(&objects.paths, output, links, clang);
     objects.cleanup();
     result
 }
 
 fn build_module_objects(
+    kind: ModuleObjectKind,
     modules: &[(String, String, String, String)],
     cache_root: Option<&Path>,
     clang: &str,
@@ -633,10 +706,22 @@ fn build_module_objects(
         paths: Vec::with_capacity(modules.len()),
         temporary: Vec::new(),
     };
+    let pic = matches!(kind, ModuleObjectKind::Library);
     for (name, ir, identity, interface_text) in modules {
         if let Some(root) = cache_root {
-            let key = module_object_cache_key(ir, identity, clang, clang_version, profile);
-            let target = root.join(format!("obj-{key}"));
+            let key = match kind {
+                ModuleObjectKind::Executable => {
+                    module_object_cache_key(ir, identity, clang, clang_version, profile)
+                }
+                ModuleObjectKind::Library => {
+                    module_library_object_cache_key(ir, identity, clang, clang_version, profile)
+                }
+            };
+            let prefix = match kind {
+                ModuleObjectKind::Executable => "obj-",
+                ModuleObjectKind::Library => "lobj-",
+            };
+            let target = root.join(format!("{prefix}{key}"));
             let interface_artifact = root.join(format!("iface-{key}"));
             if target.is_file()
                 && module_interface_artifact_matches(&interface_artifact, interface_text)
@@ -646,7 +731,7 @@ fn build_module_objects(
             }
             let counter = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
             let temporary = root.join(format!(".tmp-obj-{}-{key}-{counter}", std::process::id()));
-            if let Err(error) = compile_ll_to_object(ir, clang, &temporary, profile) {
+            if let Err(error) = compile_ll_to_object(ir, clang, &temporary, profile, pic) {
                 let _ = std::fs::remove_file(&temporary);
                 objects.cleanup();
                 return Err(format!("module `{name}`: {error}"));
@@ -677,7 +762,7 @@ fn build_module_objects(
             }
         } else {
             let temporary = temp_path("o");
-            if let Err(error) = compile_ll_to_object(ir, clang, &temporary, profile) {
+            if let Err(error) = compile_ll_to_object(ir, clang, &temporary, profile, pic) {
                 let _ = std::fs::remove_file(&temporary);
                 objects.cleanup();
                 return Err(format!("module `{name}`: {error}"));
@@ -734,6 +819,7 @@ fn compile_ll_to_object(
     clang: &str,
     object: &Path,
     profile: TargetProfile,
+    pic: bool,
 ) -> Result<(), String> {
     let ll_path = temp_path("ll");
     let result = (|| -> Result<(), String> {
@@ -741,12 +827,11 @@ fn compile_ll_to_object(
             format!("cannot write temporary IR `{}`: {error}", ll_path.display())
         })?;
         let mut command = Command::new(clang);
-        command
-            .args(profile.clang_flags())
-            .arg("-c")
-            .arg(&ll_path)
-            .arg("-o")
-            .arg(object);
+        command.args(profile.clang_flags());
+        if pic {
+            command.arg("-fPIC");
+        }
+        command.arg("-c").arg(&ll_path).arg("-o").arg(object);
         let process = command
             .output()
             .map_err(|error| format!("failed to run clang (`{clang}`): {error}"))?;
@@ -947,6 +1032,131 @@ pub fn write_host_runtime(output: &Path) -> Result<(), String> {
     }
     std::fs::write(output, EMBEDDED_HOST_RUNTIME)
         .map_err(|error| format!("cannot write host runtime `{}`: {error}", output.display()))
+}
+
+/// Compile separate-compilation library IR modules to a native static archive
+/// (D219). Per-module `-fPIC` objects and the archive are content-addressed
+/// cached; cross-module calls resolve inside the archive while non-called
+/// user functions and all helpers stay `internal`.
+pub fn compile_modules_to_library_with_profile(
+    modules: &[(String, String, String, String)],
+    output: &Path,
+    profile: TargetProfile,
+) -> Result<(), String> {
+    require_target(profile, TargetKind::Native, "native module library")?;
+    profile.validate()?;
+    ensure_output_parent(output)?;
+    if modules.is_empty() {
+        return Err("internal error: no modules to compile".to_string());
+    }
+    let Some(root) = exe_cache_root()? else {
+        let clang = resolve_clang()?;
+        let ar = std::env::var("AR").unwrap_or_else(|_| "ar".to_string());
+        return compile_modules_to_library_at(modules, output, &clang, "", &ar, profile, None);
+    };
+    let (clang, clang_version) = resolve_clang_info()?;
+    let (ar, ar_version) = resolve_ar_info()?;
+    let key = module_library_cache_key(modules, &clang, &clang_version, &ar, &ar_version, profile);
+    std::fs::create_dir_all(&root).map_err(|error| {
+        format!(
+            "cannot create library cache directory `{}`: {error}",
+            root.display()
+        )
+    })?;
+    let target = root.join(format!("lib-{key}"));
+    if target.is_file() {
+        return install_cached_artifact(&target, output, "archive");
+    }
+    let counter = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
+    let temporary = root.join(format!(".tmp-lib-{}-{key}-{counter}", std::process::id()));
+    if let Err(error) = compile_modules_to_library_at(
+        modules,
+        &temporary,
+        &clang,
+        &clang_version,
+        &ar,
+        profile,
+        Some(&root),
+    ) {
+        let _ = std::fs::remove_file(&temporary);
+        return Err(error);
+    }
+    match std::fs::rename(&temporary, &target) {
+        Ok(()) => {}
+        Err(_) if target.is_file() => {
+            let _ = std::fs::remove_file(&temporary);
+        }
+        Err(error) => {
+            let _ = std::fs::remove_file(&temporary);
+            return Err(format!(
+                "cannot store cached library archive `{}`: {error}",
+                target.display()
+            ));
+        }
+    }
+    install_cached_artifact(&target, output, "archive")
+}
+
+fn compile_modules_to_library_at(
+    modules: &[(String, String, String, String)],
+    output: &Path,
+    clang: &str,
+    clang_version: &str,
+    ar: &str,
+    profile: TargetProfile,
+    cache_root: Option<&Path>,
+) -> Result<(), String> {
+    let objects = build_module_objects(
+        ModuleObjectKind::Library,
+        modules,
+        cache_root,
+        clang,
+        clang_version,
+        profile,
+    )?;
+    let counter = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
+    let dir =
+        std::env::temp_dir().join(format!("octo-module-lib-{}-{counter}", std::process::id()));
+    let result = (|| -> Result<(), String> {
+        std::fs::create_dir_all(&dir).map_err(|error| {
+            format!(
+                "cannot create temporary directory `{}`: {error}",
+                dir.display()
+            )
+        })?;
+        let mut members = Vec::with_capacity(objects.paths.len());
+        for (index, object) in objects.paths.iter().enumerate() {
+            let member = dir.join(format!("module-{index}.o"));
+            std::fs::copy(object, &member).map_err(|error| {
+                format!("cannot stage module object `{}`: {error}", member.display())
+            })?;
+            members.push(member);
+        }
+        let archive_path = dir.join("libocto.a");
+        let mut command = Command::new(ar);
+        command.arg("rcs").arg(&archive_path);
+        for member in &members {
+            command.arg(member);
+        }
+        let process = command
+            .output()
+            .map_err(|error| format!("failed to run ar (`{ar}`): {error}"))?;
+        if !process.status.success() {
+            return Err(format!(
+                "ar (`{ar}`) failed with status {}:\n{}",
+                process.status,
+                String::from_utf8_lossy(&process.stderr).trim_end()
+            ));
+        }
+        std::fs::copy(&archive_path, output).map_err(|error| {
+            let _ = std::fs::remove_file(output);
+            format!("cannot write archive to `{}`: {error}", output.display())
+        })?;
+        Ok(())
+    })();
+    let _ = std::fs::remove_dir_all(&dir);
+    objects.cleanup();
+    result
 }
 
 /// Compile LLVM IR text into a static archive at `output` (`octo build

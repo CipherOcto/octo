@@ -24,7 +24,7 @@ use crate::abi::{
     is_c_abi_scalar_result_type, is_c_abi_str_option_type, is_c_abi_str_result_type,
 };
 use crate::diag::Span;
-use crate::hir::{self, BinOp, Callee, LocalId, LocalKind, Ty, TypeDefs, UnaryOp};
+use crate::hir::{self, BinOp, Callee, FunctionId, LocalId, LocalKind, Ty, TypeDefs, UnaryOp};
 use crate::mir::{self, Arm, CallArg, Init, Operand, OwnedVal, Place, RValue, Stmt};
 use crate::trap::{TrapKind, check_message, trap_message};
 use ir::{BinaryOp, CmpPred, Instruction, Linkage, Module, NamedType, Param, RetType, Type, Value};
@@ -78,6 +78,14 @@ pub fn emit_module(program: &mir::Program, module_name: &str) -> String {
     emit_mode(program, Mode::Executable, Target::Native, Some(module_name))
 }
 
+/// Emit separate-compilation library IR for one native static-library module
+/// (D219): no `@main`, per-module helpers internal, and only functions
+/// actually called from another module (plus `export "C"` wrappers) keep
+/// external linkage so cross-module references resolve inside the archive.
+pub fn emit_library_module(program: &mir::Program, module_name: &str) -> String {
+    emit_mode(program, Mode::Library, Target::Native, Some(module_name))
+}
+
 /// Code-bearing module names in stable program order (first appearance in MIR
 /// functions; entry module first).
 pub fn module_names(program: &mir::Program) -> Vec<String> {
@@ -95,10 +103,24 @@ pub fn module_names(program: &mir::Program) -> Vec<String> {
 /// canonical interface text)`, where the identity carries the module interface
 /// fingerprint and direct import fingerprints (D135/D218).
 pub fn emit_modules(program: &mir::Program) -> Vec<(String, String, String, String)> {
+    emit_modules_for(program, Mode::Executable)
+}
+
+/// Emit one separate-compilation library IR module per code-bearing module in
+/// stable program order (D219), using the same four-element tuple shape as
+/// [`emit_modules`].
+pub fn emit_library_modules(program: &mir::Program) -> Vec<(String, String, String, String)> {
+    emit_modules_for(program, Mode::Library)
+}
+
+fn emit_modules_for(program: &mir::Program, mode: Mode) -> Vec<(String, String, String, String)> {
     module_names(program)
         .into_iter()
         .map(|name| {
-            let ir = emit_module(program, &name);
+            let ir = match mode {
+                Mode::Executable => emit_module(program, &name),
+                Mode::Library => emit_library_module(program, &name),
+            };
             let identity = crate::interface::cache_identity(&program.interfaces, &name);
             let interface_text = program
                 .interfaces
@@ -111,9 +133,81 @@ pub fn emit_modules(program: &mir::Program) -> Vec<(String, String, String, Stri
         .collect()
 }
 
+/// Function symbols defined in `module_name` that are referenced by another
+/// module's MIR. Scoped library modules keep only these user functions
+/// external; all other user functions stay `internal` (D219).
+fn cross_module_called_symbols(program: &mir::Program, module_name: &str) -> HashSet<String> {
+    let mut called: HashSet<FunctionId> = HashSet::new();
+    for function in &program.functions {
+        if function.module == module_name {
+            continue;
+        }
+        collect_called_functions(&function.body, &mut called);
+    }
+    called
+        .into_iter()
+        .filter_map(|id| program.functions.get(id as usize))
+        .filter(|function| function.module == module_name)
+        .map(|function| function.symbol.clone())
+        .collect()
+}
+
+fn collect_called_functions(stmts: &[Stmt], out: &mut HashSet<FunctionId>) {
+    for stmt in stmts {
+        match stmt {
+            Stmt::Assign { value, .. }
+            | Stmt::AssignPlace { value, .. }
+            | Stmt::CompoundAssign { value, .. }
+            | Stmt::Destructure { value, .. }
+            | Stmt::Expr(value) => collect_rvalue_functions(value, out),
+            Stmt::If {
+                then_body,
+                else_body,
+                ..
+            } => {
+                collect_called_functions(then_body, out);
+                collect_called_functions(else_body, out);
+            }
+            Stmt::Loop { body } | Stmt::ForRange { body, .. } | Stmt::ForList { body, .. } => {
+                collect_called_functions(body, out)
+            }
+            Stmt::Match { arms, .. } => {
+                for arm in arms {
+                    collect_called_functions(&arm.body, out);
+                }
+            }
+            Stmt::Swap { .. }
+            | Stmt::Drop(_)
+            | Stmt::Return { .. }
+            | Stmt::Break(_)
+            | Stmt::Continue(_)
+            | Stmt::Check(_) => {}
+        }
+    }
+}
+
+fn collect_rvalue_functions(value: &RValue, out: &mut HashSet<FunctionId>) {
+    match value {
+        RValue::Call {
+            callee: Callee::Function(id),
+            ..
+        } => {
+            out.insert(*id);
+        }
+        RValue::ParallelMap { worker, .. } => {
+            out.insert(*worker);
+        }
+        _ => {}
+    }
+}
+
 fn emit_mode(program: &mir::Program, mode: Mode, target: Target, scope: Option<&str>) -> String {
     let defs = program.defs();
     let registry = collect_registry(program, defs);
+    let cross_module_external = match (mode, scope) {
+        (Mode::Library, Some(module_name)) => cross_module_called_symbols(program, module_name),
+        _ => HashSet::new(),
+    };
 
     let mut codegen = Codegen {
         program,
@@ -133,6 +227,7 @@ fn emit_mode(program: &mir::Program, mode: Mode, target: Target, scope: Option<&
         parallel_map_used: false,
         parallel_map_ctx_used: false,
         loops: std::cell::RefCell::new(Vec::new()),
+        cross_module_external,
     };
     for function in &program.functions {
         if scope.is_some_and(|module| function.module != module) {
@@ -1661,6 +1756,9 @@ struct Codegen<'a> {
     /// (D121); its declaration is emitted only when used.
     parallel_map_ctx_used: bool,
     loops: std::cell::RefCell<Vec<LoopTargets>>,
+    /// User-function symbols kept external in scoped library mode because
+    /// another module calls them (D219).
+    cross_module_external: HashSet<String>,
 }
 
 impl Codegen<'_> {
@@ -1973,7 +2071,7 @@ impl Codegen<'_> {
             };
             header.params.push(param);
         }
-        if self.mode == Mode::Library {
+        if self.mode == Mode::Library && !self.cross_module_external.contains(&function.symbol) {
             header.linkage = Linkage::Internal;
         }
         self.begin_block("entry");
@@ -7542,5 +7640,30 @@ mod tests {
         assert!(!prelude.contains("define void @octo_fn_main("));
         assert!(app.contains("define internal void @octo_drop_"));
         assert!(prelude.contains("define internal void @octo_drop_"));
+    }
+
+    #[test]
+    fn emit_library_modules_keeps_cross_module_calls_external_and_helpers_internal() {
+        let program = crate::compile_to_mir(
+            "module app\nimport prelude\nexport \"C\" def picked() -> Int:\n    return max(1, 2)\n",
+            "test.octo",
+        )
+        .expect("compile multi-module library");
+        assert_eq!(
+            module_names(&program),
+            vec!["app".to_string(), "prelude".to_string()]
+        );
+        let modules = emit_library_modules(&program);
+        let app = &modules[0].1;
+        let prelude = &modules[1].1;
+        assert!(!app.contains("define i32 @main()"));
+        assert!(!prelude.contains("define i32 @main()"));
+        assert!(app.contains("define i64 @picked()"));
+        assert!(app.contains("define internal i64 @octo_fn_picked()"));
+        assert!(app.contains("declare i64 @octo_fn_m7_prelude_max("));
+        assert!(prelude.contains("define i64 @octo_fn_m7_prelude_max("));
+        assert!(!prelude.contains("define internal i64 @octo_fn_m7_prelude_max("));
+        assert!(app.contains("define internal "));
+        assert!(prelude.contains("define internal "));
     }
 }

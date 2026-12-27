@@ -1,0 +1,7 @@
+store_read: ensures `result == 5`: proved
+store_twice: ensures `result == 6`: proved
+compound_store: ensures `result == 2`: proved
+bound_after_store: ensures `i >= 0 and i < len(xs)`: proved
+field_store: ensures `result == 7`: proved
+parallel_same_key: ensures `result == 1`: proved
+summary: 6 proved, 0 failed, 0 unknown

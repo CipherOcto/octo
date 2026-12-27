@@ -1,5 +1,5 @@
-symbolic_assign: ensures `result >= 0`: unknown
+symbolic_assign: ensures `result >= 0`: proved
 too_deep_assign: ensures `result >= 0`: unknown
 nested_assign_too_deep: ensures `result >= 0`: unknown
 large_index_assign: ensures `result >= 0`: unknown
-summary: 0 proved, 0 failed, 4 unknown
+summary: 1 proved, 0 failed, 3 unknown

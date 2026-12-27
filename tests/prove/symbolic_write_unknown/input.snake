@@ -1,0 +1,32 @@
+def two_keys(xs: List[Int], i: Int, j: Int) -> Int:
+    ensures result == 5
+    xs[i] = 5
+    xs[j] = 6
+    return xs[i]
+
+def constant_after_symbolic(xs: List[Int], i: Int) -> Int:
+    ensures result == 5
+    xs[i] = 5
+    return xs[0]
+
+def symbolic_after_constant(xs: List[Int], i: Int) -> Int:
+    ensures result == 5
+    xs[0] = 5
+    return xs[i]
+
+def other_read(xs: List[Int], i: Int, j: Int) -> Int:
+    ensures result >= 0
+    xs[i] = 5
+    return xs[j]
+
+def other_index(xs: List[Int], i: Int) -> Int:
+    ensures result == 5
+    xs[i] = 5
+    return xs[i - 1]
+
+def main():
+    print(two_keys([1, 2], 0, 1))
+    print(constant_after_symbolic([1, 2], 0))
+    print(symbolic_after_constant([1, 2], 0))
+    print(other_read([1, 2], 0, 1))
+    print(other_index([1, 2], 1))

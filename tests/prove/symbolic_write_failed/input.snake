@@ -1,0 +1,13 @@
+def wrong_store(xs: List[Int], i: Int) -> Int:
+    ensures result == 6
+    xs[i] = 5
+    return xs[i]
+
+def wrong_bound(xs: List[Int], i: Int) -> Bool:
+    ensures i >= len(xs)
+    xs[i] = 5
+    return True
+
+def main():
+    print(wrong_store([1], 0))
+    print(wrong_bound([1], 0))

@@ -1,0 +1,43 @@
+struct Hold:
+    v: Int
+    w: Int
+
+def store_read(xs: List[Int], i: Int) -> Int:
+    ensures result == 5
+    xs[i] = 5
+    return xs[i]
+
+def store_twice(xs: List[Int], i: Int) -> Int:
+    ensures result == 6
+    xs[i] = 5
+    xs[i] = 6
+    return xs[i]
+
+def compound_store(xs: List[Int], i: Int) -> Int:
+    ensures result == 2
+    xs[i] = 1
+    xs[i] += 1
+    return xs[i]
+
+def bound_after_store(xs: List[Int], i: Int) -> Bool:
+    ensures i >= 0 and i < len(xs)
+    xs[i] = 5
+    return True
+
+def field_store(xs: List[Hold], i: Int) -> Int:
+    ensures result == 7
+    xs[i].v = 7
+    return xs[i].v
+
+def parallel_same_key(xs: List[Int], i: Int) -> Int:
+    ensures result == 1
+    xs[i], xs[i] = 2, 1
+    return xs[i]
+
+def main():
+    print(store_read([1], 0))
+    print(store_twice([1], 0))
+    print(compound_store([1], 0))
+    print(bound_after_store([1], 0))
+    print(field_store([Hold(1, 2)], 0))
+    print(parallel_same_key([1], 0))

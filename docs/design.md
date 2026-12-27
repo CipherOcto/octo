@@ -689,12 +689,21 @@ def main():
   deterministic arbitrary element symbol keyed by list identity and index
   expression, so repeated identical reads alias; a counterexample that depends
   on such an arbitrary element is reported `unknown` rather than `failed`
-  (D141). Loops without invariants, calls, non-linear multiplication, other
-  variable or zero `/`/`%` divisors (D066/D077/D140), unknown-content string
+  (D141). A symbolic list-element write on a pristine modeled parameter-backed
+  list (no constant or other symbolic writes) or an update of the same
+  already-tracked symbolic key adds the same non-trapping bounds and is read
+  back exactly for the same `(list, index)` key; encountering another distinct
+  symbolic write, a constant write after a symbolic write, or a constant read
+  while symbolic writes exist leaves the modeled state (`unknown`), and
+  symbolic reads at unrelated keys use fresh arbitrary tainted elements whose
+  counterexamples stay `unknown` (D142). Loops without invariants, calls,
+  non-linear multiplication, other variable or zero `/`/`%` divisors
+  (D066/D077/D140), unknown-content string
   equality beyond
   D082/D086/D088/D089/D090/D091/D092/D093/D094
-  length/origin/congruence/cancellation/empty-literal reasoning, symbolic list
-  places/writes, literal-backed symbolic reads, and paths outside the D075
+  length/origin/congruence/cancellation/empty-literal reasoning, unmodeled
+  symbolic list places/writes (literal-backed lists or alias-changing write
+  states), literal-backed symbolic reads, and paths outside the D075
   path bounds (or unmodeled out-of-range indices) are out of fragment and yield
   `unknown`; obligations beyond the solver's expansion/node limits or needing
   reasoning beyond single-row integer cuts also stay `unknown` (D077/D078).

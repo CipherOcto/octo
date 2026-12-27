@@ -6728,3 +6728,62 @@ Solution implemented in the driver/compiler:
   `git diff --check`, `snake-dev audit`, `snake-dev counts --check`,
   `snake-dev refresh --check`, `cargo test --workspace`, and
   `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).
+
+## D142 — Proof-lite exact symbolic list-element writes — 2026-12-26 — accepted
+
+- **Slice scope:** third Epic 9 S2 slice. Proof-lite now models symbolic
+  list-element writes (whole elements, compound updates, and field chains) on
+  modeled parameter-backed lists when the write state is unambiguous, exposes
+  exact read-after-write for the same symbolic key, and conservatively leaves
+  the state `unknown` for alias-changing writes or constant reads while
+  preserving genuine `failed` counterexamples. No CLI/report format change, no
+  language/runtime/codegen change.
+- **Write semantics and bounds:** a symbolic write adds the same non-trapping
+  path bounds as symbolic reads (`0 <= index`, `index + 1 <= len(list)`).
+  `symbolic_list_store` accepts a pristine list (no constant writes and no
+  existing symbolic writes) or replaces the value for the same single tracked
+  symbolic key; a different symbolic key, an existing constant write, or a
+  previously tainted/havoc state fails the write and leaves the caller state
+  `unknown`. Symbolic reads reuse `symbolic_element_current`, which returns an
+  exact stored value when no alias intervened and otherwise a deterministic
+  arbitrary tainted element. Deeper field chains read the current element,
+  update the field, and store the whole element back. Constant-index writes or
+  reads on a list with active symbolic writes leave the fragment (`unknown`)
+  so stale constant-write values cannot leak.
+- **Soundness discipline:** exact same-key read-after-write is precise for
+  non-trapping executions, so genuine mismatches (for example storing `5` then
+  ensuring `result == 6`) still report `failed`. Any write at a potentially
+  aliasing symbolic key or constant index, and any constant read while
+  symbolic writes exist, becomes `unknown`; arbitrary reads at unrelated keys
+  are tainted so counterexamples depending on them stay `unknown`. Place
+  chains (`AssignPlace`, compound assignment, swap, parallel assignment)
+  share the same `PlaceStep::SymbolicIndex` read/write path, with literal-list
+  symbolic places still out of fragment.
+- **Implementation:** `crates/compiler/src/prove.rs` adds
+  `ListVal::symbolic_writes`/`symbolic_havoc`, `PlaceStep::SymbolicIndex`,
+  `symbolic_element_current`, `symbolic_list_store`, symbolic place and
+  expression read/write handling, alias guards in constant-index paths, and
+  refinement substitution of symbolic write keys/values. Added unit test
+  `models_symbolic_list_writes_conservatively` and new prove fixtures
+  `symbolic_write_proved` (store/read, same-key overwrite, compound update,
+  bounds, field store, parallel same-key), `symbolic_write_unknown` (two keys,
+  constant after symbolic, symbolic after constant, unrelated read, other
+  index), and `symbolic_write_failed` (wrong stored value, wrong bound).
+  Updated existing fixtures whose symbolic-index place bodies now model
+  (`bounds_unknown`, `compound_unknown`, `list_param_mutate_unknown`,
+  `parallel_unknown`, `place_unknown`, `struct_unknown`, `swap_unknown`,
+  `symbolic_index_unknown`). Derived counts: 149 compiler unit tests, 166 UI
+  cases, 52 run cases, 65 oracle cases, 38 trace cases, 118 prove cases, 32
+  wasm C exports.
+- **Canonical docs:** `docs/design.md` records exact same-key symbolic writes,
+  bounds, alias-havoc fallback, and remaining symbolic-place/write
+  exclusions; `docs/forward-design.md` updates Epic 9 current state and S2
+  staging; `docs/plan.md` adds the D142 milestone row and range;
+  `docs/handover.md` updates current state, suite version, proof-lite
+  pitfalls, next-slice wording, and counts block; `AGENTS.md` records the
+  invariant/status; `README.md` updates the decision range;
+  `crates/devtool/tests/devtool.rs` updates count expectations.
+- **Verification (measured 2026-12-26):** `cargo fmt --all -- --check`,
+  `git diff --check`, `snake-dev audit`, `snake-dev counts --check`,
+  `snake-dev refresh --check`, `cargo test --workspace`, and
+  `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).

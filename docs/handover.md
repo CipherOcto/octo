@@ -35,8 +35,9 @@ cache keys (D135), reverse in-place compound operator methods (D136),
 field/list-element overloaded compound targets (D137), and forward
 short-circuit boolean operator calls (D138), proof-lite internal clause
 provenance with deterministic unknown/budget causes (D139), proof-lite
-divisor precision with constant path refinement (D140), and bounded symbolic
-list-index reads with conservative abstraction fallback (D141).
+divisor precision with constant path refinement (D140), bounded symbolic
+list-index reads with conservative abstraction fallback (D141), and exact
+symbolic list-element writes with alias-havoc fallback (D142).
 
 The canonical pipeline is:
 
@@ -50,7 +51,7 @@ source(s) + imports/prelude (+ extern "C" declarations / export "C" defs)
 typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
 ```
 
-Measured on the current host (2026-12-26, current D141 suite):
+Measured on the current host (2026-12-26, current D142 suite):
 `cargo test --workspace` passes, `cargo fmt --all -- --check` is clean,
 `snake-dev audit`, `counts --check`, and `refresh --check` are clean, and the
 Clang matrix is green on Clang 19.1.7, 20.1.8, and 23.1.9 (see
@@ -70,12 +71,12 @@ the block by hand. `snake-dev audit` fails when it is stale.
 <!-- snake-dev counts begin -->
 | fact | count |
 |---|---|
-| compiler unit tests | 148 |
+| compiler unit tests | 149 |
 | UI cases | 166 |
 | run cases | 52 |
 | oracle cases | 65 |
 | trace cases | 38 |
-| prove cases | 115 |
+| prove cases | 118 |
 | wasm C exports | 32 |
 <!-- snake-dev counts end -->
 
@@ -360,7 +361,14 @@ are recorded in `docs/benchmarks.md`; matrix details are in
   counterexample depending on such an arbitrary element is reported `unknown`
   rather than `failed`. Symbolic list writes/places and literal-backed
   symbolic reads remain out of fragment; do not claim a failure from the
-  abstraction.
+  abstraction. D142 models symbolic list-element writes only on a pristine
+  parameter-backed list (no constant/other symbolic writes) or as updates to
+  the same already-tracked symbolic key, adding the same non-trapping bounds;
+  reads at that exact `(list, index)` key return the stored value while
+  unrelated symbolic reads use a tainted arbitrary element and alias-changing
+  writes/constant reads leave the state `unknown`. Genuine mismatches after an
+  exact symbolic write still report `failed`; do not relax the pristine /
+  same-key guard or drop taint tracking.
 - **Imports:** per-file modules with direct `pub` imports (D109; no module
   qualifier syntax yet); deterministic DFS load order; repeated normalized
   paths load once; missing/absolute/empty/cycle/duplicate-module-name paths
@@ -598,13 +606,13 @@ are recorded in `docs/benchmarks.md`; matrix details are in
 
 ## Immediate next slice
 
-D141 is the latest recorded slice; no further implementation slice is active.
+D142 is the latest recorded slice; no further implementation slice is active.
 Choose the next slice from the forward roadmap in `docs/plan.md`, using the
 researched staging and acceptance criteria in `docs/forward-design.md` as
-design input (for example remaining proof-lite symbolic place/write precision
-or enum/discriminant refinement, tuples/destructuring in Epic 8 S3, or another
-gated epic), record a new decision (D142+) covering syntax/semantics, tests,
-and measurements before implementation, then update the affected canonical
+design input (for example proof-lite enum/discriminant refinement or remaining
+deeper-place precision, tuples/destructuring in Epic 8 S3, or another gated
+epic), record a new decision (D143+) covering syntax/semantics, tests, and
+measurements before implementation, then update the affected canonical
 documents and run the full gate. Keep deferred
 lists and per-decision rationale in `docs/plan.md` and `docs/decisions.md`; do
 not expand this handover into a milestone archive.

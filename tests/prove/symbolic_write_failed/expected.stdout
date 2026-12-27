@@ -1,0 +1,3 @@
+wrong_store: ensures `result == 6`: failed
+wrong_bound: ensures `i >= len(xs)`: failed
+summary: 0 proved, 2 failed, 0 unknown

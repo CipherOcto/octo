@@ -881,11 +881,12 @@ runtime-check stripping only via explicit `--strip-checks` modes (D032/D096/
 D098/D099 and earlier proof decisions), and internal clause provenance with
 deterministic budget/unknown causes while the user-facing report format stays
 unchanged (D139), variable-divisor proportional identities and single-
-variable constant path refinement (D140), and bounded symbolic list-index
-reads with conservative abstraction fallback (D141). Recorded gaps include
-symbolic list places/writes, deeper paths, other variable/zero divisors,
-user-call effects, some enum equality/discriminant reasoning, and other
-explicit out-of-fragment cases.
+variable constant path refinement (D140), bounded symbolic list-index reads
+with conservative abstraction fallback (D141), and exact symbolic
+list-element writes with alias-havoc fallback (D142). Recorded gaps include
+unmodeled symbolic list places/writes, deeper paths, other variable/zero
+divisors, user-call effects, some enum equality/discriminant reasoning, and
+other explicit out-of-fragment cases.
 
 ### Goals
 
@@ -990,9 +991,11 @@ is optional and cannot hide diagnostics. Every new fragment rule needs:
   with branch fallback. D140 adds exact constant-multiple variable-divisor
   identities and equality refinement into constants; D141 adds bounded
   symbolic list-index reads with non-trapping bounds, alias keys, and
-  tainted-counterexample fallback. Remaining symbolic place/write precision
-  stays open. Exit: new positive/negative prove fixtures, interpreter/native
-  trap parity, no regressions in existing verdicts.
+  tainted-counterexample fallback; D142 adds exact symbolic list-element
+  writes for pristine/same-key cases with alias-havoc fallback. Remaining
+  deeper-place/write precision stays open. Exit: new positive/negative prove
+  fixtures, interpreter/native trap parity, no regressions in existing
+  verdicts.
 - **S3 — enum/discriminant/equality refinement.** Conservative tag modeling and
   equality implications with negatives. Exit: prove fixtures plus differential
   runtime cases; unknown cases stay unknown.

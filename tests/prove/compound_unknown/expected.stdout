@@ -1,2 +1,2 @@
-bump: ensures `result == 1`: unknown
-summary: 0 proved, 0 failed, 1 unknown
+bump: ensures `result == 1`: proved
+summary: 1 proved, 0 failed, 0 unknown

@@ -685,6 +685,13 @@ struct ListVal {
     /// Constant-index override values stored into parameter-backed lists
     /// (D063); other indices keep their deterministic default symbols.
     writes: BTreeMap<usize, Sym>,
+    /// Exact symbolic-index element overrides (D142); only active while there
+    /// is no unresolved alias with another write.
+    symbolic_writes: BTreeMap<Lin, Sym>,
+    /// Set once a write was modeled in a way that could alias another write;
+    /// symbolic reads then fall back to a fresh arbitrary tainted element and
+    /// constant-index reads/writes leave the fragment.
+    symbolic_havoc: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -1022,6 +1029,10 @@ fn collect_sym_vars(sym: &Sym, out: &mut BTreeSet<LinVar>) {
             for sym in list.writes.values() {
                 collect_sym_vars(sym, out);
             }
+            for (key, sym) in &list.symbolic_writes {
+                collect_lin_vars(key, out);
+                collect_sym_vars(sym, out);
+            }
         }
         Sym::Struct(container) => {
             for field in container.fields.iter().flatten() {
@@ -1096,6 +1107,8 @@ impl Fresh {
                 items: None,
                 elem_shape: Some((**inner).clone()),
                 writes: BTreeMap::new(),
+                symbolic_writes: BTreeMap::new(),
+                symbolic_havoc: false,
             })),
             FieldShape::Struct(fields) => {
                 let mut out = Vec::with_capacity(fields.len());
@@ -1392,6 +1405,8 @@ fn eval_expr(
                     items: Some(values),
                     elem_shape: None,
                     writes: BTreeMap::new(),
+                    symbolic_writes: BTreeMap::new(),
+                    symbolic_havoc: false,
                 }))
             } else {
                 None
@@ -1461,24 +1476,15 @@ fn eval_expr(
             };
             let Some(index) = value.constant_value() else {
                 // Symbolic index read on a modeled parameter-backed list
-                // (D141): add the non-trapping bounds and use a deterministic
-                // arbitrary element symbol per (list, index).
-                if list.items.is_some() {
-                    return None;
-                }
-                let shape = list.elem_shape.clone()?;
+                // (D141/D142): add the non-trapping bounds and use an exact
+                // symbolic write or a deterministic arbitrary element symbol.
                 let base_id = list_symbolic_base(&list.len)?;
-                list_symbolic_index_bounds(&list, &value, bounds)?;
-                let key = (base_id, value);
-                if let Some(sym) = fresh.symbolic_elems.get(&key).cloned() {
-                    return Some(sym);
-                }
-                let sym = fresh.fresh_for_shape(&shape)?;
-                fresh.taint_sym(&sym);
-                fresh.symbolic_elems.insert(key, sym.clone());
-                return Some(sym);
+                return symbolic_element_current(&list, base_id, &value, bounds, fresh);
             };
             if index < 0 {
+                return None;
+            }
+            if !list.symbolic_writes.is_empty() || list.symbolic_havoc {
                 return None;
             }
             let index = usize::try_from(index).ok()?;
@@ -1569,6 +1575,8 @@ fn shape_value(shape: &FieldShape, path: LinVar) -> Option<Sym> {
             items: None,
             elem_shape: Some((**inner).clone()),
             writes: BTreeMap::new(),
+            symbolic_writes: BTreeMap::new(),
+            symbolic_havoc: false,
         })),
         FieldShape::Struct(fields) => {
             let mut out = Vec::with_capacity(fields.len());
@@ -1630,6 +1638,58 @@ fn list_symbolic_index_bounds(list: &ListVal, index: &Lin, bounds: &mut Vec<BF>)
     let upper = index.add_const(1)?.sub(&list.len)?;
     bounds.push(bf_le(upper));
     Some(())
+}
+
+/// Current modeled element for a symbolic list index (D141/D142): an exact
+/// symbolic write value when no aliasing write intervened, otherwise a
+/// deterministic arbitrary element symbol tainted as abstraction-dependent.
+fn symbolic_element_current(
+    list: &ListVal,
+    base: LinVar,
+    index: &Lin,
+    bounds: &mut Vec<BF>,
+    fresh: &mut Fresh,
+) -> Option<Sym> {
+    if list.items.is_some() {
+        return None;
+    }
+    let shape = list.elem_shape.clone()?;
+    list_symbolic_index_bounds(list, index, bounds)?;
+    if !list.symbolic_havoc
+        && let Some(value) = list.symbolic_writes.get(index)
+    {
+        return Some(value.clone());
+    }
+    let key = (base, index.clone());
+    if let Some(sym) = fresh.symbolic_elems.get(&key) {
+        return Some(sym.clone());
+    }
+    let sym = fresh.fresh_for_shape(&shape)?;
+    fresh.taint_sym(&sym);
+    fresh.symbolic_elems.insert(key, sym.clone());
+    Some(sym)
+}
+
+/// Store an exact symbolic-index element value (D142). Only a pristine list
+/// (no constant writes) or the same already-tracked symbolic key can be
+/// updated; any possible alias leaves the modeled state unchanged and fails
+/// the write so the caller reports `unknown`.
+fn symbolic_list_store(list: &mut ListVal, index: Lin, value: Sym, bounds: &mut Vec<BF>) -> bool {
+    if list.items.is_some() || list.symbolic_havoc || !list.writes.is_empty() {
+        return false;
+    }
+    if list_symbolic_index_bounds(list, &index, bounds).is_none() {
+        return false;
+    }
+    if list.symbolic_writes.is_empty() {
+        list.symbolic_writes.insert(index, value);
+        return true;
+    }
+    if list.symbolic_writes.len() == 1 && list.symbolic_writes.contains_key(&index) {
+        list.symbolic_writes.insert(index, value);
+        return true;
+    }
+    false
 }
 
 /// If `dividend` is an exact constant multiple of a non-constant `divisor`
@@ -1851,10 +1911,11 @@ fn eval_binary(
     }
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 enum PlaceStep {
     Field(usize),
     Index(usize),
+    SymbolicIndex(Lin),
 }
 
 fn place_chain(
@@ -1878,11 +1939,14 @@ fn place_chain(
             let Sym::Int(value) = eval_expr(index, env, bounds, fresh)? else {
                 return None;
             };
-            let value = value.constant_value()?;
-            if value < 0 {
-                return None;
+            if let Some(value) = value.constant_value() {
+                if value < 0 {
+                    return None;
+                }
+                path.push(PlaceStep::Index(usize::try_from(value).ok()?));
+            } else {
+                path.push(PlaceStep::SymbolicIndex(value));
             }
-            path.push(PlaceStep::Index(usize::try_from(value).ok()?));
             Some((root, path))
         }
         _ => None,
@@ -1915,6 +1979,9 @@ fn read_place_path(
                 list_index_bound(list, *index, bounds)?;
                 return read_place_path(&item, rest, bounds, fresh);
             }
+            if !list.symbolic_writes.is_empty() || list.symbolic_havoc {
+                return None;
+            }
             if let Some(value) = list.writes.get(index) {
                 list_index_bound(list, *index, bounds)?;
                 return read_place_path(value, rest, bounds, fresh);
@@ -1922,6 +1989,14 @@ fn read_place_path(
             let var = list_param_elem_var(&list.len, *index)?;
             let element = list_param_elem_value(list, var)?;
             list_index_bound(list, *index, bounds)?;
+            read_place_path(&element, rest, bounds, fresh)
+        }
+        PlaceStep::SymbolicIndex(index) => {
+            let Sym::List(list) = sym else {
+                return None;
+            };
+            let base = list_symbolic_base(&list.len)?;
+            let element = symbolic_element_current(list, base, index, bounds, fresh)?;
             read_place_path(&element, rest, bounds, fresh)
         }
     }
@@ -1964,6 +2039,9 @@ fn write_place_path(
                 };
                 return write_place_path(inner, rest, value, bounds, fresh);
             }
+            if !list.symbolic_writes.is_empty() || list.symbolic_havoc {
+                return false;
+            }
             let Some(var) = list_param_elem_var(&list.len, *index) else {
                 return false;
             };
@@ -1989,6 +2067,25 @@ fn write_place_path(
             }
             list.writes.insert(*index, element);
             true
+        }
+        PlaceStep::SymbolicIndex(index) => {
+            let Sym::List(list) = sym else {
+                return false;
+            };
+            if rest.is_empty() {
+                return symbolic_list_store(list, index.clone(), value, bounds);
+            }
+            let Some(base) = list_symbolic_base(&list.len) else {
+                return false;
+            };
+            let Some(mut element) = symbolic_element_current(list, base, index, bounds, fresh)
+            else {
+                return false;
+            };
+            if !write_place_path(&mut element, rest, value, bounds, fresh) {
+                return false;
+            }
+            symbolic_list_store(list, index.clone(), element, bounds)
         }
     }
 }
@@ -2116,6 +2213,18 @@ fn substitute_sym(sym: &Sym, var: LinVar, replacement: i128) -> Option<Sym> {
                 .iter()
                 .map(|(index, sym)| Some((*index, substitute_sym(sym, var, replacement)?)))
                 .collect::<Option<BTreeMap<_, _>>>()?,
+            symbolic_writes: {
+                let mut out = BTreeMap::new();
+                for (key, sym) in &list.symbolic_writes {
+                    let key = key.substitute_var(var, replacement)?;
+                    let sym = substitute_sym(sym, var, replacement)?;
+                    if out.insert(key, sym).is_some() {
+                        return None;
+                    }
+                }
+                out
+            },
+            symbolic_havoc: list.symbolic_havoc,
         }),
         Sym::Struct(container) => Sym::Struct(StructVal {
             fields: container
@@ -2300,6 +2409,8 @@ impl<'a> ExecCtx<'a> {
                 items: None,
                 elem_shape: list.elem_shape.clone(),
                 writes: BTreeMap::new(),
+                symbolic_writes: BTreeMap::new(),
+                symbolic_havoc: false,
             }),
             Sym::Enum(_) => self.fresh_unknown_enum(),
             Sym::Struct(value) => {
@@ -2339,6 +2450,8 @@ impl<'a> ExecCtx<'a> {
                 items: None,
                 elem_shape: elem_shape_for_ty(inner, self.defs),
                 writes: BTreeMap::new(),
+                symbolic_writes: BTreeMap::new(),
+                symbolic_havoc: false,
             })),
             Ty::Option(_) | Ty::Result(_, _) | Ty::Enum(_) => Some(self.fresh_unknown_enum()),
             Ty::Str => {
@@ -3493,6 +3606,8 @@ fn analyze_function<'a>(function: &'a Function, defs: TypeDefs<'a>) -> FunctionA
                         items: None,
                         elem_shape: elem_shape_for_ty(inner, defs),
                         writes: BTreeMap::new(),
+                        symbolic_writes: BTreeMap::new(),
+                        symbolic_havoc: false,
                     }),
                 );
             }
@@ -4702,6 +4817,21 @@ mod tests {
                 vec![UnknownCause::OutOfFragment]
             );
         }
+    }
+
+    #[test]
+    fn models_symbolic_list_writes_conservatively() {
+        let report = report_for(
+            "def store(xs: List[Int], i: Int) -> Int:\n    ensures result == 5\n    xs[i] = 5\n    return xs[i]\n\ndef two_keys(xs: List[Int], i: Int, j: Int) -> Int:\n    ensures result == 5\n    xs[i] = 5\n    xs[j] = 6\n    return xs[i]\n\ndef wrong(xs: List[Int], i: Int) -> Int:\n    ensures result == 6\n    xs[i] = 5\n    return xs[i]\n\ndef main():\n    return\n",
+        );
+        assert_eq!(clause(&report, "store").verdict, Verdict::Proved);
+        assert_eq!(clause(&report, "wrong").verdict, Verdict::Failed);
+        let unknown = clause(&report, "two_keys");
+        assert_eq!(unknown.verdict, Verdict::Unknown);
+        assert_eq!(
+            unknown.provenance.unknown_causes,
+            vec![UnknownCause::OutOfFragment]
+        );
     }
 
     #[test]

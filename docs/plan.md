@@ -339,8 +339,9 @@ here.
 | Post-M4 | Proof-lite branching pure return-expression summaries | D233 |
 | Post-M4 | Proof-lite branching `mut ref` effect summaries | D234 |
 | Post-M4 | Proof-lite branch-summary path conditions over struct fields | D235 |
+| Post-M4 | Proof-lite branch-summary enum discriminant conditions | D236 |
 
-## Future goals — direction and roadmap (D106–D235)
+## Future goals — direction and roadmap (D106–D236)
 
 Current state and D106 guardrails are recorded in `docs/decisions.md` D106;
 the post-M4 direction review is D107; external surveys and LLVM backend
@@ -450,8 +451,11 @@ semantics, tests, and measurements.
      final-value facts, keeping opaque conditions, tainted/internal templates,
      and unsupported final shapes on the D168 tainted havoc fallback; D235
      resolves branch-summary path conditions through parameter/struct-field/
-     literal parameter-path substitutions alongside their templates;
-     interface-driven cross-module linking and globs remain
+     literal parameter-path substitutions alongside their templates; D236
+     maps enum/Option/Result discriminant conditions to caller discriminants or
+     known variant constants and records the exhaustive case-condition
+     disjunction at call sites; interface-driven cross-module linking and
+     globs remain
      deferred.
 3. **User-defined generics and monomorphization (D106; first slice
    implemented in D111; generic methods/associated functions in D122;

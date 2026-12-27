@@ -2545,11 +2545,14 @@ fn build_summary_maps(
     let mut sym_sub = BTreeMap::new();
     for (&id, sym) in param_syms {
         if matches!(sym, Sym::Enum(_)) {
-            insert_sym_sub(
-                &mut sym_sub,
-                ENUM_DISC_BASE as LinVar + id as LinVar,
-                sym.clone(),
-            )?;
+            let raw = ENUM_DISC_BASE as LinVar + id as LinVar;
+            insert_sym_sub(&mut sym_sub, raw, sym.clone())?;
+            // D236: branch-summary path conditions compare enum/Option/Result
+            // discriminants as linear variables, so map the callee parameter
+            // discriminant to the caller discriminant (or known variant index)
+            // in addition to whole-value enum substitution.
+            let disc = enum_discriminant_lin(sym)?;
+            insert_lin_sub(&mut int_sub, raw, disc)?;
         }
     }
     for (&id, sym) in param_syms {
@@ -3211,6 +3214,30 @@ fn insert_sym_sub(sym_sub: &mut BTreeMap<LinVar, Sym>, raw: LinVar, sym: Sym) ->
     Some(())
 }
 
+fn insert_lin_sub(int_sub: &mut BTreeMap<LinVar, Lin>, raw: LinVar, lin: Lin) -> Option<()> {
+    if let Some(previous) = int_sub.get(&raw)
+        && previous != &lin
+    {
+        return None;
+    }
+    int_sub.insert(raw, lin);
+    Some(())
+}
+
+/// Caller-side linear discriminant for a modeled enum/Option/Result symbol:
+/// known literals map to their variant index, while opaque values map to their
+/// discriminant variable (D236).
+fn enum_discriminant_lin(sym: &Sym) -> Option<Lin> {
+    let Sym::Enum(value) = sym else {
+        return None;
+    };
+    match (&value.variant, &value.disc) {
+        (Some(variant), None) => Some(Lin::constant(*variant as i128)),
+        (None, Some(disc)) => Some(disc.clone()),
+        _ => None,
+    }
+}
+
 /// Substitute template path leaves and container identities that resolve
 /// through a caller literal list (D162), failing closed for unmodeled
 /// literal fields or conflicting mappings.
@@ -3265,6 +3292,13 @@ fn add_literal_path_maps(
                 insert_sym_sub(sym_sub, raw, sym)?;
             }
             (Sym::List(_) | Sym::Struct(_) | Sym::Enum(_), false) => {
+                if matches!(sym, Sym::Enum(_))
+                    && let Some(disc) = enum_discriminant_lin(&sym)
+                {
+                    // D236: a literal-path enum leaf exposes its discriminant
+                    // to branch-summary path conditions as a linear value.
+                    insert_lin_sub(int_sub, raw, disc)?;
+                }
                 insert_sym_sub(sym_sub, raw, sym)?;
             }
             _ => {}
@@ -4034,6 +4068,15 @@ fn instantiate_mut_ref_cases(
         Some(result) => result,
         None => fresh.fresh_like(caller),
     };
+    // D236: terminal states come from an exhaustive control-flow split (for
+    // example match arms over an opaque enum discriminant), so at least one
+    // case condition holds on every valid call path.
+    staged_bounds.push(bf_or(
+        instantiated
+            .iter()
+            .map(|(condition, _)| condition.clone())
+            .collect(),
+    ));
     for (condition, value) in &instantiated {
         conditional_symbol_equal(&result, value, condition, &mut staged_bounds, fresh)?;
     }
@@ -4056,13 +4099,25 @@ fn instantiate_return_cases(
         return None;
     }
     let result = fresh.fresh_for_shape(summary.ret_shape.as_ref()?)?;
+    let mut staged_bounds = Vec::new();
+    let mut conditions = Vec::with_capacity(summary.ret_cases.len());
     for case in &summary.ret_cases {
         let maps =
             build_condition_template_maps(&case.template, &case.condition, None, param_syms)?;
         let condition = instantiate_bf_strict(&case.condition, &maps.int_sub, &maps.bool_sub)?;
-        let value = instantiate_value_template(&case.template, param_syms, bounds, fresh, context)?;
-        conditional_symbol_equal(&result, &value, &condition, bounds, fresh)?;
+        let value = instantiate_value_template(
+            &case.template,
+            param_syms,
+            &mut staged_bounds,
+            fresh,
+            context,
+        )?;
+        conditions.push(condition.clone());
+        conditional_symbol_equal(&result, &value, &condition, &mut staged_bounds, fresh)?;
     }
+    // D236: exhaustive terminal return paths imply at least one case condition.
+    staged_bounds.push(bf_or(conditions));
+    bounds.extend(staged_bounds);
     Some(result)
 }
 
@@ -12555,6 +12610,36 @@ def main():
             );
         }
         let wrong = clause(&report, "post_bump_less_wrong");
+        assert_eq!(wrong.verdict, Verdict::Failed);
+        assert_eq!(wrong.provenance.rules, vec![ProofRule::LinearIntBoolSolver]);
+    }
+
+    #[test]
+    fn models_enum_discriminant_branch_conditions_in_summaries() {
+        let report = report_for(
+            "import prelude\n\nenum Shape:\n    Circle(Int)\n    Empty\n\nstruct Box:\n    m: Shape\n    x: Int\n\ndef is_empty(s: Shape) -> Bool:\n    match s:\n        case Shape.Circle(r):\n            return False\n        case Shape.Empty:\n            return True\n\ndef is_empty_known() -> Bool:\n    ensures result == True\n    s = Shape.Empty\n    return is_empty(s)\n\ndef is_empty_circle() -> Bool:\n    ensures result == False\n    s = Shape.Circle(3)\n    return is_empty(s)\n\ndef is_empty_wrong() -> Bool:\n    ensures result == True\n    s = Shape.Circle(3)\n    return is_empty(s)\n\ndef is_empty_narrowed(s: Shape) -> Bool:\n    ensures result == True\n    match s:\n        case Shape.Empty:\n            return is_empty(s)\n        case Shape.Circle(r):\n            return True\n\ndef bump_if_empty(s: mut ref Shape, x: mut ref Int):\n    match s:\n        case Shape.Circle(r):\n            return\n        case Shape.Empty:\n            x = x + 1\n\ndef post_bump_known(x: Int) -> Int:\n    ensures result == x + 1\n    y = x\n    s = Shape.Empty\n    bump_if_empty(s, y)\n    return y\n\ndef post_bump_noop(x: Int) -> Int:\n    ensures result == x\n    y = x\n    s = Shape.Circle(1)\n    bump_if_empty(s, y)\n    return y\n\ndef post_bump_unknown(s: Shape, x: Int) -> Int:\n    requires x < 100\n    ensures result >= x\n    y = x\n    bump_if_empty(s, y)\n    return y\n\ndef opt_empty(o: Option[Int]) -> Bool:\n    match o:\n        case Some(v):\n            return False\n        case None:\n            return True\n\ndef opt_known() -> Bool:\n    ensures result == True\n    return opt_empty(None)\n\ndef opt_some() -> Bool:\n    ensures result == False\n    return opt_empty(Some(4))\n\ndef classify(r: Result[Int, Int]) -> Int:\n    match r:\n        case Ok(v):\n            return 1\n        case Err(e):\n            return 2\n\ndef classify_known() -> Int:\n    ensures result == 2\n    return classify(Err(7))\n\ndef classify_range(r: Result[Int, Int]) -> Int:\n    ensures result >= 1\n    return classify(r)\n\ndef box_empty(b: Box) -> Bool:\n    match b.m:\n        case Shape.Circle(r):\n            return False\n        case Shape.Empty:\n            return True\n\ndef box_known() -> Bool:\n    ensures result == True\n    b = Box(Shape.Empty, 0)\n    return box_empty(b)\n\ndef box_narrowed(b: Box) -> Bool:\n    ensures result == True\n    match b.m:\n        case Shape.Empty:\n            return box_empty(b)\n        case Shape.Circle(r):\n            return True\n\ndef main():\n    return\n",
+        );
+        for function in [
+            "is_empty_known",
+            "is_empty_circle",
+            "is_empty_narrowed",
+            "post_bump_known",
+            "post_bump_noop",
+            "post_bump_unknown",
+            "opt_known",
+            "opt_some",
+            "classify_known",
+            "classify_range",
+            "box_known",
+            "box_narrowed",
+        ] {
+            assert_eq!(
+                clause(&report, function).verdict,
+                Verdict::Proved,
+                "{function} should prove"
+            );
+        }
+        let wrong = clause(&report, "is_empty_wrong");
         assert_eq!(wrong.verdict, Verdict::Failed);
         assert_eq!(wrong.provenance.rules, vec![ProofRule::LinearIntBoolSolver]);
     }

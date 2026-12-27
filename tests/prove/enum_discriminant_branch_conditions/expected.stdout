@@ -1,0 +1,14 @@
+is_empty_known: ensures `result == true`: proved
+is_empty_circle: ensures `result == false`: proved
+is_empty_wrong: ensures `result == true`: failed
+is_empty_narrowed: ensures `result == true`: proved
+post_bump_known: ensures `result == x + 1`: proved
+post_bump_noop: ensures `result == x`: proved
+post_bump_unknown: ensures `result >= x`: proved
+opt_known: ensures `result == true`: proved
+opt_some: ensures `result == false`: proved
+classify_known: ensures `result == 2`: proved
+classify_range: ensures `result >= 1`: proved
+box_known: ensures `result == true`: proved
+box_narrowed: ensures `result == true`: proved
+summary: 12 proved, 1 failed, 0 unknown

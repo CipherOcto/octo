@@ -105,8 +105,9 @@ string literal symbolic list reads (D229), and nested literal list symbolic
 reads (D230), literal-backed symbolic list index writes (D231), and nested
 literal-backed symbolic list index writes (D232), branching pure
 return-expression summaries (D233), and branching `mut ref` effect summaries
-(D234), and branch-summary path conditions over struct/parameter fields
-(D235).
+(D234), branch-summary path conditions over struct/parameter fields (D235),
+and enum/Option/Result discriminant condition mapping with exhaustive case
+disjunctions (D236).
 
 The canonical pipeline is:
 
@@ -120,7 +121,7 @@ source(s) + imports/prelude (+ extern "C" declarations / export "C" defs)
 typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
 ```
 
-Measured on the current host (2026-12-27, current D235 suite):
+Measured on the current host (2026-12-27, current D236 suite):
 `cargo test --workspace` passes, `cargo fmt --all -- --check` is clean,
 `octo-dev audit`, `counts --check`, and `refresh --check` are clean, and the
 Clang matrix is green on Clang 19.1.7, 20.1.8, and 23.1.9 (see
@@ -140,12 +141,12 @@ the block by hand. `octo-dev audit` fails when it is stale.
 <!-- octo-dev counts begin -->
 | fact | count |
 |---|---|
-| compiler unit tests | 239 |
+| compiler unit tests | 240 |
 | UI cases | 183 |
 | run cases | 59 |
 | oracle cases | 73 |
 | trace cases | 41 |
-| prove cases | 219 |
+| prove cases | 220 |
 | wasm C exports | 32 |
 <!-- octo-dev counts end -->
 
@@ -580,7 +581,12 @@ are recorded in `docs/benchmarks.md`; matrix details are in
   branch-summary path conditions through the same parameter/struct-field/
   literal-list path substitutions as their templates, so D233/D234 conditions
   may reference fields or literal elements of any parameter while opaque or
-  non-marshallable condition variables still reject the case.
+  non-marshallable condition variables still reject the case. D236 maps
+  enum/Option/Result discriminant conditions to caller discriminants or known
+  variant constants and adds the exhaustive disjunction of case conditions at
+  call sites, so match-arm helpers and conditional `mut ref` updates prove for
+  known literal values and narrowed/valid opaque discriminants; opaque
+  non-marshallable conditions still reject the case.
   Do not claim a failure from the parameter-list abstraction. D142 models symbolic list-element writes only on a pristine
   parameter-backed list (no constant/other symbolic writes) or as updates to
   the same already-tracked symbolic key, adding the same non-trapping bounds;
@@ -825,7 +831,9 @@ targets), while non-constant literal symbolic writes, out-of-range constants,
 and negative constants stay `unknown`; D166 copies enum values from enum
 parameters, struct enum fields, and literal/symbolic list-enum elements into
 caller enum positions while preserving caller discriminant and payload
-identity, keeping enum-dependent branching effects `unknown`; D167 captures
+identity, keeping enum-dependent branching effects `unknown` (later D236
+captures parameter-derived enum/Option/Result discriminant branch cases);
+D167 captures
 uniform explicit return expressions as exact call-result templates
 (constructors, identities, nested calls, literal/list aliases), keeping
 branching/fallthrough/unmodeled returns as tainted arbitrary results; D168
@@ -1152,8 +1160,8 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
 
 ## Immediate next slice
 
-D235 is the latest recorded slice (proof-lite branch-summary path conditions
-over struct/parameter fields); no further implementation slice is active. Choose the
+D236 is the latest recorded slice (proof-lite branch-summary enum/Option/Result
+discriminant conditions); no further implementation slice is active. Choose the
 next slice from the forward roadmap in `docs/plan.md`, using the researched
 staging and acceptance criteria in `docs/forward-design.md` as design input
 (for example remaining proof-lite enum/discriminant or interface-backed

@@ -966,7 +966,9 @@ literal-backed nested lists, direct symbolic-index writes into literal-backed
 lists, and nested symbolic-index writes into literal-backed nested lists
 (D226/D227/D228/D229/D230/D231/D232), branching pure return-expression case
 summaries (D233), branching `mut ref` effect case summaries (D234), and
-branch-summary path conditions over struct/parameter fields (D235),
+branch-summary path conditions over struct/parameter fields (D235), enum/
+Option/Result discriminant condition mapping with exhaustive case disjunctions
+(D236),
 intra-program proved value-call
 summaries (D143), immutable-ref/return-`None`/statement-call summaries
 (D144), deterministic repeated-match enum payload reuse keyed by
@@ -1005,7 +1007,8 @@ parameter-only path conditions and conditional final-value facts, keeping
 opaque conditions, tainted/internal templates, and unsupported final shapes on
 the tainted havoc fallback (D234), branch-summary path conditions resolving
 struct-field and literal parameter paths through shared parameter mappings
-(D235), and a conservative tainted-havoc
+(D235), enum/Option/Result discriminant condition mapping with exhaustive
+case-condition disjunctions (D236), and a conservative tainted-havoc
 fallback for unknown or uninstantiable `mut ref` effects that proves clauses
 independent of the mutated value while dependent clauses stay `unknown`
 (D168), and path-backed havocked list identities preserving constant-index
@@ -1278,6 +1281,11 @@ is optional and cannot hide diagnostics. Every new fragment rule needs:
   D235 maps branch-summary path conditions through the same parameter/struct-
   field/literal-list path substitutions as their templates for D233/D234
   cases, while unmapped or opaque condition variables still reject the case.
+  D236 additionally maps enum/Option/Result discriminants in branch-summary
+  conditions to caller discriminants or known variant constants and records
+  the exhaustive disjunction of case conditions at call sites, covering
+  match-arm helpers and conditional `mut ref` updates over enum/Option/Result
+  values while opaque non-marshallable conditions still reject the case.
   Remaining
   deeper-place/write precision stays open. Exit: new positive/negative prove
   fixtures, interpreter/native trap parity, no regressions in existing
@@ -1354,7 +1362,9 @@ is optional and cannot hide diagnostics. Every new fragment rule needs:
   elements into caller enum positions while preserving caller discriminant
   and payload identity, keeping enum-dependent branching effects unknown;
   D234 later captures non-enum parameter-derived branching final values as
-  conditional effect cases; D167 captures uniform explicit return expressions as exact call-result
+  conditional effect cases; D236 later captures parameter-derived
+  enum/Option/Result discriminant branch cases with exhaustive case
+  disjunctions; D167 captures uniform explicit return expressions as exact call-result
   templates (constructors, identities, nested calls, literal/list aliases),
   keeping branching/fallthrough/unmodeled returns as tainted arbitrary results;
   D168 conservatively havocs caller arguments with tainted fresh values when a

@@ -10975,3 +10975,51 @@ Solution implemented in the driver/compiler:
   `git diff --check`, `octo-dev audit`, `octo-dev counts --check`,
   `octo-dev refresh --check`, `cargo test --workspace`, and
   `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).
+
+## D236 — Proof-lite branch-summary enum discriminant conditions — 2026-12-27 — accepted
+
+- **Slice scope:** Epic 9 S4/S3 continuation following D235. Branch-summary
+  path conditions for D233 return cases and D234 `mut ref` effect cases now
+  resolve enum/Option/Result discriminant comparisons against caller
+  discriminants or known variant constants, and call sites receive the
+  exhaustive disjunction of instantiated case conditions. This proves
+  match-arm helpers and conditional mutations over known enum/Option/Result
+  literals, caller-path-narrowed discriminants, and valid opaque enum
+  discriminants (`post_bump_unknown`), while genuine impossible
+  postconditions still report `failed` and opaque non-marshallable conditions
+  still fall back conservatively. No CLI, report-format, language, runtime,
+  or codegen change.
+- **Semantics and soundness:** `build_summary_maps` maps each enum/Option/
+  Result parameter's `ENUM_DISC_BASE + param` discriminant in `int_sub` to
+  the caller symbol's known variant constant or opaque discriminant variable;
+  `add_literal_path_maps` does the same for literal-path enum leaves. The
+  D233/D234 case instantiation stages bounds atomically and adds
+  `or_i condition_i`, which holds because captured cases come from modeled
+  exhaustive terminal paths (for example exhaustive `match` arms). Without
+  that fact, opaque discriminants outside the covered variants would produce
+  spurious `failed` verdicts; with it, conditional result/effect facts compose
+  with linear solving.
+- **Implementation:** `crates/compiler/src/prove.rs` adds
+  `insert_lin_sub`/`enum_discriminant_lin`, maps discriminants in
+  `build_summary_maps` and `add_literal_path_maps`, adds staged exhaustive
+  condition disjunctions in `instantiate_return_cases` and
+  `instantiate_mut_ref_cases`, and stages return-case bounds atomically.
+- **Tests:** new compiler unit test
+  `models_enum_discriminant_branch_conditions_in_summaries`; new prove fixture
+  `enum_discriminant_branch_conditions` (12 proved, 1 failed, 0 unknown)
+  covering user enums, Option/Result, narrowed discriminants, conditional
+  `mut ref` updates with known/opaque variants, and struct-field enum
+  conditions. Derived counts: 240 compiler unit tests, 183 UI cases, 59 run
+  cases, 73 oracle cases, 41 trace cases, 220 prove cases, 32 wasm C exports.
+- **Canonical docs:** `docs/design.md` records discriminant condition mapping
+  and exhaustive case disjunctions for D233/D234/D236; `docs/forward-design.md`
+  updates Epic 9 current state, S3/S4 staging, and recorded gaps;
+  `docs/plan.md` adds the D236 milestone row and range; `docs/handover.md`
+  updates current state, suite version, proof-lite pitfalls, next-slice
+  wording, and counts block; `AGENTS.md` records the invariant/status;
+  `README.md` updates the decision range; `crates/devtool/tests/devtool.rs`
+  updates count expectations.
+- **Verification (measured 2026-12-27):** `cargo fmt --all -- --check`,
+  `git diff --check`, `octo-dev audit`, `octo-dev counts --check`,
+  `octo-dev refresh --check`, `cargo test --workspace`, and
+  `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).

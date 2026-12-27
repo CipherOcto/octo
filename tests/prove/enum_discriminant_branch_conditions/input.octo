@@ -1,0 +1,120 @@
+import prelude
+
+enum Shape:
+    Circle(Int)
+    Empty
+
+struct Box:
+    m: Shape
+    x: Int
+
+def is_empty(s: Shape) -> Bool:
+    match s:
+        case Shape.Circle(r):
+            return False
+        case Shape.Empty:
+            return True
+
+def is_empty_known() -> Bool:
+    ensures result == True
+    s = Shape.Empty
+    return is_empty(s)
+
+def is_empty_circle() -> Bool:
+    ensures result == False
+    s = Shape.Circle(3)
+    return is_empty(s)
+
+def is_empty_wrong() -> Bool:
+    ensures result == True
+    s = Shape.Circle(3)
+    return is_empty(s)
+
+def is_empty_narrowed(s: Shape) -> Bool:
+    ensures result == True
+    match s:
+        case Shape.Empty:
+            return is_empty(s)
+        case Shape.Circle(r):
+            return True
+
+def bump_if_empty(s: mut ref Shape, x: mut ref Int):
+    match s:
+        case Shape.Circle(r):
+            return
+        case Shape.Empty:
+            x = x + 1
+
+def post_bump_known(x: Int) -> Int:
+    ensures result == x + 1
+    y = x
+    s = Shape.Empty
+    bump_if_empty(s, y)
+    return y
+
+def post_bump_noop(x: Int) -> Int:
+    ensures result == x
+    y = x
+    s = Shape.Circle(1)
+    bump_if_empty(s, y)
+    return y
+
+def post_bump_unknown(s: Shape, x: Int) -> Int:
+    requires x < 100
+    ensures result >= x
+    y = x
+    bump_if_empty(s, y)
+    return y
+
+def opt_empty(o: Option[Int]) -> Bool:
+    match o:
+        case Some(v):
+            return False
+        case None:
+            return True
+
+def opt_known() -> Bool:
+    ensures result == True
+    return opt_empty(None)
+
+def opt_some() -> Bool:
+    ensures result == False
+    return opt_empty(Some(4))
+
+def classify(r: Result[Int, Int]) -> Int:
+    match r:
+        case Ok(v):
+            return 1
+        case Err(e):
+            return 2
+
+def classify_known() -> Int:
+    ensures result == 2
+    return classify(Err(7))
+
+def classify_range(r: Result[Int, Int]) -> Int:
+    ensures result >= 1
+    return classify(r)
+
+def box_empty(b: Box) -> Bool:
+    match b.m:
+        case Shape.Circle(r):
+            return False
+        case Shape.Empty:
+            return True
+
+def box_known() -> Bool:
+    ensures result == True
+    b = Box(Shape.Empty, 0)
+    return box_empty(b)
+
+def box_narrowed(b: Box) -> Bool:
+    ensures result == True
+    match b.m:
+        case Shape.Empty:
+            return box_empty(b)
+        case Shape.Circle(r):
+            return True
+
+def main():
+    return

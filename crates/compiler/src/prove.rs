@@ -4478,6 +4478,73 @@ fn eval_divmod(
     Some(if quotient { q } else { r })
 }
 
+/// True when the proof context plus solver axioms entail `goal` (D199/D200).
+fn context_proves(context: &BF, goal: &BF, fresh: &Fresh) -> bool {
+    let mut parts = vec![context.clone()];
+    let axioms = fresh.axioms_bf();
+    if axioms != BF::Const(true) {
+        parts.push(axioms);
+    }
+    parts.push(bf_not(goal.clone()));
+    sat_bf(&bf_and(parts)) == SatResult::Unsat
+}
+
+/// Model non-linear multiplication of two symbolic integers with sign and
+/// magnitude bounds when the current proof context proves operand signs
+/// (D200). No nonlinear product equality is asserted; only sound sign and
+/// lower-bound facts are added, keeping unknown signs `unknown`.
+fn eval_nonlinear_mul(
+    a: Lin,
+    b: Lin,
+    bounds: &mut Vec<BF>,
+    fresh: &mut Fresh,
+    context: Option<&BF>,
+) -> Option<Lin> {
+    let context = context_with_bounds(context, bounds)?;
+    let a_nonneg = context_proves(&context, &bf_le(a.neg()?), fresh);
+    let a_nonpos = context_proves(&context, &bf_le(a.clone()), fresh);
+    let b_nonneg = context_proves(&context, &bf_le(b.neg()?), fresh);
+    let b_nonpos = context_proves(&context, &bf_le(b.clone()), fresh);
+    if (a_nonneg && a_nonpos) || (b_nonneg && b_nonpos) {
+        return Some(Lin::constant(0));
+    }
+    let a_ge_one = context_proves(&context, &bf_not(bf_le(a.clone())), fresh);
+    let b_ge_one = context_proves(&context, &bf_not(bf_le(b.clone())), fresh);
+    let a_le_neg_one = context_proves(&context, &bf_le(a.clone().add_const(1)?), fresh);
+    let b_le_neg_one = context_proves(&context, &bf_le(b.clone().add_const(1)?), fresh);
+    let same_linear = a == b;
+    let opposite_linear = a == b.neg()? || b == a.neg()?;
+    let nonnegative = same_linear || (a_nonneg && b_nonneg) || (a_nonpos && b_nonpos);
+    let nonpositive = opposite_linear || (a_nonneg && b_nonpos) || (a_nonpos && b_nonneg);
+    if !nonnegative && !nonpositive {
+        return None;
+    }
+    let product = Lin::var(fresh.next_id());
+    if nonnegative {
+        bounds.push(bf_le(product.neg()?));
+    }
+    if nonpositive {
+        bounds.push(bf_le(product.clone()));
+    }
+    if a_nonneg && b_ge_one {
+        // a * b >= a
+        bounds.push(bf_le(a.sub(&product)?));
+    }
+    if b_nonneg && a_ge_one {
+        // a * b >= b
+        bounds.push(bf_le(b.sub(&product)?));
+    }
+    if a_nonpos && b_le_neg_one {
+        // a * b >= -a
+        bounds.push(bf_le(product.clone().add(&a)?.neg()?));
+    }
+    if b_nonpos && a_le_neg_one {
+        // a * b >= -b
+        bounds.push(bf_le(product.clone().add(&b)?.neg()?));
+    }
+    Some(product)
+}
+
 /// Model a variable-divisor division or remainder with sign and magnitude
 /// bounds when the current proof context proves the divisor sign (D199).
 /// The exact remainder equation is nonlinear, so no equality linking quotient,
@@ -4492,15 +4559,7 @@ fn eval_variable_divmod(
     context: Option<&BF>,
 ) -> Option<Lin> {
     let context = context_with_bounds(context, bounds)?;
-    let proves = |goal: &BF, fresh: &Fresh| -> bool {
-        let mut parts = vec![context.clone()];
-        let axioms = fresh.axioms_bf();
-        if axioms != BF::Const(true) {
-            parts.push(axioms);
-        }
-        parts.push(bf_not(goal.clone()));
-        sat_bf(&bf_and(parts)) == SatResult::Unsat
-    };
+    let proves = |goal: &BF, fresh: &Fresh| -> bool { context_proves(&context, goal, fresh) };
     let divisor_positive = proves(&bf_not(bf_le(divisor.clone())), fresh);
     let divisor_negative = if divisor_positive {
         false
@@ -4587,7 +4646,7 @@ fn eval_binary(
                 } else if let Some(factor) = b.constant_value() {
                     Some(Sym::Int(a.scale(factor)?))
                 } else {
-                    None
+                    Some(Sym::Int(eval_nonlinear_mul(a, b, bounds, fresh, context)?))
                 }
             }
             _ => None,
@@ -8642,6 +8701,37 @@ mod tests {
         }
         assert_eq!(clause(&report, "div_var_wrong").verdict, Verdict::Failed);
         let unknown = clause(&report, "mod_var_unknown_sign");
+        assert_eq!(unknown.verdict, Verdict::Unknown);
+        assert_eq!(
+            unknown.provenance.unknown_causes,
+            vec![UnknownCause::OutOfFragment]
+        );
+    }
+
+    #[test]
+    fn models_nonlinear_multiplication_sign_bounds() {
+        let report = report_for(
+            "def mul_nonneg(x: Int, y: Int) -> Int:\n    requires x >= 0 and y >= 0\n    ensures result >= 0\n    return x * y\n\ndef mul_nonpos_both(x: Int, y: Int) -> Int:\n    requires x <= 0 and y <= 0\n    ensures result >= 0\n    return x * y\n\ndef mul_mixed_nonneg_nonpos(x: Int, y: Int) -> Int:\n    requires x >= 0 and y <= 0\n    ensures result <= 0\n    return x * y\n\ndef mul_mixed_nonpos_nonneg(x: Int, y: Int) -> Int:\n    requires x <= 0 and y >= 0\n    ensures result <= 0\n    return x * y\n\ndef mul_zero_operand(x: Int, y: Int) -> Int:\n    requires x == 0\n    ensures result == 0\n    return x * y\n\ndef mul_square(x: Int) -> Int:\n    ensures result >= 0\n    return x * x\n\ndef mul_neg_square(x: Int) -> Int:\n    ensures result <= 0\n    return x * (0 - x)\n\ndef mul_magnitude(x: Int, y: Int) -> Int:\n    requires x >= 0 and y >= 1\n    ensures result >= x\n    return x * y\n\ndef mul_magnitude_neg(x: Int, y: Int) -> Int:\n    requires x <= 0 and y <= -1\n    ensures result >= 0 - x\n    return x * y\n\ndef mul_unknown(x: Int, y: Int) -> Int:\n    ensures result >= 0\n    return x * y\n\ndef mul_wrong(x: Int, y: Int) -> Int:\n    requires x >= 0 and y >= 0\n    ensures result >= 1\n    return x * y\n\ndef main():\n    return\n",
+        );
+        for function in [
+            "mul_nonneg",
+            "mul_nonpos_both",
+            "mul_mixed_nonneg_nonpos",
+            "mul_mixed_nonpos_nonneg",
+            "mul_zero_operand",
+            "mul_square",
+            "mul_neg_square",
+            "mul_magnitude",
+            "mul_magnitude_neg",
+        ] {
+            assert_eq!(
+                clause(&report, function).verdict,
+                Verdict::Proved,
+                "{function} should prove"
+            );
+        }
+        assert_eq!(clause(&report, "mul_wrong").verdict, Verdict::Failed);
+        let unknown = clause(&report, "mul_unknown");
         assert_eq!(unknown.verdict, Verdict::Unknown);
         assert_eq!(
             unknown.provenance.unknown_causes,

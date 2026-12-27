@@ -9429,3 +9429,46 @@ Solution implemented in the driver/compiler:
   `git diff --check`, `snake-dev audit`, `snake-dev counts --check`,
   `snake-dev refresh --check`, `cargo test --workspace`, and
   `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).
+
+## D200 — Proof-lite nonlinear multiplication sign bounds — 2026-12-27 — accepted
+
+- **Slice scope:** Epic 9 S2 continuation. Non-linear multiplication of two
+  symbolic integers previously returned `unknown` unless one operand was a
+  constant factor. When the current proof context proves operand signs,
+  `x * y` now adds sound sign and lower-bound facts (`x * y >= 0` for same
+  signs or identical/negated linear factors, `x * y <= 0` for opposite signs,
+  `x * y >= x` when `x >= 0` and `y >= 1`, `x * y >= -x` when `x <= 0` and
+  `y <= -1`, and exact zero when either factor is context-zero), while
+  unknown-sign products, general nonlinear product equalities, and the
+  existing constant-scaling path remain as before. No CLI, report-format,
+  language, runtime, or codegen change.
+- **Semantics and soundness:** `eval_binary` falls back to
+  `eval_nonlinear_mul` when neither multiplication operand is constant; a
+  shared `context_proves` helper checks whether the current proof context plus
+  solver axioms entails a bound using `Unsat`, without turning `Sat`/`Unknown`
+  into a proof. The product is a fresh linear symbol constrained only by sound
+  sign/lower-bound implications derived from proven operand facts, with exact
+  zero short-circuited for context-zero operands and syntactic square/negative
+  square facts. No nonlinear equality between operands and product is
+  asserted. New fixture `nonlinear_multiplication_bounds` proves same/opposite
+  sign products, zero operands, square and negated-square signs, and positive/
+  negative magnitude lower bounds, fails a too-strong lower bound, and keeps
+  unconstrained product signs `unknown`.
+- **Implementation:** `crates/compiler/src/prove.rs` adds `context_proves`,
+  `eval_nonlinear_mul`, and the `BinOp::Mul` fallback, and reuses
+  `context_proves` from `eval_variable_divmod`. Adds unit test
+  `models_nonlinear_multiplication_sign_bounds` and prove fixture
+  `nonlinear_multiplication_bounds` (9 proved, 1 failed, 1 unknown). Derived
+  counts: 201 compiler unit tests, 166 UI cases, 52 run cases, 66 oracle
+  cases, 38 trace cases, 195 prove cases, 32 wasm C exports.
+- **Canonical docs:** `docs/design.md` records context-proven nonlinear
+  multiplication bounds; `docs/forward-design.md` updates Epic 9 current state
+  and S2 staging; `docs/plan.md` adds the D200 milestone row and range;
+  `docs/handover.md` updates current state, suite version, proof-lite pitfalls,
+  next-slice wording, and counts block; `AGENTS.md` records the
+  invariant/status; `README.md` updates the decision range;
+  `crates/devtool/tests/devtool.rs` updates count expectations.
+- **Verification (measured 2026-12-27):** `cargo fmt --all -- --check`,
+  `git diff --check`, `snake-dev audit`, `snake-dev counts --check`,
+  `snake-dev refresh --check`, `cargo test --workspace`, and
+  `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).

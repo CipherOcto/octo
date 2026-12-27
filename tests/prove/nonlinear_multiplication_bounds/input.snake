@@ -1,0 +1,54 @@
+def mul_nonneg(x: Int, y: Int) -> Int:
+    requires x >= 0 and y >= 0
+    ensures result >= 0
+    return x * y
+
+def mul_nonpos_both(x: Int, y: Int) -> Int:
+    requires x <= 0 and y <= 0
+    ensures result >= 0
+    return x * y
+
+def mul_mixed_nonneg_nonpos(x: Int, y: Int) -> Int:
+    requires x >= 0 and y <= 0
+    ensures result <= 0
+    return x * y
+
+def mul_mixed_nonpos_nonneg(x: Int, y: Int) -> Int:
+    requires x <= 0 and y >= 0
+    ensures result <= 0
+    return x * y
+
+def mul_zero_operand(x: Int, y: Int) -> Int:
+    requires x == 0
+    ensures result == 0
+    return x * y
+
+def mul_square(x: Int) -> Int:
+    ensures result >= 0
+    return x * x
+
+def mul_neg_square(x: Int) -> Int:
+    ensures result <= 0
+    return x * (0 - x)
+
+def mul_magnitude(x: Int, y: Int) -> Int:
+    requires x >= 0 and y >= 1
+    ensures result >= x
+    return x * y
+
+def mul_magnitude_neg(x: Int, y: Int) -> Int:
+    requires x <= 0 and y <= -1
+    ensures result >= 0 - x
+    return x * y
+
+def mul_unknown(x: Int, y: Int) -> Int:
+    ensures result >= 0
+    return x * y
+
+def mul_wrong(x: Int, y: Int) -> Int:
+    requires x >= 0 and y >= 0
+    ensures result >= 1
+    return x * y
+
+def main():
+    return

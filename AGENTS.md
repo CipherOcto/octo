@@ -278,7 +278,8 @@ the handover counts block.
   disjoint writes also compose for calls nested in expressions (D198);
   variable `/`/`%` divisors with context-proven positive or negative signs
   gain sound sign/magnitude bounds while unknown-sign divisors stay out of
-  fragment (D199);
+  fragment (D199); nonlinear multiplication gains context-proven sign and
+  lower-bound facts without nonlinear product equalities (D200);
   `mut ref` list
   summaries transfer multiple symbolic-index
   writes onto parameter-backed or literal caller lists under
@@ -466,7 +467,9 @@ the handover counts block.
   equalities refine the first variable whose coefficient exactly divides every
   remaining coefficient and constant to the negated rest divided by that
   coefficient with chained substitution (D185/D186); keep unknown-sign or zero
-  divisors unknown.
+  divisors unknown. Nonlinear multiplication adds a fresh product symbol with
+  only context-proven sign/lower bounds and syntactic square/negated-square
+  signs, never nonlinear product equalities or unknown-sign inference (D200).
   Symbolic list-index reads on modeled parameter-backed lists add non-trapping
   bounds and deterministic arbitrary elements keyed by list identity and index
   expression; counterexamples depending on that abstraction stay `unknown`
@@ -579,7 +582,7 @@ the handover counts block.
   only after the language stabilizes.
 - **Generics, meta-programming, and acceleration status (D106, D107, D108,
   D109, D110, D111, D112, D113, D122, D123, D126, D127, D128, D129, D130,
-  D131, D132, D133, D134, D135, D136, D137, D138, D139, D140, D141, D142, D143, D144, D145, D146, D147, D148, D149, D150, D151, D152, D153, D154, D155, D156, D157, D158, D159, D160, D161, D162, D163, D164, D165, D166, D167, D168, D169, D170, D171, D172, D173, D174, D175, D176, D177, D178, D179, D180, D181, D182, D183, D184, D185, D186, D187, D188, D189, D190, D191, D192, D193, D194, D195, D196, D197, D198, D199):** built-in
+  D131, D132, D133, D134, D135, D136, D137, D138, D139, D140, D141, D142, D143, D144, D145, D146, D147, D148, D149, D150, D151, D152, D153, D154, D155, D156, D157, D158, D159, D160, D161, D162, D163, D164, D165, D166, D167, D168, D169, D170, D171, D172, D173, D174, D175, D176, D177, D178, D179, D180, D181, D182, D183, D184, D185, D186, D187, D188, D189, D190, D191, D192, D193, D194, D195, D196, D197, D198, D199, D200):** built-in
   `List[T]`/`Option[T]`/`Result[T, E]` generics, top-level generic functions
   and methods with monomorphization (D111/D122), explicit call-site type
   arguments (D123), user-declared generic structs/enums with concrete
@@ -630,8 +633,9 @@ the handover counts block.
   pairing-metadata propagation (D193), compatible constant/symbolic
   list-write composition (D194), path-disjoint list write keys (D195), and
   path-disjoint summary write transfer (D196), caller-context summary
-  writes (D197), expression-call context propagation (D198), and
-  variable-divisor sign bounds (D199) exist;
+  writes (D197), expression-call context propagation (D198),
+  variable-divisor sign bounds (D199), and nonlinear multiplication sign
+  bounds (D200) exist;
   traits/bounds and generic ABI/export signatures remain future work ordered
   after named
   modules/separate compilation (D107; named module/visibility/stable symbols

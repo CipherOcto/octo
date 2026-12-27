@@ -1,0 +1,12 @@
+mul_nonneg: ensures `result >= 0`: proved
+mul_nonpos_both: ensures `result >= 0`: proved
+mul_mixed_nonneg_nonpos: ensures `result <= 0`: proved
+mul_mixed_nonpos_nonneg: ensures `result <= 0`: proved
+mul_zero_operand: ensures `result == 0`: proved
+mul_square: ensures `result >= 0`: proved
+mul_neg_square: ensures `result <= 0`: proved
+mul_magnitude: ensures `result >= x`: proved
+mul_magnitude_neg: ensures `result >= 0 - x`: proved
+mul_unknown: ensures `result >= 0`: unknown
+mul_wrong: ensures `result >= 1`: failed
+summary: 9 proved, 1 failed, 1 unknown

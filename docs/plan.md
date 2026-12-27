@@ -303,8 +303,9 @@ here.
 | Post-M4 | Proof-lite caller-context summary writes | D197 |
 | Post-M4 | Proof-lite expression-call context propagation | D198 |
 | Post-M4 | Proof-lite variable-divisor sign bounds | D199 |
+| Post-M4 | Proof-lite nonlinear multiplication sign bounds | D200 |
 
-## Future goals — direction and roadmap (D106–D199)
+## Future goals — direction and roadmap (D106–D200)
 
 Current state and D106 guardrails are recorded in `docs/decisions.md` D106;
 the post-M4 direction review is D107; external surveys and LLVM backend

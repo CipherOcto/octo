@@ -5,7 +5,7 @@ def good(x: Int) -> Int:
 
 def unproved(x: Int) -> Int:
     ensures result >= 0
-    return x * x
+    return x * x * x + 36
 
 def fail_requires(x: Int) -> Int:
     requires x > 0

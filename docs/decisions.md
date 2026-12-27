@@ -9509,3 +9509,41 @@ Solution implemented in the driver/compiler:
   `git diff --check`, `snake-dev audit`, `snake-dev counts --check`,
   `snake-dev refresh --check`, `cargo test --workspace`, and
   `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).
+
+## D202 — Proof-lite nonzero-divisor remainder bounds — 2026-12-27 — accepted
+
+- **Slice scope:** Epic 9 S2 continuation of D199/D201. Remainder `/`-family
+  modeling previously required a context-proven divisor sign; a nonzero
+  divisor with unknown sign still determines remainder sign and `|r| <= |x|`.
+  When the context proves `d != 0` and the dividend sign (without proving the
+  divisor sign), `x % d` now adds the dividend-sign remainder bounds and
+  `|r| <= |x|`; quotient `x / d`, unknown divisor sign with unknown divisor
+  zero-ness, and unknown dividend sign stay out of fragment. No CLI, report-
+  format, language, runtime, or codegen change.
+- **Semantics and soundness:** `eval_variable_divmod` checks a disjunctive
+  solver entailment of `d != 0` (not `d <= 0 and d >= 0`) in addition to the
+  D199 sign entailment. When the divisor sign is not proven but nonzero and
+  the dividend sign is proven, only the remainder is modeled, with truncated-
+  division sign and magnitude bounds that hold for every nonzero divisor; no
+  |d|-dependent bound or quotient bound is added without a divisor sign.
+  New fixture `nonzero_divisor_remainder` proves nonnegative/nonpositive and
+  zero-dividend remainder bounds with unknown divisor sign, fails a wrong
+  stronger remainder claim, and keeps unknown divisor sign without nonzero
+  evidence plus unknown-sign quotient `unknown`.
+- **Implementation:** `crates/compiler/src/prove.rs` adds the nonzero-divisor
+  check and unknown-sign remainder branch inside `eval_variable_divmod`. Adds
+  unit test `models_nonzero_divisor_remainder_bounds` and prove fixture
+  `nonzero_divisor_remainder` (3 proved, 1 failed, 2 unknown). Derived counts:
+  203 compiler unit tests, 166 UI cases, 52 run cases, 66 oracle cases, 38
+  trace cases, 197 prove cases, 32 wasm C exports.
+- **Canonical docs:** `docs/design.md` records nonzero-divisor remainder
+  bounds; `docs/forward-design.md` updates Epic 9 current state and S2
+  staging; `docs/plan.md` adds the D202 milestone row and range;
+  `docs/handover.md` updates current state, suite version, proof-lite pitfalls,
+  next-slice wording, and counts block; `AGENTS.md` records the
+  invariant/status; `README.md` updates the decision range;
+  `crates/devtool/tests/devtool.rs` updates count expectations.
+- **Verification (measured 2026-12-27):** `cargo fmt --all -- --check`,
+  `git diff --check`, `snake-dev audit`, `snake-dev counts --check`,
+  `snake-dev refresh --check`, `cargo test --workspace`, and
+  `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).

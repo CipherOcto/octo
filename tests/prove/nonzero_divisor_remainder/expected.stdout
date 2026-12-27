@@ -1,0 +1,7 @@
+mod_nonzero_nonneg: ensures `result >= 0 and result <= x`: proved
+mod_nonzero_nonpos: ensures `result <= 0 and result >= x`: proved
+mod_nonzero_zero: ensures `result == 0`: proved
+div_nonzero_unknown_sign: ensures `result >= 0`: unknown
+mod_unknown_divisor_nonzero: ensures `result >= 0`: unknown
+mod_nonzero_wrong: ensures `result >= 1`: failed
+summary: 3 proved, 1 failed, 2 unknown

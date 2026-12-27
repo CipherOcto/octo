@@ -1,0 +1,32 @@
+def mod_nonzero_nonneg(x: Int, d: Int) -> Int:
+    requires x >= 0 and d != 0
+    ensures result >= 0 and result <= x
+    return x % d
+
+def mod_nonzero_nonpos(x: Int, d: Int) -> Int:
+    requires x <= 0 and d != 0
+    ensures result <= 0 and result >= x
+    return x % d
+
+def mod_nonzero_zero(x: Int, d: Int) -> Int:
+    requires x == 0 and d != 0
+    ensures result == 0
+    return x % d
+
+def div_nonzero_unknown_sign(x: Int, d: Int) -> Int:
+    requires x >= 0 and d != 0
+    ensures result >= 0
+    return x / d
+
+def mod_unknown_divisor_nonzero(x: Int, d: Int) -> Int:
+    requires x >= 0
+    ensures result >= 0
+    return x % d
+
+def mod_nonzero_wrong(x: Int, d: Int) -> Int:
+    requires x >= 0 and d != 0
+    ensures result >= 1
+    return x % d
+
+def main():
+    return

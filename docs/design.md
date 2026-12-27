@@ -721,7 +721,9 @@ def main():
   operand sign relation, without asserting the nonlinear product equality
   (D200). A variable divisor also returns exact quotient `0` and remainder
   dividend `x` when the context proves the divisor sign and `|x| < |d|`
-  (D201).
+  (D201). When the context proves `d != 0` and the dividend sign but not the
+  divisor sign, remainder `%` still adds the dividend-sign bounds and
+  `|r| <= |x|` while unknown-sign quotient stays out of fragment (D202).
   Unmapped
   callee-internal leaf values
   in nested struct/list summary templates (such as unmodified sibling fields)

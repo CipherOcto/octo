@@ -4566,15 +4566,36 @@ fn eval_variable_divmod(
     } else {
         proves(&bf_not(bf_le(divisor.neg()?)), fresh)
     };
-    if !divisor_positive && !divisor_negative {
-        return None;
-    }
+    let divisor_nonzero = if divisor_positive || divisor_negative {
+        true
+    } else {
+        proves(
+            &bf_not(bf_and(vec![bf_le(divisor.clone()), bf_le(divisor.neg()?)])),
+            fresh,
+        )
+    };
     let dividend_nonnegative = proves(&bf_le(dividend.neg()?), fresh);
     let dividend_nonpositive = if dividend_nonnegative {
         false
     } else {
         proves(&bf_le(dividend.clone()), fresh)
     };
+    if !divisor_positive && !divisor_negative {
+        // The divisor sign is unknown, but a nonzero divisor still gives the
+        // remainder the dividend's sign and magnitude bound |r| <= |x|.
+        if quotient || !divisor_nonzero || !(dividend_nonnegative || dividend_nonpositive) {
+            return None;
+        }
+        let r = Lin::var(fresh.next_id());
+        if dividend_nonnegative {
+            bounds.push(bf_le(r.neg()?));
+            bounds.push(bf_le(r.clone().sub(&dividend)?));
+        } else {
+            bounds.push(bf_le(r.clone()));
+            bounds.push(bf_le(dividend.clone().sub(&r)?));
+        }
+        return Some(r);
+    }
     let abs_less = if divisor_positive {
         if dividend_nonnegative {
             // 0 <= x < d
@@ -8789,6 +8810,40 @@ mod tests {
             );
         }
         assert_eq!(clause(&report, "small_wrong").verdict, Verdict::Failed);
+    }
+
+    #[test]
+    fn models_nonzero_divisor_remainder_bounds() {
+        let report = report_for(
+            "def mod_nonzero_nonneg(x: Int, d: Int) -> Int:\n    requires x >= 0 and d != 0\n    ensures result >= 0 and result <= x\n    return x % d\n\ndef mod_nonzero_nonpos(x: Int, d: Int) -> Int:\n    requires x <= 0 and d != 0\n    ensures result <= 0 and result >= x\n    return x % d\n\ndef mod_nonzero_zero(x: Int, d: Int) -> Int:\n    requires x == 0 and d != 0\n    ensures result == 0\n    return x % d\n\ndef div_nonzero_unknown_sign(x: Int, d: Int) -> Int:\n    requires x >= 0 and d != 0\n    ensures result >= 0\n    return x / d\n\ndef mod_unknown_divisor_nonzero(x: Int, d: Int) -> Int:\n    requires x >= 0\n    ensures result >= 0\n    return x % d\n\ndef mod_nonzero_wrong(x: Int, d: Int) -> Int:\n    requires x >= 0 and d != 0\n    ensures result >= 1\n    return x % d\n\ndef main():\n    return\n",
+        );
+        for function in [
+            "mod_nonzero_nonneg",
+            "mod_nonzero_nonpos",
+            "mod_nonzero_zero",
+        ] {
+            assert_eq!(
+                clause(&report, function).verdict,
+                Verdict::Proved,
+                "{function} should prove"
+            );
+        }
+        assert_eq!(
+            clause(&report, "mod_nonzero_wrong").verdict,
+            Verdict::Failed
+        );
+        for function in ["div_nonzero_unknown_sign", "mod_unknown_divisor_nonzero"] {
+            let unknown = clause(&report, function);
+            assert_eq!(
+                unknown.verdict,
+                Verdict::Unknown,
+                "{function} should be unknown"
+            );
+            assert_eq!(
+                unknown.provenance.unknown_causes,
+                vec![UnknownCause::OutOfFragment]
+            );
+        }
     }
 
     #[test]

@@ -11853,3 +11853,45 @@ Solution implemented in the driver/compiler:
   `git diff --check`, `octo-dev audit`, `octo-dev counts --check`,
   `octo-dev refresh --check`, `cargo test --workspace`, and
   `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).
+
+## D255 — Proof-lite lane-wise vector operators — 2026-12-27 — accepted
+
+- **Slice scope:** Epic 9 S2 continuation following D254. Proof-lite now models
+  lane-wise vector unary and binary operators on modeled literal vectors:
+  `+ - * / %`, unary `-`, `and`/`or`, unary `not`, and lane-wise
+  `== != < <= > >=` producing boolean vectors, with `any()`/`all()` combining
+  lane boolean formulas (`bf_or`/`bf_and`) rather than only constant flags.
+  Parameter-backed vectors, mismatched/unknown lanes, and unsupported
+  operations stay `unknown`. No CLI, report-format, language, runtime, or
+  codegen change.
+- **Semantics and soundness:** scalar short-circuit handling is restricted to
+  `Bool` result type so vector `and`/`or` evaluate both operands
+  non-short-circuit and recurse per lane through `eval_binary`. Unary vector
+  operators require all modeled lanes of the right element kind; binary
+  vector operators require equal lane counts and all modeled lanes and
+  delegate each lane to existing scalar rules (linear arithmetic, checked
+  divmod, string/tuple/boolean equality, integer ordering). `any()`/`all()`
+  fold lane `BF` values with the existing boolean simplifiers, so literal and
+  symbolic comparisons (e.g. under `requires x == y`) reduce exactly without
+  introducing new facts.
+- **Implementation:** `crates/compiler/src/prove.rs` restricts the scalar
+  `ExprKind::Binary` short-circuit branch to `expr.ty == Ty::Bool`, adds
+  vector arms to `Unary`, adds recursive vector-lane dispatch at the top of
+  `eval_binary`, and updates `VectorAny`/`VectorAll` in
+  `eval_vector_operation` to combine symbolic lane boolean formulas.
+- **Tests:** extended prove fixture `vector_unknown` with literal vector
+  arithmetic/comparison/mask cases (17 proved, 2 failed, 4 unknown, exit 1);
+  added compiler unit test `models_vector_lane_wise_operators`. Derived
+  counts: 257 compiler unit tests, 183 UI cases, 59 run cases, 73 oracle
+  cases, 41 trace cases, 229 prove cases, 32 wasm C exports.
+- **Canonical docs:** `docs/design.md` records lane-wise vector operator proof
+  modeling (D255); `docs/forward-design.md` updates Epic 9 current state, S2
+  staging, and recorded gaps; `docs/plan.md` adds the D255 milestone row and
+  range; `docs/handover.md` updates current state, suite version, proof-lite
+  pitfalls, next-slice wording, and counts block; `AGENTS.md` records the
+  invariant/status; `README.md` updates the decision range;
+  `crates/devtool/tests/devtool.rs` updates the compiler unit-test count.
+- **Verification (measured 2026-12-27):** `cargo fmt --all -- --check`,
+  `git diff --check`, `octo-dev audit`, `octo-dev counts --check`,
+  `octo-dev refresh --check`, `cargo test --workspace`, and
+  `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).

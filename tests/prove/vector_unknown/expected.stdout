@@ -12,4 +12,13 @@ mask_select: ensures `result == 7`: proved
 sum_symbolic: ensures `result == x + x`: proved
 min_symbolic: ensures `result == x`: unknown
 wrong_sum: ensures `result == 11`: failed
-summary: 9 proved, 1 failed, 4 unknown
+vec_add_lit: ensures `result == 10`: proved
+vec_neg_lit: ensures `result == -3`: proved
+vec_eq_all: ensures `result == true`: proved
+vec_ne_any: ensures `result == true`: proved
+vec_lt_all: ensures `result == true`: proved
+vec_bool_ops: ensures `result == false`: proved
+vec_select_mask: ensures `result == 3`: proved
+vec_eq_sym: ensures `result == true`: proved
+vec_add_wrong: ensures `result == 11`: failed
+summary: 17 proved, 2 failed, 4 unknown

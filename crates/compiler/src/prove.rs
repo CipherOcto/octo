@@ -2135,17 +2135,17 @@ fn eval_vector_operation(callee: &Callee, values: Vec<Sym>) -> Option<Sym> {
             };
             let mut flags = Vec::with_capacity(vector.items.len());
             for item in &vector.items {
-                let Some(Sym::Bool(BF::Const(flag))) = item else {
+                let Some(Sym::Bool(flag)) = item else {
                     return None;
                 };
-                flags.push(*flag);
+                flags.push(flag.clone());
             }
             let result = if matches!(callee, Callee::VectorAny) {
-                flags.into_iter().any(|flag| flag)
+                bf_or(flags)
             } else {
-                flags.into_iter().all(|flag| flag)
+                bf_and(flags)
             };
-            Some(Sym::Bool(BF::Const(result)))
+            Some(Sym::Bool(result))
         }
         Callee::VectorSelect => {
             let [Sym::Vector(mask), Sym::Vector(a), Sym::Vector(b)] = values.as_slice() else {
@@ -2331,11 +2331,31 @@ fn eval_expr(
             match (op, inner) {
                 (UnaryOp::Neg, Sym::Int(lin)) => Some(Sym::Int(lin.neg()?)),
                 (UnaryOp::Not, Sym::Bool(bf)) => Some(Sym::Bool(bf_not(bf))),
+                (UnaryOp::Neg, Sym::Vector(vector)) => {
+                    let mut items = Vec::with_capacity(vector.items.len());
+                    for item in &vector.items {
+                        let Some(Sym::Int(value)) = item else {
+                            return None;
+                        };
+                        items.push(Some(Sym::Int(value.neg()?)));
+                    }
+                    Some(Sym::Vector(VectorVal { items }))
+                }
+                (UnaryOp::Not, Sym::Vector(vector)) => {
+                    let mut items = Vec::with_capacity(vector.items.len());
+                    for item in &vector.items {
+                        let Some(Sym::Bool(flag)) = item else {
+                            return None;
+                        };
+                        items.push(Some(Sym::Bool(bf_not(flag.clone()))));
+                    }
+                    Some(Sym::Vector(VectorVal { items }))
+                }
                 _ => None,
             }
         }
         ExprKind::Binary { op, lhs, rhs } => {
-            if matches!(op, BinOp::And | BinOp::Or) {
+            if matches!(op, BinOp::And | BinOp::Or) && expr.ty == Ty::Bool {
                 let mut left_bounds = Vec::new();
                 let left = eval_expr(lhs, env, &mut left_bounds, fresh, context)?;
                 bounds.extend(left_bounds);
@@ -6634,6 +6654,27 @@ fn eval_binary(
     fresh: &mut Fresh,
     context: Option<&BF>,
 ) -> Option<Sym> {
+    if let (Sym::Vector(left_vec), Sym::Vector(right_vec)) = (&left, &right) {
+        if left_vec.items.len() != right_vec.items.len() {
+            return None;
+        }
+        let mut items = Vec::with_capacity(left_vec.items.len());
+        for (left_item, right_item) in left_vec.items.iter().zip(&right_vec.items) {
+            let (Some(left_item), Some(right_item)) = (left_item, right_item) else {
+                return None;
+            };
+            let lane = eval_binary(
+                op,
+                left_item.clone(),
+                right_item.clone(),
+                bounds,
+                fresh,
+                context,
+            )?;
+            items.push(Some(lane));
+        }
+        return Some(Sym::Vector(VectorVal { items }));
+    }
     match op {
         BinOp::Add => match (left, right) {
             (Sym::Int(a), Sym::Int(b)) => Some(Sym::Int(a.add(&b)?)),
@@ -14539,5 +14580,28 @@ def main():
                 vec![UnknownCause::OutOfFragment]
             );
         }
+    }
+
+    #[test]
+    fn models_vector_lane_wise_operators() {
+        let report = report_for(
+            "def vec_add() -> Int:\n    ensures result == 10\n    a: Vector[Int, 2] = [1, 2]\n    b: Vector[Int, 2] = [3, 4]\n    return (a + b).reduce_add()\n\ndef vec_neg() -> Int:\n    ensures result == -3\n    a: Vector[Int, 2] = [1, 2]\n    return (-a).reduce_add()\n\ndef vec_eq_all() -> Bool:\n    ensures result == True\n    a: Vector[Int, 2] = [1, 2]\n    b: Vector[Int, 2] = [1, 2]\n    return (a == b).all()\n\ndef vec_lt_all() -> Bool:\n    ensures result == True\n    a: Vector[Int, 2] = [1, 2]\n    b: Vector[Int, 2] = [2, 3]\n    return (a < b).all()\n\ndef vec_bool_ops() -> Bool:\n    ensures result == False\n    a: Vector[Bool, 2] = [True, False]\n    b: Vector[Bool, 2] = [False, False]\n    return (a or b).all()\n\ndef vec_select_mask() -> Int:\n    ensures result == 3\n    a: Vector[Int, 2] = [1, 2]\n    b: Vector[Int, 2] = [2, 3]\n    return (a < b).select(a, b).reduce_add()\n\ndef vec_eq_sym(x: Int, y: Int) -> Bool:\n    requires x == y\n    ensures result == True\n    a: Vector[Int, 2] = [x, 1]\n    b: Vector[Int, 2] = [y, 1]\n    return (a == b).all()\n\ndef vec_add_wrong() -> Int:\n    ensures result == 11\n    a: Vector[Int, 2] = [1, 2]\n    b: Vector[Int, 2] = [3, 4]\n    return (a + b).reduce_add()\n\ndef main():\n    return\n",
+        );
+        for function in [
+            "vec_add",
+            "vec_neg",
+            "vec_eq_all",
+            "vec_lt_all",
+            "vec_bool_ops",
+            "vec_select_mask",
+            "vec_eq_sym",
+        ] {
+            assert_eq!(
+                clause(&report, function).verdict,
+                Verdict::Proved,
+                "{function} should prove"
+            );
+        }
+        assert_eq!(clause(&report, "vec_add_wrong").verdict, Verdict::Failed);
     }
 }

@@ -353,8 +353,9 @@ here.
 | Post-M4 | Proof-lite deferred nested place-chain index-step refresh | D247 |
 | Post-M4 | Proof-lite shape-changing nested literal-list symbolic writes | D248 |
 | Post-M4 | Proof-lite partial tuple destructuring with unmodeled fields | D249 |
+| Post-M4 | Proof-lite place-target operator compound summaries | D250 |
 
-## Future goals — direction and roadmap (D106–D249)
+## Future goals — direction and roadmap (D106–D250)
 
 Current state and D106 guardrails are recorded in `docs/decisions.md` D106;
 the post-M4 direction review is D107; external surveys and LLVM backend
@@ -450,7 +451,9 @@ semantics, tests, and measurements.
      index expression side effects; D248 models shape-changing nested
      literal-list symbolic writes through ragged union slots; D249 binds
      modeled tuple-destructuring targets while leaving unmodeled bindings
-     absent; D226 models symbolic-index
+     absent; D250 models place-target operator compound calls through
+     forward/reverse method summaries with place writeback and extends
+     literal symbolic place reads to exact selection; D226 models symbolic-index
      reads on small scalar literal-backed lists through conditional element
      equalities and non-trapping bounds; D227 extends exact symbolic selection
      recursively to tuple/struct literal elements; D228 extends it to
@@ -504,7 +507,8 @@ semantics, tests, and measurements.
      the post-evaluation environment after later index expression side effects;
      D248 models shape-changing nested literal-list symbolic writes with
      ragged union slots; D249 binds modeled tuple-destructuring targets while
-     leaving unmodeled bindings conservative;
+     leaving unmodeled bindings conservative; D250 models place-target
+     operator compound calls and literal symbolic place reads;
      interface-driven cross-module linking and
      globs remain
      deferred.

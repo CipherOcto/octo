@@ -11636,3 +11636,53 @@ Solution implemented in the driver/compiler:
   `git diff --check`, `octo-dev audit`, `octo-dev counts --check`,
   `octo-dev refresh --check`, `cargo test --workspace`, and
   `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).
+
+## D250 — Proof-lite place-target operator compound summaries and literal symbolic place reads — 2026-12-27 — accepted
+
+- **Slice scope:** Epic 9 S2 continuation following D249. Proof-lite now
+  models `Stmt::OperatorCompoundPlace` (field/list-element overloaded
+  compound targets) through the existing operator-method summaries for all
+  four shapes (`ForwardInPlace`, `ForwardBinary`, `ReverseInPlace`,
+  `ReverseBinary`): RHS evaluation runs before target index evaluation,
+  mut-ref receiver updates and binary results write back into the one-time
+  target place, and reverse calls keep `[value, target]` argument order.
+  While wiring target reads, literal-backed symbolic-index place reads now
+  use the existing exact conditional literal selection (`literal_symbolic_element`)
+  instead of rejecting literal lists. No CLI, report-format, language,
+  runtime, or codegen change.
+- **Semantics and soundness:** place-target calls reuse D137 lowering order
+  (RHS value first, then target place chain, refreshing a deferred plain-local
+  RHS against target-index mutations) and D046/D047/D136/D137 dispatch
+  summaries. Mut-ref receiver updates come from the summary's post-call
+  parameter value and are written back through the target place path;
+  binary fallbacks store the summarized call result; reverse shapes only
+  update other mut-ref locals when their operand is a plain local. Missing
+  summaries, non-place reads, out-of-fragment path writes, and unmodeled
+  targets conservatively remove the target root and report `unknown`.
+  Literal symbolic place reads use the same exact conditional selection and
+  non-trapping bounds as expression reads (D226/D230), keeping dependent
+  selections exact without adding new facts outside the path.
+- **Implementation:** `crates/compiler/src/prove.rs` implements the
+  `Stmt::OperatorCompoundPlace` proof arm using `prepare_summary_call_with_args`
+  and `write_place_path`/`read_place_path`, and extends `read_place_path`'s
+  `PlaceStep::SymbolicIndex` branch to select literal-backed lists via
+  `literal_symbolic_element`.
+- **Tests:** extended prove fixture `place_compound_unknown` with
+  `add`/`fallback`/`list_elem_range`/`rev_place`/`rev_binary` proved and
+  `add_wrong`/`list_elem_wrong`/`rev_binary_wrong` failed (5 proved, 3
+  failed, 0 unknown, exit 1); added compiler unit test
+  `models_place_target_operator_compound_summaries`. Derived counts: 252
+  compiler unit tests, 183 UI cases, 59 run cases, 73 oracle cases, 41 trace
+  cases, 229 prove cases, 32 wasm C exports.
+- **Canonical docs:** `docs/design.md` records place-target operator compound
+  summaries and literal symbolic place reads (D250);
+  `docs/forward-design.md` updates Epic 9 current state, S2 staging, and
+  recorded gaps; `docs/plan.md` adds the D250 milestone row and range;
+  `docs/handover.md` updates current state, suite version, proof-lite
+  pitfalls, next-slice wording, and counts block; `AGENTS.md` records the
+  invariant/status; `README.md` updates the decision range;
+  `crates/devtool/tests/devtool.rs` updates the compiler unit-test count.
+- **Verification (measured 2026-12-27):** `cargo fmt --all -- --check`,
+  `git diff --check`, `octo-dev audit`, `octo-dev counts --check`,
+  `octo-dev refresh --check`, `cargo test --workspace`, and
+  `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).

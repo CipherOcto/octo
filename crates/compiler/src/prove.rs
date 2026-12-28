@@ -6568,6 +6568,15 @@ fn read_place_path(
             let Sym::List(list) = sym else {
                 return None;
             };
+            if let Some(items) = list.items.as_ref() {
+                if list.symbolic_havoc {
+                    return None;
+                }
+                // D250: literal-backed place reads use the same exact
+                // conditional selection as expression reads (D226/D230).
+                let element = literal_symbolic_element(items, list, index, bounds, fresh)?;
+                return read_place_path(&element, rest, bounds, fresh);
+            }
             let base = list_symbolic_base(&list.len)?;
             let element = symbolic_element_current(list, base, index, bounds, fresh)?;
             read_place_path(&element, rest, bounds, fresh)
@@ -7554,17 +7563,149 @@ impl<'a> ExecCtx<'a> {
                     ..Flow::default()
                 }
             }
-            Stmt::OperatorCompoundPlace { target, .. } => {
+            Stmt::OperatorCompoundPlace {
+                target,
+                value,
+                method,
+                shape,
+                ..
+            } => {
                 let mut normal = Vec::new();
                 for mut state in states {
                     if !state.ok {
                         normal.push(state);
                         continue;
                     }
-                    if let Some(root) = target.place_root_local() {
-                        state.env.remove(&root);
+                    let root_local = target.place_root_local();
+                    let fail = |state: &mut State, normal: &mut Vec<State>| {
+                        if let Some(root) = root_local {
+                            state.env.remove(&root);
+                        }
+                        normal.push(state.clone().unknown());
+                    };
+                    let context =
+                        bf_and(vec![self.requires_assumptions.clone(), state.path.clone()]);
+                    let mut bounds = Vec::new();
+                    let Some(value_sym) = eval_expr(
+                        value,
+                        &mut state.env,
+                        &mut bounds,
+                        &mut self.fresh,
+                        Some(&context),
+                    ) else {
+                        fail(&mut state, &mut normal);
+                        continue;
+                    };
+                    let Some((root, path)) = place_chain(
+                        target,
+                        &mut state.env,
+                        &mut bounds,
+                        &mut self.fresh,
+                        Some(&context),
+                    ) else {
+                        fail(&mut state, &mut normal);
+                        continue;
+                    };
+                    let target_mutated = mutated_locals(target, &self.fresh.mut_ref_sites);
+                    let Some(value_sym) =
+                        refresh_deferred_local(value, &target_mutated, &state.env, value_sym)
+                    else {
+                        fail(&mut state, &mut normal);
+                        continue;
+                    };
+                    let Some(root_sym) = state.env.get(&root).cloned() else {
+                        fail(&mut state, &mut normal);
+                        continue;
+                    };
+                    let Some(target_sym) =
+                        read_place_path(&root_sym, &path, &mut bounds, &mut self.fresh)
+                    else {
+                        fail(&mut state, &mut normal);
+                        continue;
+                    };
+                    let Some(summary) = self.fresh.summaries.get(&method).cloned() else {
+                        fail(&mut state, &mut normal);
+                        continue;
+                    };
+                    let shape = *shape;
+                    let (args, target_index) = match shape {
+                        crate::hir::CompoundPlaceShape::ForwardInPlace
+                        | crate::hir::CompoundPlaceShape::ForwardBinary => {
+                            ([target_sym.clone(), value_sym.clone()], 0usize)
+                        }
+                        crate::hir::CompoundPlaceShape::ReverseInPlace
+                        | crate::hir::CompoundPlaceShape::ReverseBinary => {
+                            ([value_sym.clone(), target_sym.clone()], 1usize)
+                        }
+                    };
+                    let value_local = match &value.kind {
+                        ExprKind::Local(id) => Some(*id as u32),
+                        _ => None,
+                    };
+                    let arg_locals = if target_index == 0 {
+                        [Some(root), value_local]
+                    } else {
+                        [value_local, Some(root)]
+                    };
+                    let want_result = matches!(
+                        shape,
+                        crate::hir::CompoundPlaceShape::ForwardBinary
+                            | crate::hir::CompoundPlaceShape::ReverseBinary
+                    );
+                    let Some(prepared) = prepare_summary_call_with_args(
+                        &summary,
+                        &args,
+                        &arg_locals,
+                        &mut bounds,
+                        &mut self.fresh,
+                        want_result,
+                        Some(&context),
+                    ) else {
+                        fail(&mut state, &mut normal);
+                        continue;
+                    };
+                    // D250: forward/reverse operator methods on a place
+                    // target reuse the method summary; mut-ref receiver
+                    // updates and binary results are written back to the
+                    // one-time target place path.
+                    let final_target = if want_result {
+                        let Some(result) = prepared.result else {
+                            fail(&mut state, &mut normal);
+                            continue;
+                        };
+                        result
+                    } else {
+                        prepared
+                            .updates
+                            .iter()
+                            .rev()
+                            .find(|(local, _)| *local == root)
+                            .map(|(_, value)| value.clone())
+                            .unwrap_or(target_sym)
+                    };
+                    for (local, updated) in prepared.updates {
+                        if local != root {
+                            state.env.insert(local, updated);
+                        }
                     }
-                    normal.push(state.unknown());
+                    let Some(mut base) = state.env.get(&root).cloned() else {
+                        fail(&mut state, &mut normal);
+                        continue;
+                    };
+                    if !write_place_path(
+                        &mut base,
+                        &path,
+                        final_target,
+                        &mut bounds,
+                        &mut self.fresh,
+                        Some(&context),
+                    ) {
+                        fail(&mut state, &mut normal);
+                        continue;
+                    }
+                    apply_bounds(&mut state, bounds);
+                    state.env.insert(root, base);
+                    normal.push(state);
                 }
                 Flow {
                     normal,
@@ -13907,5 +14048,32 @@ def main():
             clause.provenance.unknown_causes,
             vec![UnknownCause::OutOfFragment]
         );
+    }
+
+    #[test]
+    fn models_place_target_operator_compound_summaries() {
+        let report = report_for(
+            "struct Point:\n    x: Int\n\ndef Point.op_iadd(self: mut ref Point, other: Point) -> None:\n    self.x = self.x + other.x\n\ndef Point.op_add(self: ref Point, other: Point) -> Point:\n    return Point(self.x + other.x)\n\nstruct Outer:\n    p: Point\n\ndef add() -> Int:\n    ensures result == 2\n    o = Outer(Point(1))\n    q = Point(1)\n    o.p += q\n    return o.p.x\n\ndef add_wrong() -> Int:\n    ensures result == 3\n    o = Outer(Point(1))\n    q = Point(1)\n    o.p += q\n    return o.p.x\n\ndef fallback() -> Int:\n    ensures result == 3\n    o = Outer(Point(1))\n    q = Point(2)\n    o.p += q\n    return o.p.x\n\ndef list_elem_range(i: Int) -> Int:\n    requires i >= 0 and i < 2\n    ensures result == 5 or result == 6\n    xs = [Point(1), Point(2)]\n    q = Point(4)\n    xs[i] += q\n    return xs[i].x\n\ndef list_elem_wrong(i: Int) -> Int:\n    requires i >= 0 and i < 2\n    ensures result == 5\n    xs = [Point(1), Point(2)]\n    q = Point(4)\n    xs[i] += q\n    return xs[i].x\n\nstruct Acc:\n    v: Int\n\ndef Acc.op_iradd(self: ref Acc, target: mut ref Int) -> None:\n    if self.v > 0:\n        target = target + self.v\n\ndef Acc.op_radd(self: ref Acc, target: Int) -> Int:\n    return target + self.v\n\nstruct Box:\n    n: Int\n\ndef rev_place() -> Int:\n    ensures result == 4\n    b = Box(2)\n    a = Acc(2)\n    b.n += a\n    return b.n\n\ndef rev_binary() -> Int:\n    ensures result == 4\n    b = Box(2)\n    a = Acc(2)\n    b.n += a\n    return b.n\n\ndef rev_binary_wrong() -> Int:\n    ensures result == 3\n    b = Box(2)\n    a = Acc(2)\n    b.n += a\n    return b.n\n\ndef main():\n    return\n",
+        );
+        for function in [
+            "add",
+            "fallback",
+            "list_elem_range",
+            "rev_place",
+            "rev_binary",
+        ] {
+            assert_eq!(
+                clause(&report, function).verdict,
+                Verdict::Proved,
+                "{function} should prove"
+            );
+        }
+        for function in ["add_wrong", "list_elem_wrong", "rev_binary_wrong"] {
+            assert_eq!(
+                clause(&report, function).verdict,
+                Verdict::Failed,
+                "{function} should fail"
+            );
+        }
     }
 }

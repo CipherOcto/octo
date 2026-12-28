@@ -4,6 +4,9 @@ struct Point:
 def Point.op_iadd(self: mut ref Point, other: Point) -> None:
     self.x = self.x + other.x
 
+def Point.op_add(self: ref Point, other: Point) -> Point:
+    return Point(self.x + other.x)
+
 struct Outer:
     p: Point
 
@@ -14,5 +17,71 @@ def add() -> Int:
     o.p += q
     return o.p.x
 
+def add_wrong() -> Int:
+    ensures result == 3
+    o = Outer(Point(1))
+    q = Point(1)
+    o.p += q
+    return o.p.x
+
+def fallback() -> Int:
+    ensures result == 3
+    o = Outer(Point(1))
+    q = Point(2)
+    o.p += q
+    return o.p.x
+
+def list_elem_range(i: Int) -> Int:
+    requires i >= 0 and i < 2
+    ensures result == 5 or result == 6
+    xs = [Point(1), Point(2)]
+    q = Point(4)
+    xs[i] += q
+    return xs[i].x
+
+def list_elem_wrong(i: Int) -> Int:
+    requires i >= 0 and i < 2
+    ensures result == 5
+    xs = [Point(1), Point(2)]
+    q = Point(4)
+    xs[i] += q
+    return xs[i].x
+
+struct Acc:
+    v: Int
+
+def Acc.op_iradd(self: ref Acc, target: mut ref Int) -> None:
+    if self.v > 0:
+        target = target + self.v
+
+def Acc.op_radd(self: ref Acc, target: Int) -> Int:
+    return target + self.v
+
+struct Box:
+    n: Int
+
+def rev_place() -> Int:
+    ensures result == 4
+    b = Box(2)
+    a = Acc(2)
+    b.n += a
+    return b.n
+
+def rev_binary() -> Int:
+    ensures result == 4
+    b = Box(2)
+    a = Acc(2)
+    b.n += a
+    return b.n
+
+def rev_binary_wrong() -> Int:
+    ensures result == 3
+    b = Box(2)
+    a = Acc(2)
+    b.n += a
+    return b.n
+
 def main():
     print(add())
+    print(fallback())
+    print(rev_place())

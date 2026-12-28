@@ -593,14 +593,21 @@ def main():
   `Stmt::AssignPlace` using ordinary drop/move rules; a mismatched result
   type is `E0004`, and if neither method exists the missing diagnostic is
   `E0004` with `T.op_iadd`, `T.op_add`, and `x = x + value` hints.
-  Reverse in-place methods (D136) on a user RHS type call
+  Proof-lite models user operator compound calls on field/list-element
+  targets through the operator-method summaries for all four forward/reverse
+  in-place/binary shapes, evaluating the RHS before target indices and
+  writing the updated receiver or binary result back into the computed place
+  path; literal-backed symbolic-index place reads reuse exact conditional
+  literal selection (D250). Reverse in-place methods (D136) on a user RHS type call
   `Type.op_ir*(receiver, target)` with the receiver first and the target
   second as a call-scoped `mut ref`; they run after target-owned in-place/
   binary methods and before reverse binary fallback (and before D079 for
   non-user targets), accept local and field/list-element place targets
   (D137), and validate arity/target `mut ref`/`None` return at use sites.
-  Trace shows the call and the method's assignment to its target parameter,
-  and proof-lite reports `unknown`. HIR `OperatorCompoundPlace` carries
+  Trace shows the call and the method's assignment to its target parameter;
+  proof-lite models forward/reverse in-place and binary operator calls on
+  local and D137 place targets through operator-method summaries with place
+  writeback (D250). HIR `OperatorCompoundPlace` carries
   `ForwardInPlace`/`ForwardBinary`/`ReverseInPlace`/`ReverseBinary` shapes
   for field/list-element targets (D137); monomorphization rewrites the target/
   value and instantiates the method with its argument order before lowering.
@@ -819,7 +826,10 @@ def main():
   Shape-changing nested literal-list symbolic writes use ragged union slots
   with conditional old/new length and leaf equalities (D248). Partial tuple
   destructuring binds modeled targets and leaves unmodeled bindings out of
-  the environment without poisoning unrelated facts (D249). Unmapped
+  the environment without poisoning unrelated facts (D249). Place-target
+  overloaded compound calls use operator-method summaries with place
+  writeback, and literal-backed symbolic-index place reads use exact
+  conditional literal selection (D250). Unmapped
   callee-internal leaf values
   in nested struct/list summary templates (such as unmodified sibling fields)
   materialize as fresh tainted caller symbols, so exact assigned struct fields
@@ -1062,10 +1072,10 @@ def main():
   symbolic writes/reads onto literal callers or conflicting keys,
   initial-element-dependent writes from unmapped bases, out-of-range literal
   element paths, unmapped string-origin effects, branching/unknown effects
-  beyond the D168 tainted-havoc fallback and D234/D235/D236/D237/D238/D239/D240/D241/D242/D243/D244/D245/D246/D247/D248/D249 parameter-derived
+  beyond the D168 tainted-havoc fallback and D234/D235/D236/D237/D238/D239/D240/D241/D242/D243/D244/D245/D246/D247/D248/D249/D250 parameter-derived
   cases, and unmodeled return shapes or call
   arguments stay out of fragment
-  (D148/D149/D150/D151/D152/D153/D154/D155/D156/D157/D158/D159/D160/D161/D162/D163/D164/D165/D166/D167/D168/D169/D170/D171/D172/D173/D174/D175/D176/D177/D178/D179/D180/D181/D182/D183/D184/D185/D186/D187/D188/D189/D190/D191/D192/D193/D233/D234/D235/D236/D237/D238/D239/D240/D241/D242/D243/D244/D245/D246/D247/D248/D249). Functions with unmodeled return shapes, unmodeled call arguments,
+  (D148/D149/D150/D151/D152/D153/D154/D155/D156/D157/D158/D159/D160/D161/D162/D163/D164/D165/D166/D167/D168/D169/D170/D171/D172/D173/D174/D175/D176/D177/D178/D179/D180/D181/D182/D183/D184/D185/D186/D187/D188/D189/D190/D191/D192/D193/D233/D234/D235/D236/D237/D238/D239/D240/D241/D242/D243/D244/D245/D246/D247/D248/D249/D250). Functions with unmodeled return shapes, unmodeled call arguments,
   recursive/cyclic summary dependencies, and out-of-fragment calls stay out of
   fragment. Loops without invariants, unmodeled calls,
   unknown-sign nonlinear multiplication beyond D200/D222 sign, lower-bound, and canonical monomial identities,

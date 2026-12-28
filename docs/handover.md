@@ -87,7 +87,8 @@ normalization/subsumption for repeated nested symbolic writes (D245),
 unknown-sign nonzero-divisor shared identity and conditional remainder bounds
 (D246), deferred plain-local refresh for nested place-chain index steps
 (D247), shape-changing nested literal-list symbolic writes (D248), partial
-tuple destructuring with unmodeled fields (D249), zero-dividend
+tuple destructuring with unmodeled fields (D249), place-target operator
+compound summaries and literal symbolic place reads (D250), zero-dividend
 division/remainder identities (D203), structural tuple types/literals with numeric field places
 (D204), the Octo 🐙 rebrand (`octo` CLI/tooling, `.octo` sources,
 `octo_*` runtime/IR symbols, and `octo.toml` manifests, D205), and
@@ -124,8 +125,9 @@ discriminant relation (D243), and DNF cube normalization/subsumption for
 repeated conditional nested symbolic writes (D245), and unknown-sign
 nonzero-divisor shared identity and conditional remainder bounds (D246),
 deferred plain-local nested place-chain index-step refresh (D247),
-shape-changing nested literal-list symbolic writes (D248), and partial tuple
-destructuring with unmodeled fields (D249).
+shape-changing nested literal-list symbolic writes (D248), partial tuple
+destructuring with unmodeled fields (D249), and place-target operator
+compound summaries and literal symbolic place reads (D250).
 
 The canonical pipeline is:
 
@@ -139,7 +141,7 @@ source(s) + imports/prelude (+ extern "C" declarations / export "C" defs)
 typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
 ```
 
-Measured on the current host (2026-12-27, current D249 suite):
+Measured on the current host (2026-12-27, current D250 suite):
 `cargo test --workspace` passes, `cargo fmt --all -- --check` is clean,
 `octo-dev audit`, `counts --check`, and `refresh --check` are clean, and the
 Clang matrix is green on Clang 19.1.7, 20.1.8, and 23.1.9 (see
@@ -159,7 +161,7 @@ the block by hand. `octo-dev audit` fails when it is stale.
 <!-- octo-dev counts begin -->
 | fact | count |
 |---|---|
-| compiler unit tests | 251 |
+| compiler unit tests | 252 |
 | UI cases | 183 |
 | run cases | 59 |
 | oracle cases | 73 |
@@ -546,7 +548,11 @@ are recorded in `docs/benchmarks.md`; matrix details are in
   after later index expression side effects, so a later index expression
   mutating an earlier plain-local index updates the final place target
   (D247); a refreshed non-Int or negative plain-local index stays out of
-  fragment. D203
+  fragment. Place-target overloaded compound calls use operator-method
+  summaries with one-time place writeback across all four forward/reverse
+  in-place/binary shapes, and literal symbolic place reads route through
+  exact conditional literal selection (D250); missing summaries and
+  out-of-fragment path writes stay `unknown`. D203
   returns exact `0` for `/`/`%` when the context proves both dividend bounds
   (`x <= 0 and x >= 0`) and a nonzero divisor, regardless of divisor sign.
   D223 links variable-divisor quotient and remainder symbols with the exact
@@ -680,7 +686,12 @@ are recorded in `docs/benchmarks.md`; matrix details are in
   alias guard or drop taint tracking. D174 evaluates a local compound
 assignment's RHS before reading the old target value, so a mutating RHS call
 updates the value the operation then reads; do not cache the old target
-across RHS evaluation. D175 skips the right operand of built-in boolean
+across RHS evaluation. D250 models field/list-element overloaded compound
+place targets through forward/reverse operator-method summaries with
+one-time place writeback, refreshing deferred plain-local RHS values against
+target-index mutations, and routes literal-backed symbolic place reads
+through exact conditional literal selection; do not bypass summary taint or
+claim proofs for missing summaries. D175 skips the right operand of built-in boolean
 `and`/`or` when the left constant operand decides the result, and treats a
 symbolic left operand with a right expression that may mutate locals through
 `mut ref` calls as out of fragment; do not evaluate conditional side effects
@@ -1247,14 +1258,15 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
 
 ## Immediate next slice
 
-D249 is the latest recorded slice (proof-lite partial tuple destructuring with
-unmodeled fields); no further implementation slice is active.
+D250 is the latest recorded slice (proof-lite place-target operator compound
+summaries and literal symbolic place reads); no further implementation slice
+is active.
 Choose
 the next slice from the forward roadmap in `docs/plan.md`, using the
 researched staging and acceptance criteria in `docs/forward-design.md` as
 design input (for example remaining proof-lite enum/discriminant or
 interface-backed summaries, CFG dataflow-consumer migration or closures in
-Epic 8, or another gated epic), record a new decision (D250+) covering
+Epic 8, or another gated epic), record a new decision (D251+) covering
 syntax/semantics, tests,
 and measurements before implementation, then update the affected canonical
 documents and run the full gate. Keep deferred

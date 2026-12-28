@@ -1,2 +1,9 @@
-add: ensures `result == 2`: unknown
-summary: 0 proved, 0 failed, 1 unknown
+add: ensures `result == 2`: proved
+add_wrong: ensures `result == 3`: failed
+fallback: ensures `result == 3`: proved
+list_elem_range: ensures `result == 5 or result == 6`: proved
+list_elem_wrong: ensures `result == 5`: failed
+rev_place: ensures `result == 4`: proved
+rev_binary: ensures `result == 4`: proved
+rev_binary_wrong: ensures `result == 3`: failed
+summary: 5 proved, 3 failed, 0 unknown

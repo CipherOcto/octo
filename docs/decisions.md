@@ -11771,3 +11771,46 @@ Solution implemented in the driver/compiler:
   `git diff --check`, `octo-dev audit`, `octo-dev counts --check`,
   `octo-dev refresh --check`, `cargo test --workspace`, and
   `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).
+
+## D253 — Proof-lite vector literals and constant lane reads — 2026-12-27 — accepted
+
+- **Slice scope:** Epic 9 S2 continuation following D252. Proof-lite now keeps
+  modeled elements of fixed-lane vector literals (`Sym::Vector`) and selects a
+  constant in-bounds lane through resolver `Callee::VectorLane`, covering both
+  `v[i]` and `v.lane(i)`. Vector length now also works on literal-backed
+  vector assignments. Dynamic or out-of-bounds lane indices, parameter-backed
+  vectors, vector reductions/reverse/masks, and failed subexpressions that may
+  mutate locals remain `unknown`. No CLI, report-format, language, runtime, or
+  codegen change.
+- **Semantics and soundness:** vector literals evaluate elements left to
+  right with the same failed-mutating-element gate and deferred plain-local
+  refresh as list/struct literals (D176/D179), preserving element order and
+  exact lane values. Lane reads evaluate the receiver then the index,
+  refresh a deferred plain-local receiver when the index may mutate locals
+  (matching lowering order), and only return modeled elements for constant
+  non-negative in-bounds lanes. Non-modeled elements, negative/out-of-bounds
+  constants, and symbolic lane indices return out-of-fragment without
+  fabricating equalities.
+- **Implementation:** `crates/compiler/src/prove.rs` adds `Sym::Vector`/
+  `VectorVal`, evaluates vector-typed `ExprKind::ListLit` items into
+  `Sym::Vector`, handles `Callee::VectorLane` in `eval_expr`, and extends all
+  exhaustive `Sym` traversals (variable/origin collection, fresh/template
+  materialization, literal selection rejection, list offsets, and symbolic
+  substitution) recursively through vector items.
+- **Tests:** extended prove fixture `vector_index_unknown` with
+  `literal_lane` and `lane_method` proved, `literal_lane_wrong` failed, and
+  `first`/`literal_lane_out_of_bounds` unknown (2 proved, 1 failed, 2 unknown,
+  exit 1); added compiler unit test `models_vector_literals_and_lane_reads`.
+  Derived counts: 255 compiler unit tests, 183 UI cases, 59 run cases, 73
+  oracle cases, 41 trace cases, 229 prove cases, 32 wasm C exports.
+- **Canonical docs:** `docs/design.md` records vector literal/lane proof
+  modeling (D253); `docs/forward-design.md` updates Epic 9 current state, S2
+  staging, and recorded gaps; `docs/plan.md` adds the D253 milestone row and
+  range; `docs/handover.md` updates current state, suite version, proof-lite
+  pitfalls, next-slice wording, and counts block; `AGENTS.md` records the
+  invariant/status; `README.md` updates the decision range;
+  `crates/devtool/tests/devtool.rs` updates the compiler unit-test count.
+- **Verification (measured 2026-12-27):** `cargo fmt --all -- --check`,
+  `git diff --check`, `octo-dev audit`, `octo-dev counts --check`,
+  `octo-dev refresh --check`, `cargo test --workspace`, and
+  `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).

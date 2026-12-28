@@ -862,6 +862,13 @@ enum Sym {
     /// String byte length plus optional literal contents for bounded
     /// equality reasoning (D060/D062).
     Str(StrVal),
+    /// Fixed-lane vector payload modeled from literal elements (D253).
+    Vector(VectorVal),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+struct VectorVal {
+    items: Vec<Option<Sym>>,
 }
 
 /// Longest concatenated literal content retained for string equality.
@@ -1182,6 +1189,11 @@ fn collect_sym_vars(sym: &Sym, out: &mut BTreeSet<LinVar>) {
                 collect_sym_vars(field, out);
             }
         }
+        Sym::Vector(value) => {
+            for item in value.items.iter().flatten() {
+                collect_sym_vars(item, out);
+            }
+        }
     }
 }
 
@@ -1215,6 +1227,11 @@ fn collect_sym_bool_vars(sym: &Sym, out: &mut BTreeSet<LinVar>) {
         Sym::Enum(value) => {
             for field in value.fields.iter().flatten() {
                 collect_sym_bool_vars(field, out);
+            }
+        }
+        Sym::Vector(value) => {
+            for item in value.items.iter().flatten() {
+                collect_sym_bool_vars(item, out);
             }
         }
     }
@@ -1525,6 +1542,13 @@ impl Fresh {
                     origin: Some(StrOrigin::Atom(id as u64)),
                 })
             }
+            Sym::Vector(value) => Sym::Vector(VectorVal {
+                items: value
+                    .items
+                    .iter()
+                    .map(|item| item.as_ref().map(|sym| self.fresh_like(sym)))
+                    .collect(),
+            }),
         }
     }
 
@@ -1565,6 +1589,13 @@ impl Fresh {
                     content: None,
                     origin: Some(StrOrigin::Atom(id as u64)),
                 }))
+            }
+            Sym::Vector(value) => {
+                let mut items = Vec::with_capacity(value.items.len());
+                for item in &value.items {
+                    items.push(Some(self.fresh_for_template(item.as_ref()?)?));
+                }
+                Some(Sym::Vector(VectorVal { items }))
             }
         }
     }
@@ -1680,6 +1711,7 @@ impl Fresh {
                 Some(Sym::Struct(StructVal { fields }))
             }
             Sym::Enum(_) => Some(self.fresh_like(first)),
+            Sym::Vector(_) => None,
             Sym::List(_) => {
                 let mut max_len = 0usize;
                 let mut uniform = true;
@@ -1995,6 +2027,36 @@ fn eval_expr(
         ExprKind::Bool(value) => Some(Sym::Bool(BF::Const(*value))),
         ExprKind::Local(id) => env.get(&(*id as u32)).cloned(),
         ExprKind::Call { callee, args, .. } => {
+            if matches!(callee, Callee::VectorLane) && args.len() == 2 {
+                // D253: evaluate receiver then lane index and select a
+                // constant lane from a modeled vector literal. Failed
+                // mutating subexpressions stay conservative.
+                let mut receiver_bounds = Vec::new();
+                let receiver = eval_expr(&args[0], env, &mut receiver_bounds, fresh, context);
+                if receiver.is_none() && expr_may_mutate_locals(&args[0], &fresh.mut_ref_sites) {
+                    return None;
+                }
+                if receiver.is_some() {
+                    bounds.extend(receiver_bounds);
+                }
+                let index_mutated = mutated_locals(&args[1], &fresh.mut_ref_sites);
+                let index = eval_expr(&args[1], env, bounds, fresh, context)?;
+                let receiver = match receiver {
+                    Some(receiver) => {
+                        refresh_deferred_local(&args[0], &index_mutated, env, receiver)?
+                    }
+                    None => return None,
+                };
+                let (Sym::Vector(vector), Sym::Int(value)) = (receiver, index) else {
+                    return None;
+                };
+                let lane = value.constant_value()?;
+                if lane < 0 {
+                    return None;
+                }
+                let lane = usize::try_from(lane).ok()?;
+                return vector.items.get(lane)?.clone();
+            }
             if matches!(callee, Callee::VectorLen) && args.len() == 1 {
                 let Ty::Vector(_, lanes) = &args[0].ty else {
                     return None;
@@ -2029,7 +2091,24 @@ fn eval_expr(
         }
         ExprKind::ListLit(items) => {
             if matches!(expr.ty, Ty::Vector(_, _)) {
-                return None;
+                // D253: fixed-lane vector literals evaluate items left to
+                // right with the same deferred-read refresh rules as lists.
+                let mut values = Vec::with_capacity(items.len());
+                for item in items {
+                    let sym = eval_expr(item, env, bounds, fresh, context);
+                    if sym.is_none() && expr_may_mutate_locals(item, &fresh.mut_ref_sites) {
+                        return None;
+                    }
+                    values.push(sym);
+                }
+                let suffix = suffix_mutated_locals(items, &fresh.mut_ref_sites);
+                for (index, item) in items.iter().enumerate() {
+                    if let Some(sym) = values[index].clone() {
+                        values[index] =
+                            Some(refresh_deferred_local(item, &suffix[index], env, sym)?);
+                    }
+                }
+                return Some(Sym::Vector(VectorVal { items: values }));
             }
             // D179: items evaluate left to right with their side effects, and
             // plain copy-local items are read at the final literal instruction
@@ -3299,6 +3378,11 @@ fn collect_sym_origin_atoms(sym: &Sym, out: &mut BTreeSet<u64>) {
             }
         }
         Sym::Int(_) | Sym::Bool(_) => {}
+        Sym::Vector(value) => {
+            for item in value.items.iter().flatten() {
+                collect_sym_origin_atoms(item, out);
+            }
+        }
     }
 }
 
@@ -3723,6 +3807,41 @@ fn instantiate_template_sym(
         Sym::List(list) => instantiate_list_template(
             list, initial, caller, int_sub, bool_sub, str_sub, sym_sub, syn,
         ),
+        Sym::Vector(value) => {
+            let (Sym::Vector(initial_vec), Sym::Vector(caller_vec)) = (initial, caller) else {
+                return None;
+            };
+            if value.items.len() != initial_vec.items.len()
+                || value.items.len() != caller_vec.items.len()
+            {
+                return None;
+            }
+            let mut items = Vec::with_capacity(value.items.len());
+            for ((item, initial_item), caller_item) in value
+                .items
+                .iter()
+                .zip(&initial_vec.items)
+                .zip(&caller_vec.items)
+            {
+                match (item, initial_item, caller_item) {
+                    (None, _, _) => items.push(None),
+                    (Some(item), Some(initial_item), Some(caller_item)) => {
+                        items.push(Some(instantiate_template_sym(
+                            item,
+                            initial_item,
+                            caller_item,
+                            int_sub,
+                            bool_sub,
+                            str_sub,
+                            sym_sub,
+                            syn,
+                        )?));
+                    }
+                    _ => return None,
+                }
+            }
+            Some(Sym::Vector(VectorVal { items }))
+        }
     }
 }
 
@@ -4313,6 +4432,18 @@ fn instantiate_new_sym(
             None => materialize_fresh_leaf(template, syn),
         }),
         Sym::List(list) => instantiate_list_value(list, int_sub, bool_sub, str_sub, sym_sub, syn),
+        Sym::Vector(value) => {
+            let mut items = Vec::with_capacity(value.items.len());
+            for item in &value.items {
+                items.push(match item {
+                    Some(item) => Some(instantiate_new_sym(
+                        item, int_sub, bool_sub, str_sub, sym_sub, syn,
+                    )?),
+                    None => None,
+                });
+            }
+            Some(Sym::Vector(VectorVal { items }))
+        }
     }
 }
 
@@ -5100,6 +5231,11 @@ fn collect_list_offsets(sym: &Sym, out: &mut BTreeSet<u32>) {
             }
         }
         Sym::Int(_) | Sym::Bool(_) | Sym::Str(_) => {}
+        Sym::Vector(value) => {
+            for item in value.items.iter().flatten() {
+                collect_list_offsets(item, out);
+            }
+        }
     }
 }
 
@@ -5226,6 +5362,7 @@ fn literal_selectable(sym: &Sym) -> bool {
                     .iter()
                     .all(|field| field.as_ref().is_some_and(literal_selectable))
         }
+        Sym::Vector(_) => false,
     }
 }
 
@@ -5274,6 +5411,7 @@ fn literal_shape(sym: &Sym) -> Option<LiteralShape> {
             }
             Some(LiteralShape::Enum(variants))
         }
+        Sym::Vector(_) => None,
     }
 }
 
@@ -6939,6 +7077,16 @@ fn substitute_sym(sym: &Sym, var: LinVar, replacement: &Lin) -> Option<Sym> {
                 .map(|field| {
                     field
                         .as_ref()
+                        .map(|sym| substitute_sym(sym, var, replacement))
+                })
+                .collect::<Option<Vec<_>>>()?,
+        }),
+        Sym::Vector(value) => Sym::Vector(VectorVal {
+            items: value
+                .items
+                .iter()
+                .map(|item| {
+                    item.as_ref()
                         .map(|sym| substitute_sym(sym, var, replacement))
                 })
                 .collect::<Option<Vec<_>>>()?,
@@ -14153,5 +14301,35 @@ def main():
             clause.provenance.unknown_causes,
             vec![UnknownCause::OutOfFragment]
         );
+    }
+
+    #[test]
+    fn models_vector_literals_and_lane_reads() {
+        let report = report_for(
+            "def first(v: Vector[Int, 4]) -> Int:\n    ensures result == 1\n    return v[0]\n\ndef literal_lane() -> Int:\n    ensures result == 2\n    v: Vector[Int, 2] = [1, 2]\n    return v[1]\n\ndef literal_lane_wrong() -> Int:\n    ensures result == 1\n    v: Vector[Int, 2] = [1, 2]\n    return v[1]\n\ndef lane_method() -> Int:\n    ensures result == 4\n    v: Vector[Int, 2] = [4, 5]\n    return v.lane(0)\n\ndef literal_lane_out_of_bounds() -> Int:\n    ensures result == 0\n    v: Vector[Int, 2] = [1, 2]\n    return v[2]\n\ndef main():\n    return\n",
+        );
+        for function in ["literal_lane", "lane_method"] {
+            assert_eq!(
+                clause(&report, function).verdict,
+                Verdict::Proved,
+                "{function} should prove"
+            );
+        }
+        assert_eq!(
+            clause(&report, "literal_lane_wrong").verdict,
+            Verdict::Failed
+        );
+        for function in ["first", "literal_lane_out_of_bounds"] {
+            let clause = clause(&report, function);
+            assert_eq!(
+                clause.verdict,
+                Verdict::Unknown,
+                "{function} should be unknown"
+            );
+            assert_eq!(
+                clause.provenance.unknown_causes,
+                vec![UnknownCause::OutOfFragment]
+            );
+        }
     }
 }

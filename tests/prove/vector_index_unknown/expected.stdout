@@ -1,2 +1,6 @@
 first: ensures `result == 1`: unknown
-summary: 0 proved, 0 failed, 1 unknown
+literal_lane: ensures `result == 2`: proved
+literal_lane_wrong: ensures `result == 1`: failed
+lane_method: ensures `result == 5`: proved
+literal_lane_out_of_bounds: ensures `result == 0`: unknown
+summary: 2 proved, 1 failed, 2 unknown

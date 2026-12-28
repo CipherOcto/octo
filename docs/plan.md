@@ -356,8 +356,9 @@ here.
 | Post-M4 | Proof-lite place-target operator compound summaries | D250 |
 | Post-M4 | Proof-lite partial parallel assignment | D251 |
 | Post-M4 | Proof-lite vector length constants | D252 |
+| Post-M4 | Proof-lite vector literals and lane reads | D253 |
 
-## Future goals — direction and roadmap (D106–D252)
+## Future goals — direction and roadmap (D106–D253)
 
 Current state and D106 guardrails are recorded in `docs/decisions.md` D106;
 the post-M4 direction review is D107; external surveys and LLVM backend
@@ -458,7 +459,8 @@ semantics, tests, and measurements.
      literal symbolic place reads to exact selection; D251 leaves
      side-effect-free out-of-fragment parallel-assignment RHS targets
      unmodeled while keeping modeled sibling targets; D252 models vector
-     length as the constant lane count; D226 models symbolic-index
+     length as the constant lane count; D253 models vector literals and
+     constant lane reads; D226 models symbolic-index
      reads on small scalar literal-backed lists through conditional element
      equalities and non-trapping bounds; D227 extends exact symbolic selection
      recursively to tuple/struct literal elements; D228 extends it to
@@ -516,7 +518,9 @@ semantics, tests, and measurements.
      operator compound calls and literal symbolic place reads; D251 keeps
      modeled sibling targets of parallel assignment when a side-effect-free
      RHS leaves the fragment; D252 models `Vector[T, N]` length as the
-     constant lane count with side-effect evaluation;
+     constant lane count with side-effect evaluation; D253 models vector
+     literals and constant in-bounds lane reads with side-effect-aware
+     evaluation;
      interface-driven cross-module linking and
      globs remain
      deferred.

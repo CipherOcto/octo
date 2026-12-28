@@ -2,5 +2,27 @@ def first(v: Vector[Int, 4]) -> Int:
     ensures result == 1
     return v[0]
 
+def literal_lane() -> Int:
+    ensures result == 2
+    v: Vector[Int, 2] = [1, 2]
+    return v[1]
+
+def literal_lane_wrong() -> Int:
+    ensures result == 1
+    v: Vector[Int, 2] = [1, 2]
+    return v[1]
+
+def lane_method() -> Int:
+    ensures result == 5
+    v: Vector[Int, 2] = [4, 5]
+    return v.lane(1)
+
+def literal_lane_out_of_bounds() -> Int:
+    ensures result == 0
+    v: Vector[Int, 2] = [1, 2]
+    return v[2]
+
 def main():
     print(first([1, 2, 3, 4]))
+    print(literal_lane())
+    print(lane_method())

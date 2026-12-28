@@ -971,7 +971,7 @@ shape-changing nested literal-list symbolic writes (D248), partial tuple
 destructuring with unmodeled fields (D249), place-target operator compound
 summaries and literal symbolic place reads (D250), partial parallel
 assignment with unmodeled RHS targets (D251), vector length constants
-(D252), unknown-sign
+(D252), vector literals and constant lane reads (D253), unknown-sign
 nonzero-divisor shared identity and conditional remainder bounds (D246),
 refreshed deferred plain-local nested place-chain index steps (D247),
 branching pure return-expression case
@@ -1264,7 +1264,9 @@ is optional and cannot hide diagnostics. Every new fragment rule needs:
   unmodeled while keeping modeled sibling targets and facts, invalidating the
   statement only for failed RHS expressions that may mutate locals; D252
   models `Vector[T, N]` length as the constant lane count while evaluating the
-  argument for side effects; D226
+  argument for side effects; D253 models vector literal elements and constant
+  in-bounds lane reads with side-effect-aware evaluation and receiver refresh;
+  D226
   selects scalar `Int`/`Bool` literal-list elements for symbolic
   indices through conditional equality equations and non-trapping bounds, and
   D227 extends exact recursive conditional selection to tuple/struct elements
@@ -1567,7 +1569,9 @@ is optional and cannot hide diagnostics. Every new fragment rule needs:
   D251 keeps modeled sibling targets of parallel assignment when a
   side-effect-free RHS leaves the fragment, while failed mutating RHS
   expressions still invalidate all targets. D252 models vector length as the
-  compile-time lane count while preserving argument side-effect rules.
+  compile-time lane count while preserving argument side-effect rules. D253
+  retains literal vector lanes for constant in-bounds lane reads while leaving
+  dynamic/out-of-bounds lanes and parameter-backed vectors unknown.
   Loop-invariant and
   interface-backed/effectful summaries remain open. Exit: summary assumption fixtures,
   cyclic/unknown fallbacks, invariant base/step fixtures, docs updated,

@@ -90,7 +90,7 @@ unknown-sign nonzero-divisor shared identity and conditional remainder bounds
 tuple destructuring with unmodeled fields (D249), place-target operator
 compound summaries and literal symbolic place reads (D250), partial parallel
 assignment with unmodeled RHS targets (D251), vector length constants
-(D252), zero-dividend
+(D252), vector literals and constant lane reads (D253), zero-dividend
 division/remainder identities (D203), structural tuple types/literals with numeric field places
 (D204), the Octo 🐙 rebrand (`octo` CLI/tooling, `.octo` sources,
 `octo_*` runtime/IR symbols, and `octo.toml` manifests, D205), and
@@ -130,8 +130,8 @@ deferred plain-local nested place-chain index-step refresh (D247),
 shape-changing nested literal-list symbolic writes (D248), partial tuple
 destructuring with unmodeled fields (D249), and place-target operator
 compound summaries and literal symbolic place reads (D250), and partial
-parallel assignment with unmodeled RHS targets (D251), and vector length
-constants (D252).
+parallel assignment with unmodeled RHS targets (D251), vector length
+constants (D252), and vector literals and constant lane reads (D253).
 
 The canonical pipeline is:
 
@@ -145,7 +145,7 @@ source(s) + imports/prelude (+ extern "C" declarations / export "C" defs)
 typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
 ```
 
-Measured on the current host (2026-12-27, current D252 suite):
+Measured on the current host (2026-12-27, current D253 suite):
 `cargo test --workspace` passes, `cargo fmt --all -- --check` is clean,
 `octo-dev audit`, `counts --check`, and `refresh --check` are clean, and the
 Clang matrix is green on Clang 19.1.7, 20.1.8, and 23.1.9 (see
@@ -165,7 +165,7 @@ the block by hand. `octo-dev audit` fails when it is stale.
 <!-- octo-dev counts begin -->
 | fact | count |
 |---|---|
-| compiler unit tests | 254 |
+| compiler unit tests | 255 |
 | UI cases | 183 |
 | run cases | 59 |
 | oracle cases | 73 |
@@ -563,7 +563,10 @@ are recorded in `docs/benchmarks.md`; matrix details are in
   unmodeled while modeled siblings keep facts, whereas a failed RHS that may
   mutate locals still invalidates every target root (D251). Vector
   `len(v)`/`v.len()` evaluates its argument for side effects and otherwise
-  yields the compile-time lane count `N` (D252); vector lanes, reductions,
+  yields the compile-time lane count `N` (D252); vector literals retain
+  modeled elements and constant in-bounds lane reads select them with
+  receiver-first side-effect evaluation and deferred receiver refresh (D253),
+  while out-of-bounds/dynamic lanes, parameter-backed vectors, reductions,
   reverse, and other vector contracts stay `unknown`. D203
   returns exact `0` for `/`/`%` when the context proves both dividend bounds
   (`x <= 0 and x >= 0`) and a nonzero divisor, regardless of divisor sign.
@@ -1270,14 +1273,14 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
 
 ## Immediate next slice
 
-D252 is the latest recorded slice (proof-lite vector length constants); no
-further implementation slice is active.
+D253 is the latest recorded slice (proof-lite vector literals and lane
+reads); no further implementation slice is active.
 Choose
 the next slice from the forward roadmap in `docs/plan.md`, using the
 researched staging and acceptance criteria in `docs/forward-design.md` as
 design input (for example remaining proof-lite enum/discriminant or
 interface-backed summaries, CFG dataflow-consumer migration or closures in
-Epic 8, or another gated epic), record a new decision (D253+) covering
+Epic 8, or another gated epic), record a new decision (D254+) covering
 syntax/semantics, tests,
 and measurements before implementation, then update the affected canonical
 documents and run the full gate. Keep deferred

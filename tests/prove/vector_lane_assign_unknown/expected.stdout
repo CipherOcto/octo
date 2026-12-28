@@ -1,2 +1,7 @@
 lane: ensures `result == 9`: unknown
-summary: 0 proved, 0 failed, 1 unknown
+lane_set_lit: ensures `result == 9`: proved
+lane_set_other: ensures `result == 2`: proved
+lane_set_wrong: ensures `result == 1`: failed
+lane_set_then_sym: ensures `result == 9`: proved
+lane_set_out_of_bounds: ensures `result == 1`: unknown
+summary: 3 proved, 1 failed, 2 unknown

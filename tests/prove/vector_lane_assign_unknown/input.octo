@@ -3,5 +3,37 @@ def lane(v: Vector[Int, 4]) -> Int:
     v[0] = 9
     return v[0]
 
+def lane_set_lit() -> Int:
+    ensures result == 9
+    v: Vector[Int, 2] = [1, 2]
+    v[0] = 9
+    return v[0]
+
+def lane_set_other() -> Int:
+    ensures result == 2
+    v: Vector[Int, 2] = [1, 2]
+    v[0] = 9
+    return v[1]
+
+def lane_set_wrong() -> Int:
+    ensures result == 1
+    v: Vector[Int, 2] = [1, 2]
+    v[0] = 9
+    return v[0]
+
+def lane_set_then_sym(i: Int) -> Int:
+    requires i == 0
+    ensures result == 9
+    v: Vector[Int, 2] = [1, 2]
+    v[0] = 9
+    return v[i]
+
+def lane_set_out_of_bounds() -> Int:
+    ensures result == 1
+    v: Vector[Int, 2] = [1, 2]
+    v[5] = 9
+    return v[0]
+
 def main():
     print(lane([1, 2, 3, 4]))
+    print(lane_set_lit())

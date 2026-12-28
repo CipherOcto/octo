@@ -11934,3 +11934,42 @@ Solution implemented in the driver/compiler:
   `git diff --check`, `octo-dev audit`, `octo-dev counts --check`,
   `octo-dev refresh --check`, `cargo test --workspace`, and
   `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).
+
+## D257 — Proof-lite constant vector lane writes — 2026-12-27 — accepted
+
+- **Slice scope:** Epic 9 S2 continuation following D256. Place assignments to
+  constant in-bounds lanes of modeled literal vectors (`v[0] = 9`, including
+  vector fields of modeled structs) now update the stored vector lanes, so
+  subsequent constant or symbolic lane reads prove from the updated value.
+  Symbolic lane write targets, constant out-of-bounds lanes, and
+  parameter-backed vectors stay `unknown`. No CLI, report-format, language,
+  runtime, or codegen change.
+- **Semantics and soundness:** `PlaceStep` gains lane variants; place chains
+  over vector-typed bases push a constant `Lane` step (or `SymbolicLane` for
+  non-constant indices) and deferred plain-local index refresh preserves the
+  lane step kind. `write_place_path` replaces the modeled lane slot exactly
+  when the index is in bounds (or descends through an existing modeled lane
+  element for nested place chains), and `read_place_path` reads the updated
+  lane for later place reads. Unmodeled roots, out-of-range lanes, and
+  symbolic lane writes fail the write conservatively and remove the root.
+- **Implementation:** `crates/compiler/src/prove.rs` extends `PlaceStep`,
+  `place_chain_inner`, `place_chain` deferred refresh, `read_place_path`, and
+  `write_place_path` for vector lane steps.
+- **Tests:** extended prove fixture `vector_lane_assign_unknown` with
+  `lane_set_lit`, `lane_set_other`, and `lane_set_then_sym` proved,
+  `lane_set_wrong` failed, and `lane`/`lane_set_out_of_bounds` unknown (3
+  proved, 1 failed, 2 unknown, exit 1); added compiler unit test
+  `models_vector_lane_place_writes`. Derived counts: 259 compiler unit tests,
+  183 UI cases, 59 run cases, 73 oracle cases, 41 trace cases, 229 prove
+  cases, 32 wasm C exports.
+- **Canonical docs:** `docs/design.md` records constant vector lane place
+  writes (D257); `docs/forward-design.md` updates Epic 9 current state, S2
+  staging, and recorded gaps; `docs/plan.md` adds the D257 milestone row and
+  range; `docs/handover.md` updates current state, suite version, proof-lite
+  pitfalls, next-slice wording, and counts block; `AGENTS.md` records the
+  invariant/status; `README.md` updates the decision range;
+  `crates/devtool/tests/devtool.rs` updates the compiler unit-test count.
+- **Verification (measured 2026-12-27):** `cargo fmt --all -- --check`,
+  `git diff --check`, `octo-dev audit`, `octo-dev counts --check`,
+  `octo-dev refresh --check`, `cargo test --workspace`, and
+  `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).

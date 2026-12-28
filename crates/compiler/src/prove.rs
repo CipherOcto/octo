@@ -6829,6 +6829,9 @@ enum PlaceStep {
     Field(usize),
     Index(usize),
     SymbolicIndex(Lin),
+    /// Vector lane place step with a constant or symbolic index (D257).
+    Lane(usize),
+    SymbolicLane,
 }
 
 fn place_chain(
@@ -6852,11 +6855,19 @@ fn place_chain(
         let Some(Sym::Int(value)) = env.get(&local) else {
             return None;
         };
+        let is_lane = matches!(step, PlaceStep::Lane(_) | PlaceStep::SymbolicLane);
         *step = if let Some(value) = value.constant_value() {
             if value < 0 {
                 return None;
             }
-            PlaceStep::Index(usize::try_from(value).ok()?)
+            let index = usize::try_from(value).ok()?;
+            if is_lane {
+                PlaceStep::Lane(index)
+            } else {
+                PlaceStep::Index(index)
+            }
+        } else if is_lane {
+            PlaceStep::SymbolicLane
         } else {
             PlaceStep::SymbolicIndex(value.clone())
         };
@@ -6883,7 +6894,25 @@ fn place_chain_inner(
         }
         ExprKind::Index { base, index } => {
             if matches!(base.ty, Ty::Vector(_, _)) {
-                return None;
+                let (root, mut path) =
+                    place_chain_inner(base, env, bounds, fresh, context, deferred_steps)?;
+                let Sym::Int(value) = eval_expr(index, env, bounds, fresh, context)? else {
+                    return None;
+                };
+                let deferred = match &index.kind {
+                    ExprKind::Local(id) => Some(*id as u32),
+                    _ => None,
+                };
+                if let Some(value) = value.constant_value() {
+                    if value < 0 {
+                        return None;
+                    }
+                    path.push(PlaceStep::Lane(usize::try_from(value).ok()?));
+                } else {
+                    path.push(PlaceStep::SymbolicLane);
+                }
+                deferred_steps.push(deferred);
+                return Some((root, path));
             }
             let (root, mut path) =
                 place_chain_inner(base, env, bounds, fresh, context, deferred_steps)?;
@@ -6952,6 +6981,14 @@ fn read_place_path(
             list_index_bound(list, *index, bounds)?;
             read_place_path(&element, rest, bounds, fresh)
         }
+        PlaceStep::Lane(index) => {
+            let Sym::Vector(vector) = sym else {
+                return None;
+            };
+            let item = vector.items.get(*index)?.clone()?;
+            read_place_path(&item, rest, bounds, fresh)
+        }
+        PlaceStep::SymbolicLane => None,
         PlaceStep::SymbolicIndex(index) => {
             let Sym::List(list) = sym else {
                 return None;
@@ -7096,6 +7133,23 @@ fn write_place_path(
             list.writes.insert(*index, element);
             true
         }
+        PlaceStep::Lane(index) => {
+            let Sym::Vector(vector) = sym else {
+                return false;
+            };
+            let Some(slot) = vector.items.get_mut(*index) else {
+                return false;
+            };
+            if rest.is_empty() {
+                *slot = Some(value);
+                return true;
+            }
+            let Some(inner) = slot else {
+                return false;
+            };
+            write_place_path(inner, rest, value, bounds, fresh, context)
+        }
+        PlaceStep::SymbolicLane => false,
         PlaceStep::SymbolicIndex(index) => {
             let Sym::List(list) = sym else {
                 return false;
@@ -14641,5 +14695,37 @@ def main():
             );
         }
         assert_eq!(clause(&report, "lane_sym_wrong").verdict, Verdict::Failed);
+    }
+
+    #[test]
+    fn models_vector_lane_place_writes() {
+        let report = report_for(
+            "struct Holder:\n    v: Vector[Int, 2]\n\ndef lane_set_lit() -> Int:\n    ensures result == 9\n    v: Vector[Int, 2] = [1, 2]\n    v[0] = 9\n    return v[0]\n\ndef lane_set_other() -> Int:\n    ensures result == 2\n    v: Vector[Int, 2] = [1, 2]\n    v[0] = 9\n    return v[1]\n\ndef lane_set_wrong() -> Int:\n    ensures result == 1\n    v: Vector[Int, 2] = [1, 2]\n    v[0] = 9\n    return v[0]\n\ndef lane_set_struct() -> Int:\n    ensures result == 9\n    h = Holder([1, 2])\n    h.v[0] = 9\n    return h.v[0]\n\ndef lane_set_then_sym(i: Int) -> Int:\n    requires i == 0\n    ensures result == 9\n    v: Vector[Int, 2] = [1, 2]\n    v[0] = 9\n    return v[i]\n\ndef lane_set_out_of_bounds() -> Int:\n    ensures result == 1\n    v: Vector[Int, 2] = [1, 2]\n    v[5] = 9\n    return v[0]\n\ndef param_lane(v: Vector[Int, 4]) -> Int:\n    ensures result == 9\n    v[0] = 9\n    return v[0]\n\ndef main():\n    return\n",
+        );
+        for function in [
+            "lane_set_lit",
+            "lane_set_other",
+            "lane_set_struct",
+            "lane_set_then_sym",
+        ] {
+            assert_eq!(
+                clause(&report, function).verdict,
+                Verdict::Proved,
+                "{function} should prove"
+            );
+        }
+        assert_eq!(clause(&report, "lane_set_wrong").verdict, Verdict::Failed);
+        for function in ["lane_set_out_of_bounds", "param_lane"] {
+            let clause = clause(&report, function);
+            assert_eq!(
+                clause.verdict,
+                Verdict::Unknown,
+                "{function} should be unknown"
+            );
+            assert_eq!(
+                clause.provenance.unknown_causes,
+                vec![UnknownCause::OutOfFragment]
+            );
+        }
     }
 }

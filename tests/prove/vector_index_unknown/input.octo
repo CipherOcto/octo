@@ -22,7 +22,27 @@ def literal_lane_out_of_bounds() -> Int:
     v: Vector[Int, 2] = [1, 2]
     return v[2]
 
+def lane_sym(i: Int) -> Int:
+    requires i >= 0 and i < 2
+    ensures result == 1 or result == 2
+    v: Vector[Int, 2] = [1, 2]
+    return v[i]
+
+def lane_sym_method(i: Int) -> Int:
+    requires i == 1
+    ensures result == 2
+    v: Vector[Int, 2] = [5, 2]
+    return v.lane(i)
+
+def lane_sym_wrong(i: Int) -> Int:
+    requires i >= 0 and i < 2
+    ensures result == 1
+    v: Vector[Int, 2] = [1, 2]
+    return v[i]
+
 def main():
     print(first([1, 2, 3, 4]))
     print(literal_lane())
     print(lane_method())
+    print(lane_sym(1))
+    print(lane_sym_method(1))

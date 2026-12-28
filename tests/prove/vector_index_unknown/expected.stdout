@@ -3,4 +3,7 @@ literal_lane: ensures `result == 2`: proved
 literal_lane_wrong: ensures `result == 1`: failed
 lane_method: ensures `result == 5`: proved
 literal_lane_out_of_bounds: ensures `result == 0`: unknown
-summary: 2 proved, 1 failed, 2 unknown
+lane_sym: ensures `result == 1 or result == 2`: proved
+lane_sym_method: ensures `result == 2`: proved
+lane_sym_wrong: ensures `result == 1`: failed
+summary: 4 proved, 2 failed, 2 unknown

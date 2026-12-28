@@ -11895,3 +11895,42 @@ Solution implemented in the driver/compiler:
   `git diff --check`, `octo-dev audit`, `octo-dev counts --check`,
   `octo-dev refresh --check`, `cargo test --workspace`, and
   `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).
+
+## D256 — Proof-lite symbolic vector lane reads — 2026-12-27 — accepted
+
+- **Slice scope:** Epic 9 S2 continuation following D255. Symbolic lane
+  indices (`v[i]` / `v.lane(i)`) on modeled literal vectors now use the
+  existing exact conditional literal-selection machinery (`literal_symbolic_element`)
+  with non-trapping bounds `0 <= i < N`, yielding exact conditional lane
+  equalities and `failed` counterexamples when the selected lane contradicts
+  the contract. Parameter-backed vectors, constant out-of-bounds lanes, and
+  unselectable lane shapes remain `unknown`. No CLI, report-format, language,
+  runtime, or codegen change.
+- **Semantics and soundness:** the vector lane branch selects constant
+  in-bounds lanes directly as before; non-constant indices call the shared
+  literal-selection helper parameterized by lane length `N`. Selection
+  prevalidates every lane shape/selectability before adding any facts,
+  assumes the same non-trapping path bounds as literal list indexing
+  (`0 <= i` and `i + 1 <= N`), and attaches conditional lane equalities
+  without adding facts outside the path.
+- **Implementation:** `crates/compiler/src/prove.rs` factors
+  `literal_symbolic_element` into `literal_symbolic_element_with_len` with a
+  shared `symbolic_index_bounds` helper, and routes non-constant
+  `Callee::VectorLane` indices through it with length `Lin::constant(lanes)`.
+- **Tests:** extended prove fixture `vector_index_unknown` with `lane_sym` and
+  `lane_sym_method` proved and `lane_sym_wrong` failed (4 proved, 2 failed, 2
+  unknown, exit 1); added compiler unit test
+  `models_symbolic_vector_lane_reads`. Derived counts: 258 compiler unit
+  tests, 183 UI cases, 59 run cases, 73 oracle cases, 41 trace cases, 229
+  prove cases, 32 wasm C exports.
+- **Canonical docs:** `docs/design.md` records symbolic vector lane selection
+  (D256); `docs/forward-design.md` updates Epic 9 current state, S2 staging,
+  and recorded gaps; `docs/plan.md` adds the D256 milestone row and range;
+  `docs/handover.md` updates current state, suite version, proof-lite
+  pitfalls, next-slice wording, and counts block; `AGENTS.md` records the
+  invariant/status; `README.md` updates the decision range;
+  `crates/devtool/tests/devtool.rs` updates the compiler unit-test count.
+- **Verification (measured 2026-12-27):** `cargo fmt --all -- --check`,
+  `git diff --check`, `octo-dev audit`, `octo-dev counts --check`,
+  `octo-dev refresh --check`, `cargo test --workspace`, and
+  `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).

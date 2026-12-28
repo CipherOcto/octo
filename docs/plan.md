@@ -359,8 +359,9 @@ here.
 | Post-M4 | Proof-lite vector literals and lane reads | D253 |
 | Post-M4 | Proof-lite literal vector operations | D254 |
 | Post-M4 | Proof-lite lane-wise vector operators | D255 |
+| Post-M4 | Proof-lite symbolic vector lane reads | D256 |
 
-## Future goals — direction and roadmap (D106–D255)
+## Future goals — direction and roadmap (D106–D256)
 
 Current state and D106 guardrails are recorded in `docs/decisions.md` D106;
 the post-M4 direction review is D107; external surveys and LLVM backend
@@ -464,7 +465,8 @@ semantics, tests, and measurements.
      length as the constant lane count; D253 models vector literals and
      constant lane reads; D254 models literal vector reverse/with_lane/
      reductions/lane-wise min-max/masks/select; D255 models lane-wise vector
-     operators and comparisons; D226 models symbolic-index
+     operators and comparisons; D256 models symbolic lane reads on literal
+     vectors; D226 models symbolic-index
      reads on small scalar literal-backed lists through conditional element
      equalities and non-trapping bounds; D227 extends exact symbolic selection
      recursively to tuple/struct literal elements; D228 extends it to
@@ -525,7 +527,8 @@ semantics, tests, and measurements.
      constant lane count with side-effect evaluation; D253 models vector
      literals and constant in-bounds lane reads with side-effect-aware
      evaluation; D254 models literal vector operations; D255 models lane-wise
-     vector unary/binary operators and comparisons;
+     vector unary/binary operators and comparisons; D256 models symbolic lane
+     reads on literal vectors;
      interface-driven cross-module linking and
      globs remain
      deferred.

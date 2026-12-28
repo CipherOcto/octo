@@ -972,7 +972,8 @@ destructuring with unmodeled fields (D249), place-target operator compound
 summaries and literal symbolic place reads (D250), partial parallel
 assignment with unmodeled RHS targets (D251), vector length constants
 (D252), vector literals and constant lane reads (D253), literal vector operations
-(D254), lane-wise vector operators (D255), unknown-sign
+(D254), lane-wise vector operators (D255), symbolic vector lane reads
+(D256), unknown-sign
 nonzero-divisor shared identity and conditional remainder bounds (D246),
 refreshed deferred plain-local nested place-chain index steps (D247),
 branching pure return-expression case
@@ -1270,7 +1271,9 @@ is optional and cannot hide diagnostics. Every new fragment rule needs:
   D254 models literal vector reverse/with_lane/reductions/lane-wise min-max/
   masks/select with symbolic integer sums and constant reductions; D255
   models lane-wise vector arithmetic/comparisons/boolean operators and
-  formula-combining `all`/`any`; D226
+  formula-combining `all`/`any`; D256 selects symbolic lane indices on literal
+  vectors through exact conditional literal selection with non-trapping bounds;
+  D226
   selects scalar `Int`/`Bool` literal-list elements for symbolic
   indices through conditional equality equations and non-trapping bounds, and
   D227 extends exact recursive conditional selection to tuple/struct elements
@@ -1580,7 +1583,9 @@ is optional and cannot hide diagnostics. Every new fragment rule needs:
   lane-wise min/max, masks, select) while keeping symbolic min/max and
   parameter-backed vectors unknown. D255 models lane-wise vector unary/binary
   operators and comparisons on literal lanes, with `all`/`any` combining lane
-  boolean formulas. Loop-invariant and
+  boolean formulas. D256 uses exact conditional literal selection for
+  symbolic lane indices on literal vectors under non-trapping bounds.
+  Loop-invariant and
   interface-backed/effectful summaries remain open. Exit: summary assumption fixtures,
   cyclic/unknown fallbacks, invariant base/step fixtures, docs updated,
   stripping tests confirm only proved checks can be removed.

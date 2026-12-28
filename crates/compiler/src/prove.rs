@@ -2222,12 +2222,21 @@ fn eval_expr(
                 let (Sym::Vector(vector), Sym::Int(value)) = (receiver, index) else {
                     return None;
                 };
-                let lane = value.constant_value()?;
-                if lane < 0 {
-                    return None;
+                if let Some(lane) = value.constant_value() {
+                    if lane < 0 {
+                        return None;
+                    }
+                    let lane = usize::try_from(lane).ok()?;
+                    return vector.items.get(lane)?.clone();
                 }
-                let lane = usize::try_from(lane).ok()?;
-                return vector.items.get(lane)?.clone();
+                let len = Lin::constant(vector.items.len() as i128);
+                return literal_symbolic_element_with_len(
+                    &vector.items,
+                    &len,
+                    &value,
+                    bounds,
+                    fresh,
+                );
             }
             if matches!(callee, Callee::VectorLen) && args.len() == 1 {
                 let Ty::Vector(_, lanes) = &args[0].ty else {
@@ -5485,6 +5494,16 @@ fn literal_symbolic_element(
     bounds: &mut Vec<BF>,
     fresh: &mut Fresh,
 ) -> Option<Sym> {
+    literal_symbolic_element_with_len(items, &list.len, index, bounds, fresh)
+}
+
+fn literal_symbolic_element_with_len(
+    items: &[Option<Sym>],
+    len: &Lin,
+    index: &Lin,
+    bounds: &mut Vec<BF>,
+    fresh: &mut Fresh,
+) -> Option<Sym> {
     if items.is_empty() || items.len() > LITERAL_SYMBOLIC_READ_MAX {
         return None;
     }
@@ -5505,7 +5524,7 @@ fn literal_symbolic_element(
         let item_shape = literal_shape(item)?;
         merge_literal_shape_ragged(&mut shape, &item_shape)?;
     }
-    list_symbolic_index_bounds(list, index, bounds)?;
+    symbolic_index_bounds(len, index, bounds)?;
     let result = if let Some(text) = homogeneous_literal_string(items) {
         Sym::Str(StrVal {
             len: Lin::constant(text.len() as i128),
@@ -5821,14 +5840,18 @@ fn conditional_symbol_equal(
     }
 }
 
-fn list_symbolic_index_bounds(list: &ListVal, index: &Lin, bounds: &mut Vec<BF>) -> Option<()> {
-    // On a non-trapping path evaluating `xs[index]` implies 0 <= index and
-    // index + 1 <= len(xs).
+fn symbolic_index_bounds(len: &Lin, index: &Lin, bounds: &mut Vec<BF>) -> Option<()> {
+    // On a non-trapping path evaluating `xs[index]` or `v[index]` implies
+    // 0 <= index and index + 1 <= length.
     let lower = index.neg()?;
     bounds.push(bf_le(lower));
-    let upper = index.add_const(1)?.sub(&list.len)?;
+    let upper = index.add_const(1)?.sub(len)?;
     bounds.push(bf_le(upper));
     Some(())
+}
+
+fn list_symbolic_index_bounds(list: &ListVal, index: &Lin, bounds: &mut Vec<BF>) -> Option<()> {
+    symbolic_index_bounds(&list.len, index, bounds)
 }
 
 /// Current modeled element for a symbolic list index (D141/D142): an exact
@@ -14603,5 +14626,20 @@ def main():
             );
         }
         assert_eq!(clause(&report, "vec_add_wrong").verdict, Verdict::Failed);
+    }
+
+    #[test]
+    fn models_symbolic_vector_lane_reads() {
+        let report = report_for(
+            "def lane_sym(i: Int) -> Int:\n    requires i >= 0 and i < 2\n    ensures result == 1 or result == 2\n    v: Vector[Int, 2] = [1, 2]\n    return v[i]\n\ndef lane_sym_method(i: Int) -> Int:\n    requires i == 1\n    ensures result == 2\n    v: Vector[Int, 2] = [5, 2]\n    return v.lane(i)\n\ndef lane_sym_wrong(i: Int) -> Int:\n    requires i >= 0 and i < 2\n    ensures result == 1\n    v: Vector[Int, 2] = [1, 2]\n    return v[i]\n\ndef main():\n    return\n",
+        );
+        for function in ["lane_sym", "lane_sym_method"] {
+            assert_eq!(
+                clause(&report, function).verdict,
+                Verdict::Proved,
+                "{function} should prove"
+            );
+        }
+        assert_eq!(clause(&report, "lane_sym_wrong").verdict, Verdict::Failed);
     }
 }

@@ -3,5 +3,16 @@ def tally(x: Int, v: Vector[Int, 2]) -> Int:
     (a, b) = (x, v)
     return x + 1
 
+def mixed_fact(x: Int, v: Vector[Int, 2]) -> Int:
+    ensures result == x
+    (a, b) = (x, v)
+    return a
+
+def use_unmodeled(x: Int, v: Vector[Int, 2]) -> Int:
+    ensures result == 0
+    (a, b) = (x, v)
+    return len(b)
+
 def main():
     print(tally(1, [1, 2]))
+    print(mixed_fact(1, [1, 2]))

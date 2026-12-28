@@ -967,7 +967,8 @@ symbolic-index writes into literal-backed lists, and nested symbolic-index
 writes into literal-backed nested lists with DNF cube normalization and
 subsumption keeping repeated conditional writes within the deterministic cap
 (D226/D227/D228/D229/D230/D231/D232/D241/D242/D243/D245),
-shape-changing nested literal-list symbolic writes (D248), unknown-sign
+shape-changing nested literal-list symbolic writes (D248), partial tuple
+destructuring with unmodeled fields (D249), unknown-sign
 nonzero-divisor shared identity and conditional remainder bounds (D246),
 refreshed deferred plain-local nested place-chain index steps (D247),
 branching pure return-expression case
@@ -1079,8 +1080,8 @@ exact identities (D203), exact shared quotient/remainder relations for
 context-proven variable-divisor signs (D223) and the same identity for
 unknown-sign dividends with a proven divisor sign (D224), and structural tuple parameter/literal/field/nested
 modeling with destructuring bindings, tuple return summaries, D207 tuple
-match guards, D211 structural tuple equality/inequality, and D212 tuple
-ordering (D208/D211/D212).
+match guards, D211 structural tuple equality/inequality, D212 tuple
+ordering, and partial destructuring with unmodeled fields (D208/D211/D212/D249).
 Recorded gaps
 include conflicting aliasable symbolic list keys, further symbolic-write
 composition, deeper paths, zero or nonzero-unproven
@@ -1250,7 +1251,9 @@ is optional and cannot hide diagnostics. Every new fragment rule needs:
   effects, so a later index expression mutating an earlier plain-local index
   targets the refreshed place instead of staying out of fragment; D248
   represents shape-changing nested literal-list symbolic writes with ragged
-  union slots sharing conditional old/new length and leaf equalities; D226
+  union slots sharing conditional old/new length and leaf equalities; D249
+  binds modeled tuple-destructuring targets while leaving unmodeled bindings
+  out of the environment so unrelated facts still prove; D226
   selects scalar `Int`/`Bool` literal-list elements for symbolic
   indices through conditional equality equations and non-trapping bounds, and
   D227 extends exact recursive conditional selection to tuple/struct elements
@@ -1292,7 +1295,9 @@ is optional and cannot hide diagnostics. Every new fragment rule needs:
   models structural tuples
   (parameters, literals, fields, nested shapes, destructuring bindings, and
   tuple matches) through the shared symbolic field/path machinery while
-  out-of-fragment elements stay unknown;
+  out-of-fragment elements stay unknown, extended by D249 so partial
+  destructuring binds modeled targets and leaves only unmodeled targets
+  absent;
   D141 adds bounded
   symbolic list-index reads with non-trapping bounds, alias keys, and
   tainted-counterexample fallback; D142 adds exact symbolic list-element
@@ -1544,7 +1549,8 @@ is optional and cannot hide diagnostics. Every new fragment rule needs:
   environment, matching lowering's final-address evaluation after later index
   expressions may mutate earlier plain-local indices. D248 uses ragged union
   slots for shape-changing nested literal-list symbolic writes while keeping
-  out-of-bounds ragged write targets conservative.
+  out-of-bounds ragged write targets conservative. D249 binds modeled tuple
+  destructuring targets while leaving unmodeled bindings conservative.
   Loop-invariant and
   interface-backed/effectful summaries remain open. Exit: summary assumption fixtures,
   cyclic/unknown fallbacks, invariant base/step fixtures, docs updated,

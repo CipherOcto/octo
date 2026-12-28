@@ -688,7 +688,8 @@ def main():
   destructuring bindings, tuple return summaries, D207 tuple match tests/guards, D217 user match guards, and
   D211 structural tuple equality/inequality and D212 tuple ordering, while
   tuple elements outside the modeled fragment (such as vectors) keep dependent
-  clauses honestly `unknown`.
+  clauses honestly `unknown`; partial destructuring binds modeled targets and
+  leaves only unmodeled bindings absent (D249).
   Modeled list/string lengths live in a tagged variable namespace with
   `len >= 0` enforced by the solver for parameter, fresh/havoc, and
   deterministic element/field lengths (D067/D068). On non-trapping
@@ -816,7 +817,9 @@ def main():
   environment after later index expression side effects, so mutating an
   earlier deferred plain-local index updates the final place target (D247).
   Shape-changing nested literal-list symbolic writes use ragged union slots
-  with conditional old/new length and leaf equalities (D248). Unmapped
+  with conditional old/new length and leaf equalities (D248). Partial tuple
+  destructuring binds modeled targets and leaves unmodeled bindings out of
+  the environment without poisoning unrelated facts (D249). Unmapped
   callee-internal leaf values
   in nested struct/list summary templates (such as unmodified sibling fields)
   materialize as fresh tainted caller symbols, so exact assigned struct fields
@@ -1059,10 +1062,10 @@ def main():
   symbolic writes/reads onto literal callers or conflicting keys,
   initial-element-dependent writes from unmapped bases, out-of-range literal
   element paths, unmapped string-origin effects, branching/unknown effects
-  beyond the D168 tainted-havoc fallback and D234/D235/D236/D237/D238/D239/D240/D241/D242/D243/D244/D245/D246/D247/D248 parameter-derived
+  beyond the D168 tainted-havoc fallback and D234/D235/D236/D237/D238/D239/D240/D241/D242/D243/D244/D245/D246/D247/D248/D249 parameter-derived
   cases, and unmodeled return shapes or call
   arguments stay out of fragment
-  (D148/D149/D150/D151/D152/D153/D154/D155/D156/D157/D158/D159/D160/D161/D162/D163/D164/D165/D166/D167/D168/D169/D170/D171/D172/D173/D174/D175/D176/D177/D178/D179/D180/D181/D182/D183/D184/D185/D186/D187/D188/D189/D190/D191/D192/D193/D233/D234/D235/D236/D237/D238/D239/D240/D241/D242/D243/D244/D245/D246/D247/D248). Functions with unmodeled return shapes, unmodeled call arguments,
+  (D148/D149/D150/D151/D152/D153/D154/D155/D156/D157/D158/D159/D160/D161/D162/D163/D164/D165/D166/D167/D168/D169/D170/D171/D172/D173/D174/D175/D176/D177/D178/D179/D180/D181/D182/D183/D184/D185/D186/D187/D188/D189/D190/D191/D192/D193/D233/D234/D235/D236/D237/D238/D239/D240/D241/D242/D243/D244/D245/D246/D247/D248/D249). Functions with unmodeled return shapes, unmodeled call arguments,
   recursive/cyclic summary dependencies, and out-of-fragment calls stay out of
   fragment. Loops without invariants, unmodeled calls,
   unknown-sign nonlinear multiplication beyond D200/D222 sign, lower-bound, and canonical monomial identities,

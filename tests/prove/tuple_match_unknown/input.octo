@@ -6,5 +6,13 @@ def unmodeled(p: (Vector[Int, 2], Bool)) -> Int:
         case (_, False):
             return 1
 
+def unmodeled_wrong(p: (Vector[Int, 2], Bool)) -> Int:
+    ensures result == 2
+    match p:
+        case (v, True):
+            return 1
+        case (_, False):
+            return 1
+
 def main():
     return

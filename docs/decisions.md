@@ -11595,3 +11595,44 @@ Solution implemented in the driver/compiler:
   `git diff --check`, `octo-dev audit`, `octo-dev counts --check`,
   `octo-dev refresh --check`, `cargo test --workspace`, and
   `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).
+
+## D249 — Proof-lite partial tuple destructuring with unmodeled fields — 2026-12-27 — accepted
+
+- **Slice scope:** Epic 9 S2 continuation following D248. Tuple
+  destructuring statements (`(a, b) = expr`, including the lowering of tuple
+  `match` arm bindings) now bind every modeled target even when another
+  target field is unmodeled (for example a `Vector` element), leaving only
+  the unmodeled target out of the modeled environment instead of poisoning
+  unrelated facts in the statement. No CLI, report-format, language, runtime,
+  or codegen change.
+- **Semantics and soundness:** a tuple literal or parameter that contains an
+  unmodeled element already evaluates to a `StructVal` with `None` in that
+  field, and non-mutating failed item evaluation can only produce that `None`
+  shape. Binding the modeled fields and leaving unmodeled bindings absent is
+  therefore sound: expressions depending on an unmodeled binding still fail
+  out of fragment and report `unknown`, while clauses independent of it can
+  prove. If the whole value expression itself fails, the existing unknown
+  state and target removal behavior is unchanged.
+- **Implementation:** `crates/compiler/src/prove.rs` changes the
+  `Stmt::Destructure` evaluation to insert each modeled target into the
+  environment and remove each unmodeled target, preserving the statement
+  state instead of marking it unknown.
+- **Tests:** updated prove fixture `tuple_destructure_unknown`
+  (`tally` now proves; added `mixed_fact` proved and `use_unmodeled` unknown:
+  2 proved, 0 failed, 1 unknown) and `tuple_match_unknown` (`unmodeled` now
+  proves; added `unmodeled_wrong` failed: 1 proved, 1 failed, 0 unknown, exit
+  1); updated unit test
+  `models_tuple_literals_fields_destructuring_and_match_refinement`. Derived
+  counts are unchanged: 251 compiler unit tests, 183 UI cases, 59 run cases,
+  73 oracle cases, 41 trace cases, 229 prove cases, 32 wasm C exports.
+- **Canonical docs:** `docs/design.md` records partial tuple destructuring
+  with unmodeled fields (D249); `docs/forward-design.md` updates Epic 9
+  current state, S2 staging, and recorded gaps; `docs/plan.md` adds the D249
+  milestone row and range; `docs/handover.md` updates current state, suite
+  version, proof-lite pitfalls, next-slice wording, and counts block;
+  `AGENTS.md` records the invariant/status; `README.md` updates the decision
+  range; counts in `crates/devtool/tests/devtool.rs` stay unchanged.
+- **Verification (measured 2026-12-27):** `cargo fmt --all -- --check`,
+  `git diff --check`, `octo-dev audit`, `octo-dev counts --check`,
+  `octo-dev refresh --check`, `cargo test --workspace`, and
+  `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).

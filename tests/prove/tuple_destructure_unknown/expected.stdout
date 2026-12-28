@@ -1,2 +1,4 @@
-tally: ensures `result == x + 1`: unknown
-summary: 0 proved, 0 failed, 1 unknown
+tally: ensures `result == x + 1`: proved
+mixed_fact: ensures `result == x`: proved
+use_unmodeled: ensures `result == 0`: unknown
+summary: 2 proved, 0 failed, 1 unknown

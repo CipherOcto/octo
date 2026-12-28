@@ -7787,8 +7787,10 @@ impl<'a> ExecCtx<'a> {
                         continue;
                     };
                     apply_bounds(&mut state, bounds);
-                    let mut extracted = Vec::new();
-                    let mut complete = true;
+                    // D249: destructuring a partially modeled tuple/struct
+                    // binds each modeled target and leaves unmodeled targets
+                    // (for example `Vector` elements) out of the environment
+                    // instead of poisoning unrelated facts in the statement.
                     for target in targets {
                         let Some(local) = target.local else {
                             continue;
@@ -7803,26 +7805,15 @@ impl<'a> ExecCtx<'a> {
                             });
                         }
                         match current {
-                            Some(sym) => extracted.push((local, sym)),
-                            None => {
-                                complete = false;
-                                break;
+                            Some(sym) => {
+                                state.env.insert(local as u32, sym);
                             }
-                        }
-                    }
-                    if complete {
-                        for (local, sym) in extracted {
-                            state.env.insert(local as u32, sym);
-                        }
-                        normal.push(state);
-                    } else {
-                        for target in targets {
-                            if let Some(local) = target.local {
+                            None => {
                                 state.env.remove(&(local as u32));
                             }
                         }
-                        normal.push(state.unknown());
                     }
+                    normal.push(state);
                 }
                 Flow {
                     normal,
@@ -13889,7 +13880,7 @@ def main():
     #[test]
     fn models_tuple_literals_fields_destructuring_and_match_refinement() {
         let report = report_for(
-            "struct Holder:\n    p: (Int, Bool)\n\ndef holder_field(h: Holder) -> Int:\n    ensures result == h.p.0\n    return h.p.0\n\ndef list_tuple(xs: List[(Int, Int)]) -> Int:\n    ensures result == xs[0].0\n    return xs[0].0\n\ndef absish(p: (Int, Bool)) -> Int:\n    ensures result >= 0\n    match p:\n        case (x, True):\n            return x - x\n        case (x, False):\n            return 0 - x + x\n\ndef zero() -> Int:\n    ensures result == 0\n    p = (3, True)\n    match p:\n        case (x, True):\n            return x - x\n        case (x, False):\n            return x - x\n\ndef field_fact(p: (Int, Int)) -> Int:\n    ensures result == p.0 + p.1\n    return p.0 + p.1\n\ndef destructure_fields(p: (Int, Bool)) -> Bool:\n    ensures result == True\n    (a, b) = p\n    return a == p.0 and b == p.1\n\ndef nested(p: ((Int, Bool), Bool)) -> Bool:\n    ensures result == True\n    match p:\n        case ((x, True), True):\n            return x == x\n        case ((x, False), False):\n            return x == x\n        case _:\n            return True\n\ndef make_pair(x: Int) -> (Int, Int):\n    return (x, x + 1)\n\ndef use_make(x: Int) -> Int:\n    ensures result == x + 1\n    p = make_pair(x)\n    return p.1\n\ndef unmodeled(p: (Vector[Int, 2], Bool)) -> Int:\n    ensures result == 1\n    match p:\n        case (v, True):\n            return 1\n        case (_, False):\n            return 1\n\ndef main():\n    return\n",
+            "struct Holder:\n    p: (Int, Bool)\n\ndef holder_field(h: Holder) -> Int:\n    ensures result == h.p.0\n    return h.p.0\n\ndef list_tuple(xs: List[(Int, Int)]) -> Int:\n    ensures result == xs[0].0\n    return xs[0].0\n\ndef absish(p: (Int, Bool)) -> Int:\n    ensures result >= 0\n    match p:\n        case (x, True):\n            return x - x\n        case (x, False):\n            return 0 - x + x\n\ndef zero() -> Int:\n    ensures result == 0\n    p = (3, True)\n    match p:\n        case (x, True):\n            return x - x\n        case (x, False):\n            return x - x\n\ndef field_fact(p: (Int, Int)) -> Int:\n    ensures result == p.0 + p.1\n    return p.0 + p.1\n\ndef destructure_fields(p: (Int, Bool)) -> Bool:\n    ensures result == True\n    (a, b) = p\n    return a == p.0 and b == p.1\n\ndef nested(p: ((Int, Bool), Bool)) -> Bool:\n    ensures result == True\n    match p:\n        case ((x, True), True):\n            return x == x\n        case ((x, False), False):\n            return x == x\n        case _:\n            return True\n\ndef make_pair(x: Int) -> (Int, Int):\n    return (x, x + 1)\n\ndef use_make(x: Int) -> Int:\n    ensures result == x + 1\n    p = make_pair(x)\n    return p.1\n\ndef unmodeled(p: (Vector[Int, 2], Bool)) -> Int:\n    ensures result == 1\n    match p:\n        case (v, True):\n            return 1\n        case (_, False):\n            return 1\n\ndef unmodeled_wrong(p: (Vector[Int, 2], Bool)) -> Int:\n    ensures result == 2\n    match p:\n        case (v, True):\n            return 1\n        case (_, False):\n            return 1\n\ndef mixed_fact(x: Int, v: Vector[Int, 2]) -> Int:\n    ensures result == x\n    (a, b) = (x, v)\n    return a\n\ndef use_unmodeled(x: Int, v: Vector[Int, 2]) -> Int:\n    ensures result == 0\n    (a, b) = (x, v)\n    return len(b)\n\ndef main():\n    return\n",
         );
         for function in [
             "holder_field",
@@ -13900,6 +13891,8 @@ def main():
             "destructure_fields",
             "nested",
             "use_make",
+            "unmodeled",
+            "mixed_fact",
         ] {
             assert_eq!(
                 clause(&report, function).verdict,
@@ -13907,7 +13900,8 @@ def main():
                 "{function} should prove"
             );
         }
-        let clause = clause(&report, "unmodeled");
+        assert_eq!(clause(&report, "unmodeled_wrong").verdict, Verdict::Failed);
+        let clause = clause(&report, "use_unmodeled");
         assert_eq!(clause.verdict, Verdict::Unknown);
         assert_eq!(
             clause.provenance.unknown_causes,

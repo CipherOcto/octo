@@ -86,8 +86,8 @@ nonzero-divisor quotient magnitude bounds (D244), DNF cube
 normalization/subsumption for repeated nested symbolic writes (D245),
 unknown-sign nonzero-divisor shared identity and conditional remainder bounds
 (D246), deferred plain-local refresh for nested place-chain index steps
-(D247), shape-changing nested literal-list symbolic writes (D248),
-zero-dividend
+(D247), shape-changing nested literal-list symbolic writes (D248), partial
+tuple destructuring with unmodeled fields (D249), zero-dividend
 division/remainder identities (D203), structural tuple types/literals with numeric field places
 (D204), the Octo 🐙 rebrand (`octo` CLI/tooling, `.octo` sources,
 `octo_*` runtime/IR symbols, and `octo.toml` manifests, D205), and
@@ -123,8 +123,9 @@ symbolic selection (D242), and payload-free opaque enum conditional
 discriminant relation (D243), and DNF cube normalization/subsumption for
 repeated conditional nested symbolic writes (D245), and unknown-sign
 nonzero-divisor shared identity and conditional remainder bounds (D246),
-deferred plain-local nested place-chain index-step refresh (D247), and
-shape-changing nested literal-list symbolic writes (D248).
+deferred plain-local nested place-chain index-step refresh (D247),
+shape-changing nested literal-list symbolic writes (D248), and partial tuple
+destructuring with unmodeled fields (D249).
 
 The canonical pipeline is:
 
@@ -138,7 +139,7 @@ source(s) + imports/prelude (+ extern "C" declarations / export "C" defs)
 typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
 ```
 
-Measured on the current host (2026-12-27, current D248 suite):
+Measured on the current host (2026-12-27, current D249 suite):
 `cargo test --workspace` passes, `cargo fmt --all -- --check` is clean,
 `octo-dev audit`, `counts --check`, and `refresh --check` are clean, and the
 Clang matrix is green on Clang 19.1.7, 20.1.8, and 23.1.9 (see
@@ -226,10 +227,11 @@ are recorded in `docs/benchmarks.md`; matrix details are in
   structural tuples through the shared symbolic field/path machinery
   (parameters, literals, numeric fields, nested tuple/struct/list shapes,
   destructuring bindings, tuple return summaries, D207 tuple match guards,
-  D211 tuple equality/inequality, and D212 tuple ordering), while tuple
-  elements outside the
-  fragment (vectors) stay `unknown`; keep tuple IR keys/helpers deterministic
-  if extending the slice.
+  D211 tuple equality/inequality, and D212 tuple ordering), while uses of
+  tuple elements outside the fragment (vectors) stay `unknown`; partial
+  destructuring binds modeled targets and leaves only unmodeled targets
+  absent (D249). Keep tuple IR keys/helpers deterministic if extending the
+  slice.
 - **Runtime embedding:** both runtime archives are compiled by
   `crates/compiler/build.rs` and embedded with `include_bytes!`; do not turn
   `octo-runtime` into a normal Cargo dependency (test builds unwind and use
@@ -1245,14 +1247,14 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
 
 ## Immediate next slice
 
-D248 is the latest recorded slice (proof-lite shape-changing nested
-literal-list symbolic writes); no further implementation slice is active.
+D249 is the latest recorded slice (proof-lite partial tuple destructuring with
+unmodeled fields); no further implementation slice is active.
 Choose
 the next slice from the forward roadmap in `docs/plan.md`, using the
 researched staging and acceptance criteria in `docs/forward-design.md` as
 design input (for example remaining proof-lite enum/discriminant or
 interface-backed summaries, CFG dataflow-consumer migration or closures in
-Epic 8, or another gated epic), record a new decision (D249+) covering
+Epic 8, or another gated epic), record a new decision (D250+) covering
 syntax/semantics, tests,
 and measurements before implementation, then update the affected canonical
 documents and run the full gate. Keep deferred

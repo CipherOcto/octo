@@ -1,2 +1,3 @@
-unmodeled: ensures `result == 1`: unknown
-summary: 0 proved, 0 failed, 1 unknown
+unmodeled: ensures `result == 1`: proved
+unmodeled_wrong: ensures `result == 2`: failed
+summary: 1 proved, 1 failed, 0 unknown

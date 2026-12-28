@@ -588,3 +588,667 @@ decision to add MLIR.
 - Defer everything else: proof assistant, Python compatibility, multiple
   backends, self-hosting, WASI/standalone wasm executables/host imports, rich
   stdlib, async, general C FFI.
+
+## Future directions: self-growing compilers, GPU-hosted compilation, and LLVM's vectorization frontier (2026-12-28)
+
+This survey follows up two earlier research conversations (GPU-executing
+compilers; LLVM's experimental vectorization work) and is a read-only review
+of the sibling checkouts plus upstream LLVM documentation/source fetched at
+`main` on 2026-12-28. It is research input only: nothing here authorizes
+syntax, semantics, IR, ABI, dependencies, or roadmap commitments, and any
+slice that starts from it still needs a recorded decision under the D124/D125
+protocol. No source code was copied; the sibling repositories stay
+read-only references.
+
+### Four different questions that are easy to conflate
+
+| Question | Examples observed | Relevance to Octo |
+| --- | --- | --- |
+| A compiler whose *stages* run on a GPU in parallel | Pareas (Futhark-parallel front end/back end to RISC-V) | Long-horizon spike only; needs flat-table IR and a measured hotspot first |
+| A GPU that *hosts* a deterministic serial compiler | nCPU (ARM64 machine in Metal running a self-hosting C compiler) | Shows GPU hosting, replay, and self-host verification are possible; not parallel compiler algorithms |
+| A compiler that *targets* a GPU / heterogeneous device | Rust experimental `std::offload`; LLVM NVPTX/AMDGPU backends; OctoFlow SPIR-V stack | Separate, gated pipeline with its own root manifest and runtime decision |
+| A compiler that *grows its own backend* | Zig's self-hosted per-target backends; GHC's native code generator with LLVM as an optional backend; Rust's backend-agnostic `rustc_codegen_ssa` boundary with alternate backend experiments | The explicit long-horizon goal: Octo grows, designs, and builds its own backend alternative and eventually replaces LLVM for native targets (see the S0–S7 ladder below) |
+| LLVM's own experimental frontier | VPlan, Sandbox IR/Vectorizer, VP intrinsics, split SLP analyses | Design vocabulary for legality/planning/execution separation; LLVM is the current default backend, with replacement planned via the S0–S7 own-backend ladder |
+
+### What upstream LLVM is and where it is moving
+
+- **LLVM is still a CPU-resident compiler that targets GPUs** through its
+  NVPTX/AMDGPU backends; nothing in the main-tree vectorizer directories
+  surveyed here runs compiler passes on a GPU. GPU-resident compilation is
+  research outside the LLVM main tree.
+- **VPlan is becoming a scenario-based planning layer in LoopVectorize**
+  (`llvm/docs/VectorizationPlan.md`). Its workflow is explicitly
+  Legal Step → Plan Step → Execute Step: legality encodes constraints, the
+  plan step builds candidate VPlans, computes their cost, applies
+  VPlan-to-VPlan optimizations while pruning sub-optimal plans, and only the
+  execute step modifies the IR. VPlans are analysis-like (building them never
+  mutates input IR), use a hierarchical CFG with SESE regions, model recipes
+  that own both cost estimation and code generation ("align cost &
+  execute"), and already absorb some legality checks as VPlan transforms
+  (for example fixed-order recurrence reordering that can invalidate a VPlan).
+  Stated goals include outer-loop vectorization, SLP-in-VPlan, function
+  vectorization, and re-vectorizing already-vectorized IR.
+- **Vector Predication (VP) is a five-stage IR roadmap**
+  (`llvm/docs/Proposals/VectorPredication.md`): IR-level VP intrinsics
+  (mask + explicit vector length) → backend SDNodes and VP legalization →
+  lifting InstSimplify/InstCombine/DAGCombiner to predicating matchers →
+  deprecating older masked intrinsics → predicated first-class IR
+  instructions. This shows predication is a multi-stage IR/lowering design,
+  not a single pass.
+- **Sandbox IR + Sandbox Vectorizer show transactional, modular vectorization**
+  (`llvm/docs/SandboxIR.md`, `llvm/docs/SandboxVectorizer.md`). Sandbox IR is
+  a transactional layer over LLVM IR with save/revert; the Sandbox Vectorizer
+  is an explicitly experimental, not-enabled-by-default function pass wrapped
+  around an internal pass manager and a *region* pass pipeline
+  (`tr-save` → `bundle-vec` → `pack-reuse` → `tr-accept`/`tr-revert`). Regions
+  exist so profitability is evaluated per region instead of being averaged
+  across a whole function, and each pass can be lit-tested in isolation. A
+  user-selectable pipeline string (`-sbvec-passes=...`) makes the sequence an
+  explicit artifact. The default pipeline is a small SLP-style bottom-up
+  vectorizer (`seed-collection`, `bundle-vec`, `load-store-vec`,
+  `pack-reuse`).
+- **The SLP vectorizer is being split into named analyses**:
+  `SLPCompatibilityAnalysis`, `SLPCostAnalysis`, `SLPMemoryUtils`,
+  `SLPReductionUtils`, `SLPTypeUtils` alongside the main pass.
+- **Vectorization diagnostics are a first-class output**: `-Rpass=loop-vectorize`,
+  `-Rpass-missed=loop-vectorize`, and `-Rpass-analysis=loop-vectorize` report
+  skipped loops and the specific causing construct (`llvm/docs/Vectorizers.md`).
+- **Gaps that remain open upstream** (and that a forward-engineered design can
+  target without replacing LLVM): legality, cost, and lowering are still
+  intertwined in large passes outside VPlan; the cost model is hand-tuned
+  heuristics without an in-tree measurement/feedback loop; there is no
+  cross-target plan IR that compares CPU-SIMD, multicore, and device
+  alternatives in one representation; there is no transactional optimization
+  framework outside the vectorizer; and proof/contract facts are not wired
+  into vectorization legality.
+
+### Patterns extracted from the sibling repositories
+
+| Project | Observed mechanism | Transferable pattern | Guard / cost |
+| --- | --- | --- | --- |
+| Pareas (`Snektron/pareas`) | Compiler stages in Futhark: parallel merge-table lexer, LLP parser using bracket matching via binary tree/radix sort, parallel AST fix-up and resolution passes, RISC-V instruction generation and register allocation; a C++ host orchestrates stages through table I/O; Futhark backend selectable and kernels cached | Data-oriented IR as flat tables + bulk parallel kernels, with a clean host/kernel boundary per stage; measure per stage | Needs a Futhark/CUDA/Metal toolchain dependency and a simple C-like language; not justified for Octo's scale now |
+| nCPU (`robertcprice/nCPU`) | Metal-hosted deterministic ARM64 machine; runs a self-hosting C compiler (`cc.c`) compiled for the GPU; content-addressed compile cache; debugger, trace, watchpoints, zero-copy shared buffers | Deterministic replay/trace and content caches are prerequisites for trusting GPU-hosted compilation; self-compilation (stage0 → stage1) verifies the hosted compiler | Host-specific (Metal); README also carries unverified neural/JEPA claims; proves hosting, not parallel compilation |
+| Futhark (`diku-dk/futhark`) | Cascading IR levels with explicit memory representations (SOACS → GPU → GPUMem; Seq/SeqMem; MC/MCMem) and separate pipelines per target; parallelism only from explicit SOACs; work/span cost model; incremental flattening emits multiple code versions chosen at runtime by size thresholds; device heuristics table; autodiff passes | Separate representation-changing pipelines, explicit cost model, target heuristics kept in tables outside core IR, runtime selection among precompiled variants only after thresholds are measured | Purely functional data-parallel source assumptions do not transfer to an ownership language |
+| OctoFlow (`octoflow-lang/octoflow`) | Self-hosted compiler largely written in its own language; an IR builder emitting SPIR-V byte-by-byte at runtime; Loom dispatch-chain GPU VM; design doc for evolving SPIR-V variants | Far-future research only: self-hosting and searching over precompiled variants are conceivable research topics; runtime code generation is not in scope | Runtime JIT/generation conflicts with the one-LLVM-backend, no-JIT rule (D107/D108) and determinism; the evolution/"algorithm space" doc is design aspiration, not verified behavior |
+| Rust (`rust-lang/rust`) | Experimental `std::offload` (`gpu_offload`/`offload_kernel`): single source compiled in three passes — host emits a HostMetadata manifest, the device target is compiled separately (amdgcn/nvptx) using the manifest as monomorphization roots, host embeds the device image via an offload runtime and linker wrapper; backend boundary via `rustc_codegen_ssa` traits | A heterogeneous target is a separate compilation pipeline with an explicit manifest of monomorphized roots, not a flag in the native pipeline; keeps the backend boundary typed | Needs device runtime, linker wrapper, and toolchain policy; cross-compilation and generic handling become their own decision |
+| Zig (`ziglang/zig`) | Single analyzed per-function IR (`Air`) with explicit tag+data and safe/wrap/saturating variants; separate `Legalize`/`Liveness`/`Verify` passes; many backends including LLP/SPIR-V/C/WASM; opt-in incremental mode per backend | Verification passes and per-target legalization are first-class; incremental compilation is opt-in and measured per target | Octo already owns typed HIR/MIR/typed LLVM IR; a new analyzed IR is a decision, not an import |
+| Blood (`anomalyco/blood`) | Textual LLVM IR + Clang; warm query/store pipeline; contracts; engineering rules (one canonical thing, remove dead paths instead of compatibility layers, measure first) | Confirms the D108/D107 textual-IR + Clang strategy; supports measurement-first engineering discipline | Pre-alpha; do not treat feature claims as validated |
+| Ahsare (`ocop0909/ahsare`) | `ahsare prove` with Omega-test decision procedure, explicit `proved`/`FAILED`/`open` verdicts and safe check stripping; cross-engine differential testing | Proof/contract facts can drive check elimination and legality with honest verdicts and negative tests | Bounded solver fragment and budgets; no unbounded proving claims |
+| GHC (`ghc/ghc`) | Typed LLVM abstract syntax/printer with version bounds (already surveyed in this file) | Typed IR builder boundary around textual LLVM keeps version churn centralized | none new |
+| MLIR surveys (this file) | Structured parallel regions, explicit mapping/schedule attributes, legality separated from lowering, GPU as separate device pipeline | Design vocabulary only, as already recorded | Do not adopt MLIR dialects or binaries (D125 conclusion) |
+
+### Distilled design principles
+
+1. **Separate legality, planning, and execution.** VPlan's Legal → Plan →
+   Execute split and MLIR's legality/schedule split both say the same thing:
+   legality questions must be answerable without mutating the program, and
+   choosing an alternative must be its own inspectable step.
+2. **Make alternatives explicit and tie cost to lowering.** The VPlan recipe
+   pattern — one object that estimates the cost of a candidate *and* lowers it
+   — prevents cost estimates from drifting from what is actually emitted.
+3. **Speculative transformation needs transactions and region-local
+   profitability.** Sandbox IR's save/revert with per-region accept/revert
+   gives testable isolated passes and avoids averaging profitability over a
+   whole function; a configurable pipeline string makes optimization order an
+   explicit, dumpable artifact.
+4. **Predication is an IR concept, not a pass.** Mask plus explicit vector
+   length is a multi-stage commitment across IR, lowering, and combination;
+   decide representation once, before looping code depends on it.
+5. **Cost models and runtime variant selection are measurement-gated.**
+   Futhark's incremental flattening only exists because work/span costs and
+   measured size thresholds justify it; heuristics belong in target tables,
+   not in core semantics.
+6. **Data-oriented representation is a prerequisite for parallel/GPU-hosted
+   compilation.** Pareas gets GPU-parallel stages only because its IR is flat
+   tables; nCPU shows deterministic caching/replay is what makes a hosted
+   compiler trustworthy. Neither justifies rewriting Octo's IR as tables
+   before a measured hotspot exists.
+7. **Heterogeneous targets are separate pipelines.** Rust's offload manifest
+   of monomorphization roots is the shape to copy conceptually: same source
+   and generics, separate device compilation, host embedding, runtime
+   dependency, all behind one decision.
+8. **"Self-growing" means Octo grows its own backend and replaces LLVM in
+   stages, under decisions.** Growth is staged ownership transfer: start from
+   the existing MIR → backend boundary (MIR is already backend-neutral and
+   `abi.rs` owns ABI classification), grow an Octo-owned machine IR, target
+   selector, optimizer/planner, and eventually a compiler written in Octo
+   that compiles itself with its own backend. During the transition LLVM
+   stays default until differential parity and benchmarks justify a switch;
+   growth is gated by recorded decisions (D124/D125), never by autonomous
+   code mutation, runtime JIT, or a second ungoverned interpreter. Octo's
+   proof-lite facts are the optimizer differentiator LLVM lacks for legality
+   and check elimination.
+
+### Forward-engineered direction for Octo (gated research tracks)
+
+None of these tracks authorizes semantics; each maps to existing pipeline
+anchors and names its own gate.
+
+- **V0 — Baseline and inspectability (near-term, no new semantics).** Keep
+  LLVM as the optimizer; make the MIR → typed LLVM IR (D108) → Clang path and
+  its target/optimization profiles (D112) inspectable and measured before any
+  optimizer claim (record timings per the benchmarks convention). Anchor:
+  `mir.rs`, `llvm_ir/ir.rs`, `target.rs`, `llvm_version.rs`, `prove.rs`.
+- **V1 — Vectorization/parallelism legality diagnostics over MIR.** Build a
+  pure legality pass over structured MIR that answers "could this loop or
+  region be widened / run in parallel, and if not why", using the CFG view
+  (D130/D209), liveness (D210), move/drop availability (D214), alias/dependence
+  reasoning, and proof-lite context (D250 and the current lane-literal rules).
+  Emit deterministic remark-style diagnostics with cause codes, mirroring
+  `-Rpass-missed`/`-Rpass-analysis`, through `octo-dev`-style inspectable
+  output — not new language surface. Exit: snapshot tests over a small corpus
+  and negative tests; no transformations.
+- **V2 — Explicit plan representation (design-only until V1 is measured).** A
+  typed in-memory `Plan` model for alternatives that already exist as legal
+  lowerings — lane width/shape over `Vector[T, N]` (D114/D116–D120) and
+  chunking/worker count for structured `parallel_map` (D115/D121) — with
+  recipe-style objects that estimate cost and emit the chosen lowering. Must
+  satisfy the D107 inspectable-expansion gate: plan dump is deterministic and
+  covered by tests. Do not introduce cost-model assumptions without recorded
+  benchmark timings; do not add runtime autotuning before static thresholds
+  are measured.
+- **V3 — Predication and explicit vector length research.** Before any
+  loop auto-vectorization, study whether active masks/EVL are needed in
+  Octo's vector lowering and what typed LLVM IR support (VP intrinsics behind
+  the `llvm_version.rs` feature gate) and interpreter/trace semantics they
+  would require. Design note and decision only; no surface syntax until then.
+- **V4 — GPU/offload as a separate compilation pipeline (gated, far; see
+  Direction A in the three-GPU-directions section below).** If
+  device support is ever chosen, follow the offload-manifest shape: host
+  compilation emits a manifest of monomorphized kernel roots, device
+  compilation is a separate scoped pipeline with its own target, and host
+  embedding requires an explicit external runtime/FFI decision (D112 stage-4
+  gate, D107). No MLIR adoption, no new workspace dependencies, wasm stays
+  unchanged. OctoFlow-style runtime SPIR-V JIT stays rejected unless a new
+  decision overturns the one-backend rule.
+- **V5 — GPU-hosted compilation spike (long-horizon, optional, scratch-only; see
+  Direction B in the three-GPU-directions section below for the parallel-pass
+  spike and Direction C for the resident-toolchain research question).**
+  Only after an analysis has a naturally flat-table representation and host
+  profiling shows the pass is a hotspot: prototype a deterministic,
+  parallel batch pass outside the build in `scratch/`, with replay/trace and
+  content-addressed result caching (nCPU pattern). Any GPU/Futhark/CUDA/Metal
+  dependency entering the workspace requires its own decision; do not start
+  by porting the lexer or parser (Pareas' scale mismatch).
+- **V6 — Self-grown backend and self-hosting.** The long-horizon goal is an
+  Octo-owned backend that replaces LLVM for native targets, with the Octo
+  compiler eventually written in Octo and compiled by that backend. See the
+  S0–S7 ladder in the "Self-grown backend" section below; it also absorbs
+  finer incremental keys (D110/D134/D135), meta-levels 2–4 (D113 gates), and
+  decisions fed by measurements.
+
+### Guardrails and rejected readings of the research
+
+- **Adopting MLIR/GPU dialects now:** rejected by the recorded MLIR
+  conclusion; design vocabulary only.
+- **Runtime JIT / SPIR-V emission / self-modifying optimizer:** rejected by
+  the one-LLVM-backend and no-JIT rules (D107/D108); every expansion stays
+  inspectable and testable.
+- **Porting compiler stages to GPU now:** premature; Octo's program scale and
+  table-shaped IR prerequisite are absent, and no dependency may enter the
+  workspace without a decision.
+- **Surface syntax for masking, auto-vectorization, or auto-parallelization:**
+  wait for V1/V3 existence and measurements; current SIMD/`parallel_map`
+  surfaces stay explicit (D112/D114/D115/D121).
+- **Replacing LLVM's optimizer:** out of scope for the current slices, and
+  every precondition still stands (own legality analysis, plan IR, measured
+  cost model, differential oracle, target-profile metadata). The long-horizon
+  end-state is an Octo-owned backend/optimizer replacing LLVM for native
+  targets through the staged S0–S7 ladder, with LLVM kept working as the
+  default until each gate's evidence exists.
+- **Copying code from Futhark/Pareas/OctoFlow:** no; license check first, and
+  architectural ideas only.
+
+### Additive doc updates (applied in this session)
+
+Applied additively while the implementation session was active:
+`docs/forward-design.md` §3 gained the upstream-LLVM vectorization and GPU
+direction precedent rows; §6 gained the "GPU direction tracks (research
+only)" subsection (A/B/C); §10 gained the three GPU dependency rows and the
+"GPU directions A/B/C" traceability row; `docs/plan.md` Stage 4 now names
+Directions A/B/C as gated research tracks (not committed milestones). Still
+proposed and not applied: a short gated "vectorization legality and planning"
+subsection in §6 referencing V1–V3; §10 sequencing that puts V1 diagnostics
+before any plan IR; and a `docs/decisions.md` entry only when a concrete slice
+(for example a legality remark format or target-profile metadata) actually
+starts.
+
+### Sources
+
+- Prior ChatGPT conversations that initiated this research (read earlier in
+  this session):
+  `https://chatgpt.com/c/6b31b360-98fc-83b2-bca0-fda684ab9f9f` (GPU-executing
+  compilers; LLVM experimental SIMD) and
+  `https://chatgpt.com/c/6b2ff6bb-1cf0-83b0-86b1-1fafc7c71165`
+  (MLIR/TVM/IREE/Triton, HEO idea, APL lessons).
+- LLVM upstream (fetched from `llvm/llvm-project` `main` on 2026-12-28 via the
+  GitHub API and `raw.githubusercontent.com`; a full clone was not kept):
+  `llvm/docs/VectorizationPlan.md`, `llvm/docs/SandboxVectorizer.md`,
+  `llvm/docs/SandboxIR.md`, `llvm/docs/Vectorizers.md`,
+  `llvm/docs/Proposals/VectorPredication.md`, directory listings of
+  `llvm/lib/Transforms/Vectorize/`, `.../SandboxVectorizer/`,
+  `.../SandboxVectorizer/Passes/`, `.../SLPVectorizer/`.
+  URLs: `https://github.com/llvm/llvm-project/tree/main/llvm/docs`,
+  `https://github.com/llvm/llvm-project/tree/main/llvm/lib/Transforms/Vectorize`.
+- Sibling checkouts under `/mnt/kingston/projects/tools/`:
+  `pareas`, `nCPU`, `futhark`, `octoflow`, `rust`, `zig`, `blood`, `ahsare`.
+  Observations there are read-only source/doc review; project README claims
+  (notably nCPU's neural/accelerator sections and OctoFlow's roadmap and
+  algorithm-space document) were not independently verified and are treated
+  as design assertions only.
+
+## Self-grown backend: how Octo grows an LLVM replacement (2026-12-28)
+
+Clarification recorded after the survey above: "self-grow" here means the Octo
+project designs, builds, and grows **its own backend alternative**, with the
+long-horizon goal of replacing LLVM for native code generation. This section
+turns the sibling/LLVM patterns into a forward-engineered ladder. It is design
+input only; no stage authorizes syntax, IR, ABI, or behavior changes without a
+recorded decision, and it does not weaken the current one-LLVM-backend rule
+(D107/D108) until a decision deliberately amends it at a gate.
+
+### Why an owned backend is reachable from where Octo is now
+
+- **MIR is already backend-neutral.** Struct/enum/tuple/match/places,
+  overloaded operators, generic operators, and monomorphization are resolved
+  before MIR (D037–D053, D128, D204–D217, D250); the backend receives concrete
+  types and calls. MIR is the natural backend seam instead of starting over.
+- **The existing LLVM path is already a typed model plus a printer.**
+  `llvm_ir/ir.rs` models module/type/function/block/instruction/value and owns
+  printing (D108); `llvm_ir.rs` keeps MIR-to-backend lowering; `abi.rs` is the
+  single ABI classifier shared with the resolver; `target.rs` and
+  `llvm_version.rs` centralize target/toolchain gates (D112 direction). Those
+  are the exact seams an owned backend plugs into: a second target of the same
+  lowering boundary, not a rewrite of the front end.
+- **The language subset is still tractable for a first backend.** No floats,
+  no async, no exceptions/unwinding (panic abort), no GC, no closures;
+  traps are canonical (`trap::Trap`), and `parallel_map` lowers to explicit
+  runtime calls (D115/D121). The `no_std` Rust runtime archive is a static
+  library linked by the driver; the wasm path reuses textual IR (D029).
+- **Proof-lite and contracts are an optimizer asset** LLVM does not have:
+  proved facts can justify check elimination and legality before an owned
+  optimizer exists (D250 and the prove rules; Ahsare's proved/failed/open
+  pattern).
+- **Cost/legality planning precedes the optimizer.** The V0–V3 tracks above
+  (legality diagnostics, plan recipes, measurements) are the required input
+  to an owned optimizer; without them an owned backend would only match a
+  naive LLVM lowering, not replace LLVM.
+
+### Patterns for owning a backend (from the inspected sources)
+
+| Source | Backend-ownership pattern | What Octo should take |
+| --- | --- | --- |
+| Zig (`ziglang/zig`) | Self-hosted compiler; one analyzed per-function IR (`Air`) with explicit tag+data and safe/wrap/saturating forms; per-target codegen directories (x86_64, aarch64, riscv64, wasm, spirv, llvm, c); explicit `Legalize`/`Liveness`/`Verify` passes; own incremental mode per backend | Grow a small, verifiable machine IR with explicit checked ops; make verify/legalize/liveness passes first-class; grow targets one at a time; compiler code can eventually be written in the language |
+| GHC (`ghc/ghc`) | Its own native code generator (NCG) emits assembly as the dependable default; LLVM is an optional backend selected by a flag; typed LLVM AST/printer is used only on the LLVM path | Keep LLVM available as an optional backend during and after the transition; do not let LLVM types leak into MIR/target logic |
+| Rust (`rust-lang/rust`) | Backend-agnostic `rustc_codegen_ssa` boundary with `rustc_codegen_llvm`, plus experimental `rustc_codegen_cranelift`/`rustc_codegen_gcc`; MIR/collector feeds all backends | Define one explicit backend contract in HIR/MIR terms; during transition each backend implements the same contract so differential tests compare outputs; do not import Cranelift/JIT |
+| LLVM (`llvm-project`) | Target-independent IR → machine IR → per-target selection/register allocation; VPlan planning and Sandbox transactional passes as transformation discipline | Mirror the layering conceptually and reuse the VPlan/Sandbox planning ideas; do not clone LLVM's size, pass zoo, or C++ infrastructure |
+| Blood (`anomalyco/blood`) | Textual LLVM IR emitter + external Clang; inspectable stages; single-binary workflow | Emit inspectable textual artifacts for the owned backend too (textual machine IR and assembly snapshots), not opaque binary IR |
+| Ahsare (`ocop0909/ahsare`) | Proved facts strip runtime checks with honest verdicts; differential testing across engines | Use proof-lite facts for check elimination in the owned optimizer; make interpreter + LLVM backend + owned backend a three-way differential oracle |
+| Futhark (`diku-dk/futhark`) | Cascading IR levels with explicit memory representations and separate per-target pipelines; target heuristics tables; runtime selection only from measured thresholds | Keep target heuristics in tables/profiles, keep legality/cost planning separate from selection, and gate any runtime variant choice on measurements |
+| Pareas, nCPU, OctoFlow | GPU-parallel compilation, GPU-hosted deterministic self-hosting, self-hosted GPU compiler with runtime SPIR-V builder | Self-hosting pattern only (Octo compiler written in Octo, compiled by Octo's own backend); no GPU-hosted passes or runtime JIT in the backend ladder |
+
+### The S0–S7 ladder (each stage has an exit gate and a decision point)
+
+- **S0 — Treat the existing boundary as the backend seam (now, no new
+  semantics).** Freeze the architecture rules that make replacement possible:
+  backend lowering consumes typed MIR, never re-resolves types; `abi.rs` is
+  the only ABI classifier; target/toolchain facts stay in `target.rs`/
+  `llvm_version.rs`; cache/interface keys include backend identity before a
+  second backend exists; textual `--emit` snapshots stay stable. Build a
+  differential corpus convention (every run/oracle/prove fixture is a future
+  three-way test: interpreter vs LLVM path vs owned backend). Exit: no code
+  changes beyond tests/rules; the `octo-dev` observability hooks are named.
+- **S1 — Record the backend contract and amend the invariant by decision.**
+  Decide (new decision) that Octo may grow an opt-in owned backend while LLVM
+  stays the default, what "own backend" means for supported targets, and how
+  `OCTO_BACKEND`/CLI selection is exposed only after it works (do not add
+  unimplemented flags to `--help`). Contract in MIR terms: concrete types and
+  layouts, ABI classification (C ABI D016–D024, pinned Rust ABI D026–D028),
+  module symbols (D109/D110), traps/trace hooks, runtime archive and call
+  targets for `parallel_map` (D115/D121), target profile (D112). Exit:
+  decision recorded with non-goals; contract documented in `design.md` through
+  the normal review path.
+- **S2 — Octo-owned machine IR with verification (design + prototype in
+  `scratch/` until a decision promotes it).** Per-function machine IR with
+  virtual registers and blocks, explicit checked operations (overflow/div/
+  bounds traps as explicit trap edges, Zig-Air style), call/ABI placeholders,
+  and a textual printer. Reuse the CFG analysis view (D130/D209), liveness
+  (D210), and move/drop availability (D214) where types match; add
+  verify/legalize/liveness passes with snapshot tests. No executable output
+  yet. Exit: deterministic dumps, verifier rejects malformed IR, no change to
+  existing snapshots or language semantics.
+- **S3 — First target slice with textual assembly (the replacement
+  experiment).** One target first: Linux x86-64 SysV, matching the pinned CI
+  host from `docs/ci-matrix.md` (D035). Lower a deliberately small MIR subset
+  (Int/Bool scalars, checked arithmetic/traps, branches/loops/calls/returns,
+  struct/tuple layout, place assignment/drop order as observable behavior,
+  string/list via existing runtime ABI calls) to textual assembly using naive
+  register/stack allocation; assemble and link through the existing external
+  toolchain driver first (system assembler/linker via Clang), so the owned
+  backend replaces LLVM's instruction selection first while the linker/driver
+  stays unchanged. Replace nothing by default: run opt-in differential tests
+  interpreter vs LLVM vs owned backend over `tests/run`, `tests/oracle`,
+  `tests/prove`, and ABI interop fixtures. Exit: behavioral equivalence on
+  the corpus for the covered subset, ABI-compatible objects for the covered
+  C/Rust calls, recorded compile-time/run-time measurements, and a coverage
+  report of rejected constructs with clear diagnostics (never silent wrong
+  code).
+- **S4 — Full current-language coverage and runtime parity.** Cover enums/
+  match, Option/Result, tuples/patterns, custom indexing/operators, generics
+  monomorphized in MIR, module symbols/multi-module objects, traps/traces,
+  `parallel_map` runtime calls, wasm left untouched on the textual LLVM path
+  (D029). Extend object/executable caches to key on backend identity and
+  interface fingerprints (D110/D134/D135). Watertight differential harness
+  with fuzzing/seeded generators (Ahsare pattern) and explicit negative tests
+  for rejected constructs. Exit: every existing native fixture passes on the
+  owned backend; no silent fallback without a diagnostic.
+- **S5 — Octo-owned optimizer/planner (the part LLVM used to do).** Build the
+  transformation layer on the V1–V3 discipline: pure legality analysis over
+  CFG/MIR, explicit plan recipes that tie cost to lowering, transactional
+  apply/revert with region-local profitability (Sandbox pattern), and target
+  profiles. First passes: constant folding/simplification, dead code, inlining
+  candidate with interface keys, check elimination from proof-lite/contract
+  facts, then vector/parallel plan selection over existing legal lowerings
+  (D114/D115/D121). Every pass has isolated tests and must beat or match
+  recorded LLVM-path timings on the benchmark corpus before being claimed.
+  Exit: measured comparison table committed to `docs/benchmarks.md`; cost
+  model thresholds backed by data; no runtime autotuner until static
+  thresholds are measured.
+- **S6 — Flip the default for native Linux x86-64 (decision gate).** A
+  recorded decision makes the owned backend canonical for that target; LLVM
+  becomes the optional/maintained backend for remaining targets and for
+  regression comparison (GHC pattern), or stays as a fallback only until the
+  second target/wasm story is decided. Update `octo-dev audit`, docs,
+  snapshots, and CI to run both backends differentially; keep `--emit`
+  textual LLVM IR stable. Exit: benchmark parity/superiority demonstrated,
+  crash/fallback rate zero on the corpus, docs/decisions updated in the same
+  change, old LLVM path still green in CI.
+- **S7 — Self-grow: compiler in Octo, compiled by Octo's own backend.** Once
+  the surface language is stable enough (D107 deliberately deferred
+  self-hosting), port the runtime first, then compiler components (using
+  D113-gated meta-levels to write passes in Octo), until the compiler is
+  written in Octo and compiled by its own backend; stage0 (Rust bootstrap)
+  → stage1 → stage2 differential artifacts and self-compilation tests (nCPU
+  and OctoFlow show the viability of self-hosted compilers; Blood's
+  single-binary workflow and query/incremental caching are the ergonomic
+  target). Exit: stage1/stage2 equivalence on the corpus, reproducible
+  bootstrap instructions, measured bootstrap time, and the owned backend
+  compiling the compiler's own MIR → native.
+
+### Non-negotiables during the transition
+
+- **One default backend at a time; no dual semantics.** Two backends may exist
+  only as differential targets under one MIR and one contract; observable
+  behavior (traps, drop order, trace, ABI) is defined once and must match.
+  The interpreter remains the reference oracle.
+- **ABI and runtime stay exact.** C ABI (D016–D024) and pinned Rust ABI
+  (D026–D028) are compatibility boundaries for the owned backend from S3 on;
+  the `no_std` runtime archive and `parallel_map` runtime calls are linked
+  exactly as today; wasm32 stays on the textual LLVM/wasm-ld path until a
+  separate decision (D029).
+- **Toolchain reuse before replacement.** Initially reuse the external
+  assembler/linker/driver (Clang or system `as`/`ld`) as assembly/link
+  backend while replacing LLVM IR/selection/optimization; own ELF/linker
+  work is a later decision, not a prerequisite.
+- **No banned shortcuts:** no Cranelift/JIT/LLVM C API bindings, no MLIR, no
+  third-party backend dependency entering the workspace without a decision,
+  no runtime code generation, no copied code from sibling repos (license
+  check first), no unimplemented CLI flags in `--help`.
+- **Target order follows measured need:** x86-64 Linux first (pinned CI host);
+  aarch64/others only after S4/S6 and only with a decision; GPU/offload stays
+  the separate V4 track.
+- **Measure before claims:** compile-time, run-time, binary size, and
+  bootstrap timings recorded per the benchmarks convention; no "replaces
+  LLVM" claim before the S6 gate evidence exists.
+
+### Documentation updates for this direction
+
+Not yet applied (canonical-doc edits were kept to the GPU direction tracks
+this session): `docs/forward-design.md` §3 rows for Zig/GHC/Rust
+backend-ownership patterns; §5 or §6 a gated "owned backend" section
+referencing the S0–S7 ladder; §10 sequencing (S0/S1 parallel to V1–V3,
+S2–S4 after the language surface stabilizes for the covered subset, S5
+depends on V1–V2 measurements, S6/S7 milestone-level decisions);
+`docs/plan.md` long-horizon "own backend eventually replaces LLVM" direction
+with S0–S7 names (not committed exit criteria); `docs/decisions.md` entries
+only when S1 (backend contract and invariant amendment), S2 promotion from
+scratch, S3 first target slice, and S6 default flip start.
+
+## Three GPU directions: targeting, executing, and residency (2026-12-28)
+
+The initiating ChatGPT talk separates three questions that must not be mixed.
+This section records each distinction, maps the sibling evidence, and names
+how Octo can explore it forward. All three remain research/design directions:
+none authorizes syntax, IR, runtime, dependencies, or a roadmap commitment
+without a recorded decision (D124/D125 protocol).
+
+### The three categories and their test questions
+
+| Category | Compiler executes on GPU? | Generates GPU code? | Parallel compiler algorithms? | Closest observed precedents |
+| --- | --- | --- | --- | --- |
+| **GPU-targeting compiler** (Octo compiles programs that run on a GPU; compiler itself runs on CPU) | No | Yes | CPU-side, limited | LLVM/MLIR, Triton, TVM; Rust `std::offload`; OctoFlow (SPIR-V builder) |
+| **GPU-executing compiler** (Octo's own parsing/analysis/optimization passes run on GPU) | Partially/full | No requirement (Pareas targets RISC-V) | Yes, designed as data-parallel kernels | Pareas (Futhark front end/back end); Futhark as a prototyping vehicle |
+| **GPU-resident compiler toolchain** (most of the pipeline runs on GPU, CPU only for host services) | Yes, typically the whole compiler | Optional | Hosting first; parallel algorithms not required | nCPU (GPU-hosted ARM64 machine running a self-hosting C compiler); Direct GPU Compilation (GPU as primary execution environment with host RPC) |
+
+They are independent: a GPU-targeting compiler can be entirely CPU-executed
+(LLVM is), a GPU-executing compiler need not target GPUs at all (Pareas), and
+a GPU-resident toolchain can run an ordinary serial compiler on the GPU (nCPU
+explicitly does not demonstrate parallel compiler optimization). Octo should
+keep these three tracks separate from each other and from the S0–S7 owned
+native backend ladder (which is CPU-hosted codegen replacing LLVM).
+
+### Direction A — GPU-targeting compiler (compile programs to GPU code)
+
+This is the only GPU direction that fits Octo's current architecture as a
+future extension: it is a separate target/compilation pipeline, not a change
+to how the compiler itself runs. It corresponds to the V4 track above and
+would eventually be a second backend target beside the S-ladder native
+backend, both implementing the same S1 backend contract.
+
+**Sibling patterns.** Rust `std::offload` compiles one source in three passes
+— host emits a manifest of monomorphized kernel roots, the device target is
+compiled separately from that manifest, and the host embeds the device image
+through an explicit offload runtime/linker wrapper. OctoFlow self-hosts a
+compiler emitting SPIR-V from runtime IR builders (its runtime JIT part is
+rejected for Octo). Futhark keeps per-target pipelines
+(SOACS → GPU → GPUMem; Seq; MC) with device heuristics in tables and runtime
+variant choice only from measured thresholds. The LLVM vectorization survey
+adds the planning discipline: VPlan's Legal → Plan → Execute scenario model
+with recipes that estimate cost and emit the same alternative, VP intrinsics'
+mask + explicit vector length as an IR concept spanning several stages,
+Sandbox IR's transactional save/revert with region-local profitability, and
+SLP's split legality/cost/memory/reduction analyses.
+
+**Own LLVM-vectorization-informed design.** Treat vectorization as a
+semantics-based planning problem rather than a final backend pass: a dedicated
+vectorization planning IR (design-only, in the V2 `Plan` family) that
+represents alternatives — scalar, CPU SIMD, structured parallel, device —
+with legality checked before planning, cost and lowering tied in one recipe,
+and the chosen plan materialized last. Masks and explicit vector lengths are
+decided once if predication is needed. Target heuristics (wave/block/tile
+sizes, shared memory, divergence limits) live in target-profile tables, not
+in core IR; device code versions are chosen by measured thresholds, never
+unmeasured autotuning. An owned device backend would reuse the same backend
+contract as the S-ladder, with the device path remaining an explicit,
+separately compiled pipeline.
+
+**Exploration ladder (design spikes only unless a decision says otherwise):**
+
+- **GA0 — Device model note.** Decide what a device target would mean for
+  Octo's present type subset: no floats exist yet, so int/bool-only device
+  compute first; explicit memory/transfer model; kernel entry surface
+  (existing top-level workers of `parallel_map`, D115/D121, are the only
+  callable roots today); trap semantics; how module symbols, interface
+  fingerprints, and cache keys (D110/D134/D135) include a device target and
+  ABI; wasm stays untouched (D029). No syntax.
+- **GA1 — Planning-only prototype for existing constructs.** Extend the
+  V1/V2 legality and plan-recipe design so the alternatives for an existing
+  `Vector[T,N]` (D114) or `parallel_map` (D115/D121) lowering are inspectable
+  and costed; validate cost estimates against benchmarks before claiming
+  anything. Exit: deterministic plan dumps and measured correlation.
+- **GA2 — Offload-manifest prototype.** Following Rust offload, host
+  compilation emits a manifest of monomorphized kernel roots from existing
+  MIR; device compilation consumes only that manifest as a separate scoped
+  pipeline; host embedding targets an explicit external runtime behind a
+  decision (no new workspace dependency, no MLIR adoption). Exit: a
+  scratch-only end-to-end compile path using a minimal synthetic kernel.
+- **GA3 — First device experiment, gated.** One device target/runtime pair
+  chosen by decision with pinned toolchain features (target/version gate
+  like D108/D112); kernel code generated from device MIR text and assembled
+  by the external toolchain; differential results against interpreter and
+  CPU paths; record transfer and dispatch overhead alongside speedup. Float/
+  tensor surface remains a separate decision.
+- **GA4 — Surface adoption gate.** New syntax/types/kernels only after
+  GA1–GA3 measurements justify them in a recorded decision; until then user
+  programs stay on the CPU path.
+
+**Guardrails:** no implicit GPU offload, no MLIR adoption, no new device
+dependency or runtime without decision, no device memory in core semantics
+before the decision, no claims from microbenchmarks alone, and never let the
+device path bypass the shared ABI/target-profile checks.
+
+### Direction B — GPU-executing compiler (Octo's passes use GPU compute)
+
+Here the compiler itself is a heterogeneous data-processing system: the GPU
+executes bulk passes over OCTO's IR/analysis data while the CPU keeps
+orchestration, I/O, diagnostics, and incremental scheduling. This is the V5
+scratch spike, not on the critical path. Representative precedents: Pareas
+puts its parallel lexer (merge-table scan), LLP parser (bracket matching via
+binary tree/radix sort), resolution/rewrite passes, and RISC-V backend in
+Futhark, with a C++ host orchestrating stages through table I/O and cached
+compiled kernels; Futhark is the recommended prototyping vehicle; nCPU is the
+counterexample warning — running a compiler on a GPU does not make its
+algorithms parallel; Direct GPU Compilation instead treats the GPU as the
+application's execution platform.
+
+**Own LLVM-vectorization-informed design.** Compiler passes are vectorizable
+when they are bulk independent operations over flat data, not irregular
+pointer graphs: data-oriented layouts (structure-of-arrays, compact integer
+IDs, flat adjacency arrays, batched operations) are the analogue of LLVM's
+dense vector forms and batch-wide legality checks. Start from passes that
+look like batched dependence/liveness queries, which the CFG view already
+models over integer-indexed blocks and locals (D130/D209; liveness D210;
+move/drop availability D214) and which the planning layer needs anyway in
+V1/V2 (dependence matrices, alias checks, reachability sets). Use a
+work/span cost reasoning: dispatch and transfer overheads make small compiles
+slower; benchmark cold, incremental, and large-batch builds separately. Keep
+heuristics/target facts in tables, and make outputs scheduling-order
+independent (sorted, canonical results).
+
+**Exploration ladder:**
+
+- **GB0 — Representation audit and single-pass flattening.** In `scratch/`,
+  represent one existing analysis (start with CFG reachability/liveness or a
+  batched declaration scan over `Program.functions`/`locals`, which are
+  already Vec/index-based in `mir.rs`/`cfg.rs`) as flat SoA tables; measure
+  CPU baseline and data sizes. Exit: correctness equal to the existing
+  analysis, recorded table sizes and timings; no dependency.
+- **GB1 — Parallel-algorithm prototype off the build.** Prototype one bulk
+  pass in Futhark (or a scratch kernel language) against the real corpus;
+  compare outputs exactly and measure speedup including data transfer.
+  Exit: report that says whether the work/span cost can beat dispatch
+  overhead; if not, stop (not a failure).
+- **GB2 — Batch execution model.** Determine which compiler stages process
+  independent functions/declarations and can be batched into one parallel
+  pass; design deterministic scheduling and an inspectable trace; reuse
+  content-addressed caching (D110/D134/D135) for kernel results. Exit:
+  batched-vs-sequential measurements on cold/incremental/batch builds.
+- **GB3 — Optional GPU kernel experiment, gated.** Only if GB1/GB2 show a
+  clear speedup: select one platform/runtime and kernel path, add a feature/
+  target gate and dependency decision, keep the CPU path canonical and
+  deterministic, and ensure interpreter/LLVM output is unchanged. Exit:
+  differential equality, measured end-to-end gain, and a defined fallback.
+- **GB4 — Grow by measured hotspots only.** Repeat one pass at a time;
+  never port the whole compiler; do not start with register allocation or
+  sequential orchestration.
+
+**Guardrails:** no GPU dependency in the default workspace/build; no
+nondeterministic result ordering; no claims from kernel time that ignore
+transfer/dispatch; keep LLVM as the codegen backend and the interpreter as
+oracle; keep this track independent of GPU-targeting and of the S-ladder.
+
+### Direction C — GPU-resident compiler toolchain (pipeline lives on GPU)
+
+This is the most radical and furthest-away direction: most of Octo's compile
+pipeline runs on GPU hardware, with a CPU host reduced to I/O, OS services,
+or diagnostics. It would require amending architecture invariants and is not
+part of the S0–S7 backend ladder; it is a separate research question.
+Precedents: nCPU hosts a deterministic ARM64 machine in Metal with zero-copy
+shared buffers, a GPU-side SVC buffer, a debugger/trace/watchpoints, a
+content-addressed compile cache, and a ~4k-line self-hosting C compiler that
+compiles itself on the GPU — demonstrating determinism, replay, and
+self-host verification rather than parallel compilation speed. Direct GPU
+Compilation treats the GPU as the primary execution environment for host
+applications using a GPU-compatible C library and host RPC for services the
+GPU cannot provide. OctoFlow is a self-hosted GPU language/VM, but its
+runtime SPIR-V JIT stays rejected for Octo. Pareas supplies the evidence that
+some compiler algorithms can be expressed as GPU kernels, and nCPU supplies
+the hosting/determinism model.
+
+**Own LLVM-vectorization-informed design.** A resident toolchain needs the
+same three-part discipline as VPlan/Sandbox, applied to residency: pure
+legality analysis, explicit plans/cost, and transactional execution with
+replayable state, all held in flat GPU-resident tables. Plan search across
+candidates is itself a parallel workload when plans are data rather than
+host objects; target-profile and heuristic tables can live in host memory
+and be uploaded once. Deterministic ordering, canonical output sorting, and
+content-addressed caching are mandatory so results do not depend on GPU
+thread scheduling.
+
+**Exploration ladder:**
+
+- **GC0 — Residency definition and boundary spec (design only).** Define what
+  "resident" means: which stages run on GPU (lexing? resolution? CFG/
+  proof-lite? codegen?), what stays host-side (filesystem, process/toolchain
+  spawning, stdout/stderr, diagnostics transport, compile cache I/O), the
+  RPC/host-service boundary, determinism/replay/trace requirements, and
+  failure diagnostics. Compare with nCPU's host-SVC model and Direct GPU
+  Compilation's host RPC. Exit: a design note with an explicit non-goal list;
+  no code.
+- **GC1 — Hosted-compiler feasibility spike in `scratch/`.** Demonstrate the
+  smallest honest residency proof: either run a deterministic compiler
+  interpreter/VM (an Octo-like subset compiler) on a GPU compute path, or
+  run one Octo analysis as a GPU-resident loop with content-addressed cached
+  artifacts; measure cold/warm/batch builds and transfer boundaries
+  (zero-copy buffers where the platform allows, nCPU pattern). Exit:
+  deterministic repeated outputs (byte-identical) across runs, a trace/
+  replay artifact, and measured timings versus CPU.
+- **GC2 — Residency economics.** Compare against the CPU baseline on the
+  compile corpus, separating single-file latency, incremental builds, and
+  large generated batches; identify which stages actually benefit from
+  residency versus simple GPU-executing batches (Direction B) and whether
+  host RPC/transfer costs dominate.
+- **GC3 — Platform and hosting decision gate.** Choosing a platform/runtime
+  (Metal/CUDA/OpenCL/Vulkan/etc.), the compiler's execution substrate, a
+  CPU fallback policy, and any dependency is a recorded decision; until then
+  all work stays scratch/demo. Unsupported features must fail with explicit
+  diagnostics, never silently fall back to different semantics.
+- **GC4 — Residency gate.** Ship only if GC2/GC3 show a concrete use case
+  where residency beats the CPU-hosted pipeline; otherwise keep it as a
+  research demo. Never make it the default or only path from this ladder,
+  and never present it as an LLVM replacement claim.
+
+**Guardrails:** no runtime JIT/code generation (one textual-LLVM/owned-
+backend rule); no dual semantics or alternate interpreter; determinism and
+replay are non-negotiable; no third-party GPU runtime/wrapper dependency
+without a decision; keep the CPU pipeline canonical until the decision says
+otherwise; keep GC separate from the `self-grown backend` ladder.
+
+### Cross-direction summary
+
+| Direction | Octo stance today | Next artifact | Gate | Main risk |
+| --- | --- | --- | --- | --- |
+| GPU-targeting (A) | Allowed as separate gated pipeline (V4); not started | GA0 device-model note + GA1 plan-recipe design | Recorded decision for any target/runtime/syntax; float/tensor decision first | Scope creep into core semantics; runtime/toolchain dependency; unmeasured performance claims |
+| GPU-executing (B) | Scratch research spike only (V5) | GB0/GB1 one-pass SoA + Futhark prototype report | Dependency decision before anything enters the workspace; measured end-to-end gain | Dispatch/transfer overhead; small compile sizes; nondeterministic output |
+| GPU-resident toolchain (C) | Far-horizon research only; not on roadmap | GC0 residency boundary spec; GC1 scratch feasibility demo | Decisions for platform, runtime, invariant change, and use case | Enormous platform/dependency cost; determinism; no proven benefit yet |
+
+Shared enablers keep these tracks cheap to test without compromising Octo:
+the existing index-based MIR/CFG representation (`mir.rs`, `cfg.rs`) is a
+head start for flat-table experiments; plan/legality recipes from V1/V2 serve
+both directions A/B/C; deterministic trace/diagnostic output and
+content-addressed caching (D110/D134/D135) are prerequisites for B and C;
+and the S0–S7 backend ladder provides the owned backend that a GPU-targeting
+compiler would eventually target beside the native one. Priorities stay:
+S0–S7 native backend ownership and V1–V3 planning first; A only after V2
+measurements and a runtime decision; B only as a measured one-pass spike; C
+only as a design/scratch research program.

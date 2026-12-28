@@ -7824,17 +7824,28 @@ impl<'a> ExecCtx<'a> {
                         bf_and(vec![self.requires_assumptions.clone(), state.path.clone()]);
                     let mut results = Vec::with_capacity(values.len());
                     for value in values {
+                        // D251: a side-effect-free RHS that leaves the
+                        // fragment leaves only its own target unmodeled;
+                        // mutating failed RHS expressions keep the whole
+                        // statement conservatively unknown.
+                        let mut value_bounds = Vec::new();
                         match eval_expr(
                             value,
                             &mut state.env,
-                            &mut bounds,
+                            &mut value_bounds,
                             &mut self.fresh,
                             Some(&context),
                         ) {
-                            Some(sym) => results.push(sym),
+                            Some(sym) => {
+                                bounds.extend(value_bounds);
+                                results.push(Some(sym));
+                            }
                             None => {
-                                valid = false;
-                                break;
+                                if expr_may_mutate_locals(value, &self.fresh.mut_ref_sites) {
+                                    valid = false;
+                                    break;
+                                }
+                                results.push(None);
                             }
                         }
                     }
@@ -7867,6 +7878,10 @@ impl<'a> ExecCtx<'a> {
                     }
                     let mut ok = true;
                     for ((root, path), sym) in places.into_iter().zip(results) {
+                        let Some(sym) = sym else {
+                            state.env.remove(&root);
+                            continue;
+                        };
                         let Some(mut base) = state.env.get(&root).cloned() else {
                             ok = false;
                             break;
@@ -14073,6 +14088,34 @@ def main():
                 clause(&report, function).verdict,
                 Verdict::Failed,
                 "{function} should fail"
+            );
+        }
+    }
+
+    #[test]
+    fn models_partial_parallel_assignment() {
+        let report = report_for(
+            "def parallel_local_unknown(x: Int, y: Int) -> Int:\n    ensures result == x\n    x, y = x + 1, y / x\n    return x\n\ndef first_rhs_unmodeled(x: Int, y: Int, w: Int) -> Int:\n    requires w == x\n    ensures result == w + 1\n    x, y = y / x, w + 1\n    return y\n\ndef wrong_parallel(x: Int, y: Int) -> Int:\n    ensures result == 0\n    x, y = x + 1, y / x\n    return x\n\ndef unmodeled_target(x: Int, y: Int) -> Int:\n    ensures y == 0\n    x, y = x + 1, y / x\n    return 0\n\ndef bump_vec(x: mut ref Int) -> Vector[Int, 2]:\n    x = x + 1\n    return [1, 2]\n\ndef mutating_failed(z: Int) -> Int:\n    requires z == 1\n    ensures z == 1\n    xs: Vector[Int, 2] = [0, 0]\n    y: Int = 0\n    xs, y = bump_vec(z), z + 1\n    return z\n\ndef main():\n    return\n",
+        );
+        for function in ["parallel_local_unknown", "first_rhs_unmodeled"] {
+            assert_eq!(
+                clause(&report, function).verdict,
+                Verdict::Proved,
+                "{function} should prove"
+            );
+        }
+        assert_eq!(clause(&report, "wrong_parallel").verdict, Verdict::Failed);
+        for function in ["unmodeled_target", "mutating_failed"] {
+            let clause = clause(&report, function);
+            assert_eq!(
+                clause.verdict,
+                Verdict::Unknown,
+                "{function} should be unknown"
+            );
+            assert_eq!(
+                clause.provenance.unknown_causes,
+                vec![UnknownCause::OutOfFragment],
+                "{function} should fail out of fragment"
             );
         }
     }

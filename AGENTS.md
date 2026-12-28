@@ -184,7 +184,10 @@ the handover counts block.
   opcode), while the reversed two-place form stays D042 `Swap`. Proof-lite
   models whole-local parallel assignment against the pre-statement
   environment and stores left-to-right, while place-chain targets and
-  out-of-fragment values report `unknown` and havoc all target roots (D049).
+  out-of-fragment values report `unknown` and havoc all target roots (D049);
+  a side-effect-free out-of-fragment RHS leaves only its own target unmodeled
+  while modeled sibling targets keep facts, and a failed RHS that may mutate
+  locals still invalidates every target root (D251).
   Do not add tuple/pattern
   destructuring, swap expressions, annotation on place targets, custom-index
   place chains, or assignment through temporaries/call results without a new
@@ -651,8 +654,9 @@ the handover counts block.
   deferred plain-local nested place-chain index steps, D248 models
   shape-changing nested literal-list symbolic writes with ragged union slots,
   D249 binds modeled tuple-destructuring targets while leaving unmodeled
-  targets absent, and D250 models place-target operator compound summaries
-  and literal symbolic place reads; DNF cubes normalize and
+  targets absent, D250 models place-target operator compound summaries and
+  literal symbolic place reads, and D251 models partial parallel assignment
+  with unmodeled RHS targets; DNF cubes normalize and
   prune subsumed stronger disjuncts so repeated nested symbolic-index write
   conditions stay within the deterministic cube cap (D245). Literal-backed
   string symbolic reads select shared
@@ -801,7 +805,7 @@ the handover counts block.
   only after the language stabilizes.
 - **Generics, meta-programming, and acceleration status (D106, D107, D108,
   D109, D110, D111, D112, D113, D122, D123, D126, D127, D128, D129, D130,
-  D131, D132, D133, D134, D135, D136, D137, D138, D139, D140, D141, D142, D143, D144, D145, D146, D147, D148, D149, D150, D151, D152, D153, D154, D155, D156, D157, D158, D159, D160, D161, D162, D163, D164, D165, D166, D167, D168, D169, D170, D171, D172, D173, D174, D175, D176, D177, D178, D179, D180, D181, D182, D183, D184, D185, D186, D187, D188, D189, D190, D191, D192, D193, D194, D195, D196, D197, D198, D199, D200, D201, D202, D203, D204, D205, D206, D207, D208, D209, D210, D211, D212, D213, D214, D215, D216, D217, D218, D219, D220, D221, D222, D223, D224, D225, D226, D227, D228, D229, D230, D231, D232, D233, D234, D235, D236, D237, D238, D239, D240, D241, D242, D243, D244, D245, D246, D247, D248, D249, D250):** built-in
+  D131, D132, D133, D134, D135, D136, D137, D138, D139, D140, D141, D142, D143, D144, D145, D146, D147, D148, D149, D150, D151, D152, D153, D154, D155, D156, D157, D158, D159, D160, D161, D162, D163, D164, D165, D166, D167, D168, D169, D170, D171, D172, D173, D174, D175, D176, D177, D178, D179, D180, D181, D182, D183, D184, D185, D186, D187, D188, D189, D190, D191, D192, D193, D194, D195, D196, D197, D198, D199, D200, D201, D202, D203, D204, D205, D206, D207, D208, D209, D210, D211, D212, D213, D214, D215, D216, D217, D218, D219, D220, D221, D222, D223, D224, D225, D226, D227, D228, D229, D230, D231, D232, D233, D234, D235, D236, D237, D238, D239, D240, D241, D242, D243, D244, D245, D246, D247, D248, D249, D250, D251):** built-in
   `List[T]`/`Option[T]`/`Result[T, E]` generics, top-level generic functions
   and methods with monomorphization (D111/D122), explicit call-site type
   arguments (D123), user-declared generic structs/enums with concrete
@@ -881,7 +885,7 @@ the handover counts block.
   (D200), canonical nonlinear monomial identities (D222), variable-divisor
   quotient/remainder relations (D223), unknown-dividend-sign variable-divisor
   relations (D224), conditional remainder bounds for unknown-sign dividends
-  (D225), unknown-sign nonzero-divisor quotient magnitude bounds (D244), DNF cube normalization/subsumption for repeated nested symbolic writes (D245), unknown-sign nonzero-divisor shared identity and conditional remainder bounds (D246), deferred plain-local nested place-chain index-step refresh (D247), shape-changing nested literal-list symbolic writes (D248), partial tuple destructuring with unmodeled fields (D249), place-target operator compound summaries and literal symbolic place reads (D250), literal-backed symbolic list reads (D226), small-dividend
+  (D225), unknown-sign nonzero-divisor quotient magnitude bounds (D244), DNF cube normalization/subsumption for repeated nested symbolic writes (D245), unknown-sign nonzero-divisor shared identity and conditional remainder bounds (D246), deferred plain-local nested place-chain index-step refresh (D247), shape-changing nested literal-list symbolic writes (D248), partial tuple destructuring with unmodeled fields (D249), place-target operator compound summaries and literal symbolic place reads (D250), partial parallel assignment with unmodeled RHS targets (D251), literal-backed symbolic list reads (D226), small-dividend
   division/remainder identities (D201), and
   nonzero-divisor remainder bounds (D202), zero-dividend division/remainder
   identities (D203), structural tuple types/literals with numeric field

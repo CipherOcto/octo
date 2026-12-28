@@ -354,8 +354,9 @@ here.
 | Post-M4 | Proof-lite shape-changing nested literal-list symbolic writes | D248 |
 | Post-M4 | Proof-lite partial tuple destructuring with unmodeled fields | D249 |
 | Post-M4 | Proof-lite place-target operator compound summaries | D250 |
+| Post-M4 | Proof-lite partial parallel assignment | D251 |
 
-## Future goals — direction and roadmap (D106–D250)
+## Future goals — direction and roadmap (D106–D251)
 
 Current state and D106 guardrails are recorded in `docs/decisions.md` D106;
 the post-M4 direction review is D107; external surveys and LLVM backend
@@ -453,7 +454,9 @@ semantics, tests, and measurements.
      modeled tuple-destructuring targets while leaving unmodeled bindings
      absent; D250 models place-target operator compound calls through
      forward/reverse method summaries with place writeback and extends
-     literal symbolic place reads to exact selection; D226 models symbolic-index
+     literal symbolic place reads to exact selection; D251 leaves
+     side-effect-free out-of-fragment parallel-assignment RHS targets
+     unmodeled while keeping modeled sibling targets; D226 models symbolic-index
      reads on small scalar literal-backed lists through conditional element
      equalities and non-trapping bounds; D227 extends exact symbolic selection
      recursively to tuple/struct literal elements; D228 extends it to
@@ -508,7 +511,9 @@ semantics, tests, and measurements.
      D248 models shape-changing nested literal-list symbolic writes with
      ragged union slots; D249 binds modeled tuple-destructuring targets while
      leaving unmodeled bindings conservative; D250 models place-target
-     operator compound calls and literal symbolic place reads;
+     operator compound calls and literal symbolic place reads; D251 keeps
+     modeled sibling targets of parallel assignment when a side-effect-free
+     RHS leaves the fragment;
      interface-driven cross-module linking and
      globs remain
      deferred.

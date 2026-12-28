@@ -969,7 +969,8 @@ subsumption keeping repeated conditional writes within the deterministic cap
 (D226/D227/D228/D229/D230/D231/D232/D241/D242/D243/D245),
 shape-changing nested literal-list symbolic writes (D248), partial tuple
 destructuring with unmodeled fields (D249), place-target operator compound
-summaries and literal symbolic place reads (D250), unknown-sign
+summaries and literal symbolic place reads (D250), partial parallel
+assignment with unmodeled RHS targets (D251), unknown-sign
 nonzero-divisor shared identity and conditional remainder bounds (D246),
 refreshed deferred plain-local nested place-chain index steps (D247),
 branching pure return-expression case
@@ -1257,7 +1258,10 @@ is optional and cannot hide diagnostics. Every new fragment rule needs:
   out of the environment so unrelated facts still prove; D250 models
   field/list-element operator compound place targets through forward/reverse
   in-place/binary method summaries with one-time place writeback and routes
-  literal-backed symbolic place reads through exact literal selection; D226
+  literal-backed symbolic place reads through exact literal selection; D251
+  leaves a side-effect-free out-of-fragment parallel-assignment RHS target
+  unmodeled while keeping modeled sibling targets and facts, invalidating the
+  statement only for failed RHS expressions that may mutate locals; D226
   selects scalar `Int`/`Bool` literal-list elements for symbolic
   indices through conditional equality equations and non-trapping bounds, and
   D227 extends exact recursive conditional selection to tuple/struct elements
@@ -1557,7 +1561,9 @@ is optional and cannot hide diagnostics. Every new fragment rule needs:
   destructuring targets while leaving unmodeled bindings conservative. D250
   models place-target operator compound calls through method summaries with
   place writeback and extends literal symbolic place reads to exact selection.
-  Loop-invariant and
+  D251 keeps modeled sibling targets of parallel assignment when a
+  side-effect-free RHS leaves the fragment, while failed mutating RHS
+  expressions still invalidate all targets. Loop-invariant and
   interface-backed/effectful summaries remain open. Exit: summary assumption fixtures,
   cyclic/unknown fallbacks, invariant base/step fixtures, docs updated,
   stripping tests confirm only proved checks can be removed.

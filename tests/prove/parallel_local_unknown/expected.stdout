@@ -1,2 +1,6 @@
-parallel_local_unknown: ensures `result == x`: unknown
-summary: 0 proved, 0 failed, 1 unknown
+parallel_local_unknown: ensures `result == x`: proved
+first_rhs_unmodeled: ensures `result == w + 1`: proved
+wrong_parallel: ensures `result == 0`: failed
+unmodeled_target: ensures `y == 0`: unknown
+mutating_failed: ensures `z == 1`: unknown
+summary: 2 proved, 1 failed, 2 unknown

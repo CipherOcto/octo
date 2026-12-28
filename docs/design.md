@@ -633,6 +633,10 @@ def main():
   Proof-lite evaluates whole-local modeled parallel assignment against the
   pre-statement environment and stores left-to-right; field/list targets and
   out-of-fragment values report `unknown` and havoc all target roots (D049).
+  A side-effect-free out-of-fragment RHS leaves only its own target unmodeled
+  while modeled sibling targets keep their facts; a failed RHS that may mutate
+  caller locals through `mut ref` calls still invalidates the statement and
+  havocs all target roots (D251).
 - No GC. Drop of owned values is deterministic at scope exit in reverse
   declaration order, including early `return`, `break`, and `continue`; match
   bindings drop at arm exit; moved-from locals do not drop again; value
@@ -1072,10 +1076,10 @@ def main():
   symbolic writes/reads onto literal callers or conflicting keys,
   initial-element-dependent writes from unmapped bases, out-of-range literal
   element paths, unmapped string-origin effects, branching/unknown effects
-  beyond the D168 tainted-havoc fallback and D234/D235/D236/D237/D238/D239/D240/D241/D242/D243/D244/D245/D246/D247/D248/D249/D250 parameter-derived
+  beyond the D168 tainted-havoc fallback and D234/D235/D236/D237/D238/D239/D240/D241/D242/D243/D244/D245/D246/D247/D248/D249/D250/D251 parameter-derived
   cases, and unmodeled return shapes or call
   arguments stay out of fragment
-  (D148/D149/D150/D151/D152/D153/D154/D155/D156/D157/D158/D159/D160/D161/D162/D163/D164/D165/D166/D167/D168/D169/D170/D171/D172/D173/D174/D175/D176/D177/D178/D179/D180/D181/D182/D183/D184/D185/D186/D187/D188/D189/D190/D191/D192/D193/D233/D234/D235/D236/D237/D238/D239/D240/D241/D242/D243/D244/D245/D246/D247/D248/D249/D250). Functions with unmodeled return shapes, unmodeled call arguments,
+  (D148/D149/D150/D151/D152/D153/D154/D155/D156/D157/D158/D159/D160/D161/D162/D163/D164/D165/D166/D167/D168/D169/D170/D171/D172/D173/D174/D175/D176/D177/D178/D179/D180/D181/D182/D183/D184/D185/D186/D187/D188/D189/D190/D191/D192/D193/D233/D234/D235/D236/D237/D238/D239/D240/D241/D242/D243/D244/D245/D246/D247/D248/D249/D250/D251). Functions with unmodeled return shapes, unmodeled call arguments,
   recursive/cyclic summary dependencies, and out-of-fragment calls stay out of
   fragment. Loops without invariants, unmodeled calls,
   unknown-sign nonlinear multiplication beyond D200/D222 sign, lower-bound, and canonical monomial identities,

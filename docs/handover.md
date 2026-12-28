@@ -88,7 +88,8 @@ unknown-sign nonzero-divisor shared identity and conditional remainder bounds
 (D246), deferred plain-local refresh for nested place-chain index steps
 (D247), shape-changing nested literal-list symbolic writes (D248), partial
 tuple destructuring with unmodeled fields (D249), place-target operator
-compound summaries and literal symbolic place reads (D250), zero-dividend
+compound summaries and literal symbolic place reads (D250), partial parallel
+assignment with unmodeled RHS targets (D251), zero-dividend
 division/remainder identities (D203), structural tuple types/literals with numeric field places
 (D204), the Octo 🐙 rebrand (`octo` CLI/tooling, `.octo` sources,
 `octo_*` runtime/IR symbols, and `octo.toml` manifests, D205), and
@@ -127,7 +128,8 @@ nonzero-divisor shared identity and conditional remainder bounds (D246),
 deferred plain-local nested place-chain index-step refresh (D247),
 shape-changing nested literal-list symbolic writes (D248), partial tuple
 destructuring with unmodeled fields (D249), and place-target operator
-compound summaries and literal symbolic place reads (D250).
+compound summaries and literal symbolic place reads (D250), and partial
+parallel assignment with unmodeled RHS targets (D251).
 
 The canonical pipeline is:
 
@@ -141,7 +143,7 @@ source(s) + imports/prelude (+ extern "C" declarations / export "C" defs)
 typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
 ```
 
-Measured on the current host (2026-12-27, current D250 suite):
+Measured on the current host (2026-12-27, current D251 suite):
 `cargo test --workspace` passes, `cargo fmt --all -- --check` is clean,
 `octo-dev audit`, `counts --check`, and `refresh --check` are clean, and the
 Clang matrix is green on Clang 19.1.7, 20.1.8, and 23.1.9 (see
@@ -161,7 +163,7 @@ the block by hand. `octo-dev audit` fails when it is stale.
 <!-- octo-dev counts begin -->
 | fact | count |
 |---|---|
-| compiler unit tests | 252 |
+| compiler unit tests | 253 |
 | UI cases | 183 |
 | run cases | 59 |
 | oracle cases | 73 |
@@ -430,8 +432,10 @@ are recorded in `docs/benchmarks.md`; matrix details are in
   RHS. Proof-lite models whole-local parallel assignment against the
   pre-statement environment and stores left-to-right (D049), while chain
   targets and out-of-fragment values mark all target roots modified and report
-  `unknown`. Trace shows each target assignment in order (hidden temps are
-  filtered).
+  `unknown`; a side-effect-free out-of-fragment RHS leaves only its own target
+  unmodeled while sibling targets keep facts, and a failed mutating RHS still
+  invalidates all target roots (D251). Trace shows each target assignment in
+  order (hidden temps are filtered).
   Do not add tuple/pattern destructuring, assignment declaring locals, or
   swap expressions without a new decision/tests.
 - **Operator overloading (D044):** user structs/enums dispatch `+ - * / %
@@ -552,7 +556,10 @@ are recorded in `docs/benchmarks.md`; matrix details are in
   summaries with one-time place writeback across all four forward/reverse
   in-place/binary shapes, and literal symbolic place reads route through
   exact conditional literal selection (D250); missing summaries and
-  out-of-fragment path writes stay `unknown`. D203
+  out-of-fragment path writes stay `unknown`. A side-effect-free
+  out-of-fragment parallel-assignment RHS leaves only its own target
+  unmodeled while modeled siblings keep facts, whereas a failed RHS that may
+  mutate locals still invalidates every target root (D251). D203
   returns exact `0` for `/`/`%` when the context proves both dividend bounds
   (`x <= 0 and x >= 0`) and a nonzero divisor, regardless of divisor sign.
   D223 links variable-divisor quotient and remainder symbols with the exact
@@ -1258,15 +1265,14 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
 
 ## Immediate next slice
 
-D250 is the latest recorded slice (proof-lite place-target operator compound
-summaries and literal symbolic place reads); no further implementation slice
-is active.
+D251 is the latest recorded slice (proof-lite partial parallel assignment);
+no further implementation slice is active.
 Choose
 the next slice from the forward roadmap in `docs/plan.md`, using the
 researched staging and acceptance criteria in `docs/forward-design.md` as
 design input (for example remaining proof-lite enum/discriminant or
 interface-backed summaries, CFG dataflow-consumer migration or closures in
-Epic 8, or another gated epic), record a new decision (D251+) covering
+Epic 8, or another gated epic), record a new decision (D252+) covering
 syntax/semantics, tests,
 and measurements before implementation, then update the affected canonical
 documents and run the full gate. Keep deferred

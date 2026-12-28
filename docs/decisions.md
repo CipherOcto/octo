@@ -11686,3 +11686,47 @@ Solution implemented in the driver/compiler:
   `git diff --check`, `octo-dev audit`, `octo-dev counts --check`,
   `octo-dev refresh --check`, `cargo test --workspace`, and
   `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).
+
+## D251 — Proof-lite partial parallel assignment — 2026-12-27 — accepted
+
+- **Slice scope:** Epic 9 S2 continuation following D250. Proof-lite now
+  treats a side-effect-free RHS expression in `Stmt::ParallelAssign` that
+  leaves the linear fragment as unmodeling only its own target, instead of
+  invalidating the whole statement and havocking all target roots. Modeled
+  sibling targets keep their values and unrelated facts remain provable. A
+  failed RHS expression that may mutate caller locals through `mut ref` calls
+  still invalidates the statement and removes every target root
+  conservatively. No CLI, report-format, language, runtime, or codegen change.
+- **Semantics and soundness:** parallel-assignment RHS evaluation still runs
+  left-to-right against the pre-statement environment with per-value bounds
+  applied only for modeled values; target place chains are still computed for
+  every target after RHS evaluation. During left-to-right stores, an
+  unmodeled RHS removes only its target root and continues; place-chain
+  evaluation or place write failures still remove all belonging roots and
+  report `unknown`. This matches D249's partial-destructuring treatment of
+  unmodeled bindings while preserving the D177/D180 rule that a failed
+  mutating expression must not leave stale caller facts.
+- **Implementation:** `crates/compiler/src/prove.rs` updates the
+  `Stmt::ParallelAssign` arm to collect per-RHS `Option<Sym>` results with
+  isolated value bounds, gate failed RHS expressions on
+  `expr_may_mutate_locals`, and remove only the unmodeled target root while
+  continuing to store modeled targets.
+- **Tests:** extended prove fixture `parallel_local_unknown` with
+  `parallel_local_unknown` and `first_rhs_unmodeled` proved,
+  `wrong_parallel` failed, and `unmodeled_target`/`mutating_failed` unknown
+  (2 proved, 1 failed, 2 unknown, exit 1); added compiler unit test
+  `models_partial_parallel_assignment`. Derived counts: 253 compiler unit
+  tests, 183 UI cases, 59 run cases, 73 oracle cases, 41 trace cases, 229
+  prove cases, 32 wasm C exports.
+- **Canonical docs:** `docs/design.md` records partial parallel-assignment
+  proof modeling (D251); `docs/forward-design.md` updates Epic 9 current
+  state, S2 staging, and recorded gaps; `docs/plan.md` adds the D251
+  milestone row and range; `docs/handover.md` updates current state, suite
+  version, proof-lite pitfalls, next-slice wording, and counts block;
+  `AGENTS.md` records the invariant/status; `README.md` updates the decision
+  range; `crates/devtool/tests/devtool.rs` updates the compiler unit-test
+  count.
+- **Verification (measured 2026-12-27):** `cargo fmt --all -- --check`,
+  `git diff --check`, `octo-dev audit`, `octo-dev counts --check`,
+  `octo-dev refresh --check`, `cargo test --workspace`, and
+  `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).

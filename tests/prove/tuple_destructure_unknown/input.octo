@@ -11,7 +11,7 @@ def mixed_fact(x: Int, v: Vector[Int, 2]) -> Int:
 def use_unmodeled(x: Int, v: Vector[Int, 2]) -> Int:
     ensures result == 0
     (a, b) = (x, v)
-    return len(b)
+    return b[0]
 
 def main():
     print(tally(1, [1, 2]))

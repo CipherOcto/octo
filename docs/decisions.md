@@ -11730,3 +11730,44 @@ Solution implemented in the driver/compiler:
   `git diff --check`, `octo-dev audit`, `octo-dev counts --check`,
   `octo-dev refresh --check`, `cargo test --workspace`, and
   `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).
+
+## D252 — Proof-lite vector length constants — 2026-12-27 — accepted
+
+- **Slice scope:** Epic 9 S2 continuation following D251. Proof-lite now
+  models `len(v)`/`v.len()` on `Vector[T, N]` as the compile-time constant
+  lane count `N` when the argument has the resolver's `VectorLen` callee.
+  The argument is still evaluated for side effects; if that evaluation leaves
+  the fragment and the argument may mutate caller locals through `mut ref`
+  calls, the length stays `unknown`. Other vector operations (lanes,
+  reductions, reverse, masks) remain outside the fragment. No CLI,
+  report-format, language, runtime, or codegen change.
+- **Semantics and soundness:** `len(Vector[T, N])` is always `N` at runtime
+  (D118), independent of the vector's lanes, so without side effects the
+  modeled length is exact. Evaluating the argument and rejecting failed
+  mutating arguments preserves the D177/D180 rule that skipped or failed
+  side-effecting calls must not leave stale caller facts; side-effect-free
+  arguments that leave the fragment may still yield `N`. Per-value bounds
+  are applied only when argument evaluation succeeds.
+- **Implementation:** `crates/compiler/src/prove.rs` handles
+  `Callee::VectorLen` in `eval_expr`, reading the lane count from the
+  argument's `Ty::Vector(_, lanes)`, evaluating the argument into isolated
+  bounds, and returning `Int(lanes)` unless a failed argument may mutate
+  locals.
+- **Tests:** extended prove fixture `vector_len_reduce_unknown` with
+  `vec_len` and `vec_len_call` proved while `vec_len_mutating_call` and
+  `vec_min` stay unknown (2 proved, 0 failed, 2 unknown, exit 0); updated
+  `tuple_destructure_unknown` to read an unmodeled vector lane instead of its
+  now-modeled length; added compiler unit test `models_vector_length_constants`.
+  Derived counts: 254 compiler unit tests, 183 UI cases, 59 run cases, 73
+  oracle cases, 41 trace cases, 229 prove cases, 32 wasm C exports.
+- **Canonical docs:** `docs/design.md` records vector length constant proof
+  modeling (D252); `docs/forward-design.md` updates Epic 9 current state, S2
+  staging, and recorded gaps; `docs/plan.md` adds the D252 milestone row and
+  range; `docs/handover.md` updates current state, suite version, proof-lite
+  pitfalls, next-slice wording, and counts block; `AGENTS.md` records the
+  invariant/status; `README.md` updates the decision range;
+  `crates/devtool/tests/devtool.rs` updates the compiler unit-test count.
+- **Verification (measured 2026-12-27):** `cargo fmt --all -- --check`,
+  `git diff --check`, `octo-dev audit`, `octo-dev counts --check`,
+  `octo-dev refresh --check`, `cargo test --workspace`, and
+  `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).

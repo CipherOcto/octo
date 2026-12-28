@@ -2,6 +2,22 @@ def vec_len(v: Vector[Int, 4]) -> Int:
     ensures result == 4
     return len(v)
 
+def make_vec(x: Int) -> Vector[Int, 2]:
+    return [x, x + 1]
+
+def vec_len_call(x: Int) -> Int:
+    ensures result == 2
+    return len(make_vec(x))
+
+def bump_ret(x: mut ref Int) -> Int:
+    x = x + 1
+    return 7
+
+def vec_len_mutating_call(x: Int) -> Int:
+    requires x == 1
+    ensures x == 2
+    return len(make_vec(bump_ret(x)))
+
 def vec_min(v: Vector[Int, 4]) -> Int:
     ensures result == -1
     return v.reduce_min()
@@ -9,4 +25,5 @@ def vec_min(v: Vector[Int, 4]) -> Int:
 def main():
     v: Vector[Int, 4] = [3, -1, 4, 2]
     print(vec_len(v))
+    print(vec_len_call(3))
     print(vec_min(v))

@@ -1995,6 +1995,20 @@ fn eval_expr(
         ExprKind::Bool(value) => Some(Sym::Bool(BF::Const(*value))),
         ExprKind::Local(id) => env.get(&(*id as u32)).cloned(),
         ExprKind::Call { callee, args, .. } => {
+            if matches!(callee, Callee::VectorLen) && args.len() == 1 {
+                let Ty::Vector(_, lanes) = &args[0].ty else {
+                    return None;
+                };
+                let mut value_bounds = Vec::new();
+                let evaluated = eval_expr(&args[0], env, &mut value_bounds, fresh, context);
+                if evaluated.is_none() && expr_may_mutate_locals(&args[0], &fresh.mut_ref_sites) {
+                    return None;
+                }
+                if evaluated.is_some() {
+                    bounds.extend(value_bounds);
+                }
+                return Some(Sym::Int(Lin::constant(*lanes as i128)));
+            }
             if matches!(callee, Callee::Len) && args.len() == 1 {
                 return match eval_expr(&args[0], env, bounds, fresh, context)? {
                     Sym::List(list) => Some(Sym::Int(list.len)),
@@ -14036,7 +14050,7 @@ def main():
     #[test]
     fn models_tuple_literals_fields_destructuring_and_match_refinement() {
         let report = report_for(
-            "struct Holder:\n    p: (Int, Bool)\n\ndef holder_field(h: Holder) -> Int:\n    ensures result == h.p.0\n    return h.p.0\n\ndef list_tuple(xs: List[(Int, Int)]) -> Int:\n    ensures result == xs[0].0\n    return xs[0].0\n\ndef absish(p: (Int, Bool)) -> Int:\n    ensures result >= 0\n    match p:\n        case (x, True):\n            return x - x\n        case (x, False):\n            return 0 - x + x\n\ndef zero() -> Int:\n    ensures result == 0\n    p = (3, True)\n    match p:\n        case (x, True):\n            return x - x\n        case (x, False):\n            return x - x\n\ndef field_fact(p: (Int, Int)) -> Int:\n    ensures result == p.0 + p.1\n    return p.0 + p.1\n\ndef destructure_fields(p: (Int, Bool)) -> Bool:\n    ensures result == True\n    (a, b) = p\n    return a == p.0 and b == p.1\n\ndef nested(p: ((Int, Bool), Bool)) -> Bool:\n    ensures result == True\n    match p:\n        case ((x, True), True):\n            return x == x\n        case ((x, False), False):\n            return x == x\n        case _:\n            return True\n\ndef make_pair(x: Int) -> (Int, Int):\n    return (x, x + 1)\n\ndef use_make(x: Int) -> Int:\n    ensures result == x + 1\n    p = make_pair(x)\n    return p.1\n\ndef unmodeled(p: (Vector[Int, 2], Bool)) -> Int:\n    ensures result == 1\n    match p:\n        case (v, True):\n            return 1\n        case (_, False):\n            return 1\n\ndef unmodeled_wrong(p: (Vector[Int, 2], Bool)) -> Int:\n    ensures result == 2\n    match p:\n        case (v, True):\n            return 1\n        case (_, False):\n            return 1\n\ndef mixed_fact(x: Int, v: Vector[Int, 2]) -> Int:\n    ensures result == x\n    (a, b) = (x, v)\n    return a\n\ndef use_unmodeled(x: Int, v: Vector[Int, 2]) -> Int:\n    ensures result == 0\n    (a, b) = (x, v)\n    return len(b)\n\ndef main():\n    return\n",
+            "struct Holder:\n    p: (Int, Bool)\n\ndef holder_field(h: Holder) -> Int:\n    ensures result == h.p.0\n    return h.p.0\n\ndef list_tuple(xs: List[(Int, Int)]) -> Int:\n    ensures result == xs[0].0\n    return xs[0].0\n\ndef absish(p: (Int, Bool)) -> Int:\n    ensures result >= 0\n    match p:\n        case (x, True):\n            return x - x\n        case (x, False):\n            return 0 - x + x\n\ndef zero() -> Int:\n    ensures result == 0\n    p = (3, True)\n    match p:\n        case (x, True):\n            return x - x\n        case (x, False):\n            return x - x\n\ndef field_fact(p: (Int, Int)) -> Int:\n    ensures result == p.0 + p.1\n    return p.0 + p.1\n\ndef destructure_fields(p: (Int, Bool)) -> Bool:\n    ensures result == True\n    (a, b) = p\n    return a == p.0 and b == p.1\n\ndef nested(p: ((Int, Bool), Bool)) -> Bool:\n    ensures result == True\n    match p:\n        case ((x, True), True):\n            return x == x\n        case ((x, False), False):\n            return x == x\n        case _:\n            return True\n\ndef make_pair(x: Int) -> (Int, Int):\n    return (x, x + 1)\n\ndef use_make(x: Int) -> Int:\n    ensures result == x + 1\n    p = make_pair(x)\n    return p.1\n\ndef unmodeled(p: (Vector[Int, 2], Bool)) -> Int:\n    ensures result == 1\n    match p:\n        case (v, True):\n            return 1\n        case (_, False):\n            return 1\n\ndef unmodeled_wrong(p: (Vector[Int, 2], Bool)) -> Int:\n    ensures result == 2\n    match p:\n        case (v, True):\n            return 1\n        case (_, False):\n            return 1\n\ndef mixed_fact(x: Int, v: Vector[Int, 2]) -> Int:\n    ensures result == x\n    (a, b) = (x, v)\n    return a\n\ndef use_unmodeled(x: Int, v: Vector[Int, 2]) -> Int:\n    ensures result == 0\n    (a, b) = (x, v)\n    return b[0]\n\ndef main():\n    return\n",
         );
         for function in [
             "holder_field",
@@ -14118,5 +14132,26 @@ def main():
                 "{function} should fail out of fragment"
             );
         }
+    }
+
+    #[test]
+    fn models_vector_length_constants() {
+        let report = report_for(
+            "def vec_len_param(v: Vector[Int, 4]) -> Int:\n    ensures result == 4\n    return len(v)\n\ndef vec_len_wrong(v: Vector[Int, 4]) -> Int:\n    ensures result == 3\n    return len(v)\n\ndef make_vec(x: Int) -> Vector[Int, 2]:\n    return [x, x + 1]\n\ndef vec_len_call(x: Int) -> Int:\n    ensures result == 2\n    return len(make_vec(x))\n\ndef bump_ret(x: mut ref Int) -> Int:\n    x = x + 1\n    return 7\n\ndef vec_len_mutating_call(x: Int) -> Int:\n    requires x == 1\n    ensures x == 2\n    return len(make_vec(bump_ret(x)))\n\ndef main():\n    return\n",
+        );
+        for function in ["vec_len_param", "vec_len_call"] {
+            assert_eq!(
+                clause(&report, function).verdict,
+                Verdict::Proved,
+                "{function} should prove"
+            );
+        }
+        assert_eq!(clause(&report, "vec_len_wrong").verdict, Verdict::Failed);
+        let clause = clause(&report, "vec_len_mutating_call");
+        assert_eq!(clause.verdict, Verdict::Unknown);
+        assert_eq!(
+            clause.provenance.unknown_causes,
+            vec![UnknownCause::OutOfFragment]
+        );
     }
 }

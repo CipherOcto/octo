@@ -92,7 +92,7 @@ compound summaries and literal symbolic place reads (D250), partial parallel
 assignment with unmodeled RHS targets (D251), vector length constants
 (D252), vector literals and constant lane reads (D253), literal vector operations
 (D254), lane-wise vector operators (D255), symbolic vector lane reads
-(D256), constant vector lane writes (D257), zero-dividend
+(D256), constant vector lane writes (D257), branching aggregate return summaries (D258), zero-dividend
 division/remainder identities (D203), structural tuple types/literals with numeric field places
 (D204), the Octo 🐙 rebrand (`octo` CLI/tooling, `.octo` sources,
 `octo_*` runtime/IR symbols, and `octo.toml` manifests, D205), and
@@ -135,7 +135,8 @@ compound summaries and literal symbolic place reads (D250), and partial
 parallel assignment with unmodeled RHS targets (D251), vector length
 constants (D252), vector literals and constant lane reads (D253), and
 literal vector operations (D254), lane-wise vector operators (D255), and
-symbolic vector lane reads (D256), and constant vector lane writes (D257).
+symbolic vector lane reads (D256), constant vector lane writes (D257), and
+branching aggregate return summaries (D258).
 
 The canonical pipeline is:
 
@@ -149,7 +150,7 @@ source(s) + imports/prelude (+ extern "C" declarations / export "C" defs)
 typed HIR -> proof-lite (`prove`) -> proved/unknown/failed report
 ```
 
-Measured on the current host (2026-12-27, current D257 suite):
+Measured on the current host (2026-12-27, current D258 suite):
 `cargo test --workspace` passes, `cargo fmt --all -- --check` is clean,
 `octo-dev audit`, `counts --check`, and `refresh --check` are clean, and the
 Clang matrix is green on Clang 19.1.7, 20.1.8, and 23.1.9 (see
@@ -169,7 +170,7 @@ the block by hand. `octo-dev audit` fails when it is stale.
 <!-- octo-dev counts begin -->
 | fact | count |
 |---|---|
-| compiler unit tests | 259 |
+| compiler unit tests | 260 |
 | UI cases | 183 |
 | run cases | 59 |
 | oracle cases | 73 |
@@ -578,7 +579,10 @@ are recorded in `docs/benchmarks.md`; matrix details are in
   exact conditional literal selection with non-trapping bounds (D256), and
   constant lane place writes update modeled literal vector elements (D257),
   while symbolic min/max, constant out-of-bounds lanes, symbolic lane write
-  targets, and parameter-backed vectors stay `unknown`. D203
+  targets, and parameter-backed vectors stay `unknown`. D258 builds
+  branching return-case result shapes from compatible literal unions so
+  literal list/aggregate conditional return facts transfer (including ragged
+  branch lengths). D203
   returns exact `0` for `/`/`%` when the context proves both dividend bounds
   (`x <= 0 and x >= 0`) and a nonzero divisor, regardless of divisor sign.
   D223 links variable-divisor quotient and remainder symbols with the exact
@@ -1284,14 +1288,14 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
 
 ## Immediate next slice
 
-D257 is the latest recorded slice (proof-lite constant vector lane writes);
-no further implementation slice is active.
+D258 is the latest recorded slice (proof-lite branching aggregate return
+summaries); no further implementation slice is active.
 Choose
 the next slice from the forward roadmap in `docs/plan.md`, using the
 researched staging and acceptance criteria in `docs/forward-design.md` as
 design input (for example remaining proof-lite enum/discriminant or
 interface-backed summaries, CFG dataflow-consumer migration or closures in
-Epic 8, or another gated epic), record a new decision (D258+) covering
+Epic 8, or another gated epic), record a new decision (D259+) covering
 syntax/semantics, tests,
 and measurements before implementation, then update the affected canonical
 documents and run the full gate. Keep deferred

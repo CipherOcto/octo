@@ -361,8 +361,9 @@ here.
 | Post-M4 | Proof-lite lane-wise vector operators | D255 |
 | Post-M4 | Proof-lite symbolic vector lane reads | D256 |
 | Post-M4 | Proof-lite constant vector lane writes | D257 |
+| Post-M4 | Proof-lite branching aggregate return summaries | D258 |
 
-## Future goals — direction and roadmap (D106–D257)
+## Future goals — direction and roadmap (D106–D258)
 
 Current state and D106 guardrails are recorded in `docs/decisions.md` D106;
 the post-M4 direction review is D107; external surveys and LLVM backend
@@ -467,7 +468,8 @@ semantics, tests, and measurements.
      constant lane reads; D254 models literal vector reverse/with_lane/
      reductions/lane-wise min-max/masks/select; D255 models lane-wise vector
      operators and comparisons; D256 models symbolic lane reads on literal
-     vectors; D257 models constant vector lane place writes; D226 models symbolic-index
+     vectors; D257 models constant vector lane place writes; D258 models
+     branching aggregate return summaries; D226 models symbolic-index
      reads on small scalar literal-backed lists through conditional element
      equalities and non-trapping bounds; D227 extends exact symbolic selection
      recursively to tuple/struct literal elements; D228 extends it to
@@ -530,6 +532,7 @@ semantics, tests, and measurements.
      evaluation; D254 models literal vector operations; D255 models lane-wise
      vector unary/binary operators and comparisons; D256 models symbolic lane
      reads on literal vectors; D257 models constant vector lane place writes;
+     D258 models branching aggregate return summaries;
      interface-driven cross-module linking and
      globs remain
      deferred.
@@ -615,6 +618,31 @@ semantics, tests, and measurements.
    - **Stage 4 (later gated track):** GPU/Burn-style acceleration through a
      recorded external runtime/FFI or explicit backend decision; no float/
      tensor/device syntax or third-party GPU dependency is implied by D112.
+     Three distinct research tracks are recorded in `docs/research-notes.md`
+     ("Three GPU directions") and stay gated behind their own decisions and
+     measurements; none is a committed milestone:
+     - **Direction A — GPU-targeting compiler:** Octo compiles programs to
+       GPU code while running on CPU. Separate device pipeline alongside the
+       owned-backend ladder; reuse the Rust-offload manifest-of-roots shape
+       and planning-IR discipline (legality → plan → execute, masks/EVL,
+       target heuristic tables). Start with a device-model note and a
+       planning prototype over existing `Vector[T,N]`/`parallel_map`; any
+       device syntax, runtime, or dependency needs a recorded decision, and
+       float/tensor support stays a separate decision.
+     - **Direction B — GPU-executing compiler:** Octo's own bulk analysis and
+       optimization passes run as GPU kernels over flat SoA tables. Scratch
+       spike only: flatten one existing analysis (CFG liveness/move-state,
+       D210/D214) and prototype in Futhark/scratch against the corpus before
+       any dependency; require measured end-to-end gain across cold,
+       incremental, and batch builds plus deterministic ordering; no GPU
+       dependency in the default workspace.
+     - **Direction C — GPU-resident compiler toolchain:** most of the pipeline
+       runs on GPU with host RPC/IPC for I/O and OS services (nCPU/Direct GPU
+       Compilation pattern). Far-horizon design/scratch research only, gated
+       on determinism/replay/trace, content-addressed caching (D110/D134/
+       D135), residency-economics measurements, and explicit platform and
+       invariant decisions; never runtime JIT and never the default path
+       without a decision.
    - Measure before setting budgets or claiming speedups; preserve exact
      default IR snapshots, ownership rules, and honest proof/interpreter
      reporting at every stage.

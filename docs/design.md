@@ -975,7 +975,10 @@ def main():
   only if every return state is modeled and each path condition and return
   expression is strictly parameter-derived, adding `path_i => result ==
   value_i` facts at call sites (covering branching pure helpers such as
-  prelude `min`/`max`/`abs`); D235 resolves condition paths over struct fields
+  prelude `min`/`max`/`abs`); D258 materializes a caller result shape from a
+  compatible literal union of the case values so literal list/aggregate slots
+  receive conditional equalities (including ragged branch lengths); D235
+  resolves condition paths over struct fields
   and literal parameter paths through the same parameter mappings as the
   template, so conditions may compare fields of any parameter; D236 maps
   enum/Option/Result discriminant conditions to caller discriminants (or known
@@ -1095,10 +1098,10 @@ def main():
   symbolic writes/reads onto literal callers or conflicting keys,
   initial-element-dependent writes from unmapped bases, out-of-range literal
   element paths, unmapped string-origin effects, branching/unknown effects
-  beyond the D168 tainted-havoc fallback and D234/D235/D236/D237/D238/D239/D240/D241/D242/D243/D244/D245/D246/D247/D248/D249/D250/D251/D252/D253/D254/D255/D256/D257 parameter-derived
+  beyond the D168 tainted-havoc fallback and D234/D235/D236/D237/D238/D239/D240/D241/D242/D243/D244/D245/D246/D247/D248/D249/D250/D251/D252/D253/D254/D255/D256/D257/D258 parameter-derived
   cases, and unmodeled return shapes or call
   arguments stay out of fragment
-  (D148/D149/D150/D151/D152/D153/D154/D155/D156/D157/D158/D159/D160/D161/D162/D163/D164/D165/D166/D167/D168/D169/D170/D171/D172/D173/D174/D175/D176/D177/D178/D179/D180/D181/D182/D183/D184/D185/D186/D187/D188/D189/D190/D191/D192/D193/D233/D234/D235/D236/D237/D238/D239/D240/D241/D242/D243/D244/D245/D246/D247/D248/D249/D250/D251/D252/D253/D254/D255/D256/D257). Functions with unmodeled return shapes, unmodeled call arguments,
+  (D148/D149/D150/D151/D152/D153/D154/D155/D156/D157/D158/D159/D160/D161/D162/D163/D164/D165/D166/D167/D168/D169/D170/D171/D172/D173/D174/D175/D176/D177/D178/D179/D180/D181/D182/D183/D184/D185/D186/D187/D188/D189/D190/D191/D192/D193/D233/D234/D235/D236/D237/D238/D239/D240/D241/D242/D243/D244/D245/D246/D247/D248/D249/D250/D251/D252/D253/D254/D255/D256/D257/D258). Functions with unmodeled return shapes, unmodeled call arguments,
   recursive/cyclic summary dependencies, and out-of-fragment calls stay out of
   fragment. Loops without invariants, unmodeled calls,
   unknown-sign nonlinear multiplication beyond D200/D222 sign, lower-bound, and canonical monomial identities,

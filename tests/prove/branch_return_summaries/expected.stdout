@@ -5,4 +5,9 @@ max_ge_right: ensures `result >= b`: proved
 abs_nonneg: ensures `result >= 0`: proved
 sign_pos_wrong: ensures `result == 0`: failed
 pick_str_unknown: ensures `result == 1`: unknown
-summary: 5 proved, 1 failed, 1 unknown
+bl_len: ensures `result == 1`: proved
+bl_elem_pos: ensures `result == 1`: proved
+bl_elem_wrong: ensures `result == 2`: failed
+ragged_len_pos: ensures `result == 2`: proved
+ragged_elem_neg: ensures `result == 3`: proved
+summary: 9 proved, 2 failed, 1 unknown

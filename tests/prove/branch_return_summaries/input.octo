@@ -43,6 +43,45 @@ def pick_str_unknown(s: Str) -> Int:
     ensures result == 1
     return pick_str(s)
 
+def bl(x: Int) -> List[Int]:
+    if x > 0:
+        return [1]
+    return [2]
+
+def bl_len(x: Int) -> Int:
+    ensures result == 1
+    return len(bl(x))
+
+def bl_elem_pos(x: Int) -> Int:
+    requires x > 0
+    ensures result == 1
+    xs = bl(x)
+    return xs[0]
+
+def bl_elem_wrong(x: Int) -> Int:
+    requires x > 0
+    ensures result == 2
+    xs = bl(x)
+    return xs[0]
+
+def ragged(x: Int) -> List[Int]:
+    if x > 0:
+        return [1, 2]
+    return [3]
+
+def ragged_len_pos(x: Int) -> Int:
+    requires x > 0
+    ensures result == 2
+    return len(ragged(x))
+
+def ragged_elem_neg(x: Int) -> Int:
+    requires x <= 0
+    ensures result == 3
+    xs = ragged(x)
+    return xs[0]
+
 def main():
     print(sign_pos(1))
     print(sign_pos_wrong(1))
+    print(bl_len(1))
+    print(bl_elem_pos(1))

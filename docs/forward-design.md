@@ -132,6 +132,8 @@ future direct reuse requires a license check first.
 | Zig (`doc/langref.html.in`, `lib/std/atomic.zig`, `lib/std/Thread.zig`) | Comptime generics and destructuring; explicit atomic value wrappers with ordering; platform thread primitives | Explicit atomic orderings and ownership wrappers; staged compile-time evaluation without hidden host code | No runtime `eval`, no implicit comptime reflection leaking into runtime, no platform-thread API shape copied blindly |
 | MLIR surveys (`docs/research-notes.md`) | Structured parallel regions (`scf.forall`/`scf.parallel`), reductions/shared outputs, inspectable mapping/schedule, legality separated from lowering, GPU as separate device pipeline | Structured regions with implicit joins; explicit mapping later; legality analysis separate from lowering; GPU behind its own decision | Do not adopt MLIR dialects/binaries or automatic vectorization/parallelization promises |
 | Meta surveys (`docs/meta-survey-tern.md`, `docs/meta-survey-ax.md`, `docs/meta-survey-lnsl.md`) | One language staged early; typed syntax values; derives over declaration reflection; hygiene/provenance; canonical formatting; token measurement concerns | Typed quote/splice and derive in one source language; inspectable expansions; measured token/correctness gates | No second macro dialect, no textual token substitution, no agent-specific compression scheme before measurement |
+| LLVM upstream vectorization (`llvm/docs/VectorizationPlan.md`, `SandboxVectorizer.md`, `SandboxIR.md`, `Vectorizers.md`, `Proposals/VectorPredication.md`) | VPlan Legal → Plan → Execute with recipes tying cost to lowering; transactional Sandbox IR with region-local accept/revert; mask + explicit vector length multi-stage roadmap; split SLP analyses; optimization remarks for skipped vectorization | Planning/legality discipline with inspectable alternatives and recipes; transactional region-scoped transforms; predication as an IR concept; target heuristics in tables; diagnostics that name skipped constructs | Do not adopt MLIR/LLVM internals; no automatic vectorization/parallelization promises without measurements; no new IR without a recorded decision |
+| GPU direction precedents (`docs/research-notes.md`: Pareas, nCPU, Futhark, Rust `std::offload`, OctoFlow) | Pareas parallel Futhark compiler stages over table I/O; nCPU deterministic GPU-hosted self-hosting compiler with replay/cache; Futhark per-target pipelines and measured thresholds; Rust offload root-manifest separate device compile; OctoFlow runtime SPIR-V JIT rejected | Keep three distinct gated research tracks: A GPU-targeting (separate device pipeline, offload manifest, planning recipes), B GPU-executing (flat SoA bulk-pass spike, measured end-to-end gain), C GPU-resident toolchain (determinism/replay/cache first, far-horizon); each behind its own decision | No GPU-resident/default path or new dependency before measurements and decisions; no runtime JIT; do not conflate hosting, parallel passes, and GPU-targeting |
 
 ### Research conclusions that shape all epics
 
@@ -530,6 +532,43 @@ path; do not route GPU through the native thread model or adopt MLIR/device
 libraries implicitly. Auto-vectorization/parallelization remains a later
 legality-analysis and measurement track after explicit vector/parallel
 semantics are stable.
+
+**GPU direction tracks (research only; details in `docs/research-notes.md`).**
+Keep three independent questions separate and gated rather than collapsing
+them into "GPU support":
+
+- **A — GPU-targeting compiler.** Octo emits programs for a GPU while the
+  compiler runs on CPU. This is a separate device pipeline beside the
+  native owned-backend ladder, sharing the backend contract and cache keys.
+  The first artifacts are design-only: a device-model note (int/bool subset
+  until floats are decided, memory/transfer model, kernel roots from existing
+  `parallel_map` workers, trap semantics) and a planning prototype over
+  existing `Vector[T,N]`/`parallel_map` lowerings that follows the
+  legality → plan → execute discipline with cost tied to lowering. A
+  manifest-of-roots offload pipeline (host manifest → separate device compile
+  → host embed via an external runtime) requires its own runtime/toolchain
+  decision; no device syntax, dependency, or implicit offload without one.
+- **B — GPU-executing compiler.** Octo's own bulk analysis/optimization
+  passes run as GPU kernels over flat structure-of-arrays tables while the
+  CPU keeps orchestration, I/O, and diagnostics. The spike is scratch-only:
+  flatten one existing integer-indexed analysis (CFG reachability/liveness/
+  move-state, D130/D209/D210/D214) and prototype a parallel version (for
+  example in Futhark) against the real corpus; require measured end-to-end
+  gain across cold, incremental, and batch builds, including dispatch and
+  transfer overhead, plus scheduling-order-independent deterministic output.
+  No GPU dependency enters the default workspace and nothing starts with
+  register allocation or the whole compiler.
+- **C — GPU-resident compiler toolchain.** Most of the compile pipeline runs
+  on GPU hardware with the host reduced to I/O, OS services, and diagnostics
+  transport (nCPU host-SVC and Direct GPU Compilation host-RPC patterns).
+  This is far-horizon design/scratch research that would amend invariants:
+  first produce a residency boundary/determinism/replay/trace spec, run a
+  smallest honest deterministic feasibility spike with content-addressed
+  caching (D110/D134/D135), measure residency economics against the CPU
+  pipeline, and gate any platform/runtime choice and use case on recorded
+  decisions. It is not required for self-hosting, the native backend ladder,
+  or Direction A, and it is never runtime JIT or the default path without a
+  decision.
 
 ### Rejected alternatives
 
@@ -973,7 +1012,8 @@ summaries and literal symbolic place reads (D250), partial parallel
 assignment with unmodeled RHS targets (D251), vector length constants
 (D252), vector literals and constant lane reads (D253), literal vector operations
 (D254), lane-wise vector operators (D255), symbolic vector lane reads
-(D256), constant vector lane writes (D257), unknown-sign
+(D256), constant vector lane writes (D257), branching aggregate return
+summaries (D258), unknown-sign
 nonzero-divisor shared identity and conditional remainder bounds (D246),
 refreshed deferred plain-local nested place-chain index steps (D247),
 branching pure return-expression case
@@ -1273,7 +1313,9 @@ is optional and cannot hide diagnostics. Every new fragment rule needs:
   models lane-wise vector arithmetic/comparisons/boolean operators and
   formula-combining `all`/`any`; D256 selects symbolic lane indices on literal
   vectors through exact conditional literal selection with non-trapping bounds;
-  D257 updates literal vector lanes through constant lane place writes; D226
+  D257 updates literal vector lanes through constant lane place writes; D258
+  builds branch-case result values as a compatible literal union so literal
+  list/aggregate conditional return facts transfer; D226
   selects scalar `Int`/`Bool` literal-list elements for symbolic
   indices through conditional equality equations and non-trapping bounds, and
   D227 extends exact recursive conditional selection to tuple/struct elements
@@ -1586,7 +1628,9 @@ is optional and cannot hide diagnostics. Every new fragment rule needs:
   boolean formulas. D256 uses exact conditional literal selection for
   symbolic lane indices on literal vectors under non-trapping bounds. D257
   models constant lane place writes on literal vectors while keeping symbolic
-  lane writes and parameter-backed vectors conservative.
+  lane writes and parameter-backed vectors conservative. D258 extends
+  branching return cases to aggregate literal results through compatible result
+  unions and conditional slot equalities.
   Loop-invariant and
   interface-backed/effectful summaries remain open. Exit: summary assumption fixtures,
   cyclic/unknown fallbacks, invariant base/step fixtures, docs updated,
@@ -1619,6 +1663,9 @@ future decisions must respect:
 | Typed IR atomics/target profile before any thread-runtime primitive beyond existing `parallel_map` | Keeps codegen typed and cache keys correct |
 | Pure meta evaluator/hygiene/budgets before Level 3/4 syntax or expression splicing | Prevents untrusted/unbounded compilation and preserves inspectability |
 | CFG analysis view before new dataflow-dependent checks if structured traversal becomes unwieldy | Provide analysis precision without an early MIR rewrite |
+| Plan/legality recipes and target-profile metadata before Direction A device planning or offload manifest | Cost/lowering discipline and cache keys must exist before a separate device pipeline can be honest |
+| Deterministic CFG/analysis tables and batch measurements before Direction B kernel work; dependency decision before any GPU-executing toolchain | Flat-table representation and measured end-to-end gain justify any GPU kernel; overhead dominates small compiles |
+| Residency boundary spec, determinism/replay, and content-addressed caching before Direction C; separate platform/invariant decisions | Residency is far-horizon research and must not disturb the canonical CPU pipeline or self-hosting ladder |
 
 ### Measurement and acceptance discipline
 
@@ -1644,6 +1691,7 @@ future decisions must respect:
 | Generic ADTs/traits | `ast.rs`, `resolve.rs`, `hir.rs`, `mono.rs`, `borrow.rs`, `abi.rs` | Generic declaration syntax, identity/mangling, recursion limit, inference |
 | Higher meta | `resolve.rs`, new meta module, `crates/devtool` | Reflection schema, derive sealing, evaluator purity/budgets/hygiene |
 | Concurrency/accel | `hir.rs`, `borrow.rs`, `mir.rs`, `llvm_ir/ir.rs`, `target.rs`, runtime | Structured region semantics, shareability/capture rules, atomics subset |
+| GPU directions A/B/C | `docs/research-notes.md`, `mir.rs`, `cfg.rs`, `target.rs`, `llvm_ir/ir.rs` | Device-model note (A), single-pass SoA measurement report (B), residency boundary spec (C); each own decision |
 | Module interfaces | `hir.rs`, `driver.rs`, `rust_crate.rs`, cache/interface module | Interface content, fingerprints, cache invalidation and linkage |
 | Closures/patterns/CFG | `parser.rs`, `ast.rs`, `hir.rs`, `borrow.rs`, `lower.rs`, `mir.rs`, `interp.rs` | Tuple/pattern syntax, capture modes, custom-index protocol, CFG view scope |
 | Proof-lite | `prove.rs`, `hir.rs`, contracts in resolver/lower | Fragment/budget provenance, summary assumptions, invariant obligations |

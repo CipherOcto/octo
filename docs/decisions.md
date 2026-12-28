@@ -11973,3 +11973,43 @@ Solution implemented in the driver/compiler:
   `git diff --check`, `octo-dev audit`, `octo-dev counts --check`,
   `octo-dev refresh --check`, `cargo test --workspace`, and
   `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).
+
+## D258 — Proof-lite branching aggregate return summaries — 2026-12-27 — accepted
+
+- **Slice scope:** Epic 9 S2 continuation following D257. Branching pure
+  return-case summaries (`if`/`return` paths with distinct values, D233) now
+  materialize a caller result shape from a compatible literal union of the
+  instantiated case values before adding conditional equalities, so literal
+  list returns and ragged branch lengths transfer `path_i => result == value_i`
+  facts into caller list lengths and elements. Scalar/struct branching
+  behavior is unchanged; incompatible shapes fall back to the fresh-shape
+  arbitrary result. No CLI, report-format, language, runtime, or codegen change.
+- **Semantics and soundness:** `instantiate_return_cases` instantiates every
+  case value and condition first, then uses `fresh_literal_union` over the
+  case values (falling back to `fresh_for_shape` when unioning is
+  unsupported) so list slots exist for `conditional_symbol_equal` to attach
+  conditional length and element equalities. The exhaustive case disjunction
+  (D236) still guarantees one branch condition holds; values remain
+  parameter-derived and taint checks are unchanged.
+- **Implementation:** `crates/compiler/src/prove.rs` restructures
+  `instantiate_return_cases` to collect instantiated case values, build the
+  union result shape, and then add conditional equalities and bounds.
+- **Tests:** extended prove fixture `branch_return_summaries` with branching
+  list/ragged cases (9 proved, 2 failed, 1 unknown, exit 1); updated fixtures
+  `clone_unknown` (now 1 proved, 0 failed, 1 unknown, exit 0) and
+  `call_summary_mut_ref_list_replace_unknown` (now 1 proved, 1 failed, 0
+  unknown, exit 1) to reflect the modeled fresh-list replacement; added
+  compiler unit test `models_branching_aggregate_return_summaries`. Derived
+  counts: 260 compiler unit tests, 183 UI cases, 59 run cases, 73 oracle
+  cases, 41 trace cases, 229 prove cases, 32 wasm C exports.
+- **Canonical docs:** `docs/design.md` records branching aggregate return
+  summaries (D258); `docs/forward-design.md` updates Epic 9 current state, S2
+  staging, and recorded gaps; `docs/plan.md` adds the D258 milestone row and
+  range; `docs/handover.md` updates current state, suite version, proof-lite
+  pitfalls, next-slice wording, and counts block; `AGENTS.md` records the
+  invariant/status; `README.md` updates the decision range;
+  `crates/devtool/tests/devtool.rs` updates the compiler unit-test count.
+- **Verification (measured 2026-12-27):** `cargo fmt --all -- --check`,
+  `git diff --check`, `octo-dev audit`, `octo-dev counts --check`,
+  `octo-dev refresh --check`, `cargo test --workspace`, and
+  `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).

@@ -4864,9 +4864,9 @@ fn instantiate_return_cases(
     if summary.ret_cases.is_empty() {
         return None;
     }
-    let result = fresh.fresh_for_shape(summary.ret_shape.as_ref()?)?;
     let mut staged_bounds = Vec::new();
     let mut conditions = Vec::with_capacity(summary.ret_cases.len());
+    let mut values = Vec::with_capacity(summary.ret_cases.len());
     for case in &summary.ret_cases {
         let mut maps = build_condition_template_maps(
             &case.template,
@@ -4891,8 +4891,21 @@ fn instantiate_return_cases(
             fresh,
             context,
         )?;
-        conditions.push(condition.clone());
-        conditional_symbol_equal(&result, &value, &condition, &mut staged_bounds, fresh)?;
+        conditions.push(condition);
+        values.push(value);
+    }
+    // D258: materialize a caller result shape compatible with the aggregate
+    // case values so conditional equalities can descend into literal list
+    // slots. Scalars keep the same fresh-shape fallback behavior.
+    let alternatives = values.iter().collect::<Vec<_>>();
+    let result = fresh.fresh_literal_union(&alternatives).or_else(|| {
+        summary
+            .ret_shape
+            .as_ref()
+            .and_then(|shape| fresh.fresh_for_shape(shape))
+    })?;
+    for (condition, value) in conditions.iter().zip(&values) {
+        conditional_symbol_equal(&result, value, condition, &mut staged_bounds, fresh)?;
     }
     // D236: exhaustive terminal return paths imply at least one case condition.
     staged_bounds.push(bf_or(conditions));
@@ -13183,12 +13196,10 @@ def main():
                 "{function} should prove"
             );
         }
+        // D258: `fresh_list` always returns a length-1 list, so the claimed
+        // length equality is genuinely false for other input lengths.
         let clause = clause(&report, "after_replace_fresh_dep");
-        assert_eq!(clause.verdict, Verdict::Unknown);
-        assert_eq!(
-            clause.provenance.unknown_causes,
-            vec![UnknownCause::OutOfFragment]
-        );
+        assert_eq!(clause.verdict, Verdict::Failed);
     }
 
     #[test]
@@ -14727,5 +14738,20 @@ def main():
                 vec![UnknownCause::OutOfFragment]
             );
         }
+    }
+
+    #[test]
+    fn models_branching_aggregate_return_summaries() {
+        let report = report_for(
+            "def bl(x: Int) -> List[Int]:\n    if x > 0:\n        return [1]\n    return [2]\n\ndef bl_len(x: Int) -> Int:\n    ensures result == 1\n    return len(bl(x))\n\ndef bl_elem_pos(x: Int) -> Int:\n    requires x > 0\n    ensures result == 1\n    xs = bl(x)\n    return xs[0]\n\ndef bl_elem_wrong(x: Int) -> Int:\n    requires x > 0\n    ensures result == 2\n    xs = bl(x)\n    return xs[0]\n\ndef ragged(x: Int) -> List[Int]:\n    if x > 0:\n        return [1, 2]\n    return [3]\n\ndef ragged_len_pos(x: Int) -> Int:\n    requires x > 0\n    ensures result == 2\n    return len(ragged(x))\n\ndef ragged_elem_neg(x: Int) -> Int:\n    requires x <= 0\n    ensures result == 3\n    xs = ragged(x)\n    return xs[0]\n\ndef main():\n    return\n",
+        );
+        for function in ["bl_len", "bl_elem_pos", "ragged_len_pos", "ragged_elem_neg"] {
+            assert_eq!(
+                clause(&report, function).verdict,
+                Verdict::Proved,
+                "{function} should prove"
+            );
+        }
+        assert_eq!(clause(&report, "bl_elem_wrong").verdict, Verdict::Failed);
     }
 }

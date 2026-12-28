@@ -2015,6 +2015,162 @@ impl Fresh {
     }
 }
 
+/// Evaluate all arguments of a modeled vector operation left to right (D254).
+/// Side-effect-free out-of-fragment arguments fail the operation; a failed
+/// argument that may mutate locals is rejected after evaluating the remaining
+/// arguments so the enclosing expression's mutation gate remains conservative.
+fn eval_vector_operands(
+    args: &[Expr],
+    env: &mut BTreeMap<u32, Sym>,
+    bounds: &mut Vec<BF>,
+    fresh: &mut Fresh,
+    context: Option<&BF>,
+) -> Option<Vec<Sym>> {
+    let mut values = Vec::with_capacity(args.len());
+    let mut complete = true;
+    for arg in args {
+        let mut arg_bounds = Vec::new();
+        match eval_expr(arg, env, &mut arg_bounds, fresh, context) {
+            Some(sym) => {
+                bounds.extend(arg_bounds);
+                values.push(Some(sym));
+            }
+            None => {
+                if expr_may_mutate_locals(arg, &fresh.mut_ref_sites) {
+                    return None;
+                }
+                values.push(None);
+                complete = false;
+            }
+        }
+    }
+    if !complete {
+        return None;
+    }
+    values.into_iter().collect()
+}
+
+fn vector_int_constants(vector: &VectorVal) -> Option<Vec<i128>> {
+    let mut out = Vec::with_capacity(vector.items.len());
+    for item in &vector.items {
+        let Some(Sym::Int(value)) = item else {
+            return None;
+        };
+        out.push(value.constant_value()?);
+    }
+    Some(out)
+}
+
+fn eval_vector_operation(callee: &Callee, values: Vec<Sym>) -> Option<Sym> {
+    match callee {
+        Callee::VectorReverse => {
+            let [Sym::Vector(vector)] = values.as_slice() else {
+                return None;
+            };
+            let mut items = vector.items.clone();
+            items.reverse();
+            Some(Sym::Vector(VectorVal { items }))
+        }
+        Callee::VectorWithLane => {
+            let [Sym::Vector(vector), Sym::Int(index), value] = values.as_slice() else {
+                return None;
+            };
+            let lane = index.constant_value()?;
+            if lane < 0 {
+                return None;
+            }
+            let lane = usize::try_from(lane).ok()?;
+            let mut items = vector.items.clone();
+            *items.get_mut(lane)? = Some(value.clone());
+            Some(Sym::Vector(VectorVal { items }))
+        }
+        Callee::VectorReduceAdd => {
+            let [Sym::Vector(vector)] = values.as_slice() else {
+                return None;
+            };
+            let mut sum = Lin::constant(0);
+            for item in &vector.items {
+                let Some(Sym::Int(value)) = item else {
+                    return None;
+                };
+                sum = sum.add(value)?;
+            }
+            Some(Sym::Int(sum))
+        }
+        Callee::VectorReduceMin | Callee::VectorReduceMax => {
+            let [Sym::Vector(vector)] = values.as_slice() else {
+                return None;
+            };
+            let constants = vector_int_constants(vector)?;
+            let result = if matches!(callee, Callee::VectorReduceMin) {
+                *constants.iter().min()?
+            } else {
+                *constants.iter().max()?
+            };
+            Some(Sym::Int(Lin::constant(result)))
+        }
+        Callee::VectorMin | Callee::VectorMax => {
+            let [Sym::Vector(left), Sym::Vector(right)] = values.as_slice() else {
+                return None;
+            };
+            if left.items.len() != right.items.len() {
+                return None;
+            }
+            let left_values = vector_int_constants(left)?;
+            let right_values = vector_int_constants(right)?;
+            let mut items = Vec::with_capacity(left.items.len());
+            for (a, b) in left_values.into_iter().zip(right_values) {
+                let result = if matches!(callee, Callee::VectorMin) {
+                    a.min(b)
+                } else {
+                    a.max(b)
+                };
+                items.push(Some(Sym::Int(Lin::constant(result))));
+            }
+            Some(Sym::Vector(VectorVal { items }))
+        }
+        Callee::VectorAny | Callee::VectorAll => {
+            let [Sym::Vector(vector)] = values.as_slice() else {
+                return None;
+            };
+            let mut flags = Vec::with_capacity(vector.items.len());
+            for item in &vector.items {
+                let Some(Sym::Bool(BF::Const(flag))) = item else {
+                    return None;
+                };
+                flags.push(*flag);
+            }
+            let result = if matches!(callee, Callee::VectorAny) {
+                flags.into_iter().any(|flag| flag)
+            } else {
+                flags.into_iter().all(|flag| flag)
+            };
+            Some(Sym::Bool(BF::Const(result)))
+        }
+        Callee::VectorSelect => {
+            let [Sym::Vector(mask), Sym::Vector(a), Sym::Vector(b)] = values.as_slice() else {
+                return None;
+            };
+            if mask.items.len() != a.items.len() || mask.items.len() != b.items.len() {
+                return None;
+            }
+            let mut items = Vec::with_capacity(mask.items.len());
+            for (index, bit) in mask.items.iter().enumerate() {
+                let Some(Sym::Bool(BF::Const(flag))) = bit else {
+                    return None;
+                };
+                items.push(if *flag {
+                    a.items[index].clone()
+                } else {
+                    b.items[index].clone()
+                });
+            }
+            Some(Sym::Vector(VectorVal { items }))
+        }
+        _ => None,
+    }
+}
+
 fn eval_expr(
     expr: &Expr,
     env: &mut BTreeMap<u32, Sym>,
@@ -2027,6 +2183,22 @@ fn eval_expr(
         ExprKind::Bool(value) => Some(Sym::Bool(BF::Const(*value))),
         ExprKind::Local(id) => env.get(&(*id as u32)).cloned(),
         ExprKind::Call { callee, args, .. } => {
+            if matches!(
+                callee,
+                Callee::VectorReverse
+                    | Callee::VectorWithLane
+                    | Callee::VectorReduceAdd
+                    | Callee::VectorReduceMin
+                    | Callee::VectorReduceMax
+                    | Callee::VectorMin
+                    | Callee::VectorMax
+                    | Callee::VectorAny
+                    | Callee::VectorAll
+                    | Callee::VectorSelect
+            ) {
+                let values = eval_vector_operands(args, env, bounds, fresh, context)?;
+                return eval_vector_operation(callee, values);
+            }
             if matches!(callee, Callee::VectorLane) && args.len() == 2 {
                 // D253: evaluate receiver then lane index and select a
                 // constant lane from a modeled vector literal. Failed
@@ -14320,6 +14492,42 @@ def main():
             Verdict::Failed
         );
         for function in ["first", "literal_lane_out_of_bounds"] {
+            let clause = clause(&report, function);
+            assert_eq!(
+                clause.verdict,
+                Verdict::Unknown,
+                "{function} should be unknown"
+            );
+            assert_eq!(
+                clause.provenance.unknown_causes,
+                vec![UnknownCause::OutOfFragment]
+            );
+        }
+    }
+
+    #[test]
+    fn models_vector_literal_operations() {
+        let report = report_for(
+            "def sum_lit() -> Int:\n    ensures result == 10\n    v: Vector[Int, 4] = [1, 2, 3, 4]\n    return v.reduce_add()\n\ndef min_lit() -> Int:\n    ensures result == -1\n    v: Vector[Int, 4] = [3, -1, 4, 2]\n    return v.reduce_min()\n\ndef reverse_lane() -> Int:\n    ensures result == 3\n    v: Vector[Int, 3] = [1, 2, 3]\n    return v.reverse().lane(0)\n\ndef with_lane() -> Int:\n    ensures result == 9\n    v: Vector[Int, 3] = [1, 2, 3]\n    return v.with_lane(1, 9).lane(1)\n\ndef with_lane_out_of_bounds() -> Int:\n    ensures result == 9\n    v: Vector[Int, 2] = [1, 2]\n    return v.with_lane(5, 9).lane(1)\n\ndef lane_min() -> Int:\n    ensures result == 2\n    a: Vector[Int, 2] = [5, 2]\n    b: Vector[Int, 2] = [3, 4]\n    return a.min(b).lane(1)\n\ndef mask_ops() -> Bool:\n    ensures result == False\n    m: Vector[Bool, 3] = [True, False, False]\n    return m.any() and m.all()\n\ndef mask_select() -> Int:\n    ensures result == 7\n    m: Vector[Bool, 2] = [True, False]\n    a: Vector[Int, 2] = [7, 8]\n    b: Vector[Int, 2] = [1, 2]\n    return m.select(a, b).lane(0)\n\ndef sum_symbolic(x: Int) -> Int:\n    ensures result == x + x\n    v: Vector[Int, 2] = [x, x]\n    return v.reduce_add()\n\ndef min_symbolic(x: Int) -> Int:\n    ensures result == x\n    v: Vector[Int, 2] = [x, 1]\n    return v.reduce_min()\n\ndef wrong_sum() -> Int:\n    ensures result == 11\n    v: Vector[Int, 4] = [1, 2, 3, 4]\n    return v.reduce_add()\n\ndef main():\n    return\n",
+        );
+        for function in [
+            "sum_lit",
+            "min_lit",
+            "reverse_lane",
+            "with_lane",
+            "lane_min",
+            "mask_ops",
+            "mask_select",
+            "sum_symbolic",
+        ] {
+            assert_eq!(
+                clause(&report, function).verdict,
+                Verdict::Proved,
+                "{function} should prove"
+            );
+        }
+        assert_eq!(clause(&report, "wrong_sum").verdict, Verdict::Failed);
+        for function in ["with_lane_out_of_bounds", "min_symbolic"] {
             let clause = clause(&report, function);
             assert_eq!(
                 clause.verdict,

@@ -11814,3 +11814,42 @@ Solution implemented in the driver/compiler:
   `git diff --check`, `octo-dev audit`, `octo-dev counts --check`,
   `octo-dev refresh --check`, `cargo test --workspace`, and
   `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).
+
+## D254 — Proof-lite literal vector operations — 2026-12-27 — accepted
+
+- **Slice scope:** Epic 9 S2 continuation following D253. Proof-lite now models
+  immutable vector literal operations: `reverse()`, `with_lane(i, x)`,
+  `reduce_add()` (including linear symbolic integer sums), constant
+  `reduce_min()`/`reduce_max()`, constant lane-wise `min`/`max`, constant
+  `any()`/`all()` masks, and constant `select(mask, a, b)`. Symbolic min/max,
+  out-of-bounds or dynamic lanes, and parameter-backed vectors remain
+  `unknown`. No CLI, report-format, language, runtime, or codegen change.
+- **Semantics and soundness:** every modeled vector operation evaluates its
+  arguments left to right via `eval_vector_operands`, applying bounds only for
+  modeled arguments and rejecting failed arguments that may mutate locals
+  conservatively; side-effect-free failed arguments simply leave the
+  operation out of fragment. Integer reductions combine modeled `Lin`
+  expressions exactly, min/max/any/all/select require constant lane facts to
+  avoid fabricating ordering or boolean choices, and lane counts must match.
+- **Implementation:** `crates/compiler/src/prove.rs` adds
+  `eval_vector_operands`, `vector_int_constants`, and
+  `eval_vector_operation`, and dispatches `Callee::VectorReverse`,
+  `VectorWithLane`, `VectorReduceAdd`, `VectorReduceMin`, `VectorReduceMax`,
+  `VectorMin`, `VectorMax`, `VectorAny`, `VectorAll`, and `VectorSelect` from
+  `eval_expr`.
+- **Tests:** extended prove fixture `vector_unknown` with literal operation
+  cases (9 proved, 1 failed, 4 unknown, exit 1); added compiler unit test
+  `models_vector_literal_operations`. Derived counts: 256 compiler unit tests,
+  183 UI cases, 59 run cases, 73 oracle cases, 41 trace cases, 229 prove
+  cases, 32 wasm C exports.
+- **Canonical docs:** `docs/design.md` records literal vector operation proof
+  modeling (D254); `docs/forward-design.md` updates Epic 9 current state, S2
+  staging, and recorded gaps; `docs/plan.md` adds the D254 milestone row and
+  range; `docs/handover.md` updates current state, suite version, proof-lite
+  pitfalls, next-slice wording, and counts block; `AGENTS.md` records the
+  invariant/status; `README.md` updates the decision range;
+  `crates/devtool/tests/devtool.rs` updates the compiler unit-test count.
+- **Verification (measured 2026-12-27):** `cargo fmt --all -- --check`,
+  `git diff --check`, `octo-dev audit`, `octo-dev counts --check`,
+  `octo-dev refresh --check`, `cargo test --workspace`, and
+  `./scripts/ci.sh clang-19 clang-20 clang-23` pass (`matrix: ok`).

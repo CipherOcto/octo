@@ -1,3 +1,15 @@
 sum: ensures `result == 10`: unknown
 same: ensures `(v == w).all()`: unknown
-summary: 0 proved, 0 failed, 2 unknown
+sum_lit: ensures `result == 10`: proved
+min_lit: ensures `result == -1`: proved
+max_lit: ensures `result == 4`: proved
+reverse_lane: ensures `result == 3`: proved
+with_lane: ensures `result == 9`: proved
+with_lane_out_of_bounds: ensures `result == 9`: unknown
+lane_min: ensures `result == 2`: proved
+mask_ops: ensures `result == false`: proved
+mask_select: ensures `result == 7`: proved
+sum_symbolic: ensures `result == x + x`: proved
+min_symbolic: ensures `result == x`: unknown
+wrong_sum: ensures `result == 11`: failed
+summary: 9 proved, 1 failed, 4 unknown

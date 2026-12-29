@@ -68,6 +68,70 @@ fn stderr(output: &Output) -> String {
     String::from_utf8_lossy(&output.stderr).into_owned()
 }
 
+/// Write the host-linked runtime archive used by owned/LLVM static-library
+/// differential hosts (D375).
+fn host_runtime(temp: &TempDir) -> PathBuf {
+    let runtime = temp.path().join("libocto_runtime_host.a");
+    let build = octo(None)
+        .args(["runtime", "--host", "-o"])
+        .arg(&runtime)
+        .output()
+        .expect("octo runtime starts");
+    assert!(
+        build.status.success(),
+        "host runtime write failed: {}",
+        stderr(&build)
+    );
+    runtime
+}
+
+/// Compile a Rust host fixture against an octo static library and the host
+/// runtime, returning the runnable host path (D375).
+fn compile_host_exe(host_source: &Path, temp: &TempDir, library: &str, name: &str) -> PathBuf {
+    let rustc = std::env::var("RUSTC").unwrap_or_else(|_| "rustc".to_string());
+    let exe = temp.path().join(name);
+    let compile = Command::new(&rustc)
+        .args(["--edition=2024", "-C", "opt-level=2"])
+        .arg(host_source)
+        .arg("-L")
+        .arg(format!("native={}", temp.path().display()))
+        .args(["-l", library, "-l", "static=octo_runtime_host", "-o"])
+        .arg(&exe)
+        .output()
+        .expect("rustc starts");
+    assert!(
+        compile.status.success(),
+        "host compile failed for {library}: {}",
+        stderr(&compile)
+    );
+    exe
+}
+
+/// Compile a Rust cdylib bridge fixture for `extern "C"` differential tests
+/// (D375).
+fn compile_bridge_cdylib(bridge_source: &Path, bridge: &Path) {
+    let rustc = std::env::var("RUSTC").unwrap_or_else(|_| "rustc".to_string());
+    let cdylib = Command::new(&rustc)
+        .args([
+            "--edition=2024",
+            "-C",
+            "panic=abort",
+            "-C",
+            "opt-level=2",
+            "--crate-type=cdylib",
+            "-o",
+        ])
+        .arg(bridge)
+        .arg(bridge_source)
+        .output()
+        .expect("rustc starts");
+    assert!(
+        cdylib.status.success(),
+        "failed to build bridge cdylib: {}",
+        stderr(&cdylib)
+    );
+}
+
 #[test]
 fn owned_run_and_build_match_llvm_output() {
     let temp = TempDir::new("parity");
@@ -18421,17 +18485,7 @@ export "C" def sym_rows_echo(xs: List[Option[Result[Option[Str], Option[Str]]]])
             stderr(&build)
         );
     }
-    let runtime = temp.path().join("libocto_runtime_host.a");
-    let runtime_build = octo(None)
-        .args(["runtime", "--host", "-o"])
-        .arg(&runtime)
-        .output()
-        .expect("octo runtime starts");
-    assert!(
-        runtime_build.status.success(),
-        "host runtime write failed: {}",
-        stderr(&runtime_build)
-    );
+    let _runtime = host_runtime(&temp);
     let host_source = temp.path().join("host.rs");
     fs::write(
         &host_source,
@@ -18756,27 +18810,8 @@ fn main() {
 "#,
     )
     .expect("write option option-str result host fixture");
-    let rustc = std::env::var("RUSTC").unwrap_or_else(|_| "rustc".to_string());
-    let compile_host = |library: &str, name: &str| {
-        let exe = temp.path().join(name);
-        let compile = Command::new(&rustc)
-            .args(["--edition=2024", "-C", "opt-level=2"])
-            .arg(&host_source)
-            .arg("-L")
-            .arg(format!("native={}", temp.path().display()))
-            .args(["-l", library, "-l", "static=octo_runtime_host", "-o"])
-            .arg(&exe)
-            .output()
-            .expect("rustc starts");
-        assert!(
-            compile.status.success(),
-            "host compile failed for {library}: {}",
-            stderr(&compile)
-        );
-        exe
-    };
-    let owned_host = compile_host("static=optoptstrresown", "host-owned");
-    let llvm_host = compile_host("static=optoptstrresllvm", "host-llvm");
+    let owned_host = compile_host_exe(&host_source, &temp, "static=optoptstrresown", "host-owned");
+    let llvm_host = compile_host_exe(&host_source, &temp, "static=optoptstrresllvm", "host-llvm");
     let owned_ran = Command::new(&owned_host).output().expect("owned host runs");
     let llvm_ran = Command::new(&llvm_host).output().expect("llvm host runs");
     assert_eq!(
@@ -19062,26 +19097,7 @@ pub extern "C" fn rs_sym_grid_echo(xs: COptResOptGrid) -> COptResOptGrid {
     )
     .expect("write option option-str result bridge");
     let bridge = temp.path().join("libocto_optoptstrres_bridge.so");
-    let rustc = std::env::var("RUSTC").unwrap_or_else(|_| "rustc".to_string());
-    let cdylib = Command::new(&rustc)
-        .args([
-            "--edition=2024",
-            "-C",
-            "panic=abort",
-            "-C",
-            "opt-level=2",
-            "--crate-type=cdylib",
-            "-o",
-        ])
-        .arg(&bridge)
-        .arg(&bridge_source)
-        .output()
-        .expect("rustc starts");
-    assert!(
-        cdylib.status.success(),
-        "failed to build bridge cdylib: {}",
-        stderr(&cdylib)
-    );
+    compile_bridge_cdylib(&bridge_source, &bridge);
     let source = temp.path().join("extern_optoptstrres.octo");
     fs::write(
         &source,

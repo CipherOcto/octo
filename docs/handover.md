@@ -182,7 +182,7 @@ the block by hand. `octo-dev audit` fails when it is stale.
 <!-- octo-dev counts begin -->
 | fact | count |
 |---|---|
-| compiler unit tests | 447 |
+| compiler unit tests | 448 |
 | UI cases | 183 |
 | run cases | 72 |
 | oracle cases | 73 |
@@ -1612,7 +1612,11 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
   transfers or clones the active string, while a plain `Str` side ignores any
   incoming option tag, emits canonical tag `0`, takes ownership of the active
   buffer, and places the plain string at the shared payload start in internal
-  rows. D374 extends the profile to outer-option
+  rows. D375 keeps the shape predicates centralized (`abi.rs`
+  `c_abi_class_predicates!` and `CAbiOptionStrResultShape`; `x86_64.rs`
+  aliases them instead of re-matching `Ty::Result`), and adds shared
+  `backend.rs` host/bridge compilation helpers for future differential
+  fixtures. D374 extends the profile to outer-option
   `Option[Result[Option[Str], Option[Str]]]`,
   `Option[Result[Option[Str], Str]]`, and
   `Option[Result[Str, Option[Str]]]` values and `List[...]` rows (including
@@ -2221,7 +2225,12 @@ bypass initial-field pairing/static-literal checks for unsupported aggregates.
 
 ## Immediate next slice
 
-D374 is the latest recorded slice (outer-option direct C-ABI
+D375 is the latest recorded slice (shared `CAbiOptionStrResultShape`
+descriptor and side-query helpers in `abi.rs`, `c_abi_class_predicates!`
+`macro_rules!` predicate wrappers, `x86_64.rs` predicate aliases to the
+shared classifier, and reusable `host_runtime`/`compile_host_exe`/
+`compile_bridge_cdylib` helpers in `backend.rs`; behavior and emitted
+assembly unchanged), following D374 (outer-option direct C-ABI
 `Option[Result[Option[Str], Option[Str]]]`,
 `Option[Result[Option[Str], Str]]`, and
 `Option[Result[Str, Option[Str]]]` values and `List[...]` rows, including

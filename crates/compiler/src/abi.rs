@@ -36,6 +36,118 @@ pub(crate) enum CAbiClass {
     Unsupported,
 }
 
+/// Define simple class-membership predicates from one shape list (D375).
+/// Keeping these generated from `CAbiClass` avoids hand-written one-line
+/// wrappers drifting when a new class arm is added.
+macro_rules! c_abi_class_predicates {
+    ($( $(#[$meta:meta])* $name:ident => $class:ident ),+ $(,)?) => {
+        $(
+            $(#[$meta])*
+            pub(crate) fn $name(ty: &Ty) -> bool {
+                c_abi_class(ty) == CAbiClass::$class
+            }
+        )+
+    };
+}
+
+/// One side of a `Result[Option[Str], Str]`-family C-ABI value (D372/D373).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum CAbiOptionStrResultSide {
+    OptionStr,
+    PlainStr,
+}
+
+impl CAbiOptionStrResultSide {
+    pub(crate) fn is_option(self) -> bool {
+        matches!(self, Self::OptionStr)
+    }
+}
+
+/// Shared descriptor for the `Result[Option[Str], Option[Str]]`,
+/// `Result[Option[Str], Str]`, and `Result[Str, Option[Str]]` C-ABI family
+/// (D372/D373/D374). Symmetric and asymmetric shapes differ only in the kind
+/// of each side; backends query this descriptor instead of re-matching
+/// `Ty::Result` payloads.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct CAbiOptionStrResultShape {
+    pub(crate) ok: CAbiOptionStrResultSide,
+    pub(crate) err: CAbiOptionStrResultSide,
+}
+
+impl CAbiOptionStrResultShape {
+    fn side(ty: &Ty) -> Option<CAbiOptionStrResultSide> {
+        if *ty == Ty::Str {
+            Some(CAbiOptionStrResultSide::PlainStr)
+        } else if matches!(ty, Ty::Option(inner) if **inner == Ty::Str) {
+            Some(CAbiOptionStrResultSide::OptionStr)
+        } else {
+            None
+        }
+    }
+
+    fn of_result(ty: &Ty) -> Option<Self> {
+        let Ty::Result(ok, err) = ty else {
+            return None;
+        };
+        let shape = Self {
+            ok: Self::side(ok)?,
+            err: Self::side(err)?,
+        };
+        if shape.ok.is_option() || shape.err.is_option() {
+            Some(shape)
+        } else {
+            None
+        }
+    }
+
+    pub(crate) fn ok_is_option(self) -> bool {
+        self.ok.is_option()
+    }
+
+    pub(crate) fn err_is_option(self) -> bool {
+        self.err.is_option()
+    }
+}
+
+/// Descriptor for a standalone `Result[Option[Str], Str]`-family C-ABI value.
+pub(crate) fn c_abi_option_str_result_shape(ty: &Ty) -> Option<CAbiOptionStrResultShape> {
+    CAbiOptionStrResultShape::of_result(ty)
+}
+
+/// Descriptor for a standalone `Option[Result[Option[Str], Str]]`-family
+/// C-ABI value (D374), returning the wrapped result shape.
+pub(crate) fn c_abi_option_str_result_option_shape(ty: &Ty) -> Option<CAbiOptionStrResultShape> {
+    if let Ty::Option(inner) = ty {
+        CAbiOptionStrResultShape::of_result(inner)
+    } else {
+        None
+    }
+}
+
+/// True when the `Ok` side of a standalone result-family value is
+/// `Option[Str]` (D372/D373).
+pub(crate) fn c_abi_option_str_result_ok_is_option(ty: &Ty) -> bool {
+    c_abi_option_str_result_shape(ty).is_some_and(|shape| shape.ok_is_option())
+}
+
+/// True when the `Err` side of a standalone result-family value is
+/// `Option[Str]` (D372/D373).
+pub(crate) fn c_abi_option_str_result_err_is_option(ty: &Ty) -> bool {
+    c_abi_option_str_result_shape(ty).is_some_and(|shape| shape.err_is_option())
+}
+
+/// True when the `Ok` side of an outer-option result-family value is
+/// `Option[Str]` (D374).
+pub(crate) fn c_abi_option_str_result_option_ok_is_option(ty: &Ty) -> bool {
+    c_abi_option_str_result_option_shape(ty).is_some_and(|shape| shape.ok_is_option())
+}
+
+/// True when the `Err` side of an outer-option result-family value is
+/// `Option[Str]` (D374).
+pub(crate) fn c_abi_option_str_result_option_err_is_option(ty: &Ty) -> bool {
+    c_abi_option_str_result_option_shape(ty).is_some_and(|shape| shape.err_is_option())
+}
+
 /// Depth of a scalar nested option chain `Option^d(Int|Bool)` for `2..=31`
 /// (the owned 32-qword scratch-block ceiling), or `None` for any other shape
 /// (D327, D328, D363–D365). Depth 1 is the scalar `ScalarOption` class.
@@ -106,7 +218,7 @@ fn is_c_abi_nested_list_element_type(ty: &Ty) -> bool {
                     && is_c_abi_scalar_tuple_type(err.as_ref()))
                 || (matches!(ok.as_ref(), Ty::Struct(_)) && matches!(err.as_ref(), Ty::Struct(_)))
                 || (is_c_abi_scalar_enum_payload_type(ok) && is_c_abi_scalar_enum_payload_type(err))
-                || is_option_str_result_shape(ty)
+                || c_abi_option_str_result_shape(ty).is_some()
         }
         _ => false,
     }
@@ -153,7 +265,7 @@ pub(crate) fn is_c_abi_list_element_type(ty: &Ty) -> bool {
                     && is_c_abi_scalar_tuple_type(err.as_ref()))
                 || (matches!(ok.as_ref(), Ty::Struct(_)) && matches!(err.as_ref(), Ty::Struct(_)))
                 || (is_c_abi_scalar_enum_payload_type(ok) && is_c_abi_scalar_enum_payload_type(err))
-                || is_option_str_result_shape(ty)
+                || c_abi_option_str_result_shape(ty).is_some()
         }
         _ => false,
     }
@@ -201,7 +313,7 @@ pub(crate) fn c_abi_class(ty: &Ty) -> CAbiClass {
                 && is_c_abi_scalar_enum_payload_type(err)
             {
                 CAbiClass::EnumResult
-            } else if is_option_str_result_shape(ty) {
+            } else if c_abi_option_str_result_shape(ty).is_some() {
                 CAbiClass::OptionStrResult
             } else {
                 CAbiClass::Unsupported
@@ -225,93 +337,70 @@ pub(crate) fn is_c_abi_scalar_tuple_type(ty: &Ty) -> bool {
     elems.len() == 2 && elems.iter().all(|elem| matches!(elem, Ty::Int | Ty::Bool))
 }
 
-/// True for a `Option[(Int|Bool, Int|Bool)]` C-ABI value (D351).
-pub(crate) fn is_c_abi_tuple_option_type(ty: &Ty) -> bool {
-    c_abi_class(ty) == CAbiClass::TupleOption
+c_abi_class_predicates! {
+    /// True for a `Option[(Int|Bool, Int|Bool)]` C-ABI value (D351).
+    is_c_abi_tuple_option_type => TupleOption,
 }
 
-/// True for a `Result[(Int|Bool, Int|Bool), (Int|Bool, Int|Bool)]` C-ABI
-/// value (D351).
-pub(crate) fn is_c_abi_tuple_result_type(ty: &Ty) -> bool {
-    c_abi_class(ty) == CAbiClass::TupleResult
+c_abi_class_predicates! {
+    /// True for a `Result[(Int|Bool, Int|Bool), (Int|Bool, Int|Bool)]` C-ABI
+    /// value (D351).
+    is_c_abi_tuple_result_type => TupleResult,
 }
 
-/// True for a syntactic `Option[Struct]` C-ABI value (D355); the resolver
-/// validates that the struct itself satisfies the scalar-field profile.
-pub(crate) fn is_c_abi_struct_option_type(ty: &Ty) -> bool {
-    c_abi_class(ty) == CAbiClass::StructOption
+c_abi_class_predicates! {
+    /// True for a syntactic `Option[Struct]` C-ABI value (D355); the resolver
+    /// validates that the struct itself satisfies the scalar-field profile.
+    is_c_abi_struct_option_type => StructOption,
 }
 
-/// True for a syntactic `Result[Struct, Struct]` C-ABI value (D355); the
-/// resolver validates both structs against the scalar-field profile.
-pub(crate) fn is_c_abi_struct_result_type(ty: &Ty) -> bool {
-    c_abi_class(ty) == CAbiClass::StructResult
+c_abi_class_predicates! {
+    /// True for a syntactic `Result[Struct, Struct]` C-ABI value (D355); the
+    /// resolver validates both structs against the scalar-field profile.
+    is_c_abi_struct_result_type => StructResult,
 }
 
-/// True for a syntactic `Option[payload]` enum-shaped C-ABI value (D357,
-/// D361), where the payload is a user enum (validated by the resolver against
-/// the scalar-payload profile), a scalar `Option[Int|Bool]`, or a scalar
-/// `Result[Int|Bool, Int|Bool]`.
-pub(crate) fn is_c_abi_enum_option_type(ty: &Ty) -> bool {
-    c_abi_class(ty) == CAbiClass::EnumOption
+c_abi_class_predicates! {
+    /// True for a syntactic `Option[payload]` enum-shaped C-ABI value (D357,
+    /// D361), where the payload is a user enum (validated by the resolver against
+    /// the scalar-payload profile), a scalar `Option[Int|Bool]`, or a scalar
+    /// `Result[Int|Bool, Int|Bool]`.
+    is_c_abi_enum_option_type => EnumOption,
 }
 
-/// True for a syntactic `Option[Result[Int|Bool, Str]]` /
-/// `Option[Result[Str, Int|Bool]]` C-ABI value (D366), mapping to the
-/// 32-byte `%T.COptionMixedResult = { i64, %T.CResultMixed }` aggregate.
-pub(crate) fn is_c_abi_mixed_result_option_type(ty: &Ty) -> bool {
-    c_abi_class(ty) == CAbiClass::MixedResultOption
+c_abi_class_predicates! {
+    /// True for a syntactic `Option[Result[Int|Bool, Str]]` /
+    /// `Option[Result[Str, Int|Bool]]` C-ABI value (D366), mapping to the
+    /// 32-byte `%T.COptionMixedResult = { i64, %T.CResultMixed }` aggregate.
+    is_c_abi_mixed_result_option_type => MixedResultOption,
 }
 
-/// True for a syntactic `Option[Result[Str, Str]]` C-ABI value (D367),
-/// mapping to the 32-byte `%T.COptionStrResult = { i64, %T.CResultStr }`
-/// aggregate.
-pub(crate) fn is_c_abi_str_result_option_type(ty: &Ty) -> bool {
-    c_abi_class(ty) == CAbiClass::StrResultOption
+c_abi_class_predicates! {
+    /// True for a syntactic `Option[Result[Str, Str]]` C-ABI value (D367),
+    /// mapping to the 32-byte `%T.COptionStrResult = { i64, %T.CResultStr }`
+    /// aggregate.
+    is_c_abi_str_result_option_type => StrResultOption,
 }
 
-/// True for a syntactic `Result[Option[Str], Option[Str]]` or asymmetric
-/// `Result[Option[Str], Str]`/`Result[Str, Option[Str]]` C-ABI value (D372,
-/// D373), mapping to the 32-byte
-/// `%T.CResultOptionStr = { i64, %T.COptionStr }` aggregate.
-pub(crate) fn is_c_abi_option_str_result_type(ty: &Ty) -> bool {
-    c_abi_class(ty) == CAbiClass::OptionStrResult
+c_abi_class_predicates! {
+    /// True for a syntactic `Result[Option[Str], Option[Str]]` or asymmetric
+    /// `Result[Option[Str], Str]`/`Result[Str, Option[Str]]` C-ABI value
+    /// (D372, D373), mapping to the 32-byte
+    /// `%T.CResultOptionStr = { i64, %T.COptionStr }` aggregate.
+    is_c_abi_option_str_result_type => OptionStrResult,
+    /// True for a syntactic `Option[Result[Option[Str], Str]]` or
+    /// `Option[Result[Str, Option[Str]]]` C-ABI value (D374), mapping to the
+    /// 40-byte `%T.COptionOptionStrResult = { i64, %T.CResultOptionStr }`
+    /// aggregate.
+    is_c_abi_option_str_result_option_type => OptionStrResultOption,
 }
 
-/// True for a syntactic `Option[Result[Option[Str], Str]]` or
-/// `Option[Result[Str, Option[Str]]]` C-ABI value (D374), mapping to the
-/// 40-byte `%T.COptionOptionStrResult = { i64, %T.CResultOptionStr }`
-/// aggregate.
-pub(crate) fn is_c_abi_option_str_result_option_type(ty: &Ty) -> bool {
-    c_abi_class(ty) == CAbiClass::OptionStrResultOption
-}
-
-/// One side of an option-string result: either an affine `Option[Str]` or a
-/// plain affine `Str` (D373).
-fn is_option_str_result_side(ty: &Ty) -> bool {
-    *ty == Ty::Str || matches!(ty, Ty::Option(inner) if **inner == Ty::Str)
-}
-
-/// Syntactic `Result[ok, err]` shape where both sides are `Option[Str]` or
-/// `Str` and at least one side is `Option[Str]`, used by classification and
-/// list-element checks before the class is assigned (D372/D373).
-fn is_option_str_result_shape(ty: &Ty) -> bool {
-    matches!(
-        ty,
-        Ty::Result(ok, err)
-            if is_option_str_result_side(ok)
-                && is_option_str_result_side(err)
-                && (matches!(ok.as_ref(), Ty::Option(_))
-                    || matches!(err.as_ref(), Ty::Option(_)))
-    )
-}
-
-/// True for a syntactic `Result[ok, err]` enum-shaped C-ABI value (D357,
-/// D361), where each side is a user enum (validated by the resolver against
-/// the scalar-payload profile), a scalar `Option[Int|Bool]`, or a scalar
-/// `Result[Int|Bool, Int|Bool]`.
-pub(crate) fn is_c_abi_enum_result_type(ty: &Ty) -> bool {
-    c_abi_class(ty) == CAbiClass::EnumResult
+c_abi_class_predicates! {
+    /// True for a syntactic `Result[ok, err]` enum-shaped C-ABI value (D357,
+    /// D361), where each side is a user enum (validated by the resolver against
+    /// the scalar-payload profile), a scalar `Option[Int|Bool]`, or a scalar
+    /// `Result[Int|Bool, Int|Bool]`.
+    is_c_abi_enum_result_type => EnumResult,
 }
 
 /// True for a scalar enum-shaped 2-qword C-ABI payload (D361): a user enum
@@ -409,21 +498,21 @@ pub(crate) fn is_c_abi_type(ty: &Ty) -> bool {
     !matches!(c_abi_class(ty), CAbiClass::None | CAbiClass::Unsupported)
 }
 
-pub(crate) fn is_c_abi_scalar_option_type(ty: &Ty) -> bool {
-    c_abi_class(ty) == CAbiClass::ScalarOption
+c_abi_class_predicates! {
+    is_c_abi_scalar_option_type => ScalarOption,
 }
 
-/// True for nested scalar options `Option[Option[Int]]`/
-/// `Option[Option[Bool]]`, `Option[Option[Option[Int]]]`/
-/// `Option[Option[Option[Bool]]]`, and
-/// `Option[Option[Option[Option[Int]]]]`/
-/// `Option[Option[Option[Option[Bool]]]]` (D327, D363, D364).
-pub(crate) fn is_c_abi_nested_scalar_option_type(ty: &Ty) -> bool {
-    c_abi_class(ty) == CAbiClass::NestedScalarOption
+c_abi_class_predicates! {
+    /// True for nested scalar options `Option[Option[Int]]`/
+    /// `Option[Option[Bool]]`, `Option[Option[Option[Int]]]`/
+    /// `Option[Option[Option[Bool]]]`, and
+    /// `Option[Option[Option[Option[Int]]]]`/
+    /// `Option[Option[Option[Option[Bool]]]]` (D327, D363, D364).
+    is_c_abi_nested_scalar_option_type => NestedScalarOption,
 }
 
-pub(crate) fn is_c_abi_str_option_type(ty: &Ty) -> bool {
-    c_abi_class(ty) == CAbiClass::StrOption
+c_abi_class_predicates! {
+    is_c_abi_str_option_type => StrOption,
 }
 
 /// Depth of a nested affine option chain `Option^d(Str)` for `2..=31`
@@ -443,12 +532,12 @@ pub(crate) fn c_abi_nested_str_option_depth(ty: &Ty) -> Option<usize> {
     }
 }
 
-/// True for nested affine `Option^d(Str)` (`d` in `2..=31`) C-ABI values
-/// (D368–D371), mapping to the dynamically named
-/// `%T.COption...Str = { i64, %T.COption...Str }` chain with
-/// `8*(depth+2)` bytes (32, 40, 48, ... at depths 2, 3, 4, ...).
-pub(crate) fn is_c_abi_nested_str_option_type(ty: &Ty) -> bool {
-    c_abi_class(ty) == CAbiClass::NestedStrOption
+c_abi_class_predicates! {
+    /// True for nested affine `Option^d(Str)` (`d` in `2..=31`) C-ABI values
+    /// (D368–D371), mapping to the dynamically named
+    /// `%T.COption...Str = { i64, %T.COption...Str }` chain with
+    /// `8*(depth+2)` bytes (32, 40, 48, ... at depths 2, 3, 4, ...).
+    is_c_abi_nested_str_option_type => NestedStrOption,
 }
 
 /// Syntactic `Option^d(Str)` shape (depth `2..=31`) used by classification
@@ -457,8 +546,8 @@ fn is_nested_str_option_shape(ty: &Ty) -> bool {
     c_abi_nested_str_option_depth(ty).is_some()
 }
 
-pub(crate) fn is_c_abi_list_option_type(ty: &Ty) -> bool {
-    c_abi_class(ty) == CAbiClass::ListOption
+c_abi_class_predicates! {
+    is_c_abi_list_option_type => ListOption,
 }
 
 /// True for affine options carried as 24-byte aggregates (D101, D102).
@@ -496,24 +585,24 @@ pub(crate) fn is_c_abi_option_type(ty: &Ty) -> bool {
     )
 }
 
-/// True for scalar `Result[ok, err]` values where both payloads are `Int` or
-/// `Bool` (D103).
-pub(crate) fn is_c_abi_scalar_result_type(ty: &Ty) -> bool {
-    c_abi_class(ty) == CAbiClass::ScalarResult
+c_abi_class_predicates! {
+    /// True for scalar `Result[ok, err]` values where both payloads are `Int` or
+    /// `Bool` (D103).
+    is_c_abi_scalar_result_type => ScalarResult,
 }
 
-/// True for affine `Result[Str, Str]` values with a C ABI mapping (D104).
-pub(crate) fn is_c_abi_str_result_type(ty: &Ty) -> bool {
-    c_abi_class(ty) == CAbiClass::StrResult
+c_abi_class_predicates! {
+    /// True for affine `Result[Str, Str]` values with a C ABI mapping (D104).
+    is_c_abi_str_result_type => StrResult,
 }
 
-/// True for a mixed scalar/`Str` `Result[T, E]` C-ABI value (D359), where
-/// exactly one payload is `Int` or `Bool` and the other is `Str`. The C row
-/// is 24-byte `%T.CResultMixed { i64 tag, i64 word0, i64 word1 }`: the
-/// scalar branch stores its normalized payload in `word0` and zeroes
-/// `word1`, while the `Str` branch stores a pointer and length.
-pub(crate) fn is_c_abi_mixed_str_result_type(ty: &Ty) -> bool {
-    c_abi_class(ty) == CAbiClass::MixedStrResult
+c_abi_class_predicates! {
+    /// True for a mixed scalar/`Str` `Result[T, E]` C-ABI value (D359), where
+    /// exactly one payload is `Int` or `Bool` and the other is `Str`. The C row
+    /// is 24-byte `%T.CResultMixed { i64 tag, i64 word0, i64 word1 }`: the
+    /// scalar branch stores its normalized payload in `word0` and zeroes
+    /// `word1`, while the `Str` branch stores a pointer and length.
+    is_c_abi_mixed_str_result_type => MixedStrResult,
 }
 
 /// True for affine results carried as 24-byte aggregates (D104).
@@ -1369,6 +1458,82 @@ mod tests {
         assert_eq!(
             c_abi_class(&option(list(point_res.clone()))),
             CAbiClass::ListOption
+        );
+    }
+
+    #[test]
+    fn describes_option_str_result_shapes() {
+        use CAbiOptionStrResultSide::{OptionStr, PlainStr};
+        let sym = result(option(Ty::Str), option(Ty::Str));
+        let ok_opt = result(option(Ty::Str), Ty::Str);
+        let err_opt = result(Ty::Str, option(Ty::Str));
+        assert_eq!(
+            c_abi_option_str_result_shape(&sym),
+            Some(CAbiOptionStrResultShape {
+                ok: OptionStr,
+                err: OptionStr,
+            })
+        );
+        assert_eq!(
+            c_abi_option_str_result_shape(&ok_opt),
+            Some(CAbiOptionStrResultShape {
+                ok: OptionStr,
+                err: PlainStr,
+            })
+        );
+        assert_eq!(
+            c_abi_option_str_result_shape(&err_opt),
+            Some(CAbiOptionStrResultShape {
+                ok: PlainStr,
+                err: OptionStr,
+            })
+        );
+        assert_eq!(
+            c_abi_option_str_result_option_shape(&option(sym.clone())),
+            c_abi_option_str_result_shape(&sym)
+        );
+        assert_eq!(
+            c_abi_option_str_result_option_shape(&option(ok_opt.clone())),
+            c_abi_option_str_result_shape(&ok_opt)
+        );
+        assert_eq!(
+            c_abi_option_str_result_option_shape(&option(err_opt.clone())),
+            c_abi_option_str_result_shape(&err_opt)
+        );
+        assert!(c_abi_option_str_result_ok_is_option(&sym));
+        assert!(c_abi_option_str_result_ok_is_option(&ok_opt));
+        assert!(!c_abi_option_str_result_ok_is_option(&err_opt));
+        assert!(c_abi_option_str_result_err_is_option(&sym));
+        assert!(!c_abi_option_str_result_err_is_option(&ok_opt));
+        assert!(c_abi_option_str_result_err_is_option(&err_opt));
+        assert!(c_abi_option_str_result_option_ok_is_option(&option(
+            ok_opt.clone()
+        )));
+        assert!(!c_abi_option_str_result_option_ok_is_option(&option(
+            err_opt.clone()
+        )));
+        assert!(c_abi_option_str_result_option_err_is_option(&option(
+            err_opt.clone()
+        )));
+        assert!(!c_abi_option_str_result_option_err_is_option(&option(
+            ok_opt.clone()
+        )));
+        assert_eq!(
+            c_abi_option_str_result_shape(&result(Ty::Str, Ty::Str)),
+            None
+        );
+        assert_eq!(
+            c_abi_option_str_result_shape(&result(option(Ty::Int), Ty::Str)),
+            None
+        );
+        assert_eq!(c_abi_option_str_result_option_shape(&sym), None);
+        assert_eq!(
+            c_abi_option_str_result_option_shape(&option(option(sym.clone()))),
+            None
+        );
+        assert_eq!(
+            c_abi_option_str_result_option_shape(&option(sym.clone())),
+            c_abi_option_str_result_shape(&sym)
         );
     }
 

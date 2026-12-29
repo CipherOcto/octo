@@ -19752,3 +19752,45 @@ Solution implemented in the driver/compiler:
   slice/progression, `docs/plan.md` item 7, `docs/forward-design.md`
   S3/S4, `docs/research-notes.md`, `docs/ci-matrix.md` matrix, and
   `README.md` decision range.
+
+## D375 — Centralized option-string-result C-ABI shape descriptor and shared owned-backend test helpers — 2026-12-29 — accepted
+
+- **Context:** owned-backend C-ABI slices (D372–D374) repeated the same
+  shape-matching predicates in `abi.rs` and `x86_64.rs`, hand-written
+  class-predicate wrappers, and identical Rust host/bridge compilation
+  scaffolding across `crates/cli/tests/backend.rs` differential tests. The
+  next nested shape would otherwise repeat another copy of these patterns.
+- **Decision:** centralize the `Result[Option[Str], Option[Str]]` /
+  `Result[Option[Str], Str]` / `Result[Str, Option[Str]]` family behind a
+  shared `CAbiOptionStrResultShape` descriptor in `abi.rs`; generate simple
+  `CAbiClass` membership predicates with one `macro_rules!` definition;
+  replace duplicated syntactic `x86_64.rs` predicates with aliases to the
+  `abi.rs` functions; and provide reusable Rust host-runtime, static-host,
+  and bridge-cdylib helpers in `backend.rs` for owned/LLVM differential
+  tests. Behavior and emitted assembly remain unchanged.
+- **Implementation:** `crates/compiler/src/abi.rs` adds
+  `CAbiOptionStrResultSide`, `CAbiOptionStrResultShape`,
+  `c_abi_option_str_result_shape`, `c_abi_option_str_result_option_shape`,
+  side-query helpers, and `c_abi_class_predicates!`, replacing sixteen
+  hand-written predicate wrappers and the old shape matchers.
+  `crates/compiler/src/x86_64.rs` imports/aliases the shared predicates
+  (removing the duplicate predicate bodies), delegates nested-option depth
+  helpers to `abi.rs`, and reuses the shared option-result side queries.
+  `crates/cli/tests/backend.rs` adds `host_runtime`,
+  `compile_host_exe`, and `compile_bridge_cdylib`; the D374 library and
+  extern differential tests use them. A new `abi` unit test covers the
+  descriptor side queries and rejection cases.
+- **Tests and measured evidence (2026-12-29):**
+  - `cargo test -q -p octo-compiler --lib` (448/448), including the new
+    descriptor test.
+  - `cargo test -q -p octo-cli --test backend` (95/95), including the
+    refactored D374 library/extern differential fixtures.
+  - Full workspace clang matrix and the remaining suites are recorded in
+    `docs/ci-matrix.md` after this slice's gate run.
+- **Non-goals kept:** no change to accepted C-ABI shapes, layouts, tags,
+  ownership rules, emitted IR, or emitted x86-64 assembly; no external
+  crates or proc-macro crate; no general-purpose code-generation framework;
+  no retroactive rewrite of unrelated historical backend tests.
+- **Canonical docs:** `docs/handover.md` current-state/pitfall notes and
+  counts block, `docs/ci-matrix.md` matrix workspace marker, and
+  `README.md` decision range.

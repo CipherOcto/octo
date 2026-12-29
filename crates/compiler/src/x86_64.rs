@@ -9,6 +9,26 @@
 
 use std::fmt::Write as _;
 
+use crate::abi::{
+    c_abi_nested_scalar_option_depth, c_abi_option_str_result_err_is_option,
+    c_abi_option_str_result_ok_is_option, c_abi_option_str_result_option_err_is_option,
+    c_abi_option_str_result_option_ok_is_option,
+    is_c_abi_mixed_result_option_type as c_abi_mixed_result_option_ty,
+    is_c_abi_mixed_str_result_type as c_abi_mixed_str_result_ty,
+    is_c_abi_nested_scalar_option_type as c_abi_nested_scalar_option_ty,
+    is_c_abi_nested_str_option_type as c_abi_nested_str_option_ty,
+    is_c_abi_option_str_result_option_type as c_abi_option_str_result_option_ty,
+    is_c_abi_option_str_result_type as c_abi_option_str_result_ty,
+    is_c_abi_scalar_option_bool_leaf as c_abi_nested_scalar_option_bool_leaf,
+    is_c_abi_scalar_option_type as c_abi_scalar_option_ty,
+    is_c_abi_scalar_result_type as c_abi_scalar_result_ty,
+    is_c_abi_scalar_tuple_type as c_abi_scalar_tuple_ty,
+    is_c_abi_str_option_type as c_abi_str_option_ty,
+    is_c_abi_str_result_option_type as c_abi_str_result_option_ty,
+    is_c_abi_str_result_type as c_abi_str_result_ty,
+    is_c_abi_tuple_option_type as c_abi_tuple_option_ty,
+    is_c_abi_tuple_result_type as c_abi_tuple_result_ty,
+};
 use crate::diag::Span;
 use crate::hir::{BinOp, Callee, LocalId, LocalKind, Ty, UnaryOp};
 use crate::mir::{self, CallArg, Init, Operand, OwnedVal, Place, RValue, Stmt};
@@ -785,35 +805,6 @@ fn c_abi_affine_user_enum_ty(program: &mir::Program, ty: &Ty) -> bool {
             .any(|variant| matches!(variant.fields.as_slice(), [Ty::Str]))
 }
 
-/// True for a standalone two-element scalar structural tuple (D349):
-/// exactly two fields, each `Int` or `Bool`. The C ABI layout is two qwords
-/// with `Bool` fields normalized to 0/1.
-fn c_abi_scalar_tuple_ty(ty: &Ty) -> bool {
-    matches!(
-        ty,
-        Ty::Tuple(elems)
-            if elems.len() == 2
-                && elems
-                    .iter()
-                    .all(|elem| matches!(elem, Ty::Int | Ty::Bool))
-    )
-}
-
-/// True for a standalone `Option[(Int|Bool, Int|Bool)]` C-ABI value (D351).
-fn c_abi_tuple_option_ty(ty: &Ty) -> bool {
-    matches!(ty, Ty::Option(inner) if c_abi_scalar_tuple_ty(inner))
-}
-
-/// True for a standalone `Result[(Int|Bool, Int|Bool), (Int|Bool, Int|Bool)]`
-/// C-ABI value (D351).
-fn c_abi_tuple_result_ty(ty: &Ty) -> bool {
-    matches!(
-        ty,
-        Ty::Result(ok, err)
-            if c_abi_scalar_tuple_ty(ok) && c_abi_scalar_tuple_ty(err)
-    )
-}
-
 /// True for a standalone `Option[S]` C-ABI value where `S` is a validated
 /// one- or two-field scalar user struct (D355).
 fn c_abi_struct_option_ty(program: &mir::Program, ty: &Ty) -> bool {
@@ -1145,45 +1136,10 @@ fn c_abi_affine_enum_list_ty(ty: &Ty) -> bool {
     )
 }
 
-fn c_abi_scalar_option_ty(ty: &Ty) -> bool {
-    matches!(ty, Ty::Option(inner) if matches!(inner.as_ref(), Ty::Int | Ty::Bool))
-}
-
-/// Depth of a scalar nested option chain `Option^d(Int|Bool)` for
-/// `2..=31` (D327, D328, D363–D365).
-fn c_abi_nested_scalar_option_depth(ty: &Ty) -> Option<usize> {
-    let mut depth = 0usize;
-    let mut current = ty;
-    while let Ty::Option(inner) = current {
-        depth += 1;
-        current = inner;
-    }
-    if (2..=31).contains(&depth) && matches!(current, Ty::Int | Ty::Bool) {
-        Some(depth)
-    } else {
-        None
-    }
-}
-
-/// Direct nested scalar options `Option[Option[Int|Bool]]` and
-/// `Option[Option[Option[Int|Bool]]]` (D327, D363): flat qword aggregates
-/// `[tag0, ..., tag_{d-1}, payload]` matching the owned internal layout.
-fn c_abi_nested_scalar_option_ty(ty: &Ty) -> bool {
-    c_abi_nested_scalar_option_depth(ty).is_some()
-}
-
 fn c_abi_nested_scalar_option_qwords(ty: &Ty) -> usize {
     c_abi_nested_scalar_option_depth(ty)
         .map(|depth| depth + 1)
         .unwrap_or(0)
-}
-
-fn c_abi_nested_scalar_option_bool_leaf(ty: &Ty) -> bool {
-    let mut current = ty;
-    while let Ty::Option(inner) = current {
-        current = inner;
-    }
-    *current == Ty::Bool
 }
 
 /// C-ABI large aggregates are 24 bytes (3 qwords) except nested scalar
@@ -1215,120 +1171,10 @@ fn c_abi_nested_scalar_option_row_stride(ty: &Ty) -> usize {
     c_abi_nested_scalar_option_qwords(ty) * 8
 }
 
-fn c_abi_scalar_result_ty(ty: &Ty) -> bool {
-    matches!(
-        ty,
-        Ty::Result(ok, err)
-            if matches!(ok.as_ref(), Ty::Int | Ty::Bool)
-                && matches!(err.as_ref(), Ty::Int | Ty::Bool)
-    )
-}
-
-fn c_abi_str_option_ty(ty: &Ty) -> bool {
-    matches!(ty, Ty::Option(inner) if inner.as_ref() == &Ty::Str)
-}
-
-fn c_abi_str_result_ty(ty: &Ty) -> bool {
-    matches!(ty, Ty::Result(ok, err) if **ok == Ty::Str && **err == Ty::Str)
-}
-
-/// True for a standalone mixed scalar/`Str` `Result[T, E]` C-ABI value
-/// (D359): exactly one payload is `Int`/`Bool` and the other is `Str`. The C
-/// row is 24-byte `{tag, word0, word1}` with a normalized tag (`0` Ok, `1`
-/// Err), a normalized scalar or pointer in `word0`, and a length or zero in
-/// `word1`.
-fn c_abi_mixed_str_result_ty(ty: &Ty) -> bool {
-    matches!(
-        ty,
-        Ty::Result(ok, err)
-            if (matches!(ok.as_ref(), Ty::Int | Ty::Bool) && err.as_ref() == &Ty::Str)
-                || (ok.as_ref() == &Ty::Str && matches!(err.as_ref(), Ty::Int | Ty::Bool))
-    )
-}
-
-/// True for a standalone `Option[Result[Int|Bool, Str]]` or
-/// `Option[Result[Str, Int|Bool]]` C-ABI value (D366). The C aggregate is
-/// 32 bytes (`{outer tag, inner tag, word0, word1}`), while the internal
-/// option enum is 40 bytes (tag, inner tag, word0, word1, owned flag).
-fn c_abi_mixed_result_option_ty(ty: &Ty) -> bool {
-    matches!(ty, Ty::Option(inner) if c_abi_mixed_str_result_ty(inner))
-}
-
-/// True for a standalone `Option[Result[Str, Str]]` C-ABI value (D367). The C
-/// aggregate is 32 bytes (`{outer tag, inner tag, ptr, len}`), while the
-/// internal option enum is 40 bytes (tag, inner tag, ptr, len, owned flag).
-fn c_abi_str_result_option_ty(ty: &Ty) -> bool {
-    matches!(ty, Ty::Option(inner) if c_abi_str_result_ty(inner))
-}
-
-/// One side of an option-string result: either `Option[Str]` or plain `Str`.
-fn c_abi_option_str_result_side(ty: &Ty) -> bool {
-    *ty == Ty::Str || matches!(ty, Ty::Option(inner) if **inner == Ty::Str)
-}
-
-/// True for a standalone `Result[Option[Str], Option[Str]]` or asymmetric
-/// `Result[Option[Str], Str]`/`Result[Str, Option[Str]]` C-ABI value
-/// (D372/D373). The C aggregate is 32 bytes (`{result tag, option tag, ptr,
-/// len}`), while the internal result enum is 40 bytes (result tag plus the
-/// active variant payload).
-fn c_abi_option_str_result_ty(ty: &Ty) -> bool {
-    matches!(
-        ty,
-        Ty::Result(ok, err)
-            if c_abi_option_str_result_side(ok)
-                && c_abi_option_str_result_side(err)
-                && (matches!(ok.as_ref(), Ty::Option(_))
-                    || matches!(err.as_ref(), Ty::Option(_)))
-    )
-}
-
-fn c_abi_option_str_result_ok_is_option(ty: &Ty) -> bool {
-    matches!(ty, Ty::Result(ok, _) if matches!(ok.as_ref(), Ty::Option(_)))
-}
-
-fn c_abi_option_str_result_err_is_option(ty: &Ty) -> bool {
-    matches!(ty, Ty::Result(_, err) if matches!(err.as_ref(), Ty::Option(_)))
-}
-
-/// True for a standalone `Option[Result[Option[Str], Str]]`,
-/// `Option[Result[Str, Option[Str]]]`, or
-/// `Option[Result[Option[Str], Option[Str]]]` C-ABI value (D374). The C
-/// aggregate is 40 bytes (`{outer tag, result tag, option tag, ptr, len}`),
-/// while the internal option enum is 48 bytes (outer tag, result tag, option
-/// tag/ptr, ptr/len, len/owned, owned).
-fn c_abi_option_str_result_option_ty(ty: &Ty) -> bool {
-    matches!(ty, Ty::Option(inner) if c_abi_option_str_result_ty(inner))
-}
-
-fn c_abi_option_str_result_option_ok_is_option(ty: &Ty) -> bool {
-    matches!(ty, Ty::Option(inner) if c_abi_option_str_result_ok_is_option(inner))
-}
-
-fn c_abi_option_str_result_option_err_is_option(ty: &Ty) -> bool {
-    matches!(ty, Ty::Option(inner) if c_abi_option_str_result_err_is_option(inner))
-}
-
 /// Depth of a nested affine string option chain `Option^d(Str)` for
 /// `2..=31` (D368–D371), or 0 for any other shape.
 fn c_abi_nested_str_option_depth(ty: &Ty) -> usize {
-    let mut depth = 0usize;
-    let mut current = ty;
-    while let Ty::Option(inner) = current {
-        depth += 1;
-        current = inner;
-    }
-    if (2..=31).contains(&depth) && *current == Ty::Str {
-        depth
-    } else {
-        0
-    }
-}
-
-/// True for nested affine `Option^d(Str)` for `2..=31` (D368–D371). The C
-/// aggregate is `8*(depth+2)` bytes, while the internal option enum is
-/// `8*(depth+3)` bytes (tag chain, ptr, len, owned flag).
-fn c_abi_nested_str_option_ty(ty: &Ty) -> bool {
-    c_abi_nested_str_option_depth(ty) != 0
+    crate::abi::c_abi_nested_str_option_depth(ty).unwrap_or(0)
 }
 
 /// Affine `Option[List[...]]` C ABI values (D315): the list element types
